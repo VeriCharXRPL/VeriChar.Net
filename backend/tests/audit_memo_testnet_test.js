@@ -1,0 +1,164 @@
+'use strict';
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { connectClient, fundWallet } = require('../src/client');
+const {
+  createConditionalEscrow,
+  finishEscrow,
+  cancelEscrow,
+} = require('../src/escrow');
+const { runOrganizationCredentialFlow } = require('../src/organizationCredential');
+const {
+  hashCanonical,
+  extractTxHash,
+  fetchAndVerifyAuditMemo,
+} = require('../src/auditMemo');
+
+const CODE_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+describe('audit memos on live Testnet', () => {
+  let client;
+  let sender;
+  let vendor;
+  let finisher;
+
+  before(async () => {
+    client = await connectClient();
+    sender = (await fundWallet(client)).wallet;
+    vendor = (await fundWallet(client)).wallet;
+    finisher = (await fundWallet(client)).wallet;
+  });
+
+  after(async () => {
+    if (client && client.isConnected()) {
+      await client.disconnect();
+    }
+  });
+
+  it('submits EscrowCreate and EscrowFinish with memos, then verifies them via tx lookup', async () => {
+    const amountDrops = '100000';
+    const created = await createConditionalEscrow(client, sender, {
+      destination: vendor.address,
+      amountDrops,
+      cancelAfterSeconds: 600,
+      audit: { codeHash: CODE_HASH },
+    });
+
+    const createHash = extractTxHash(created.result);
+    assert.ok(createHash);
+    const createData = {
+      amountDrops,
+      cancelAfter: created.cancelAfter,
+      condition: created.condition,
+      destination: vendor.address,
+    };
+    const createLookup = await fetchAndVerifyAuditMemo(client, createHash, {
+      event: 'escrow-create',
+      data: createData,
+      codeHash: CODE_HASH,
+    });
+    assert.equal(createLookup.validated, true);
+    assert.equal(createLookup.valid, true);
+    assert.equal(createLookup.decoded.payload.dataHash, hashCanonical(createData));
+    console.log('Testnet EscrowCreate with memo:', createHash);
+
+    const finished = await finishEscrow(client, finisher, {
+      owner: sender.address,
+      offerSequence: created.sequence,
+      condition: created.condition,
+      fulfillment: created.fulfillment,
+      audit: { codeHash: CODE_HASH },
+    });
+    const finishHash = extractTxHash(finished);
+    assert.ok(finishHash);
+    const finishData = {
+      condition: created.condition,
+      offerSequence: created.sequence,
+      owner: sender.address,
+    };
+    const finishLookup = await fetchAndVerifyAuditMemo(client, finishHash, {
+      event: 'escrow-finish',
+      data: finishData,
+      codeHash: CODE_HASH,
+    });
+    assert.equal(finishLookup.validated, true);
+    assert.equal(finishLookup.valid, true);
+    console.log('Testnet EscrowFinish with memo:', finishHash);
+  });
+
+  it('submits EscrowCancel with a memo, then verifies it via tx lookup', async () => {
+    const created = await createConditionalEscrow(client, sender, {
+      destination: vendor.address,
+      amountDrops: '50000',
+      cancelAfterSeconds: 5,
+      audit: { codeHash: CODE_HASH },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20000));
+
+    const canceled = await cancelEscrow(client, finisher, {
+      owner: sender.address,
+      offerSequence: created.sequence,
+      audit: { codeHash: CODE_HASH },
+    });
+    const cancelHash = extractTxHash(canceled);
+    assert.ok(cancelHash);
+    const cancelData = {
+      offerSequence: created.sequence,
+      owner: sender.address,
+    };
+    const cancelLookup = await fetchAndVerifyAuditMemo(client, cancelHash, {
+      event: 'escrow-cancel',
+      data: cancelData,
+      codeHash: CODE_HASH,
+    });
+    assert.equal(cancelLookup.validated, true);
+    assert.equal(cancelLookup.valid, true);
+    console.log('Testnet EscrowCancel with memo:', cancelHash);
+  });
+
+  it('submits credential and permissioned-domain transactions with memos, then verifies them via tx lookup', async () => {
+    const result = await runOrganizationCredentialFlow({ audit: { codeHash: CODE_HASH } });
+    assert.equal(result.valid, true);
+    assert.ok(result.createHash);
+    assert.ok(result.acceptHash);
+    assert.ok(result.domainHash);
+
+    const issued = await fetchAndVerifyAuditMemo(client, result.createHash, {
+      event: 'credential-issue',
+      data: {
+        credentialType: 'VERICHAR_ORGANIZATION_REVIEW_V1',
+        subject: result.subject,
+      },
+      codeHash: CODE_HASH,
+    });
+    assert.equal(issued.validated, true);
+    assert.equal(issued.valid, true);
+
+    const accepted = await fetchAndVerifyAuditMemo(client, result.acceptHash, {
+      event: 'credential-accept',
+      data: {
+        credentialType: 'VERICHAR_ORGANIZATION_REVIEW_V1',
+        issuer: result.issuer,
+      },
+      codeHash: CODE_HASH,
+    });
+    assert.equal(accepted.validated, true);
+    assert.equal(accepted.valid, true);
+
+    const domain = await fetchAndVerifyAuditMemo(client, result.domainHash, {
+      event: 'permissioned-domain-set',
+      data: {
+        credentialType: 'VERICHAR_ORGANIZATION_REVIEW_V1',
+        issuer: result.issuer,
+      },
+      codeHash: CODE_HASH,
+    });
+    assert.equal(domain.validated, true);
+    assert.equal(domain.valid, true);
+
+    console.log('Testnet CredentialCreate with memo:', result.createHash);
+    console.log('Testnet CredentialAccept with memo:', result.acceptHash);
+    console.log('Testnet PermissionedDomainSet with memo:', result.domainHash);
+  });
+});

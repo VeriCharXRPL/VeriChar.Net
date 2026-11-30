@@ -66,9 +66,21 @@ This follows official XRPL patterns for shared custody and conditional release.
 
 This architecture is designed to improve the chance that contributions can be treated as gifts to a qualified 501(c)(3). It does **not** constitute legal or tax advice. A qualified tax attorney must review the final structure, acknowledgment process, and documentation package before any real-money or Mainnet deployment that claims deductibility.
 
+## On-chain audit memos
+
+Testnet transaction helpers can attach one optional VeriChar audit memo, using the `Memos` common field documented at [Transaction Common Fields](https://xrpl.org/docs/references/protocol/transactions/common-fields). EscrowCreate, EscrowFinish, EscrowCancel, CredentialCreate, CredentialAccept, and PermissionedDomainSet all inherit that field.
+
+Schema (`MemoType` `verichar/<event>`, `MemoFormat` `application/json`, values hex-encoded with xrpl.js):
+
+```json
+{"codeHash":"<40- or 64-char commit SHA>","dataHash":"<sha256 of canonical off-chain JSON>","event":"escrow-create","v":1}
+```
+
+Events currently used by helpers: `page`, `verification`, `escrow-create`, `escrow-finish`, `escrow-cancel`, `credential-issue`, `credential-accept`, `permissioned-domain-set`, `proof`. The serialized `Memos` field stays within the 1 KB binary limit. Callers pass off-chain data; only the hash is written to the ledger. This does not by itself record every product step on-chain — application intake and IRS checks are still off-ledger, and product donation/verify doors remain closed.
+
 ## Implementation Status
 
-- Current repo: Testnet escrow helpers and simulation only.
+- Current repo: Testnet escrow helpers, optional audit memos, and simulation only.
 - This document describes the target architecture direction.
 - White paper should be updated to v0.8 once this direction is accepted and detailed control flows are finalized.
 
