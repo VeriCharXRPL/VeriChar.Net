@@ -1,7 +1,7 @@
 'use strict';
 
 const { convertStringToHex } = require('xrpl');
-const { connectClient, fundWallet } = require('./client');
+const { connectClient, fundWallet, xrpl } = require('./client');
 const { attachAuditMemo } = require('./auditMemo');
 
 /**
@@ -159,8 +159,18 @@ async function createOrganizationPermissionedDomain(client, ownerWallet, issuerA
 async function runOrganizationCredentialFlow(opts = {}) {
   const client = await connectClient();
   try {
+    // One faucet request; the subject is funded by an XRPL Payment from the issuer.
     const { wallet: issuerWallet } = await fundWallet(client);
-    const { wallet: subjectWallet } = await fundWallet(client);
+    const subjectWallet = xrpl.Wallet.generate();
+    const funding = await client.submitAndWait({
+      TransactionType: 'Payment',
+      Account: issuerWallet.address,
+      Destination: subjectWallet.address,
+      Amount: '20000000',
+    }, { wallet: issuerWallet, autofill: true });
+    if (funding.result.meta?.TransactionResult !== 'tesSUCCESS') {
+      throw new Error('subject funding Payment failed');
+    }
     const audit = opts.audit;
 
     const createResult = await issueOrganizationCredential(
