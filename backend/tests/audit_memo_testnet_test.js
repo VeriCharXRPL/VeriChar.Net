@@ -2,7 +2,8 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { connectClient, fundWallet } = require('../src/client');
+const { connectClient } = require('../src/client');
+const { fundTestWallets } = require('./helpers/testnetFaucet');
 const {
   createConditionalEscrow,
   finishEscrow,
@@ -25,9 +26,7 @@ describe('audit memos on live Testnet', () => {
 
   before(async () => {
     client = await connectClient();
-    sender = (await fundWallet(client)).wallet;
-    vendor = (await fundWallet(client)).wallet;
-    finisher = (await fundWallet(client)).wallet;
+    [sender, vendor, finisher] = await fundTestWallets(client, 3);
   });
 
   after(async () => {
