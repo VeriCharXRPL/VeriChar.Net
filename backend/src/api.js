@@ -70,7 +70,7 @@ async function verifyApplicationChallenge(token, secret = process.env.TURNSTILE_
   const result = await response.json();
   return result.success === true
     && result.action === 'organization_application'
-    && ['verichar.net', 'www.verichar.net', 'verichar.vercel.app', 'localhost', '127.0.0.1']
+    && ['verichar.net', 'www.verichar.net', 'localhost', '127.0.0.1']
       .includes(result.hostname);
 }
 
