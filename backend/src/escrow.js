@@ -12,6 +12,7 @@
 
 const { xrpl } = require('./client');
 const { generateConditionPair, validateFulfillment } = require('./condition');
+const { attachAuditMemo } = require('./auditMemo');
 
 /**
  * Create a conditional XRP escrow.
@@ -24,6 +25,7 @@ const { generateConditionPair, validateFulfillment } = require('./condition');
  * @param {number} opts.cancelAfterSeconds - seconds from now until CancelAfter
  * @param {string} [opts.condition] - optional pre-generated condition hex
  * @param {string} [opts.fulfillment] - optional pre-generated fulfillment
+ * @param {{ codeHash: string, data?: object }} [opts.audit] - optional on-chain audit memo (hashes only)
  * @returns {Promise<{
  *   result: object,
  *   sequence: number,
@@ -67,14 +69,22 @@ async function createConditionalEscrow(client, senderWallet, opts) {
     new Date(Date.now() + cancelAfterSeconds * 1000).toISOString()
   );
 
-  const tx = {
+  const tx = attachAuditMemo({
     TransactionType: 'EscrowCreate',
     Account: senderWallet.address,
     Destination: destination,
     Amount: String(amountDrops),
     Condition: condition,
     CancelAfter: cancelAfter,
-  };
+  }, opts.audit && {
+    codeHash: opts.audit.codeHash,
+    data: opts.audit.data ?? {
+      amountDrops: String(amountDrops),
+      cancelAfter,
+      condition,
+      destination,
+    },
+  }, 'escrow-create');
 
   xrpl.validate(tx);
 
@@ -130,6 +140,7 @@ function escrowFinishFeeDrops(fulfillmentHex, referenceFeeDrops = '10') {
  * @param {number} opts.offerSequence
  * @param {string} opts.condition
  * @param {string} opts.fulfillment - secret; never log
+ * @param {{ codeHash: string, data?: object }} [opts.audit] - optional on-chain audit memo (hashes only)
  * @returns {Promise<object>}
  */
 async function finishEscrow(client, finisherWallet, opts) {
@@ -146,7 +157,7 @@ async function finishEscrow(client, finisherWallet, opts) {
   const referenceFeeDrops = feeResponse.result?.drops?.base_fee;
   const minFee = escrowFinishFeeDrops(fulfillment, referenceFeeDrops);
 
-  const tx = {
+  const tx = attachAuditMemo({
     TransactionType: 'EscrowFinish',
     Account: finisherWallet.address,
     Owner: owner,
@@ -154,7 +165,14 @@ async function finishEscrow(client, finisherWallet, opts) {
     Condition: condition,
     Fulfillment: fulfillment,
     Fee: minFee,
-  };
+  }, opts.audit && {
+    codeHash: opts.audit.codeHash,
+    data: opts.audit.data ?? {
+      condition,
+      offerSequence,
+      owner,
+    },
+  }, 'escrow-finish');
 
   xrpl.validate(tx);
 
@@ -185,6 +203,7 @@ async function finishEscrow(client, finisherWallet, opts) {
  * @param {object} opts
  * @param {string} opts.owner
  * @param {number} opts.offerSequence
+ * @param {{ codeHash: string, data?: object }} [opts.audit] - optional on-chain audit memo (hashes only)
  * @returns {Promise<object>}
  */
 async function cancelEscrow(client, cancelerWallet, opts) {
@@ -194,12 +213,18 @@ async function cancelEscrow(client, cancelerWallet, opts) {
     throw new Error('owner and offerSequence are required');
   }
 
-  const tx = {
+  const tx = attachAuditMemo({
     TransactionType: 'EscrowCancel',
     Account: cancelerWallet.address,
     Owner: owner,
     OfferSequence: offerSequence,
-  };
+  }, opts.audit && {
+    codeHash: opts.audit.codeHash,
+    data: opts.audit.data ?? {
+      offerSequence,
+      owner,
+    },
+  }, 'escrow-cancel');
 
   xrpl.validate(tx);
 
