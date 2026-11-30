@@ -37,6 +37,10 @@ Analytics for audits and CSR/impact reporting, tax-compliance workflows, and str
 
 Backend integration tests run on every push to `main` (GitHub Actions). Live **XRP Ledger Testnet** checks include faucet wallets, conditional EscrowCreate / EscrowFinish / EscrowCancel, fee formula per xrpl.org, vendor balance change, and reserve reads.
 
+## Hosting
+
+The public site and the API both deploy on Render from [`render.yaml`](./render.yaml). The production site is [verichar.net](https://verichar.net). The public page calls the API at `https://api.verichar.net`. Map those custom domains in the Render dashboard; do not add placeholder `onrender.com` origins to CORS.
+
 ## Backend
 
 ```sh
