@@ -36,9 +36,16 @@ function generateConditionPair() {
 function validateFulfillment(fulfillmentHex, conditionHex) {
   try {
     if (!fulfillmentHex || !conditionHex) return false;
+    if (!/^(?:[0-9a-fA-F]{2})+$/.test(fulfillmentHex)) return false;
     const fulfillment = cc.fromFulfillmentBinary(
       Buffer.from(fulfillmentHex, 'hex')
     );
+    if (fulfillment.getTypeName() !== 'preimage-sha-256') return false;
+    // The parser tolerates a different ASN.1 tag class in the first byte (for
+    // example 0x80 instead of 0xA0). Require the exact canonical encoding so only
+    // the byte-for-byte fulfillment for this condition is accepted.
+    const canonical = fulfillment.serializeBinary().toString('hex').toUpperCase();
+    if (canonical !== String(fulfillmentHex).toUpperCase()) return false;
     const derived = fulfillment.getConditionBinary().toString('hex').toUpperCase();
     return derived === String(conditionHex).toUpperCase();
   } catch {
