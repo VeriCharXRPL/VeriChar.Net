@@ -37,6 +37,8 @@ Analytics for audits and CSR/impact reporting, tax-compliance workflows, and str
 
 Backend integration tests run on every push to `main` (GitHub Actions). Live **XRP Ledger Testnet** checks include faucet wallets, conditional EscrowCreate / EscrowFinish / EscrowCancel, fee formula per xrpl.org, vendor balance change, and reserve reads.
 
+Optional **audit memos** can be attached to those Testnet helper transactions. Each memo is a common XRPL `Memos` field (hex-encoded `MemoType` / `MemoFormat` / `MemoData`, 1 KB serialized limit per [xrpl.org common fields](https://xrpl.org/docs/references/protocol/transactions/common-fields)). MemoData is compact JSON with a schema version, event name, a SHA-256 hash of off-chain canonical data, and the code commit hash. Personal data is never written on-chain, only hashes. Product doors in `backend/src/compliance.js` remain closed; this is a Testnet helper, not a live donation trail.
+
 ## Backend
 
 ```sh
