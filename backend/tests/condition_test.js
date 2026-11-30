@@ -28,3 +28,13 @@ describe('condition', () => {
     assert.equal(validateFulfillment(null, null), false);
   });
 });
+
+describe('condition canonical encoding', () => {
+  it('rejects a fulfillment whose first byte uses a different ASN.1 tag class', () => {
+    const { condition, fulfillment } = generateConditionPair();
+    for (const first of ['80', '20', 'E0']) {
+      assert.equal(validateFulfillment(first + fulfillment.slice(2), condition), false);
+    }
+    assert.equal(validateFulfillment(fulfillment.toLowerCase(), condition), true);
+  });
+});

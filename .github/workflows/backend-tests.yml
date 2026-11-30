@@ -23,3 +23,5 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
       - run: npm test
+        env:
+          RUN_LIVE_TESTNET: '1'
