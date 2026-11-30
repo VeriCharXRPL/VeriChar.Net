@@ -1,10 +1,21 @@
-# Render Blueprint — deploy backend only
+# Render Blueprint — frontend static site and backend API
 # Source of truth for app updates: Render
-# Netlify is not used for this repository's deploy flow
 # Dashboard: New → Blueprint → connect this repo
 # Docs: https://render.com/docs/blueprint-spec
+#
+# If a frontend or API service already exists in the Render dashboard, set
+# that service's `name` below to match so Render updates it instead of
+# creating a second service. Custom domains (verichar.net, api.verichar.net)
+# are attached in the dashboard; this file does not invent onrender.com URLs.
 
 services:
+  - type: web
+    name: verichar-web
+    runtime: static
+    branch: main
+    buildCommand: sh scripts/publish-static-site.sh
+    staticPublishPath: ./site-publish
+
   - type: web
     name: verichar-api
     runtime: node
@@ -21,7 +32,7 @@ services:
       - key: API_TOKENS_JSON
         value: "[]"
       - key: API_CORS_ORIGINS
-        value: '["https://verichar.net","https://www.verichar.net","https://verichar.vercel.app"]'
+        value: '["https://verichar.net","https://www.verichar.net"]'
       - key: DATABASE_URL
         sync: false
       - key: DATABASE_SSL
