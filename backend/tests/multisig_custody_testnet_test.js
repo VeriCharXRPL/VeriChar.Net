@@ -9,7 +9,8 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { connectClient, fundWallet, xrpl } = require('../src/client');
+const { connectClient, xrpl } = require('../src/client');
+const { fundTestWallets } = require('./helpers/testnetFaucet');
 const { generateConditionPair } = require('../src/condition');
 const { createConditionalEscrow } = require('../src/escrow');
 const { extractTxHash, fetchAndVerifyAuditMemo } = require('../src/auditMemo');
@@ -41,9 +42,7 @@ describe('double-oracle multisig release on live Testnet', { skip: !LIVE && 'set
 
   before(async () => {
     client = await connectClient();
-    donor = (await fundWallet(client)).wallet;
-    vendor = (await fundWallet(client)).wallet;
-    release = (await fundWallet(client)).wallet;
+    [donor, vendor, release] = await fundTestWallets(client, 3);
   });
 
   after(async () => {
