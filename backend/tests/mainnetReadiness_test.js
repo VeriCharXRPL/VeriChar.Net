@@ -29,9 +29,12 @@ describe('Mainnet readiness gate', () => {
     assert.ok(Object.isFrozen(MAINNET_GATES));
   });
 
-  it('marks only Testnet-proven technical gates verified, and every sign-off gate pending', () => {
+  it('marks only Testnet-proven technical gates (plus the production-verified intake config) verified, and every sign-off gate pending', () => {
+    // live_intake_database_turnstile is verified by the live production monitoring check
+    // (database ok, APPLICATION_DATA_KEY valid, Turnstile secret present); it is not a sign-off.
+    const VERIFIED_OPERATIONAL = new Set(['live_intake_database_turnstile']);
     for (const g of MAINNET_GATES) {
-      if (g.category === 'technical_xrpl') assert.equal(g.status, 'verified_testnet', g.id);
+      if (g.category === 'technical_xrpl' || VERIFIED_OPERATIONAL.has(g.id)) assert.equal(g.status, 'verified_testnet', g.id);
       else assert.equal(g.status, 'pending_signoff', g.id);
     }
   });
@@ -51,7 +54,7 @@ describe('Mainnet readiness gate', () => {
     assert.equal(result.active_network, 'testnet');
     assert.equal(result.mainnet_enabled, false);
     assert.equal(result.summary.total, REQUIRED_GATES.length);
-    assert.equal(result.summary.pending_signoff, 12);
+    assert.equal(result.summary.pending_signoff, 11);
     assert.ok(result.blockers.includes('founder_signoff'));
     assert.equal(result.guardrails.config_testnet_only, true);
     assert.equal(result.guardrails.compliance_mainnet_closed, true);

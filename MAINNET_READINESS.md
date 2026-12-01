@@ -19,7 +19,7 @@ Turning Mainnet on would be a deliberate, reviewed change to that source code by
 
 ## How to read the statuses
 
-- **Verified on Testnet**: built, and proven by an automated test against the live XRP Ledger Testnet. The file that proves it is named. Testnet XRP has no value, so this proves the mechanics, not production safety.
+- **Verified on Testnet**: built, and proven by an automated test against the live XRP Ledger Testnet. The file that proves it is named. Testnet XRP has no value, so this proves the mechanics, not production safety. One operational gate (`live_intake_database_turnstile`) carries this status because its production configuration was checked live on Render; that is a configuration check, not a sign-off.
 - **Pending sign-off**: needs a person or organization outside the code (counsel, an auditor, a vendor partner, the founder) to review and sign off. Code cannot give itself this sign-off.
 
 ## 1. Technical and XRPL gates
@@ -38,9 +38,9 @@ Turning Mainnet on would be a deliberate, reviewed change to that source code by
 
 | Gate | What it needs | Status |
 | --- | --- | --- |
-| `independent_security_audit` | An independent audit of the protocol design and code (escrow, custody, multisig, vendor verification), with findings fixed | Pending sign-off |
-| `key_ceremony_signer_custody` | A documented, witnessed key ceremony, plus hardware (HSM) or equivalent custody for every oracle and multisig signer key. VeriChar holds none of them | Pending sign-off |
-| `penetration_test` | An external penetration test of verichar.net and api.verichar.net, with fixes | Pending sign-off |
+| `independent_security_audit` | An independent audit of the protocol design and code (escrow, custody, multisig, vendor verification), with findings fixed. Not started; no auditor engaged. Scope packet ready: [`SECURITY_AUDIT_SCOPE.md`](SECURITY_AUDIT_SCOPE.md) | Pending sign-off |
+| `key_ceremony_signer_custody` | A documented, witnessed key ceremony, plus hardware (HSM) or equivalent custody for every oracle and multisig signer key. VeriChar holds none of them. No ceremony performed yet. Protocol and witness log: [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md); drift check: `evaluateOracleAccountHealth` in `backend/src/monitoring.js` | Pending sign-off |
+| `penetration_test` | An external penetration test of verichar.net and api.verichar.net, with fixes. Not started; no tester engaged. Readiness work done: security headers on every response, per-IP rate limiting (`429 rate_limited`), JSON depth cap (`400 invalid_json_depth`) in `backend/src/securityHeaders.js`; rules of engagement in [`SECURITY_AUDIT_SCOPE.md`](SECURITY_AUDIT_SCOPE.md) | Pending sign-off |
 | `incident_response_runbook` | A reviewed runbook for oracle key compromise, credential revocation, signer-list rotation, and public disclosure, tested in a tabletop exercise. A draft is in [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md); it has not been reviewed or tabletop-tested yet | Pending sign-off |
 
 ## 3. Legal and compliance gates
@@ -49,17 +49,25 @@ Turning Mainnet on would be a deliberate, reviewed change to that source code by
 | --- | --- | --- |
 | `non_custodial_legal_opinion` | A written legal opinion on money-transmitter status and the non-custodial design | Pending sign-off |
 | `charity_verification_signoff` | Sign-off by counsel or a tax adviser on the 501(c)(3) verification process. A reviewer's "verified" status is not an IRS determination | Pending sign-off |
-| `sanctions_screening` | OFAC and sanctions screening of donor, charity, and vendor wallets on a documented schedule. The report-only re-screening runner is built (`backend/src/scheduledScreening.js`, `npm run screening:run`), but it is not scheduled in production, dataset downloads are not automated, and counsel has not reviewed the cadence | Pending sign-off |
-| `privacy_review` | A GDPR and CCPA privacy review covering the data map, retention, and notices, and confirming that nothing personal goes on-chain | Pending sign-off |
+| `sanctions_screening` | OFAC and sanctions screening of donor, charity, and vendor wallets on a documented schedule. The report-only re-screening runner is built (`backend/src/scheduledScreening.js`, `npm run screening:run`), and OFAC SDN downloads are now automated from the official Treasury exports with SHA-256 provenance and fail-closed checks (`backend/src/ofacDatasetSync.js`, `--sync-ofac`). The Render Cron Job command and daily schedule are written down in [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md), but the job is not created yet, IRS and SAM.gov downloads are not automated, and counsel has not reviewed the cadence | Pending sign-off |
+| `privacy_review` | A GDPR and CCPA privacy review covering the data map, retention, and notices, and confirming that nothing personal goes on-chain. Not reviewed by counsel yet. Data map for counsel: [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md) | Pending sign-off |
 
 ## 4. Operational and oracle gates
 
 | Gate | What it needs | Status |
 | --- | --- | --- |
-| `live_intake_database_turnstile` | A live database with encrypted application intake and Cloudflare Turnstile in production. The code is merged, but the production keys, migration, and site key still need to be set and checked | Pending sign-off |
-| `production_monitoring` | Production monitoring and alerting for API health, the ledger, escrow expiry, and oracle liveness, with an on-call owner. Health probes are built (`backend/src/monitoring.js`, `GET /v1/monitoring/status`), but no external monitor, alert routing, or on-call owner is in place yet | Pending sign-off |
+| `live_intake_database_turnstile` | A live database with encrypted application intake and Cloudflare Turnstile in production. Checked live on 30 November 2026: `GET https://api.verichar.net/v1/monitoring/status` reports `database: ok` (Render Postgres, migrations applied at boot), `application_data_key_valid: true` (AES-256-GCM), and `turnstile_secret_key: true`; `verichar.net` serves Turnstile site key `0x4AAAAAAGaifTetgq1SppMC`. Still XRPL Testnet only | Verified (production configuration) |
+| `production_monitoring` | Production monitoring and alerting for API health, the ledger, escrow expiry, and oracle liveness, with an on-call owner. Health probes are built and live (`backend/src/monitoring.js`, `GET /v1/monitoring/status`). The escrow-expiry watchdog, oracle-liveness and signer-list drift monitor, and secret-free alert payload are built and tested on live Testnet (`evaluateEscrowExpiries`, `evaluateOracleAccountHealth`, `buildAlertPayload`; CLI `npm run monitor:watch`). No external uptime monitor, scheduled watch job, alert routing, or on-call owner is in place yet | Pending sign-off |
 | `oracle_partner_and_pod_pilot` | At least one large-vendor oracle partner (Tier 1) and one small-vendor proof-of-delivery pilot (Tier 2), signed off. No vendor relationship is claimed today | Pending sign-off |
 | `founder_signoff` | Written sign-off by Briann Salatos (Brianne Salato), given last and only after every other gate is closed | Pending sign-off |
+
+## External sign-off packets
+
+These documents prepare outside reviewers. None of them is a completed review, and none of them closes a gate by itself.
+
+- [`SECURITY_AUDIT_SCOPE.md`](SECURITY_AUDIT_SCOPE.md): file-by-file codebase map, non-custodial invariants, threat model, and penetration-test rules of engagement.
+- [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md): witnessed hardware key ceremony for the two independent oracle signers, with a witness log template.
+- [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md): every Postgres table, encryption at rest, the hash-only memo proof, sub-processors, proposed retention, and the data-request procedure.
 
 ## How vendor verification works (plain English)
 
