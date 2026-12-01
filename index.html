@@ -238,6 +238,23 @@ td:nth-child(2),th:nth-child(2){text-align:right}
 .cap-list li{padding:8px 0;border-top:1px solid rgba(243,223,165,.25);color:var(--soft);font-size:14px}
 .cap-list b{display:block;color:var(--ink);font-size:15px}
 .cap-list .stat{margin-top:4px}
+
+.dust{margin-top:20px;padding:18px 18px 16px;border:1px solid rgba(212,175,55,.5);border-radius:16px;background:linear-gradient(180deg,rgba(227,193,111,.1),rgba(6,23,43,.42));box-shadow:inset 0 1px 0 rgba(243,223,165,.16),0 0 28px rgba(212,175,55,.08)}
+.dust-kicker{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px;color:var(--muted);font-size:13px}
+.dust h3{margin:0 0 10px;color:var(--gold);font:600 clamp(22px,4vw,28px)/1.2 'Newsreader',Georgia,serif;letter-spacing:-.02em}
+.dust h4{margin:16px 0 6px;color:var(--goldsoft);font:600 17px/1.3 'Newsreader',Georgia,serif}
+.dust p{color:var(--soft);font-size:15px}
+.dust p+p{margin-top:8px}
+.dust a{color:var(--goldsoft);text-decoration:none;border-bottom:1px solid rgba(212,175,55,.4);overflow-wrap:anywhere}
+.dust a:hover{color:var(--gold);border-bottom-color:var(--gold)}
+.sources{margin-top:22px;padding:16px 18px 14px;border:1px solid rgba(212,175,55,.45);border-radius:14px;background:linear-gradient(180deg,rgba(227,193,111,.08),rgba(6,23,43,.45));box-shadow:inset 0 1px 0 rgba(243,223,165,.16),0 0 24px rgba(212,175,55,.08)}
+.sources h3{margin:0 0 6px;color:var(--gold);font:600 18px/1.25 'Newsreader',Georgia,serif;letter-spacing:.01em}
+.sources-lead{color:var(--muted);font-size:13px;margin:0 0 8px}
+.sources ul{list-style:none;padding:0;margin:0}
+.sources li{padding:8px 0;border-top:1px solid rgba(243,223,165,.22);color:var(--soft);font-size:14px;overflow-wrap:anywhere}
+.sources li:first-child{border-top:0;padding-top:2px}
+.sources a{color:var(--goldsoft);text-decoration:none;border-bottom:1px solid rgba(212,175,55,.35)}
+.sources a:hover{color:var(--gold);border-bottom-color:var(--gold)}
 @media (min-width:900px){
   main{padding:20px 32px 24px}
   .hero img{max-height:min(32vh,240px)}
@@ -288,7 +305,17 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <p class="sim"><strong>Simulation only.</strong> No wallet, XRPL transaction, charity verification, proof upload, or payment occurs.</p>
    </div>
   </section>
-  <section class="view" id="who" hidden><div class="card"><h2>Who we are</h2><p>Traditional donations often disappear into a black box. Large sums leave the donor’s hands, yet almost no one can see exactly how, when, or whether those funds were used for their intended purpose. Annual reports arrive later. By then the trail is already gone.</p><p>We built VeriChar because accountability should not be an afterthought. It should be written into the ledger itself.</p><p>Large organizations sometimes treat philanthropy as a public-relations exercise. Conditional escrows change that. The platform does not ask anyone to trust a promise. It locks the funds until the charity hits a verified milestone. Both sides are protected: the organization only releases money when the work is done, and the charity can show clear, public proof that it was done.</p><p>Too much donated money is lost to intermediary fees, administration, and compliance overhead. By removing the middleman custodian entirely, more of every dollar can reach the ground.</p><p>Brianne Salato founded and architects VeriChar. She had no background in finance, crypto, XRPL, geopolitics, or software. She kept following the same pattern until the truth was unavoidable: the problem was not generosity. The problem was the exploitation of it. The need was as real as the charities it serves. She built this because the answer was clear—code must enforce integrity where trust has failed.</p><p>VeriChar is a hands-on, founder-led project. The software should make its rules visible and its limits clear. The public experience is a simulation, while Testnet work exercises the ledger flows. The project is being built transparently, one verifiable step at a time.</p></div></section>
+  <section class="view" id="who" hidden><div class="card"><h2>Who we are</h2><p>Traditional donations often disappear into a black box. Large sums leave the donor’s hands, yet almost no one can see exactly how, when, or whether those funds were used for their intended purpose. Annual reports arrive later. By then the trail is already gone.</p><p>We built VeriChar because accountability should not be an afterthought. It should be written into the ledger itself.</p><p>Large organizations sometimes treat philanthropy as a public-relations exercise. Conditional escrows change that. The platform does not ask anyone to trust a promise. It locks the funds until the charity hits a verified milestone. Both sides are protected: the organization only releases money when the work is done, and the charity can show clear, public proof that it was done.</p><p>Too much donated money is lost to intermediary fees, administration, and compliance overhead. By removing the middleman custodian entirely, more of every dollar can reach the ground.</p><p>Brianne Salato founded and architects VeriChar. She had no background in finance, crypto, XRPL, geopolitics, or software. She kept following the same pattern until the truth was unavoidable: the problem was not generosity. The problem was the exploitation of it. The need was as real as the charities it serves. She built this because the answer was clear—code must enforce integrity where trust has failed.</p><p>VeriChar is a hands-on, founder-led project. The software should make its rules visible and its limits clear. The public experience is a simulation, while Testnet work exercises the ledger flows. The project is being built transparently, one verifiable step at a time.</p>
+    <aside class="sources" aria-labelledby="sources-who">
+     <h3 id="sources-who">Verified Sources &amp; Further Reading</h3>
+     <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
+     <ul>
+     <li><a href="https://givingusa.org/giving-usa-charitable-giving-rose-to-617-20-billion-in-2025-surpassing-the-600-billion-mark-for-the-first-time/" target="_blank" rel="noopener noreferrer">Giving USA 2026: The Annual Report on Philanthropy for the Year 2025</a> — Giving USA Foundation, researched and written by the Indiana University Lilly Family School of Philanthropy, estimates U.S. charitable giving at $617.20 billion in 2025, up 5.7% in current dollars (3.0% after inflation).</li>
+     <li><a href="https://www.irs.gov/charities-non-profits/form-990-resources-and-tools" target="_blank" rel="noopener noreferrer">IRS Form 990 Resources and Tools</a> — The Internal Revenue Service’s official guide to the Form 990 series, the public annual return most tax-exempt organizations use to report activities and finances.</li>
+     <li><a href="https://candid.org/about/our-data/" target="_blank" rel="noopener noreferrer">Candid — About our data</a> — Candid (which includes GuideStar) explains how it compiles nonprofit profiles from IRS filings and other public sources so donors can inspect organizations independently of marketing claims.</li>
+     </ul>
+    </aside>
+   </div></section>
   <section class="view" id="what" hidden>
    <div class="card">
     <h2>What we are building</h2>
@@ -310,6 +337,15 @@ td:nth-child(2),th:nth-child(2){text-align:right}
      <li><code>EscrowFinish</code> pays the vendor directly. If confirmation never arrives, anyone can cancel the expired escrow after the deadline, and the funds return to the donor.</li>
     </ol>
     <p><b>Where we are today.</b> The public site is a simulation, and the escrow lifecycle is exercised on XRPL Testnet. No real donations or Mainnet funds are handled. Application review is not IRS certification.</p>
+    <aside class="sources" aria-labelledby="sources-what">
+     <h3 id="sources-what">Verified Sources &amp; Further Reading</h3>
+     <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
+     <ul>
+     <li><a href="https://xrpl.org/docs/concepts/payment-types/escrow" target="_blank" rel="noopener noreferrer">xrpl.org — Escrow</a> — Official XRP Ledger documentation for time-based and conditional escrows, including crypto-condition release and cancellation after an expiry.</li>
+     <li><a href="https://xrpl.org/docs/tutorials/payments/send-a-conditional-escrow" target="_blank" rel="noopener noreferrer">xrpl.org — Send a Conditional Escrow</a> — Step-by-step protocol tutorial for creating a PREIMAGE-SHA-256 conditional escrow and finishing it with the matching fulfillment — the same primitive VeriChar exercises on Testnet.</li>
+     <li><a href="https://www.irs.gov/publications/p526" target="_blank" rel="noopener noreferrer">IRS Publication 526, Charitable Contributions</a> — Official IRS guidance on which gifts may be deductible, which organizations qualify, and the records donors should keep. VeriChar does not issue deductions or tax receipts.</li>
+     </ul>
+    </aside>
    </div>
   </section>
   <section class="view" id="why" hidden>
@@ -336,6 +372,15 @@ td:nth-child(2),th:nth-child(2){text-align:right}
      <span aria-hidden="true">·</span>
      <a href="https://ripple.com/" target="_blank" rel="noopener noreferrer">ripple.com</a>
     </p>
+    <aside class="sources" aria-labelledby="sources-why">
+     <h3 id="sources-why">Verified Sources &amp; Further Reading</h3>
+     <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
+     <ul>
+     <li><a href="https://xrpl.org/docs/concepts/transactions/transaction-cost" target="_blank" rel="noopener noreferrer">xrpl.org — Transaction Cost</a> — The current minimum (reference) transaction cost for a standard transaction is 10 drops, equal to 0.00001 XRP, and may increase with network load. The XRP is destroyed, not paid to a validator as a tip.</li>
+     <li><a href="https://xrpl.org/docs/concepts/accounts/reserves" target="_blank" rel="noopener noreferrer">xrpl.org — Reserves</a> — Documents the two-part XRP reserve: a Mainnet base reserve of 1 XRP per account and an owner reserve of 0.2 XRP per owned object, including escrows. These values can change through fee voting and should be read from the live ledger.</li>
+     <li><a href="https://xrpl.org/docs/concepts/tokens/decentralized-exchange" target="_blank" rel="noopener noreferrer">xrpl.org — Decentralized Exchange</a> — Official overview of XRPL’s native order books, plus related pathfinding and auto-bridging, which allow a signed payment to convert currencies in a single ledger transaction without a custodial intermediary.</li>
+     </ul>
+    </aside>
    </div>
   </section>
   <section class="view" id="trans" hidden><div class="card"><h2>Transparency</h2><p>VeriChar is actively developed. Its XRPL domain-linked accounts are on Mainnet and Testnet; backend escrow integration is exercised on Testnet. The public giving flow remains a simulation.</p></div></section>
@@ -371,6 +416,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
      <li><span><b>Platform support donations</b><small>Donations to VeriChar itself, trackable as the system matures.</small></span><span class="stat road">As the system matures</span></li>
      <li><span><b>Yield for Good and institutional tooling</b><small>A planned endowment option and further enterprise tooling. Yield for Good is not live and would turn on only after the XRPL Lending Protocol has a proven safety record and after independent audit and legal sign-off. Lending carries real risk, including loss of principal. VeriChar promises no yield.</small></span><span class="stat road">Roadmap · Testnet-first</span></li>
     </ul>
+    <p class="sim">For leftover balances, XRPL reserve mechanics, and a clear split between what is live today and any future regulated endowment idea, see <a href="#crypto-dust" data-go="donors">Crypto Dust, Scaling &amp; Yield</a> in the Donors tab.</p>
     <p class="honest"><b>Rejected by design.</b> No default percentage fees on vendor payouts. No opaque pooling of donor funds inside VeriChar. No model in which VeriChar holds funds, keys, or fulfillments.</p>
     <h3>Why it scales globally</h3>
     <p>XRPL’s native liquidity can bridge currencies in seconds across borders, so donors can give in RLUSD or other currencies without VeriChar ever holding customer funds or taking on custodial balance-sheet risk. Today each gift locks in native XRP conditional escrow; once the RLUSD issuer enables trust line locking, the gift itself can stay in RLUSD.</p>
@@ -499,6 +545,15 @@ td:nth-child(2),th:nth-child(2){text-align:right}
      <li><a href="LEGAL_AND_AUDIT_BRIEFING.md">Legal and audit briefing</a></li>
     </ul>
     <div class="btns"><button class="ghost" type="button" data-open-portal>Open Enterprise Analytics</button><button class="cta" type="button" data-track="enterprise">Join as a corporation</button></div>
+    <aside class="sources" aria-labelledby="sources-biz">
+     <h3 id="sources-biz">Verified Sources &amp; Further Reading</h3>
+     <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
+     <ul>
+     <li><a href="https://stripe.com/pricing" target="_blank" rel="noopener noreferrer">Stripe — Pricing &amp; Fees</a> — Published U.S. standard pricing of 2.9% + 30¢ per successful domestic card transaction, a widely used card-processing benchmark. This is Stripe’s list price, not a VeriChar fee; VeriChar charges 0% on gifts.</li>
+     <li><a href="https://remittanceprices.worldbank.org/homepage" target="_blank" rel="noopener noreferrer">World Bank — Remittance Prices Worldwide</a> — The World Bank’s official remittance-price site reports that, globally, sending remittances costs an average of 6.36% of the amount sent, and points to its September 2025 (Q3 2025) report for further detail.</li>
+     <li><a href="https://www.federalreserve.gov/newsevents/pressreleases/other20260701a.htm" target="_blank" rel="noopener noreferrer">Federal Reserve — 2025 Payments Study, initial findings</a> — Board of Governors press release (July 1, 2026) on the 2025 triennial payments study: 236.6 billion noncash payments in 2024, with cards accounting for over three-quarters of payments by number and ACH for almost three-quarters by value.</li>
+     </ul>
+    </aside>
    </div>
   </section>
   <section class="view" id="charities" hidden>
@@ -546,6 +601,15 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <h3>VeriChar Verified directory</h3>
     <p class="sec-lead">Public profiles appear only after review and with the charity’s consent. Wallet-based giving is not enabled yet.</p>
     <div id="charityDirectory" class="directory-list" aria-live="polite"><p class="form-status">Loading verified profiles…</p></div>
+    <aside class="sources" aria-labelledby="sources-charities">
+     <h3 id="sources-charities">Verified Sources &amp; Further Reading</h3>
+     <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
+     <ul>
+     <li><a href="https://give.org/bbb-standards-for-charity-accountability" target="_blank" rel="noopener noreferrer">BBB Wise Giving Alliance — 20 Standards for Charity Accountability</a> — Give.org publishes 20 accountability standards covering governance and oversight, effectiveness, finances, and fundraising solicitations, and reports whether each standard is met, not met, or unable to be verified.</li>
+     <li><a href="https://www.charitynavigator.org/about-us/our-methodology/ratings/" target="_blank" rel="noopener noreferrer">Charity Navigator — How We Rate Charities</a> — Official methodology: eligible U.S. 501(c)(3) public charities receive a 0–100 Encompass score and a zero- to four-star rating based on IRS Form 990 filings and, for a complete rating, data submitted through Charity Navigator’s portal.</li>
+     <li><a href="https://www.irs.gov/charities-non-profits/exempt-organizations-business-master-file-extract-eo-bmf" target="_blank" rel="noopener noreferrer">IRS Exempt Organizations Business Master File (EO BMF)</a> — The Service’s bulk extract of tax-exempt organizations, which VeriChar’s Testnet verification flow uses to check a 501(c)(3) listing under a stated EIN. A match is a public-record check, not an IRS determination letter.</li>
+     </ul>
+    </aside>
    </div>
   </section>
   <section class="view" id="vendors" hidden>
@@ -589,6 +653,15 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <p class="honest">A valid signature proves who signed what, not that they told the truth. That is why two independent confirmations are required, and why an unconfirmed escrow returns to the donor.</p>
     <div class="btns"><button class="cta" type="button" data-track="vendor">Join the waitlist as a vendor</button></div>
     <p class="spec-link">Sources and reason codes: <a href="https://api.verichar.net/v1/verification-standards" target="_blank" rel="noopener noreferrer">/v1/verification-standards</a> · <a href="https://open.gsa.gov/api/sam-entity-extracts-api/" target="_blank" rel="noopener noreferrer">SAM.gov extracts</a></p>
+    <aside class="sources" aria-labelledby="sources-vendors">
+     <h3 id="sources-vendors">Verified Sources &amp; Further Reading</h3>
+     <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
+     <ul>
+     <li><a href="https://open.gsa.gov/api/sam-entity-extracts-api/" target="_blank" rel="noopener noreferrer">GSA — SAM.gov Entity Extracts API</a> — Official U.S. General Services Administration documentation for SAM.gov entity extracts, used to screen whether a vendor is excluded, debarred, or suspended.</li>
+     <li><a href="https://ofac.treasury.gov/specially-designated-nationals-and-blocked-persons-list-sdn-human-readable-lists" target="_blank" rel="noopener noreferrer">U.S. Treasury OFAC — Specially Designated Nationals (SDN) List</a> — The authoritative sanctions list used to screen legal names, aliases, and listed digital-currency addresses. A screen is a snapshot against published identifiers, not a government clearance.</li>
+     <li><a href="https://www.fincen.gov/news/news-releases/fincen-and-federal-banking-agencies-clarify-bsa-due-diligence-expectations" target="_blank" rel="noopener noreferrer">FinCEN — BSA due diligence expectations for charities and nonprofits</a> — FinCEN and the federal banking agencies clarify that charities and nonprofits are not automatically high-risk and that financial institutions should apply a risk-based Bank Secrecy Act approach rather than a blanket prohibition.</li>
+     </ul>
+    </aside>
    </div>
   </section>
   <section class="view" id="donors" hidden>
@@ -597,10 +670,33 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <p>Give to a specific need and keep control the whole time. Your own wallet locks the gift in an XRPL conditional escrow (<code>EscrowCreate</code>) payable only to the verified vendor. If delivery is never verified, <code>EscrowCancel</code> returns 100% of the escrowed amount to you. Free for donors: 0% VeriChar fee.</p>
     <ul class="check-list">
      <li><span><b>Conditional escrow giving</b><small>Proof before payment, paid to the vendor. If confirmation never arrives, <code>EscrowCancel</code> returns the funds after the deadline.</small></span><span class="stat built">Built · Testnet</span></li>
-     <li><span><b>From Dust to Dreams</b><small>Spare crypto dust and opt-in round-ups collect in your own wallet, tracked openly, until they reach a gift-sized amount; then you sign one escrow for a verified need. VeriChar never holds the dust.</small></span><span class="stat road">Roadmap</span></li>
+     <li><span><b>From Dust to Dreams</b><small>Spare crypto dust and opt-in round-ups collect in your own wallet, tracked openly, until they reach a gift-sized amount; then you sign one escrow for a verified need. VeriChar never holds the dust. <a href="#crypto-dust">Read the full Crypto Dust, Scaling &amp; Yield section.</a></small></span><span class="stat road">Roadmap</span></li>
      <li><span><b>Yield for Good</b><small>An endowment option: your principal could sit in an XRPL vault in your own name while only the yield funds verified needs.</small></span><span class="stat road">Roadmap · Testnet-first</span></li>
     </ul>
     <p class="honest"><b>Yield for Good is not live.</b> It will turn on only after the XRPL Lending Protocol has a proven safety record and after independent audit and legal sign-off. Lending carries real risk, including loss of principal, and VeriChar promises no yield. Funds inside an escrow stay locked and never earn yield.</p>
+    <article class="dust" id="crypto-dust">
+     <p class="dust-kicker"><span class="stat road">Roadmap · Testnet-first</span> Leftover balances, why XRPL fees make aggregation feasible, and how any future yield would work only after regulation and consent.</p>
+     <h3>Crypto Dust, Scaling &amp; Yield</h3>
+     <p>This is the deeper look at VeriChar’s planned <b>From Dust to Dreams</b> path — and, just as important, what it is not doing today. The public site remains a simulation, ledger flows are exercised on XRPL Testnet only, and VeriChar does not hold donor dust, keys, or live funds.</p>
+
+     <h4>What crypto dust is</h4>
+     <p>In everyday wallets and exchanges, “dust” is a leftover balance too small to move or trade on its own. Coinbase, for example, describes dust as a small amount of cryptocurrency under the minimum tradable limit that remains after a transaction, and generally treats amounts valued at less than $0.02 in local currency as dust. The same pattern appears after swaps, withdrawals, staking rewards, airdrops, or rounding: tiny fractional balances sit idle because, on high-fee networks, the cost of a transfer can exceed the balance itself. Individually they look trivial. Across large numbers of retail accounts they can become a meaningful pool — but only if moving and combining them does not consume the value.</p>
+
+     <h4>Why XRPL makes dust viable</h4>
+     <p>The XRP Ledger’s reference transaction cost is 10 drops — 0.00001 XRP — and is designed to rise with network load rather than stay fixed. That is a fraction of a cent at ordinary XRP prices, which is why sweeping many micro-amounts can remain economical on XRPL when the same sweep on a congested high-fee chain would not. On Ethereum, a standard transfer already consumes 21,000 units of gas, and the fee equals gas used times a demand-driven base fee plus tip; when demand spikes, that fee can dwarf a dust-sized balance. XRPL also has native pathfinding and a decentralized exchange, so an opt-in sweep can convert leftover tokens toward a gift asset in a single payment path, then lock the result in escrow, without VeriChar taking custody.</p>
+     <p>Reserves are the honest offset. xrpl.org documents a Mainnet <b>base reserve of 1 XRP</b> per account and an <b>owner reserve of 0.2 XRP</b> per owned ledger object — including each open escrow. Those settings can change through validator fee voting; they should be read from the live ledger, not treated as permanent. Reserved XRP cannot be sent to others while it is reserved, though it may be used to pay transaction fees. Spendable dust <em>above</em> the reserve can be moved cheaply. Dust that would take an account below its reserve cannot be fully swept without first deleting owned objects or the account itself, and <code>AccountDelete</code> carries a much higher special transaction cost of 200,000 drops (0.2 XRP). Any “sweep my dust” design has to respect those mechanics, or it would strand funds or over-promise what a small balance can actually do.</p>
+     <p class="sim">Fee and reserve figures above are taken from xrpl.org. The documentation also shows how to confirm live values with <code>server_info</code> or <code>server_state</code>. A Mainnet reading at the time this section was written showed a 0.00001 XRP base fee, a 1 XRP base reserve, and a 0.2 XRP incremental reserve, matching the published Mainnet figures. Always re-check, because validators can vote to change them.</p>
+
+     <h4>How it scales</h4>
+     <p>The planned path is opt-in, never silent: an exchange or self-custody wallet “sweep my dust” control, a checkout round-up at the point of a larger gift, and, later, corporate matching on those same micro-amounts. Balances would collect in the <b>donor’s own wallet</b>, tracked openly, until they reach a gift-sized threshold. Only then would the donor sign one conditional XRPL <code>EscrowCreate</code> for a verified, itemized need. Batching many tiny leftovers into a single escrow keeps network overhead close to the reference fee, plus the temporary 0.2 XRP owner reserve, which is returned when the escrow finishes or is cancelled.</p>
+     <p>Aggregation does not relax the proof rule. Every escrowed gift — whether it began as dust, a round-up, or a large grant — still requires an itemized invoice and cryptographic proof of delivery before <code>EscrowFinish</code> can release funds to the named vendor. If confirmation never arrives, <code>EscrowCancel</code> returns 100% of the escrowed amount to the donor. VeriChar never holds the dust. This sweep-and-escrow path is a roadmap item; it is not live.</p>
+     <p class="sim">A related planning view is in the <a href="#estimator">illustrative estimator</a> below. The sustainability context, including why gifts themselves stay at a 0% platform fee, is in <a href="#" data-go="biz">Business model</a>. Neither tool is a VeriChar result or a promise of funds raised.</p>
+
+     <h4>Yield and treasury — what is true today, and what would take more</h4>
+     <p><b>Today:</b> VeriChar is a Testnet-only prototype. The intended gift is a non-custodial conditional escrow in native XRP. There are no live donor funds in this product, and VeriChar generates no yield. Funds inside an escrow stay locked and never earn yield. The public experience is a simulation.</p>
+     <p><b>In a future, opt-in, regulated structure — not now:</b> some donors or institutions may want idle balances, or long-dated disaster-reserve tranches, to sit in a transparent, licensed fiduciary or custodial arrangement, or in a regulated tokenized treasury instrument, with only consented yield (if any) directed to verified needs. The existing “Yield for Good” idea on this page is one such roadmap sketch: principal could remain in an XRPL vault in the donor’s own name, and would turn on only after the XRPL Lending Protocol has a proven safety record and after independent audit and legal sign-off. Lending carries real risk, including loss of principal.</p>
+     <p class="honest"><b>No yield is promised, and none is active.</b> Any yield-bearing or pooled custodial mechanism would require appropriate legal and regulatory counsel, any required licensing, and explicit donor consent. It is not part of the current non-custodial escrow architecture. VeriChar will not publish an APY, a target rate, or a back-tested return. The estimator’s yield line uses only the hypothetical rate you type.</p>
+    </article>
     <div class="estimator" id="estimator">
      <p><b>Planning estimator</b> <span class="stat road">Illustrative only</span></p>
      <p class="sim">Runs in your browser. Nothing is sent or saved, and none of these numbers are VeriChar results.</p>
@@ -634,6 +730,16 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <p class="honest"><b>What is and is not live.</b> These rails run on XRPL Testnet only, and live giving is still closed. VeriChar has no partnership with Xaman, MoonPay, Coinbase, or Ripple, and these adapters stay unconfigured until signed partner accounts and keys exist. On-ramp providers run their own identity checks and fees. VeriChar uses the open XRP Ledger, not Ripple Payments (formerly On-Demand Liquidity), which serves licensed financial institutions. VeriChar escrows XRP today; token escrow (XLS-85) is enabled on the XRP Ledger but is not built into VeriChar yet.</p>
     <p class="sim">Machine-readable details: <a href="https://api.verichar.net/v1/donation-rails" rel="noopener">api.verichar.net/v1/donation-rails</a> · <a href="DONATION_RAILS.md">DONATION_RAILS.md</a></p>
    </div>
+    <aside class="sources" aria-labelledby="sources-donors">
+     <h3 id="sources-donors">Verified Sources &amp; Further Reading</h3>
+     <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
+     <ul>
+     <li><a href="https://www.fidelitycharitable.org/insights/2026-giving-report.html" target="_blank" rel="noopener noreferrer">Fidelity Charitable 2026 Giving Report</a> — Fidelity Charitable reports that donors contributed $362 million in cryptocurrency in 2025, and that cryptocurrency donations since 2015 have reached $1.7 billion. These are Fidelity Charitable’s donor-advised-fund figures, not VeriChar results.</li>
+     <li><a href="https://thegivingblock.com/annual-report/" target="_blank" rel="noopener noreferrer">The Giving Block 2026 Annual Report on Crypto Philanthropy</a> — The Giving Block reports that it processed over $100 million in cryptocurrency donations in 2025 (its largest year, up 66% from 2024) and over $300 million since its 2018 founding, with an average crypto gift size of $11,019.</li>
+     <li><a href="https://help.coinbase.com/en/coinbase/trading-and-funding/sending-or-receiving-cryptocurrency/remove-dust" target="_blank" rel="noopener noreferrer">Coinbase Help — Remove crypto dust from your account</a> — A major exchange’s definition of dust: a small amount of cryptocurrency under the minimum tradable limit remaining after a transaction, generally any amount valued at less than $0.02 in local currency.</li>
+     <li><a href="https://www.irs.gov/publications/p526" target="_blank" rel="noopener noreferrer">IRS Publication 526, Charitable Contributions</a> — Official rules on deductibility, qualified organizations, and donor records. Joining VeriChar’s waitlist or locking a Testnet escrow is not a tax receipt.</li>
+     </ul>
+    </aside>
   </section>
   <section class="view" id="verify" hidden>
    <div class="card">
@@ -687,6 +793,14 @@ td:nth-child(2),th:nth-child(2){text-align:right}
      <div class="btns"><button class="cta" id="applicationSubmit" type="submit">Join the waitlist</button></div>
      <p id="applicationStatus" class="form-status" role="status" aria-live="polite"></p>
     </form>
+    <aside class="sources" aria-labelledby="sources-verify">
+     <h3 id="sources-verify">Verified Sources &amp; Further Reading</h3>
+     <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
+     <ul>
+     <li><a href="https://developers.cloudflare.com/turnstile/" target="_blank" rel="noopener noreferrer">Cloudflare Turnstile documentation</a> — Official documentation for the bot-prevention widget used on this waitlist. Turnstile is designed to distinguish people from automated traffic without a traditional CAPTCHA puzzle.</li>
+     <li><a href="https://www.cloudflare.com/turnstile-privacy-policy/" target="_blank" rel="noopener noreferrer">Cloudflare Turnstile Privacy Addendum</a> — Cloudflare’s privacy terms for Turnstile, including that the service is used to detect and block bots and is not a VeriChar product. Review this policy together with VeriChar’s own waitlist consent language and privacy data map.</li>
+     </ul>
+    </aside>
    </div>
   </section>
 </main>
@@ -739,7 +853,7 @@ if(flowVideo){
     }
   });
 }
-function show(id){
+function show(id, opts){
   if(id!=='why')stopWhyVideo();
   if(flowVideo){
     if(id==='what'&&!flowAutoplayComplete)flowVideo.play().catch(()=>{flowVideo.controls=true});
@@ -747,9 +861,24 @@ function show(id){
   }
   views.forEach(v=>v.hidden=v.id!==id);
   tabs.forEach(t=>{if(t.dataset.v===id)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current')});
-  $('main').scrollTop=0;
+  const anchor=(opts&&opts.anchor)||'';
+  if(anchor){
+    const el=document.getElementById(anchor);
+    if(el)requestAnimationFrame(()=>el.scrollIntoView({behavior:'smooth',block:'start'}));
+    else $('main').scrollTop=0;
+  }else{
+    $('main').scrollTop=0;
+  }
 }
-$$('[data-v],[data-go]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();show(b.dataset.v||b.dataset.go)}));
+$$('[data-v],[data-go]').forEach(b=>b.addEventListener('click',e=>{
+  e.preventDefault();
+  const id=b.dataset.v||b.dataset.go;
+  const href=b.getAttribute('href')||'';
+  const anchor=b.dataset.anchor||(href.charAt(0)==='#'&&href.length>1?href.slice(1):'');
+  if(anchor)history.replaceState(null,'','#'+anchor);
+  else if(location.hash==='#crypto-dust')history.replaceState(null,'',location.pathname+location.search);
+  show(id,{anchor});
+}));
 const S=[
   {t:'A charity lists a need',d:'A verified charity lists one itemized need with a price and a named vendor.',s:'Listed',r:[['Charity','Northside Shelter'],['Need','4 cases of water'],['Price','$2,400']]},
   {t:'A donor funds it',d:'The gift locks in escrow on the XRP Ledger, with the vendor as the fixed destination.',s:'Locked',r:[['Escrow','$20 locked'],['Destination','Metro Supply Co.'],['No proof yet','Waiting for invoice']]},
@@ -1119,6 +1248,7 @@ function joinTrack(track){
 $$('[data-track]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();joinTrack(b.dataset.track)}));
 const joinHash=/^#join-(charity|vendor|donor|enterprise)$/.exec(location.hash);
 if(joinHash)joinTrack(joinHash[1]);
+if(location.hash==='#crypto-dust')show('donors',{anchor:'crypto-dust'});
   document.addEventListener('keydown',e=>{
   if(P.hidden)return;
   if(e.key==='Escape'){closeP();return}
