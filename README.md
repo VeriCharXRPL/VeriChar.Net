@@ -21,9 +21,9 @@ Working prototype. The public site is a simulation. Backend escrow helpers pass 
 
 ## Architecture direction
 
-Each verified 501(c)(3) receives a dedicated XRPL account under controlled multi-signature rules. Escrows on that account require dual proof (invoice + delivery) before funds can release to a vendor. This improves the path to tax compliance while preserving the pure verification model.
+Whitepaper v0.9 (draft, on the [`docs/whitepaper-v0.9`](https://github.com/VeriCharXRPL/VeriChar.Net/blob/docs/whitepaper-v0.9/verichar-whitepaper-v0.9.md) branch) is fully non-custodial: the donor creates a native XRPL conditional escrow from their own wallet, payable to the vendor for a listed need. Two independent oracles, neither operated by VeriChar, must both confirm before EscrowFinish releases funds. `CancelAfter` returns unfulfilled gifts to the donor. VeriChar never holds funds, keys, or fulfillments, and never co-signs.
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) and [verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md).
+See [ARCHITECTURE.md](./ARCHITECTURE.md) and [verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md) (previous dedicated-account model).
 
 ## Giving network (free)
 
@@ -36,6 +36,10 @@ Analytics for audits and CSR/impact reporting, tax-compliance workflows, and str
 ## XRPL Testnet verification
 
 Backend integration tests run on every push to `main` (GitHub Actions). Live **XRP Ledger Testnet** checks include faucet wallets, conditional EscrowCreate / EscrowFinish / EscrowCancel, fee formula per xrpl.org, vendor balance change, and reserve reads.
+
+Optional **audit memos** can be attached to those Testnet helper transactions. Each memo is a common XRPL `Memos` field (hex-encoded `MemoType` / `MemoFormat` / `MemoData`, 1 KB serialized limit per [xrpl.org common fields](https://xrpl.org/docs/references/protocol/transactions/common-fields)). MemoData is compact JSON with a schema version, event name, a SHA-256 hash of off-chain canonical data, and the code commit hash. Personal data is never written on-chain, only hashes. Product doors in `backend/src/compliance.js` remain closed; this is a Testnet helper, not a live donation trail.
+
+**Double-oracle release (whitepaper v0.9, Testnet).** A release account whose master key is disabled can only act when both oracle keys sign (`SignerListSet`, quorum 2). The escrow fulfillment is sealed with AES-256-GCM, bound to one escrow, and its key is split so neither oracle can recover it alone. A live Testnet test runs SignerListSet, a donor EscrowCreate, and a multi-signed EscrowFinish, and checks that one oracle alone is rejected. VeriChar holds no funds, keys, or fulfillments. See [ARCHITECTURE.md](./ARCHITECTURE.md#double-oracle-release-and-fulfillment-custody-whitepaper-v09).
 
 ## Hosting
 
