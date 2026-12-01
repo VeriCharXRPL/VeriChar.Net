@@ -36,6 +36,13 @@ const {
   buildMilestoneUpdate,
   listMilestones,
 } = require('./waitlistUpdates');
+const { assertNoSecretKeys } = require('./auditMemo');
+const { evaluateMainnetReadiness } = require('./mainnetReadiness');
+const {
+  evaluateVendorReleaseGate,
+  fetchEscrowFacts,
+  readVendorTrustConfig,
+} = require('./vendorVerification');
 
 function hashToken(token) {
   return createHash('sha256').update(token, 'utf8').digest();
@@ -167,6 +174,11 @@ function parseNetworkPath(pathname) {
   return null;
 }
 
+const VENDOR_VERIFY_ROUTE = /^\/v1\/networks\/([^/]+)\/vendor-verification\/verify$/;
+const CODE_HASH_RE = /^[a-fA-F0-9]{40}$|^[a-fA-F0-9]{64}$/;
+// Used only to evaluate the gate when no EscrowFinish is requested; never returned.
+const EVALUATION_ONLY_CODE_HASH = '0'.repeat(40);
+
 async function withTestnetClient(openTestnetClient, fn) {
   let client;
   try {
@@ -200,6 +212,9 @@ function createApiServer({
   applicationStore = createApplicationStore(),
   applicationDataKey,
   verifyApplication = verifyApplicationChallenge,
+  vendorTrust = readVendorTrustConfig(),
+  codeHash = process.env.RENDER_GIT_COMMIT,
+  now = Date.now,
 } = {}) {
   return http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -237,6 +252,95 @@ function createApiServer({
 
     if (request.method === 'GET' && url.pathname === '/v1/waitlist/milestones') {
       return sendJson(response, 200, listMilestones());
+    }
+
+    if (url.pathname === '/v1/mainnet/readiness') {
+      if (request.method !== 'GET') {
+        response.setHeader('allow', 'GET');
+        return sendJson(response, 405, { error: 'method_not_allowed' });
+      }
+      return sendJson(response, 200, evaluateMainnetReadiness());
+    }
+
+    const vendorVerify = VENDOR_VERIFY_ROUTE.exec(url.pathname);
+    if (vendorVerify) {
+      if (vendorVerify[1] !== 'testnet') {
+        return sendJson(response, 404, { error: 'network_unavailable' });
+      }
+      if (request.method !== 'POST') {
+        response.setHeader('allow', 'POST');
+        return sendJson(response, 405, { error: 'method_not_allowed' });
+      }
+      const body = await readBody(request);
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+        return sendJson(response, 400, { error: 'invalid_json_or_body_too_large' });
+      }
+      try {
+        assertNoSecretKeys(body, 'body');
+      } catch {
+        // Seeds, keys, preimages, and fulfillments are never accepted, not even to check.
+        return sendJson(response, 400, { error: 'secret_fields_not_accepted' });
+      }
+
+      const prepare = body.prepare_escrow_finish === true;
+      if (prepare && !(typeof codeHash === 'string' && CODE_HASH_RE.test(codeHash))) {
+        return sendJson(response, 503, { error: 'code_hash_unavailable' });
+      }
+      if (prepare && (typeof body.finisher !== 'string' || !xrpl.isValidClassicAddress(body.finisher))) {
+        return sendJson(response, 400, { error: 'invalid_finisher' });
+      }
+
+      let escrow = body.escrow;
+      let escrowSource = 'caller_supplied';
+      if (body.verify_on_ledger === true) {
+        const principal = authenticate(request, tokenRecords);
+        if (!principal) return sendJson(response, 401, { error: 'unauthorized' });
+        if (!principal.scopes.includes('ledger:read')) {
+          return sendJson(response, 403, { error: 'insufficient_scope' });
+        }
+        const owner = escrow && escrow.owner;
+        const sequence = escrow && escrow.sequence;
+        if (typeof owner !== 'string' || !xrpl.isValidClassicAddress(owner)
+          || !Number.isInteger(sequence) || sequence < 1) {
+          return sendJson(response, 400, { error: 'invalid_escrow' });
+        }
+        const lookup = await withTestnetClient(openTestnetClient, (client) => (
+          fetchEscrowFacts(client, { owner, sequence })
+        ));
+        if (lookup.error) return sendJson(response, 502, { error: lookup.error });
+        if (!lookup.value) return sendJson(response, 404, { error: 'escrow_not_found' });
+        escrow = lookup.value;
+        escrowSource = 'testnet_ledger';
+      }
+
+      const gate = evaluateVendorReleaseGate({
+        tier: body.tier,
+        proof: body.proof,
+        escrow,
+        finisher: prepare ? body.finisher : (escrow && escrow.owner),
+        codeHash: prepare ? codeHash : EVALUATION_ONLY_CODE_HASH,
+        trust: vendorTrust,
+        nowMs: now(),
+      });
+      const result = {
+        network: 'testnet',
+        tier: gate.tier,
+        release_authorized: gate.release_authorized,
+        reason: gate.reason,
+        verification: gate.verification || null,
+        escrow_source: escrowSource,
+        escrow: gate.escrow || null,
+        audit_event: gate.audit_event || null,
+        audit_data: gate.audit_data || null,
+        unsigned_escrow_finish: null,
+        fulfillment_required: gate.release_authorized ? true : null,
+        signed_by_verichar: false,
+        stored: false,
+      };
+      if (prepare && gate.release_authorized) {
+        result.unsigned_escrow_finish = gate.unsigned_escrow_finish;
+      }
+      return sendJson(response, 200, result);
     }
 
     if (request.method === 'POST' && url.pathname === '/v1/applications') {
