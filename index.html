@@ -12,7 +12,7 @@
 <meta name="publisher" content="VeriChar">
 <meta name="contact" content="VeriChar@proton.me">
 <meta name="application-name" content="VeriChar">
-<meta name="turnstile-site-key" content="">
+<meta name="turnstile-site-key" content="0x4AAAAAAGaifTetgq1SppMC">
 <link rel="me" href="https://x.com/VeriCharOnChain">
 <link rel="me" href="mailto:VeriChar@proton.me">
 <meta property="og:type" content="website">
@@ -60,8 +60,6 @@ header{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align
 @keyframes sparkle{0%,100%{opacity:.55;transform:scale(.8)}50%{opacity:1;transform:scale(1.15)}}
 nav{position:relative;z-index:2;background:var(--navy);border-bottom:2px solid var(--teal);width:100%}
 .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;overflow:visible;padding:0 6px;max-width:1100px;margin:0 auto}
-.r2 .tab:first-child{grid-column:2}
-.r2 .tab:last-child{grid-column:2 / span 2}
 .tabs::-webkit-scrollbar{display:none}
 .tab{width:100%;min-width:0;min-height:40px;border:0;background:none;color:#d9dee6;font:500 clamp(11px,1.35vw,15px)/1.15 'Instrument Sans',sans-serif;padding:7px clamp(2px,1vw,10px);border-radius:999px;cursor:pointer;white-space:normal;text-wrap:balance;animation:tabShimmer 4s ease-in-out infinite alternate}
 .r1 .tab{border-radius:0}
@@ -170,6 +168,36 @@ td:nth-child(2),th:nth-child(2){text-align:right}
 .pfoot{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:14px}
 .gbtn{padding:11px 20px;border-radius:10px;background:linear-gradient(135deg,#f8ebc2,var(--gold2));color:#1b1406;font:600 15px 'Instrument Sans',sans-serif;text-decoration:none}
 .note{flex:1;min-width:180px;color:var(--muted);font-size:12px}
+.pfoot .gbtn{border:0;cursor:pointer}
+.pm a{color:var(--teal)}
+.sec-lead{margin-top:4px;color:var(--muted);font-size:14px}
+.tier-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:14px}
+.tier{padding:14px;border:1px solid rgba(159,180,211,.22);border-radius:12px;background:rgba(6,23,43,.45)}
+.tier.verified{border-color:rgba(25,195,176,.55)}
+.tier h3{font-size:19px;line-height:1.2;margin-bottom:6px}
+.tier p,.tier li{font-size:15px}
+.tier ul{padding-left:20px;margin-top:8px}
+.tier li+li{margin-top:6px}
+.card h3{margin-top:16px;font-size:19px;line-height:1.2}
+.check-list{list-style:none;padding:0!important;margin-top:10px}
+.check-list li{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;padding:8px 0;border-top:1px solid rgba(159,180,211,.16)}
+.check-list li>span:first-child{flex:1;min-width:0}
+.check-list small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.check-list a{color:var(--teal)}
+.stat{flex:none;display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid currentColor;font:600 11px/1.3 'Instrument Sans',sans-serif;letter-spacing:.03em;text-transform:uppercase;white-space:nowrap}
+.stat.built{color:var(--teal)}.stat.review{color:#8fb4ff}.stat.rule{color:var(--soft)}.stat.road{color:var(--gold)}
+.honest{margin-top:12px;padding:10px 12px;border-left:2px solid var(--gold);background:rgba(243,223,165,.06);color:var(--soft);font-size:14px}
+.estimator{margin-top:12px;padding:14px;border:1px dashed rgba(243,223,165,.5);border-radius:12px}
+.estimator output{display:block;font:600 20px/1.2 'Newsreader',Georgia,serif;color:var(--gold)}
+.est-out{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin-top:12px}
+.est-out div{padding:8px;border-top:1px solid rgba(243,223,165,.35)}
+.est-out span{display:block;color:var(--muted);font-size:12px}
+.spec-link{margin-top:12px;font-size:13px;color:var(--muted)}
+.spec-link a{color:var(--teal)}
+.cap-list{list-style:none;padding:0;margin:12px 0}
+.cap-list li{padding:8px 0;border-top:1px solid rgba(243,223,165,.25);color:var(--soft);font-size:14px}
+.cap-list b{display:block;color:var(--ink);font-size:15px}
+.cap-list .stat{margin-top:4px}
 @media (min-width:900px){
   main{padding:20px 32px 24px}
   .hero img{max-height:min(32vh,240px)}
@@ -197,7 +225,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
    <button class="tab" data-v="who">Who we are</button><button class="tab" data-v="what">What we do</button><button class="tab" data-v="why">Why Ripple &amp; XRPL</button><button class="tab" data-v="charities">Charities</button>
   </div>
   <div class="tabs r2">
-   <button class="tab" data-v="verify">Waitlist</button><button class="tab" data-v="biz">Business model</button>
+   <button class="tab" data-v="vendors">Vendors</button><button class="tab" data-v="donors">Donors</button><button class="tab" data-v="verify">Waitlist</button><button class="tab" data-v="biz">Business model</button>
   </div>
 </nav>
 <main>
@@ -259,8 +287,129 @@ td:nth-child(2),th:nth-child(2){text-align:right}
   </section>
   <section class="view" id="trans" hidden><div class="card"><h2>Transparency</h2><p>VeriChar is actively developed. Its XRPL domain-linked accounts are on Mainnet and Testnet; backend escrow integration is exercised on Testnet. The public giving flow remains a simulation.</p></div></section>
   <section class="view" id="sec" hidden><div class="card"><h2>Legal and compliance</h2><p>Ledger controls support transparent records and accountable fund flows. Charity qualification, applicable law, and professional legal and tax review remain essential to deployment.</p></div></section>
-  <section class="view" id="biz" hidden><div class="card"><h2>Business model</h2><p><b>VeriChar Conditional Escrow.</b> A verified 501(c)(3) gets its own XRPL account and a dedicated lock for each need. Donors and corporations can audit every release by record, not just by claim.</p><p><b>Free for donors, charities, and vendors.</b> There is no settlement fee on the giving flow and no 1% vendor takerate.</p><p><b>Tax compliance remains with the charity.</b> The ledger trail supports substantiation and donor records, but VeriChar does not issue deductions, file returns, or act as a donor-advised fund.</p><p><b>Enterprise SaaS.</b> The same proof-backed trails can be packaged for audit support, compliance workflows, and reporting services.</p></div></section>
-  <section class="view" id="charities" hidden><div class="card"><h2>Verified charities</h2><p>Public profiles appear after an internal review and with the charity’s consent. “Verified” is VeriChar’s review status, not an IRS certification. Wallet-based giving is not enabled yet.</p><div id="charityDirectory" class="directory-list" aria-live="polite"><p class="form-status">Loading verified profiles…</p></div></div></section>
+  <section class="view" id="biz" hidden><div class="card"><h2>Business model</h2><p><b>VeriChar Conditional Escrow.</b> Each gift is the donor’s own XRPL conditional escrow for one itemized need, payable only to the vendor. Nobody holds the funds; the ledger locks them. Donors and corporations can audit every release by record, not just by claim.</p><p><b>Free for donors, charities, and vendors.</b> There is no settlement fee on the giving flow and no 1% vendor takerate.</p><p><b>Tax compliance remains with the charity.</b> The ledger trail supports substantiation and donor records, but VeriChar does not issue deductions, file returns, or act as a donor-advised fund.</p><p><b>Corporate &amp; Enterprise Analytics.</b> The paid, transparent revenue model: verifiable ESG / CSR reporting, credential audit trails, auditor-ready exports, and employee matching built on the same proof-backed trails.</p><div class="btns"><button class="ghost" type="button" data-open-portal>Open Enterprise Analytics</button></div></div></section>
+  <section class="view" id="charities" hidden>
+   <div class="card">
+    <h2>Charities</h2>
+    <p>Ask for exactly what you need. Every gift is locked in the donor’s own XRPL conditional escrow and paid straight to the vendor that delivers it. Charities never touch raw cash, and any escrow that is not released returns to the donor automatically.</p>
+    <div class="tier-grid">
+     <div class="tier">
+      <h3>Open model</h3>
+      <p>Anyone can start a need page and ask for a specific reason, in their own words. Donors choose.</p>
+      <ul>
+       <li>A clear, itemized need: what, how many, the price, and the named vendor.</li>
+       <li>The vendor’s XRPL address is the only place funds can ever go.</li>
+       <li>No VeriChar Verified badge. Gifts to open pages or to individuals are generally not tax-deductible.</li>
+      </ul>
+      <p class="sim"><span class="stat road">Roadmap</span> The need-listing portal is not live yet.</p>
+     </div>
+     <div class="tier verified">
+      <h3>VeriChar Verified <span class="verified-badge">On-chain credential</span></h3>
+      <p>For registered 501(c)(3) charities. VeriChar Verified asks for more, and checks it against public government records — no paid KYC vendor.</p>
+      <ul>
+       <li><b>Legal name and EIN</b>, encrypted off-chain.</li>
+       <li><b>XRPL account</b>, proven with a wallet signature.</li>
+       <li><b>Official website</b>, proven with a DNS or <code>/.well-known/</code> token.</li>
+       <li><b>State registration</b> and the most recent <b>Form 990</b>.</li>
+      </ul>
+     </div>
+    </div>
+    <h3>What VeriChar Verified checks</h3>
+    <ul class="check-list">
+     <li><span>IRS Tax Exempt Organization Search / EO BMF: listed as a 501(c)(3) (subsection 03) under that EIN<small>Source: <a href="https://www.irs.gov/charities-non-profits/exempt-organizations-business-master-file-extract-eo-bmf" target="_blank" rel="noopener noreferrer">irs.gov EO BMF</a></small></span><span class="stat built">Built · Testnet</span></li>
+     <li><span>IRS Publication 78: eligible to receive deductible contributions<small>Source: <a href="https://www.irs.gov/charities-non-profits/tax-exempt-organization-search-bulk-data-downloads" target="_blank" rel="noopener noreferrer">irs.gov bulk data</a></small></span><span class="stat built">Built · Testnet</span></li>
+     <li><span>IRS Automatic Revocation of Exemption list: not revoked (reinstatements respected)</span><span class="stat built">Built · Testnet</span></li>
+     <li><span>Form 990 / 990-EZ / 990-N filings are current<small>Source: <a href="https://www.irs.gov/charities-non-profits/form-990-series-downloads" target="_blank" rel="noopener noreferrer">irs.gov</a> · <a href="https://projects.propublica.org/nonprofits/" target="_blank" rel="noopener noreferrer">ProPublica Nonprofit Explorer</a></small></span><span class="stat review">Reviewer check</span></li>
+     <li><span>U.S. Treasury OFAC SDN screen: legal name, aliases, and listed XRP wallet addresses<small>Source: <a href="https://ofac.treasury.gov/specially-designated-nationals-and-blocked-persons-list-sdn-human-readable-lists" target="_blank" rel="noopener noreferrer">ofac.treasury.gov</a></small></span><span class="stat built">Built · Testnet</span></li>
+     <li><span>State attorney general charity registration and Secretary of State good standing<small>Source: <a href="https://www.usa.gov/state-attorney-general" target="_blank" rel="noopener noreferrer">usa.gov state attorneys general</a></small></span><span class="stat review">Reviewer check</span></li>
+     <li><span>Domain ownership and XRPL wallet-ownership proof (no secret ever leaves the wallet)</span><span class="stat built">Built · Testnet</span></li>
+     <li><span>XRPL Credential issued (<code>CredentialCreate</code>, 31-day default expiry); Permissioned Domain and <code>DepositPreauth</code> gating</span><span class="stat built">Built · Testnet</span></li>
+     <li><span>Automatic re-check; a failed check revokes the credential with <code>CredentialDelete</code> and a hash-only audit memo</span><span class="stat built">Built · Testnet</span></li>
+     <li><span>The checker can only revoke, never issue or move funds; issuing requires multi-sign<small>XRPL keys are not scoped by transaction type, so short credential expiry enforces this today.</small></span><span class="stat rule">Design rule</span></li>
+    </ul>
+    <p class="honest">Only SHA-256 hashes, reason codes, and credential status go on the ledger. A VeriChar credential is VeriChar’s attestation about a dated public record. It is not an IRS determination, a sanctions clearance, or a tax receipt.</p>
+    <div class="btns"><button class="cta" type="button" data-track="charity">Join the waitlist as a charity</button></div>
+    <p class="spec-link">Machine-readable standard for auditors and integrators: <a href="https://api.verichar.net/v1/verification-standards" target="_blank" rel="noopener noreferrer">/v1/verification-standards</a></p>
+    <h3>VeriChar Verified directory</h3>
+    <p class="sec-lead">Public profiles appear only after review and with the charity’s consent. Wallet-based giving is not enabled yet.</p>
+    <div id="charityDirectory" class="directory-list" aria-live="polite"><p class="form-status">Loading verified profiles…</p></div>
+   </div>
+  </section>
+  <section class="view" id="vendors" hidden>
+   <div class="card">
+    <h2>Vendors</h2>
+    <p>Vendors are the only party a VeriChar gift can pay. The donor’s escrow names your XRPL address as its destination and releases only after delivery is verified. Free for vendors: no take-rate, only the XRPL network fee.</p>
+    <div class="tier-grid">
+     <div class="tier">
+      <h3>Open model</h3>
+      <ul>
+       <li>Business name, contact, and website.</li>
+       <li>Your XRPL payout address.</li>
+       <li>Your fulfillment tier (below).</li>
+      </ul>
+      <p class="sim"><span class="stat road">Roadmap</span> Open vendor listings are not live yet.</p>
+     </div>
+     <div class="tier verified">
+      <h3>VeriChar Verified vendor <span class="verified-badge">Public records</span></h3>
+      <ul>
+       <li><b>Secretary of State</b> registration in active good standing, from the state’s .gov record.</li>
+       <li><b>SAM.gov</b> exclusions screen (not debarred or suspended), plus UEI if registered.</li>
+       <li><b>OFAC SDN</b> screen: business name, DBAs, officers and aliases, and the payout wallet.</li>
+       <li><b>Website domain</b> token and <b>XRPL wallet-ownership</b> signature.</li>
+       <li><b>EIN</b> kept off-chain and encrypted; only an attestation hash is recorded.</li>
+       <li>Optional: state contractor or merchant license, BBB profile.</li>
+      </ul>
+      <p class="sim"><span class="stat built">Built · Testnet</span> Automated, fail-closed check with unit tests.</p>
+     </div>
+    </div>
+    <h3>Two ways to prove delivery</h3>
+    <div class="tier-grid">
+     <div class="tier">
+      <h3>Tier 1 · Large vendors</h3>
+      <p><b>Oracle-integrated.</b> Your fulfillment data plus an independent delivery or carrier feed. Both oracles must sign for the escrow (2 of 2), and neither is run by VeriChar.</p>
+     </div>
+     <div class="tier">
+      <h3>Tier 2 · Small &amp; local vendors</h3>
+      <p><b>Proof of delivery.</b> SHA-256 hashes of the invoice, receipt, and delivery confirmation — never the documents or personal data — signed by your verified wallet and countersigned by the receiving charity before release.</p>
+     </div>
+    </div>
+    <p class="honest">A valid signature proves who signed what, not that they told the truth. That is why two independent confirmations are required, and why an unconfirmed escrow returns to the donor.</p>
+    <div class="btns"><button class="cta" type="button" data-track="vendor">Join the waitlist as a vendor</button></div>
+    <p class="spec-link">Sources and reason codes: <a href="https://api.verichar.net/v1/verification-standards" target="_blank" rel="noopener noreferrer">/v1/verification-standards</a> · <a href="https://open.gsa.gov/api/sam-entity-extracts-api/" target="_blank" rel="noopener noreferrer">SAM.gov extracts</a></p>
+   </div>
+  </section>
+  <section class="view" id="donors" hidden>
+   <div class="card">
+    <h2>Donors</h2>
+    <p>Give to a specific need and keep control the whole time. Your own wallet locks the gift in an XRPL conditional escrow (<code>EscrowCreate</code>) payable only to the verified vendor. If delivery is never verified, <code>EscrowCancel</code> returns 100% of the escrowed amount to you. Free for donors: 0% VeriChar fee.</p>
+    <ul class="check-list">
+     <li><span><b>Conditional escrow giving</b><small>Proof before payment, paid to the vendor, automatic return if undelivered.</small></span><span class="stat built">Built · Testnet</span></li>
+     <li><span><b>From Dust to Dreams</b><small>Spare crypto dust and opt-in round-ups collect in your own wallet, tracked openly, until they reach a gift-sized amount; then you sign one escrow for a verified need. VeriChar never holds the dust.</small></span><span class="stat road">Roadmap</span></li>
+     <li><span><b>Yield for Good</b><small>An endowment option: your principal could sit in an XRPL vault in your own name while only the yield funds verified needs.</small></span><span class="stat road">Roadmap · Testnet-first</span></li>
+    </ul>
+    <p class="honest"><b>Yield for Good is not live.</b> It will turn on only after the XRPL Lending Protocol has a proven safety record and after independent audit and legal sign-off. Lending carries real risk, including loss of principal, and VeriChar promises no yield. Funds inside an escrow stay locked and never earn yield.</p>
+    <div class="estimator" id="estimator">
+     <p><b>Planning estimator</b> <span class="stat road">Illustrative only</span></p>
+     <p class="sim">Runs in your browser. Nothing is sent or saved, and none of these numbers are VeriChar results.</p>
+     <div class="form-grid">
+      <label class="form-field">Monthly round-up (XRP)<input id="estMonthly" type="number" min="0" step="0.1" value="5" inputmode="decimal"></label>
+      <label class="form-field">Months<input id="estMonths" type="number" min="1" max="120" step="1" value="12" inputmode="numeric"></label>
+      <label class="form-field">Gift size per escrow (XRP)<input id="estGift" type="number" min="1" step="1" value="20" inputmode="decimal"></label>
+      <label class="form-field">Endowment principal (optional, same unit)<input id="estPrincipal" type="number" min="0" step="1" value="0" inputmode="decimal"></label>
+      <label class="form-field">Your hypothetical annual rate (%)<input id="estRate" type="number" min="0" max="100" step="0.1" value="0" inputmode="decimal"></label>
+     </div>
+     <div class="est-out" aria-live="polite">
+      <div><span>Round-ups collected</span><output id="estTotal">0</output></div>
+      <div><span>Escrow gifts funded</span><output id="estGifts">0</output></div>
+      <div><span>VeriChar fee</span><output id="estFee">0%</output></div>
+      <div><span>XRPL network fees (est.)</span><output id="estNet">0</output></div>
+      <div><span>Hypothetical yield</span><output id="estYield">0</output></div>
+     </div>
+     <p class="sim" id="estNote">Network fees assume EscrowCreate at the 10-drop reference cost and EscrowFinish at 350 drops; fees follow validator voting. Each open escrow also locks about 0.2 XRP of owner reserve, which is returned when the escrow finishes or is cancelled. The yield line uses only the rate you typed and is not a promise.</p>
+    </div>
+    <div class="btns"><button class="cta" type="button" data-track="donor">Join the waitlist as a donor</button></div>
+   </div>
+  </section>
   <section class="view" id="verify" hidden>
    <div class="card">
     <h2>Early-Access Waitlist</h2>
@@ -329,16 +478,16 @@ td:nth-child(2),th:nth-child(2){text-align:right}
 </footer>
 <div id="portal" hidden role="dialog" aria-modal="true" aria-labelledby="pT">
   <div class="pbox">
-   <div class="phead"><div><p class="gold">Enterprise Portal · preview</p><h2 id="pT">Enterprise SaaS · impact &amp; audit analytics</h2></div><button id="pClose" aria-label="Close portal">✕</button></div>
-   <p class="pm">Planned SaaS tiers: analytics, audit support, tax compliance workflows, <b>tax filing integration</b> (exports into your filing tools — we do not submit returns), documented giving histories, and proof-based reporting.</p>
-   <div class="kpis"><div><b>128</b><span>Needs funded</span></div><div><b>119</b><span>Releases verified</span></div><div><b>9</b><span>Awaiting proof</span></div></div>
-   <table><thead><tr><th>Need</th><th>Amount</th><th>State</th></tr></thead><tbody>
-    <tr><td>Water and hygiene kits<small>Northside Shelter</small></td><td>$1,840</td><td class="ok">Released</td></tr>
-    <tr><td>Medical supplies<small>Hope Medical Aid</small></td><td>$5,260</td><td class="lk">Locked</td></tr>
-    <tr><td>Meal vouchers<small>Open Door Services</small></td><td>$1,320</td><td class="ok">Released</td></tr>
-    <tr><td>Infant essentials<small>Family Resource Hub</small></td><td>$760</td><td class="pf">Proof sent</td></tr>
-   </tbody></table>
-   <div class="pfoot"><a class="gbtn" href="mailto:VeriChar@proton.me?subject=Enterprise%20SaaS%20tiers">Request access</a><p class="note">Illustrative sample data. Built to support audits, tax compliance, and donor transparency.</p></div>
+   <div class="phead"><div><p class="gold">Enterprise Portal · preview</p><h2 id="pT">Corporate &amp; Enterprise Analytics</h2></div><button id="pClose" aria-label="Close portal">✕</button></div>
+   <p class="pm">Giving is free for donors, charities, and vendors. Corporate &amp; Enterprise Analytics is how VeriChar sustains itself — openly, without touching a single donated dollar.</p>
+   <ul class="cap-list">
+    <li><b>Verifiable ESG / CSR impact reporting</b>Every grant or matched gift links to its <code>EscrowCreate</code>, <code>EscrowFinish</code>, or <code>EscrowCancel</code> transaction and hash-only <code>verichar/*</code> audit memos.<br><span class="stat built">Built · Testnet</span></li>
+    <li><b>Compliance and credential audit trail</b>Live status of each charity’s and vendor’s XRPL Credential, its public-record screening hashes (IRS EO BMF, Pub 78, OFAC, SAM.gov), and any auto-revocation.<br><span class="stat built">Built · Testnet</span></li>
+    <li><b>Board- and auditor-ready exports</b>Deterministic JSON and CSV proof bundles from corporate wallet to verified vendor delivery. Zero personal data.<br><span class="stat built">Built · Testnet</span></li>
+    <li><b>Employee giving and matching</b>Your match is its own conditional escrow to the same vendor: 100% delivery verification, automatic return if undelivered.<br><span class="stat road">Roadmap</span></li>
+   </ul>
+   <p class="pm"><b>No sample numbers.</b> Giving is not live, so there are no real totals to show yet, and VeriChar will not invent them. Read the report schema at <a class="spec-inline" href="https://api.verichar.net/v1/enterprise/analytics-schema" target="_blank" rel="noopener noreferrer">/v1/enterprise/analytics-schema</a>.</p>
+   <div class="pfoot"><button class="gbtn" type="button" data-track="enterprise">Join as a corporation</button><a class="ghost" href="mailto:VeriChar@proton.me?subject=Corporate%20%26%20Enterprise%20Analytics">Email VeriChar</a></div>
   </div>
 </div>
 <script>
@@ -630,10 +779,56 @@ async function loadCharityDirectory(){
 }
 $$('[data-v="charities"]').forEach(button=>button.addEventListener('click',loadCharityDirectory));
 loadCharityDirectory();
+/* Donor planning estimator: client-side, illustrative, nothing sent or stored. */
+const est={monthly:$('#estMonthly'),months:$('#estMonths'),gift:$('#estGift'),principal:$('#estPrincipal'),rate:$('#estRate')};
+const fees={createDrops:10,finishDrops:350};
+const num=(el,min,max)=>{const v=Number(el.value);return Number.isFinite(v)?Math.min(Math.max(v,min),max):min};
+const fmt=n=>n.toLocaleString('en-US',{maximumFractionDigits:6});
+function updateEstimator(){
+  const monthly=num(est.monthly,0,1e9),months=Math.floor(num(est.months,1,120)),gift=num(est.gift,1,1e9);
+  const principal=num(est.principal,0,1e12),rate=num(est.rate,0,100);
+  const total=monthly*months,gifts=Math.floor(total/gift);
+  const netXrp=gifts*(fees.createDrops+fees.finishDrops)/1e6;
+  const hypothetical=principal*(rate/100)*(months/12);
+  $('#estTotal').textContent=fmt(total)+' XRP';
+  $('#estGifts').textContent=String(gifts);
+  $('#estFee').textContent='0%';
+  $('#estNet').textContent=fmt(netXrp)+' XRP';
+  $('#estYield').textContent=rate>0&&principal>0?fmt(hypothetical)+' (your rate, not a promise)':'—';
+}
+Object.values(est).forEach(el=>el&&el.addEventListener('input',updateEstimator));
+updateEstimator();
+if(!(location.protocol==='file:'&&!configuredApiBase)){
+  try{
+    fetch(apiEndpoint('/v1/verification-standards'),{headers:{accept:'application/json'},cache:'no-store',credentials:'omit'})
+      .then(r=>r.ok?r.json():null)
+      .then(spec=>{
+        const f=spec&&spec.donor&&spec.donor.fees;
+        if(!f)return;
+        const c=Number(f.escrow_create_fee_drops_reference),d=Number(f.escrow_finish_fee_drops_standard_fulfillment);
+        if(Number.isInteger(c)&&c>0&&Number.isInteger(d)&&d>0){fees.createDrops=c;fees.finishDrops=d;updateEstimator()}
+      })
+      .catch(()=>{});
+  }catch{/* Static defaults stay in place. */}
+}
 const P=$('#portal'),shell=['header','nav','main','footer'].map(s=>$(s));let opener=null;
 function openP(){opener=document.activeElement;shell.forEach(x=>x.inert=true);P.hidden=false;$('#pClose').focus()}
 function closeP(){P.hidden=true;shell.forEach(x=>x.inert=false);if(opener)opener.focus()}
 $('#pOpen').addEventListener('click',openP);$('#pClose').addEventListener('click',closeP);
+$$('[data-open-portal]').forEach(b=>b.addEventListener('click',openP));
+/* Section CTAs open the waitlist with the matching track pre-selected. */
+const TRACKS=['charity','vendor','donor','enterprise'];
+function joinTrack(track){
+  if(!TRACKS.includes(track))return;
+  if(!P.hidden){P.hidden=true;shell.forEach(x=>x.inert=false);opener=null}
+  show('verify');
+  applicationKind.value=track;
+  updateApplicationFields();
+  applicationKind.focus();
+}
+$$('[data-track]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();joinTrack(b.dataset.track)}));
+const joinHash=/^#join-(charity|vendor|donor|enterprise)$/.exec(location.hash);
+if(joinHash)joinTrack(joinHash[1]);
   document.addEventListener('keydown',e=>{
   if(P.hidden)return;
   if(e.key==='Escape'){closeP();return}
