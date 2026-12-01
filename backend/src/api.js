@@ -38,6 +38,7 @@ const {
 } = require('./waitlistUpdates');
 const { assertNoSecretKeys } = require('./auditMemo');
 const { evaluateMainnetReadiness } = require('./mainnetReadiness');
+const { createXrplProbe, evaluateOperationalStatus } = require('./monitoring');
 const { getVerificationStandards } = require('./verificationStandards');
 const { getAnalyticsSchema } = require('./enterpriseAnalytics');
 const {
@@ -217,6 +218,8 @@ function createApiServer({
   vendorTrust = readVendorTrustConfig(),
   codeHash = process.env.RENDER_GIT_COMMIT,
   now = Date.now,
+  monitoringEnv = process.env,
+  xrplProbe = createXrplProbe({ openTestnetClient }),
 } = {}) {
   return http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -262,6 +265,23 @@ function createApiServer({
         return sendJson(response, 405, { error: 'method_not_allowed' });
       }
       return sendJson(response, 200, evaluateMainnetReadiness());
+    }
+
+    // Public, read-only operational health for uptime monitors: booleans and statuses only.
+    if (url.pathname === '/v1/monitoring/status') {
+      if (request.method !== 'GET') {
+        response.setHeader('allow', 'GET');
+        return sendJson(response, 405, { error: 'method_not_allowed' });
+      }
+      const { httpStatus, body } = await evaluateOperationalStatus({
+        env: monitoringEnv,
+        applicationStore,
+        xrplProbe,
+        skipXrpl: url.searchParams.get('xrpl') === 'skip',
+        now,
+        codeHash,
+      });
+      return sendJson(response, httpStatus, body);
     }
 
     // Public, read-only specs: exactly what VeriChar checks, and the enterprise report schema.
