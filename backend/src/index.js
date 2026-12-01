@@ -32,4 +32,5 @@ module.exports = {
   enterpriseAnalytics: require('./enterpriseAnalytics'),
   monitoring: require('./monitoring'),
   scheduledScreening: require('./scheduledScreening'),
+  donationRails: require('./donationRails'),
 };
