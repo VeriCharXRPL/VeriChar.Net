@@ -103,8 +103,11 @@ h1{margin:6px 0 8px;font-size:clamp(28px,8.4vw,44px);line-height:1.06;letter-spa
 .form-status{margin-top:12px;color:var(--muted);font-size:14px}
 .directory-list{display:grid;gap:10px;margin-top:14px}
 .directory-item{padding:12px;border-top:1px solid rgba(159,180,211,.22)}
+.directory-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .directory-item h3{font-size:18px}
 .directory-item p{margin-top:4px}
+.verified-badge{display:inline-block;flex:none;padding:3px 9px;border-radius:999px;border:1px solid var(--teal);color:var(--teal);background:rgba(25,195,176,.12);font:600 11px/1.2 'Instrument Sans',sans-serif;letter-spacing:.04em;text-transform:uppercase}
+.directory-item a{color:var(--teal)}
 q{display:block;font:500 clamp(19px,5.4vw,24px)/1.3 'Newsreader',Georgia,serif;color:#fff;quotes:none}
 .by{margin-top:8px;color:var(--muted);font-size:14px}
 .steps{display:flex;gap:8px;margin-bottom:12px}
@@ -182,7 +185,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
 </head>
 <body>
 <header>
-  <a class="wp" href="verichar-whitepaper-v0.8.md">Whitepaper</a>
+  <a class="wp" href="verichar-whitepaper-v0.9.md">Whitepaper</a>
   <a class="brand" href="#" data-go="home" aria-label="VeriChar.net home"><img src="assets/logo-mark.png" alt=""><span>VeriChar.net</span></a>
   <button class="ent" id="pOpen" aria-haspopup="dialog">Enterprise<b>Portal</b></button>
 </header>
@@ -529,18 +532,30 @@ async function loadCharityDirectory(){
     for(const charity of result.charities){
       const item=document.createElement('article');
       item.className='directory-item';
+      const head=document.createElement('div');
+      head.className='directory-item-head';
       const name=document.createElement('h3');
-      name.textContent=charity.name;
-      item.append(name);
-      if(charity.summary){
+      name.textContent=typeof charity.name==='string'?charity.name:'';
+      const badge=document.createElement('span');
+      badge.className='verified-badge';
+      badge.textContent='VeriChar Verified';
+      head.append(name,badge);
+      item.append(head);
+      if(typeof charity.summary==='string'&&charity.summary){
         const summary=document.createElement('p');
         summary.textContent=charity.summary;
         item.append(summary);
       }
-      if(charity.account){
+      if(typeof charity.account==='string'&&/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(charity.account)){
         const account=document.createElement('p');
         account.className='form-status';
-        account.textContent=`XRPL account · ${charity.account}`;
+        account.append('XRPL Testnet account · ');
+        const link=document.createElement('a');
+        link.href='https://testnet.xrpl.org/accounts/'+encodeURIComponent(charity.account);
+        link.target='_blank';
+        link.rel='noopener noreferrer';
+        link.textContent=charity.account;
+        account.append(link);
         item.append(account);
       }
       charityDirectory.append(item);
