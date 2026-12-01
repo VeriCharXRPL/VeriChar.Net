@@ -194,6 +194,40 @@ td:nth-child(2),th:nth-child(2){text-align:right}
 .est-out span{display:block;color:var(--muted);font-size:12px}
 .spec-link{margin-top:12px;font-size:13px;color:var(--muted)}
 .spec-link a{color:var(--teal)}
+.model{margin-top:14px;padding:14px;border:1px dashed rgba(243,223,165,.5);border-radius:12px}
+.model-out{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px;margin-top:12px}
+.model-out div{padding:8px;border-top:1px solid rgba(243,223,165,.35)}
+.model-out span{display:block;color:var(--muted);font-size:12px}
+.model-out output{display:block;font:600 20px/1.2 'Newsreader',Georgia,serif;color:var(--gold)}
+.model input[type=range]{width:100%;accent-color:var(--teal);margin-top:6px}
+.range-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.range-head output{color:var(--gold);font:600 14px 'Instrument Sans',sans-serif}
+.compare{margin-top:16px}
+.compare figure{margin:16px 0 0}
+.compare figcaption{color:var(--ink);font:600 16px/1.3 'Instrument Sans',sans-serif;margin-bottom:8px}
+.stack-label{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px;margin:8px 0 4px}
+.stack{display:flex;width:100%;height:22px;border-radius:6px;overflow:hidden;background:rgba(159,180,211,.16)}
+.stack i{display:block;height:100%;min-width:0;flex:0 0 auto}
+.stack .fee{background:var(--red)}
+.stack .fx{background:var(--gold2)}
+.stack .need{background:var(--teal)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;color:var(--muted);font-size:12px}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.legend .fee{background:var(--red)}
+.legend .fx{background:var(--gold2)}
+.legend .need{background:var(--teal)}
+.speed{display:grid;gap:12px;margin-top:8px}
+.speed-row{display:grid;grid-template-columns:minmax(92px,24%) minmax(0,1fr) auto;gap:8px;align-items:center}
+.speed-row strong{font-size:13px;color:var(--soft)}
+.speed-track{height:14px;border-radius:99px;background:rgba(159,180,211,.16);overflow:hidden}
+.speed-track i{display:block;height:100%;border-radius:99px;max-width:100%}
+.speed-row .trad{background:var(--gold2);width:100%}
+.speed-row .fast{background:var(--teal);width:10%}
+.speed-row span{color:var(--muted);font-size:12px;white-space:nowrap}
+.source-links{margin:10px 0 0;padding-left:20px;color:var(--soft);font-size:14px}
+.source-links li{margin-top:6px}
+.source-links a{color:var(--teal)}
+
 .cap-list{list-style:none;padding:0;margin:12px 0}
 .cap-list li{padding:8px 0;border-top:1px solid rgba(243,223,165,.25);color:var(--soft);font-size:14px}
 .cap-list b{display:block;color:var(--ink);font-size:15px}
@@ -235,6 +269,10 @@ td:nth-child(2),th:nth-child(2){text-align:right}
   <h1>Make charitable giving transparent by design.</h1>
   <p class="sub">VeriChar began with a simple conviction: generosity should never disappear into a black box. We’re building XRPL conditional escrow that makes release rules explicit and keeps funds locked until required invoice and delivery evidence are reviewed. The ledger records escrow and settlement; private evidence stays off-chain.</p>
   <p class="sub2">Today, the public experience is a simulation and ledger flows are exercised on XRPL Testnet.</p>
+  <div class="btns">
+   <button class="cta" type="button" data-go="biz">For investors &amp; corporate leaders</button>
+   <button class="ghost" type="button" data-go="what">How it works</button>
+  </div>
   </section>
   <section class="view" id="demo" hidden>
    <div class="card">
@@ -257,6 +295,14 @@ td:nth-child(2),th:nth-child(2){text-align:right}
      <li><b>Evidence is reviewed before release.</b> An authorized reviewer checks both the itemized invoice and proof of delivery. The matching cryptographic fulfillment is required to finish the escrow.</li>
      <li><b>The settlement is public.</b> XRPL records the escrow transactions and settlement. The invoice and delivery evidence remain off-chain; the ledger records the transaction, but does not independently prove that goods arrived.</li>
     </ol>
+    <h3>How verification works</h3>
+    <p>Vendors are paid only when delivery is confirmed, using records they already trust: an invoice or order number, plus carrier or receiving proof of delivery. Funds stay in conditional escrow until that confirmation, so the vendor’s only incentive is to fill the order. The ledger adds the lock, the release rules, and a public audit trail. It does not invent a new source of truth about delivery. Private evidence stays off-chain; only hashes are recorded. Verification ends when the goods or services reach the charity.</p>
+    <ol>
+     <li>A donor locks funds in a conditional escrow payable to the vendor, with a required expiry.</li>
+     <li>The vendor fulfills the listed need and produces the invoice plus proof of delivery.</li>
+     <li>Independent confirmation — two registered delivery oracles for large vendors, or a vendor-signed and charity-countersigned proof of delivery for small vendors — authorizes release. Only hashes of the evidence go on-chain.</li>
+     <li><code>EscrowFinish</code> pays the vendor directly. If confirmation never arrives, anyone can cancel the expired escrow after the deadline, and the funds return to the donor.</li>
+    </ol>
     <p><b>Where we are today.</b> The public site is a simulation, and the escrow lifecycle is exercised on XRPL Testnet. No real donations or Mainnet funds are handled. Application review is not IRS certification.</p>
    </div>
   </section>
@@ -277,6 +323,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <p><b>VeriChar has domain-linked accounts on XRPL Mainnet and Testnet.</b> XRPL provides a public settlement record and native conditional escrow; the backend creates, finishes, and cancels XRP escrows on Testnet, with integration tests exercising those ledger flows.</p>
     <p>The intended model gives each verified charity its own account and uses a separate escrow for each need, with the vendor fixed as the destination. Release uses a crypto-condition fulfillment after invoice and delivery evidence are reviewed. XRPL records the transaction and settlement trail for public audit; evidence review remains an operational responsibility.</p>
     <p>This design makes fund movement and release conditions directly verifiable, reducing reliance on opaque internal records. Charity qualification and applicable legal and compliance requirements remain part of deployment.</p>
+    <p class="honest">Donors can give in RLUSD or other currencies and need not hold XRP. XRP is only a liquidity and cross-currency bridge. Today each gift locks in native XRP conditional escrow. Once the RLUSD issuer enables trust line locking, the gift itself can stay in RLUSD, avoiding price moves during the lock.</p>
 
     <p class="official-links">
      <a href="https://xrpl.org/" target="_blank" rel="noopener noreferrer">xrpl.org</a>
@@ -287,11 +334,152 @@ td:nth-child(2),th:nth-child(2){text-align:right}
   </section>
   <section class="view" id="trans" hidden><div class="card"><h2>Transparency</h2><p>VeriChar is actively developed. Its XRPL domain-linked accounts are on Mainnet and Testnet; backend escrow integration is exercised on Testnet. The public giving flow remains a simulation.</p></div></section>
   <section class="view" id="sec" hidden><div class="card"><h2>Legal and compliance</h2><p>Ledger controls support transparent records and accountable fund flows. Charity qualification, applicable law, and professional legal and tax review remain essential to deployment.</p></div></section>
-  <section class="view" id="biz" hidden><div class="card"><h2>Business model</h2><p><b>VeriChar Conditional Escrow.</b> Each gift is the donor’s own XRPL conditional escrow for one itemized need, payable only to the vendor. Nobody holds the funds; the ledger locks them. Donors and corporations can audit every release by record, not just by claim.</p><p><b>Free for donors, charities, and vendors.</b> There is no settlement fee on the giving flow and no 1% vendor takerate.</p><p><b>Tax compliance remains with the charity.</b> The ledger trail supports substantiation and donor records, but VeriChar does not issue deductions, file returns, or act as a donor-advised fund.</p><p><b>Corporate &amp; Enterprise Analytics.</b> The paid, transparent revenue model: verifiable ESG / CSR reporting, credential audit trails, auditor-ready exports, and employee matching built on the same proof-backed trails.</p><div class="btns"><button class="ghost" type="button" data-open-portal>Open Enterprise Analytics</button></div></div></section>
+  <section class="view" id="biz" hidden>
+   <div class="card">
+    <h2>The Business Model</h2>
+    <p class="sec-lead">Built for investors and corporate leaders.</p>
+    <p>One set of rules solves the same problem from every angle: a gift stays locked in the donor’s own conditional escrow until delivery is confirmed, then it pays the vendor directly. VeriChar never holds the funds, the keys, or the fulfillment. Donors, charities, and vendors pay no platform settlement fee. The public site is a simulation today, and ledger flows are exercised on XRPL Testnet.</p>
+    <h3>Simple from every angle</h3>
+    <div class="tier-grid">
+     <div class="tier">
+      <h3>Donors · 0% fee</h3>
+      <p>Give in any currency. You do not need to hold XRP, and VeriChar never takes custody. You get a cryptographic record that the goods or services were delivered — or, if confirmation never arrives, anyone can cancel the expired escrow after the deadline and the funds return to you.</p>
+     </div>
+     <div class="tier">
+      <h3>Charities · 0% fee</h3>
+      <p>Spend time on the mission, not on chasing receipts and reconciling disbursements. Verified needs are funded directly at the named vendor. Charities never hold the donated cash.</p>
+     </div>
+     <div class="tier">
+      <h3>Vendors · 0% fee</h3>
+      <p>Payment is locked in escrow, payable only to you, before you ship. Once delivery is confirmed with a standard invoice and proof of delivery, settlement can finish in seconds on the ledger. After <code>EscrowFinish</code>, there is no card-style chargeback.</p>
+     </div>
+     <div class="tier">
+      <h3>Corporations, CEOs &amp; ESG teams</h3>
+      <p>Corporate giving can be publicly auditable from day one: transaction hashes, hash-only verification records, and structured exports suitable for board and auditor review. Philanthropy becomes verifiable impact, not an opaque expense. This is not legal or tax advice, and VeriChar does not file returns.</p>
+     </div>
+    </div>
+    <h3>How VeriChar sustains itself</h3>
+    <p>The giving network stays free. Revenue is designed to come from optional tools around the trail, not from a take-rate on gifts, as set out in the <a href="verichar-whitepaper-v0.9.md">v0.9 whitepaper</a>.</p>
+    <ul class="check-list">
+     <li><span><b>Enterprise Analytics</b><small>Optional SaaS for audit-ready CSR and ESG reporting, credential audit trails, compliance workflows, and structured exports. The report schema is built and exercised on Testnet. Giving is not live, and VeriChar will not invent customers, bookings, or revenue figures.</small></span><span class="stat built">Built · Testnet</span></li>
+     <li><span><b>Platform support donations</b><small>Donations to VeriChar itself, trackable as the system matures.</small></span><span class="stat road">As the system matures</span></li>
+     <li><span><b>Yield for Good and institutional tooling</b><small>A planned endowment option and further enterprise tooling. Yield for Good is not live and would turn on only after the XRPL Lending Protocol has a proven safety record and after independent audit and legal sign-off. Lending carries real risk, including loss of principal. VeriChar promises no yield.</small></span><span class="stat road">Roadmap · Testnet-first</span></li>
+    </ul>
+    <p class="honest"><b>Rejected by design.</b> No default percentage fees on vendor payouts. No opaque pooling of donor funds inside VeriChar. No model in which VeriChar holds funds, keys, or fulfillments.</p>
+    <h3>Why it scales globally</h3>
+    <p>XRPL’s native liquidity can bridge currencies in seconds across borders, so donors can give in RLUSD or other currencies without VeriChar ever holding customer funds or taking on custodial balance-sheet risk. Today each gift locks in native XRP conditional escrow; once the RLUSD issuer enables trust line locking, the gift itself can stay in RLUSD.</p>
+    <p><b>Tax compliance remains with the charity.</b> The ledger trail supports substantiation and donor records, but VeriChar does not issue deductions, file returns, or act as a donor-advised fund.</p>
+    <h3>Corporate &amp; donor savings model</h3>
+    <div class="model" id="bizModel">
+     <p><b>Interactive fee and audit comparison</b> <span class="stat road">Illustrative model · User inputs only</span></p>
+     <p class="sim">This calculator runs in your browser. Nothing is sent or saved. It is a comparison you control, not a VeriChar result, forecast, or customer case. There are no live platform totals and no implied partnerships. Change every input to match your own finance assumptions.</p>
+     <div class="form-grid">
+      <label class="form-field">Annual giving volume (USD)
+       <span class="range-head"><span>Your budget</span><output id="bizVolumeRead" for="bizVolumeSlider bizVolume">$250,000</output></span>
+       <input id="bizVolumeSlider" type="range" min="4" max="8" step="0.01" value="5.39794" aria-label="Annual giving volume, logarithmic scale from $10,000 to $100,000,000">
+       <input id="bizVolume" type="number" min="10000" max="100000000" step="1000" value="250000" inputmode="decimal">
+      </label>
+      <label class="form-field">Traditional platform or processing fee replaced (%)
+       <span class="range-head"><span>Typical card, platform, or fundraising fees are often 2.9%–8%</span><output id="bizFeeRead" for="bizFeeSlider bizFee">5.0%</output></span>
+       <input id="bizFeeSlider" type="range" min="2.9" max="8" step="0.1" value="5">
+       <input id="bizFee" type="number" min="2.9" max="8" step="0.1" value="5" inputmode="decimal">
+      </label>
+      <label class="form-field">Cross-border FX or wire spread (%)
+       <span class="range-head"><span>Set to 0 if gifts stay in one currency</span><output id="bizFxRead" for="bizFxSlider bizFx">2.0%</output></span>
+       <input id="bizFxSlider" type="range" min="0" max="5" step="0.1" value="2">
+       <input id="bizFx" type="number" min="0" max="5" step="0.1" value="2" inputmode="decimal">
+      </label>
+      <label class="form-field">Audit and reconciliation hours saved per campaign
+       <input id="bizHours" type="number" min="0" max="400" step="1" value="20" inputmode="decimal">
+      </label>
+      <label class="form-field">Campaigns per year
+       <input id="bizCampaigns" type="number" min="1" max="200" step="1" value="4" inputmode="numeric">
+      </label>
+      <label class="form-field">Hourly compliance or audit-prep cost (USD)
+       <input id="bizRate" type="number" min="0" max="2000" step="1" value="150" inputmode="decimal">
+      </label>
+     </div>
+     <div class="model-out" aria-live="polite">
+      <div><span>Estimated direct fee savings</span><output id="bizFeeSave">$0</output></div>
+      <div><span>Estimated cross-border friction saved</span><output id="bizFxSave">$0</output></div>
+      <div><span>Estimated audit-prep hours and cost saved</span><output id="bizAuditSave">$0</output></div>
+      <div><span>Total additional dollars reaching real needs</span><output id="bizReaching">$0</output></div>
+     </div>
+     <p class="sim" id="bizMath"></p>
+     <p class="honest"><b>How the math works.</b> Direct fee savings = annual volume × the traditional fee you entered (VeriChar’s platform fee is 0%). Cross-border friction saved = annual volume × the FX or wire spread you entered. Audit-prep savings = hours saved per campaign × campaigns per year × hourly cost. “Additional dollars reaching real needs” is fee savings plus FX savings only; audit-prep savings are operating costs, shown separately. XRPL network fees (a 10-drop <code>EscrowCreate</code> reference of 0.00001 XRP, and a typical <code>EscrowFinish</code> near 350 drops) are fractions of a penny and are omitted from these dollar totals because they are de minimis next to gift size. They are not zero.</p>
+     <div class="compare" id="bizCharts">
+      <figure>
+       <figcaption>Where every $10,000 goes <span class="stat road">Illustrative fee comparison</span></figcaption>
+       <p class="sim">A unit view of the same percentages you entered. VeriChar locks the gift amount for the vendor invoice; the sub-cent XRPL ledger fee is not visible at this scale.</p>
+       <div class="stack-label"><strong>Traditional multi-intermediary giving</strong><span id="biz10kTradLabel"></span></div>
+       <div class="stack" id="biz10kTrad" role="img" aria-label="Traditional $10,000 split">
+        <i class="fee" id="biz10kFee"></i><i class="fx" id="biz10kFx"></i><i class="need" id="biz10kNeed"></i>
+       </div>
+       <div class="stack-label"><strong>VeriChar non-custodial escrow</strong><span id="biz10kVcLabel"></span></div>
+       <div class="stack" id="biz10kVc" role="img" aria-label="VeriChar $10,000 split">
+        <i class="need" id="biz10kVcNeed" style="width:100%"></i>
+       </div>
+       <p class="legend"><span><i class="fee"></i>Processor, platform, or fundraising fee</span><span><i class="fx"></i>FX or wire spread</span><span><i class="need"></i>Amount locked for or reaching the need</span></p>
+      </figure>
+      <figure>
+       <figcaption>Your annual volume, same assumptions <span class="stat road">Updates with your inputs</span></figcaption>
+       <div class="stack-label"><strong>Traditional</strong><span id="bizVolTradLabel"></span></div>
+       <div class="stack" id="bizVolTrad" role="img" aria-label="Traditional annual split">
+        <i class="fee" id="bizVolFee"></i><i class="fx" id="bizVolFx"></i><i class="need" id="bizVolNeed"></i>
+       </div>
+       <div class="stack-label"><strong>VeriChar</strong><span id="bizVolVcLabel"></span></div>
+       <div class="stack" id="bizVolVc" role="img" aria-label="VeriChar annual split">
+        <i class="need" id="bizVolVcNeed" style="width:100%"></i>
+       </div>
+      </figure>
+      <figure>
+       <figcaption>Settlement and audit speed <span class="stat road">Illustrative timing comparison</span></figcaption>
+       <p class="sim">This compares settlement and audit-trail availability after a payment is instructed or an <code>EscrowFinish</code> is submitted. It does not measure how long a person takes to review proof of delivery. Traditional wires often take one to five business days, and manual receipt reconciliation can add days or weeks — modeled here as 15 days. After delivery is confirmed and <code>EscrowFinish</code> is submitted, XRPL typically validates in about 3–5 seconds.</p>
+       <div class="speed">
+        <div class="speed-row">
+         <strong>Traditional wire and manual reconciliation</strong>
+         <div class="speed-track"><i class="trad"></i></div>
+         <span>≈ 15 days, illustrative</span>
+        </div>
+        <div class="speed-row">
+         <strong>XRPL path-finding and conditional escrow release</strong>
+         <div class="speed-track"><i class="fast"></i></div>
+         <span>3–5 seconds after <code>EscrowFinish</code></span>
+        </div>
+       </div>
+       <svg viewBox="0 0 320 36" width="100%" height="36" role="img" aria-label="Log time scale from seconds to weeks" preserveAspectRatio="xMidYMid meet">
+        <title>Logarithmic time scale from 4 seconds to 15 days</title>
+        <line x1="8" y1="14" x2="312" y2="14" stroke="#9fb4d3" stroke-width="1"/>
+        <circle cx="16" cy="14" r="4" fill="#19c3b0"/>
+        <circle cx="304" cy="14" r="4" fill="#c9a45a"/>
+        <text x="16" y="30" fill="#9fb4d3" font-size="9" font-family="Instrument Sans, system-ui, sans-serif">~4 seconds</text>
+        <text x="304" y="30" fill="#9fb4d3" font-size="9" font-family="Instrument Sans, system-ui, sans-serif" text-anchor="end">~15 days</text>
+       </svg>
+      </figure>
+     </div>
+    </div>
+    <h3>Primary sources</h3>
+    <p>Read the underlying protocol, tax-exempt search, and VeriChar design packets directly:</p>
+    <ul class="source-links">
+     <li><a href="https://xrpl.org/docs/concepts/payment-types/escrow" target="_blank" rel="noopener noreferrer">xrpl.org · Escrow</a></li>
+     <li><a href="https://xrpl.org/docs/tutorials/payments/send-fungible-token-escrows" target="_blank" rel="noopener noreferrer">xrpl.org · Send fungible token escrows (TokenEscrow)</a></li>
+     <li><a href="https://xrpl.org/resources/known-amendments" target="_blank" rel="noopener noreferrer">xrpl.org · Known amendments</a></li>
+     <li><a href="https://xrpl.org/docs/concepts/tokens/decentralized-exchange/autobridging" target="_blank" rel="noopener noreferrer">xrpl.org · Decentralized exchange and auto-bridging</a></li>
+     <li><a href="https://apps.irs.gov/app/eos/" target="_blank" rel="noopener noreferrer">IRS Tax Exempt Organization Search</a></li>
+     <li><a href="verichar-whitepaper-v0.9.md">VeriChar whitepaper v0.9</a></li>
+     <li><a href="DONATION_RAILS.md">Donation rails</a></li>
+     <li><a href="MAINNET_READINESS.md">Mainnet readiness</a></li>
+     <li><a href="SECURITY_AUDIT_SCOPE.md">Security audit scope</a></li>
+     <li><a href="PRIVACY_DATA_MAP.md">Privacy data map</a></li>
+     <li><a href="LEGAL_AND_AUDIT_BRIEFING.md">Legal and audit briefing</a></li>
+    </ul>
+    <div class="btns"><button class="ghost" type="button" data-open-portal>Open Enterprise Analytics</button><button class="cta" type="button" data-track="enterprise">Join as a corporation</button></div>
+   </div>
+  </section>
   <section class="view" id="charities" hidden>
    <div class="card">
     <h2>Charities</h2>
-    <p>Ask for exactly what you need. Every gift is locked in the donor’s own XRPL conditional escrow and paid straight to the vendor that delivers it. Charities never touch raw cash, and any escrow that is not released returns to the donor automatically.</p>
+    <p>Ask for exactly what you need. Every gift is locked in the donor’s own XRPL conditional escrow and paid straight to the vendor that delivers it. Charities never touch raw cash. If confirmation never arrives, anyone can cancel the expired escrow after the deadline, and the funds return to the donor.</p>
     <div class="tier-grid">
      <div class="tier">
       <h3>Open model</h3>
@@ -383,7 +571,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <h2>Donors</h2>
     <p>Give to a specific need and keep control the whole time. Your own wallet locks the gift in an XRPL conditional escrow (<code>EscrowCreate</code>) payable only to the verified vendor. If delivery is never verified, <code>EscrowCancel</code> returns 100% of the escrowed amount to you. Free for donors: 0% VeriChar fee.</p>
     <ul class="check-list">
-     <li><span><b>Conditional escrow giving</b><small>Proof before payment, paid to the vendor, automatic return if undelivered.</small></span><span class="stat built">Built · Testnet</span></li>
+     <li><span><b>Conditional escrow giving</b><small>Proof before payment, paid to the vendor. If confirmation never arrives, <code>EscrowCancel</code> returns the funds after the deadline.</small></span><span class="stat built">Built · Testnet</span></li>
      <li><span><b>From Dust to Dreams</b><small>Spare crypto dust and opt-in round-ups collect in your own wallet, tracked openly, until they reach a gift-sized amount; then you sign one escrow for a verified need. VeriChar never holds the dust.</small></span><span class="stat road">Roadmap</span></li>
      <li><span><b>Yield for Good</b><small>An endowment option: your principal could sit in an XRPL vault in your own name while only the yield funds verified needs.</small></span><span class="stat road">Roadmap · Testnet-first</span></li>
     </ul>
@@ -496,7 +684,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <li><b>Verifiable ESG / CSR impact reporting</b>Every grant or matched gift links to its <code>EscrowCreate</code>, <code>EscrowFinish</code>, or <code>EscrowCancel</code> transaction and hash-only <code>verichar/*</code> audit memos.<br><span class="stat built">Built · Testnet</span></li>
     <li><b>Compliance and credential audit trail</b>Live status of each charity’s and vendor’s XRPL Credential, its public-record screening hashes (IRS EO BMF, Pub 78, OFAC, SAM.gov), and any auto-revocation.<br><span class="stat built">Built · Testnet</span></li>
     <li><b>Board- and auditor-ready exports</b>Deterministic JSON and CSV proof bundles from corporate wallet to verified vendor delivery. Zero personal data.<br><span class="stat built">Built · Testnet</span></li>
-    <li><b>Employee giving and matching</b>Your match is its own conditional escrow to the same vendor: 100% delivery verification, automatic return if undelivered.<br><span class="stat road">Roadmap</span></li>
+    <li><b>Employee giving and matching</b>Your match is its own conditional escrow to the same vendor: 100% delivery verification. If confirmation never arrives, <code>EscrowCancel</code> returns the funds after the deadline.<br><span class="stat road">Roadmap</span></li>
    </ul>
    <p class="pm"><b>No sample numbers.</b> Giving is not live, so there are no real totals to show yet, and VeriChar will not invent them. Read the report schema at <a class="spec-inline" href="https://api.verichar.net/v1/enterprise/analytics-schema" target="_blank" rel="noopener noreferrer">/v1/enterprise/analytics-schema</a>.</p>
    <div class="pfoot"><button class="gbtn" type="button" data-track="enterprise">Join as a corporation</button><a class="ghost" href="mailto:VeriChar@proton.me?subject=Corporate%20%26%20Enterprise%20Analytics">Email VeriChar</a></div>
@@ -823,6 +1011,70 @@ if(!(location.protocol==='file:'&&!configuredApiBase)){
       .catch(()=>{});
   }catch{/* Static defaults stay in place. */}
 }
+/* Corporate savings model: browser-only, illustrative, nothing sent or stored. */
+const bizVolume=$('#bizVolume'),bizVolumeSlider=$('#bizVolumeSlider');
+const bizFee=$('#bizFee'),bizFeeSlider=$('#bizFeeSlider');
+const bizFx=$('#bizFx'),bizFxSlider=$('#bizFxSlider');
+const bizHours=$('#bizHours'),bizCampaigns=$('#bizCampaigns'),bizRate=$('#bizRate');
+const bizMoney=(n,d)=>{const x=Math.max(0,Number(n)||0);return x.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:d,minimumFractionDigits:d});};
+const bizClamp=(el,min,max)=>{const v=Number(el&&el.value);return Number.isFinite(v)?Math.min(Math.max(v,min),max):min;};
+function setBarWidth(id,pct){const el=$(id);if(el)el.style.width=Math.max(0,Math.min(100,pct))+'%';}
+function updateBizModel(){
+  if(!bizVolume||!bizFee||!bizFx||!bizHours||!bizCampaigns||!bizRate)return;
+  const volume=bizClamp(bizVolume,10000,1e8);
+  const feePct=bizClamp(bizFee,2.9,8);
+  const fxPct=bizClamp(bizFx,0,5);
+  const hours=bizClamp(bizHours,0,400);
+  const campaigns=Math.floor(bizClamp(bizCampaigns,1,200));
+  const rate=bizClamp(bizRate,0,2000);
+  bizVolume.value=String(Math.round(volume));
+  if(bizVolumeSlider)bizVolumeSlider.value=String(Math.log10(volume));
+  bizFee.value=String(feePct);
+  if(bizFeeSlider)bizFeeSlider.value=String(feePct);
+  bizFx.value=String(fxPct);
+  if(bizFxSlider)bizFxSlider.value=String(fxPct);
+  const feeSave=volume*(feePct/100);
+  const fxSave=volume*(fxPct/100);
+  const auditHours=hours*campaigns;
+  const auditSave=auditHours*rate;
+  const reaching=feeSave+fxSave;
+  const unit=10000;
+  const fee10=unit*(feePct/100);
+  const fx10=unit*(fxPct/100);
+  const need10=Math.max(0,unit-fee10-fx10);
+  const tradNeed=Math.max(0,volume-feeSave-fxSave);
+  if($('#bizVolumeRead'))$('#bizVolumeRead').textContent=bizMoney(volume,0);
+  if($('#bizFeeRead'))$('#bizFeeRead').textContent=feePct.toFixed(1)+'%';
+  if($('#bizFxRead'))$('#bizFxRead').textContent=fxPct.toFixed(1)+'%';
+  if($('#bizFeeSave'))$('#bizFeeSave').textContent=bizMoney(feeSave,0);
+  if($('#bizFxSave'))$('#bizFxSave').textContent=bizMoney(fxSave,0);
+  if($('#bizAuditSave'))$('#bizAuditSave').textContent=bizMoney(auditSave,0)+' · '+auditHours.toLocaleString('en-US')+' hrs';
+  if($('#bizReaching'))$('#bizReaching').textContent=bizMoney(reaching,0);
+  if($('#bizMath'))$('#bizMath').textContent='Modeled from your inputs: '+bizMoney(volume,0)+' × '+feePct.toFixed(1)+'% fee = '+bizMoney(feeSave,0)+' direct fee savings; '+bizMoney(volume,0)+' × '+fxPct.toFixed(1)+'% FX/wire = '+bizMoney(fxSave,0)+' cross-border friction saved; '+hours+' hours × '+campaigns+' campaigns × '+bizMoney(rate,0)+'/hr = '+bizMoney(auditSave,0)+' audit-prep savings. Additional dollars reaching needs = '+bizMoney(reaching,0)+'. Combined modeled savings, including audit prep, = '+bizMoney(reaching+auditSave,0)+'. Combined savings are not a promise of results.';
+  setBarWidth('biz10kFee',feePct);
+  setBarWidth('biz10kFx',fxPct);
+  setBarWidth('biz10kNeed',need10/100);
+  setBarWidth('biz10kVcNeed',100);
+  setBarWidth('bizVolFee',feePct);
+  setBarWidth('bizVolFx',fxPct);
+  setBarWidth('bizVolNeed',tradNeed/volume*100);
+  setBarWidth('bizVolVcNeed',100);
+  if($('#biz10kTradLabel'))$('#biz10kTradLabel').textContent=bizMoney(need10,0)+' reaches the need';
+  if($('#biz10kVcLabel'))$('#biz10kVcLabel').textContent=bizMoney(unit,0)+' locked for the vendor invoice';
+  if($('#bizVolTradLabel'))$('#bizVolTradLabel').textContent=bizMoney(tradNeed,0)+' reaches the need';
+  if($('#bizVolVcLabel'))$('#bizVolVcLabel').textContent=bizMoney(volume,0)+' locked for vendor invoices';
+}
+if(bizVolumeSlider){
+  bizVolumeSlider.addEventListener('input',()=>{
+    const next=Math.round(Math.pow(10, bizClamp(bizVolumeSlider,4,8)));
+    bizVolume.value=String(Math.min(1e8,Math.max(10000,next)));
+    updateBizModel();
+  });
+}
+[bizVolume,bizFee,bizFeeSlider,bizFx,bizFxSlider,bizHours,bizCampaigns,bizRate].forEach(el=>{
+  if(el)el.addEventListener('input',updateBizModel);
+});
+updateBizModel();
 const P=$('#portal'),shell=['header','nav','main','footer'].map(s=>$(s));let opener=null;
 function openP(){opener=document.activeElement;shell.forEach(x=>x.inert=true);P.hidden=false;$('#pClose').focus()}
 function closeP(){P.hidden=true;shell.forEach(x=>x.inert=false);if(opener)opener.focus()}
