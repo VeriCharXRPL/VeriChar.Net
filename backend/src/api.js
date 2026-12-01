@@ -42,6 +42,14 @@ const { createXrplProbe, evaluateOperationalStatus } = require('./monitoring');
 const { getVerificationStandards } = require('./verificationStandards');
 const { getAnalyticsSchema } = require('./enterpriseAnalytics');
 const {
+  DonationRailError,
+  assertNoDonorSecrets,
+  buildXamanEscrowPayload,
+  getDonationRailsCatalog,
+  parseControlledAddresses,
+  XAMAN_PAYLOAD_ENDPOINT,
+} = require('./donationRails');
+const {
   evaluateVendorReleaseGate,
   fetchEscrowFacts,
   readVendorTrustConfig,
@@ -177,6 +185,21 @@ function parseNetworkPath(pathname) {
   return null;
 }
 
+const XAMAN_ESCROW_ROUTE = /^\/v1\/networks\/([^/]+)\/xaman\/escrow-payload$/;
+const XAMAN_BODY_FIELDS = Object.freeze({
+  account: 'account',
+  destination: 'destination',
+  destination_tag: 'destinationTag',
+  amount_drops: 'amountDrops',
+  condition: 'condition',
+  cancel_after: 'cancelAfter',
+  finish_after: 'finishAfter',
+  identifier: 'identifier',
+  instruction: 'instruction',
+  return_url: 'returnUrl',
+  expire_minutes: 'expireMinutes',
+  audit_memo: null,
+});
 const VENDOR_VERIFY_ROUTE = /^\/v1\/networks\/([^/]+)\/vendor-verification\/verify$/;
 const CODE_HASH_RE = /^[a-fA-F0-9]{40}$|^[a-fA-F0-9]{64}$/;
 // Used only to evaluate the gate when no EscrowFinish is requested; never returned.
@@ -220,7 +243,10 @@ function createApiServer({
   now = Date.now,
   monitoringEnv = process.env,
   xrplProbe = createXrplProbe({ openTestnetClient }),
+  railsEnv = process.env,
 } = {}) {
+  // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
+  const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
   return http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const origin = request.headers.origin;
@@ -288,6 +314,7 @@ function createApiServer({
     const readOnlySpecs = {
       '/v1/verification-standards': getVerificationStandards,
       '/v1/enterprise/analytics-schema': getAnalyticsSchema,
+      '/v1/donation-rails': () => getDonationRailsCatalog(railsEnv),
     };
     if (Object.hasOwn(readOnlySpecs, url.pathname)) {
       if (request.method !== 'GET') {
@@ -295,6 +322,62 @@ function createApiServer({
         return sendJson(response, 405, { error: 'method_not_allowed' });
       }
       return sendJson(response, 200, readOnlySpecs[url.pathname]());
+    }
+
+    // Stateless, unsigned Xaman sign request for a donor's own conditional EscrowCreate.
+    // VeriChar never signs, submits, stores, or calls Xaman here.
+    const xamanEscrow = XAMAN_ESCROW_ROUTE.exec(url.pathname);
+    if (xamanEscrow) {
+      if (xamanEscrow[1] !== 'testnet') {
+        return sendJson(response, 404, { error: 'network_unavailable' });
+      }
+      if (request.method !== 'POST') {
+        response.setHeader('allow', 'POST');
+        return sendJson(response, 405, { error: 'method_not_allowed' });
+      }
+      const body = await readBody(request);
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+        return sendJson(response, 400, { error: 'invalid_json_or_body_too_large' });
+      }
+      const params = {};
+      try {
+        assertNoDonorSecrets(body, 'body');
+        for (const [key, value] of Object.entries(body)) {
+          if (!Object.hasOwn(XAMAN_BODY_FIELDS, key)) {
+            return sendJson(response, 400, { error: 'unknown_field', field: key });
+          }
+          if (XAMAN_BODY_FIELDS[key]) params[XAMAN_BODY_FIELDS[key]] = value;
+        }
+        if (body.audit_memo === true) {
+          if (!(typeof codeHash === 'string' && CODE_HASH_RE.test(codeHash))) {
+            return sendJson(response, 503, { error: 'code_hash_unavailable' });
+          }
+          params.memo = { codeHash };
+        } else if (body.audit_memo !== undefined && body.audit_memo !== false) {
+          return sendJson(response, 400, { error: 'invalid_memo' });
+        }
+        params.nowMs = now();
+        params.controlledAddresses = controlledAddresses;
+        const payload = buildXamanEscrowPayload(params);
+        return sendJson(response, 200, {
+          network: 'testnet',
+          xaman_payload: payload,
+          xaman_endpoint: XAMAN_PAYLOAD_ENDPOINT,
+          xaman_api_status: typeof railsEnv.XAMAN_API_KEY === 'string' && railsEnv.XAMAN_API_KEY.trim()
+            ? 'adapter_configured_pending_launch'
+            : 'adapter_ready_unconfigured',
+          posted_to_xaman: false,
+          signed_by_verichar: false,
+          submitted_by_verichar: false,
+          stored: false,
+          fulfillment_included: false,
+        });
+      } catch (error) {
+        if (error instanceof DonationRailError) {
+          return sendJson(response, 400, { error: error.code });
+        }
+        throw error;
+      }
     }
 
     const vendorVerify = VENDOR_VERIFY_ROUTE.exec(url.pathname);
