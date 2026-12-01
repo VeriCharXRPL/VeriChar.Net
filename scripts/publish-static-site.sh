@@ -14,6 +14,8 @@ cp "$root/index.html" \
   "$root/verichar-whitepaper-v0.7.pdf" \
   "$root/verichar-whitepaper-v0.8.md" \
   "$root/verichar-whitepaper-v0.9.md" \
+  "$root/verichar-whitepaper-v0.9.1.md" \
+  "$root/og-card-v2.png" \
   "$root/DONATION_RAILS.md" \
   "$root/MAINNET_READINESS.md" \
   "$root/SECURITY_AUDIT_SCOPE.md" \
