@@ -16,4 +16,12 @@ module.exports = {
   oracle: require('./oracle'),
   compliance: require('./compliance'),
   organizationCredential: require('./organizationCredential'),
+  auditMemo: require('./auditMemo'),
+  multisig: require('./multisig'),
+  fulfillmentCustody: require('./fulfillmentCustody'),
+  publicRegistryCheck: require('./publicRegistryCheck'),
+  credentialLifecycle: require('./credentialLifecycle'),
+  depositGating: require('./depositGating'),
+  escrowAutoCancel: require('./escrowAutoCancel'),
+  walletProof: require('./walletProof'),
 };

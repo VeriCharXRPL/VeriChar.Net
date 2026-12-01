@@ -17,11 +17,11 @@ No opacity. No ambiguity. No unverifiable release.
 Working prototype. The public site is a simulation. Backend escrow helpers pass live **XRP Ledger Testnet** CI. No real donations or Mainnet funds.
 
 **Draft documents**  
-[verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md) · [verichar-whitepaper-v0.8.pdf](./verichar-whitepaper-v0.8.pdf) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [verichar-whitepaper-v0.7.md](./verichar-whitepaper-v0.7.md) · [PUBLIC-IDENTITY.md](./PUBLIC-IDENTITY.md) · [SECURITY.md](./SECURITY.md)
+[verichar-whitepaper-v0.9.md](./verichar-whitepaper-v0.9.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md) · [verichar-whitepaper-v0.7.md](./verichar-whitepaper-v0.7.md) · [PUBLIC-IDENTITY.md](./PUBLIC-IDENTITY.md) · [SECURITY.md](./SECURITY.md)
 
 ## Architecture direction
 
-Whitepaper v0.9 (draft, on the [`docs/whitepaper-v0.9`](https://github.com/VeriCharXRPL/VeriChar.Net/blob/docs/whitepaper-v0.9/verichar-whitepaper-v0.9.md) branch) is fully non-custodial: the donor creates a native XRPL conditional escrow from their own wallet, payable to the vendor for a listed need. Two independent oracles, neither operated by VeriChar, must both confirm before EscrowFinish releases funds. `CancelAfter` returns unfulfilled gifts to the donor. VeriChar never holds funds, keys, or fulfillments, and never co-signs.
+Whitepaper [v0.9](./verichar-whitepaper-v0.9.md) (draft) is fully non-custodial: the donor creates a native XRPL conditional escrow from their own wallet, payable to the vendor for a listed need. Two independent oracles, neither operated by VeriChar, must both confirm before EscrowFinish releases funds. `CancelAfter` returns unfulfilled gifts to the donor. VeriChar never holds funds, keys, or fulfillments, and never co-signs.
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) and [verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md) (previous dedicated-account model).
 
@@ -55,7 +55,7 @@ The public site and the API both deploy on Render from [`render.yaml`](./render.
 cd backend && npm ci && npm test && npm start
 ```
 
-See [backend/.env.example](./backend/.env.example) and [API-DESIGN.md](./API-DESIGN.md). The public page uses health, application-intake, and public-directory routes; reviewer credentials are never embedded in the site.
+See [backend/.env.example](./backend/.env.example) and [API-DESIGN.md](./API-DESIGN.md). The public page uses health, application-intake, and public-directory routes; reviewer credentials are never embedded in the site. Authenticated Testnet routes can also read deposit gating, expired escrows (as unsigned `EscrowCancel` templates), and XLS-70 credentials, and the API can issue and check wallet-ownership proofs. These routes do not submit transactions or accept signing seeds. Product doors in `backend/src/compliance.js` remain closed.
 
 ## Organization applications and directory
 

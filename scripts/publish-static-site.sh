@@ -13,5 +13,6 @@ cp "$root/index.html" \
   "$root/verichar-whitepaper-v0.7.md" \
   "$root/verichar-whitepaper-v0.7.pdf" \
   "$root/verichar-whitepaper-v0.8.md" \
+  "$root/verichar-whitepaper-v0.9.md" \
   "$dest/"
 cp -R "$root/assets" "$root/.well-known" "$dest/"
