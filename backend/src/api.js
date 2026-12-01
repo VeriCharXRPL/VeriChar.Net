@@ -38,6 +38,8 @@ const {
 } = require('./waitlistUpdates');
 const { assertNoSecretKeys } = require('./auditMemo');
 const { evaluateMainnetReadiness } = require('./mainnetReadiness');
+const { getVerificationStandards } = require('./verificationStandards');
+const { getAnalyticsSchema } = require('./enterpriseAnalytics');
 const {
   evaluateVendorReleaseGate,
   fetchEscrowFacts,
@@ -260,6 +262,19 @@ function createApiServer({
         return sendJson(response, 405, { error: 'method_not_allowed' });
       }
       return sendJson(response, 200, evaluateMainnetReadiness());
+    }
+
+    // Public, read-only specs: exactly what VeriChar checks, and the enterprise report schema.
+    const readOnlySpecs = {
+      '/v1/verification-standards': getVerificationStandards,
+      '/v1/enterprise/analytics-schema': getAnalyticsSchema,
+    };
+    if (Object.hasOwn(readOnlySpecs, url.pathname)) {
+      if (request.method !== 'GET') {
+        response.setHeader('allow', 'GET');
+        return sendJson(response, 405, { error: 'method_not_allowed' });
+      }
+      return sendJson(response, 200, readOnlySpecs[url.pathname]());
     }
 
     const vendorVerify = VENDOR_VERIFY_ROUTE.exec(url.pathname);

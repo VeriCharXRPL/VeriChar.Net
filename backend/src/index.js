@@ -27,4 +27,7 @@ module.exports = {
   waitlistUpdates: require('./waitlistUpdates'),
   vendorVerification: require('./vendorVerification'),
   mainnetReadiness: require('./mainnetReadiness'),
+  vendorRegistryCheck: require('./vendorRegistryCheck'),
+  verificationStandards: require('./verificationStandards'),
+  enterpriseAnalytics: require('./enterpriseAnalytics'),
 };
