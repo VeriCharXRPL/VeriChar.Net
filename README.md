@@ -17,11 +17,11 @@ No opacity. No ambiguity. No unverifiable release.
 Working prototype. The public site is a simulation. Backend escrow helpers pass live **XRP Ledger Testnet** CI. No real donations or Mainnet funds.
 
 **Draft documents**  
-[verichar-whitepaper-v0.9.md](./verichar-whitepaper-v0.9.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md) · [verichar-whitepaper-v0.7.md](./verichar-whitepaper-v0.7.md) · [PUBLIC-IDENTITY.md](./PUBLIC-IDENTITY.md) · [SECURITY.md](./SECURITY.md)
+[verichar-whitepaper-v0.9.1.md](./verichar-whitepaper-v0.9.1.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [verichar-whitepaper-v0.9.md](./verichar-whitepaper-v0.9.md) · [verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md) · [verichar-whitepaper-v0.7.md](./verichar-whitepaper-v0.7.md) · [PUBLIC-IDENTITY.md](./PUBLIC-IDENTITY.md) · [SECURITY.md](./SECURITY.md)
 
 ## Architecture direction
 
-Whitepaper [v0.9](./verichar-whitepaper-v0.9.md) (draft) is fully non-custodial: the donor creates a native XRPL conditional escrow from their own wallet, payable to the vendor for a listed need. Two independent oracles, neither operated by VeriChar, must both confirm before EscrowFinish releases funds. `CancelAfter` returns unfulfilled gifts to the donor. VeriChar never holds funds, keys, or fulfillments, and never co-signs.
+Whitepaper [v0.9.1](./verichar-whitepaper-v0.9.1.md) (draft) is fully non-custodial: the donor creates a native XRPL conditional escrow from their own wallet, payable to the vendor for a listed need. Two independent oracles, neither operated by VeriChar, must both confirm before EscrowFinish releases funds. `CancelAfter` returns unfulfilled gifts to the donor. VeriChar never holds funds, keys, or fulfillments, and never co-signs.
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) and [verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md) (previous dedicated-account model).
 
