@@ -1,0 +1,254 @@
+'use strict';
+
+/**
+ * XLS-70 credential lifecycle for the organization-review credential: read, issue,
+ * revoke, and reconcile against a fresh public-registry report. Testnet only.
+ *
+ * Checked against xrpl.org:
+ * - CredentialCreate: Subject, CredentialType (hex, 1-64 bytes), optional Expiration
+ *   (seconds since the Ripple Epoch) and URI (hex, 1-256 bytes); Account is the issuer.
+ *   https://xrpl.org/docs/references/protocol/transactions/types/credentialcreate
+ * - CredentialAccept: only the subject can accept.
+ *   https://xrpl.org/docs/references/protocol/transactions/types/credentialaccept
+ * - CredentialDelete: CredentialType, Subject and/or Issuer. The issuer or subject can
+ *   delete at any time; anyone can delete an expired credential. That page lists a
+ *   256-byte CredentialType maximum, but rippled's CredentialDelete::preflight returns
+ *   temMALFORMED above kMaxCredentialTypeLength (64), matching the Credential entry and
+ *   xrpl.js, so 64 bytes is enforced here.
+ *   https://xrpl.org/docs/references/protocol/transactions/types/credentialdelete
+ * - Credential entry: lsfAccepted 0x00010000, Expiration, URI.
+ *   https://xrpl.org/docs/references/protocol/ledger-data/ledger-entry-types/credential
+ * - ledger_entry "credential" { subject, issuer, credential_type }, entryNotFound if absent.
+ *   https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/ledger-methods/ledger_entry
+ * - Ripple Epoch time: https://xrpl.org/docs/references/protocol/data-types/basic-data-types
+ * - Revocation by deleting the entry: https://xrpl.org/docs/concepts/decentralized-storage/credentials
+ *
+ * A credential records the issuer's claim. It is not an IRS determination, and this
+ * module opens no product door in compliance.js.
+ */
+
+const xrpl = require('xrpl');
+const { assertTestnetUrl } = require('./config');
+const { attachAuditMemo } = require('./auditMemo');
+const { CREDENTIAL_TYPE, LSF_ACCEPTED } = require('./organizationCredential');
+
+const DAY = 24 * 60 * 60;
+// IRS bulk files refresh monthly, so a credential should not outlive its evidence for long.
+const DEFAULT_EXPIRATION_SECONDS = 31 * DAY;
+const MAX_EXPIRATION_SECONDS = 90 * DAY;
+
+function assertAddress(address, field) {
+  if (!xrpl.isValidClassicAddress(address)) throw new Error(`${field} must be a classic XRPL address`);
+}
+
+function assertHexBlob(hex, field, maxBytes) {
+  if (typeof hex !== 'string' || !/^([0-9A-Fa-f]{2})+$/.test(hex) || hex.length / 2 > maxBytes) {
+    throw new Error(`${field} must be hex, 1-${maxBytes} bytes`);
+  }
+}
+
+function resultOf(response) {
+  return response?.result?.meta?.TransactionResult;
+}
+
+/** Latest validated ledger index and its close time (Ripple-epoch seconds). */
+async function validatedLedger(client) {
+  const response = await client.request({ command: 'ledger', ledger_index: 'validated' });
+  const ledger = response.result?.ledger;
+  const ledgerIndex = Number(response.result?.ledger_index ?? ledger?.ledger_index);
+  const closeTime = ledger?.close_time;
+  if (!Number.isSafeInteger(ledgerIndex) || !Number.isSafeInteger(closeTime)) {
+    throw new Error('Could not read validated ledger close time.');
+  }
+  return { ledgerIndex, closeTime };
+}
+
+/**
+ * Read the Credential entry from one validated ledger (index and close time come from
+ * the same ledger, so `expired` is judged exactly as that ledger would judge it).
+ * @returns {Promise<{ exists: boolean, accepted: boolean, expired: boolean,
+ *   expiration: number|null, uri: string|null, ledgerIndex: number, closeTime: number }>}
+ */
+async function readCredentialOnLedger(client, { issuer, subject, credentialType = CREDENTIAL_TYPE } = {}) {
+  assertAddress(issuer, 'issuer');
+  assertAddress(subject, 'subject');
+  assertHexBlob(credentialType, 'credentialType', 64);
+  const { ledgerIndex, closeTime } = await validatedLedger(client);
+  let node = null;
+  try {
+    const response = await client.request({
+      command: 'ledger_entry',
+      credential: { subject, issuer, credential_type: credentialType },
+      ledger_index: ledgerIndex,
+    });
+    node = response.result.node;
+  } catch (err) {
+    if (err.data?.error !== 'entryNotFound') throw err;
+  }
+  if (!node) {
+    return { exists: false, accepted: false, expired: false, expiration: null, uri: null, ledgerIndex, closeTime };
+  }
+  const expiration = node.Expiration ?? null;
+  if (expiration !== null && !Number.isSafeInteger(expiration)) throw new Error('Credential expiration is invalid.');
+  return {
+    exists: true,
+    accepted: (node.Flags & LSF_ACCEPTED) === LSF_ACCEPTED,
+    expired: expiration !== null && closeTime > expiration,
+    expiration,
+    uri: node.URI ?? null,
+    ledgerIndex,
+    closeTime,
+  };
+}
+
+/** Unsigned CredentialCreate. Expiration is an absolute Ripple-epoch time. */
+function buildCredentialCreateTx({ issuer, subject, credentialType = CREDENTIAL_TYPE, expiration, uri, audit } = {}) {
+  assertAddress(issuer, 'issuer');
+  assertAddress(subject, 'subject');
+  assertHexBlob(credentialType, 'credentialType', 64);
+  const tx = { TransactionType: 'CredentialCreate', Account: issuer, Subject: subject, CredentialType: credentialType };
+  if (expiration !== undefined) {
+    if (!Number.isInteger(expiration) || expiration < 0 || expiration > 0xFFFFFFFF) {
+      throw new Error('expiration must be a UInt32 Ripple-epoch time');
+    }
+    tx.Expiration = expiration;
+  }
+  if (uri !== undefined) {
+    assertHexBlob(uri, 'uri', 256);
+    tx.URI = uri.toUpperCase();
+  }
+  const withMemo = attachAuditMemo(tx, audit, 'credential-issue');
+  xrpl.validate(withMemo);
+  return withMemo;
+}
+
+/**
+ * Unsigned CredentialDelete. `account` is the sender (issuer, subject, or anyone once
+ * expired). Both Issuer and Subject are always set so the target is unambiguous.
+ * Pass the result to multisig.prepareMultisigTx for a multi-signed issuer account.
+ */
+function buildCredentialDeleteTx({ account, issuer, subject, credentialType = CREDENTIAL_TYPE, audit } = {}) {
+  assertAddress(account, 'account');
+  assertAddress(issuer, 'issuer');
+  assertAddress(subject, 'subject');
+  assertHexBlob(credentialType, 'credentialType', 64);
+  const tx = attachAuditMemo({
+    TransactionType: 'CredentialDelete',
+    Account: account,
+    Issuer: issuer,
+    Subject: subject,
+    CredentialType: credentialType,
+  }, audit, 'credential-delete');
+  xrpl.validate(tx);
+  return tx;
+}
+
+async function submitSigned(client, wallet, tx) {
+  if (wallet.address !== tx.Account) throw new Error('signing wallet must be the transaction Account');
+  const response = await client.submitAndWait(tx, { wallet, autofill: true });
+  const result = resultOf(response);
+  if (result !== 'tesSUCCESS') throw new Error(`${tx.TransactionType} failed: ${result}`);
+  return response;
+}
+
+/** Revoke (delete) a credential with a directly signing wallet. */
+async function revokeCredential(client, wallet, { issuer, subject, credentialType, audit } = {}) {
+  assertTestnetUrl(client.url);
+  return submitSigned(client, wallet, buildCredentialDeleteTx({
+    account: wallet.address, issuer, subject, credentialType, audit,
+  }));
+}
+
+/**
+ * Pure decision: what should happen on-ledger for this report and state?
+ * @returns {'issue'|'renew'|'revoke'|'noop'}
+ */
+function decideCredentialAction(state, report) {
+  if (!report.eligible) return state.exists ? 'revoke' : 'noop';
+  if (!state.exists) return 'issue';
+  return state.expired ? 'renew' : 'noop';
+}
+
+function assertReport(report) {
+  if (
+    !report
+    || typeof report.eligible !== 'boolean'
+    || report.shouldRevoke !== !report.eligible
+    || !Array.isArray(report.reasons)
+    || (report.eligible && report.reasons.length > 0)
+    || !report.auditData
+    || typeof report.auditData !== 'object'
+  ) {
+    throw new Error('report must come from evaluatePublicRegistries');
+  }
+}
+
+/**
+ * Idempotent reconcile of the on-ledger credential with a fresh registry report.
+ * - ineligible and present          -> CredentialDelete (verichar/credential-delete memo)
+ * - eligible and absent             -> CredentialCreate (verichar/credential-issue memo)
+ * - eligible and present but expired -> delete, then create (CredentialCreate would be tecDUPLICATE)
+ * - already in the desired state    -> noop, no transaction
+ * With `issuerWallet` it signs and submits. With only `issuer` it returns unsigned
+ * transactions for an external (for example multi-signed) issuer.
+ */
+async function reconcileOrganizationCredential(client, {
+  issuerWallet,
+  issuer = issuerWallet?.address,
+  subject,
+  report,
+  credentialType = CREDENTIAL_TYPE,
+  expirationSeconds = DEFAULT_EXPIRATION_SECONDS,
+  uri,
+  codeHash,
+} = {}) {
+  assertTestnetUrl(client.url);
+  assertReport(report);
+  if (!Number.isInteger(expirationSeconds) || expirationSeconds < 1 || expirationSeconds > MAX_EXPIRATION_SECONDS) {
+    throw new Error(`expirationSeconds must be 1-${MAX_EXPIRATION_SECONDS}`);
+  }
+  if (issuerWallet && issuerWallet.address !== issuer) throw new Error('issuerWallet must match issuer');
+
+  const before = await readCredentialOnLedger(client, { issuer, subject, credentialType });
+  const action = decideCredentialAction(before, report);
+  const base = { action, reasons: report.reasons, before };
+  if (action === 'noop') return { ...base, pendingAcceptance: before.exists && !before.accepted, txs: [] };
+
+  const auditFor = (event, extra = {}) => codeHash && {
+    codeHash,
+    data: { event, issuer, subject, credentialType, registries: report.auditData, ...extra },
+  };
+  const txs = [];
+  if (action === 'revoke' || action === 'renew') {
+    txs.push(buildCredentialDeleteTx({
+      account: issuer, issuer, subject, credentialType, audit: auditFor('credential-delete'),
+    }));
+  }
+  if (action === 'issue' || action === 'renew') {
+    // Bounded from the validated ledger's close time, not the local clock.
+    const expiration = before.closeTime + expirationSeconds;
+    txs.push(buildCredentialCreateTx({
+      issuer, subject, credentialType, expiration, uri, audit: auditFor('credential-issue', { expiration }),
+    }));
+  }
+  if (!issuerWallet) return { ...base, txs };
+
+  const results = [];
+  for (const tx of txs) {
+    const response = await submitSigned(client, issuerWallet, tx);
+    results.push({ TransactionType: tx.TransactionType, hash: response.result.hash, result: resultOf(response) });
+  }
+  const after = await readCredentialOnLedger(client, { issuer, subject, credentialType });
+  return { ...base, txs, results, after };
+}
+
+module.exports = {
+  DEFAULT_EXPIRATION_SECONDS,
+  MAX_EXPIRATION_SECONDS,
+  readCredentialOnLedger,
+  buildCredentialCreateTx,
+  buildCredentialDeleteTx,
+  revokeCredential,
+  decideCredentialAction,
+  reconcileOrganizationCredential,
+};
