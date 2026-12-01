@@ -10,13 +10,14 @@
  *   URL-safe characters (RFC 3986). MemoData is arbitrary hex. The entire Memos
  *   field is limited to 1 KB when serialized in binary format.
  * - EscrowCreate / EscrowFinish / EscrowCancel, CredentialCreate /
- *   CredentialAccept, and PermissionedDomainSet all say they use the common
+ *   CredentialAccept / CredentialDelete, and PermissionedDomainSet all say they use the common
  *   fields in addition to their type-specific fields, so they accept Memos:
  *   https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate
  *   https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish
  *   https://xrpl.org/docs/references/protocol/transactions/types/escrowcancel
  *   https://xrpl.org/docs/references/protocol/transactions/types/credentialcreate
  *   https://xrpl.org/docs/references/protocol/transactions/types/credentialaccept
+ *   https://xrpl.org/docs/references/protocol/transactions/types/credentialdelete
  *   https://xrpl.org/docs/references/protocol/transactions/types/permissioneddomainset
  *   SignerListSet and AccountSet also use the common fields (multisig release account):
  *   https://xrpl.org/docs/references/protocol/transactions/types/signerlistset
@@ -48,6 +49,7 @@ const ALLOWED_EVENTS = Object.freeze([
   'escrow-cancel',
   'credential-issue',
   'credential-accept',
+  'credential-delete',
   'permissioned-domain-set',
   'proof',
   'signer-list-set',
