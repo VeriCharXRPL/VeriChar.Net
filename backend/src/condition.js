@@ -53,7 +53,25 @@ function validateFulfillment(fulfillmentHex, conditionHex) {
   }
 }
 
+/**
+ * True only for a canonical PREIMAGE-SHA-256 condition (the only type XRPL accepts in
+ * EscrowCreate.Condition). Public data: safe to check and log.
+ * @param {string} conditionHex
+ * @returns {boolean}
+ */
+function isPreimageSha256Condition(conditionHex) {
+  try {
+    if (typeof conditionHex !== 'string' || !/^(?:[0-9a-fA-F]{2})+$/.test(conditionHex)) return false;
+    const condition = cc.fromConditionBinary(Buffer.from(conditionHex, 'hex'));
+    if (condition.getTypeName() !== 'preimage-sha-256') return false;
+    return condition.serializeBinary().toString('hex').toUpperCase() === conditionHex.toUpperCase();
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   generateConditionPair,
   validateFulfillment,
+  isPreimageSha256Condition,
 };

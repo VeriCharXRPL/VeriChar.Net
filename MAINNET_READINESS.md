@@ -1,0 +1,82 @@
+# VeriChar Mainnet Readiness Checklist
+
+**Status on 30 November 2026: VeriChar is not ready for XRP Ledger Mainnet. It runs on XRPL Testnet only.**
+
+VeriChar is a solo-founder project by Briann Salatos (Brianne Salato). This page is for charities, vendors, donors, auditors, and anyone else who wants to see exactly where things stand. It lists every gate that has to be closed before Mainnet can even be considered: what has been built and proven on XRPL Testnet, and what still needs legal, audit, oracle-partner, operational, or founder sign-off.
+
+The same list is in code at [`backend/src/mainnetReadiness.js`](backend/src/mainnetReadiness.js), and the API serves it live at `GET /v1/mainnet/readiness`. While any gate below is **Pending sign-off**, that endpoint reports `ready_for_mainnet: false`.
+
+## What "ready" does not do
+
+A finished checklist does not switch anything on. Mainnet stays off in the source code:
+
+- `backend/src/config.js` accepts only the Testnet servers listed on xrpl.org and refuses to start with anything else.
+- `backend/src/compliance.js` keeps all four product doors closed (accepting donations, marking a charity verified, issuing tax receipts, submitting ledger transactions). Those endpoints answer `403 compliance_closed`.
+- Every Mainnet API path answers `404 network_unavailable`.
+- No endpoint accepts or returns a signing seed. `POST /v1/networks/testnet/credentials` answers `405`.
+
+Turning Mainnet on would be a deliberate, reviewed change to that source code by the founder, made only after every gate here is closed. It is never an environment variable or an API call.
+
+## How to read the statuses
+
+- **Verified on Testnet**: built, and proven by an automated test against the live XRP Ledger Testnet. The file that proves it is named. Testnet XRP has no value, so this proves the mechanics, not production safety.
+- **Pending sign-off**: needs a person or organization outside the code (counsel, an auditor, a vendor partner, the founder) to review and sign off. Code cannot give itself this sign-off.
+
+## 1. Technical and XRPL gates
+
+| Gate | What it means | Status | Evidence |
+| --- | --- | --- | --- |
+| `testnet_e2e_escrow` | A donor's conditional escrow (PREIMAGE-SHA-256 condition, required `CancelAfter`) can be created, finished, and cancelled, each with a hash-only `verichar/*` audit memo | Verified on Testnet | `backend/tests/escrow_test.js`, `backend/tests/audit_memo_testnet_test.js` |
+| `multisig_2of2_disable_master` | The release account needs both independent oracles (2-of-2 `SignerListSet`) and its master key is disabled (`asfDisableMaster`). One oracle alone is rejected (`tefBAD_QUORUM`) | Verified on Testnet | `backend/tests/multisig_custody_testnet_test.js` |
+| `zero_custody_fulfillment` | The fulfillment is sealed (AES-256-GCM, bound to one escrow) and its key is split between two custodians. VeriChar never holds it | Verified on Testnet | `backend/tests/multisig_custody_testnet_test.js` |
+| `deposit_auth_preauth` | Charity accounts can accept deposits only from credentialed parties (`DepositAuth` plus credential `DepositPreauth`, Permissioned Domains) | Verified on Testnet | `backend/tests/core_gating_testnet_test.js` |
+| `permissionless_escrow_cancel` | After `CancelAfter`, anyone can return an unfinished escrow to the donor (`EscrowCancel`) | Verified on Testnet | `backend/tests/core_gating_testnet_test.js` |
+| `two_tier_vendor_verification` | Vendors prove delivery before payment releases: Tier 1 (large vendors) through two registered, independent oracle attestations; Tier 2 (small vendors) through a vendor-signed, charity-countersigned proof of delivery made of evidence hashes. Either tier feeds a fail-closed gate that prepares an unsigned `EscrowFinish` | Verified on Testnet | `backend/tests/vendorVerification_test.js` (live `EscrowCreate`, Tier 2 verification, then `EscrowFinish` with a `verichar/vendor-pod-verified` memo) |
+| `zero_signing_seed_endpoints` | No endpoint takes or returns a seed. Ledger writes are either prepared unsigned or refused | Verified on Testnet | `backend/tests/api_test.js`, `backend/tests/vendorVerification_test.js` |
+
+## 2. Security and audit gates
+
+| Gate | What it needs | Status |
+| --- | --- | --- |
+| `independent_security_audit` | An independent audit of the protocol design and code (escrow, custody, multisig, vendor verification), with findings fixed | Pending sign-off |
+| `key_ceremony_signer_custody` | A documented, witnessed key ceremony, plus hardware (HSM) or equivalent custody for every oracle and multisig signer key. VeriChar holds none of them | Pending sign-off |
+| `penetration_test` | An external penetration test of verichar.net and api.verichar.net, with fixes | Pending sign-off |
+| `incident_response_runbook` | A reviewed runbook for oracle key compromise, credential revocation, signer-list rotation, and public disclosure, tested in a tabletop exercise | Pending sign-off |
+
+## 3. Legal and compliance gates
+
+| Gate | What it needs | Status |
+| --- | --- | --- |
+| `non_custodial_legal_opinion` | A written legal opinion on money-transmitter status and the non-custodial design | Pending sign-off |
+| `charity_verification_signoff` | Sign-off by counsel or a tax adviser on the 501(c)(3) verification process. A reviewer's "verified" status is not an IRS determination | Pending sign-off |
+| `sanctions_screening` | OFAC and sanctions screening of donor, charity, and vendor wallets on a documented schedule | Pending sign-off |
+| `privacy_review` | A GDPR and CCPA privacy review covering the data map, retention, and notices, and confirming that nothing personal goes on-chain | Pending sign-off |
+
+## 4. Operational and oracle gates
+
+| Gate | What it needs | Status |
+| --- | --- | --- |
+| `live_intake_database_turnstile` | A live database with encrypted application intake and Cloudflare Turnstile in production. The code is merged, but the production keys, migration, and site key still need to be set and checked | Pending sign-off |
+| `production_monitoring` | Production monitoring and alerting for API health, the ledger, escrow expiry, and oracle liveness, with an on-call owner | Pending sign-off |
+| `oracle_partner_and_pod_pilot` | At least one large-vendor oracle partner (Tier 1) and one small-vendor proof-of-delivery pilot (Tier 2), signed off. No vendor relationship is claimed today | Pending sign-off |
+| `founder_signoff` | Written sign-off by Briann Salatos (Brianne Salato), given last and only after every other gate is closed | Pending sign-off |
+
+## How vendor verification works (plain English)
+
+Every gift is a conditional escrow that the donor creates from their own wallet and that pays the vendor directly. The XRP stays locked until the vendor proves delivery. If no proof arrives before the escrow's expiry, the XRP goes back to the donor.
+
+- **Tier 1, large vendors (`oracle_integrated`).** The vendor's own order and delivery system and an independent delivery feed (for example, carrier tracking) each sign a short statement saying that this order for this escrow was delivered. VeriChar operates neither of them. Both statements are required. They contain only a hash of the order reference, never customer details.
+- **Tier 2, small vendors (`proof_of_delivery`).** The vendor hashes its delivery evidence (receipt, photo, tracking number) on its own device and signs the list of hashes with its XRPL wallet. The receiving charity, or an independent verifier, countersigns to confirm the goods or services arrived. The raw files never leave the vendor, and only hashes are ever checked or recorded.
+
+In both tiers, each statement is tied to one escrow (owner, sequence, and condition), expires within 24 hours, and cannot be reused for a different escrow. When every check passes, VeriChar prepares an unsigned `EscrowFinish` that carries a hash-only audit memo. VeriChar never signs it and never holds the fulfillment. The custodians add the fulfillment and sign it themselves.
+
+Honest limit: a valid signature proves who signed what. It does not prove that the signer told the truth. That is why two independent parties are required in each tier, and why every confirmation is publicly recorded as a hash.
+
+## References
+
+- XRPL escrow: <https://xrpl.org/docs/concepts/payment-types/escrow>
+- EscrowFinish: <https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish>
+- Multi-signing: <https://xrpl.org/docs/concepts/accounts/multi-signing>
+- Cryptographic keys: <https://xrpl.org/docs/concepts/accounts/cryptographic-keys>
+- Transaction common fields (Memos): <https://xrpl.org/docs/references/protocol/transactions/common-fields>
+- Whitepaper: [`verichar-whitepaper-v0.9.md`](verichar-whitepaper-v0.9.md)
