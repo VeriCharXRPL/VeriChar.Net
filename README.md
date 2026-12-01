@@ -61,6 +61,35 @@ cd backend && npm ci && npm test && npm start
 
 See [backend/.env.example](./backend/.env.example) and [API-DESIGN.md](./API-DESIGN.md). The public page uses health, early-access waitlist intake, waitlist milestone, and public-directory routes; reviewer credentials are never embedded in the site. Authenticated Testnet routes can also read deposit gating, expired escrows (as unsigned `EscrowCancel` templates), and XLS-70 credentials, and the API can issue and check wallet-ownership proofs. These routes do not submit transactions or accept signing seeds. Product doors in `backend/src/compliance.js` remain closed.
 
+## Operations: monitoring, scheduled screening, and incident response
+
+These are Mainnet-readiness tools. They are built and tested, but the gates they serve (`production_monitoring`, `sanctions_screening`, `incident_response_runbook`) stay **Pending sign-off** until they are live, reviewed, and exercised. See [MAINNET_READINESS.md](./MAINNET_READINESS.md).
+
+**Health probes.** `GET /healthz` answers `200 {"status":"ok"}` whenever the process is up. Keep it as the Render health check (`healthCheckPath` in `render.yaml`), so a database blip does not make Render restart the service. `GET /v1/monitoring/status` (`backend/src/monitoring.js`) is for alerting. It checks the active network (Testnet), the database (`SELECT 1` when `DATABASE_URL` is set), and XRPL Testnet reachability (`server_info`, 2.5 s timeout, cached for 30 s). It reports production settings as booleans only, never values. It answers `200` when healthy and `503` when degraded. Add `?xrpl=skip` to leave out the ledger probe.
+
+**Attach an external uptime monitor** (for example UptimeRobot or Better Stack):
+
+1. An HTTP monitor on `https://api.verichar.net/healthz`, alerting on any non-200 response.
+2. An HTTP monitor on `https://api.verichar.net/v1/monitoring/status?xrpl=skip`, alerting on any non-200 response (`503` means degraded: read `degraded_by`).
+3. Optionally, a slower monitor (every 15 minutes or so) on `https://api.verichar.net/v1/monitoring/status`, which includes the XRPL Testnet probe.
+4. Route alerts to the on-call owner (today, the founder) by email or SMS. The `production_monitoring` gate stays open until this routing exists, along with escrow-expiry and oracle-liveness alerts.
+
+On Render's free plan the API spins down when idle, so the first check after a quiet period can be slow. Monitor requests also count as traffic and keep a free instance awake, which uses free instance hours.
+
+**Scheduled re-screening.** `npm run screening:run` (`backend/src/runScreeningCron.js` → `backend/src/scheduledScreening.js`) re-screens registered charities, vendors, and donor wallets against the latest IRS EO BMF, Pub 78, Auto-Revocation, OFAC SDN (`SDN.CSV`, `ALT.CSV`, `SDN_COMMENTS.CSV`), and SAM.gov Exclusions snapshots. It reuses the existing checks unchanged. It is report-only: it prints or writes JSON with dataset SHA-256 hashes, counts, reason codes, and **unsigned** `CredentialDelete` payloads for newly flagged organizations. It never signs or reads a seed. Exit codes: `0` clean, `2` flagged for review, `1` failed closed (a missing or corrupt dataset; nobody is cleared).
+
+```sh
+cd backend
+npm run screening:run -- --manifest /path/to/manifest.json --out /tmp/screening-report.json
+# add --read-ledger to read each credential and the expired escrows of listed owners from XRPL Testnet (read-only)
+```
+
+The manifest format is documented at the top of `backend/src/runScreeningCron.js`. The code hash for audit memos comes from `RENDER_GIT_COMMIT` or `--code-hash`.
+
+**Wiring a Render Cron Job (not yet done).** Render Cron Jobs are a separate, paid service type, so this would be a new service, not a change to `render.yaml`. Create it from this repo with root directory `backend`, build command `npm ci`, a schedule such as `0 12 * * *` (Render cron schedules are in UTC), and the command `npm run screening:run -- --manifest <manifest path>`. Set `XRPL_WS_URL` to a Testnet host. The job's filesystem is temporary, so the command must first download the public files named in the manifest. That download step and a non-personal source for the subject list are not automated yet, which is one reason `sanctions_screening` stays pending. A non-zero exit marks the run failed in Render, which can notify you.
+
+**Incident response.** [INCIDENT_RESPONSE_RUNBOOK.md](./INCIDENT_RESPONSE_RUNBOOK.md) covers oracle key compromise, credential revocation, signer-list rotation, and disclosure (a draft, not yet reviewed or tabletop-tested). [LEGAL_AND_AUDIT_BRIEFING.md](./LEGAL_AND_AUDIT_BRIEFING.md) is the packet for counsel, security auditors, and oracle and pilot partners.
+
 ## Early-access waitlist and directory
 
 The public Early-Access Waitlist extends the existing intake form for charities, vendors, corporations (`enterprise`), and donors. Vendors may optionally choose an `oracle_integrated` or `proof_of_delivery` track. Donors need a contact name, email, and privacy consent only. Authorized reviewers can move submissions through `submitted`, `in_review`, `verified`, and `rejected`; only charities explicitly opting into publication and marked `verified` appear in the public directory. Review status is an internal decision, not an IRS certification or XRPL account-verification claim. Wallet-based giving is not live.
