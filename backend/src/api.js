@@ -42,6 +42,12 @@ const { createXrplProbe, evaluateOperationalStatus } = require('./monitoring');
 const { getVerificationStandards } = require('./verificationStandards');
 const { getAnalyticsSchema } = require('./enterpriseAnalytics');
 const {
+  PortalError,
+  getPortalConfig,
+  matchCharities,
+  validatePolicy,
+} = require('./enterprisePortal');
+const {
   DonationRailError,
   assertNoDonorSecrets,
   buildXamanEscrowPayload,
@@ -358,6 +364,7 @@ function createApiServer({
     const readOnlySpecs = {
       '/v1/verification-standards': getVerificationStandards,
       '/v1/enterprise/analytics-schema': getAnalyticsSchema,
+      '/v1/enterprise/portal-config': getPortalConfig,
       '/v1/donation-rails': () => getDonationRailsCatalog(railsEnv),
     };
     if (Object.hasOwn(readOnlySpecs, url.pathname)) {
@@ -366,6 +373,37 @@ function createApiServer({
         return sendJson(response, 405, { error: 'method_not_allowed' });
       }
       return sendJson(response, 200, readOnlySpecs[url.pathname]());
+    }
+
+    // Enterprise portal: stateless policy validation and the auditable random charity
+    // chooser. Nothing is stored, signed, submitted, or moved; secrets are refused.
+    const enterpriseActions = {
+      '/v1/enterprise/policy/validate': (body) => {
+        const result = validatePolicy(body);
+        return { status: result.valid ? 200 : 422, result };
+      },
+      '/v1/enterprise/charity-matcher': (body) => ({ status: 200, result: matchCharities(body, { nowMs: now() }) }),
+    };
+    if (Object.hasOwn(enterpriseActions, url.pathname)) {
+      if (request.method !== 'POST') {
+        response.setHeader('allow', 'POST');
+        return sendJson(response, 405, { error: 'method_not_allowed' });
+      }
+      const body = await readBody(request);
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+        return sendJson(response, 400, { error: 'invalid_json_or_body_too_large' });
+      }
+      try {
+        const { status, result } = enterpriseActions[url.pathname](body);
+        return sendJson(response, status, result);
+      } catch (error) {
+        if (error instanceof PortalError) {
+          const payload = { error: error.code };
+          if (error.code === 'unknown_field') payload.field = error.message;
+          return sendJson(response, 400, payload);
+        }
+        throw error;
+      }
     }
 
     // Stateless, unsigned Xaman sign request for a donor's own conditional EscrowCreate.
