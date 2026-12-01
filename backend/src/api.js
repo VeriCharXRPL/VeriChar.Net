@@ -30,6 +30,12 @@ const { isDepositAuthEnabled, verifyDomainAndCredentialGate } = require('./depos
 const { findExpiredEscrows, buildEscrowCancelTx } = require('./escrowAutoCancel');
 const { readCredentialOnLedger } = require('./credentialLifecycle');
 const { CREDENTIAL_TYPE } = require('./organizationCredential');
+const {
+  CURRENT_STAGE,
+  STAGES,
+  buildMilestoneUpdate,
+  listMilestones,
+} = require('./waitlistUpdates');
 
 function hashToken(token) {
   return createHash('sha256').update(token, 'utf8').digest();
@@ -229,6 +235,10 @@ function createApiServer({
       }
     }
 
+    if (request.method === 'GET' && url.pathname === '/v1/waitlist/milestones') {
+      return sendJson(response, 200, listMilestones());
+    }
+
     if (request.method === 'POST' && url.pathname === '/v1/applications') {
       const body = await readBody(request);
       if (body === null) {
@@ -423,6 +433,50 @@ function createApiServer({
       return sendJson(response, 401, { error: 'unauthorized' });
     }
 
+    const reviewerUpdatePreviewRoute = new RegExp(
+      `^/v1/reviewer/applications/(${uuidPattern})/update-preview$`,
+      'i'
+    ).exec(url.pathname);
+    if (reviewerUpdatePreviewRoute) {
+      if (!principal.scopes.includes('applications:review')) {
+        return sendJson(response, 403, { error: 'insufficient_scope' });
+      }
+
+      const requestedStage = url.searchParams.get('stage');
+      let stage = CURRENT_STAGE;
+      if (requestedStage !== null && requestedStage !== '') {
+        if (!STAGES.includes(requestedStage)) {
+          return sendJson(response, 400, { error: 'invalid_stage' });
+        }
+        stage = requestedStage;
+      }
+
+      try {
+        const application = await applicationStore.getForReview(reviewerUpdatePreviewRoute[1]);
+        if (!application) return sendJson(response, 404, { error: 'application_not_found' });
+        const privateData = decryptPrivateData(
+          application,
+          getApplicationDataKey(applicationDataKey)
+        );
+        const preview = buildMilestoneUpdate({
+          track: application.kind,
+          stage,
+          applicant: privateData,
+        });
+        return sendJson(response, 200, {
+          applicationId: application.id,
+          currentStage: CURRENT_STAGE,
+          ...preview,
+        });
+      } catch (error) {
+        if (error.message === 'invalid_track' || error.message === 'invalid_stage') {
+          return sendJson(response, 400, { error: error.message });
+        }
+        console.error('Waitlist update preview failed.');
+        return sendJson(response, 503, { error: 'application_service_unavailable' });
+      }
+    }
+
     if (
       url.pathname === '/v1/reviewer/applications'
       || new RegExp(`^/v1/reviewer/applications/${uuidPattern}$`, 'i').test(url.pathname)
@@ -435,14 +489,17 @@ function createApiServer({
           const applications = await applicationStore.listForReview();
           const key = getApplicationDataKey(applicationDataKey);
           return sendJson(response, 200, {
-            applications: applications.map((application) => ({
-              id: application.id,
-              kind: application.kind,
-              name: decryptPrivateData(application, key).organizationName,
-              status: application.status,
-              createdAt: application.created_at,
-              updatedAt: application.updated_at,
-            })),
+            applications: applications.map((application) => {
+              const privateData = decryptPrivateData(application, key);
+              return {
+                id: application.id,
+                kind: application.kind,
+                name: privateData.organizationName || privateData.contactName,
+                status: application.status,
+                createdAt: application.created_at,
+                updatedAt: application.updated_at,
+              };
+            }),
           });
         }
         const id = url.pathname.split('/').pop();

@@ -94,11 +94,12 @@ These are product and architecture choices that cannot be settled by the XRPL pr
 
 ## Organization application and review workflow
 
-The initial workflow supports charity, vendor, and enterprise applications. Public endpoints are:
+The early-access waitlist extends the existing intake workflow for charity, vendor, enterprise (corporation), and donor submissions. Vendors may optionally include a `vendorTier` of `oracle_integrated` or `proof_of_delivery`. Donors require a contact name, email, and privacy consent, and do not need an EIN or legal organization name. Public endpoints are:
 
 ```http
 POST /v1/applications
 GET  /v1/public/charities
+GET  /v1/waitlist/milestones
 ```
 
 Applications begin as `submitted`. An API token with the `applications:review` scope can list and inspect applications and move them through `in_review`, `verified`, and `rejected` using:
@@ -108,7 +109,10 @@ GET  /v1/reviewer/applications
 GET  /v1/reviewer/applications/{id}
 POST /v1/reviewer/applications/{id}/status
 GET  /v1/reviewer/applications/{id}/irs-status
+GET  /v1/reviewer/applications/{id}/update-preview
 ```
+
+`GET /v1/waitlist/milestones` returns the current public stage (`testnet_verified`) and honest milestone copy for each waitlist track. `GET /v1/reviewer/applications/{id}/update-preview` (`applications:review`, optional `?stage=`) returns a customized subject and body for that applicant and does not send email.
 
 Allowed transitions are `submitted → in_review`, `in_review → verified|rejected`, and `rejected|verified → in_review`. Every transition records the reviewer token's tenant identity. Only charities marked `verified` with explicit public-listing consent appear in the directory. The reviewer-only IRS endpoint compares an application EIN with the cached IRS EO BMF snapshot and returns a candidate match with its sync timestamp; it does not cross-check Publication 78 or automatic revocations, establish final 501(c)(3) status, or prove control of an XRPL account. Reviewers must check official qualification records and organization identity before approving a charity. A missing dataset match is not a rejection.
 
