@@ -148,6 +148,48 @@ function validateEoBmf(eoBmf) {
 }
 
 /**
+ * Load only the three OFAC SDN legacy files (SDN.CSV, ALT.CSV, SDN_COMMENTS.CSV).
+ * Shared by the charity check above and the vendor check in vendorRegistryCheck.js, so
+ * there is exactly one OFAC parser. Fail-closed: a missing or unreadable file is a
+ * problem code, never a silent pass.
+ * @returns {{ ofac: object|null, hashes: object, problems: string[] }}
+ */
+function loadOfacSnapshots(datasets = {}) {
+  const names = ['ofacSdn', 'ofacAlt', 'ofacSdnComments'];
+  const missing = names.filter((n) => datasets[n] == null);
+  if (missing.length) {
+    return { ofac: null, hashes: {}, problems: missing.map((n) => `dataset_missing:${n}`) };
+  }
+  try {
+    if (!names.every((n) => isRaw(datasets[n]))) throw new Error('raw snapshot bytes required');
+    const ofac = buildOfacIndex(datasets.ofacSdn, datasets.ofacAlt, datasets.ofacSdnComments);
+    const hashes = Object.fromEntries(names.map((n) => [n, sha256Hex(datasets[n])]));
+    return { ofac, hashes, problems: [] };
+  } catch {
+    return { ofac: null, hashes: {}, problems: ['dataset_invalid:ofacSdn'] };
+  }
+}
+
+/**
+ * Screen names (legal name, DBAs, aliases) and XRPL addresses against a loaded OFAC index.
+ * Exact match on normalized tokens; a hit is a screen for human review, not a legal finding.
+ * @returns {{ nameMatches: number[], xrplAddressMatches: number[] }}
+ */
+function screenOfac(ofac, { names = [], xrplAddresses = [] } = {}) {
+  const nameHits = new Set();
+  for (const name of names) {
+    const normalized = normalizeName(name);
+    if (normalized) for (const hit of ofac.names.get(normalized) || []) nameHits.add(hit);
+  }
+  const addressHits = new Set();
+  for (const address of xrplAddresses) {
+    if (address) for (const hit of ofac.xrpAddresses.get(address) || []) addressHits.add(hit);
+  }
+  const sort = (set) => [...set].sort((a, b) => a - b);
+  return { nameMatches: sort(nameHits), xrplAddressMatches: sort(addressHits) };
+}
+
+/**
  * Parse every snapshot once and hash its exact bytes.
  * @param {{ eoBmf?: { checksums: object, record: object|null }, pub78?: string|Buffer,
  *   autoRevocation?: string|Buffer, ofacSdn?: string|Buffer, ofacAlt?: string|Buffer,
@@ -175,17 +217,10 @@ function loadPublicRegistries(datasets = {}) {
   });
   load('pub78', (raw) => { index.pub78 = parsePub78(raw); });
   load('autoRevocation', (raw) => { index.autoRevocation = parseAutoRevocation(raw); });
-  if (['ofacSdn', 'ofacAlt', 'ofacSdnComments'].every((n) => datasets[n] != null)) {
-    load('ofacSdn', () => {
-      index.ofac = buildOfacIndex(datasets.ofacSdn, datasets.ofacAlt, datasets.ofacSdnComments);
-      hashes.ofacAlt = sha256Hex(datasets.ofacAlt);
-      hashes.ofacSdnComments = sha256Hex(datasets.ofacSdnComments);
-    });
-  } else {
-    for (const n of ['ofacSdn', 'ofacAlt', 'ofacSdnComments']) {
-      if (datasets[n] == null) problems.push(`dataset_missing:${n}`);
-    }
-  }
+  const ofac = loadOfacSnapshots(datasets);
+  Object.assign(hashes, ofac.hashes);
+  problems.push(...ofac.problems);
+  if (ofac.ofac) index.ofac = ofac.ofac;
   return Object.freeze(index);
 }
 
@@ -228,14 +263,12 @@ function evaluatePublicRegistries({ ein, legalName, xrplAddress, datasets } = {}
     if (active.length) reasons.push('irs_auto_revoked');
   }
   if (registries.ofac) {
-    const nameHits = normalizedName ? [...(registries.ofac.names.get(normalizedName) || [])] : [];
-    const addressHits = xrplAddress ? [...(registries.ofac.xrpAddresses.get(xrplAddress) || [])] : [];
-    checks.ofacSdn = {
-      nameMatches: nameHits.sort((a, b) => a - b),
-      xrplAddressMatches: addressHits.sort((a, b) => a - b),
-    };
-    if (nameHits.length) reasons.push('ofac_sdn_name_match');
-    if (addressHits.length) reasons.push('ofac_sdn_xrpl_address_match');
+    checks.ofacSdn = screenOfac(registries.ofac, {
+      names: normalizedName ? [legalName] : [],
+      xrplAddresses: xrplAddress ? [xrplAddress] : [],
+    });
+    if (checks.ofacSdn.nameMatches.length) reasons.push('ofac_sdn_name_match');
+    if (checks.ofacSdn.xrplAddressMatches.length) reasons.push('ofac_sdn_xrpl_address_match');
   }
 
   const sortedReasons = [...new Set(reasons)].sort();
@@ -271,7 +304,11 @@ module.exports = {
   parseAutoRevocation,
   parseOfacCsv,
   buildOfacIndex,
+  loadOfacSnapshots,
+  screenOfac,
   loadPublicRegistries,
   evaluatePublicRegistries,
   sha256Hex,
+  isRaw,
+  lines,
 };
