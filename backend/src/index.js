@@ -24,4 +24,5 @@ module.exports = {
   depositGating: require('./depositGating'),
   escrowAutoCancel: require('./escrowAutoCancel'),
   walletProof: require('./walletProof'),
+  waitlistUpdates: require('./waitlistUpdates'),
 };

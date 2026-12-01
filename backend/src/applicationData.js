@@ -3,7 +3,8 @@
 const { createCipheriv, createDecipheriv, randomBytes } = require('node:crypto');
 const xrpl = require('xrpl');
 
-const APPLICATION_KINDS = new Set(['charity', 'vendor', 'enterprise']);
+const APPLICATION_KINDS = new Set(['charity', 'vendor', 'enterprise', 'donor']);
+const VENDOR_TIERS = new Set(['oracle_integrated', 'proof_of_delivery']);
 
 function getApplicationDataKey(value = process.env.APPLICATION_DATA_KEY) {
   if (typeof value !== 'string' || !/^[a-fA-F0-9]{64}$/.test(value)) {
@@ -56,7 +57,14 @@ function validateApplication(input) {
     throw new Error('invalid_public_summary');
   }
 
-  const organizationName = requiredText(input.organizationName, 'organization_name', 160);
+  let organizationName = '';
+  if (kind === 'donor') {
+    if (input.organizationName !== undefined && input.organizationName !== null && input.organizationName !== '') {
+      organizationName = requiredText(input.organizationName, 'organization_name', 160);
+    }
+  } else {
+    organizationName = requiredText(input.organizationName, 'organization_name', 160);
+  }
   const contactName = requiredText(input.contactName, 'contact_name', 120);
   const contactEmail = requiredText(input.contactEmail, 'contact_email', 254).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
@@ -96,6 +104,14 @@ function validateApplication(input) {
     taxId = input.taxId.trim().replace('-', '');
   }
 
+  let vendorTier = null;
+  if (input.vendorTier !== undefined && input.vendorTier !== null && input.vendorTier !== '') {
+    if (kind !== 'vendor' || typeof input.vendorTier !== 'string' || !VENDOR_TIERS.has(input.vendorTier)) {
+      throw new Error('invalid_vendor_tier');
+    }
+    vendorTier = input.vendorTier;
+  }
+
   const publicListing = input.publicListing === true;
   if (publicListing && kind !== 'charity') {
     throw new Error('invalid_public_listing');
@@ -122,11 +138,14 @@ function validateApplication(input) {
       taxId,
       xrplAccount,
       publicSummary,
+      ...(kind === 'vendor' ? { vendorTier } : {}),
     },
   };
 }
 
 module.exports = {
+  APPLICATION_KINDS,
+  VENDOR_TIERS,
   decryptPrivateData,
   encryptPrivateData,
   getApplicationDataKey,
