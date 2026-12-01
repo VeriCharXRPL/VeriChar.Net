@@ -176,3 +176,37 @@ Use `/healthz` for Render's health check and point an external uptime monitor at
 
 `npm run screening:run` (`backend/src/runScreeningCron.js`, `backend/src/scheduledScreening.js`) is a CLI, not an API route. It re-screens charities, vendors, and donor wallets with `evaluatePublicRegistries`, `evaluateVendorRegistries`, and `screenOfac`; decides credential actions with `decideCredentialAction`; and prepares unsigned `CredentialDelete` (`verichar/credential-delete` memo) and `EscrowCancel` (`verichar/escrow-cancel` memo) payloads. It never signs or submits. It is ready to run as a Render Cron Job (exit `0` clean, `2` flagged, `1` failed closed), but it is not scheduled in production yet.
 
+## Non-custodial donation rails
+
+Two stateless routes for multi-currency giving (`backend/src/donationRails.js`; plain-English design in [DONATION_RAILS.md](DONATION_RAILS.md)). Neither stores data, signs, submits, or calls a partner.
+
+```http
+GET  /v1/donation-rails
+POST /v1/networks/testnet/xaman/escrow-payload
+```
+
+`GET /v1/donation-rails` is a public, read-only catalog, and anything but `GET` gets `405` with `Allow: GET`. It contains:
+
+- the donor flow (self-custody wallet, then on-ramp to the donor's own address, then XRPL path finding through XRP, then a donor-signed conditional `EscrowCreate`, then `EscrowFinish` or `EscrowCancel`)
+- each rail's `status`: Xaman, MoonPay, and Coinbase Onramp show `adapter_ready_unconfigured` until `XAMAN_API_KEY`, `MOONPAY_PUBLISHABLE_KEY`, or `COINBASE_ONRAMP_APP_ID` is set, then `adapter_configured_pending_launch`. None is ever reported live, and `partnership` is `none_claimed`.
+- the xrpl.org auto-bridging rule (automatic on `OfferCreate`; Payments get the same effect only through path-finding `Paths`)
+- XRP vs. XLS-85 token escrow status
+- an honest Ripple Payments / ODL section (`verichar_status: "not_integrated"`)
+- the guardrails
+
+Only boolean presence of partner keys affects the output. No key value is ever returned.
+
+`POST /v1/networks/testnet/xaman/escrow-payload` takes `{ account, destination, amount_drops, condition, cancel_after, finish_after?, destination_tag?, identifier?, instruction?, return_url?, expire_minutes?, audit_memo? }` and returns `{ network, xaman_payload: { txjson, options, custom_meta }, xaman_endpoint, xaman_api_status, posted_to_xaman: false, signed_by_verichar: false, submitted_by_verichar: false, stored: false, fulfillment_included: false }`.
+
+- The `txjson` is an unsigned conditional `EscrowCreate` in XRP drops, checked with `xrpl.validate`. Addresses must be classic, the condition must be a canonical PREIMAGE-SHA-256 condition, and `CancelAfter` is mandatory and in the future. `FinishAfter`, if given, must come before `CancelAfter`. `NetworkID` is omitted, because Testnet's network ID is 1, which is 1024 or less.
+- `options` sets `submit: true` and `force_network: "TESTNET"`, so Xaman, not VeriChar, submits after the donor signs.
+- `audit_memo: true` attaches one hash-only `verichar/escrow-create` memo bound to `RENDER_GIT_COMMIT`. If that commit hash is unavailable, the response is `503 code_hash_unavailable`.
+
+Error responses:
+
+- `400 secret_fields_not_accepted`: any seed, secret, private key, mnemonic, secret numbers, preimage, fulfillment, or API secret field, at any depth.
+- `400 unknown_field`: unknown fields.
+- `400 custodial_address_rejected`: an address listed in `VERICHAR_CONTROLLED_ADDRESSES_JSON`. A malformed list stops the server at boot.
+- `404 network_unavailable`: `mainnet` or any other network.
+
+The library also exports `buildPathFindRequest` / `summarizeBridgeQuote` / `fetchTestnetPathQuote` (`ripple_path_find` and slippage-bounded `SendMax` / `DeliverMin` Payment templates) and `buildOnRampIntent` (destination must be the donor's own wallet). These are not API routes.
