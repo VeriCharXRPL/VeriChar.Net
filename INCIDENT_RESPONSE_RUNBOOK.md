@@ -2,7 +2,7 @@
 
 # VeriChar Incident Response and Revocation Runbook
 
-**Status: DRAFT, 30 November 2026. Not yet reviewed and not yet tabletop-tested.** The Mainnet gate `incident_response_runbook` in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) stays **Pending sign-off** until an independent reviewer has read this runbook and a tabletop exercise (section 6) has been run and written up.
+**Status: DRAFT, 1 December 2026. A tabletop walkthrough was recorded in [`OPS_DRILL_EVIDENCE_2026-12-01.md`](OPS_DRILL_EVIDENCE_2026-12-01.md). Not yet independently reviewed.** The Mainnet gate `incident_response_runbook` in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) stays **Pending sign-off** until an independent reviewer has read this runbook and signed off. Scenario E (external monitor acknowledgment) still cannot be completed until an external uptime monitor and on-call owner exist.
 
 VeriChar is a solo-founder project by Briann Salatos (Brianne Salato), who is the incident owner for every step below until an on-call rotation exists. VeriChar runs on XRPL Testnet only. This document is not legal advice. Where this runbook and xrpl.org disagree about ledger behavior, xrpl.org wins.
 
@@ -83,7 +83,7 @@ Steps on exit code `2`:
 
 ### Scheduled jobs: OFAC sync and the monitoring watch (Render Cron Jobs)
 
-Neither job is created yet; they are documented here so they can be set up exactly as written. Both are report-only and read-only: they never sign, submit, or read a seed. Neither is in `render.yaml`, because a Render Cron Job is a separate (billed) service and should be created deliberately in the Render dashboard.
+None of these jobs is created yet; they are documented here so they can be set up exactly as written. They are report-only and read-only: they never sign, submit, or read a seed. None of them is in `render.yaml`, because a Render Cron Job is a separate (billed) service and should be created deliberately in the Render dashboard.
 
 **1. Sanctions re-screening with automated OFAC download.** `--sync-ofac` makes `backend/src/runScreeningCron.js` download `SDN.CSV`, `ALT.CSV`, and `SDN_COMMENTS.CSV` from the official U.S. Treasury OFAC Sanctions List Service (`https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/`) through `backend/src/ofacDatasetSync.js` right before screening. Each file's source URL, fetch time, SHA-256, and XRP-address count go into the report as `ofacSync`. A non-200 response, an empty or malformed file, a timeout, or a non-Treasury URL or redirect fails the whole run closed (exit `1`); nobody is cleared on bad data. `OFAC_SDN_SYNC_URL` may point at another official Treasury exports directory (https and Treasury / OFAC hosts only) and also turns the sync on.
 
@@ -109,6 +109,17 @@ Honest limit: until the IRS (EO BMF, Pub 78, Auto-Revocation) and SAM.gov files 
 | Schedule | `*/15 * * * *` (every 15 minutes) |
 | Secret file | `monitoring-watch.json`: `{ "escrowOwners": ["r..."], "oracleAccounts": [{ "account": "r...", "expectedQuorum": 2, "expectedSigners": ["r...", "r..."] }] }` (public addresses only) |
 | Exit codes | `0` ok, `2` warning, `3` critical, `1` error (fails closed) |
+
+**3. Combined daily cadence (OFAC freshness + production status, optional watch).** `npm run ops:cadence` (`backend/src/runOpsCadence.js`) is a single-shot runner that refreshes and verifies the official U.S. Treasury OFAC SDN export (SHA-256, byte length, XRP-address count), probes `GET https://api.verichar.net/v1/monitoring/status`, and optionally runs the watchdog when `MONITORING_WATCH_CONFIG` or `--watch-config` is set. It prints one secret-free JSON summary (`verichar/ops-cadence/v1`). A live run on 1 December 2026 is recorded in [`OPS_DRILL_EVIDENCE_2026-12-01.md`](OPS_DRILL_EVIDENCE_2026-12-01.md).
+
+| Setting | Value |
+| --- | --- |
+| Service type | Cron Job, runtime Node, root directory `backend` |
+| Build command | `npm install` |
+| Command | `node src/runOpsCadence.js --sync-ofac-legacy` |
+| Schedule | `0 11 * * *` (daily, 11:00 UTC, 5:00 AM America/Chicago) |
+| Optional | `--watch-config /etc/secrets/monitoring-watch.json` once production escrow owners or oracle accounts exist (public addresses only) |
+| Exit codes | `0` ok, `2` warning (degraded status or watch warning), `3` critical (watch), `1` error / fail-closed |
 
 A `critical` signer-list alert is a SEV-1: go to section 2 at once.
 
@@ -167,7 +178,7 @@ Post-mortem SHA-256 (as published)
 
 ## 6. Tabletop exercise checklist
 
-Run on XRPL Testnet before the gate can be signed off, then yearly. Record it with the post-mortem template.
+Run on XRPL Testnet before the gate can be signed off, then yearly. Record it with the post-mortem template. A first tabletop walkthrough was recorded on 1 December 2026 in [`OPS_DRILL_EVIDENCE_2026-12-01.md`](OPS_DRILL_EVIDENCE_2026-12-01.md). That write-up does not tick the reviewer sign-off box below, and Scenario E remains open until an external uptime monitor and on-call owner exist.
 
 - [ ] Scenario A: oracle key copied. Remove it from `VENDOR_ORACLE_REGISTRY_JSON` on a Testnet deploy, confirm Tier 1 releases are denied, rotate the signer list with a multi-signed `SignerListSet`, and confirm with `getSigningSetup`.
 - [ ] Scenario B: oracle key lost. Confirm a single signature fails (`tefBAD_QUORUM`), retire the release account, stand up a new one, and let a test escrow expire and be returned with a third-party `EscrowCancel`.
