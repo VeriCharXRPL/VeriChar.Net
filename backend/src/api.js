@@ -19,6 +19,17 @@ const {
   assertMayMarkCharityVerified,
   assertMaySubmitLedgerTransaction,
 } = require('./compliance');
+const {
+  createOwnershipChallenge,
+  challengeMessage,
+  challengeMessageHex,
+  challengeHash,
+  verifyOwnershipProof,
+} = require('./walletProof');
+const { isDepositAuthEnabled, verifyDomainAndCredentialGate } = require('./depositGating');
+const { findExpiredEscrows, buildEscrowCancelTx } = require('./escrowAutoCancel');
+const { readCredentialOnLedger } = require('./credentialLifecycle');
+const { CREDENTIAL_TYPE } = require('./organizationCredential');
 
 function hashToken(token) {
   return createHash('sha256').update(token, 'utf8').digest();
@@ -116,6 +127,63 @@ async function readBody(request) {
     return JSON.parse(raw);
   } catch {
     return null;
+  }
+}
+
+
+function decodePathAddress(encoded) {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+}
+
+function walletProofCreateError(error) {
+  const message = error?.message || '';
+  if (message === 'invalid_ein' || message === 'ein must be 9 digits') return 'invalid_ein';
+  if (message.includes('classic XRPL address')) return 'invalid_address';
+  if (message.includes('hostname') || message.includes('domain')) return 'invalid_domain';
+  if (message.includes('ttlSeconds') || message.includes('lifetime')) return 'invalid_ttl';
+  if (message.includes('nonce')) return 'invalid_nonce';
+  return 'invalid_challenge';
+}
+
+function parseNetworkPath(pathname) {
+  const gating = /^\/v1\/networks\/([^/]+)\/accounts\/([^/]+)\/gating$/.exec(pathname);
+  if (gating) return { kind: 'gating', network: gating[1], encodedAddress: gating[2] };
+  const expired = /^\/v1\/networks\/([^/]+)\/accounts\/([^/]+)\/expired-escrows$/.exec(pathname);
+  if (expired) return { kind: 'expired-escrows', network: expired[1], encodedAddress: expired[2] };
+  const credentials = /^\/v1\/networks\/([^/]+)\/credentials$/.exec(pathname);
+  if (credentials) return { kind: 'credentials', network: credentials[1] };
+  const account = /^\/v1\/networks\/([^/]+)\/accounts\/([^/]+)$/.exec(pathname);
+  if (account) return { kind: 'account', network: account[1], encodedAddress: account[2] };
+  return null;
+}
+
+async function withTestnetClient(openTestnetClient, fn) {
+  let client;
+  try {
+    client = await openTestnetClient();
+    const value = await fn(client);
+    if (client.isConnected()) {
+      try {
+        await client.disconnect();
+      } catch {
+        console.error('Failed to close XRPL Testnet connection.');
+        return { error: 'testnet_unavailable' };
+      }
+    }
+    return { value };
+  } catch {
+    if (client?.isConnected()) {
+      try {
+        await client.disconnect();
+      } catch {
+        console.error('Failed to close XRPL Testnet connection.');
+      }
+    }
+    return { error: 'testnet_unavailable' };
   }
 }
 
@@ -301,6 +369,45 @@ function createApiServer({
       }
     }
 
+
+    if (
+      url.pathname === '/v1/wallet-proof/challenge'
+      || url.pathname === '/v1/wallet-proof/verify'
+    ) {
+      if (request.method !== 'POST') {
+        response.setHeader('allow', 'POST');
+        return sendJson(response, 405, { error: 'method_not_allowed' });
+      }
+
+      const body = await readBody(request);
+      if (body === null) {
+        return sendJson(response, 400, { error: 'invalid_json_or_body_too_large' });
+      }
+
+      if (url.pathname === '/v1/wallet-proof/challenge') {
+        try {
+          const options = { address: body.address, ein: body.ein };
+          if (body.domain !== undefined) options.domain = body.domain;
+          if (body.ttlSeconds !== undefined) options.ttlSeconds = body.ttlSeconds;
+          const challenge = createOwnershipChallenge(options);
+          return sendJson(response, 200, {
+            challenge,
+            message: challengeMessage(challenge),
+            messageHex: challengeMessageHex(challenge),
+            challengeHash: challengeHash(challenge),
+          });
+        } catch (error) {
+          return sendJson(response, 400, { error: walletProofCreateError(error) });
+        }
+      }
+
+      return sendJson(response, 200, verifyOwnershipProof({
+        challenge: body.challenge,
+        publicKey: body.publicKey,
+        signature: body.signature,
+      }));
+    }
+
     const door = productDoor(url.pathname, request.method);
     if (door) {
       return refuseProductDoor(response, door);
@@ -375,64 +482,131 @@ function createApiServer({
       });
     }
 
-    const accountRoute = /^\/v1\/networks\/([^/]+)\/accounts\/([^/]+)$/
-      .exec(url.pathname);
-    if (!accountRoute) {
+    const networkPath = parseNetworkPath(url.pathname);
+    if (!networkPath) {
       return sendJson(response, 404, { error: 'not_found' });
     }
-
-    const [, network, encodedAddress] = accountRoute;
-    if (network !== 'testnet') {
+    if (networkPath.network !== 'testnet') {
       return sendJson(response, 404, { error: 'network_unavailable' });
     }
     if (!principal.scopes.includes('ledger:read')) {
       return sendJson(response, 403, { error: 'insufficient_scope' });
     }
 
-    let address;
-    try {
-      address = decodeURIComponent(encodedAddress);
-    } catch {
-      return sendJson(response, 400, { error: 'invalid_account' });
+    if (networkPath.kind === 'credentials') {
+      const issuer = url.searchParams.get('issuer');
+      const subject = url.searchParams.get('subject');
+      const typeParam = url.searchParams.get('type');
+      const credentialType = typeParam || CREDENTIAL_TYPE;
+      if (!issuer || !subject) {
+        return sendJson(response, 400, { error: 'invalid_credential_query' });
+      }
+      if (!xrpl.isValidClassicAddress(issuer) || !xrpl.isValidClassicAddress(subject)) {
+        return sendJson(response, 400, { error: 'invalid_account' });
+      }
+      if (!/^([0-9A-Fa-f]{2}){1,64}$/.test(credentialType)) {
+        return sendJson(response, 400, { error: 'invalid_credential_query' });
+      }
+
+      const lookup = await withTestnetClient(openTestnetClient, (client) => (
+        readCredentialOnLedger(client, { issuer, subject, credentialType })
+      ));
+      if (lookup.error) return sendJson(response, 502, { error: lookup.error });
+      return sendJson(response, 200, {
+        network: 'testnet',
+        issuer,
+        subject,
+        credentialType: credentialType.toUpperCase(),
+        credential: lookup.value,
+      });
     }
-    if (!xrpl.isValidAddress(address)) {
+
+    const address = decodePathAddress(networkPath.encodedAddress);
+    if (address === null || (
+      networkPath.kind === 'account' ? !xrpl.isValidAddress(address) : !xrpl.isValidClassicAddress(address)
+    )) {
       return sendJson(response, 400, { error: 'invalid_account' });
     }
 
-    let client;
-    let result;
-    try {
-      client = await openTestnetClient();
-      result = await client.request({
+    if (networkPath.kind === 'gating') {
+      const domainId = url.searchParams.get('domainId');
+      const issuer = url.searchParams.get('issuer');
+      const credentialType = url.searchParams.get('credentialType');
+      const domainParams = [domainId, issuer, credentialType].filter((value) => value != null && value !== '');
+      if (domainParams.length > 0 && domainParams.length < 3) {
+        return sendJson(response, 400, { error: 'invalid_gating_query' });
+      }
+      if (domainParams.length === 3) {
+        if (!/^[0-9A-Fa-f]{64}$/.test(domainId)
+          || !xrpl.isValidClassicAddress(issuer)
+          || !/^([0-9A-Fa-f]{2}){1,64}$/.test(credentialType)) {
+          return sendJson(response, 400, { error: 'invalid_gating_query' });
+        }
+      }
+
+      const lookup = await withTestnetClient(openTestnetClient, async (client) => {
+        const depositAuthEnabled = await isDepositAuthEnabled(client, address);
+        if (domainParams.length === 0) {
+          return { depositAuthEnabled };
+        }
+        const domainGate = await verifyDomainAndCredentialGate(client, {
+          domainId,
+          account: address,
+          issuer,
+          credentialType,
+        });
+        return { depositAuthEnabled, domainGate };
+      });
+      if (lookup.error) return sendJson(response, 502, { error: lookup.error });
+      return sendJson(response, 200, {
+        network: 'testnet',
+        account: address,
+        ...lookup.value,
+      });
+    }
+
+    if (networkPath.kind === 'expired-escrows') {
+      const submitterParam = url.searchParams.get('submitter');
+      if (submitterParam && !xrpl.isValidClassicAddress(submitterParam)) {
+        return sendJson(response, 400, { error: 'invalid_submitter' });
+      }
+      const submitter = submitterParam || address;
+
+      const lookup = await withTestnetClient(openTestnetClient, async (client) => {
+        const found = await findExpiredEscrows(client, address);
+        return {
+          ...found,
+          expired: found.expired.map((escrow) => ({
+            ...escrow,
+            cancelTx: buildEscrowCancelTx({
+              account: submitter,
+              owner: escrow.owner,
+              offerSequence: escrow.offerSequence,
+            }),
+          })),
+        };
+      });
+      if (lookup.error) return sendJson(response, 502, { error: lookup.error });
+      return sendJson(response, 200, {
+        network: 'testnet',
+        submitter,
+        ...lookup.value,
+      });
+    }
+
+    const lookup = await withTestnetClient(openTestnetClient, (client) => (
+      client.request({
         command: 'account_info',
         account: address,
         ledger_index: 'validated',
         api_version: 2,
-      });
-    } catch {
-      if (client?.isConnected()) {
-        try {
-          await client.disconnect();
-        } catch {
-          console.error('Failed to close XRPL Testnet connection.');
-        }
-      }
-      return sendJson(response, 502, { error: 'testnet_unavailable' });
-    }
-
-    if (client.isConnected()) {
-      try {
-        await client.disconnect();
-      } catch {
-        console.error('Failed to close XRPL Testnet connection.');
-        return sendJson(response, 502, { error: 'testnet_unavailable' });
-      }
-    }
-
+      })
+    ));
+    if (lookup.error) return sendJson(response, 502, { error: lookup.error });
     return sendJson(response, 200, {
       network: 'testnet',
-      account: result.result.account_data,
-      validatedLedger: result.result.ledger_index,
+      account: lookup.value.result.account_data,
+      validatedLedger: lookup.value.result.ledger_index,
     });
   });
 }
