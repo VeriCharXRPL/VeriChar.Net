@@ -21,6 +21,8 @@
  *   https://xrpl.org/docs/references/protocol/transactions/types/permissioneddomainset
  *   SignerListSet and AccountSet also use the common fields (multisig release account):
  *   https://xrpl.org/docs/references/protocol/transactions/types/signerlistset
+ *   DepositPreauth also uses the common fields (credential deposit gating):
+ *   https://xrpl.org/docs/references/protocol/transactions/types/depositpreauth
  * - Hex encoding uses xrpl.convertStringToHex / convertHexToString (UTF-8).
  *   Serialized size is measured with xrpl.encode, the binary format in
  *   https://xrpl.org/docs/references/protocol/binary-format
@@ -54,6 +56,7 @@ const ALLOWED_EVENTS = Object.freeze([
   'proof',
   'signer-list-set',
   'account-set',
+  'deposit-preauth',
 ]);
 
 const SECRET_DATA_KEYS = new Set([
