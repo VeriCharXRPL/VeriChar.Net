@@ -23,6 +23,12 @@ function createApplicationStore({ pool } = {}) {
   }
 
   return {
+    /** Lightweight connectivity probe for monitoring.js: SELECT 1, no table reads. */
+    async ping() {
+      const { rows } = await getPool().query('SELECT 1 AS ok');
+      return rows[0]?.ok === 1;
+    },
+
     async getIrsEoBmfRecordByEin(ein) {
       const normalizedEin = normalizeEin(ein);
       const { rows } = await getPool().query(
