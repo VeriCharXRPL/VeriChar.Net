@@ -41,7 +41,7 @@ Turning Mainnet on would be a deliberate, reviewed change to that source code by
 | `independent_security_audit` | An independent audit of the protocol design and code (escrow, custody, multisig, vendor verification), with findings fixed | Pending sign-off |
 | `key_ceremony_signer_custody` | A documented, witnessed key ceremony, plus hardware (HSM) or equivalent custody for every oracle and multisig signer key. VeriChar holds none of them | Pending sign-off |
 | `penetration_test` | An external penetration test of verichar.net and api.verichar.net, with fixes | Pending sign-off |
-| `incident_response_runbook` | A reviewed runbook for oracle key compromise, credential revocation, signer-list rotation, and public disclosure, tested in a tabletop exercise | Pending sign-off |
+| `incident_response_runbook` | A reviewed runbook for oracle key compromise, credential revocation, signer-list rotation, and public disclosure, tested in a tabletop exercise. A draft is in [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md); it has not been reviewed or tabletop-tested yet | Pending sign-off |
 
 ## 3. Legal and compliance gates
 
@@ -49,7 +49,7 @@ Turning Mainnet on would be a deliberate, reviewed change to that source code by
 | --- | --- | --- |
 | `non_custodial_legal_opinion` | A written legal opinion on money-transmitter status and the non-custodial design | Pending sign-off |
 | `charity_verification_signoff` | Sign-off by counsel or a tax adviser on the 501(c)(3) verification process. A reviewer's "verified" status is not an IRS determination | Pending sign-off |
-| `sanctions_screening` | OFAC and sanctions screening of donor, charity, and vendor wallets on a documented schedule | Pending sign-off |
+| `sanctions_screening` | OFAC and sanctions screening of donor, charity, and vendor wallets on a documented schedule. The report-only re-screening runner is built (`backend/src/scheduledScreening.js`, `npm run screening:run`), but it is not scheduled in production, dataset downloads are not automated, and counsel has not reviewed the cadence | Pending sign-off |
 | `privacy_review` | A GDPR and CCPA privacy review covering the data map, retention, and notices, and confirming that nothing personal goes on-chain | Pending sign-off |
 
 ## 4. Operational and oracle gates
@@ -57,7 +57,7 @@ Turning Mainnet on would be a deliberate, reviewed change to that source code by
 | Gate | What it needs | Status |
 | --- | --- | --- |
 | `live_intake_database_turnstile` | A live database with encrypted application intake and Cloudflare Turnstile in production. The code is merged, but the production keys, migration, and site key still need to be set and checked | Pending sign-off |
-| `production_monitoring` | Production monitoring and alerting for API health, the ledger, escrow expiry, and oracle liveness, with an on-call owner | Pending sign-off |
+| `production_monitoring` | Production monitoring and alerting for API health, the ledger, escrow expiry, and oracle liveness, with an on-call owner. Health probes are built (`backend/src/monitoring.js`, `GET /v1/monitoring/status`), but no external monitor, alert routing, or on-call owner is in place yet | Pending sign-off |
 | `oracle_partner_and_pod_pilot` | At least one large-vendor oracle partner (Tier 1) and one small-vendor proof-of-delivery pilot (Tier 2), signed off. No vendor relationship is claimed today | Pending sign-off |
 | `founder_signoff` | Written sign-off by Briann Salatos (Brianne Salato), given last and only after every other gate is closed | Pending sign-off |
 
