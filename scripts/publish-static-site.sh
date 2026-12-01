@@ -23,3 +23,7 @@ cp "$root/index.html" \
   "$root/INCIDENT_RESPONSE_RUNBOOK.md" \
   "$dest/"
 cp -R "$root/assets" "$root/.well-known" "$dest/"
+# Enterprise portal: served at /enterprise.html and /enterprise (directory index).
+cp "$root/enterprise.html" "$dest/enterprise.html"
+mkdir -p "$dest/enterprise"
+cp "$root/enterprise.html" "$dest/enterprise/index.html"
