@@ -15,7 +15,6 @@ cp "$root/index.html" \
   "$root/verichar-whitepaper-v0.8.md" \
   "$root/verichar-whitepaper-v0.9.md" \
   "$root/verichar-whitepaper-v0.9.1.md" \
-  "$root/og-card-v2.png" \
   "$root/DONATION_RAILS.md" \
   "$root/MAINNET_READINESS.md" \
   "$root/SECURITY_AUDIT_SCOPE.md" \
@@ -26,6 +25,9 @@ cp "$root/index.html" \
   "$root/INCIDENT_RESPONSE_RUNBOOK.md" \
   "$dest/"
 cp -R "$root/assets" "$root/.well-known" "$dest/"
+# Social card is stored as base64 text (GitHub MCP file tools accept UTF-8 only)
+# and decoded to a binary 1200x630 PNG at publish time.
+base64 -d "$root/og-card-v2.png.b64" > "$dest/og-card-v2.png"
 # Enterprise portal: served at /enterprise.html and /enterprise (directory index).
 cp "$root/enterprise.html" "$dest/enterprise.html"
 mkdir -p "$dest/enterprise"
