@@ -55,11 +55,13 @@ The public site and the API both deploy on Render from [`render.yaml`](./render.
 cd backend && npm ci && npm test && npm start
 ```
 
-See [backend/.env.example](./backend/.env.example) and [API-DESIGN.md](./API-DESIGN.md). The public page uses health, application-intake, and public-directory routes; reviewer credentials are never embedded in the site. Authenticated Testnet routes can also read deposit gating, expired escrows (as unsigned `EscrowCancel` templates), and XLS-70 credentials, and the API can issue and check wallet-ownership proofs. These routes do not submit transactions or accept signing seeds. Product doors in `backend/src/compliance.js` remain closed.
+See [backend/.env.example](./backend/.env.example) and [API-DESIGN.md](./API-DESIGN.md). The public page uses health, early-access waitlist intake, waitlist milestone, and public-directory routes; reviewer credentials are never embedded in the site. Authenticated Testnet routes can also read deposit gating, expired escrows (as unsigned `EscrowCancel` templates), and XLS-70 credentials, and the API can issue and check wallet-ownership proofs. These routes do not submit transactions or accept signing seeds. Product doors in `backend/src/compliance.js` remain closed.
 
-## Organization applications and directory
+## Early-access waitlist and directory
 
-The initial application workflow accepts charity, vendor, and enterprise applications. Authorized reviewers can move applications through `submitted`, `in_review`, `verified`, and `rejected`; only charities explicitly opting into publication and marked `verified` appear in the public directory. Review status is an internal decision, not an IRS certification or XRPL account-verification claim.
+The public Early-Access Waitlist extends the existing intake form for charities, vendors, corporations (`enterprise`), and donors. Vendors may optionally choose an `oracle_integrated` or `proof_of_delivery` track. Donors need a contact name, email, and privacy consent only. Authorized reviewers can move submissions through `submitted`, `in_review`, `verified`, and `rejected`; only charities explicitly opting into publication and marked `verified` appear in the public directory. Review status is an internal decision, not an IRS certification or XRPL account-verification claim. Wallet-based giving is not live.
+
+`GET /v1/waitlist/milestones` is a public, read-only snapshot of the current honest stage (`testnet_verified`) and the milestone tracks for charities, vendors, corporations, and donors. `GET /v1/reviewer/applications/{id}/update-preview` returns a customized milestone email subject and body for that applicant’s track. It is preview/draft only and does not send mail.
 
 The initial IRS data pipeline imports the official IRS Exempt Organizations Business Master File (EO BMF) regional CSVs. After applying migrations, run `cd backend && npm run irs:sync` to refresh the snapshot. Reviewers can query a charity application with `GET /v1/reviewer/applications/{id}/irs-status`. A subsection `03` match is only a candidate. This route does not perform representative KYC or approve applications automatically, and a missing match is not a rejection.
 

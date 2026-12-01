@@ -101,6 +101,9 @@ h1{margin:6px 0 8px;font-size:clamp(28px,8.4vw,44px);line-height:1.06;letter-spa
 .form-check{display:flex;align-items:flex-start;gap:8px;margin-top:12px;color:var(--soft);font-size:14px}
 .form-check input{margin-top:4px}
 .form-status{margin-top:12px;color:var(--muted);font-size:14px}
+.waitlist-roadmap{margin:14px 0 6px;padding-left:1.2em;color:var(--soft);font-size:14px}
+.waitlist-roadmap li{margin:8px 0}
+.waitlist-roadmap b{color:var(--ink)}
 .directory-list{display:grid;gap:10px;margin-top:14px}
 .directory-item{padding:12px;border-top:1px solid rgba(159,180,211,.22)}
 .directory-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
@@ -194,7 +197,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
    <button class="tab" data-v="who">Who we are</button><button class="tab" data-v="what">What we do</button><button class="tab" data-v="why">Why Ripple &amp; XRPL</button><button class="tab" data-v="charities">Charities</button>
   </div>
   <div class="tabs r2">
-   <button class="tab" data-v="verify" hidden>Apply</button><button class="tab" data-v="biz">Business model</button>
+   <button class="tab" data-v="verify">Waitlist</button><button class="tab" data-v="biz">Business model</button>
   </div>
 </nav>
 <main>
@@ -260,40 +263,54 @@ td:nth-child(2),th:nth-child(2){text-align:right}
   <section class="view" id="charities" hidden><div class="card"><h2>Verified charities</h2><p>Public profiles appear after an internal review and with the charity’s consent. “Verified” is VeriChar’s review status, not an IRS certification. Wallet-based giving is not enabled yet.</p><div id="charityDirectory" class="directory-list" aria-live="polite"><p class="form-status">Loading verified profiles…</p></div></div></section>
   <section class="view" id="verify" hidden>
    <div class="card">
-    <h2>Organization application</h2>
-    <p>Charities, vendors, and enterprise organizations can submit an application for review. An invited reviewer assesses the application; charity review status is not an IRS certification.</p>
+    <h2>Early-Access Waitlist</h2>
+    <p>Charities, vendors, corporations, and donors can join this early-access waitlist for customized progress updates as VeriChar moves from XRPL Testnet verification to an independent oracle pilot and, only after legal and security review, toward launch. Wallet-based giving is not live yet. Joining the waitlist is not an IRS certification, a tax receipt, or a commitment to a launch date.</p>
+    <p id="waitlistCurrent" class="sim"><strong>Current stage: XRPL Testnet verification.</strong> Core ledger flows have been exercised on Testnet. Product donation doors remain closed, and a waitlist signup does not enable live donations.</p>
+    <ol class="waitlist-roadmap" id="waitlistRoadmap">
+     <li><b>XRPL Testnet verification (current).</b> Architecture checks on Testnet only.</li>
+     <li><b>Independent oracle pilot (upcoming).</b> Large vendors may use their own oracle or fulfillment feed; smaller vendors would prove delivery before release.</li>
+     <li><b>Pre-launch review (upcoming).</b> Legal, security, and compliance gates.</li>
+     <li><b>Mainnet readiness (upcoming).</b> Live product use only after those gates are signed off and product doors are deliberately opened. That has not happened.</li>
+    </ol>
     <form id="applicationForm">
      <div class="form-grid">
-      <label class="form-field">Organization type
-       <select name="kind" id="applicationKind" required><option value="charity">501(c)(3) charity</option><option value="vendor">Vendor</option><option value="enterprise">Enterprise</option></select>
+      <label class="form-field">I am joining as
+       <select name="kind" id="applicationKind" required><option value="charity">501(c)(3) charity</option><option value="vendor">Vendor</option><option value="enterprise">Corporation</option><option value="donor">Donor</option></select>
       </label>
-      <label class="form-field">Legal organization name
-       <input name="organizationName" maxlength="160" autocomplete="organization" required>
+      <label class="form-field" id="organizationNameField">Legal organization name
+       <input name="organizationName" id="applicationOrganizationName" maxlength="160" autocomplete="organization" required>
       </label>
-      <label class="form-field">Primary contact
+      <label class="form-field" id="contactNameField"><span id="contactNameLabel">Primary contact</span>
        <input name="contactName" maxlength="120" autocomplete="name" required>
       </label>
       <label class="form-field">Contact email
        <input name="contactEmail" type="email" maxlength="254" autocomplete="email" required>
       </label>
-      <label class="form-field">Organization website
+      <label class="form-field" id="websiteField">Organization website
        <input name="website" type="url" inputmode="url" placeholder="https://example.org">
       </label>
       <label class="form-field" id="taxIdField">EIN
        <input name="taxId" id="applicationTaxId" inputmode="numeric" autocomplete="off" pattern="[0-9]{2}-?[0-9]{7}" placeholder="12-3456789">
       </label>
-      <label class="form-field">XRPL account (optional)
+      <label class="form-field" id="vendorTierField" hidden>Vendor verification track (optional)
+       <select name="vendorTier" id="applicationVendorTier">
+        <option value="">Choose a track (optional)</option>
+        <option value="oracle_integrated">Oracle-integrated — use our existing fulfillment or oracle feed</option>
+        <option value="proof_of_delivery">Proof of delivery — payment releases only after verifiable delivery evidence</option>
+       </select>
+      </label>
+      <label class="form-field" id="xrplAccountField">XRPL account (optional)
        <input name="xrplAccount" autocomplete="off" spellcheck="false">
       </label>
      </div>
-     <label class="form-field" style="margin-top:12px">Public profile summary (optional)
+     <label class="form-field" id="publicSummaryField" style="margin-top:12px">Public profile summary (optional)
       <textarea name="publicSummary" maxlength="500" placeholder="Briefly describe the organization and its work."></textarea>
      </label>
      <label class="form-check" id="publicListingField"><input name="publicListing" type="checkbox"><span>With approval, publish this charity’s name, summary, and XRPL account in the public directory.</span></label>
-     <p class="sim">Contact details and EIN are encrypted before storage and visible only to authorized reviewers. Do not submit documents or information unrelated to this application.</p>
-     <label class="form-check"><input name="privacyConsent" type="checkbox" required><span>I understand my application information will be used for review and that private fields are encrypted in storage.</span></label>
+     <p class="sim">Contact details and EIN are encrypted before storage and visible only to authorized reviewers. Do not submit documents or information unrelated to this waitlist. You will be contacted with progress updates only if signup is enabled and your submission is accepted.</p>
+     <label class="form-check"><input name="privacyConsent" type="checkbox" required><span>I understand this is an early-access waitlist, that my information may be used to send customized progress updates as VeriChar moves from XRPL Testnet toward launch, and that private fields are encrypted in storage. Wallet-based giving is not live yet.</span></label>
      <div id="applicationChallenge" style="margin-top:12px"></div>
-     <div class="btns"><button class="cta" id="applicationSubmit" type="submit">Submit application</button></div>
+     <div class="btns"><button class="cta" id="applicationSubmit" type="submit">Join the waitlist</button></div>
      <p id="applicationStatus" class="form-status" role="status" aria-live="polite"></p>
     </form>
    </div>
@@ -432,13 +449,30 @@ if(location.protocol==='file:'&&!configuredApiBase){
 }
 const applicationForm=$('#applicationForm');
 const applicationKind=$('#applicationKind');
+const organizationNameField=$('#organizationNameField');
+const applicationOrganizationName=$('#applicationOrganizationName');
+const contactNameField=$('#contactNameField');
 const taxIdField=$('#taxIdField');
 const applicationTaxId=$('#applicationTaxId');
+const websiteField=$('#websiteField');
+const vendorTierField=$('#vendorTierField');
+const applicationVendorTier=$('#applicationVendorTier');
+const publicSummaryField=$('#publicSummaryField');
 const publicListingField=$('#publicListingField');
 function updateApplicationFields(){
-  const isCharity=applicationKind.value==='charity';
+  const kind=applicationKind.value;
+  const isCharity=kind==='charity';
+  const isVendor=kind==='vendor';
+  const isDonor=kind==='donor';
+  organizationNameField.hidden=isDonor;
+  applicationOrganizationName.required=!isDonor;
+  $('#contactNameLabel').textContent=isDonor?'Your name':'Primary contact';
   taxIdField.hidden=!isCharity;
   applicationTaxId.required=isCharity;
+  websiteField.hidden=isDonor;
+  vendorTierField.hidden=!isVendor;
+  if(!isVendor)applicationVendorTier.value='';
+  publicSummaryField.hidden=!isCharity;
   publicListingField.hidden=!isCharity;
   if(!isCharity)publicListingField.querySelector('input').checked=false;
 }
@@ -463,17 +497,38 @@ if(turnstileSiteKey){
       'error-callback':()=>{applicationChallengeToken='';applicationSubmit.disabled=true}
     });
   };
-  turnstileScript.onerror=()=>{applicationStatus.textContent='Application verification is unavailable.'};
+  turnstileScript.onerror=()=>{applicationStatus.textContent='Waitlist security check is unavailable. Signup stays closed until it is configured.'};
   document.head.append(turnstileScript);
 }else{
   applicationSubmit.disabled=true;
-  applicationStatus.textContent='Application intake setup is in progress.';
+  applicationStatus.textContent='Waitlist signup is not active yet. It will open after the Cloudflare Turnstile site key is added to this page and the API’s Turnstile secret, database, and encryption key are configured on Render.';
+}
+const waitlistCurrent=$('#waitlistCurrent');
+if(waitlistCurrent&&!(location.protocol==='file:'&&!configuredApiBase)){
+  try{
+    const milestonesUrl=apiEndpoint('/v1/waitlist/milestones');
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
+    fetch(milestonesUrl,{headers:{accept:'application/json'},cache:'no-store',credentials:'omit',signal:controller.signal})
+      .then(async response=>{
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
+        const milestones=await response.json();
+        if(milestones.currentStage==='testnet_verified'&&milestones.givingLive===false){
+          waitlistCurrent.innerHTML='<strong>Current stage: XRPL Testnet verification.</strong> Core ledger flows have been exercised on Testnet. Product donation doors remain closed, and a waitlist signup does not enable live donations.';
+        }
+      })
+      .catch(()=>{})
+      .finally(()=>clearTimeout(timeout));
+  }catch{
+    /* Keep the static honest roadmap already in the page. */
+  }
 }
 applicationForm.addEventListener('submit',async event=>{
   event.preventDefault();
   const submit=applicationSubmit,status=applicationStatus;
-  if(!applicationChallengeToken){
-    status.textContent='Complete the security check before submitting.';
+  if(!turnstileSiteKey||!applicationChallengeToken){
+    status.textContent=turnstileSiteKey
+      ?'Complete the security check before submitting.'
+      :'Waitlist signup is not active yet. Add the Turnstile site key and Render database secrets to enable it.';
     return;
   }
   submit.disabled=true;
@@ -482,7 +537,12 @@ applicationForm.addEventListener('submit',async event=>{
   values.publicListing=applicationForm.elements.publicListing.checked;
   values.privacyConsent=applicationForm.elements.privacyConsent.checked;
   values.challengeToken=applicationChallengeToken;
-  if(values.kind!=='charity')delete values.taxId;
+  if(values.kind!=='charity'){
+    delete values.taxId;
+    delete values.publicSummary;
+  }
+  if(values.kind!=='vendor'||!values.vendorTier)delete values.vendorTier;
+  if(values.kind==='donor'&&!values.organizationName)delete values.organizationName;
   try{
     const response=await fetch(apiEndpoint('/v1/applications'),{
       method:'POST',
@@ -495,11 +555,11 @@ applicationForm.addEventListener('submit',async event=>{
     if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
     applicationForm.reset();
     updateApplicationFields();
-    status.textContent=`Application received (${result.application.id}). Status: submitted.`;
+    status.textContent=`You're on the early-access waitlist (${result.application.id}). Status: submitted. We'll share progress updates as VeriChar moves from Testnet toward launch. Wallet-based giving is not live yet.`;
   }catch(error){
     status.textContent=error.message==='api_url_invalid'
-      ?'Application service unavailable: configure an HTTP(S) API URL.'
-      :'Application could not be submitted. Please try again later.';
+      ?'Waitlist service unavailable: configure an HTTP(S) API URL.'
+      :'Waitlist signup could not be submitted. Please try again later.';
   }finally{
     applicationChallengeToken='';
     if(turnstileWidgetId!==null)window.turnstile.reset(turnstileWidgetId);
