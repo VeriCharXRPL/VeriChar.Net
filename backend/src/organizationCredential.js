@@ -1,7 +1,8 @@
 'use strict';
 
 const { convertStringToHex } = require('xrpl');
-const { connectClient, fundWallet } = require('./client');
+const { connectClient, fundWallet, xrpl } = require('./client');
+const { attachAuditMemo } = require('./auditMemo');
 
 /**
  * Testnet exercise for a VeriChar-defined organization-review credential.
@@ -25,13 +26,19 @@ const CREDENTIAL_TYPE = convertStringToHex('VERICHAR_ORGANIZATION_REVIEW_V1').to
  * @param {string} subjectAddress - charity / vendor / enterprise account
  * @returns {Promise<import('xrpl').SubmitResponse>}
  */
-async function issueOrganizationCredential(client, issuerWallet, subjectAddress) {
-  const tx = {
+async function issueOrganizationCredential(client, issuerWallet, subjectAddress, opts = {}) {
+  const tx = attachAuditMemo({
     TransactionType: 'CredentialCreate',
     Account: issuerWallet.address,
     Subject: subjectAddress,
     CredentialType: CREDENTIAL_TYPE,
-  };
+  }, opts.audit && {
+    codeHash: opts.audit.codeHash,
+    data: opts.audit.data ?? {
+      credentialType: 'VERICHAR_ORGANIZATION_REVIEW_V1',
+      subject: subjectAddress,
+    },
+  }, 'credential-issue');
   return client.submitAndWait(tx, { wallet: issuerWallet, autofill: true });
 }
 
@@ -42,13 +49,19 @@ async function issueOrganizationCredential(client, issuerWallet, subjectAddress)
  * @param {string} issuerAddress
  * @returns {Promise<import('xrpl').SubmitResponse>}
  */
-async function acceptOrganizationCredential(client, subjectWallet, issuerAddress) {
-  const tx = {
+async function acceptOrganizationCredential(client, subjectWallet, issuerAddress, opts = {}) {
+  const tx = attachAuditMemo({
     TransactionType: 'CredentialAccept',
     Account: subjectWallet.address,
     Issuer: issuerAddress,
     CredentialType: CREDENTIAL_TYPE,
-  };
+  }, opts.audit && {
+    codeHash: opts.audit.codeHash,
+    data: opts.audit.data ?? {
+      credentialType: 'VERICHAR_ORGANIZATION_REVIEW_V1',
+      issuer: issuerAddress,
+    },
+  }, 'credential-accept');
   return client.submitAndWait(tx, { wallet: subjectWallet, autofill: true });
 }
 
@@ -106,8 +119,8 @@ async function verifyOrganizationCredential(client, subjectAddress, issuerAddres
  * @param {string} issuerAddress
  * @returns {Promise<{ result: import('xrpl').SubmitResponse, domainID: string | null }>}
  */
-async function createOrganizationPermissionedDomain(client, ownerWallet, issuerAddress) {
-  const tx = {
+async function createOrganizationPermissionedDomain(client, ownerWallet, issuerAddress, opts = {}) {
+  const tx = attachAuditMemo({
     TransactionType: 'PermissionedDomainSet',
     Account: ownerWallet.address,
     AcceptedCredentials: [
@@ -118,7 +131,13 @@ async function createOrganizationPermissionedDomain(client, ownerWallet, issuerA
         },
       },
     ],
-  };
+  }, opts.audit && {
+    codeHash: opts.audit.codeHash,
+    data: opts.audit.data ?? {
+      credentialType: 'VERICHAR_ORGANIZATION_REVIEW_V1',
+      issuer: issuerAddress,
+    },
+  }, 'permissioned-domain-set');
   const result = await client.submitAndWait(tx, { wallet: ownerWallet, autofill: true });
 
   let domainID = null;
@@ -134,18 +153,31 @@ async function createOrganizationPermissionedDomain(client, ownerWallet, issuerA
 /**
  * Full end-to-end Testnet flow: fund, issue, accept, verify, create domain.
  * Used for CI / local validation. Does not open product gates.
+ * @param {{ audit?: { codeHash: string, data?: object } }} [opts]
  * @returns {Promise<object>}
  */
-async function runOrganizationCredentialFlow() {
+async function runOrganizationCredentialFlow(opts = {}) {
   const client = await connectClient();
   try {
+    // One faucet request; the subject is funded by an XRPL Payment from the issuer.
     const { wallet: issuerWallet } = await fundWallet(client);
-    const { wallet: subjectWallet } = await fundWallet(client);
+    const subjectWallet = xrpl.Wallet.generate();
+    const funding = await client.submitAndWait({
+      TransactionType: 'Payment',
+      Account: issuerWallet.address,
+      Destination: subjectWallet.address,
+      Amount: '20000000',
+    }, { wallet: issuerWallet, autofill: true });
+    if (funding.result.meta?.TransactionResult !== 'tesSUCCESS') {
+      throw new Error('subject funding Payment failed');
+    }
+    const audit = opts.audit;
 
     const createResult = await issueOrganizationCredential(
       client,
       issuerWallet,
-      subjectWallet.address
+      subjectWallet.address,
+      { audit }
     );
     if (createResult.result.meta.TransactionResult !== 'tesSUCCESS') {
       throw new Error('CredentialCreate failed');
@@ -154,7 +186,8 @@ async function runOrganizationCredentialFlow() {
     const acceptResult = await acceptOrganizationCredential(
       client,
       subjectWallet,
-      issuerWallet.address
+      issuerWallet.address,
+      { audit }
     );
     if (acceptResult.result.meta.TransactionResult !== 'tesSUCCESS') {
       throw new Error('CredentialAccept failed');
@@ -169,7 +202,8 @@ async function runOrganizationCredentialFlow() {
     const domain = await createOrganizationPermissionedDomain(
       client,
       issuerWallet,
-      issuerWallet.address
+      issuerWallet.address,
+      { audit }
     );
 
     return {
@@ -181,6 +215,9 @@ async function runOrganizationCredentialFlow() {
       createResult: createResult.result.meta.TransactionResult,
       acceptResult: acceptResult.result.meta.TransactionResult,
       domainResult: domain.result.result.meta.TransactionResult,
+      createHash: createResult.result.hash,
+      acceptHash: acceptResult.result.hash,
+      domainHash: domain.result.result.hash,
     };
   } finally {
     await client.disconnect();
