@@ -119,3 +119,23 @@ Allowed transitions are `submitted → in_review`, `in_review → verified|rejec
 Contact information and charity EINs are encrypted with AES-256-GCM before insertion. The encryption key is supplied as `APPLICATION_DATA_KEY` and must be kept separate from the database and backed up securely. The API limits request bodies, rejects non-HTTPS organization websites, and requires Cloudflare Turnstile for application intake. PostgreSQL schema setup is explicit: `cd backend && npm run db:migrate`. Refresh the public IRS EO BMF snapshot with `cd backend && npm run irs:sync`; the import records source URLs, HTTP last-modified values, retrieval time, and SHA-256 checksums, and replaces the previous snapshot only after every region imports successfully.
 
 No donation or Xaman endpoints are enabled in this phase. The donor signing flow must be added only after the charity-account funding-to-conditional-escrow transition is demonstrable on Testnet; a payment to a charity account is not itself an escrow.
+
+## Two-tier vendor verification and Mainnet readiness
+
+Two stateless, non-custodial endpoints sit on top of the whitepaper v0.9 release path. Neither one stores data, signs, or accepts a seed, key, preimage, or fulfillment (a body containing any of those fields gets `400 secret_fields_not_accepted`).
+
+```http
+GET  /v1/mainnet/readiness
+POST /v1/networks/testnet/vendor-verification/verify
+```
+
+`GET /v1/mainnet/readiness` is public and read-only. It returns every Mainnet gate (`id`, `category`, `status` of `verified_testnet` or `pending_signoff`, `blocker_for_mainnet: true`, `evidence`), with `ready_for_mainnet: false` and `active_network: "testnet"` while any gate is pending. A readiness result never turns Mainnet on. See [MAINNET_READINESS.md](MAINNET_READINESS.md).
+
+`POST /v1/networks/testnet/vendor-verification/verify` checks one proof against one conditional escrow and the fail-closed release gate in `backend/src/vendorVerification.js`:
+
+- `tier: "oracle_integrated"` with `proof.attestations`: signed attestations from oracle public keys registered in `VENDOR_ORACLE_REGISTRY_JSON`. Both roles are required by default (`vendor_fulfillment` and `delivery_confirmation`), from two different oracles, and every oracle must be registered as independent of VeriChar.
+- `tier: "proof_of_delivery"` with `proof.bundle`, `proof.vendor_signature`, and `proof.receiver_signature`: SHA-256 evidence hashes signed by the vendor's wallet key (which must be the escrow `Destination`) and countersigned by a receiving charity or independent verifier listed in `VENDOR_POD_TRUSTED_RECEIVERS_JSON`.
+- `escrow`: `{ owner, sequence, condition, destination, cancel_after, finish_after? }` as on the Escrow ledger entry, or `verify_on_ledger: true` with a `ledger:read` token to read it from validated Testnet with `ledger_entry`.
+- `prepare_escrow_finish: true` with a `finisher` address returns an unsigned `EscrowFinish` (no `Fulfillment`) with a single hash-only `verichar/vendor-oracle-attestation` or `verichar/vendor-pod-verified` memo. The fulfillment custodians add the fulfillment and sign on their own machines.
+
+Both trust lists default to empty, so every release fails closed until they are configured with public keys and addresses only. Replay protection across calls is the caller's job (keep the returned `attestation_hash` / `bundle_hash`); on the ledger, each proof is bound to one escrow, and an escrow can be finished only once. `POST /v1/networks/mainnet/vendor-verification/verify` returns `404 network_unavailable`.
