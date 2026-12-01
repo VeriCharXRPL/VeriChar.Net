@@ -81,6 +81,37 @@ Steps on exit code `2`:
 - If the revoked party is a **charity**, its open needs stop accepting new escrows, and existing escrows are withheld and returned the same way.
 - Honest limit from xrpl.org [Deposit Authorization](https://xrpl.org/docs/concepts/accounts/depositauth): a destination can always finish an escrow to itself. Withholding the fulfillment, which VeriChar never holds, is the real control point.
 
+### Scheduled jobs: OFAC sync and the monitoring watch (Render Cron Jobs)
+
+Neither job is created yet; they are documented here so they can be set up exactly as written. Both are report-only and read-only: they never sign, submit, or read a seed. Neither is in `render.yaml`, because a Render Cron Job is a separate (billed) service and should be created deliberately in the Render dashboard.
+
+**1. Sanctions re-screening with automated OFAC download.** `--sync-ofac` makes `backend/src/runScreeningCron.js` download `SDN.CSV`, `ALT.CSV`, and `SDN_COMMENTS.CSV` from the official U.S. Treasury OFAC Sanctions List Service (`https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/`) through `backend/src/ofacDatasetSync.js` right before screening. Each file's source URL, fetch time, SHA-256, and XRP-address count go into the report as `ofacSync`. A non-200 response, an empty or malformed file, a timeout, or a non-Treasury URL or redirect fails the whole run closed (exit `1`); nobody is cleared on bad data. `OFAC_SDN_SYNC_URL` may point at another official Treasury exports directory (https and Treasury / OFAC hosts only) and also turns the sync on.
+
+| Setting | Value |
+| --- | --- |
+| Service type | Cron Job, runtime Node, root directory `backend` |
+| Build command | `npm install` |
+| Command | `node src/runScreeningCron.js --manifest /etc/secrets/screening-manifest.json --sync-ofac --read-ledger --out /tmp/screening-report.json` |
+| Schedule | `0 11 * * *` (daily, 11:00 UTC, which is 5:00 AM CST); OFAC publishes updates on business days, so daily keeps the lag under one day |
+| Environment | `XRPL_WS_URL` (a Testnet host), `RENDER_GIT_COMMIT` is set by Render automatically |
+| Secret file | `screening-manifest.json` (Render Secret File, not git: it can contain organization identifiers) plus the IRS and SAM.gov snapshot files it references, until those downloads are automated too |
+| Alerting | Render "failed run" notifications: exit `2` (flagged for review) and exit `1` (failed closed) both page the on-call owner |
+
+Honest limit: until the IRS (EO BMF, Pub 78, Auto-Revocation) and SAM.gov files are refreshed automatically, the run fails closed (exit `1`) whenever those files are missing, by design. Counsel still has to review the cadence (gate `sanctions_screening`).
+
+**2. Escrow-expiry watchdog and oracle signer-list drift monitor.** `npm run monitor:watch` (`backend/src/runMonitoringWatch.js`) reads every watched donor's escrows (`account_objects`) and every release account (`account_info` with `signer_lists`) from the validated ledger and prints one secret-free JSON alert payload (`buildAlertPayload`). It flags escrows within 24 hours of `CancelAfter` (`warning`), within 1 hour (`critical`), and past it (`expired_ready_for_cancel`: run the permissionless cancel in section 2), and flags a release account as `critical` if its master key is enabled, a regular key is set, its quorum is not 2, or its signer set differs from the expected two signers.
+
+| Setting | Value |
+| --- | --- |
+| Service type | Cron Job, runtime Node, root directory `backend` |
+| Build command | `npm install` |
+| Command | `node src/runMonitoringWatch.js --config /etc/secrets/monitoring-watch.json` |
+| Schedule | `*/15 * * * *` (every 15 minutes) |
+| Secret file | `monitoring-watch.json`: `{ "escrowOwners": ["r..."], "oracleAccounts": [{ "account": "r...", "expectedQuorum": 2, "expectedSigners": ["r...", "r..."] }] }` (public addresses only) |
+| Exit codes | `0` ok, `2` warning, `3` critical, `1` error (fails closed) |
+
+A `critical` signer-list alert is a SEV-1: go to section 2 at once.
+
 ## 4. Signer-list rotation and key ceremony recovery
 
 Rules that do not change:
