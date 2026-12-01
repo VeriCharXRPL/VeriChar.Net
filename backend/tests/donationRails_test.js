@@ -308,6 +308,9 @@ describe('donation rails API routes', () => {
       codeHash: CODE_HASH,
       now: () => NOW,
       railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: JSON.stringify([verichar.address]) },
+      // This suite sends more than 20 POSTs to one server; rate limiting has its own
+      // deterministic tests in mainnetHardening_test.js.
+      rateLimiter: null,
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     baseUrl = `http://127.0.0.1:${server.address().port}`;
