@@ -16,6 +16,11 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://verichar.net/enterprise</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://verichar.net/demo.html</loc>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
