@@ -1,0 +1,1994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VeriChar Enterprise — Corporate giving analytics on the XRP Ledger</title>
+<meta name="description" content="VeriChar Enterprise: audit-ready analytics, automated giving rules, an auditable random charity chooser, IRS 501(c)(3) compliance views, and export-ready data for corporate giving on the XRP Ledger. Testnet only; Mainnet grants disabled.">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#07090d">
+<meta name="verichar-api-base-url" content="https://api.verichar.net">
+<link rel="canonical" href="https://verichar.net/enterprise">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<style>
+:root{--bg:#07090d;--bg2:#0b0e14;--panel:#0f131a;--panel2:#141a23;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.12);--ink:#e9edf3;--soft:#c3cbd8;--muted:#8592a6;--champ:#d9c48f;--champ2:#b89c5c;--em:#3ecf8e;--cy:#56c8e8;--rose:#e77b8a;--amber:#e8b45a;--violet:#a78bfa;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html{background:var(--bg)}
+body{min-height:100vh;background:radial-gradient(1200px 600px at 85% -10%,rgba(217,196,143,.07),transparent 60%),radial-gradient(900px 500px at -10% 10%,rgba(86,200,232,.05),transparent 60%),var(--bg);color:var(--ink);font:400 15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-font-smoothing:antialiased}
+a{color:var(--cy);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3{font-family:"Newsreader","Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:500;letter-spacing:.005em}
+h1{font-size:30px;line-height:1.15}h2{font-size:22px}h3{font-size:17px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 22px}
+header.top{position:sticky;top:0;z-index:20;background:rgba(7,9,13,.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.topin{display:flex;align-items:center;gap:16px;min-height:64px;flex-wrap:wrap;padding:8px 0}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none}
+.brand img{height:30px;width:auto}
+.brand b{font:500 20px/1 "Newsreader",Georgia,serif;letter-spacing:.02em}
+.brand small{display:block;font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--champ)}
+.spacer{flex:1}
+.back{color:var(--soft);font-size:13px;border:1px solid var(--line2);padding:7px 12px;border-radius:999px}
+.back:hover{border-color:var(--champ);text-decoration:none;color:var(--ink)}
+.health{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--soft);border:1px solid var(--line2);padding:7px 12px;border-radius:999px;cursor:help}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px rgba(133,146,166,.15)}
+.dot.ok{background:var(--em);box-shadow:0 0 0 3px rgba(62,207,142,.18)}.dot.warn{background:var(--amber);box-shadow:0 0 0 3px rgba(232,180,90,.18)}.dot.bad{background:var(--rose);box-shadow:0 0 0 3px rgba(231,123,138,.18)}
+.seg{max-width:100%;overflow-x:auto;scrollbar-width:none;display:inline-flex;background:var(--panel);border:1px solid var(--line2);border-radius:12px;padding:3px;gap:2px}
+.seg button{background:none;border:0;color:var(--muted);font:500 12.5px inherit;font-family:inherit;padding:7px 12px;border-radius:9px;cursor:pointer;white-space:nowrap}
+.seg button[aria-pressed="true"]{background:linear-gradient(180deg,#1b2230,#151b25);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2)}
+.banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0 0;padding:11px 16px;border-radius:12px;border:1px solid rgba(217,196,143,.35);background:linear-gradient(90deg,rgba(217,196,143,.10),rgba(217,196,143,.03));font-size:13.5px;color:var(--soft)}
+.banner b{color:var(--champ);letter-spacing:.02em}
+.banner.live{border-color:rgba(86,200,232,.35);background:linear-gradient(90deg,rgba(86,200,232,.10),rgba(86,200,232,.02))}.banner.live b{color:var(--cy)}
+.banner.import{border-color:rgba(167,139,250,.35);background:linear-gradient(90deg,rgba(167,139,250,.10),rgba(167,139,250,.02))}.banner.import b{color:var(--violet)}
+.hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:end;padding:30px 0 8px}
+.hero p{color:var(--soft);max-width:62ch;margin-top:10px}
+.eyebrow{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--champ);margin-bottom:10px}
+.guard{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;font-size:11.5px;color:var(--soft);background:rgba(255,255,255,.02)}
+.chip.em{border-color:rgba(62,207,142,.35);color:#9fe9c6}.chip.ch{border-color:rgba(217,196,143,.35);color:var(--champ)}.chip.cy{border-color:rgba(86,200,232,.35);color:#a6e3f4}.chip.ro{border-color:rgba(231,123,138,.4);color:#f2b3bd}
+nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:22px 0 0;overflow-x:auto;scrollbar-width:none}
+nav.tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:500 14px inherit;font-family:inherit;padding:12px 14px;cursor:pointer;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--champ)}
+nav.tabs button:hover{color:var(--ink)}
+section.tab{padding:24px 0 60px}
+section.tab[hidden]{display:none}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px;align-items:start}
+.card{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid var(--line);border-radius:16px;padding:20px}
+.card h3{margin-bottom:4px}.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:14px}
+.kpis{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.kpi{background:var(--panel);padding:16px 16px 14px}
+.kpi span{display:block;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.kpi b{display:block;font:500 24px/1.2 "Newsreader",Georgia,serif;margin-top:8px;color:var(--ink);font-variant-numeric:tabular-nums}
+.kpi small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.kpi.em b{color:#9fe9c6}.kpi.ch b{color:var(--champ)}.kpi.cy b{color:#a6e3f4}
+.chart{width:100%;height:auto;display:block}
+.chart text{fill:var(--muted);font:11px ui-sans-serif,system-ui,sans-serif}
+.chart .val{fill:var(--soft)}
+.chart rect.bar:hover,.chart circle:hover{opacity:.82}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--soft);margin-top:10px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.rowh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}
+.empty{padding:28px;border:1px dashed var(--line2);border-radius:14px;color:var(--soft);text-align:center}
+.empty b{display:block;color:var(--ink);font:500 18px "Newsreader",Georgia,serif;margin-bottom:6px}
+label.f{display:grid;gap:6px;font-size:12px;color:var(--muted);letter-spacing:.02em}
+input,select,textarea{width:100%;background:#0a0d13;border:1px solid var(--line2);color:var(--ink);border-radius:10px;padding:9px 11px;font:400 14px inherit;font-family:inherit;outline:none;transition:border-color .15s}
+input:focus,select:focus,textarea:focus{border-color:rgba(217,196,143,.6)}
+input[type=checkbox]{width:auto;accent-color:var(--champ)}
+textarea{min-height:110px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+.fg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+fieldset{border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;margin:0 0 14px}
+legend{padding:0 8px;font:500 13px "Newsreader",Georgia,serif;color:var(--champ);letter-spacing:.04em}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips label{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:5px 10px;font-size:12px;color:var(--soft);cursor:pointer;user-select:none}
+.chips label:has(input:checked){border-color:rgba(217,196,143,.55);background:rgba(217,196,143,.08);color:var(--ink)}
+.chips input{display:none}
+button.btn,a.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:500 13px inherit;font-family:inherit;padding:9px 14px;border-radius:10px;cursor:pointer;text-decoration:none}
+button.btn:hover,a.btn:hover{border-color:rgba(217,196,143,.45);text-decoration:none}
+button.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
+button.btn.sm{padding:6px 10px;font-size:12px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+details.drawer{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.015);margin:12px 0}
+details.drawer>summary{cursor:pointer;list-style:none;padding:12px 16px;font-size:13px;color:var(--soft);display:flex;gap:8px;align-items:baseline}
+details.drawer>summary::after{content:"＋";color:var(--champ);margin-left:auto}details.drawer[open]>summary::after{content:"－"}
+details.drawer>summary::-webkit-details-marker{display:none}
+details.drawer>.in{padding:4px 16px 16px}
+.hash{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all;color:var(--champ);background:rgba(217,196,143,.06);border:1px solid rgba(217,196,143,.2);border-radius:10px;padding:10px 12px}
+.msg{font-size:12.5px;padding:8px 11px;border-radius:9px;margin-top:6px}
+.msg.err{background:rgba(231,123,138,.1);border:1px solid rgba(231,123,138,.3);color:#f6c4cc}
+.msg.warn{background:rgba(232,180,90,.08);border:1px solid rgba(232,180,90,.3);color:#f0d6a4}
+.msg.ok{background:rgba(62,207,142,.08);border:1px solid rgba(62,207,142,.3);color:#b4efd2}
+dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;font-size:13px}
+dl.kv dt{color:var(--muted)}dl.kv dd{color:var(--ink);word-break:break-word}
+.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:14px;max-height:620px}
+table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:#10151d;color:var(--muted);text-align:left;font-weight:500;padding:10px 12px;border-bottom:1px solid var(--line2);white-space:nowrap;cursor:pointer;user-select:none}
+th[data-dir="1"]::after{content:" ↑";color:var(--champ)}th[data-dir="-1"]::after{content:" ↓";color:var(--champ)}
+td{padding:9px 12px;border-bottom:1px solid var(--line);white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+tbody tr{cursor:pointer}tbody tr:hover td{background:rgba(255,255,255,.025)}
+td.n{text-align:right}
+.st{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line2)}
+.st.released{color:#9fe9c6;border-color:rgba(62,207,142,.35)}.st.locked{color:#a6e3f4;border-color:rgba(86,200,232,.35)}.st.canceled{color:#f0d6a4;border-color:rgba(232,180,90,.35)}.st.expired{color:#f2b3bd;border-color:rgba(231,123,138,.35)}
+.pager{display:flex;align-items:center;gap:10px;justify-content:flex-end;margin-top:10px;font-size:12.5px;color:var(--muted)}
+aside#drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:#0b0f15;border-left:1px solid var(--line2);z-index:40;transform:translateX(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);overflow:auto;padding:22px;box-shadow:-30px 0 60px rgba(0,0,0,.5)}
+aside#drawer.open{transform:none}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:35;display:none}#scrim.open{display:block}
+.dsec{border-top:1px solid var(--line);padding:14px 0}
+.dsec h4{font:500 12px ui-sans-serif,system-ui;letter-spacing:.18em;text-transform:uppercase;color:var(--champ);margin-bottom:8px}
+.match{display:grid;gap:10px}
+.mc{border:1px solid var(--line2);border-radius:14px;padding:14px 16px;background:linear-gradient(180deg,var(--panel2),var(--panel));display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center}
+.mc .rk{font:500 26px "Newsreader",Georgia,serif;color:var(--champ);width:34px;text-align:center}
+.mc small{color:var(--muted);display:block}
+.bars{display:grid;gap:6px;font-size:12px}
+.bars div{display:grid;grid-template-columns:150px minmax(0,1fr) 40px;gap:8px;align-items:center;color:var(--soft)}
+.bars span.t{height:6px;border-radius:4px;background:rgba(255,255,255,.06);overflow:hidden}.bars span.t i{display:block;height:100%;background:var(--rose)}
+.note{font-size:12px;color:var(--muted)}
+.minis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.minis div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.015)}
+.minis span{display:block;font-size:11px;color:var(--muted)}.minis b{display:block;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
+.rowh>*{min-width:0}
+.links{display:grid;gap:8px}
+.links a{display:flex;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:12px;padding:11px 14px;color:var(--ink);font-size:13.5px}
+.links a:hover{border-color:rgba(86,200,232,.4);text-decoration:none}
+.links a small{color:var(--muted)}
+footer.foot{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--muted);font-size:12.5px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;background:#151b25;border:1px solid var(--line2);padding:10px 16px;border-radius:12px;font-size:13px;z-index:60;transition:all .25s}
+.toast.show{opacity:1;transform:translateX(-50%)}
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (max-width:900px){.hero,.split,.g2,.g3{grid-template-columns:1fr}.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.guard{justify-content:flex-start}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fg3{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.minis{grid-template-columns:1fr}.topin{gap:10px}.bars div{grid-template-columns:110px minmax(0,1fr) 34px}.mc{grid-template-columns:auto minmax(0,1fr)}.mc>div:last-child{grid-column:1/-1;text-align:left!important}.wrap{padding:0 14px}.fg,.fg3{grid-template-columns:1fr}.g4{grid-template-columns:1fr}.seg button{padding:7px 9px}h1{font-size:25px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="wrap topin">
+  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Enterprise</small></span></a>
+  <span class="spacer"></span>
+  <div class="seg" role="group" aria-label="Data mode">
+   <button type="button" data-mode="live" aria-pressed="false">Live Testnet API</button>
+   <button type="button" data-mode="sandbox" aria-pressed="true">Interactive Sandbox</button>
+   <button type="button" data-mode="import" aria-pressed="false">Import JSON / CSV</button>
+  </div>
+  <span class="health" id="health" title="Checking api.verichar.net"><i class="dot" id="hdot"></i><span id="htext">Checking API…</span></span>
+  <a class="back" href="/index.html">← verichar.net</a>
+ </div>
+</header>
+
+<main class="wrap">
+ <div class="banner" id="banner" role="status" aria-live="polite"></div>
+
+ <div class="hero">
+  <div>
+   <p class="eyebrow">Corporate &amp; Enterprise Portal</p>
+   <h1>Every grant, accounted for — from commitment to delivery.</h1>
+   <p>Set giving limits once, let rules and an auditable chooser pick eligible charities, and read every dollar back by who, what, where, when, and why. Each grant is your company’s own conditional escrow on the XRP Ledger, payable only to the vendor on verified delivery. VeriChar never holds funds or keys.</p>
+  </div>
+  <div class="guard" id="guards">
+   <span class="chip cy">Network · XRPL Testnet</span>
+   <span class="chip ro">Mainnet grants disabled</span>
+   <span class="chip em">VeriChar custody · none</span>
+   <span class="chip ch">0% fee on giving</span>
+   <span class="chip">Zero PII on-chain</span>
+  </div>
+ </div>
+
+ <div id="importPanel" class="card" hidden style="margin-top:18px">
+  <div class="rowh"><div><h3>Import your own ledger dataset</h3><p class="sub" style="margin:0">Analyzed entirely in your browser. Nothing is uploaded to VeriChar.</p></div>
+   <div class="btns"><label class="btn" for="importFile">Choose file…</label><input class="sr" type="file" id="importFile" accept=".json,.csv,application/json,text/csv"><button class="btn" type="button" id="importTemplate">Download CSV template</button></div></div>
+  <textarea id="importText" placeholder='Paste JSON (an array of grant records, or {"records":[…],"charities":[…]}) or CSV with a header row: id,created,charity,ein,vendor,need,category,state,country,amount_usd,rail,status,tier,irs_status,create_tx,finish_tx,cancel_tx …'></textarea>
+  <div class="btns" style="margin-top:10px"><button class="btn gold" type="button" id="importGo">Analyze dataset</button><button class="btn" type="button" id="importClear">Clear</button><span class="note" id="importMsg"></span></div>
+ </div>
+
+ <nav class="tabs" role="tablist" aria-label="Portal sections">
+  <button role="tab" type="button" data-tab="overview" aria-selected="true">Executive Overview</button>
+  <button role="tab" type="button" data-tab="rules" aria-selected="false">Giving Rules</button>
+  <button role="tab" type="button" data-tab="chooser" aria-selected="false">Charity Chooser</button>
+  <button role="tab" type="button" data-tab="irs" aria-selected="false">IRS &amp; Compliance</button>
+  <button role="tab" type="button" data-tab="explorer" aria-selected="false">Data Explorer</button>
+  <button role="tab" type="button" data-tab="method" aria-selected="false">Sources &amp; Method</button>
+ </nav>
+
+ <!-- TAB 1: Executive overview -->
+ <section class="tab" id="tab-overview" role="tabpanel">
+  <div id="liveNet" class="card" hidden style="margin-bottom:16px"></div>
+  <div class="kpis" id="kpis"></div>
+  <details class="drawer" id="assumpDrawer"><summary>Cost &amp; time assumptions <span class="note">— editable; estimates recalculate instantly</span></summary><div class="in"><div class="fg3" id="assump"></div><p class="note" style="margin-top:10px">These are your assumptions, not VeriChar results. XRPL network cost uses the reference fee from <a href="https://xrpl.org/docs/concepts/transactions/transaction-cost" target="_blank" rel="noopener noreferrer">xrpl.org · Transaction Cost</a>; ledger close timing from <a href="https://xrpl.org/docs/concepts/consensus-protocol" target="_blank" rel="noopener noreferrer">xrpl.org · Consensus</a>.</p></div></details>
+  <div class="grid g2" style="margin-top:16px">
+   <div class="card"><div class="rowh"><div><h3>Money &amp; cost</h3><p class="sub" style="margin:0">Capital by escrow outcome per month, and intermediary cost avoided.</p></div></div><div id="chMoney"></div></div>
+   <div class="card"><div class="rowh"><div><h3>Time &amp; settlement velocity</h3><p class="sub" style="margin:0">Verified delivery → validated <code>EscrowFinish</code>, versus legacy settlement.</p></div></div><div id="chTime"></div></div>
+  </div>
+  <div class="card" style="margin-top:16px">
+   <div class="rowh"><div><h3>Distribution</h3><p class="sub" style="margin:0">Committed capital by dimension.</p></div>
+    <div class="seg" role="group" aria-label="Dimension" id="dimSeg">
+     <button type="button" data-dim="category" aria-pressed="true">Why · cause</button><button type="button" data-dim="charity" aria-pressed="false">Who · charity</button><button type="button" data-dim="vendor" aria-pressed="false">Who · vendor</button><button type="button" data-dim="need" aria-pressed="false">What · need</button><button type="button" data-dim="state" aria-pressed="false">Where · state</button><button type="button" data-dim="quarter" aria-pressed="false">When · quarter</button><button type="button" data-dim="rail" aria-pressed="false">Rail</button>
+    </div></div>
+   <div id="chDist"></div>
+  </div>
+ </section>
+
+ <!-- TAB 2: Giving rules -->
+ <section class="tab" id="tab-rules" role="tabpanel" hidden>
+  <div class="split">
+   <form class="card" id="policyForm" autocomplete="off" novalidate>
+    <h3>Automated giving policy</h3><p class="sub">Limits, cadence, and eligibility. Validated live; nothing executes and no funds move.</p>
+    <label class="f" style="margin-bottom:14px">Policy name<input name="policy_name" value="FY2027 Community Giving Program" maxlength="80"></label>
+    <fieldset><legend>Giving limitations</legend><div class="fg3">
+     <label class="f">Annual cap (USD)<input name="caps.annual_usd" type="number" min="1" step="any" value="250000"></label>
+     <label class="f">Monthly cap (USD)<input name="caps.monthly_usd" type="number" min="1" step="any" value="25000"></label>
+     <label class="f">Per-grant cap (USD)<input name="caps.per_grant_usd" type="number" min="1" step="any" value="10000"></label>
+     <label class="f">Per-vendor cap (USD)<input name="caps.per_vendor_usd" type="number" min="1" step="any" value="60000"></label>
+     <label class="f">Per-charity concentration (%)<input name="caps.per_charity_pct" type="number" min="0.01" max="100" step="any" value="12"></label>
+     <label class="f">Dual sign-off at ≥ (USD)<input name="dual_approval_threshold_usd" type="number" min="0" step="any" value="5000"></label>
+     <label class="f">Annual cap (XRP, optional)<input name="caps.annual_xrp" type="number" min="0" step="any" placeholder="—"></label>
+     <label class="f">Per-grant cap (XRP, optional)<input name="caps.per_grant_xrp" type="number" min="0" step="any" placeholder="—"></label>
+    </div></fieldset>
+    <fieldset><legend>Automated cadence</legend><div class="fg3">
+     <label class="f">Cadence<select name="cadence"><option value="one_time">One-time</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly" selected>Monthly</option><option value="quarterly">Quarterly</option><option value="trigger">Trigger-based</option></select></label>
+     <label class="f">Trigger<select name="trigger"><option value="">—</option><option value="disaster_declaration">Disaster declaration</option><option value="urgent_need_match">Urgent need match</option><option value="inventory_shortfall">Inventory shortfall</option></select></label>
+     <label class="f">Escrow expiry · CancelAfter (days)<input name="cancel_after_days" type="number" min="1" max="365" value="30"></label>
+    </div></fieldset>
+    <fieldset><legend>Eligibility</legend>
+     <div class="chips" style="margin-bottom:12px">
+      <label><input type="checkbox" name="eligibility.require_irs_501c3" checked>IRS 501(c)(3) required</label>
+      <label><input type="checkbox" name="eligibility.require_pub78" checked>Pub 78 listed</label>
+      <label><input type="checkbox" name="eligibility.require_ofac_clean" checked disabled>OFAC clean (always)</label>
+      <label><input type="checkbox" name="tier.tier1" checked>Tier 1 · dual oracle</label>
+      <label><input type="checkbox" name="tier.tier2" checked>Tier 2 · signed PoD</label>
+     </div>
+     <div class="fg3" style="margin-bottom:12px">
+      <label class="f">Max Form 990 age (years)<input name="eligibility.max_form990_age_years" type="number" min="1" max="5" value="3"></label>
+      <label class="f">Max overhead (%)<input name="eligibility.max_overhead_pct" type="number" min="0" max="100" value="20"></label>
+      <label class="f">Min transparency score<input name="eligibility.min_transparency_score" type="number" min="0" max="100" value="0"></label>
+     </div>
+     <p class="note" style="margin-bottom:6px">Allowed causes</p><div class="chips" id="polCats" style="margin-bottom:12px"></div>
+     <div class="fg"><label class="f">Countries (ISO-2, comma-separated)<input name="eligibility.countries" value="US"></label><label class="f">States (blank = all)<input name="eligibility.states" placeholder="e.g. IL, TX, NY"></label></div>
+    </fieldset>
+    <fieldset><legend>Random chooser constraints</legend><div class="fg3">
+     <label class="f">Enabled<select name="random_chooser.enabled"><option value="true" selected>Yes</option><option value="false">No</option></select></label>
+     <label class="f">Picks per cycle<input name="random_chooser.picks_per_cycle" type="number" min="1" max="25" value="3"></label>
+     <label class="f">Skip if funded within (days)<input name="random_chooser.exclude_funded_within_days" type="number" min="0" max="365" value="90"></label>
+     <label class="f">Seed mode<select name="random_chooser.seed_mode"><option value="published_per_cycle">Published per cycle</option><option value="fixed">Fixed</option></select></label>
+    </div></fieldset>
+   </form>
+   <div class="grid" style="position:sticky;top:84px">
+    <div class="card"><div class="rowh"><h3>Policy audit hash</h3><span id="polState" class="chip">—</span></div>
+     <div class="hash" id="polHash">—</div>
+     <p class="note" style="margin-top:8px">SHA-256 over canonical JSON of the normalized policy. Identical in your browser and at <code>POST /v1/enterprise/policy/validate</code>.</p>
+     <div id="polMsgs"></div>
+     <dl class="kv" id="polDerived" style="margin-top:12px"></dl>
+     <div class="btns" style="margin-top:14px"><button class="btn gold" type="button" id="polApi">Confirm with API</button><button class="btn" type="button" id="polExport">Export policy spec (JSON)</button><button class="btn" type="button" id="polCopy">Copy hash</button></div>
+     <div id="polApiMsg"></div>
+    </div>
+    <div class="card"><h3>Policy simulation</h3><p class="sub">How the current dataset measures against these rules.</p><div id="polSim"></div></div>
+   </div>
+  </div>
+ </section>
+
+ <!-- TAB 3: Chooser -->
+ <section class="tab" id="tab-chooser" role="tabpanel" hidden>
+  <div class="split">
+   <form class="card" id="matchForm" autocomplete="off" novalidate>
+    <h3>Auditable random charity chooser</h3><p class="sub">Filter the eligible pool, then draw with a published seed. Anyone can recompute the result.</p>
+    <p class="note" style="margin-bottom:6px">Causes (none selected = all)</p><div class="chips" id="mCats" style="margin-bottom:12px"></div>
+    <div class="fg">
+     <label class="f">States (comma-separated, blank = all)<input name="states" placeholder="e.g. LA, TX, FL"></label>
+     <label class="f">IRS requirement<select name="irs"><option value="pub78">Pub 78 listed 501(c)(3)</option><option value="501c3" selected>501(c)(3) (Pub 78 or EO BMF)</option><option value="any">Any not revoked</option></select></label>
+    </div>
+    <div class="chips" style="margin:12px 0"><label><input type="checkbox" name="tier1" checked>Tier 1 · dual oracle</label><label><input type="checkbox" name="tier2" checked>Tier 2 · signed PoD</label></div>
+    <details class="drawer"><summary>Advanced parameters</summary><div class="in"><div class="fg3">
+     <label class="f">Min need (USD)<input name="min_need_usd" type="number" min="0"></label>
+     <label class="f">Max need (USD)<input name="max_need_usd" type="number" min="0"></label>
+     <label class="f">Max grant (USD)<input name="max_grant_usd" type="number" min="0" value="5000"></label>
+     <label class="f">Max overhead (%)<input name="max_overhead_pct" type="number" min="0" max="100" value="20"></label>
+     <label class="f">Min Form 990 year<input name="min_form990_year" type="number" min="1990" max="2100" value="2024"></label>
+     <label class="f">Skip if funded within (days)<input name="exclude_funded_within_days" type="number" min="0" value="30"></label>
+     <label class="f">As-of date<input name="as_of" type="date" value="2026-11-30"></label>
+     <label class="f">Exclude IDs<input name="exclude_ids" placeholder="sbx-ch-01, …"></label>
+     <label class="f">Number to pick<input name="picks" type="number" min="1" max="25" value="3"></label>
+    </div></div></details>
+    <label class="f">Audit seed (publish this before the draw)<span style="display:flex;gap:8px"><input name="audit_seed" value="board-2026-q4-cycle-12"><button class="btn sm" type="button" id="seedGen">New</button></span></label>
+    <div class="btns" style="margin-top:14px"><button class="btn gold" type="submit">Run verifiable match</button><span class="note" id="matchSrc"></span></div>
+   </form>
+   <div class="grid">
+    <div class="card" id="matchOut"><div class="empty"><b>No draw yet</b>Choose parameters and run a verifiable match.</div></div>
+    <div class="card"><div class="rowh"><h3>Giving plan</h3><span class="chip" id="planTotal">$0</span></div><div id="plan"><p class="note">Add matched charities to build a plan. Plans are checked against your policy caps.</p></div><div class="btns" style="margin-top:12px"><button class="btn" type="button" id="planExport">Export plan (JSON)</button><button class="btn" type="button" id="planClear">Clear</button></div></div>
+    <details class="drawer"><summary>Verify a selection proof</summary><div class="in"><textarea id="verifyText" placeholder="Paste an exported selection proof JSON"></textarea><div class="btns" style="margin-top:8px"><button class="btn" type="button" id="verifyGo">Recompute &amp; verify</button></div><div id="verifyMsg"></div></div></details>
+   </div>
+  </div>
+ </section>
+
+ <!-- TAB 4: IRS -->
+ <section class="tab" id="tab-irs" role="tabpanel" hidden>
+  <div class="grid g3">
+   <div class="card"><h3>EIN format check</h3><p class="sub">Format and IRS-issued prefix. Status must then be confirmed in IRS records.</p>
+    <label class="f">EIN<input id="einIn" placeholder="NN-NNNNNNN" inputmode="numeric"></label><div id="einOut" style="margin-top:8px"></div>
+    <div class="btns" style="margin-top:12px"><a class="btn" href="https://apps.irs.gov/app/eos/" target="_blank" rel="noopener noreferrer">IRS Tax Exempt Organization Search ↗</a></div></div>
+   <div class="card"><h3>Deductibility status</h3><p class="sub">Committed capital by IRS status in the current dataset.</p><div id="chIrs"></div></div>
+   <div class="card"><h3>Form 990 recency</h3><p class="sub">Latest filed return year across recipients.</p><div id="ch990"></div></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+   <div class="card"><div class="rowh"><div><h3>Hash-only audit memo trail</h3><p class="sub" style="margin:0"><code>verichar/*</code> memos carry data hashes only — no names, emails, or EINs on-chain.</p></div></div><div class="tablewrap" style="max-height:360px"><table><thead><tr><th>Event</th><th>Tx</th><th>Data hash</th><th>When</th></tr></thead><tbody id="memoRows"></tbody></table></div></div>
+   <div class="card"><h3>IRS / board audit packet</h3><p class="sub">Structured CSV of every grant plus a JSON summary: tx hashes, timestamps, EINs, verification tiers, IRS status, and your current policy hash.</p>
+    <dl class="kv" id="packetSummary"></dl>
+    <div class="btns" style="margin-top:14px"><button class="btn gold" type="button" id="packetCsv">Export packet CSV</button><button class="btn" type="button" id="packetJson">Export packet summary JSON</button></div>
+    <p class="note" style="margin-top:12px">VeriChar does not issue tax receipts or determine deductibility; the charity remains responsible for substantiation. Verify status with the IRS before relying on it.</p>
+    <div class="links" style="margin-top:14px">
+     <a href="https://www.irs.gov/charities-non-profits/tax-exempt-organization-search-bulk-data-downloads" target="_blank" rel="noopener noreferrer">Pub 78, auto-revocation &amp; e-Postcard bulk data <small>irs.gov ↗</small></a>
+     <a href="https://www.irs.gov/charities-non-profits/exempt-organizations-business-master-file-extract-eo-bmf" target="_blank" rel="noopener noreferrer">EO Business Master File extract <small>irs.gov ↗</small></a>
+     <a href="https://www.irs.gov/charities-non-profits/form-990-series-downloads" target="_blank" rel="noopener noreferrer">Form 990 series downloads <small>irs.gov ↗</small></a>
+     <a href="https://www.irs.gov/charities-non-profits/charitable-organizations/exemption-requirements-501c3-organizations" target="_blank" rel="noopener noreferrer">501(c)(3) exemption requirements <small>irs.gov ↗</small></a>
+     <a href="https://sanctionssearch.ofac.treas.gov/" target="_blank" rel="noopener noreferrer">OFAC Sanctions List Search <small>treasury.gov ↗</small></a>
+    </div>
+   </div>
+  </div>
+ </section>
+
+ <!-- TAB 5: Explorer -->
+ <section class="tab" id="tab-explorer" role="tabpanel" hidden>
+  <div class="rowh">
+   <input id="xq" type="search" placeholder="Search charity, vendor, EIN, tx hash, need, memo…" style="max-width:520px">
+   <div class="btns"><button class="btn" type="button" id="xCsv">Export filtered CSV</button><button class="btn" type="button" id="xJson">Export filtered JSON</button></div>
+  </div>
+  <details class="drawer" id="xFilters"><summary>Filters <span class="note" id="xFilterCount"></span></summary><div class="in">
+   <div class="fg3">
+    <label class="f">When · from<input type="date" data-xf="from"></label>
+    <label class="f">When · to<input type="date" data-xf="to"></label>
+    <label class="f">Money · min USD<input type="number" min="0" data-xf="min"></label>
+    <label class="f">Money · max USD<input type="number" min="0" data-xf="max"></label>
+    <label class="f">Time · max settlement (s)<input type="number" min="0" step="any" data-xf="maxsec"></label>
+    <label class="f">Time · max delivery (days)<input type="number" min="0" step="any" data-xf="maxdays"></label>
+    <label class="f">Rail / currency<select data-xf="rail"><option value="">All</option></select></label>
+    <label class="f">Escrow status<select data-xf="status"><option value="">All</option></select></label>
+    <label class="f">Verification tier<select data-xf="tier"><option value="">All</option><option value="tier1">Tier 1</option><option value="tier2">Tier 2</option></select></label>
+    <label class="f">Why · cause<select data-xf="category"><option value="">All</option></select></label>
+    <label class="f">Where · state<select data-xf="state"><option value="">All</option></select></label>
+    <label class="f">IRS status<select data-xf="irs_status"><option value="">All</option></select></label>
+   </div>
+   <div class="btns" style="margin-top:12px"><button class="btn sm" type="button" id="xReset">Reset filters</button></div>
+  </div></details>
+  <details class="drawer"><summary>Columns</summary><div class="in"><div class="chips" id="xCols"></div></div></details>
+  <p class="note" id="xCount" style="margin:8px 0"></p>
+  <div class="tablewrap"><table><thead id="xHead"></thead><tbody id="xBody"></tbody></table></div>
+  <div class="pager"><button class="btn sm" type="button" id="xPrev">← Prev</button><span id="xPage"></span><button class="btn sm" type="button" id="xNext">Next →</button></div>
+ </section>
+
+ <!-- TAB 6: Method -->
+ <section class="tab" id="tab-method" role="tabpanel" hidden>
+  <div class="grid g2">
+   <div class="card"><h3>How the numbers are made</h3>
+    <dl class="kv" style="margin-top:12px">
+     <dt>Total locked</dt><dd>Sum of every escrow committed (USD equivalent at creation).</dd>
+     <dt>Verified &amp; released</dt><dd>Escrows finished after verified delivery (<code>EscrowFinish</code>).</dd>
+     <dt>Pending</dt><dd>Escrows still locked, awaiting proof of delivery.</dd>
+     <dt>Returned</dt><dd>Canceled after <code>CancelAfter</code> (<code>EscrowCancel</code>), or expired and cancellable by anyone.</dd>
+     <dt>Settlement latency</dt><dd>Verified delivery → validated <code>EscrowFinish</code>, in seconds.</dd>
+     <dt>Fee savings (est.)</dt><dd>Your legacy assumptions (percent + fixed + reconciliation labor) minus XRPL network cost, on released grants.</dd>
+     <dt>IRS-verified coverage</dt><dd>Share of committed capital to Pub 78-listed or EO BMF-listed recipients.</dd>
+     <dt>Policy hash</dt><dd>SHA-256 over canonical JSON (sorted keys) of the normalized policy.</dd>
+     <dt>Selection hash</dt><dd id="algoDesc"></dd>
+    </dl></div>
+   <div class="card"><h3>Primary sources</h3><div class="links" style="margin-top:12px" id="srcLinks"></div>
+    <h3 style="margin-top:20px">API</h3><div class="links" style="margin-top:10px">
+     <a href="https://api.verichar.net/v1/enterprise/portal-config" target="_blank" rel="noopener noreferrer"><span><code>GET /v1/enterprise/portal-config</code></span><small>schema, policy rules, guardrails ↗</small></a>
+     <a href="https://api.verichar.net/v1/enterprise/analytics-schema" target="_blank" rel="noopener noreferrer"><span><code>GET /v1/enterprise/analytics-schema</code></span><small>report line schema ↗</small></a>
+     <a href="https://api.verichar.net/v1/monitoring/status" target="_blank" rel="noopener noreferrer"><span><code>GET /v1/monitoring/status</code></span><small>live health ↗</small></a>
+    </div>
+    <p class="note" style="margin-top:12px"><code>POST /v1/enterprise/policy/validate</code> and <code>POST /v1/enterprise/charity-matcher</code> are stateless and read-only: they store nothing, sign nothing, submit nothing, and refuse any seed, secret, or private-key field.</p></div>
+  </div>
+ </section>
+</main>
+
+<footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · XRPL Testnet only — Mainnet grants are disabled until every readiness gate is signed off. Sandbox data is fictional and labeled. <a href="/index.html">verichar.net</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Enterprise">VeriChar@proton.me</a></div></footer>
+
+<div id="scrim"></div>
+<aside id="drawer" aria-label="Transaction detail" aria-hidden="true"></aside>
+<div class="toast" id="toast" role="status"></div>
+
+<script id="vc-core">
+/*
+ * VeriChar Enterprise Core — shared, dependency-free logic for the Corporate & Enterprise
+ * Portal. The SAME file runs in Node (backend/src/enterprisePortal.js serves it through
+ * /v1/enterprise/*) and, copied verbatim, inline in enterprise.html for offline mode. A
+ * test asserts the inline copy is byte-identical, so the browser and the API always
+ * compute the same policy hash, the same eligible pool, and the same selection hash.
+ *
+ *   - PORTAL_CONFIG: every filter dimension (Who / What / Where / When / Why, Time / Cost /
+ *     Money, IRS / 501(c)(3), XRPL ledger fields), the policy rule schema, the chooser
+ *     schema, editable cost-model assumptions, the labeled sandbox roster, guardrails.
+ *   - validatePolicy(): normalizes a corporate automated-giving policy, reports every
+ *     error and warning, and returns a deterministic SHA-256 hash over canonical JSON.
+ *   - matchCharities(): filtered random charity chooser with a seeded, reproducible
+ *     SHA-256 ranking and a selection hash an auditor can recompute.
+ *
+ * Pure and stateless: nothing is stored, signed, submitted, or moved. Wallet secrets are
+ * refused. Giving is not live on Mainnet, so the only bundled data is a roster of
+ * fictional charities with never-issued "00-" EIN prefixes, labeled wherever it is used.
+ */
+(function (root, factory) {
+  const lib = factory();
+  if (typeof module === 'object' && module.exports) module.exports = lib;
+  else root.VeriCharEnterpriseCore = lib;
+}(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  // --- SHA-256 (FIPS 180-4) over UTF-8, dependency-free ---------------------------------
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  function sha256(text) {
+    const bytes = new TextEncoder().encode(String(text));
+    const bitLen = bytes.length * 8;
+    const padded = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
+    padded.set(bytes);
+    padded[bytes.length] = 0x80;
+    const view = new DataView(padded.buffer);
+    view.setUint32(padded.length - 8, Math.floor(bitLen / 0x100000000));
+    view.setUint32(padded.length - 4, bitLen >>> 0);
+    const h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    const w = new Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let off = 0; off < padded.length; off += 64) {
+      for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i += 1) {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      let [a, b, c, d, e, f, g, hh] = h;
+      for (let i = 0; i < 64; i += 1) {
+        const t1 = (hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+        const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+      h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
+    }
+    return h.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('');
+  }
+
+  // Canonical JSON identical to backend/src/auditMemo.js canonicalize(): sorted keys,
+  // JSON.stringify for primitives, no undefined or non-finite numbers.
+  function canonicalize(value) {
+    if (value === null) return 'null';
+    const type = typeof value;
+    if (type === 'string' || type === 'boolean') return JSON.stringify(value);
+    if (type === 'number') {
+      if (!Number.isFinite(value)) throw new Error('canonical JSON cannot include non-finite numbers');
+      return JSON.stringify(value);
+    }
+    if (type !== 'object') throw new Error(`canonical JSON cannot include ${type}`);
+    if (Array.isArray(value)) return `[${value.map((item) => canonicalize(item)).join(',')}]`;
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((key) => {
+      if (value[key] === undefined) throw new Error(`canonical JSON cannot include undefined at key ${key}`);
+      return `${JSON.stringify(key)}:${canonicalize(value[key])}`;
+    }).join(',')}}`;
+  }
+  const hashCanonical = (value) => sha256(canonicalize(value));
+
+  function defaultRandomSeed() {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  const PORTAL_VERSION = 1;
+  const SANDBOX_LABEL = 'Testnet Sandbox Dataset — Live Mainnet Grants Disabled';
+  const SELECTION_ALGORITHM = 'verichar/seeded-sha256-rank/v1';
+  const POLICY_HASH_ALGORITHM = 'sha256(canonical-json(normalized_policy))';
+
+  const CATEGORIES = Object.freeze([
+    'food_security', 'housing_shelter', 'disaster_relief', 'health_medical', 'education',
+    'youth_family', 'veterans', 'environment', 'animal_welfare', 'community_development',
+  ]);
+  const CATEGORY_LABELS = Object.freeze({
+    food_security: 'Food security', housing_shelter: 'Housing & shelter', disaster_relief: 'Disaster relief',
+    health_medical: 'Health & medical', education: 'Education', youth_family: 'Youth & family',
+    veterans: 'Veterans', environment: 'Environment', animal_welfare: 'Animal welfare',
+    community_development: 'Community development',
+  });
+  const US_STATES = Object.freeze([
+    'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS',
+    'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC',
+    'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY',
+    'PR', 'GU', 'VI', 'AS', 'MP',
+  ]);
+  const TIERS = Object.freeze(['tier1', 'tier2']);
+  const IRS_STATUSES = Object.freeze(['pub78_verified', 'bmf_listed', 'unverified', 'revoked']);
+  const CADENCES = Object.freeze(['one_time', 'daily', 'weekly', 'monthly', 'quarterly', 'trigger']);
+  const TRIGGERS = Object.freeze(['disaster_declaration', 'urgent_need_match', 'inventory_shortfall']);
+  const SEED_MODES = Object.freeze(['published_per_cycle', 'fixed']);
+  const ESCROW_STATES = Object.freeze(['locked', 'released', 'canceled', 'expired']);
+  const RAILS = Object.freeze(['XRP', 'RLUSD-bridged', 'USD-bridged', 'EUR-bridged', 'BTC-onramp', 'ETH-onramp']);
+
+  // Valid IRS EIN prefixes (irs.gov "Valid EINs" campus table). 00 is never issued, which is
+  // why the sandbox roster uses it: a sandbox EIN can never collide with a real organization.
+  const VALID_EIN_PREFIXES = Object.freeze(new Set([
+    '01', '02', '03', '04', '05', '06', '10', '11', '12', '13', '14', '15', '16', '20', '21', '22', '23',
+    '24', '25', '26', '27', '30', '31', '32', '33', '34', '35', '36', '37', '38', '39', '40', '41', '42',
+    '43', '44', '45', '46', '47', '48', '50', '51', '52', '53', '54', '55', '56', '57', '58', '59', '60',
+    '61', '62', '63', '64', '65', '66', '67', '68', '71', '72', '73', '74', '75', '76', '77', '80', '81',
+    '82', '83', '84', '85', '86', '87', '88', '90', '91', '92', '93', '94', '95', '98', '99',
+  ]));
+
+  const SOURCES = Object.freeze({
+    xrpl_escrow: 'https://xrpl.org/docs/concepts/payment-types/escrow',
+    xrpl_escrow_create: 'https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate',
+    xrpl_transaction_cost: 'https://xrpl.org/docs/concepts/transactions/transaction-cost',
+    xrpl_consensus: 'https://xrpl.org/docs/concepts/consensus-protocol',
+    xrpl_memos: 'https://xrpl.org/docs/references/protocol/transactions/common-fields',
+    xrpl_known_amendments: 'https://xrpl.org/resources/known-amendments',
+    testnet_explorer: 'https://testnet.xrpl.org/',
+    irs_eos: 'https://apps.irs.gov/app/eos/',
+    irs_bulk_downloads: 'https://www.irs.gov/charities-non-profits/tax-exempt-organization-search-bulk-data-downloads',
+    irs_form_990_downloads: 'https://www.irs.gov/charities-non-profits/form-990-series-downloads',
+    irs_eo_bmf: 'https://www.irs.gov/charities-non-profits/exempt-organizations-business-master-file-extract-eo-bmf',
+    irs_501c3_requirements: 'https://www.irs.gov/charities-non-profits/charitable-organizations/exemption-requirements-501c3-organizations',
+    irs_valid_ein_prefixes: 'https://www.irs.gov/businesses/small-businesses-self-employed/how-eins-are-assigned-and-valid-ein-prefixes',
+    ofac_sanctions_search: 'https://sanctionssearch.ofac.treas.gov/',
+  });
+
+  class PortalError extends Error {
+    constructor(code, message) {
+      super(message || code);
+      this.name = 'PortalError';
+      this.code = code;
+    }
+  }
+
+  const deepFreeze = (o) => {
+    if (o && typeof o === 'object' && !Object.isFrozen(o)) {
+      Object.freeze(o);
+      for (const v of Object.values(o)) deepFreeze(v);
+    }
+    return o;
+  };
+
+  const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+  // --- Sandbox roster ---------------------------------------------------------------------
+  // Fictional organizations. Every record carries sandbox: true and a 00- EIN prefix.
+  const ROSTER_ROWS = [
+    ['Harborlight Food Collective', 'food_security', 'IL', 'pub78_verified', 'tier1', 4200, 9, 2025, '2026-11-02'],
+    ['Prairie Table Pantry Network', 'food_security', 'IA', 'pub78_verified', 'tier2', 1800, 12, 2025, null],
+    ['Gulf Coast Rapid Relief', 'disaster_relief', 'LA', 'pub78_verified', 'tier1', 12500, 7, 2025, '2026-09-18'],
+    ['Cascade Wildfire Recovery Fund', 'disaster_relief', 'OR', 'pub78_verified', 'tier1', 9800, 11, 2024, null],
+    ['Riverbend Family Shelter', 'housing_shelter', 'MO', 'pub78_verified', 'tier2', 3100, 14, 2025, '2026-10-21'],
+    ['Northstar Housing Alliance', 'housing_shelter', 'MN', 'bmf_listed', 'tier1', 7600, 16, 2024, null],
+    ['Mesa Community Clinic', 'health_medical', 'AZ', 'pub78_verified', 'tier1', 6400, 10, 2025, null],
+    ['Bluegrass Mobile Health', 'health_medical', 'KY', 'pub78_verified', 'tier2', 2200, 13, 2023, null],
+    ['Lakeshore Literacy Project', 'education', 'MI', 'pub78_verified', 'tier2', 1500, 8, 2025, '2026-11-20'],
+    ['Desert Bloom STEM Academy', 'education', 'NM', 'bmf_listed', 'tier2', 2900, 18, 2024, null],
+    ['Bayside Youth Mentors', 'youth_family', 'CA', 'pub78_verified', 'tier1', 5300, 12, 2025, null],
+    ['Piedmont Family Bridge', 'youth_family', 'NC', 'pub78_verified', 'tier2', 1200, 15, 2025, null],
+    ['Liberty Veterans Outreach', 'veterans', 'TX', 'pub78_verified', 'tier1', 8800, 9, 2025, '2026-08-30'],
+    ['Granite State Vets Home', 'veterans', 'NH', 'unverified', 'tier2', 2600, 21, 2022, null],
+    ['Evergreen Watershed Trust', 'environment', 'WA', 'pub78_verified', 'tier2', 3400, 11, 2025, null],
+    ['Sunbelt Tree Canopy Fund', 'environment', 'GA', 'pub78_verified', 'tier2', 1900, 17, 2024, null],
+    ['Second Chance Animal Rescue', 'animal_welfare', 'CO', 'pub78_verified', 'tier2', 1100, 13, 2025, null],
+    ['Keystone Humane Partners', 'animal_welfare', 'PA', 'revoked', 'tier2', 2400, 24, 2021, null],
+    ['Main Street Renewal Co-op', 'community_development', 'OH', 'pub78_verified', 'tier1', 6900, 10, 2025, null],
+    ['Delta Neighbors United', 'community_development', 'MS', 'bmf_listed', 'tier2', 1700, 19, 2024, null],
+    ['Empire Food Rescue', 'food_security', 'NY', 'pub78_verified', 'tier1', 10200, 8, 2025, '2026-11-25'],
+    ['Sunshine Storm Response', 'disaster_relief', 'FL', 'pub78_verified', 'tier1', 15000, 6, 2025, null],
+    ['High Plains Warm Homes', 'housing_shelter', 'KS', 'pub78_verified', 'tier2', 2050, 12, 2025, null],
+    ['Capitol Free Clinic', 'health_medical', 'DC', 'pub78_verified', 'tier1', 5600, 9, 2025, null],
+  ];
+
+  const SANDBOX_ROSTER = deepFreeze(ROSTER_ROWS.map((row, i) => {
+    const [name, category, state, irsStatus, tier, needUsd, overheadPct, form990Year, lastFunded] = row;
+    const n = String(i + 1).padStart(2, '0');
+    return {
+      id: `sbx-ch-${n}`,
+      name: `${name} (Sandbox)`,
+      ein: `00-00000${n}`,
+      category,
+      state,
+      country: 'US',
+      irs_status: irsStatus,
+      verification_tier: tier,
+      need_usd: needUsd,
+      overhead_pct: overheadPct,
+      form990_year: form990Year,
+      last_funded: lastFunded,
+      ofac_clean: true,
+      sandbox: true,
+    };
+  }));
+  const SANDBOX_ROSTER_HASH = hashCanonical(SANDBOX_ROSTER.map((r) => ({ ...r })));
+
+  // --- EIN --------------------------------------------------------------------------------
+  function validateEin(value) {
+    if (typeof value !== 'string') return { valid_format: false, normalized: null, reason: 'not_a_string' };
+    const digits = value.replace(/[\s-]/g, '');
+    if (!/^\d{9}$/.test(digits) || !/^\d{2}-?\d{7}$/.test(value.trim())) {
+      return { valid_format: false, normalized: null, reason: 'must_be_nine_digits_nn_nnnnnnn' };
+    }
+    const prefix = digits.slice(0, 2);
+    const normalized = `${prefix}-${digits.slice(2)}`;
+    if (prefix === '00') return { valid_format: true, normalized, valid_irs_prefix: false, reason: 'sandbox_prefix_00_never_issued_by_irs' };
+    if (!VALID_EIN_PREFIXES.has(prefix)) return { valid_format: true, normalized, valid_irs_prefix: false, reason: 'prefix_not_issued_by_irs' };
+    return { valid_format: true, normalized, valid_irs_prefix: true, reason: null };
+  }
+
+  // --- Policy validation ------------------------------------------------------------------
+  const POLICY_SCHEMA = deepFreeze({
+    policy_name: { type: 'string', max_length: 80, required: true },
+    reporting_currency: { type: 'enum', values: ['USD'], default: 'USD' },
+    caps: {
+      annual_usd: { type: 'number', min: 1, max: 1e10, required: true },
+      monthly_usd: { type: 'number', min: 1, max: 1e10, required: true },
+      per_grant_usd: { type: 'number', min: 1, max: 1e10, required: true },
+      per_vendor_usd: { type: 'number', min: 1, max: 1e10, required: false },
+      per_charity_pct: { type: 'number', min: 0.01, max: 100, required: true, note: 'Max share of the annual cap any one charity may receive.' },
+      annual_xrp: { type: 'number', min: 0.000001, max: 1e11, required: false },
+      per_grant_xrp: { type: 'number', min: 0.000001, max: 1e11, required: false },
+    },
+    dual_approval_threshold_usd: { type: 'number', min: 0, max: 1e10, required: true, note: 'Grants at or above this need two internal approvers before the company signs its own escrow.' },
+    cadence: { type: 'enum', values: CADENCES, required: true },
+    trigger: { type: 'enum', values: TRIGGERS, required_when: 'cadence = trigger' },
+    cancel_after_days: { type: 'integer', min: 1, max: 365, required: true, note: 'Mandatory escrow expiry (CancelAfter). After it, anyone may submit EscrowCancel and funds return to the giver.' },
+    eligibility: {
+      require_irs_501c3: { type: 'boolean', default: true },
+      require_pub78: { type: 'boolean', default: true },
+      require_ofac_clean: { type: 'boolean', const: true, note: 'Sanctions screening is not optional.' },
+      max_form990_age_years: { type: 'integer', min: 1, max: 5, default: 3 },
+      max_overhead_pct: { type: 'number', min: 0, max: 100, default: 25 },
+      min_transparency_score: { type: 'integer', min: 0, max: 100, default: 0 },
+      verification_tiers: { type: 'enum[]', values: TIERS, min_items: 1, default: TIERS },
+      categories: { type: 'enum[]', values: CATEGORIES, min_items: 1, default: CATEGORIES },
+      countries: { type: 'iso2[]', default: ['US'] },
+      states: { type: 'enum[]', values: US_STATES, default: [], note: 'Empty means every state.' },
+    },
+    random_chooser: {
+      enabled: { type: 'boolean', default: false },
+      picks_per_cycle: { type: 'integer', min: 1, max: 25, default: 3 },
+      exclude_funded_within_days: { type: 'integer', min: 0, max: 365, default: 90 },
+      seed_mode: { type: 'enum', values: SEED_MODES, default: 'published_per_cycle' },
+    },
+  });
+
+  const POLICY_TOP_KEYS = new Set(['policy_name', 'reporting_currency', 'caps', 'dual_approval_threshold_usd', 'cadence', 'trigger', 'cancel_after_days', 'eligibility', 'random_chooser']);
+
+  // Mirrors auditMemo SECRET_DATA_KEYS (a test keeps them in sync). Wallet seeds, keys,
+  // preimages, and fulfillments are refused anywhere in a request, at any depth.
+  const SECRET_KEYS = new Set([
+    'fulfillment', 'preimage', 'seed', 'secret', 'privatekey', 'private_key', 'familyseed',
+    'family_seed', 'mnemonic', 'passphrase', 'master_key', 'masterkey', 'master_seed',
+    'masterseed', 'seed_hex', 'seedhex', 'secret_key', 'secretkey', 'key_hex', 'keyhex', 'wallet_seed',
+    'sealingkey', 'sealing_key', 'keyshare', 'keyshares', 'key_shares',
+  ]);
+  function hasSecretKey(value) {
+    if (value === null || typeof value !== 'object') return false;
+    if (Array.isArray(value)) return value.some(hasSecretKey);
+    return Object.keys(value).some((k) => SECRET_KEYS.has(k.toLowerCase()) || hasSecretKey(value[k]));
+  }
+  function assertNoSecrets(body) {
+    if (hasSecretKey(body)) throw new PortalError('secret_fields_not_accepted');
+  }
+
+  function validatePolicy(input) {
+    if (!isPlainObject(input)) throw new PortalError('invalid_policy', 'policy must be a JSON object');
+    assertNoSecrets(input);
+    const policy = isPlainObject(input.policy) && Object.keys(input).length === 1 ? input.policy : input;
+    assertNoSecrets(policy);
+    const errors = [];
+    const warnings = [];
+    const err = (path, code, message) => errors.push({ path, code, message });
+    const warn = (path, code, message) => warnings.push({ path, code, message });
+
+    for (const key of Object.keys(policy)) {
+      if (!POLICY_TOP_KEYS.has(key)) err(key, 'unknown_field', `Unknown field "${key}".`);
+    }
+    const num = (obj, key, spec, path) => {
+      const v = obj?.[key];
+      if (v === undefined || v === null || v === '') {
+        if (spec.required) err(path, 'required', 'Required.');
+        return spec.default === undefined ? undefined : spec.default;
+      }
+      const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+      if (typeof n !== 'number' || !Number.isFinite(n)) { err(path, 'not_a_number', 'Must be a number.'); return undefined; }
+      if (spec.type === 'integer' && !Number.isInteger(n)) { err(path, 'not_an_integer', 'Must be a whole number.'); return undefined; }
+      if (n < spec.min || n > spec.max) { err(path, 'out_of_range', `Must be between ${spec.min} and ${spec.max}.`); return undefined; }
+      return Math.round(n * 1e6) / 1e6;
+    };
+    const bool = (obj, key, spec, path) => {
+      const v = obj?.[key];
+      if (v === undefined) return spec.default;
+      if (typeof v !== 'boolean') { err(path, 'not_a_boolean', 'Must be true or false.'); return spec.default; }
+      return v;
+    };
+    const enumArr = (obj, key, spec, path) => {
+      const v = obj?.[key];
+      if (v === undefined) return [...spec.default];
+      if (!Array.isArray(v)) { err(path, 'not_an_array', 'Must be an array.'); return [...spec.default]; }
+      const out = [];
+      for (const item of v) {
+        const s = typeof item === 'string' ? item.trim() : item;
+        const val = (spec.type === 'iso2[]' || spec.values === US_STATES) && typeof s === 'string' ? s.toUpperCase() : s;
+        const ok = spec.type === 'iso2[]' ? typeof val === 'string' && /^[A-Z]{2}$/.test(val) : spec.values.includes(val);
+        if (!ok) { err(path, 'invalid_value', `Invalid value ${JSON.stringify(item)}.`); continue; }
+        if (!out.includes(val)) out.push(val);
+      }
+      if (spec.min_items && out.length < spec.min_items) err(path, 'empty', 'Select at least one.');
+      return out.sort();
+    };
+    const checkKeys = (obj, schema, path) => {
+      if (obj === undefined) return {};
+      if (!isPlainObject(obj)) { err(path, 'not_an_object', 'Must be an object.'); return {}; }
+      for (const k of Object.keys(obj)) if (!Object.hasOwn(schema, k)) err(`${path}.${k}`, 'unknown_field', `Unknown field "${k}".`);
+      return obj;
+    };
+
+    // Name
+    let policyName = policy.policy_name;
+    if (typeof policyName !== 'string' || !policyName.trim()) { err('policy_name', 'required', 'Give the policy a name.'); policyName = ''; }
+    else if (policyName.trim().length > 80) err('policy_name', 'too_long', 'At most 80 characters.');
+    policyName = typeof policyName === 'string' ? policyName.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
+    const currency = policy.reporting_currency === undefined ? 'USD' : policy.reporting_currency;
+    if (currency !== 'USD') err('reporting_currency', 'invalid_value', 'Only USD reporting is supported.');
+
+    // Caps
+    const capsIn = policy.caps === undefined ? (err('caps', 'required', 'Caps are required.'), {}) : checkKeys(policy.caps, POLICY_SCHEMA.caps, 'caps');
+    const caps = {};
+    for (const [k, spec] of Object.entries(POLICY_SCHEMA.caps)) {
+      const v = num(capsIn, k, spec, `caps.${k}`);
+      if (v !== undefined) caps[k] = v;
+    }
+    if (caps.per_grant_usd !== undefined && caps.monthly_usd !== undefined && caps.per_grant_usd > caps.monthly_usd) err('caps.per_grant_usd', 'exceeds_monthly_cap', 'Per-grant cap cannot exceed the monthly cap.');
+    if (caps.monthly_usd !== undefined && caps.annual_usd !== undefined && caps.monthly_usd > caps.annual_usd) err('caps.monthly_usd', 'exceeds_annual_cap', 'Monthly cap cannot exceed the annual cap.');
+    if (caps.per_vendor_usd !== undefined && caps.annual_usd !== undefined && caps.per_vendor_usd > caps.annual_usd) err('caps.per_vendor_usd', 'exceeds_annual_cap', 'Per-vendor cap cannot exceed the annual cap.');
+    if (caps.per_grant_xrp !== undefined && caps.annual_xrp !== undefined && caps.per_grant_xrp > caps.annual_xrp) err('caps.per_grant_xrp', 'exceeds_annual_cap', 'Per-grant XRP cap cannot exceed the annual XRP cap.');
+    if (caps.monthly_usd !== undefined && caps.annual_usd !== undefined && caps.monthly_usd * 12 < caps.annual_usd) warn('caps.annual_usd', 'annual_cap_unreachable', 'Twelve months at the monthly cap is below the annual cap; the annual cap can never be reached.');
+    if (caps.per_charity_pct !== undefined && caps.annual_usd !== undefined && caps.per_grant_usd !== undefined
+      && (caps.annual_usd * caps.per_charity_pct) / 100 < caps.per_grant_usd) warn('caps.per_charity_pct', 'concentration_below_grant', 'The per-charity concentration limit is smaller than one maximum grant.');
+
+    const dual = num(policy, 'dual_approval_threshold_usd', POLICY_SCHEMA.dual_approval_threshold_usd, 'dual_approval_threshold_usd');
+    if (dual !== undefined && caps.per_grant_usd !== undefined && dual > caps.per_grant_usd) warn('dual_approval_threshold_usd', 'never_triggers', 'Threshold is above the per-grant cap, so dual approval never applies.');
+
+    // Cadence
+    const cadence = policy.cadence;
+    if (!CADENCES.includes(cadence)) err('cadence', cadence === undefined ? 'required' : 'invalid_value', `One of ${CADENCES.join(', ')}.`);
+    let trigger = null;
+    if (cadence === 'trigger') {
+      if (!TRIGGERS.includes(policy.trigger)) err('trigger', 'required', `Trigger cadence needs one of ${TRIGGERS.join(', ')}.`);
+      else trigger = policy.trigger;
+    } else if (policy.trigger !== undefined && policy.trigger !== null) {
+      warn('trigger', 'ignored', 'Trigger is only used when cadence is "trigger".');
+    }
+    const cancelAfterDays = num(policy, 'cancel_after_days', POLICY_SCHEMA.cancel_after_days, 'cancel_after_days');
+
+    // Eligibility
+    const eIn = checkKeys(policy.eligibility, POLICY_SCHEMA.eligibility, 'eligibility');
+    const es = POLICY_SCHEMA.eligibility;
+    const eligibility = {
+      require_irs_501c3: bool(eIn, 'require_irs_501c3', es.require_irs_501c3, 'eligibility.require_irs_501c3'),
+      require_pub78: bool(eIn, 'require_pub78', es.require_pub78, 'eligibility.require_pub78'),
+      require_ofac_clean: true,
+      max_form990_age_years: num(eIn, 'max_form990_age_years', es.max_form990_age_years, 'eligibility.max_form990_age_years'),
+      max_overhead_pct: num(eIn, 'max_overhead_pct', es.max_overhead_pct, 'eligibility.max_overhead_pct'),
+      min_transparency_score: num(eIn, 'min_transparency_score', es.min_transparency_score, 'eligibility.min_transparency_score'),
+      verification_tiers: enumArr(eIn, 'verification_tiers', es.verification_tiers, 'eligibility.verification_tiers'),
+      categories: enumArr(eIn, 'categories', es.categories, 'eligibility.categories'),
+      countries: enumArr(eIn, 'countries', es.countries, 'eligibility.countries'),
+      states: enumArr(eIn, 'states', es.states, 'eligibility.states'),
+    };
+    if (eIn.require_ofac_clean === false) err('eligibility.require_ofac_clean', 'not_optional', 'OFAC screening is mandatory and cannot be disabled.');
+    if (eligibility.require_pub78 && !eligibility.require_irs_501c3) warn('eligibility.require_pub78', 'implies_501c3', 'Pub 78 listing implies 501(c)(3) status; require_irs_501c3 was treated as true.');
+    if (eligibility.require_pub78) eligibility.require_irs_501c3 = true;
+    if (!eligibility.require_irs_501c3) warn('eligibility.require_irs_501c3', 'deductibility_not_assured', 'Without 501(c)(3) status, gifts may not be tax-deductible.');
+    if (eligibility.states.length && !eligibility.countries.includes('US')) err('eligibility.states', 'requires_us', 'US states need "US" in countries.');
+
+    // Random chooser
+    const rIn = checkKeys(policy.random_chooser, POLICY_SCHEMA.random_chooser, 'random_chooser');
+    const rs = POLICY_SCHEMA.random_chooser;
+    const seedMode = rIn.seed_mode === undefined ? rs.seed_mode.default : rIn.seed_mode;
+    if (!SEED_MODES.includes(seedMode)) err('random_chooser.seed_mode', 'invalid_value', `One of ${SEED_MODES.join(', ')}.`);
+    const randomChooser = {
+      enabled: bool(rIn, 'enabled', rs.enabled, 'random_chooser.enabled'),
+      picks_per_cycle: num(rIn, 'picks_per_cycle', rs.picks_per_cycle, 'random_chooser.picks_per_cycle'),
+      exclude_funded_within_days: num(rIn, 'exclude_funded_within_days', rs.exclude_funded_within_days, 'random_chooser.exclude_funded_within_days'),
+      seed_mode: seedMode,
+    };
+    if (randomChooser.enabled && cadence === 'one_time') warn('random_chooser.enabled', 'single_cycle', 'One-time cadence runs the chooser once.');
+
+    const valid = errors.length === 0;
+    const normalized = valid ? {
+      v: PORTAL_VERSION,
+      policy_name: policyName,
+      reporting_currency: 'USD',
+      caps,
+      dual_approval_threshold_usd: dual,
+      cadence,
+      trigger,
+      cancel_after_days: cancelAfterDays,
+      eligibility,
+      random_chooser: randomChooser,
+      network: 'testnet',
+      custody: 'none',
+    } : null;
+    // Derived planning numbers: cycles per year and the most a single cycle may spend.
+    const cyclesPerYear = { one_time: 1, daily: 365, weekly: 52, monthly: 12, quarterly: 4, trigger: null }[cadence] ?? null;
+    return {
+      valid,
+      errors,
+      warnings,
+      normalized_policy: normalized,
+      policy_hash: valid ? hashCanonical(normalized) : null,
+      hash_algorithm: POLICY_HASH_ALGORITHM,
+      derived: valid ? {
+        cycles_per_year: cyclesPerYear,
+        max_spend_per_cycle_usd: cyclesPerYear
+          ? Math.min(caps.annual_usd, caps.monthly_usd * Math.max(1, 12 / cyclesPerYear)) : null,
+        even_spend_per_cycle_usd: cyclesPerYear
+          ? Math.round(Math.min(caps.annual_usd / cyclesPerYear, caps.monthly_usd * Math.max(1, 12 / cyclesPerYear)) * 100) / 100 : null,
+        max_per_charity_usd: Math.round(caps.annual_usd * caps.per_charity_pct) / 100,
+        min_grants_to_reach_annual_cap: Math.ceil(caps.annual_usd / caps.per_grant_usd),
+      } : null,
+      network: 'testnet',
+      executes_funds_movement: false,
+      custody: 'none',
+      stored: false,
+    };
+  }
+
+  // --- Filtered random charity chooser ----------------------------------------------------
+  const MATCHER_KEYS = new Set([
+    'categories', 'states', 'countries', 'require_irs_501c3', 'require_pub78', 'verification_tiers',
+    'min_need_usd', 'max_need_usd', 'max_grant_usd', 'max_overhead_pct', 'min_form990_year', 'exclude_ids',
+    'exclude_funded_within_days', 'as_of', 'picks', 'audit_seed', 'candidates',
+  ]);
+  const MAX_CANDIDATES = 200;
+  const ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+  const SEED_RE = /^[\x20-\x7E]{1,128}$/;
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+  function parseDate(value, code) {
+    if (typeof value !== 'string' || !DATE_RE.test(value)) throw new PortalError(code);
+    const t = Date.parse(`${value}T00:00:00Z`);
+    if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== value) throw new PortalError(code);
+    return t;
+  }
+
+  function normalizeCandidate(raw, i) {
+    if (!isPlainObject(raw)) throw new PortalError('invalid_candidates', `candidates[${i}] must be an object`);
+    const id = raw.id;
+    if (typeof id !== 'string' || !ID_RE.test(id)) throw new PortalError('invalid_candidates', `candidates[${i}].id`);
+    const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 120) : id;
+    const category = CATEGORIES.includes(raw.category) ? raw.category : null;
+    const state = typeof raw.state === 'string' ? raw.state.toUpperCase() : null;
+    const country = typeof raw.country === 'string' && /^[A-Za-z]{2}$/.test(raw.country) ? raw.country.toUpperCase() : 'US';
+    const irs = IRS_STATUSES.includes(raw.irs_status) ? raw.irs_status : 'unverified';
+    const tier = TIERS.includes(raw.verification_tier) ? raw.verification_tier : null;
+    const needUsd = Number.isFinite(Number(raw.need_usd)) ? Number(raw.need_usd) : null;
+    const overhead = Number.isFinite(Number(raw.overhead_pct)) ? Number(raw.overhead_pct) : null;
+    const form990 = Number.isInteger(Number(raw.form990_year)) ? Number(raw.form990_year) : null;
+    let lastFunded = null;
+    if (raw.last_funded !== undefined && raw.last_funded !== null && raw.last_funded !== '') {
+      parseDate(raw.last_funded, 'invalid_candidates');
+      lastFunded = raw.last_funded;
+    }
+    const ein = typeof raw.ein === 'string' ? (validateEin(raw.ein).normalized || null) : null;
+    return {
+      id, name, ein, category, state, country, irs_status: irs, verification_tier: tier,
+      need_usd: needUsd, overhead_pct: overhead, form990_year: form990, last_funded: lastFunded,
+      ofac_clean: raw.ofac_clean === true, sandbox: raw.sandbox === true,
+    };
+  }
+
+  function enumFilter(value, allowed, code) {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) throw new PortalError(code);
+    const out = [];
+    for (const v of value) {
+      const s = typeof v === 'string' ? v.trim() : v;
+      const norm = allowed === 'iso2' ? (typeof s === 'string' && /^[A-Za-z]{2}$/.test(s) ? s.toUpperCase() : null)
+        : (allowed === US_STATES && typeof s === 'string' ? s.toUpperCase() : s);
+      if (norm === null || (allowed !== 'iso2' && !allowed.includes(norm))) throw new PortalError(code);
+      if (!out.includes(norm)) out.push(norm);
+    }
+    return out.sort();
+  }
+
+  function optNumber(value, code, min = 0, max = 1e12) {
+    if (value === undefined || value === null || value === '') return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < min || n > max) throw new PortalError(code);
+    return n;
+  }
+
+  function drawHash(seed, id) {
+    return sha256(`${SELECTION_ALGORITHM}|${seed}|${id}`);
+  }
+
+  function matchCharities(body, { nowMs = Date.now(), randomSeed = defaultRandomSeed } = {}) {
+    if (!isPlainObject(body)) throw new PortalError('invalid_request');
+    assertNoSecrets(body);
+    for (const key of Object.keys(body)) if (!MATCHER_KEYS.has(key)) throw new PortalError('unknown_field', key);
+
+    const picks = body.picks === undefined ? 3 : body.picks;
+    if (!Number.isInteger(picks) || picks < 1 || picks > 25) throw new PortalError('invalid_picks');
+    let seed;
+    let seedSource;
+    // Named audit_seed (never "seed") so it can't be confused with a wallet seed, which is refused.
+    if (body.audit_seed === undefined || body.audit_seed === null || body.audit_seed === '') {
+      seed = randomSeed();
+      seedSource = 'server_generated';
+    } else {
+      if (typeof body.audit_seed !== 'string' || !SEED_RE.test(body.audit_seed)) throw new PortalError('invalid_audit_seed');
+      seed = body.audit_seed;
+      seedSource = 'caller_supplied';
+    }
+    const asOf = body.as_of === undefined || body.as_of === null
+      ? new Date(nowMs).toISOString().slice(0, 10) : body.as_of;
+    const asOfMs = parseDate(asOf, 'invalid_as_of');
+
+    const excludeIds = body.exclude_ids === undefined ? [] : body.exclude_ids;
+    if (!Array.isArray(excludeIds) || excludeIds.length > 500 || excludeIds.some((x) => typeof x !== 'string' || !ID_RE.test(x))) {
+      throw new PortalError('invalid_exclude_ids');
+    }
+    const criteria = {
+      categories: enumFilter(body.categories, CATEGORIES, 'invalid_categories'),
+      states: enumFilter(body.states, US_STATES, 'invalid_states'),
+      countries: enumFilter(body.countries, 'iso2', 'invalid_countries'),
+      require_irs_501c3: body.require_irs_501c3 === undefined ? true : body.require_irs_501c3,
+      require_pub78: body.require_pub78 === undefined ? false : body.require_pub78,
+      verification_tiers: enumFilter(body.verification_tiers, TIERS, 'invalid_verification_tiers'),
+      min_need_usd: optNumber(body.min_need_usd, 'invalid_min_need_usd'),
+      max_need_usd: optNumber(body.max_need_usd, 'invalid_max_need_usd'),
+      max_grant_usd: optNumber(body.max_grant_usd, 'invalid_max_grant_usd'),
+      max_overhead_pct: optNumber(body.max_overhead_pct, 'invalid_max_overhead_pct', 0, 100),
+      min_form990_year: optNumber(body.min_form990_year, 'invalid_min_form990_year', 1990, 2100),
+      exclude_ids: [...new Set(excludeIds)].sort(),
+      exclude_funded_within_days: optNumber(body.exclude_funded_within_days, 'invalid_exclude_funded_within_days', 0, 3650),
+      as_of: asOf,
+      picks,
+      always_enforced: ['ofac_clean', 'irs_status_not_revoked'],
+    };
+    if (typeof criteria.require_irs_501c3 !== 'boolean' || typeof criteria.require_pub78 !== 'boolean') throw new PortalError('invalid_irs_requirement');
+    if (criteria.min_need_usd !== null && criteria.max_need_usd !== null && criteria.min_need_usd > criteria.max_need_usd) throw new PortalError('invalid_need_range');
+
+    let records;
+    let datasetSource;
+    if (body.candidates !== undefined) {
+      if (!Array.isArray(body.candidates) || body.candidates.length === 0 || body.candidates.length > MAX_CANDIDATES) {
+        throw new PortalError('invalid_candidates');
+      }
+      records = body.candidates.map(normalizeCandidate);
+      if (new Set(records.map((r) => r.id)).size !== records.length) throw new PortalError('duplicate_candidate_ids');
+      datasetSource = 'caller_supplied';
+    } else {
+      records = SANDBOX_ROSTER.map((r) => ({ ...r }));
+      datasetSource = 'verichar_sandbox_roster_v1';
+    }
+
+    const excluded = {
+      ofac: 0, irs_revoked: 0, irs_status: 0, category: 0, region: 0, verification_tier: 0,
+      need_size: 0, overhead: 0, form990_recency: 0, exclusion_list: 0, recently_funded: 0,
+    };
+    const exclude = new Set(criteria.exclude_ids);
+    const dayMs = 86400000;
+    const eligible = [];
+    for (const r of records) {
+      let reason = null;
+      if (!r.ofac_clean) reason = 'ofac';
+      else if (r.irs_status === 'revoked') reason = 'irs_revoked';
+      else if (criteria.require_pub78 && r.irs_status !== 'pub78_verified') reason = 'irs_status';
+      else if (criteria.require_irs_501c3 && !['pub78_verified', 'bmf_listed'].includes(r.irs_status)) reason = 'irs_status';
+      else if (criteria.categories.length && !criteria.categories.includes(r.category)) reason = 'category';
+      else if (criteria.countries.length && !criteria.countries.includes(r.country)) reason = 'region';
+      else if (criteria.states.length && !criteria.states.includes(r.state)) reason = 'region';
+      else if (criteria.verification_tiers.length && !criteria.verification_tiers.includes(r.verification_tier)) reason = 'verification_tier';
+      else if ((criteria.min_need_usd !== null && !(r.need_usd >= criteria.min_need_usd))
+        || (criteria.max_need_usd !== null && !(r.need_usd <= criteria.max_need_usd))) reason = 'need_size';
+      else if (criteria.max_overhead_pct !== null && !(r.overhead_pct <= criteria.max_overhead_pct)) reason = 'overhead';
+      else if (criteria.min_form990_year !== null && !(r.form990_year >= criteria.min_form990_year)) reason = 'form990_recency';
+      else if (exclude.has(r.id)) reason = 'exclusion_list';
+      else if (criteria.exclude_funded_within_days !== null && r.last_funded) {
+        const age = (asOfMs - Date.parse(`${r.last_funded}T00:00:00Z`)) / dayMs;
+        if (age >= 0 && age < criteria.exclude_funded_within_days) reason = 'recently_funded';
+      }
+      if (reason) excluded[reason] += 1;
+      else eligible.push(r);
+    }
+    eligible.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const poolIds = eligible.map((r) => r.id);
+    const ranked = eligible
+      .map((r) => ({ r, h: drawHash(seed, r.id) }))
+      .sort((a, b) => (a.h < b.h ? -1 : a.h > b.h ? 1 : 0));
+    const chosen = ranked.slice(0, Math.min(picks, ranked.length));
+    const datasetHash = hashCanonical(records);
+    const criteriaHash = hashCanonical(criteria);
+    const selectedIds = chosen.map((c) => c.r.id);
+    const selectionHash = hashCanonical({
+      algorithm: SELECTION_ALGORITHM, criteria_hash: criteriaHash, dataset_hash: datasetHash,
+      audit_seed: seed, pool_ids: poolIds, selected_ids: selectedIds,
+    });
+
+    return {
+      network: 'testnet',
+      dataset: {
+        source: datasetSource,
+        label: datasetSource === 'verichar_sandbox_roster_v1' ? SANDBOX_LABEL : 'Caller-supplied dataset (analyzed statelessly, not stored)',
+        record_count: records.length,
+        dataset_hash: datasetHash,
+      },
+      algorithm: SELECTION_ALGORITHM,
+      algorithm_description: 'Eligible records are sorted by id. Each gets draw_hash = SHA-256("verichar/seeded-sha256-rank/v1|" + audit_seed + "|" + id). The picks are the lowest draw hashes. selection_hash = SHA-256 over canonical JSON of { algorithm, criteria_hash, dataset_hash, audit_seed, pool_ids, selected_ids }.',
+      criteria,
+      criteria_hash: criteriaHash,
+      audit_seed: seed,
+      audit_seed_source: seedSource,
+      candidate_pool_count: poolIds.length,
+      pool_ids: poolIds,
+      excluded_counts: excluded,
+      selected: chosen.map((c, i) => {
+        const grant = criteria.max_grant_usd !== null && Number.isFinite(c.r.need_usd)
+          ? Math.min(c.r.need_usd, criteria.max_grant_usd) : c.r.need_usd;
+        return { rank: i + 1, draw_hash: c.h, suggested_grant_usd: grant, ...c.r };
+      }),
+      selection_hash: selectionHash,
+      shortfall: picks > poolIds.length ? picks - poolIds.length : 0,
+      executes_funds_movement: false,
+      custody: 'none',
+      stored: false,
+    };
+  }
+
+  // --- Portal configuration ---------------------------------------------------------------
+  const dim = (key, label, type, description, xrpl = null) => ({ key, label, type, description, xrpl_field: xrpl });
+
+  const PORTAL_CONFIG = deepFreeze({
+    version: PORTAL_VERSION,
+    name: 'VeriChar Corporate & Enterprise Portal',
+    network_guardrails: {
+      network: 'testnet',
+      mainnet_enabled: false,
+      live_grants_enabled: false,
+      verichar_custody: 'none',
+      verichar_signs_transactions: false,
+      closed_product_doors: ['POST /v1/donations', 'POST /v1/receipts', 'POST /v1/charities/{id}/verify', 'POST /v1/networks/{network}/transactions'],
+      note: 'Analytics, policy validation, and the chooser are read-only. Every grant is the company\'s own conditional escrow, signed in its own wallet.',
+    },
+    sandbox: {
+      label: SANDBOX_LABEL,
+      roster: SANDBOX_ROSTER,
+      roster_hash: SANDBOX_ROSTER_HASH,
+      note: 'Fictional organizations. EIN prefix 00 is never issued by the IRS, so sandbox EINs cannot match a real charity.',
+    },
+    dimensions: {
+      who: [
+        dim('charity', 'Charity', 'string', 'Charity that listed the need. Receives nothing directly.', 'Credential subject'),
+        dim('vendor', 'Vendor', 'string', 'Escrow Destination: the only account that can be paid.', 'Escrow.Destination'),
+        dim('giver', 'Giver', 'string', 'Corporate wallet or salted employee reference (never a name).', 'Escrow.Account'),
+      ],
+      what: [
+        dim('need', 'Need / item', 'string', 'Itemized need (item, quantity, unit price).', 'verichar/escrow-create memo data hash'),
+        dim('need_hash', 'Need hash', 'hex64', 'SHA-256 of the canonical need listing.', 'Memos'),
+      ],
+      where: [
+        dim('state', 'State', 'enum', 'US state or territory of the charity.', null),
+        dim('country', 'Country', 'iso2', 'Country of the charity.', null),
+      ],
+      when: [
+        dim('created', 'Escrow created', 'datetime', 'Validated close time of EscrowCreate.', 'EscrowCreate ledger close_time'),
+        dim('verified', 'Delivery verified', 'datetime', 'When proof of delivery was confirmed.', 'verichar/vendor-* memo'),
+        dim('settled', 'Settled', 'datetime', 'Validated close time of EscrowFinish or EscrowCancel.', 'EscrowFinish / EscrowCancel'),
+        dim('cancel_after', 'Expiry (CancelAfter)', 'datetime', 'After this, anyone may cancel and funds return to the giver.', 'Escrow.CancelAfter'),
+      ],
+      why: [dim('category', 'Cause', 'enum', 'Cause category.', null)],
+      time: [
+        dim('delivery_days', 'Delivery cycle (days)', 'number', 'EscrowCreate to verified delivery. Physical logistics, not the ledger.', null),
+        dim('settlement_seconds', 'Settlement after proof (s)', 'number', 'Verified delivery to validated EscrowFinish.', 'EscrowFinish'),
+      ],
+      cost: [
+        dim('network_fee_drops', 'Network fees (drops)', 'integer', 'Total XRPL transaction cost burned.', 'Fee'),
+        dim('legacy_cost_usd', 'Legacy rail cost (est.)', 'number', 'Estimated intermediary cost on traditional rails, from your own assumptions.', null),
+      ],
+      money: [
+        dim('amount_usd', 'Amount (USD equiv.)', 'number', 'Reporting value at escrow creation.', null),
+        dim('amount', 'Escrowed amount', 'amount', 'XRP drops, or an issued token where the issuer allows trust line locking.', 'EscrowCreate.Amount'),
+        dim('rail', 'Rail / currency', 'enum', 'How the donor funded the escrow.', null),
+        dim('status', 'Escrow status', 'enum', ESCROW_STATES.join(' | '), 'Escrow ledger entry / outcome tx'),
+      ],
+      irs: [
+        dim('ein', 'EIN', 'string', 'NN-NNNNNNN. Checked against the IRS EO BMF and Pub 78 datasets.', null),
+        dim('irs_status', 'IRS status', 'enum', IRS_STATUSES.join(' | '), null),
+        dim('form990_year', 'Latest Form 990 year', 'integer', 'Most recent filed Form 990 series return.', null),
+      ],
+      xrpl: [
+        dim('create_tx', 'EscrowCreate hash', 'hex64', 'Transaction hash.', 'tx'),
+        dim('finish_tx', 'EscrowFinish hash', 'hex64', 'Transaction hash (vendor paid).', 'tx'),
+        dim('cancel_tx', 'EscrowCancel hash', 'hex64', 'Transaction hash (returned).', 'tx'),
+        dim('condition_hash', 'Condition', 'hex', 'PREIMAGE-SHA-256 crypto-condition.', 'Escrow.Condition'),
+        dim('memo_hash', 'Audit memo data hash', 'hex64', 'Hash-only verichar/* memo.', 'Memos'),
+        dim('verification_tier', 'Verification tier', 'enum', 'tier1 (two registered delivery oracles) | tier2 (vendor-signed, charity-countersigned PoD).', 'verichar/vendor-* memo'),
+      ],
+    },
+    enums: {
+      categories: CATEGORIES, category_labels: CATEGORY_LABELS, states: US_STATES, tiers: TIERS,
+      irs_statuses: IRS_STATUSES, cadences: CADENCES, triggers: TRIGGERS, seed_modes: SEED_MODES,
+      escrow_states: ESCROW_STATES, rails: RAILS,
+    },
+    policy_schema: POLICY_SCHEMA,
+    matcher_schema: {
+      endpoint: 'POST /v1/enterprise/charity-matcher',
+      algorithm: SELECTION_ALGORITHM,
+      max_candidates: MAX_CANDIDATES,
+      max_picks: 25,
+      fields: [...MATCHER_KEYS],
+      always_enforced: ['ofac_clean', 'irs_status_not_revoked'],
+    },
+    cost_model: {
+      note: 'Every number here is an editable assumption, not a measured VeriChar result. Replace them with your own rates.',
+      xrpl_reference_fee_drops: 10,
+      xrpl_reference_fee_source: SOURCES.xrpl_transaction_cost,
+      escrow_finish_with_fulfillment_fee_drops: '330 + 10 per 16 bytes of fulfillment (scaled to the reference fee)',
+      ledger_close_seconds: '3–5 (typical)',
+      ledger_close_source: SOURCES.xrpl_consensus,
+      default_assumptions: {
+        legacy_intermediary_pct: 3.0,
+        legacy_fixed_fee_usd: 25,
+        legacy_settlement_days: 3,
+        legacy_reconciliation_hours_per_grant: 1.5,
+        staff_cost_usd_per_hour: 65,
+        verichar_reconciliation_hours_per_grant: 0.1,
+        xrp_usd_reference: 2.0,
+      },
+    },
+    sources: SOURCES,
+    endpoints: [
+      'GET /v1/enterprise/portal-config',
+      'GET /v1/enterprise/analytics-schema',
+      'POST /v1/enterprise/policy/validate',
+      'POST /v1/enterprise/charity-matcher',
+    ],
+  });
+
+
+  function getPortalConfig() {
+    return PORTAL_CONFIG;
+  }
+
+  return {
+    PORTAL_VERSION,
+    PORTAL_CONFIG,
+    SANDBOX_LABEL,
+    SANDBOX_ROSTER,
+    SANDBOX_ROSTER_HASH,
+    SELECTION_ALGORITHM,
+    CATEGORIES,
+    CATEGORY_LABELS,
+    US_STATES,
+    TIERS,
+    IRS_STATUSES,
+    ESCROW_STATES,
+    RAILS,
+    SOURCES,
+    SECRET_KEYS,
+    VALID_EIN_PREFIXES,
+    PortalError,
+    sha256,
+    canonicalize,
+    hashCanonical,
+    drawHash,
+    getPortalConfig,
+    matchCharities,
+    validateEin,
+    validatePolicy,
+  };
+}));
+</script>
+<script id="vc-app">
+(function () {
+  'use strict';
+  const C = window.VeriCharEnterpriseCore;
+  const CFG = C.PORTAL_CONFIG;
+  const metaApi = document.querySelector('meta[name="verichar-api-base-url"]');
+  const API = (metaApi && metaApi.content) || 'https://api.verichar.net';
+  const SANDBOX_LABEL = C.SANDBOX_LABEL;
+  const LABELS = CFG.enums.category_labels;
+  const DAY = 86400000;
+
+  // ---------- helpers ----------
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fin = (n) => typeof n === 'number' && Number.isFinite(n);
+  const usd = (n, d = 0) => (fin(n) ? n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: d, minimumFractionDigits: d }) : '—');
+  const num = (n, d = 0) => (fin(n) ? n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d }) : '—');
+  const compact = (n) => (fin(n) ? new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n) : '—');
+  const cUsd = (n) => (fin(n) ? '$' + compact(n) : '—');
+  const pct = (n, d = 1) => (fin(n) ? `${n.toFixed(d)}%` : '—');
+  const sum = (a, f) => a.reduce((t, x) => t + (Number(f(x)) || 0), 0);
+  const median = (a) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const dateOnly = (iso) => (iso ? String(iso).slice(0, 10) : '');
+  const isHash = (h) => typeof h === 'string' && /^[A-F0-9]{64}$/i.test(h);
+  const short = (h) => (h ? `${String(h).slice(0, 8)}…${String(h).slice(-6)}` : '—');
+  const catLabel = (c) => LABELS[c] || c || '—';
+  const tierLabel = (t) => (t === 'tier1' ? 'Tier 1' : t === 'tier2' ? 'Tier 2' : '—');
+  const irsLabel = (s) => ({ pub78_verified: 'Pub 78 listed', bmf_listed: 'EO BMF listed', unverified: 'Unverified', revoked: 'Revoked' }[s] || s || '—');
+  function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 2200); }
+  function download(name, text, type) {
+    const blob = new Blob([text], { type });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  // CSV cells are quoted when needed; formula-leading cells are prefixed so spreadsheets never execute them.
+  const csvCell = (v) => {
+    let s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+    if (/^[=+\-@]/.test(s) && !/^-?\d/.test(s)) s = `'${s}`;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const toCsv = (rows, cols) => [cols.join(','), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\r\n');
+  function parseCsv(text) {
+    const rows = []; let row = []; let cell = ''; let q = false;
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i += 1; } else q = false; } else cell += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === ',') { row.push(cell); cell = ''; }
+      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i += 1; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += ch;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    const nonEmpty = rows.filter((r) => r.some((c) => c.trim() !== ''));
+    if (nonEmpty.length < 2) return [];
+    const head = nonEmpty[0].map((h) => h.trim().toLowerCase());
+    return nonEmpty.slice(1).map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] == null ? '' : r[i].trim()])));
+  }
+  function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+  // ---------- state ----------
+  const S = {
+    mode: 'sandbox', records: [], charities: C.SANDBOX_ROSTER, importedCharities: null, importName: '',
+    status: null, assumptions: Object.assign({}, CFG.cost_model.default_assumptions),
+    policy: null, policyResult: null, plan: [], lastMatch: null, dim: 'category',
+    x: { q: '', sort: 'created', dir: -1, page: 0, f: {}, cols: null },
+  };
+  try { const m = localStorage.getItem('vc-ent-mode'); if (['live', 'sandbox', 'import'].includes(m)) S.mode = m; } catch (e) { /* storage unavailable */ }
+
+  // ---------- sandbox dataset (fictional, deterministic) ----------
+  const NEEDS = {
+    food_security: ['Refrigerated produce pallet', 'Shelf-stable food boxes ×200', 'Walk-in freezer repair', 'Infant formula cases'],
+    housing_shelter: ['Emergency bed kits ×40', 'Winter blankets ×300', 'Shelter HVAC service', 'Rent bridge — landlord direct'],
+    disaster_relief: ['Generator rental (14 days)', 'Water pallets ×20', 'Tarps & roofing kits', 'Hygiene kits ×500'],
+    health_medical: ['Mobile clinic vaccines', 'Diabetic test supplies', 'Wheelchairs ×6', 'Dental hygiene kits'],
+    education: ['Classroom laptops ×15', 'Reading program books', 'STEM lab kits', 'School-bus fuel (term)'],
+    youth_family: ['After-school meals (term)', 'Car seats ×25', 'Winter coats ×120', 'Diaper bank restock'],
+    veterans: ['Transitional housing beds', 'Adaptive equipment', 'Job-training certifications', 'Grocery cards (merchant direct)'],
+    environment: ['Native tree saplings ×800', 'Watershed sensors', 'Trail restoration tools', 'Rain garden materials'],
+    animal_welfare: ['Veterinary vaccines', 'Kennel replacements', 'Pet food pallets', 'Spay/neuter clinic day'],
+    community_development: ['Community kitchen fit-out', 'Small-business grants (vendor)', 'Library wifi hotspots', 'Playground surfacing'],
+  };
+  const VENDORS = {
+    food_security: ['Heartland Grocers Supply', 'ColdChain Freight Co.'], housing_shelter: ['Shelter Source Inc.', 'Northwind HVAC'],
+    disaster_relief: ['Rapid Gen Rentals', 'ClearWater Pallets'], health_medical: ['MedLine Distributors', 'Mobility Partners'],
+    education: ['Campus Tech Direct', 'BookBridge Wholesale'], youth_family: ['Family Goods Co.', 'SafeRide Supply'],
+    veterans: ['Patriot Adaptive', 'Bridgeway Training'], environment: ['GreenRoot Nursery', 'TerraSense Instruments'],
+    animal_welfare: ['VetCare Supply', 'Kennel Works'], community_development: ['Civic Build Co.', 'ConnectNow Wireless'],
+  };
+  const RAIL_WEIGHTS = [['XRP', 0.34], ['RLUSD-bridged', 0.28], ['USD-bridged', 0.2], ['EUR-bridged', 0.06], ['BTC-onramp', 0.07], ['ETH-onramp', 0.05]];
+  function sandboxRecords() {
+    const rnd = mulberry32(20261130);
+    const roster = C.SANDBOX_ROSTER.filter((r) => r.irs_status !== 'revoked');
+    const asOf = Date.UTC(2026, 10, 30, 18);
+    const start = Date.UTC(2026, 0, 5);
+    const xr = 2.0;
+    const out = [];
+    for (let i = 0; i < 360; i += 1) {
+      const ch = roster[Math.floor(rnd() * roster.length)];
+      const created = start + Math.floor(rnd() * (asOf - start - DAY));
+      const amount = Math.max(50, Math.round((ch.need_usd * (0.08 + rnd() * 0.55)) / 10) * 10);
+      const delivery = +(ch.verification_tier === 'tier1' ? 0.8 + rnd() * 3.5 : 1.5 + rnd() * 8).toFixed(1);
+      const cancelDays = 30;
+      const ageDays = (asOf - created) / DAY;
+      const roll = rnd();
+      let status;
+      if (ageDays < delivery) status = 'locked';
+      else if (roll < 0.87) status = 'released';
+      else if (ageDays > cancelDays) status = roll < 0.95 ? 'canceled' : 'expired';
+      else status = 'locked';
+      let w = rnd(); let rail = 'XRP';
+      for (const [r, p] of RAIL_WEIGHTS) { if (w < p) { rail = r; break; } w -= p; }
+      const needs = NEEDS[ch.category]; const vendors = VENDORS[ch.category];
+      const settleSec = status === 'released' ? +(3.1 + rnd() * 4.4).toFixed(1) : null;
+      const verified = status === 'released' ? created + delivery * DAY : null;
+      const settled = status === 'released' ? verified + settleSec * 1000 : status === 'canceled' ? created + (cancelDays + rnd() * 3) * DAY : null;
+      const id = `sbx-gr-${String(i + 1).padStart(4, '0')}`;
+      const h = (k) => C.sha256(`verichar-sandbox|${id}|${k}`).toUpperCase();
+      out.push({
+        id, sandbox: true,
+        created: new Date(created).toISOString(), verified: verified ? new Date(verified).toISOString() : null,
+        settled: settled ? new Date(settled).toISOString() : null, cancel_after: new Date(created + cancelDays * DAY).toISOString(),
+        charity: ch.name, charity_id: ch.id, ein: ch.ein, vendor: `${vendors[Math.floor(rnd() * vendors.length)]} (Sandbox)`,
+        need: needs[Math.floor(rnd() * needs.length)], category: ch.category, state: ch.state, country: ch.country,
+        amount_usd: amount, amount_xrp: +(amount / xr).toFixed(6), rail, status, tier: ch.verification_tier,
+        irs_status: ch.irs_status, form990_year: ch.form990_year,
+        delivery_days: status === 'released' ? delivery : null, settlement_seconds: settleSec,
+        network_fee_drops: status === 'released' ? 12 + 360 : status === 'canceled' ? 24 : 12,
+        create_tx: h('create'), finish_tx: status === 'released' ? h('finish') : null, cancel_tx: status === 'canceled' ? h('cancel') : null,
+        condition_hash: `A0258020${h('cond')}810120`, memo_hash: C.sha256(`verichar-sandbox|${id}|memo`),
+      });
+    }
+    return out.sort((a, b) => (a.created < b.created ? 1 : -1));
+  }
+
+  // ---------- import normalization ----------
+  const ALIASES = { tx: 'create_tx', create_hash: 'create_tx', finish_hash: 'finish_tx', cancel_hash: 'cancel_tx', amount: 'amount_usd', usd: 'amount_usd', date: 'created', created_at: 'created', verification_tier: 'tier', cause: 'category', region: 'state', currency: 'rail' };
+  function normRecord(raw, i) {
+    const r = {};
+    for (const [k, v] of Object.entries(raw || {})) { const key = String(k).trim().toLowerCase().replace(/\s+/g, '_'); r[ALIASES[key] || key] = v; }
+    if (r.escrow && typeof r.escrow === 'object') { r.create_tx = r.create_tx || r.escrow.create_tx; r.finish_tx = r.finish_tx || r.escrow.finish_tx; r.cancel_tx = r.cancel_tx || r.escrow.cancel_tx; }
+    if (r.amount_usd && typeof r.amount_usd === 'object') r.amount_usd = r.amount_usd.value || r.amount_usd.drops / 1e6;
+    const n = (v) => { if (v === '' || v == null) return null; const x = Number(String(v).replace(/[$,]/g, '')); return Number.isFinite(x) ? x : null; };
+    const d = (v) => { if (!v) return null; const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
+    let status = String(r.status || '').toLowerCase();
+    if (status === 'returned' || status === 'cancelled') status = 'canceled';
+    if (!['locked', 'released', 'canceled', 'expired'].includes(status)) status = r.finish_tx ? 'released' : r.cancel_tx ? 'canceled' : 'locked';
+    let tier = String(r.tier || r.vendor_tier || '').toLowerCase().replace(/[\s_-]/g, '');
+    tier = tier === 'tier1' || tier === '1' || tier === 'oracleintegrated' ? 'tier1' : tier === 'tier2' || tier === '2' || tier === 'proofofdelivery' ? 'tier2' : null;
+    const created = d(r.created); const verified = d(r.verified); const settled = d(r.settled);
+    const delivery = n(r.delivery_days) != null ? n(r.delivery_days) : created && verified ? +((Date.parse(verified) - Date.parse(created)) / DAY).toFixed(2) : null;
+    const settle = n(r.settlement_seconds) != null ? n(r.settlement_seconds) : verified && settled && status === 'released' ? +((Date.parse(settled) - Date.parse(verified)) / 1000).toFixed(1) : null;
+    const ein = r.ein ? (C.validateEin(String(r.ein)).normalized || String(r.ein)) : '';
+    return {
+      id: String(r.id || r.line_ref || `row-${i + 1}`), sandbox: false, created, verified, settled, cancel_after: d(r.cancel_after),
+      charity: String(r.charity || r.charity_name || r.charity_account || ''), charity_id: String(r.charity_id || ''), ein,
+      vendor: String(r.vendor || r.vendor_account || ''), need: String(r.need || r.item || r.need_hash || ''),
+      category: String(r.category || ''), state: String(r.state || '').toUpperCase(), country: String(r.country || 'US').toUpperCase(),
+      amount_usd: n(r.amount_usd), amount_xrp: n(r.amount_xrp), rail: String(r.rail || 'XRP'), status, tier,
+      irs_status: CFG.enums.irs_statuses.includes(r.irs_status) ? r.irs_status : 'unverified', form990_year: n(r.form990_year),
+      delivery_days: delivery, settlement_seconds: settle, network_fee_drops: n(r.network_fee_drops),
+      create_tx: r.create_tx ? String(r.create_tx).toUpperCase() : null, finish_tx: r.finish_tx ? String(r.finish_tx).toUpperCase() : null,
+      cancel_tx: r.cancel_tx ? String(r.cancel_tx).toUpperCase() : null, condition_hash: r.condition_hash || r.condition || null,
+      memo_hash: r.memo_hash || (Array.isArray(r.audit_memos) && r.audit_memos[0] ? r.audit_memos[0].data_hash : null),
+    };
+  }
+  function importDataset(text, name) {
+    const t = String(text || '').trim();
+    if (!t) throw new Error('Nothing to import.');
+    let rows; let charities = null;
+    if (t[0] === '[' || t[0] === '{') {
+      const j = JSON.parse(t);
+      if (Array.isArray(j)) rows = j;
+      else { rows = j.records || j.lines || j.grants || j.report_lines || []; if (Array.isArray(j.charities)) charities = j.charities; }
+    } else rows = parseCsv(t);
+    if (!Array.isArray(rows)) throw new Error('Expected an array of records.');
+    if (rows.length > 50000) throw new Error('Limit is 50,000 rows per in-browser analysis.');
+    S.importedRecords = rows.map(normRecord);
+    S.records = S.importedRecords;
+    S.importedCharities = charities;
+    S.importName = name || 'pasted dataset';
+    return { rows: S.records.length, charities: charities ? charities.length : 0 };
+  }
+
+  // ---------- mode & banner ----------
+  function setMode(m) {
+    S.mode = m;
+    try { localStorage.setItem('vc-ent-mode', m); } catch (e) { /* ignore */ }
+    $$('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+    $('#importPanel').hidden = m !== 'import';
+    if (m === 'sandbox') { S.records = sandboxRecords(); S.charities = C.SANDBOX_ROSTER; }
+    if (m === 'live') { S.records = []; S.charities = C.SANDBOX_ROSTER; }
+    if (m === 'import') {
+      if (S.importName) S.records = S.importedRecords || [];
+      else S.records = [];
+      S.charities = S.importedCharities || C.SANDBOX_ROSTER;
+    }
+    S.x.page = 0;
+    renderAll();
+  }
+  function renderBanner() {
+    const b = $('#banner');
+    b.className = `banner ${S.mode === 'live' ? 'live' : S.mode === 'import' ? 'import' : ''}`;
+    if (S.mode === 'sandbox') b.innerHTML = `<b>${esc(SANDBOX_LABEL)}</b><span>Fictional charities, vendors, and transactions generated in your browser to demonstrate every view. Sandbox hashes are not on any ledger. EINs use the never-issued 00- prefix.</span>`;
+    else if (S.mode === 'live') b.innerHTML = '<b>Live Testnet API · api.verichar.net</b><span>Real network health, guardrails, policy validation, and the chooser run against the live API. There is no live grant ledger to chart yet: Mainnet grants are disabled, and VeriChar does not publish invented totals.</span>';
+    else b.innerHTML = `<b>Your dataset · analyzed locally</b><span>${S.importName ? `${esc(S.importName)} — ${num(S.records.length)} records. Nothing leaves this browser.` : 'Load a JSON or CSV export below. Nothing leaves this browser.'}</span>`;
+  }
+
+  // ---------- API ----------
+  async function fetchJson(path, opts) {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const res = await fetch(API + path, Object.assign({ signal: ctl.signal, headers: { accept: 'application/json' } }, opts || {}));
+      const body = await res.json().catch(() => null);
+      return { ok: res.ok, status: res.status, body };
+    } finally { clearTimeout(t); }
+  }
+  async function checkHealth() {
+    const dot = $('#hdot'); const txt = $('#htext'); const wrap = $('#health');
+    try {
+      const [st, sc] = await Promise.all([fetchJson('/v1/monitoring/status'), fetchJson('/v1/enterprise/analytics-schema').catch(() => ({ status: 0 }))]);
+      S.status = st.body;
+      const ok = st.body && st.body.status === 'ok';
+      dot.className = `dot ${ok ? 'ok' : st.body ? 'warn' : 'bad'}`;
+      const x = st.body && st.body.checks && st.body.checks.xrpl_testnet;
+      txt.textContent = ok ? `API healthy${x && x.validated_ledger ? ` · ledger ${num(x.validated_ledger)}` : ''}` : st.body ? `API ${st.body.status}` : 'API unreachable';
+      wrap.title = `monitoring/status ${st.status} · analytics-schema ${sc.status}${st.body && st.body.code_version ? ` · build ${st.body.code_version}` : ''}`;
+    } catch (e) {
+      S.status = null; dot.className = 'dot bad'; txt.textContent = 'API unreachable · offline'; wrap.title = 'Calculations continue in your browser with identical logic.';
+    }
+    if (S.mode === 'live') renderLiveNet();
+  }
+
+  // ---------- metrics ----------
+  function metrics(recs) {
+    const a = S.assumptions;
+    const rel = recs.filter((r) => r.status === 'released');
+    const total = sum(recs, (r) => r.amount_usd);
+    const released = sum(rel, (r) => r.amount_usd);
+    const pending = sum(recs.filter((r) => r.status === 'locked'), (r) => r.amount_usd);
+    const returned = sum(recs.filter((r) => r.status === 'canceled' || r.status === 'expired'), (r) => r.amount_usd);
+    const secs = rel.map((r) => r.settlement_seconds).filter(fin);
+    const legacyCost = released * (a.legacy_intermediary_pct / 100) + rel.length * (a.legacy_fixed_fee_usd + a.legacy_reconciliation_hours_per_grant * a.staff_cost_usd_per_hour);
+    const feeDrops = sum(recs, (r) => r.network_fee_drops);
+    const xrplCost = (feeDrops / 1e6) * a.xrp_usd_reference + rel.length * a.verichar_reconciliation_hours_per_grant * a.staff_cost_usd_per_hour;
+    const irsOk = sum(recs.filter((r) => r.irs_status === 'pub78_verified' || r.irs_status === 'bmf_listed'), (r) => r.amount_usd);
+    return {
+      n: recs.length, nRel: rel.length, total, released, pending, returned,
+      avgSec: secs.length ? sum(secs, (x) => x) / secs.length : NaN, medSec: median(secs),
+      legacyCost, xrplCost, feeDrops, savings: legacyCost - xrplCost, irsPct: total ? (irsOk / total) * 100 : NaN,
+      medDelivery: median(rel.map((r) => r.delivery_days).filter(fin)),
+    };
+  }
+
+  // ---------- SVG charts (inline, no libraries) ----------
+  // Charts render at the container's real pixel width so type stays crisp and constant.
+  const widthOf = (sel) => { const el = $(sel); const w = el ? el.clientWidth : 0; return w > 120 ? Math.round(w) : 640; };
+  function barChart({ labels, series, stacked = true, height = 240, fmt = cUsd, W = 640 }) {
+    const H = height; const pl = 52; const pr = 10; const pt = 14; const pb = 34;
+    const totals = labels.map((_, i) => (stacked ? sum(series, (s) => s.values[i]) : Math.max(...series.map((s) => s.values[i] || 0))));
+    const max = Math.max(1, ...totals) * 1.08;
+    const bw = (W - pl - pr) / Math.max(1, labels.length);
+    const y = (v) => H - pb - ((H - pt - pb) * v) / max;
+    let g = '';
+    for (let k = 0; k <= 4; k += 1) { const v = (max / 4) * k; g += `<line x1="${pl}" x2="${W - pr}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="rgba(255,255,255,.06)"/><text x="${pl - 8}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${esc(fmt(v))}</text>`; }
+    labels.forEach((lab, i) => {
+      const x0 = pl + i * bw + bw * 0.18; const w = bw * 0.64;
+      let acc = 0;
+      series.forEach((s, si) => {
+        const v = s.values[i] || 0; if (!v) return;
+        const sw = stacked ? w : w / series.length; const sx = stacked ? x0 : x0 + si * sw;
+        const top = stacked ? y(acc + v) : y(v); const hh = (stacked ? y(acc) : y(0)) - top;
+        g += `<rect class="bar" x="${sx.toFixed(1)}" y="${top.toFixed(1)}" width="${Math.max(1, sw - 1).toFixed(1)}" height="${Math.max(0, hh).toFixed(1)}" rx="2.5" fill="${s.color}"><title>${esc(lab)} · ${esc(s.name)}: ${esc(fmt(v))}</title></rect>`;
+        if (stacked) acc += v;
+      });
+      if (labels.length <= 16 || i % 2 === 0) g += `<text x="${(pl + i * bw + bw / 2).toFixed(1)}" y="${H - pb + 16}" text-anchor="middle">${esc(lab)}</text>`;
+    });
+    const legend = series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('');
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Bar chart">${g}</svg><div class="legend">${legend}</div>`;
+  }
+  function hBars(rows, { color = 'var(--champ)', fmt = usd, max = null, W = 640 } = {}) {
+    if (!rows.length) return '<p class="note">No data.</p>';
+    const rh = 26; const H = rows.length * rh + 8; const lw = Math.min(210, Math.round(W * 0.36)); const vw = W < 420 ? 76 : 92;
+    const maxChars = Math.max(10, Math.floor((lw - 14) / 6.2));
+    const m = max || Math.max(1, ...rows.map((r) => r.value));
+    let g = '';
+    rows.forEach((r, i) => {
+      const y0 = 4 + i * rh; const w = ((W - lw - vw) * r.value) / m;
+      g += `<text x="${lw - 10}" y="${y0 + 16}" text-anchor="end">${esc(String(r.label).length > maxChars ? `${String(r.label).slice(0, maxChars - 1)}…` : String(r.label))}</text><rect x="${lw}" y="${y0 + 5}" width="${W - lw - vw}" height="14" rx="4" fill="rgba(255,255,255,.04)"/><rect class="bar" x="${lw}" y="${y0 + 5}" width="${Math.max(1, w).toFixed(1)}" height="14" rx="4" fill="${r.color || color}"><title>${esc(r.label)}: ${esc(fmt(r.value))}${r.extra ? ` · ${esc(r.extra)}` : ''}</title></rect><text class="val" x="${W - vw + 8}" y="${y0 + 16}">${esc(fmt(r.value))}</text>`;
+    });
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Horizontal bar chart">${g}</svg>`;
+  }
+  function liveEmpty(what) {
+    return `<div class="empty"><b>No live ${esc(what)} yet</b>Mainnet grants are disabled and the Testnet API publishes no aggregate grant ledger. Switch to <a href="#" data-goto-mode="sandbox">Interactive Sandbox</a> or <a href="#" data-goto-mode="import">import your own export</a>.</div>`;
+  }
+  const noData = (what) => (S.mode === 'live' ? liveEmpty(what) : '<div class="empty"><b>No records</b>Import a JSON or CSV dataset to analyze it here.</div>');
+
+  // ---------- Tab 1: overview ----------
+  function renderLiveNet() {
+    const box = $('#liveNet');
+    if (S.mode !== 'live') { box.hidden = true; return; }
+    box.hidden = false;
+    const st = S.status;
+    if (!st) { box.innerHTML = '<h3>Live network</h3><p class="note">Waiting for api.verichar.net… If it stays unreachable, policy validation and the chooser continue in-browser with identical logic.</p>'; return; }
+    const x = (st.checks && st.checks.xrpl_testnet) || {}; const g = st.guardrails || {};
+    const db = (st.checks && st.checks.database && st.checks.database.status) || '—';
+    const net = (st.checks && st.checks.network && st.checks.network.active_network) || '—';
+    box.innerHTML = `<div class="rowh"><div><h3>Live network · api.verichar.net</h3><p class="sub" style="margin:0">Checked ${esc(new Date(st.checked_at).toLocaleString())}</p></div><span class="chip ${st.status === 'ok' ? 'em' : 'ro'}">${esc(st.status)}</span></div>
+     <div class="grid g4">
+      <dl class="kv"><dt>XRPL Testnet</dt><dd>${esc(x.status || '—')}</dd><dt>Validated ledger</dt><dd>${num(x.validated_ledger)}</dd><dt>Server state</dt><dd>${esc(x.server_state || '—')}</dd><dt>Latency</dt><dd>${num(x.latency_ms)} ms</dd></dl>
+      <dl class="kv"><dt>Database</dt><dd>${esc(db)}</dd><dt>Build</dt><dd class="mono">${esc(st.code_version || '—')}</dd><dt>Network</dt><dd>${esc(net)}</dd></dl>
+      <dl class="kv"><dt>Mainnet enabled</dt><dd>${esc(String(g.mainnet_enabled))}</dd><dt>Mainnet API</dt><dd>${esc(g.mainnet_api || '—')}</dd><dt>Product doors</dt><dd>${esc(g.product_doors || '—')}</dd></dl>
+      <dl class="kv"><dt>Signing seed endpoints</dt><dd>${esc(g.signing_seed_endpoints || '—')}</dd><dt>Ready for Mainnet</dt><dd>${esc(String(g.ready_for_mainnet))}</dd><dt>VeriChar custody</dt><dd>none</dd></dl>
+     </div>`;
+  }
+  function renderKpis() {
+    const m = metrics(S.records);
+    const empty = !S.records.length;
+    const k = (cls, label, val, small) => `<div class="kpi ${cls}"><span>${label}</span><b>${empty ? '—' : val}</b><small>${empty ? (S.mode === 'live' ? 'no live grants' : 'no data') : small}</small></div>`;
+    $('#kpis').innerHTML = [
+      k('', 'Total locked', cUsd(m.total), `${num(m.n)} escrows`),
+      k('em', 'Verified &amp; released', cUsd(m.released), `${num(m.nRel)} paid to vendors`),
+      k('cy', 'Pending escrow', cUsd(m.pending), 'awaiting proof'),
+      k('', 'Returned / canceled', cUsd(m.returned), 'back to givers'),
+      k('cy', 'Avg settlement', fin(m.avgSec) ? `${m.avgSec.toFixed(1)} s` : '—', `median ${fin(m.medSec) ? m.medSec.toFixed(1) : '—'} s after proof`),
+      k('ch', 'Est. fee savings', cUsd(m.savings), 'vs your legacy assumptions'),
+      k('em', 'IRS-verified', pct(m.irsPct), 'of committed capital'),
+    ].join('');
+  }
+  function renderAssumptions() {
+    const defs = [
+      ['legacy_intermediary_pct', 'Legacy intermediary fee (%)', 0.1], ['legacy_fixed_fee_usd', 'Legacy fixed fee / grant (USD)', 1],
+      ['legacy_settlement_days', 'Legacy settlement (days)', 0.5], ['legacy_reconciliation_hours_per_grant', 'Legacy reconciliation (h / grant)', 0.1],
+      ['staff_cost_usd_per_hour', 'Staff cost (USD / h)', 1], ['verichar_reconciliation_hours_per_grant', 'On-ledger reconciliation (h / grant)', 0.05],
+      ['xrp_usd_reference', 'XRP / USD reference', 0.01],
+    ];
+    $('#assump').innerHTML = defs.map(([k, l, step]) => `<label class="f">${esc(l)}<input type="number" min="0" step="${step}" data-as="${k}" value="${S.assumptions[k]}"></label>`).join('');
+  }
+  const monthKey = (iso) => (iso ? iso.slice(0, 7) : '');
+  function renderMoney() {
+    if (!S.records.length) { $('#chMoney').innerHTML = noData('capital flows'); return; }
+    const months = [...new Set(S.records.map((r) => monthKey(r.created)).filter(Boolean))].sort().slice(-12);
+    const by = (st) => months.map((mo) => sum(S.records.filter((r) => monthKey(r.created) === mo && st.includes(r.status)), (r) => r.amount_usd));
+    const a = S.assumptions;
+    const avoided = months.map((mo) => {
+      const rel = S.records.filter((r) => monthKey(r.created) === mo && r.status === 'released');
+      return sum(rel, (r) => r.amount_usd) * (a.legacy_intermediary_pct / 100) + rel.length * (a.legacy_fixed_fee_usd + (a.legacy_reconciliation_hours_per_grant - a.verichar_reconciliation_hours_per_grant) * a.staff_cost_usd_per_hour);
+    });
+    const labels = months.map((mo) => new Date(`${mo}-01T00:00:00Z`).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }));
+    const m = metrics(S.records);
+    $('#chMoney').innerHTML = barChart({ labels, series: [
+      { name: 'Released to vendors', color: '#3ecf8e', values: by(['released']) },
+      { name: 'Pending in escrow', color: '#56c8e8', values: by(['locked']) },
+      { name: 'Returned to givers', color: '#e8b45a', values: by(['canceled', 'expired']) },
+      { name: 'Intermediary cost avoided (est.)', color: '#d9c48f', values: avoided },
+    ], W: widthOf('#chMoney') }) + `<div class="minis"><div><span>Legacy cost (est.)</span><b>${usd(m.legacyCost)}</b></div><div><span>XRPL fees + on-ledger recon</span><b>${usd(m.xrplCost, 2)}</b></div><div><span>Network fees burned</span><b>${num(m.feeDrops)} drops</b></div></div>`;
+  }
+  function renderTime() {
+    const a = S.assumptions;
+    if (!S.records.length) { $('#chTime').innerHTML = noData('settlement data'); return; }
+    const rel = S.records.filter((r) => r.status === 'released');
+    const bins = [[0, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, Infinity]];
+    const lab = bins.map(([lo, hi]) => (hi === Infinity ? `${lo}s+` : `${lo}–${hi}s`));
+    const counts = bins.map(([lo, hi]) => rel.filter((r) => fin(r.settlement_seconds) && r.settlement_seconds >= lo && r.settlement_seconds < hi).length);
+    const m = metrics(S.records);
+    const legacySec = (a.legacy_settlement_days * DAY) / 1000;
+    const ratio = fin(m.medSec) && m.medSec > 0 ? legacySec / m.medSec : NaN;
+    const W = widthOf('#chTime'); const lw = Math.min(150, Math.round(W * 0.3)); const span = W - lw - 90;
+    const logw = (v) => (fin(v) && v > 1 ? (Math.log10(v) / Math.log10(Math.max(10, legacySec * 1.2))) * span : 2);
+    const xw = logw(m.medSec); const lgw = logw(legacySec);
+    const cmp = `<svg class="chart" viewBox="0 0 ${W} 74" role="img" aria-label="Settlement comparison, log scale">
+      <text x="${lw - 10}" y="24" text-anchor="end">XRPL (median)</text><rect x="${lw}" y="12" width="${xw.toFixed(1)}" height="16" rx="4" fill="#3ecf8e"/><text class="val" x="${(lw + xw + 8).toFixed(1)}" y="24">${fin(m.medSec) ? m.medSec.toFixed(1) : '—'} s</text>
+      <text x="${lw - 10}" y="58" text-anchor="end">Legacy (assumed)</text><rect x="${lw}" y="46" width="${lgw.toFixed(1)}" height="16" rx="4" fill="#e77b8a"/><text class="val" x="${(lw + lgw + 8).toFixed(1)}" y="58">${num(a.legacy_settlement_days, 1)} days</text></svg>`;
+    $('#chTime').innerHTML = barChart({ labels: lab, series: [{ name: 'Released escrows by settlement time after proof', color: '#56c8e8', values: counts }], height: 200, fmt: (v) => num(v), W })
+      + `<p class="note" style="margin:12px 0 4px">Log scale${fin(ratio) ? ` · ≈${compact(ratio)}× faster settlement after proof` : ''}</p>${cmp}
+      <p class="note">Physical delivery still takes time: median delivery cycle ${fin(m.medDelivery) ? m.medDelivery.toFixed(1) : '—'} days from escrow to verified proof. The ledger removes settlement and reconciliation delay, not logistics.</p>`;
+  }
+  function quarterOf(iso) { if (!iso) return ''; const d = new Date(iso); return `${d.getUTCFullYear()} Q${Math.floor(d.getUTCMonth() / 3) + 1}`; }
+  function renderDist() {
+    if (!S.records.length) { $('#chDist').innerHTML = noData('distribution'); return; }
+    const key = S.dim;
+    const get = (r) => (key === 'category' ? catLabel(r.category) : key === 'quarter' ? quarterOf(r.created) : r[key] || '—');
+    const map = new Map();
+    for (const r of S.records) { const k = get(r); const v = map.get(k) || { value: 0, n: 0, rel: 0 }; v.value += r.amount_usd || 0; v.n += 1; if (r.status === 'released') v.rel += r.amount_usd || 0; map.set(k, v); }
+    let rows = [...map.entries()].map(([label, v]) => ({ label, value: v.value, extra: `${v.n} escrows · ${usd(v.rel)} released` }));
+    rows = key === 'quarter' ? rows.sort((a, b) => (a.label < b.label ? -1 : 1)) : rows.sort((a, b) => b.value - a.value).slice(0, 14);
+    const palette = ['#d9c48f', '#3ecf8e', '#56c8e8', '#a78bfa', '#e8b45a', '#e77b8a'];
+    rows.forEach((r, i) => { r.color = palette[i % palette.length]; });
+    $('#chDist').innerHTML = hBars(rows, { W: widthOf('#chDist') });
+  }
+  function renderOverview() { renderLiveNet(); renderKpis(); renderMoney(); renderTime(); renderDist(); }
+
+  // ---------- Tab 2: giving rules ----------
+  function readPolicy() {
+    const f = $('#policyForm');
+    const v = (n) => { const el = f.elements[n]; return el ? el.value.trim() : ''; };
+    const numOr = (n) => { const x = v(n); return x === '' ? undefined : Number(x); };
+    const list = (n) => v(n).split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const caps = {};
+    ['annual_usd', 'monthly_usd', 'per_grant_usd', 'per_vendor_usd', 'per_charity_pct', 'annual_xrp', 'per_grant_xrp'].forEach((k) => { const x = numOr(`caps.${k}`); if (x !== undefined) caps[k] = x; });
+    const policy = {
+      policy_name: v('policy_name'), caps, dual_approval_threshold_usd: numOr('dual_approval_threshold_usd'), cadence: v('cadence'),
+      trigger: v('cadence') === 'trigger' ? (v('trigger') || undefined) : undefined, cancel_after_days: numOr('cancel_after_days'),
+      eligibility: {
+        require_irs_501c3: f.elements['eligibility.require_irs_501c3'].checked, require_pub78: f.elements['eligibility.require_pub78'].checked,
+        require_ofac_clean: true, max_form990_age_years: numOr('eligibility.max_form990_age_years'), max_overhead_pct: numOr('eligibility.max_overhead_pct'),
+        min_transparency_score: numOr('eligibility.min_transparency_score'),
+        verification_tiers: ['tier1', 'tier2'].filter((t) => f.elements[`tier.${t}`].checked),
+        categories: $$('#polCats input:checked').map((i) => i.value), countries: list('eligibility.countries'), states: list('eligibility.states').map((s) => s.toUpperCase()),
+      },
+      random_chooser: { enabled: v('random_chooser.enabled') === 'true', picks_per_cycle: numOr('random_chooser.picks_per_cycle'), exclude_funded_within_days: numOr('random_chooser.exclude_funded_within_days'), seed_mode: v('random_chooser.seed_mode') },
+    };
+    const prune = (o) => { Object.keys(o).forEach((k) => { if (o[k] === undefined) delete o[k]; }); return o; };
+    prune(policy); prune(policy.eligibility); prune(policy.random_chooser);
+    return policy;
+  }
+  function renderPolicy() {
+    S.policy = readPolicy();
+    let r;
+    try { r = C.validatePolicy(S.policy); } catch (e) { r = { valid: false, errors: [{ path: '', code: e.code || 'invalid', message: e.message }], warnings: [] }; }
+    S.policyResult = r;
+    $('#polHash').textContent = r.policy_hash || 'Resolve the issues below to compute the hash.';
+    const stEl = $('#polState'); stEl.textContent = r.valid ? 'Valid' : `${r.errors.length} issue${r.errors.length === 1 ? '' : 's'}`; stEl.className = `chip ${r.valid ? 'em' : 'ro'}`;
+    $('#polMsgs').innerHTML = r.errors.map((e) => `<div class="msg err"><b>${esc(e.path)}</b> — ${esc(e.message)}</div>`).join('') + (r.warnings || []).map((w) => `<div class="msg warn"><b>${esc(w.path)}</b> — ${esc(w.message)}</div>`).join('');
+    const d = r.derived;
+    $('#polDerived').innerHTML = d ? `<dt>Cycles / year</dt><dd>${d.cycles_per_year == null ? 'on trigger' : num(d.cycles_per_year)}</dd><dt>Max per cycle</dt><dd>${usd(d.max_spend_per_cycle_usd)}</dd><dt>Even spend / cycle</dt><dd>${usd(d.even_spend_per_cycle_usd, 2)}</dd><dt>Max per charity / yr</dt><dd>${usd(d.max_per_charity_usd)}</dd><dt>Min grants for annual cap</dt><dd>${num(d.min_grants_to_reach_annual_cap)}</dd>` : '';
+    $('#polApiMsg').innerHTML = '';
+    renderPolicySim();
+    renderPlan();
+  }
+  function renderPolicySim() {
+    const box = $('#polSim'); const r = S.policyResult;
+    if (!S.records.length) { box.innerHTML = S.mode === 'live' ? '<p class="note">No live grants to simulate against. Switch to Sandbox or import a dataset.</p>' : '<p class="note">No records.</p>'; return; }
+    if (!r || !r.valid) { box.innerHTML = '<p class="note">Fix policy issues to simulate.</p>'; return; }
+    const p = r.normalized_policy; const recs = S.records;
+    const group = (keyFn) => { const m = new Map(); recs.forEach((x) => { const k = keyFn(x); m.set(k, (m.get(k) || 0) + (x.amount_usd || 0)); }); return m; };
+    const overGrant = recs.filter((x) => x.amount_usd > p.caps.per_grant_usd).length;
+    const dual = recs.filter((x) => x.amount_usd >= p.dual_approval_threshold_usd).length;
+    const months = group((x) => monthKey(x.created));
+    const overMonths = [...months.values()].filter((v) => v > p.caps.monthly_usd).length;
+    const years = group((x) => (x.created || '').slice(0, 4));
+    const byCh = group((x) => x.charity);
+    const conc = [...byCh.values()].filter((v) => v > (p.caps.annual_usd * p.caps.per_charity_pct) / 100).length;
+    const byV = group((x) => x.vendor);
+    const overV = p.caps.per_vendor_usd ? [...byV.values()].filter((v) => v > p.caps.per_vendor_usd).length : 0;
+    const cat = recs.filter((x) => !p.eligibility.categories.includes(x.category)).length;
+    const tier = recs.filter((x) => !p.eligibility.verification_tiers.includes(x.tier)).length;
+    const irs = recs.filter((x) => (p.eligibility.require_pub78 ? x.irs_status !== 'pub78_verified' : p.eligibility.require_irs_501c3 ? !['pub78_verified', 'bmf_listed'].includes(x.irs_status) : x.irs_status === 'revoked')).length;
+    const geo = recs.filter((x) => (p.eligibility.countries.length && !p.eligibility.countries.includes(x.country)) || (p.eligibility.states.length && !p.eligibility.states.includes(x.state))).length;
+    const row = (label, n, of, color) => `<div><span>${esc(label)}</span><span class="t"><i style="width:${of ? Math.min(100, (n / of) * 100) : 0}%;background:${color || 'var(--rose)'}"></i></span><span>${num(n)}</span></div>`;
+    const total = sum(recs, (x) => x.amount_usd);
+    box.innerHTML = `<div class="bars">${row('Over per-grant cap', overGrant, recs.length)}${row('Need dual sign-off', dual, recs.length, 'var(--champ)')}${row('Months over monthly cap', overMonths, months.size)}${row('Charities over concentration', conc, byCh.size)}${row('Vendors over vendor cap', overV, byV.size)}${row('Cause not allowed', cat, recs.length)}${row('Tier not allowed', tier, recs.length)}${row('IRS requirement unmet', irs, recs.length)}${row('Geography not allowed', geo, recs.length)}</div>
+     <p class="note" style="margin-top:10px">${num(recs.length)} grants · ${usd(total)} committed · annual cap ${usd(p.caps.annual_usd)}${[...years.values()].some((v) => v > p.caps.annual_usd) ? ' · <span style="color:var(--rose)">annual cap exceeded</span>' : ''}</p>`;
+  }
+  async function confirmPolicyApi() {
+    const out = $('#polApiMsg'); out.innerHTML = '<div class="msg">Validating at api.verichar.net…</div>';
+    try {
+      const res = await fetchJson('/v1/enterprise/policy/validate', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(S.policy) });
+      if (!res.body) throw new Error(`HTTP ${res.status}`);
+      if (res.body.error) { out.innerHTML = `<div class="msg err">API: ${esc(res.body.error)}</div>`; return; }
+      const same = res.body.policy_hash === (S.policyResult && S.policyResult.policy_hash);
+      out.innerHTML = res.body.valid
+        ? `<div class="msg ${same ? 'ok' : 'warn'}">${same ? 'API confirms the identical policy hash ✓' : `API returned a different hash: ${esc(res.body.policy_hash)}`}</div>`
+        : `<div class="msg err">API found ${res.body.errors.length} issue(s): ${esc(res.body.errors.map((e) => e.path).join(', '))}</div>`;
+    } catch (e) {
+      out.innerHTML = `<div class="msg warn">API not reachable (${esc(e.message || 'offline')}). The in-browser result uses the identical validator.</div>`;
+    }
+  }
+  function exportPolicy() {
+    const r = S.policyResult;
+    if (!r || !r.valid) { toast('Resolve policy issues first'); return; }
+    const spec = {
+      spec: 'verichar/enterprise-giving-policy/v1', generated_at: new Date().toISOString(), network: 'testnet', custody: 'none',
+      policy_hash: r.policy_hash, hash_algorithm: r.hash_algorithm, normalized_policy: r.normalized_policy, warnings: r.warnings,
+      approvals: [{ role: 'Policy owner', name: null, signed_at: null, signature: null }, { role: 'Finance approver', name: null, signed_at: null, signature: null }],
+      note: 'Signed-ready: approvers sign policy_hash with their own tooling. VeriChar stores nothing and moves no funds.',
+    };
+    download(`verichar-policy-${r.policy_hash.slice(0, 12)}.json`, JSON.stringify(spec, null, 2), 'application/json');
+  }
+
+  // ---------- Tab 3: auditable chooser ----------
+  function readMatch() {
+    const f = $('#matchForm'); const v = (n) => f.elements[n].value.trim();
+    const n = (k) => (v(k) === '' ? undefined : Number(v(k)));
+    const body = {
+      categories: $$('#mCats input:checked').map((i) => i.value), states: v('states').split(/[\s,]+/).filter(Boolean).map((s) => s.toUpperCase()),
+      require_irs_501c3: v('irs') !== 'any', require_pub78: v('irs') === 'pub78',
+      verification_tiers: ['tier1', 'tier2'].filter((t) => f.elements[t].checked),
+      min_need_usd: n('min_need_usd'), max_need_usd: n('max_need_usd'), max_grant_usd: n('max_grant_usd'), max_overhead_pct: n('max_overhead_pct'),
+      min_form990_year: n('min_form990_year'), exclude_funded_within_days: n('exclude_funded_within_days'),
+      exclude_ids: v('exclude_ids').split(/[\s,]+/).filter(Boolean), as_of: v('as_of') || undefined, picks: n('picks'), audit_seed: v('audit_seed') || undefined,
+    };
+    Object.keys(body).forEach((k) => { if (body[k] === undefined) delete body[k]; });
+    if (S.mode === 'import' && S.importedCharities) body.candidates = S.importedCharities;
+    return body;
+  }
+  async function runMatch(ev) {
+    if (ev) ev.preventDefault();
+    const body = readMatch(); const out = $('#matchOut'); const src = $('#matchSrc');
+    let local; let api = null;
+    try { local = C.matchCharities(body, { nowMs: Date.now() }); } catch (e) { out.innerHTML = `<div class="msg err">Invalid parameters: ${esc(e.code || e.message)}</div>`; return; }
+    if (S.mode === 'live') {
+      src.textContent = 'Running at api.verichar.net…';
+      try {
+        const res = await fetchJson('/v1/enterprise/charity-matcher', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(Object.assign({}, body, { audit_seed: local.audit_seed, as_of: local.criteria.as_of })) });
+        if (res.body && res.body.error) { out.innerHTML = `<div class="msg err">API: ${esc(res.body.error)}</div>`; src.textContent = ''; return; }
+        if (res.body && res.body.selection_hash) api = res.body;
+      } catch (e) { api = null; }
+    }
+    const result = api || local;
+    const agrees = api ? api.selection_hash === local.selection_hash : null;
+    S.lastMatch = result;
+    src.textContent = api ? (agrees ? 'Computed by the API · independently re-verified in your browser ✓' : 'API and browser disagree — do not rely on this draw') : `Computed in your browser · same algorithm as the API${S.mode === 'live' ? ' (API unreachable)' : ''}`;
+    const maxEx = Math.max(1, ...Object.values(result.excluded_counts));
+    const exRows = Object.entries(result.excluded_counts).filter(([, c]) => c).map(([k, c]) => `<div><span>${esc(k.replace(/_/g, ' '))}</span><span class="t"><i style="width:${(c / maxEx) * 100}%"></i></span><span>${c}</span></div>`).join('') || '<p class="note">Nothing excluded.</p>';
+    const cards = result.selected.length ? result.selected.map((c) => `<div class="mc"><div class="rk">${c.rank}</div><div><b>${esc(c.name)}</b><small>${esc(catLabel(c.category))} · ${esc(c.state || c.country)} · ${tierLabel(c.verification_tier)} · ${irsLabel(c.irs_status)} · EIN ${esc(c.ein || '—')}</small><small class="mono">draw ${esc(short(c.draw_hash))}</small></div><div style="text-align:right"><b>${usd(c.suggested_grant_usd)}</b><br><button class="btn sm" type="button" data-plan="${esc(c.id)}">Add to plan</button></div></div>`).join('') : '<div class="empty"><b>Empty pool</b>No charity satisfies every parameter. Loosen a filter and run again.</div>';
+    out.innerHTML = `<div class="rowh"><div><h3>Verifiable match</h3><p class="sub" style="margin:0">${esc(result.dataset.label)}</p></div><span class="chip ${result.selected.length ? 'em' : 'ro'}">${num(result.selected.length)} of ${num(result.candidate_pool_count)} eligible · ${num(result.dataset.record_count)} screened</span></div>
+      <div class="match">${cards}</div>
+      ${result.shortfall ? `<div class="msg warn">Pool is smaller than the requested picks (short by ${result.shortfall}).</div>` : ''}
+      <details class="drawer" open><summary>Audit trail</summary><div class="in"><dl class="kv"><dt>Audit seed</dt><dd class="mono">${esc(result.audit_seed)} <span class="note">(${esc(result.audit_seed_source)})</span></dd><dt>Criteria hash</dt><dd class="mono">${esc(result.criteria_hash)}</dd><dt>Dataset hash</dt><dd class="mono">${esc(result.dataset.dataset_hash)}</dd><dt>Selection hash</dt><dd class="mono" style="color:var(--champ)">${esc(result.selection_hash)}</dd><dt>Algorithm</dt><dd class="mono">${esc(result.algorithm)}</dd></dl>
+      <p class="note" style="margin:12px 0 6px">Excluded by reason</p><div class="bars">${exRows}</div></div></details>
+      <div class="btns" style="margin-top:12px"><button class="btn" type="button" id="mAll">Add all to plan</button><button class="btn" type="button" id="mJson">Export selection proof (JSON)</button><button class="btn" type="button" id="mCsv">Export CSV</button></div>`;
+  }
+  function addToPlan(id, quiet) {
+    const m = S.lastMatch; if (!m) return;
+    const c = m.selected.find((x) => x.id === id); if (!c) return;
+    if (S.plan.some((p) => p.id === id)) { if (!quiet) toast('Already in plan'); return; }
+    S.plan.push({ id: c.id, name: c.name, ein: c.ein, category: c.category, state: c.state, tier: c.verification_tier, amount_usd: c.suggested_grant_usd, selection_hash: m.selection_hash, audit_seed: m.audit_seed });
+    renderPlan(); if (!quiet) toast('Added to giving plan');
+  }
+  function renderPlan() {
+    const total = sum(S.plan, (p) => p.amount_usd);
+    $('#planTotal').textContent = usd(total);
+    if (!S.plan.length) { $('#plan').innerHTML = '<p class="note">Add matched charities to build a plan. Plans are checked against your policy caps.</p>'; return; }
+    const p = S.policyResult && S.policyResult.valid ? S.policyResult.normalized_policy : null;
+    const checks = [];
+    if (p) {
+      S.plan.forEach((x) => {
+        if (x.amount_usd > p.caps.per_grant_usd) checks.push(`${x.name}: over per-grant cap`);
+        if (x.amount_usd >= p.dual_approval_threshold_usd) checks.push(`${x.name}: needs dual sign-off`);
+        if (!p.eligibility.categories.includes(x.category)) checks.push(`${x.name}: cause not allowed by policy`);
+        if (!p.eligibility.verification_tiers.includes(x.tier)) checks.push(`${x.name}: tier not allowed by policy`);
+      });
+      if (total > p.caps.monthly_usd) checks.push(`Plan total exceeds the monthly cap (${usd(p.caps.monthly_usd)})`);
+    }
+    $('#plan').innerHTML = `<div class="tablewrap" style="max-height:260px"><table><thead><tr><th>Charity</th><th>Cause</th><th>Tier</th><th>Grant</th><th></th></tr></thead><tbody>${S.plan.map((x, i) => `<tr><td>${esc(x.name)}</td><td>${esc(catLabel(x.category))}</td><td>${tierLabel(x.tier)}</td><td class="n">${usd(x.amount_usd)}</td><td><button class="btn sm" type="button" data-unplan="${i}" aria-label="Remove">✕</button></td></tr>`).join('')}</tbody></table></div>${p ? (checks.length ? checks.map((c) => `<div class="msg warn">${esc(c)}</div>`).join('') : '<div class="msg ok">Plan is within your policy caps ✓</div>') : '<p class="note">Validate a policy to check this plan.</p>'}`;
+  }
+  function verifyProof() {
+    const out = $('#verifyMsg');
+    try {
+      const proof = JSON.parse($('#verifyText').value);
+      const c = proof.criteria || {};
+      const keys = ['categories', 'states', 'countries', 'require_irs_501c3', 'require_pub78', 'verification_tiers', 'min_need_usd', 'max_need_usd', 'max_grant_usd', 'max_overhead_pct', 'min_form990_year', 'exclude_ids', 'exclude_funded_within_days', 'as_of', 'picks'];
+      const body = {};
+      keys.forEach((k) => { if (c[k] !== null && c[k] !== undefined) body[k] = c[k]; });
+      body.audit_seed = proof.audit_seed;
+      if (proof.candidates) body.candidates = proof.candidates;
+      const r = C.matchCharities(body);
+      const ok = r.selection_hash === proof.selection_hash;
+      out.innerHTML = ok ? `<div class="msg ok">Verified ✓ — the recomputed selection hash matches.<br><span class="mono">${esc(r.selection_hash)}</span></div>`
+        : `<div class="msg err">Mismatch. Recomputed ${esc(r.selection_hash)}; proof says ${esc(proof.selection_hash)}.${r.dataset.dataset_hash !== (proof.dataset && proof.dataset.dataset_hash) ? ' The dataset differs; include the original candidates.' : ''}</div>`;
+    } catch (e) { out.innerHTML = `<div class="msg err">Could not verify: ${esc(e.code || e.message)}</div>`; }
+  }
+
+  // ---------- Tab 4: IRS & compliance ----------
+  function renderEin() {
+    const val = $('#einIn').value; const out = $('#einOut');
+    if (!val.trim()) { out.innerHTML = ''; return; }
+    const r = C.validateEin(val);
+    const table = '<a href="https://www.irs.gov/businesses/small-businesses-self-employed/how-eins-are-assigned-and-valid-ein-prefixes" target="_blank" rel="noopener noreferrer">IRS prefix table ↗</a>';
+    out.innerHTML = !r.valid_format ? '<div class="msg err">Not a valid EIN format. Use NN-NNNNNNN.</div>'
+      : r.valid_irs_prefix ? `<div class="msg ok">${esc(r.normalized)} — valid format and IRS-issued prefix. Now confirm 501(c)(3) status and Pub 78 listing in IRS records.</div>`
+        : `<div class="msg warn">${esc(r.normalized)} — ${r.reason === 'sandbox_prefix_00_never_issued_by_irs' ? 'sandbox EIN (prefix 00 is never issued by the IRS).' : 'this prefix is not on the IRS list of valid EIN prefixes.'} ${table}</div>`;
+  }
+  function memoEvents(recs) {
+    const out = [];
+    for (const r of recs) {
+      if (r.create_tx) out.push({ event: 'verichar/escrow-create', tx: r.create_tx, hash: r.memo_hash, at: r.created, r });
+      if (r.finish_tx) {
+        out.push({ event: `verichar/${r.tier === 'tier1' ? 'vendor-oracle-attestation' : 'vendor-pod-verified'}`, tx: r.finish_tx, hash: r.sandbox ? C.sha256(`${r.memo_hash || r.id}|pod`) : null, at: r.verified || r.settled, r });
+        out.push({ event: 'verichar/escrow-finish', tx: r.finish_tx, hash: r.sandbox ? C.sha256(`${r.memo_hash || r.id}|finish`) : null, at: r.settled, r });
+      }
+      if (r.cancel_tx) out.push({ event: 'verichar/escrow-cancel', tx: r.cancel_tx, hash: r.sandbox ? C.sha256(`${r.memo_hash || r.id}|cancel`) : null, at: r.settled, r });
+    }
+    return out.sort((a, b) => (String(a.at) < String(b.at) ? 1 : -1));
+  }
+  function renderIrs() {
+    const recs = S.records;
+    const stRows = ['pub78_verified', 'bmf_listed', 'unverified', 'revoked'].map((s, i) => ({ label: irsLabel(s), value: sum(recs.filter((r) => r.irs_status === s), (r) => r.amount_usd), color: ['#3ecf8e', '#56c8e8', '#e8b45a', '#e77b8a'][i] }));
+    $('#chIrs').innerHTML = recs.length ? hBars(stRows, { W: widthOf('#chIrs') }) : noData('IRS analytics');
+    const years = new Map(); const seen = new Set();
+    recs.forEach((r) => { const k = r.charity || r.ein; if (seen.has(k)) return; seen.add(k); const y = r.form990_year ? String(r.form990_year) : 'Unknown'; years.set(y, (years.get(y) || 0) + 1); });
+    $('#ch990').innerHTML = recs.length ? hBars([...years.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([label, value]) => ({ label, value, color: Number(label) >= 2024 ? '#3ecf8e' : '#e8b45a' })), { fmt: (v) => `${num(v)} orgs`, W: widthOf('#ch990') }) : '<p class="note">—</p>';
+    const ev = memoEvents(recs).slice(0, 200);
+    $('#memoRows').innerHTML = ev.length ? ev.map((e) => `<tr data-rec="${esc(e.r.id)}"><td>${esc(e.event)}</td><td class="mono">${esc(short(e.tx))}</td><td class="mono">${esc(e.hash ? short(e.hash) : 'see tx Memos')}</td><td>${esc(dateOnly(e.at))}</td></tr>`).join('') : `<tr><td colspan="4" class="note">${S.mode === 'live' ? 'No live grant memos yet — Mainnet grants are disabled.' : 'No records.'}</td></tr>`;
+    const m = metrics(recs);
+    $('#packetSummary').innerHTML = `<dt>Records</dt><dd>${num(recs.length)}</dd><dt>Committed</dt><dd>${usd(m.total)}</dd><dt>Released</dt><dd>${usd(m.released)}</dd><dt>IRS-verified coverage</dt><dd>${pct(m.irsPct)}</dd><dt>Policy hash</dt><dd class="mono">${esc(S.policyResult && S.policyResult.policy_hash ? short(S.policyResult.policy_hash) : 'none (validate a policy)')}</dd><dt>Dataset</dt><dd>${S.mode === 'sandbox' ? esc(SANDBOX_LABEL) : S.mode === 'import' ? esc(S.importName || '—') : 'Live (no grants)'}</dd>`;
+  }
+  const PACKET_COLS = ['id', 'created', 'verified', 'settled', 'cancel_after', 'status', 'charity', 'ein', 'irs_status', 'form990_year', 'vendor', 'need', 'category', 'state', 'country', 'amount_usd', 'amount_xrp', 'rail', 'tier', 'delivery_days', 'settlement_seconds', 'network_fee_drops', 'create_tx', 'finish_tx', 'cancel_tx', 'condition_hash', 'memo_hash', 'sandbox'];
+  const datasetLabel = () => (S.mode === 'sandbox' ? SANDBOX_LABEL : S.mode === 'import' ? `Imported: ${S.importName || '—'}` : 'Live Testnet API (no grants)');
+  function packetCsv() {
+    if (!S.records.length) { toast('No records to export'); return; }
+    const ph = (S.policyResult && S.policyResult.policy_hash) || '';
+    download(`verichar-audit-packet-${S.mode}.csv`, toCsv(S.records.map((r) => Object.assign({}, r, { policy_hash: ph, dataset: datasetLabel() })), PACKET_COLS.concat('policy_hash', 'dataset')), 'text/csv');
+  }
+  function packetJson() {
+    const m = metrics(S.records);
+    const lines = S.records.map((r) => PACKET_COLS.reduce((o, c) => { o[c] = r[c] == null ? null : r[c]; return o; }, {}));
+    const summary = {
+      packet: 'verichar/irs-board-audit-packet/v1', generated_at: new Date().toISOString(), network: 'testnet', mainnet_grants_enabled: false, custody: 'none',
+      dataset: datasetLabel(), policy_hash: (S.policyResult && S.policyResult.policy_hash) || null, policy: (S.policyResult && S.policyResult.normalized_policy) || null,
+      totals_usd: { committed: m.total, released: m.released, pending: m.pending, returned: m.returned }, records: m.n,
+      irs_verified_coverage_pct: fin(m.irsPct) ? +m.irsPct.toFixed(2) : null,
+      by_irs_status_usd: ['pub78_verified', 'bmf_listed', 'unverified', 'revoked'].reduce((o, s) => { o[s] = sum(S.records.filter((r) => r.irs_status === s), (r) => r.amount_usd); return o; }, {}),
+      by_tier_usd: ['tier1', 'tier2'].reduce((o, t) => { o[t] = sum(S.records.filter((r) => r.tier === t), (r) => r.amount_usd); return o; }, {}),
+      lines_hash: C.hashCanonical(lines), lines_hash_algorithm: 'sha256(canonical-json(lines))', lines,
+      disclaimer: 'VeriChar does not issue tax receipts or determine deductibility. Confirm status with IRS records.',
+    };
+    download(`verichar-audit-packet-${S.mode}.json`, JSON.stringify(summary, null, 2), 'application/json');
+  }
+
+  // ---------- Tab 5: deep data explorer ----------
+  const XCOLS = [
+    ['created', 'When', (r) => dateOnly(r.created)], ['charity', 'Who · charity'], ['vendor', 'Who · vendor'], ['need', 'What'], ['category', 'Why', (r) => catLabel(r.category)],
+    ['state', 'Where'], ['amount_usd', 'Money (USD)', (r) => usd(r.amount_usd), 'n'], ['rail', 'Rail'], ['status', 'Status', (r) => `<span class="st ${esc(r.status)}">${esc(r.status)}</span>`, 'html'],
+    ['tier', 'Tier', (r) => tierLabel(r.tier)], ['settlement_seconds', 'Settle (s)', (r) => (fin(r.settlement_seconds) ? r.settlement_seconds.toFixed(1) : '—'), 'n'],
+    ['delivery_days', 'Delivery (d)', (r) => (fin(r.delivery_days) ? r.delivery_days.toFixed(1) : '—'), 'n'], ['ein', 'EIN'], ['irs_status', 'IRS', (r) => irsLabel(r.irs_status)],
+    ['create_tx', 'EscrowCreate', (r) => short(r.create_tx)], ['finish_tx', 'EscrowFinish', (r) => short(r.finish_tx)], ['memo_hash', 'Memo hash', (r) => short(r.memo_hash)], ['id', 'ID'],
+  ];
+  S.x.cols = new Set(['created', 'charity', 'vendor', 'need', 'category', 'state', 'amount_usd', 'rail', 'status', 'tier', 'settlement_seconds']);
+  const has = (v) => v !== '' && v != null;
+  function filtered() {
+    const q = S.x.q.toLowerCase(); const f = S.x.f;
+    return S.records.filter((r) => {
+      if (q && ![r.charity, r.vendor, r.ein, r.create_tx, r.finish_tx, r.cancel_tx, r.need, r.memo_hash, r.id, catLabel(r.category), r.state].some((v) => v && String(v).toLowerCase().includes(q))) return false;
+      if (f.from && dateOnly(r.created) < f.from) return false;
+      if (f.to && dateOnly(r.created) > f.to) return false;
+      if (has(f.min) && !(r.amount_usd >= Number(f.min))) return false;
+      if (has(f.max) && !(r.amount_usd <= Number(f.max))) return false;
+      if (has(f.maxsec) && !(r.settlement_seconds <= Number(f.maxsec))) return false;
+      if (has(f.maxdays) && !(r.delivery_days <= Number(f.maxdays))) return false;
+      for (const k of ['rail', 'status', 'tier', 'category', 'state', 'irs_status']) if (f[k] && r[k] !== f[k]) return false;
+      return true;
+    });
+  }
+  function sortRows(rows) {
+    const k = S.x.sort; const d = S.x.dir;
+    return rows.sort((a, b) => { const x = a[k]; const y = b[k]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))) * d; });
+  }
+  function fillSelect(key, values, label) {
+    const sel = $(`[data-xf="${key}"]`); const cur = sel.value;
+    sel.innerHTML = `<option value="">All</option>${values.map((v) => `<option value="${esc(v)}">${esc(label ? label(v) : v)}</option>`).join('')}`;
+    sel.value = values.includes(cur) ? cur : '';
+    if (!sel.value) delete S.x.f[key];
+  }
+  function renderExplorerFilters() {
+    const uniq = (k) => [...new Set(S.records.map((r) => r[k]).filter(Boolean))].sort();
+    fillSelect('rail', uniq('rail')); fillSelect('status', uniq('status')); fillSelect('category', uniq('category'), catLabel);
+    fillSelect('state', uniq('state')); fillSelect('irs_status', uniq('irs_status'), irsLabel);
+    $('#xCols').innerHTML = XCOLS.map(([k, l]) => `<label><input type="checkbox" data-col="${k}" ${S.x.cols.has(k) ? 'checked' : ''}>${esc(l)}</label>`).join('');
+  }
+  function renderExplorer() {
+    const rows = sortRows(filtered());
+    const cols = XCOLS.filter(([k]) => S.x.cols.has(k));
+    const per = 50; const pages = Math.max(1, Math.ceil(rows.length / per));
+    S.x.page = Math.min(S.x.page, pages - 1);
+    const pageRows = rows.slice(S.x.page * per, S.x.page * per + per);
+    $('#xHead').innerHTML = `<tr>${cols.map(([k, l]) => `<th data-sort="${k}" ${S.x.sort === k ? `data-dir="${S.x.dir}"` : ''}>${esc(l)}</th>`).join('')}</tr>`;
+    $('#xBody').innerHTML = pageRows.length ? pageRows.map((r) => `<tr data-rec="${esc(r.id)}">${cols.map(([k, , fmt, kind]) => `<td class="${kind === 'n' ? 'n' : ''}">${fmt ? (kind === 'html' ? fmt(r) : esc(fmt(r))) : esc(r[k] == null || r[k] === '' ? '—' : r[k])}</td>`).join('')}</tr>`).join('')
+      : `<tr><td colspan="${cols.length || 1}" class="note" style="padding:24px">${S.mode === 'live' && !S.records.length ? 'No live grants yet — Mainnet grants are disabled. Switch to Sandbox or import a dataset.' : 'No records match these filters.'}</td></tr>`;
+    const activeF = Object.values(S.x.f).filter(has).length;
+    $('#xFilterCount').textContent = activeF ? `— ${activeF} active` : '';
+    $('#xCount').textContent = `${num(rows.length)} of ${num(S.records.length)} records · ${usd(sum(rows, (r) => r.amount_usd))} filtered total`;
+    $('#xPage').textContent = `Page ${S.x.page + 1} of ${pages}`;
+    $('#xPrev').disabled = S.x.page === 0; $('#xNext').disabled = S.x.page >= pages - 1;
+  }
+  function openDrawer(id) {
+    const r = S.records.find((x) => x.id === id); if (!r) return;
+    const link = (h) => {
+      if (!h) return '—';
+      if (r.sandbox) return `<span class="mono">${esc(h)}</span> <span class="chip ch">sandbox · not on ledger</span>`;
+      return isHash(h) ? `<a class="mono" href="https://testnet.xrpl.org/transactions/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(h)} ↗</a>` : `<span class="mono">${esc(h)}</span>`;
+    };
+    const kv = (pairs) => `<dl class="kv">${pairs.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
+    $('#drawer').innerHTML = `<div class="rowh"><div><p class="eyebrow" style="margin:0">Transaction · ${esc(r.id)}</p><h2>${esc(r.need || r.id)}</h2></div><button class="btn sm" type="button" id="dClose" aria-label="Close">✕</button></div>
+      ${r.sandbox ? `<div class="msg warn">${esc(SANDBOX_LABEL)}</div>` : ''}
+      <div class="dsec"><h4>Who</h4>${kv([['Charity', esc(r.charity || '—')], ['Vendor (escrow destination)', esc(r.vendor || '—')], ['Funds held by', 'The giver’s own escrow on the XRP Ledger — never VeriChar']])}</div>
+      <div class="dsec"><h4>What · Why · Where</h4>${kv([['Need', esc(r.need || '—')], ['Cause', esc(catLabel(r.category))], ['Location', esc([r.state, r.country].filter(Boolean).join(', ') || '—')]])}</div>
+      <div class="dsec"><h4>When · Time</h4>${kv([['Escrow created', esc(r.created || '—')], ['Delivery verified', esc(r.verified || '—')], ['Settled', esc(r.settled || '—')], ['CancelAfter', esc(r.cancel_after || '—')], ['Delivery cycle', fin(r.delivery_days) ? `${r.delivery_days.toFixed(1)} days` : '—'], ['Settlement after proof', fin(r.settlement_seconds) ? `${r.settlement_seconds.toFixed(1)} s` : '—']])}</div>
+      <div class="dsec"><h4>Money · Cost</h4>${kv([['Amount', `${usd(r.amount_usd, 2)}${fin(r.amount_xrp) ? ` · ${num(r.amount_xrp, 2)} XRP` : ''}`], ['Rail', esc(r.rail)], ['Status', `<span class="st ${esc(r.status)}">${esc(r.status)}</span>`], ['Network fees', fin(r.network_fee_drops) ? `${num(r.network_fee_drops)} drops` : '—']])}</div>
+      <div class="dsec"><h4>XRPL</h4>${kv([['EscrowCreate', link(r.create_tx)], ['EscrowFinish', link(r.finish_tx)], ['EscrowCancel', link(r.cancel_tx)], ['Condition', `<span class="mono">${esc(r.condition_hash || '—')}</span>`], ['Audit memo data hash', `<span class="mono">${esc(r.memo_hash || '—')}</span>`], ['Verification', esc(tierLabel(r.tier))]])}</div>
+      <div class="dsec"><h4>IRS</h4>${kv([['EIN', esc(r.ein || '—')], ['Status', esc(irsLabel(r.irs_status))], ['Latest Form 990', esc(r.form990_year || '—')], ['Check', '<a href="https://apps.irs.gov/app/eos/" target="_blank" rel="noopener noreferrer">IRS Tax Exempt Organization Search ↗</a>']])}</div>`;
+    $('#drawer').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false'); $('#scrim').classList.add('open');
+  }
+  function closeDrawer() { $('#drawer').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true'); $('#scrim').classList.remove('open'); }
+  function exportFiltered(kind) {
+    const rows = sortRows(filtered());
+    if (!rows.length) { toast('Nothing to export'); return; }
+    if (kind === 'csv') download(`verichar-explorer-${S.mode}.csv`, toCsv(rows, PACKET_COLS), 'text/csv');
+    else download(`verichar-explorer-${S.mode}.json`, JSON.stringify({ dataset: datasetLabel(), filters: Object.assign({ q: S.x.q }, S.x.f), count: rows.length, records: rows }, null, 2), 'application/json');
+  }
+
+  // ---------- render all & wiring ----------
+  function renderAll() { renderBanner(); renderOverview(); renderPolicy(); renderIrs(); renderExplorerFilters(); renderExplorer(); }
+  const chipsHtml = (name, checked) => CFG.enums.categories.map((c) => `<label><input type="checkbox" name="${name}" value="${c}" ${checked ? 'checked' : ''}>${esc(catLabel(c))}</label>`).join('');
+  function runImport(name) {
+    try {
+      const r = importDataset($('#importText').value, name);
+      $('#importMsg').textContent = `Loaded ${num(r.rows)} records${r.charities ? ` and ${num(r.charities)} charities for the chooser` : ''}.`;
+      setMode('import');
+    } catch (e) { $('#importMsg').textContent = `Could not import: ${e.message}`; }
+  }
+  function selectTab(name) {
+    const b = $(`nav.tabs [data-tab="${name}"]`); if (!b) return;
+    $$('nav.tabs [data-tab]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    $$('section.tab').forEach((s) => { s.hidden = s.id !== `tab-${name}`; });
+    if (name === 'overview') renderOverview();
+    if (name === 'irs') renderIrs();
+  }
+  function exportMatch(kind) {
+    const m = S.lastMatch; if (!m) return;
+    if (kind === 'json') {
+      const proof = Object.assign({ proof: 'verichar/charity-selection-proof/v1', exported_at: new Date().toISOString() }, m);
+      const body = readMatch(); if (body.candidates) proof.candidates = body.candidates;
+      download(`verichar-selection-${m.selection_hash.slice(0, 12)}.json`, JSON.stringify(proof, null, 2), 'application/json');
+    } else {
+      const rows = m.selected.map((c) => Object.assign({}, c, { audit_seed: m.audit_seed, selection_hash: m.selection_hash, criteria_hash: m.criteria_hash, dataset_hash: m.dataset.dataset_hash, dataset: m.dataset.label }));
+      download(`verichar-selection-${m.selection_hash.slice(0, 12)}.csv`, toCsv(rows, ['rank', 'id', 'name', 'ein', 'category', 'state', 'country', 'irs_status', 'verification_tier', 'need_usd', 'suggested_grant_usd', 'draw_hash', 'audit_seed', 'criteria_hash', 'dataset_hash', 'selection_hash', 'dataset']), 'text/csv');
+    }
+  }
+  function init() {
+    $('#polCats').innerHTML = chipsHtml('pcat', true);
+    $('#mCats').innerHTML = chipsHtml('mcat', false);
+    $('#algoDesc').textContent = C.matchCharities({ audit_seed: 'method', picks: 1 }).algorithm_description;
+    $('#srcLinks').innerHTML = Object.entries(CFG.sources).map(([k, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer"><span>${esc(k.replace(/_/g, ' '))}</span><small>${esc(new URL(u).hostname)} ↗</small></a>`).join('');
+    renderAssumptions();
+    $$('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+    document.addEventListener('click', (e) => {
+      const t = e.target;
+      const g = t.closest('[data-goto-mode]'); if (g) { e.preventDefault(); setMode(g.dataset.gotoMode); return; }
+      const pl = t.closest('[data-plan]'); if (pl) { addToPlan(pl.dataset.plan); return; }
+      const up = t.closest('[data-unplan]'); if (up) { S.plan.splice(Number(up.dataset.unplan), 1); renderPlan(); return; }
+      const rec = t.closest('tr[data-rec]'); if (rec) { openDrawer(rec.dataset.rec); return; }
+      if (t.id === 'dClose' || t.id === 'scrim') closeDrawer();
+      else if (t.id === 'mAll' && S.lastMatch) { S.lastMatch.selected.forEach((c) => addToPlan(c.id, true)); toast('Added to giving plan'); }
+      else if (t.id === 'mJson') exportMatch('json');
+      else if (t.id === 'mCsv') exportMatch('csv');
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+    $$('nav.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => {
+      selectTab(b.dataset.tab);
+      try { history.replaceState(null, '', `#${b.dataset.tab}`); } catch (err) { /* ignore */ }
+    }));
+    if (location.hash) selectTab(location.hash.slice(1));
+    $('#assump').addEventListener('input', (e) => { const k = e.target.dataset.as; if (!k) return; const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) { S.assumptions[k] = v; renderOverview(); } });
+    $$('#dimSeg [data-dim]').forEach((b) => b.addEventListener('click', () => { S.dim = b.dataset.dim; $$('#dimSeg [data-dim]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); renderDist(); }));
+    let pt; $('#policyForm').addEventListener('input', () => { clearTimeout(pt); pt = setTimeout(() => { renderPolicy(); renderIrs(); }, 120); });
+    $('#policyForm').addEventListener('submit', (e) => e.preventDefault());
+    $('#polApi').addEventListener('click', confirmPolicyApi);
+    $('#polExport').addEventListener('click', exportPolicy);
+    $('#polCopy').addEventListener('click', () => {
+      const hsh = S.policyResult && S.policyResult.policy_hash; if (!hsh) { toast('No valid hash yet'); return; }
+      if (navigator.clipboard) navigator.clipboard.writeText(hsh).then(() => toast('Policy hash copied'), () => toast(hsh)); else toast(hsh);
+    });
+    $('#matchForm').addEventListener('submit', runMatch);
+    $('#seedGen').addEventListener('click', () => { const b = new Uint8Array(12); crypto.getRandomValues(b); $('#matchForm').elements.audit_seed.value = `seed-${Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')}`; });
+    $('#planClear').addEventListener('click', () => { S.plan = []; renderPlan(); });
+    $('#planExport').addEventListener('click', () => {
+      if (!S.plan.length) { toast('Plan is empty'); return; }
+      download('verichar-giving-plan.json', JSON.stringify({ plan: 'verichar/giving-plan/v1', generated_at: new Date().toISOString(), network: 'testnet', custody: 'none', policy_hash: (S.policyResult && S.policyResult.policy_hash) || null, total_usd: sum(S.plan, (p) => p.amount_usd), grants: S.plan, note: 'Each grant is executed as your own conditional escrow, signed in your own wallet. VeriChar moves no funds.' }, null, 2), 'application/json');
+    });
+    $('#verifyGo').addEventListener('click', verifyProof);
+    $('#einIn').addEventListener('input', renderEin);
+    $('#packetCsv').addEventListener('click', packetCsv);
+    $('#packetJson').addEventListener('click', packetJson);
+    let xt; $('#xq').addEventListener('input', (e) => { clearTimeout(xt); xt = setTimeout(() => { S.x.q = e.target.value.trim(); S.x.page = 0; renderExplorer(); }, 120); });
+    $('#xFilters').addEventListener('input', (e) => { const k = e.target.dataset.xf; if (!k) return; S.x.f[k] = e.target.value; S.x.page = 0; renderExplorer(); });
+    $('#xReset').addEventListener('click', () => { S.x.f = {}; $$('[data-xf]').forEach((i) => { i.value = ''; }); S.x.page = 0; renderExplorer(); });
+    $('#xCols').addEventListener('change', (e) => { const k = e.target.dataset.col; if (!k) return; if (e.target.checked) S.x.cols.add(k); else S.x.cols.delete(k); renderExplorer(); });
+    $('#xHead').addEventListener('click', (e) => { const th = e.target.closest('th[data-sort]'); if (!th) return; const k = th.dataset.sort; S.x.dir = S.x.sort === k ? -S.x.dir : -1; S.x.sort = k; renderExplorer(); });
+    $('#xPrev').addEventListener('click', () => { S.x.page = Math.max(0, S.x.page - 1); renderExplorer(); });
+    $('#xNext').addEventListener('click', () => { S.x.page += 1; renderExplorer(); });
+    $('#xCsv').addEventListener('click', () => exportFiltered('csv'));
+    $('#xJson').addEventListener('click', () => exportFiltered('json'));
+    $('#importFile').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0]; if (!file) return;
+      if (file.size > 25 * 1024 * 1024) { $('#importMsg').textContent = 'File is over 25 MB.'; return; }
+      const rd = new FileReader(); rd.onload = () => { $('#importText').value = String(rd.result); runImport(file.name); }; rd.readAsText(file);
+    });
+    $('#importGo').addEventListener('click', () => runImport('pasted dataset'));
+    $('#importClear').addEventListener('click', () => { $('#importText').value = ''; S.importedRecords = []; S.importName = ''; S.importedCharities = null; $('#importMsg').textContent = ''; setMode('import'); });
+    $('#importTemplate').addEventListener('click', () => download('verichar-import-template.csv', `${PACKET_COLS.filter((c) => c !== 'sandbox').join(',')}\r\n`, 'text/csv'));
+    let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { renderOverview(); renderIrs(); }, 150); });
+    setMode(S.mode);
+    checkHealth();
+    setInterval(checkHealth, 60000);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+}());
+</script>
+</body>
+</html>
