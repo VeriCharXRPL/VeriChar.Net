@@ -54,6 +54,13 @@ const {
   fetchEscrowFacts,
   readVendorTrustConfig,
 } = require('./vendorVerification');
+const {
+  JsonDepthError,
+  applySecurityHeaders,
+  assertJsonDepth,
+  createRateLimiter,
+  rateLimitHeaders,
+} = require('./securityHeaders');
 
 function hashToken(token) {
   return createHash('sha256').update(token, 'utf8').digest();
@@ -147,6 +154,8 @@ async function readBody(request) {
   }
   const raw = Buffer.concat(chunks).toString('utf8');
   if (!raw) return {};
+  // Deeply nested payloads are refused before parsing: 400 invalid_json_depth.
+  assertJsonDepth(raw);
   try {
     return JSON.parse(raw);
   } catch {
@@ -244,10 +253,45 @@ function createApiServer({
   monitoringEnv = process.env,
   xrplProbe = createXrplProbe({ openTestnetClient }),
   railsEnv = process.env,
+  rateLimiter = createRateLimiter({ env: process.env }),
 } = {}) {
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
+
+  // Every response, including errors, 204 preflights, and 429s, carries the security
+  // headers. Rate limiting runs before any route; unexpected errors answer a generic 500.
   return http.createServer(async (request, response) => {
+    applySecurityHeaders(response);
+    let pathname = '/';
+    try {
+      pathname = new URL(request.url, 'http://localhost').pathname;
+    } catch {
+      return sendJson(response, 400, { error: 'invalid_request' });
+    }
+    if (rateLimiter) {
+      const limit = rateLimiter.check(request, pathname);
+      for (const [name, value] of Object.entries(rateLimitHeaders(limit))) response.setHeader(name, value);
+      if (!limit.allowed) {
+        request.resume();
+        return sendJson(response, 429, { error: 'rate_limited' });
+      }
+    }
+    try {
+      return await handleRequest(request, response);
+    } catch (error) {
+      if (response.headersSent) {
+        response.destroy();
+        return undefined;
+      }
+      if (error instanceof JsonDepthError) {
+        return sendJson(response, 400, { error: 'invalid_json_depth' });
+      }
+      console.error('Unhandled API error.');
+      return sendJson(response, 500, { error: 'internal_error' });
+    }
+  });
+
+  async function handleRequest(request, response) {
     const url = new URL(request.url, 'http://localhost');
     const origin = request.headers.origin;
     if (origin && corsOrigins.includes(origin)) {
@@ -887,7 +931,7 @@ function createApiServer({
       account: lookup.value.result.account_data,
       validatedLedger: lookup.value.result.ledger_index,
     });
-  });
+  }
 }
 
 module.exports = { createApiServer, authenticate };

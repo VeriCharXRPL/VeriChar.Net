@@ -1,0 +1,93 @@
+# VeriChar Privacy Data Map (GDPR / CCPA)
+
+**Status on 30 November 2026: no privacy review by counsel has been started or completed.** This data map was prepared by the founder for counsel to review. It is not legal advice, not a privacy notice, and not a statement that VeriChar complies with GDPR, CCPA/CPRA, or any other law. The `privacy_review` gate in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) stays **Pending sign-off** until counsel reviews it.
+
+VeriChar is a solo-founder project by Briann Salatos (Brianne Salato), the data controller contact for this prototype. VeriChar runs on XRPL Testnet only; no real donations are accepted.
+
+## 1. Where personal data can exist
+
+| Place | Personal data? | Notes |
+| --- | --- | --- |
+| Render Postgres (`api.verichar.net`) | **Yes**, encrypted fields only (section 2) | The only store of applicant contact data |
+| XRP Ledger (Testnet today) | **No personal data written by VeriChar** (section 4) | Hash-only `verichar/*` memos |
+| Git repository | **No** | No PII, seeds, or secrets are committed; `.gitignore` and `assertNoSecretKeys` are backstops |
+| Render environment variables | No personal data | Secrets only (`DATABASE_URL`, `APPLICATION_DATA_KEY`, `TURNSTILE_SECRET_KEY`), plus public oracle keys and addresses |
+| Application logs (Render) | Not by design | API error logs are fixed strings (for example `Application persistence failed.`) with no request bodies. Render's platform request logs may include client IP addresses and paths |
+| In-memory rate limiter | Client IP addresses, transient | Kept in process memory for at most one window (60 s default), never written to disk or the database |
+| Static site (`verichar.net`) | No server-side storage | The form posts to the API; the browser loads Cloudflare Turnstile |
+
+## 2. Postgres inventory (every table in `backend/migrations`)
+
+The schema has four tables. (There are no separate `charity_applications` or `waitlist_signups` tables: charity, vendor, enterprise, and donor waitlist submissions all live in `applications`, distinguished by `kind`.)
+
+| Table | Columns | Personal data | Protection |
+| --- | --- | --- | --- |
+| `applications` | `id`, `kind` (`charity`, `vendor`, `enterprise`, `donor`), `public_name`, `public_summary`, `xrpl_account`, `public_listing`, `status`, `private_data`, `private_nonce`, `private_auth_tag`, `created_at`, `updated_at` | **`private_data`** holds the encrypted JSON `{ organizationName, contactName, contactEmail, website, taxId, xrplAccount, publicSummary, vendorTier? }`. At intake, `public_name`, `public_summary`, and `xrpl_account` are stored empty or null; a reviewer can later publish an organization's public profile for a verified charity that opted into `public_listing` | AES-256-GCM, 12-byte random nonce per record, 16-byte auth tag (`backend/src/applicationData.js`) |
+| `application_status_events` | `id`, `application_id`, `from_status`, `to_status`, `reviewer_id`, `created_at` | `reviewer_id` is an internal reviewer identifier (tenant/principal), not applicant data | Plain; no applicant contact data |
+| `irs_eo_bmf_sync_runs` | `id`, `fetched_at`, `source_urls`, `last_modified`, `checksums`, `record_count` | None | Public-data provenance |
+| `irs_eo_bmf_records` | `ein`, `organization_name`, `state`, `subsection_code`, `deductibility_code`, `source_region`, `sync_id` | Organization data from the public IRS Exempt Organizations Business Master File, not personal data | Public dataset |
+
+**Encryption at rest.** `APPLICATION_DATA_KEY` is a 32-byte key (64 hex characters) set only as a Render secret. `getApplicationDataKey` refuses anything else, and `GET /v1/monitoring/status` reports only the booleans `application_data_key` and `application_data_key_valid`, never the value. Decryption happens only inside reviewer routes that require a bearer token with the `applications:review` scope. Render Postgres also encrypts its storage at the platform level. Honest limit: anyone holding both the database and `APPLICATION_DATA_KEY` (for example, a compromised Render account) could decrypt applicant data.
+
+**Collected only with consent.** `validateApplication` rejects a submission unless `privacyConsent === true`, and only the fields above are kept; unknown fields are dropped.
+
+## 3. Sub-processors
+
+| Sub-processor | Purpose | Data it sees |
+| --- | --- | --- |
+| Render (Render Services, Inc.) | Hosts the static site, the API, and Postgres | Encrypted application records, request metadata (IP, path, time) in platform logs |
+| Cloudflare (in front of Render, and Turnstile) | CDN/proxy for Render services; Turnstile bot check on the application form | Client IP and request metadata; the Turnstile token and the browser signals Turnstile collects. The API sends Cloudflare only the token and the secret (`siteverify`) |
+| U.S. Treasury OFAC, IRS, SAM.gov | Public datasets VeriChar **downloads** | None: VeriChar sends no personal data to them |
+| XRPL Testnet servers (allowlisted in `backend/src/config.js`) | Ledger reads and Testnet writes | Public ledger data only |
+
+Xaman, MoonPay, and Coinbase are **not** sub-processors: VeriChar builds unsigned payloads and adapter descriptions only and sends them no data.
+
+## 4. Proof that VeriChar writes no personal data to the XRPL
+
+1. **Memo format is hash-only by construction.** `buildAuditMemo` in `backend/src/auditMemo.js` emits `MemoType` `verichar/<event>` (from a fixed allowlist), `MemoFormat` `application/json`, and `MemoData` = canonical JSON `{ v: 1, event, codeHash, dataHash }`. `dataHash` is the SHA-256 of canonical off-chain JSON; the off-chain JSON itself is never put on-chain. A 40/64-hex commit hash and a 64-hex digest are the only variable content.
+2. **Secret and personal fields are refused before hashing.** `assertNoSecretKeys` throws on `fulfillment`, `preimage`, `seed`, `secret`, `privateKey`, and similar keys, and an unsupported event name is refused. When a memo is read back, `parseAuditMemo` rejects any payload that is not exactly this hash-only shape.
+3. **Size limit.** The serialized `Memos` field is checked against the 1 KB XRPL limit.
+4. **Tested on live Testnet.** `backend/tests/audit_memo_testnet_test.js` re-reads each memo from the ledger with the `tx` method and checks it decodes to exactly the hash-only payload.
+5. **Credentials.** XLS-70 `CredentialType` is a generic public type; `SECURITY.md` forbids putting EINs or other identifiers in it.
+
+Honest limits for counsel: (a) a donor's own wallet address, escrow amounts, and destinations are public on the XRPL because the donor's own transactions put them there; VeriChar adds no name or contact data to them, but blockchain analysis could link an address to a person; (b) a SHA-256 of a low-entropy value (for example a single EIN) can be guessed by hashing candidates, so the helpers in this repository hash composite records (for example escrow amount, `CancelAfter`, condition, and destination; or dataset hashes, reason codes, and run time) rather than a bare identifier; counsel should confirm this treatment; (c) ledger data cannot be erased.
+
+## 5. Retention windows (proposed, for counsel to confirm)
+
+Automated retention jobs are **not implemented yet**. Proposed windows:
+
+| Data | Proposed retention |
+| --- | --- |
+| `applications` rejected or withdrawn | Delete 12 months after the last status change |
+| `applications` verified (active charity or vendor) | While the organization is active, plus 7 years for audit trail of verification decisions, unless counsel advises otherwise |
+| Donor waitlist (`kind = 'donor'`) | Until the person unsubscribes or asks for deletion, or 24 months after the last update, whichever is first |
+| `application_status_events` | Same as the application it belongs to |
+| IRS EO BMF tables | Replaced on each sync; public data |
+| Rate-limiter IP entries | 60 seconds, in memory only |
+| Render platform logs and Postgres backups | Per Render's plan retention; deleted rows can persist in managed backups until they age out |
+
+## 6. Data subject requests (access, export, deletion)
+
+Until a self-service route exists, requests are handled manually by Brianne Salato:
+
+1. **Receive and verify.** Confirm the requester controls the `contactEmail` on file (reply-to-verify). Log the request date.
+2. **Locate.** A reviewer with `applications:review` lists records with `GET /v1/reviewer/applications` and opens one with `GET /v1/reviewer/applications/{id}` (decrypted in memory only).
+3. **Export (access / portability).** Provide the decrypted `private_data` fields, `kind`, `status`, and timestamps as JSON, sent only to the verified email.
+4. **Delete.** In a Render Postgres shell, inside one transaction:
+   ```sql
+   BEGIN;
+   DELETE FROM application_status_events WHERE application_id = '<uuid>';
+   DELETE FROM applications WHERE id = '<uuid>';
+   COMMIT;
+   ```
+   Then confirm the record no longer appears in the reviewer list. Note that Render backups may hold the row until they expire, and that public ledger data (section 4) cannot be deleted.
+5. **Respond** within the legal deadline (GDPR: one month; CCPA: 45 days), and record the completion date.
+6. **Correction** follows the same verification and is done by a reviewer update.
+
+## 7. Open items for counsel
+
+- Privacy notice text on `verichar.net` and the consent wording behind `privacyConsent`.
+- Lawful basis (consent vs. legitimate interest) for each `kind`.
+- International transfers (Render region `oregon`, Cloudflare global network).
+- Confirm the retention windows in section 5 and approve automating them.
+- Confirm the hash-only memo treatment in section 4.

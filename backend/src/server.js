@@ -2,6 +2,7 @@
 
 const { createApiServer } = require('./api');
 const { runMigrations } = require('./migrate');
+const { createRateLimiter } = require('./securityHeaders');
 
 /**
  * Boot: when DATABASE_URL is set, apply the idempotent SQL migrations first, then listen.
@@ -28,7 +29,12 @@ async function start({
     log('DATABASE_URL is not set; skipping database migrations.');
   }
 
-  const server = createServer();
+  // Security headers are always on; the per-IP rate limiter is on unless RATE_LIMIT_DISABLED=true.
+  const limiter = createRateLimiter({ env });
+  log(limiter
+    ? `Security headers on; rate limiting on (${limiter.generalLimit} requests and ${limiter.postLimit} POSTs per ${limiter.windowMs / 1000}s per client IP).`
+    : 'Security headers on; rate limiting DISABLED (RATE_LIMIT_DISABLED=true).');
+  const server = createServer({ rateLimiter: limiter });
   await new Promise((resolve) => server.listen(port, resolve));
   log(`VeriChar Testnet API listening on port ${port}.`);
   return server;
