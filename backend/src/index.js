@@ -25,4 +25,6 @@ module.exports = {
   escrowAutoCancel: require('./escrowAutoCancel'),
   walletProof: require('./walletProof'),
   waitlistUpdates: require('./waitlistUpdates'),
+  vendorVerification: require('./vendorVerification'),
+  mainnetReadiness: require('./mainnetReadiness'),
 };
