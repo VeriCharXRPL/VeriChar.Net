@@ -23,12 +23,21 @@
  * escrow owner's expired escrows (escrowAutoCancel.findExpiredEscrows) from XRPL Testnet.
  * Read-only: config.js refuses any non-Testnet XRPL_WS_URL.
  *
+ * --sync-ofac (or OFAC_SDN_SYNC_URL set) downloads SDN.CSV, ALT.CSV, and SDN_COMMENTS.CSV
+ * from the official U.S. Treasury OFAC Sanctions List Service (ofacDatasetSync.js) right
+ * before screening, replacing the manifest's OFAC files for this run. OFAC_SDN_SYNC_URL may
+ * point at another official Treasury exports directory (https, Treasury / OFAC hosts only).
+ * Each file's source URL, fetch time, SHA-256, and XRP-address count are added to the report
+ * as `ofacSync`. Any download, HTTP, or format failure fails the run closed (exit 1).
+ *   node src/runScreeningCron.js --manifest screening/manifest.json --sync-ofac --read-ledger
+ *
  * Exit codes for a Render Cron Job: 0 clean, 2 flagged for review, 1 failed closed or error.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { runScheduledScreening, exitCodeFor } = require('./scheduledScreening');
+const { syncOfacLegacyDatasets } = require('./ofacDatasetSync');
 
 const RAW_DATASETS = ['pub78', 'autoRevocation', 'ofacSdn', 'ofacAlt', 'ofacSdnComments', 'samExclusions'];
 
@@ -37,6 +46,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--read-ledger') args.readLedger = true;
+    else if (arg === '--sync-ofac') args.syncOfac = true;
     else if (arg === '--manifest' || arg === '--out' || arg === '--code-hash') {
       const value = argv[i + 1];
       if (!value || value.startsWith('--')) throw new Error(`${arg} needs a value`);
@@ -109,6 +119,7 @@ async function main(argv = process.argv.slice(2), {
   writeFile = fs.writeFileSync,
   readFile = fs.readFileSync,
   ledger,
+  fetchImpl = globalThis.fetch,
 } = {}) {
   try {
     const args = parseArgs(argv);
@@ -116,6 +127,14 @@ async function main(argv = process.argv.slice(2), {
     if (!manifestPath) throw new Error('--manifest (or SCREENING_MANIFEST) is required');
     const codeHash = args.codeHash || env.RENDER_GIT_COMMIT;
     const { manifest, datasets } = loadManifest(manifestPath, { readFile });
+    const syncUrl = typeof env.OFAC_SDN_SYNC_URL === 'string' ? env.OFAC_SDN_SYNC_URL.trim() : '';
+    let ofacSync = null;
+    if (args.syncOfac || syncUrl) {
+      // Fail closed: any OFAC download or format problem throws and the run exits 1.
+      const synced = await syncOfacLegacyDatasets({ fetchImpl, baseUrl: syncUrl || undefined, now });
+      Object.assign(datasets, synced.datasets);
+      ofacSync = synced.sync;
+    }
     let { charities, vendors } = manifest;
     let expiredEscrows = [];
     if (args.readLedger) {
@@ -137,6 +156,8 @@ async function main(argv = process.argv.slice(2), {
       expiredEscrows,
       sweepSubmitter: manifest.sweepSubmitter,
     });
+    // Provenance of the downloaded OFAC files (the screening body and reportHash are unchanged).
+    if (ofacSync) report.ofacSync = ofacSync;
     const serialized = JSON.stringify(report, null, 2);
     if (args.out) writeFile(args.out, `${serialized}\n`);
     log(JSON.stringify({
@@ -146,6 +167,10 @@ async function main(argv = process.argv.slice(2), {
       reportHash: report.reportHash,
       datasetProblems: report.datasetProblems,
       counts: report.counts,
+      ofacSync: ofacSync ? {
+        xrpAddressCount: ofacSync.xrpAddressCount,
+        sha256: Object.fromEntries(Object.entries(ofacSync.files).map(([k, v]) => [k, v.sha256])),
+      } : null,
       out: args.out || null,
     }));
     if (!args.out) log(serialized);
