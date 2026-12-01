@@ -30,4 +30,6 @@ module.exports = {
   vendorRegistryCheck: require('./vendorRegistryCheck'),
   verificationStandards: require('./verificationStandards'),
   enterpriseAnalytics: require('./enterpriseAnalytics'),
+  monitoring: require('./monitoring'),
+  scheduledScreening: require('./scheduledScreening'),
 };

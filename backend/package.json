@@ -7,7 +7,8 @@
     "start": "node src/server.js",
     "test": "node --test tests/*.js",
     "db:migrate": "node src/migrate.js",
-    "irs:sync": "node src/syncIrsRegistry.js"
+    "irs:sync": "node src/syncIrsRegistry.js",
+    "screening:run": "node src/runScreeningCron.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
