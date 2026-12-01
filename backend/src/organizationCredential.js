@@ -231,4 +231,5 @@ module.exports = {
   createOrganizationPermissionedDomain,
   runOrganizationCredentialFlow,
   LSF_ACCEPTED,
+  CREDENTIAL_TYPE,
 };
