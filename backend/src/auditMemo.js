@@ -23,6 +23,8 @@
  *   https://xrpl.org/docs/references/protocol/transactions/types/signerlistset
  *   DepositPreauth also uses the common fields (credential deposit gating):
  *   https://xrpl.org/docs/references/protocol/transactions/types/depositpreauth
+ *   vendor-oracle-attestation / vendor-pod-verified ride on EscrowFinish (two-tier
+ *   vendor verification, vendorVerification.js); still hashes only.
  * - Hex encoding uses xrpl.convertStringToHex / convertHexToString (UTF-8).
  *   Serialized size is measured with xrpl.encode, the binary format in
  *   https://xrpl.org/docs/references/protocol/binary-format
@@ -57,6 +59,8 @@ const ALLOWED_EVENTS = Object.freeze([
   'signer-list-set',
   'account-set',
   'deposit-preauth',
+  'vendor-oracle-attestation',
+  'vendor-pod-verified',
 ]);
 
 const SECRET_DATA_KEYS = new Set([
@@ -436,6 +440,7 @@ module.exports = {
   isUrlAllowed,
   canonicalize,
   hashCanonical,
+  assertNoSecretKeys,
   hexEncodeUtf8,
   hexDecodeUtf8,
   serializedMemosSize,

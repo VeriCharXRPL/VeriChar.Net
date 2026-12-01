@@ -1,0 +1,175 @@
+'use strict';
+
+/**
+ * Mainnet readiness gate. Fail-closed, read-only, and honest.
+ *
+ * Every gate VeriChar must clear before Mainnet can even be considered is listed here
+ * with its evidence. A gate is either `verified_testnet` (built and proven on XRPL
+ * Testnet, with the test that proves it) or `pending_signoff` (needs a legal, audit,
+ * oracle-partner, operational, or founder sign-off that code cannot give itself).
+ *
+ * `ready_for_mainnet` is true only if every gate is well-formed and `verified_testnet`.
+ * Even then this module opens nothing: config.js still accepts only Testnet hosts,
+ * compliance.js still refuses `mainnet`, and the API still answers Mainnet paths with
+ * 404 `network_unavailable`. Turning Mainnet on is a reviewed source change by the
+ * founder after every sign-off, never an environment variable or an API call.
+ * Plain-English version for charities, vendors, and auditors: MAINNET_READINESS.md.
+ */
+
+const { XRPL_WS_URL, ALLOWED_TESTNET_HOSTS } = require('./config');
+const { CLOSED } = require('./compliance');
+
+const STATUSES = Object.freeze(['verified_testnet', 'pending_signoff']);
+const CATEGORIES = Object.freeze(['technical_xrpl', 'security_audit', 'legal_compliance', 'operational_oracle']);
+
+const gate = (id, category, title, status, evidence) => Object.freeze({
+  id, category, title, status, blocker_for_mainnet: true, evidence,
+});
+
+const MAINNET_GATES = Object.freeze([
+  // Technical / XRPL — built and proven on live XRPL Testnet.
+  gate('testnet_e2e_escrow', 'technical_xrpl',
+    'Conditional escrow end to end on Testnet (EscrowCreate, EscrowFinish, EscrowCancel) with hash-only verichar/* audit memos',
+    'verified_testnet',
+    'backend/tests/escrow_test.js; backend/tests/audit_memo_testnet_test.js (live Testnet, memos re-read with the tx method)'),
+  gate('multisig_2of2_disable_master', 'technical_xrpl',
+    '2-of-2 double-oracle SignerListSet and AccountSet asfDisableMaster on the release account; a single oracle signature is rejected (tefBAD_QUORUM)',
+    'verified_testnet',
+    'backend/src/multisig.js; backend/tests/multisig_custody_testnet_test.js'),
+  gate('zero_custody_fulfillment', 'technical_xrpl',
+    'Zero-custody fulfillment sealing: AES-256-GCM bound to the escrow, sealing key split 2-of-2 over GF(256); VeriChar never holds the fulfillment',
+    'verified_testnet',
+    'backend/src/fulfillmentCustody.js; backend/tests/multisig_custody_testnet_test.js'),
+  gate('deposit_auth_preauth', 'technical_xrpl',
+    'DepositAuth plus credential-based DepositPreauth and Permissioned Domain gating',
+    'verified_testnet',
+    'backend/src/depositGating.js; backend/tests/core_gating_testnet_test.js'),
+  gate('permissionless_escrow_cancel', 'technical_xrpl',
+    'Permissionless third-party EscrowCancel after CancelAfter returns XRP to the donor',
+    'verified_testnet',
+    'backend/src/escrowAutoCancel.js; backend/tests/core_gating_testnet_test.js'),
+  gate('two_tier_vendor_verification', 'technical_xrpl',
+    'Two-tier vendor verification: Tier 1 registered-oracle attestations (two roles) and Tier 2 vendor-signed, charity-countersigned proof of delivery, feeding a fail-closed EscrowFinish gate',
+    'verified_testnet',
+    'backend/src/vendorVerification.js; backend/tests/vendorVerification_test.js (live Testnet EscrowCreate, Tier 2 verification, EscrowFinish with a verichar/vendor-pod-verified memo)'),
+  gate('zero_signing_seed_endpoints', 'technical_xrpl',
+    'No API endpoint accepts or returns a signing seed; ledger writes are prepared unsigned or refused (POST /v1/networks/testnet/credentials answers 405)',
+    'verified_testnet',
+    'backend/src/api.js; backend/tests/api_test.js; backend/tests/vendorVerification_test.js'),
+
+  // Security & audit.
+  gate('independent_security_audit', 'security_audit',
+    'Independent security audit of the protocol design and code (escrow, custody, multisig, vendor verification)',
+    'pending_signoff', 'Not started. Requires an independent auditor\'s written report and remediation of findings.'),
+  gate('key_ceremony_signer_custody', 'security_audit',
+    'Key ceremony and hardware (HSM) or equivalent custody for every oracle and multisig signer key, none held by VeriChar',
+    'pending_signoff', 'Not started. Requires a documented, witnessed key ceremony with each independent signer.'),
+  gate('penetration_test', 'security_audit',
+    'External penetration test of verichar.net and api.verichar.net',
+    'pending_signoff', 'Not started. Requires a third-party test report and fixes.'),
+  gate('incident_response_runbook', 'security_audit',
+    'Incident response and revocation runbook (oracle key compromise, credential revocation, signer-list rotation, disclosure)',
+    'pending_signoff', 'Not written. Requires a reviewed runbook and a tabletop exercise.'),
+
+  // Legal & compliance.
+  gate('non_custodial_legal_opinion', 'legal_compliance',
+    'Written legal opinion on money-transmitter status and the non-custodial design',
+    'pending_signoff', 'Not obtained. Requires counsel\'s written opinion.'),
+  gate('charity_verification_signoff', 'legal_compliance',
+    '501(c)(3) verification process sign-off (IRS public-registry checks and reviewer process)',
+    'pending_signoff', 'Not obtained. Requires counsel or tax-adviser sign-off; reviewer status is not an IRS determination.'),
+  gate('sanctions_screening', 'legal_compliance',
+    'OFAC / sanctions screening of donor, charity, and vendor wallets on a documented schedule',
+    'pending_signoff', 'Not implemented. Requires a screening provider, schedule, and counsel review.'),
+  gate('privacy_review', 'legal_compliance',
+    'Privacy review (GDPR / CCPA): data map, retention, notices; confirm nothing personal goes on-chain',
+    'pending_signoff', 'Not obtained. Requires a privacy review by counsel.'),
+
+  // Operational / oracle.
+  gate('live_intake_database_turnstile', 'operational_oracle',
+    'Live database with encrypted application intake and Cloudflare Turnstile in production',
+    'pending_signoff', 'Code merged; production DATABASE_URL, APPLICATION_DATA_KEY, TURNSTILE_SECRET_KEY, migration, and site key still need to be set and checked.'),
+  gate('production_monitoring', 'operational_oracle',
+    'Production monitoring and alerting (API health, ledger monitor, escrow expiry, oracle liveness)',
+    'pending_signoff', 'Not in place. Requires alert routing and an on-call owner.'),
+  gate('oracle_partner_and_pod_pilot', 'operational_oracle',
+    'At least one large-vendor oracle partner (Tier 1) and one small-vendor proof-of-delivery pilot (Tier 2) signed off',
+    'pending_signoff', 'No vendor relationship is claimed. Requires signed partner terms and a completed pilot.'),
+  gate('founder_signoff', 'operational_oracle',
+    'Founder sign-off by Briann Salatos (Brianne Salato) after every other gate is closed',
+    'pending_signoff', 'Given last, in writing, only after all other gates are verified.'),
+]);
+
+function isWellFormed(g) {
+  return Boolean(g)
+    && typeof g.id === 'string' && g.id.length > 0
+    && CATEGORIES.includes(g.category)
+    && STATUSES.includes(g.status)
+    && g.blocker_for_mainnet === true
+    && typeof g.evidence === 'string' && g.evidence.length > 0;
+}
+
+function activeNetworkIsTestnet(wsUrl = XRPL_WS_URL) {
+  try {
+    const { protocol, hostname } = new URL(wsUrl);
+    return protocol === 'wss:' && ALLOWED_TESTNET_HOSTS.has(hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Evaluate readiness. Unknown statuses, malformed gates, or an empty list fail closed.
+ * @param {{ gates?: object[], wsUrl?: string }} [opts]
+ */
+function evaluateMainnetReadiness({ gates = MAINNET_GATES, wsUrl = XRPL_WS_URL } = {}) {
+  const list = Array.isArray(gates) ? gates : [];
+  const ids = new Set();
+  const malformed = [];
+  for (const g of list) {
+    if (!isWellFormed(g) || ids.has(g.id)) malformed.push(g && typeof g.id === 'string' ? g.id : null);
+    else ids.add(g.id);
+  }
+  const pending = list.filter((g) => isWellFormed(g) && g.status !== 'verified_testnet').map((g) => g.id);
+  const verified = list.filter((g) => isWellFormed(g) && g.status === 'verified_testnet').length;
+  const byCategory = Object.fromEntries(CATEGORIES.map((category) => {
+    const inCat = list.filter((g) => g && g.category === category);
+    return [category, {
+      total: inCat.length,
+      verified_testnet: inCat.filter((g) => g.status === 'verified_testnet').length,
+      pending_signoff: inCat.filter((g) => g.status === 'pending_signoff').length,
+    }];
+  }));
+  const testnetOnly = activeNetworkIsTestnet(wsUrl);
+  const ready = list.length > 0 && malformed.length === 0 && pending.length === 0;
+
+  return {
+    ready_for_mainnet: ready,
+    active_network: testnetOnly ? 'testnet' : 'unknown',
+    mainnet_enabled: false,
+    guardrails: {
+      config_testnet_only: testnetOnly,
+      compliance_mainnet_closed: CLOSED.mainnet === false,
+      mainnet_api: '404 network_unavailable',
+      product_doors: '403 compliance_closed',
+      signing_seed_endpoints: 'none',
+    },
+    summary: {
+      total: list.length,
+      verified_testnet: verified,
+      pending_signoff: pending.length,
+      malformed: malformed.length,
+      by_category: byCategory,
+    },
+    blockers: [...pending, ...malformed.filter(Boolean)],
+    gates: list.map((g) => ({ ...g })),
+    note: 'Readiness is a checklist, not a switch. Mainnet stays disabled in source until every gate is signed off and the founder deliberately changes config.js and compliance.js.',
+  };
+}
+
+module.exports = {
+  STATUSES,
+  CATEGORIES,
+  MAINNET_GATES,
+  evaluateMainnetReadiness,
+};

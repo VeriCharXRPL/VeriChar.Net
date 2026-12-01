@@ -204,6 +204,7 @@ module.exports = {
   challengeMessageHex,
   challengeHash,
   signOwnershipChallenge,
+  isPublicKeyHex,
   verifyOwnershipProof,
   ownershipProofAuditData,
 };
