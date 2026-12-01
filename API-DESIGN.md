@@ -154,3 +154,25 @@ GET /v1/enterprise/analytics-schema
 `backend/src/vendorRegistryCheck.js` is the executable VeriChar Verified vendor check: OFAC SDN (business name, DBAs, officers and aliases, payout wallet, using the single OFAC parser in `publicRegistryCheck.js`), the SAM.gov Exclusions public extract (read by header, matched on name, alias, and UEI), optional SAM.gov registration, Secretary of State good standing from an https `.gov` / `.us` source no older than 31 days, a domain-control token, a `walletProof.js` signature bound to the payout address and EIN, and optional licenses. It is fail-closed and returns only hashes and reason codes. It is a library, not an API route.
 
 `GET /v1/enterprise/analytics-schema` (`backend/src/enterpriseAnalytics.js`) describes Corporate & Enterprise Analytics: capabilities with status, the report-line schema (escrow owner and sequence, `EscrowCreate` / `EscrowFinish` / `EscrowCancel` hashes, vendor tier, `verichar/*` memo hashes, salted employee reference hashes), and `live_metrics: null`. `buildProofBundle()` turns a company's own escrow references into a deterministic JSON + CSV proof bundle with per-asset totals (locked, released to vendors, returned to giver) and a bundle hash; it rejects personal-data and secret fields.
+
+## Operational monitoring and scheduled screening
+
+```http
+GET /healthz
+GET /v1/monitoring/status
+GET /v1/monitoring/status?xrpl=skip
+```
+
+`GET /v1/monitoring/status` (`backend/src/monitoring.js`, `evaluateOperationalStatus`) is public and read-only. Anything but `GET` answers `405` (with `Allow: GET`). It answers `200` with `status: "ok"`, or `503` with `status: "degraded"` and a `degraded_by` list. Checks:
+
+- `api`: the process is answering.
+- `network`: the configured XRPL host is on the Testnet allowlist (the `mainnetReadiness.js` guardrails).
+- `database`: `SELECT 1` through the application store when `DATABASE_URL` is set; otherwise `not_configured`, which counts as degraded in production.
+- `xrpl_testnet`: one `server_info` round trip on a fresh Testnet connection, bounded by a 2.5 s timeout and cached for 30 s, so the public endpoint cannot open many ledger connections. `?xrpl=skip` reports it as `skipped`.
+- `config`: booleans only (`database_url`, `application_data_key`, `application_data_key_valid`, `turnstile_secret_key`, `api_tokens`, `vendor_oracle_registry`, `vendor_pod_trusted_receivers`). A JSON list setting counts as configured only when it is a non-empty array. No value, length, or prefix of any setting is ever returned, and probe errors are never echoed.
+- `guardrails`: the same block as `GET /v1/mainnet/readiness`, plus `ready_for_mainnet: false` and `mainnet_enabled: false`.
+
+Use `/healthz` for Render's health check and point an external uptime monitor at both URLs. Setup steps are in the README under "Operations".
+
+`npm run screening:run` (`backend/src/runScreeningCron.js`, `backend/src/scheduledScreening.js`) is a CLI, not an API route. It re-screens charities, vendors, and donor wallets with `evaluatePublicRegistries`, `evaluateVendorRegistries`, and `screenOfac`; decides credential actions with `decideCredentialAction`; and prepares unsigned `CredentialDelete` (`verichar/credential-delete` memo) and `EscrowCancel` (`verichar/escrow-cancel` memo) payloads. It never signs or submits. It is ready to run as a Render Cron Job (exit `0` clean, `2` flagged, `1` failed closed), but it is not scheduled in production yet.
+

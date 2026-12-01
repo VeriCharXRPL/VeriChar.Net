@@ -69,7 +69,7 @@ const MAINNET_GATES = Object.freeze([
     'pending_signoff', 'Not started. Requires a third-party test report and fixes.'),
   gate('incident_response_runbook', 'security_audit',
     'Incident response and revocation runbook (oracle key compromise, credential revocation, signer-list rotation, disclosure)',
-    'pending_signoff', 'Not written. Requires a reviewed runbook and a tabletop exercise.'),
+    'pending_signoff', 'Drafted in INCIDENT_RESPONSE_RUNBOOK.md (not yet reviewed). Still requires an independent review and a completed tabletop exercise.'),
 
   // Legal & compliance.
   gate('non_custodial_legal_opinion', 'legal_compliance',
@@ -80,7 +80,7 @@ const MAINNET_GATES = Object.freeze([
     'pending_signoff', 'Not obtained. Requires counsel or tax-adviser sign-off; reviewer status is not an IRS determination.'),
   gate('sanctions_screening', 'legal_compliance',
     'OFAC / sanctions screening of donor, charity, and vendor wallets on a documented schedule',
-    'pending_signoff', 'Not implemented. Requires a screening provider, schedule, and counsel review.'),
+    'pending_signoff', 'Re-screening runner built (backend/src/scheduledScreening.js, npm run screening:run; tests in backend/tests/scheduledScreening_test.js), report-only. Not yet scheduled in production: still requires automated dataset downloads, a live Render Cron Job, a documented cadence, and counsel review.'),
   gate('privacy_review', 'legal_compliance',
     'Privacy review (GDPR / CCPA): data map, retention, notices; confirm nothing personal goes on-chain',
     'pending_signoff', 'Not obtained. Requires a privacy review by counsel.'),
@@ -91,7 +91,7 @@ const MAINNET_GATES = Object.freeze([
     'pending_signoff', 'Code merged; production DATABASE_URL, APPLICATION_DATA_KEY, TURNSTILE_SECRET_KEY, migration, and site key still need to be set and checked.'),
   gate('production_monitoring', 'operational_oracle',
     'Production monitoring and alerting (API health, ledger monitor, escrow expiry, oracle liveness)',
-    'pending_signoff', 'Not in place. Requires alert routing and an on-call owner.'),
+    'pending_signoff', 'Health probes built (backend/src/monitoring.js, GET /v1/monitoring/status; tests in backend/tests/monitoring_test.js). Not yet live: still requires an external uptime monitor, alert routing, escrow-expiry and oracle-liveness alerts, and an on-call owner.'),
   gate('oracle_partner_and_pod_pilot', 'operational_oracle',
     'At least one large-vendor oracle partner (Tier 1) and one small-vendor proof-of-delivery pilot (Tier 2) signed off',
     'pending_signoff', 'No vendor relationship is claimed. Requires signed partner terms and a completed pilot.'),
