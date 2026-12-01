@@ -139,3 +139,18 @@ POST /v1/networks/testnet/vendor-verification/verify
 - `prepare_escrow_finish: true` with a `finisher` address returns an unsigned `EscrowFinish` (no `Fulfillment`) with a single hash-only `verichar/vendor-oracle-attestation` or `verichar/vendor-pod-verified` memo. The fulfillment custodians add the fulfillment and sign on their own machines.
 
 Both trust lists default to empty, so every release fails closed until they are configured with public keys and addresses only. Replay protection across calls is the caller's job (keep the returned `attestation_hash` / `bundle_hash`); on the ledger, each proof is bound to one escrow, and an escrow can be finished only once. `POST /v1/networks/mainnet/vendor-verification/verify` returns `404 network_unavailable`.
+
+## Verification standards and enterprise analytics schema
+
+Two more public, read-only specs. Both answer `405` (with `Allow: GET`) to anything but `GET`, store nothing, and contain no metrics or personal data.
+
+```http
+GET /v1/verification-standards
+GET /v1/enterprise/analytics-schema
+```
+
+`GET /v1/verification-standards` (`backend/src/verificationStandards.js`) is the machine-readable version of the Charities, Vendors, and Donors sections of verichar.net. It lists, for charities (Open model and VeriChar Verified) and vendors (Open model, VeriChar Verified, Tier 1 `oracle_integrated`, Tier 2 `proof_of_delivery`), exactly what is requested, which public source each check uses (IRS EO BMF / TEOS, Publication 78, Automatic Revocation list, Form 990 series, OFAC SDN, state attorney general and Secretary of State records, SAM.gov entity and exclusions, xrpl.org references), every reason code the automated checks can return, and a `status` for each item: `implemented_testnet`, `reviewer_manual`, `design_rule`, or `roadmap`. Donor programs (conditional escrow, From Dust to Dreams, Yield for Good) are listed with honest limits; Yield for Good is `roadmap` and activates only after the XRPL Lending Protocol has a safety track record and audit and legal sign-off. Fees: 0% VeriChar fee; XRPL network fees only.
+
+`backend/src/vendorRegistryCheck.js` is the executable VeriChar Verified vendor check: OFAC SDN (business name, DBAs, officers and aliases, payout wallet, using the single OFAC parser in `publicRegistryCheck.js`), the SAM.gov Exclusions public extract (read by header, matched on name, alias, and UEI), optional SAM.gov registration, Secretary of State good standing from an https `.gov` / `.us` source no older than 31 days, a domain-control token, a `walletProof.js` signature bound to the payout address and EIN, and optional licenses. It is fail-closed and returns only hashes and reason codes. It is a library, not an API route.
+
+`GET /v1/enterprise/analytics-schema` (`backend/src/enterpriseAnalytics.js`) describes Corporate & Enterprise Analytics: capabilities with status, the report-line schema (escrow owner and sequence, `EscrowCreate` / `EscrowFinish` / `EscrowCancel` hashes, vendor tier, `verichar/*` memo hashes, salted employee reference hashes), and `live_metrics: null`. `buildProofBundle()` turns a company's own escrow references into a deterministic JSON + CSV proof bundle with per-asset totals (locked, released to vendors, returned to giver) and a bundle hash; it rejects personal-data and secret fields.

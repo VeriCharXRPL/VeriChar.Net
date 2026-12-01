@@ -31,7 +31,11 @@ Donors, charities, and vendors — no settlement take-rate on core giving flows.
 
 ## Enterprise SaaS (paid)
 
-Analytics for audits and CSR/impact reporting, tax-compliance workflows, and structured exports. Not legal or tax advice. VeriChar does not file returns.
+Corporate & Enterprise Analytics: verifiable ESG / CSR reporting tied to escrow transactions, credential audit trails, board- and auditor-ready JSON / CSV proof bundles, and (roadmap) employee matching. Not legal or tax advice. VeriChar does not file returns. Schema: `GET /v1/enterprise/analytics-schema`.
+
+## Charities, vendors, and donors
+
+The site's Charities, Vendors, and Donors tabs explain the Open model and the **VeriChar Verified** tier, built on public government records with no paid KYC vendor. `GET /v1/verification-standards` returns the same standard in machine-readable form, with every source, check, reason code, and a status (`implemented_testnet`, `reviewer_manual`, `design_rule`, or `roadmap`). `backend/src/vendorRegistryCheck.js` runs the VeriChar Verified vendor check (OFAC SDN, SAM.gov exclusions, Secretary of State good standing, domain token, and wallet proof). From Dust to Dreams and Yield for Good are roadmap items; Yield for Good activates only after the XRPL Lending Protocol has a safety track record and audit and legal sign-off.
 
 ## XRPL Testnet verification
 
