@@ -409,6 +409,18 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     </div>
     <div class="btns"><button class="cta" type="button" data-track="donor">Join the waitlist as a donor</button></div>
    </div>
+   <div class="card" id="donateAnyCurrency">
+    <h2>Donate in Any Currency (Xaman, On-Ramps &amp; XRP Auto-Bridging)</h2>
+    <p><span class="stat road">Testnet / Adapter Ready — Partner Keys Pending</span></p>
+    <p>Start from a card, a bank account, BTC, ETH, SOL, USDC, RLUSD, or XRP. Every step happens in a wallet you control, and VeriChar never holds your money or your keys.</p>
+    <ol class="check-list">
+     <li><span><b>1. Create or connect your own Xaman wallet</b><small>Xaman (formerly Xumm) keeps your keys on your phone. VeriChar only prepares an unsigned request; you review and sign it in Xaman.</small></span><span class="stat built">Payload builder · Testnet</span></li>
+     <li><span><b>2. Fund your wallet your way</b><small>An on-ramp such as MoonPay or Coinbase Onramp can deliver XRP straight to <em>your own</em> XRPL address, never to a VeriChar account. You can also use XRPL tokens you already hold.</small></span><span class="stat road">Adapter ready · Partner keys pending</span></li>
+     <li><span><b>3. XRPL converts through XRP and locks the gift</b><small>A payment you sign can convert a token such as RLUSD or USD into XRP in one atomic ledger transaction, using paths through the XRP order books, capped by <code>SendMax</code>. Then you sign a conditional <code>EscrowCreate</code> payable only to the verified vendor.</small></span><span class="stat built">Built · Testnet</span></li>
+    </ol>
+    <p class="honest"><b>What is and is not live.</b> These rails run on XRPL Testnet only, and live giving is still closed. VeriChar has no partnership with Xaman, MoonPay, Coinbase, or Ripple, and these adapters stay unconfigured until signed partner accounts and keys exist. On-ramp providers run their own identity checks and fees. VeriChar uses the open XRP Ledger, not Ripple Payments (formerly On-Demand Liquidity), which serves licensed financial institutions. VeriChar escrows XRP today; token escrow (XLS-85) is enabled on the XRP Ledger but is not built into VeriChar yet.</p>
+    <p class="sim">Machine-readable details: <a href="https://api.verichar.net/v1/donation-rails" rel="noopener">api.verichar.net/v1/donation-rails</a> · <a href="DONATION_RAILS.md">DONATION_RAILS.md</a></p>
+   </div>
   </section>
   <section class="view" id="verify" hidden>
    <div class="card">
