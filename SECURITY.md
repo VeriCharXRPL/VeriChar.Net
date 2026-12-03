@@ -94,15 +94,18 @@ Engaged auditors and penetration testers should also read [SECURITY_AUDIT_SCOPE.
 | Testnet-only, fail-closed XRPL endpoint | `backend/src/config.js` |
 | Bearer tokens stored only as SHA-256 hashes; constant-time comparison; per-route scopes (`tenant:read`, `ledger:read`, `applications:review`) | `backend/src/config.js`, `backend/src/api.js` |
 | Security headers on every response, errors included (HSTS, `nosniff`, `X-Frame-Options: DENY`, `default-src 'none'` CSP, `no-referrer`, CORP) | `backend/src/securityHeaders.js` |
+| Static site (`verichar.net`) headers: CSP (`frame-ancestors 'none'`, `object-src 'none'`, allowlisted script, style, font, frame and API hosts), HSTS, `X-Frame-Options: DENY`, `nosniff`, `strict-origin-when-cross-origin`, `Permissions-Policy`; RFC 9116 `/.well-known/security.txt` | `render.yaml`, `.well-known/security.txt`, `backend/tests/staticSiteHeaders_test.js` |
+| Reproducible API build: `npm ci --omit=dev` from the committed lockfile on a pinned Node 22 | `render.yaml`, `backend/package.json` |
+| Wallet-ownership proofs are single use: `/challenge` records each nonce, `/verify` consumes it once and rejects replays and self-built challenges | `backend/src/walletProofNonces.js`, `backend/migrations/003_wallet_proof_nonces.sql` |
 | Per-client-IP sliding-window rate limiting (general and stricter POST budgets), keyed on the edge-supplied client IP, never on `X-Forwarded-For` | `backend/src/securityHeaders.js` |
 | 16 KiB request-body cap; JSON nesting-depth limit checked before parsing; generic error bodies | `backend/src/api.js`, `backend/src/securityHeaders.js` |
 | Cloudflare Turnstile on application intake (action and hostname checked) | `backend/src/api.js` |
 | AES-256-GCM encryption of applicant PII | `backend/src/applicationData.js` |
 | Reviewer status changes are transactional and audit-logged | `backend/src/applicationStore.js`, `backend/migrations/001_applications.sql` |
 | PREIMAGE-SHA-256 only; canonical encoding enforced | `backend/src/condition.js` |
-| Every escrow sets `CancelAfter` | `backend/src/escrow.js` |
+| Every escrow sets `CancelAfter`, at most 365 days out; `FinishAfter`, when set, must be in the future | `backend/src/escrow.js`, `backend/src/donationRails.js` |
 | A transaction counts only if `validated: true` and `tesSUCCESS` | `backend/src/monitor.js` |
-| On-chain audit memos carry hashes only, never personal data | `backend/src/auditMemo.js` |
+| On-chain audit memos carry hashes only, never personal data; a memo lookup is valid only from a validated ledger | `backend/src/auditMemo.js` |
 | Seeds, private keys, preimages, and fulfillments are refused in request bodies | `backend/src/auditMemo.js`, `backend/src/donationRails.js` |
 | Full suite, including live Testnet escrow and multisig tests, on every push to `main` | `.github/workflows/backend-tests.yml` |
 
@@ -124,20 +127,30 @@ Engaged auditors and penetration testers should also read [SECURITY_AUDIT_SCOPE.
 
 ### Known limitations (tracked)
 
-Listed openly so reviewers do not need to rediscover them:
+Listed openly so reviewers do not need to rediscover them.
 
-1. **Wallet-ownership proof replay.** `POST /v1/wallet-proof/verify` is stateless. Challenge nonces are not yet recorded server-side, so a valid proof can be re-verified until it expires. Integrators must enforce single use.
-2. **Vendor release gate.** `POST /v1/networks/testnet/vendor-verification/verify` does not yet keep a replay store, and it evaluates caller-supplied escrow facts unless `verify_on_ledger: true` is set. Its output is advisory: an `EscrowFinish` still needs the real fulfillment.
-3. **Oracle verification** (`backend/src/oracle.js`) is a stub that always refuses release.
-4. **Reviewer tokens** are global (not tenant-scoped), and reads of decrypted applications are not yet audit-logged.
-5. **Fulfillment custody** includes an in-repo GF(2^8) Shamir secret-sharing implementation. We ask reviewers to examine it specifically.
-6. **Transaction lifecycle records.** The ledger helpers wait for validated results and check the final result code, but do not yet persist a transaction hash and `LastLedgerSequence` before submitting, and they report every non-`tesSUCCESS` result as one error. A crash between submit and validation therefore needs manual reconciliation. See [reliable transaction submission](https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission).
-7. **`EscrowFinish` fee under load.** The fee is computed from the reference fee at 330 drops plus 10 drops per 16 bytes of fulfillment ([transaction cost](https://xrpl.org/docs/concepts/transactions/transaction-cost)) and is set explicitly, so it is not raised when the network's open-ledger cost rises. A transaction submitted during fee escalation can be held in the queue until `LastLedgerSequence` passes.
-8. **Multi-signed releases.** The transaction is prepared with a fixed `Sequence` and the library's default `LastLedgerSequence` window (about 20 ledgers). Both oracles must sign inside that window, and any other transaction from the release account invalidates the collected signatures. Tickets are not used yet ([Tickets](https://xrpl.org/docs/concepts/accounts/tickets)).
-9. **Destination account settings.** The code does not yet check the destination for `RequireDest` or `DepositAuth` before building an escrow or an `EscrowFinish` request. If the vendor account requires a destination tag or restricts deposits, release can fail and funds are recoverable only at `CancelAfter` ([DepositAuth](https://xrpl.org/docs/concepts/accounts/depositauth)).
-10. **No maximum `CancelAfter`.** `CancelAfter` is required and validated to be in the future, but there is no upper bound, so a very distant value would keep a donor's funds locked for that long.
-11. **Disable-master pre-flight.** `disableMasterKey` does not first prove that the signer list can sign a transaction, as the XRPL guide recommends ([disable master key pair](https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/disable-master-key-pair)).
-12. **XRPL endpoints.** The API uses one configured Testnet endpoint. Ripple's public servers are documented as not intended for sustained or business use ([public servers](https://xrpl.org/docs/tutorials/public-servers)); Mainnet needs an operated or contracted `rippled`/Clio setup with failover.
+**Fixed (December 2026, covered by offline tests):**
+
+- **Wallet-ownership proof replay.** `POST /v1/wallet-proof/challenge` now records each nonce with the SHA-256 of its challenge until the challenge expires (Postgres `wallet_proof_nonces` when `DATABASE_URL` is set, otherwise in-memory). `POST /v1/wallet-proof/verify` accepts only a server-issued nonce, for that exact challenge, once; replays return `nonce_already_used` and self-built challenges `unknown_nonce`. A bad signature never consumes a nonce. If the nonce store is unavailable, both routes fail closed with `503`.
+- **`EscrowFinish` fee under load.** `finishEscrow` no longer sets `Fee` before autofill, so xrpl.js applies its load-aware fee; the result is then raised to at least the [transaction cost](https://xrpl.org/docs/concepts/transactions/transaction-cost) fulfillment minimum (reference fee × (33 + fulfillment bytes ÷ 16)), and an optional `maxFeeDrops` ceiling refuses to sign above it.
+- **Destination account settings.** When `verify_on_ledger: true` and `prepare_escrow_finish: true`, the vendor release gate reads the escrow destination's flags from the validated ledger and, if [DepositAuth](https://xrpl.org/docs/concepts/accounts/depositauth) is on, requires a validated `deposit_authorized` for the finisher; otherwise it fails closed (`destination_deposit_auth_blocks_finisher`) and hands out no `EscrowFinish`. The Xaman `EscrowCreate` builder accepts `check_destination: true` to refuse a missing `DestinationTag` when the destination requires one (`destination_tag_required`). Responses state whether `destination_checks` ran on-ledger.
+- **`CancelAfter` upper bound.** `CancelAfter` may be at most 365 days in the future (`MAX_CANCEL_AFTER_SECONDS`), and `FinishAfter`, when set, must be in the future and before `CancelAfter`.
+- **Disable-master pre-flight.** `disableMasterKey` now always runs `assertAlternativeSigningReady` first: from the validated ledger it requires a regular key or a signer list whose weights can reach the quorum, refuses if the master key is already disabled, and, when `expectedSignerList` / `expectedRegularKey` are given, requires an exact match. Nothing is signed if a check fails.
+- **Audit-memo finality.** `fetchAndVerifyAuditMemo` reports `valid: true` only when the transaction is from a validated ledger (`transaction_not_validated` otherwise).
+- **Static site headers and build.** See the controls table above. The four live-Testnet test files are also gated behind `RUN_LIVE_TESTNET=1`, so `npm test` passes offline.
+
+**Still open (must be closed or explicitly accepted before Mainnet):**
+
+1. **Transaction lifecycle records.** The ledger helpers wait for validated results and check the final result code, but do not yet persist a transaction hash and `LastLedgerSequence` before submitting, and they report every non-`tesSUCCESS` result as one error. A crash between submit and validation therefore needs manual reconciliation. See [reliable transaction submission](https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission).
+2. **Multi-signed releases.** The transaction is prepared with a fixed `Sequence` and the library's default `LastLedgerSequence` window (about 20 ledgers). Both oracles must sign inside that window, and any other transaction from the release account invalidates the collected signatures. Tickets are not used yet ([Tickets](https://xrpl.org/docs/concepts/accounts/tickets)).
+3. **XRPL endpoints.** The API uses one configured Testnet endpoint and opens a connection per request. Ripple's public servers are documented as not intended for sustained or business use ([public servers](https://xrpl.org/docs/tutorials/public-servers)); Mainnet needs an operated or contracted `rippled`/Clio setup with failover.
+4. **Vendor release gate replay store.** `POST /v1/networks/testnet/vendor-verification/verify` does not yet keep a replay store for attestations and delivery bundles, and it evaluates caller-supplied escrow facts unless `verify_on_ledger: true` is set (destination checks run only on-ledger). Its output is advisory: an `EscrowFinish` still needs the real fulfillment.
+5. **Signing proof before disabling the master key.** The pre-flight proves the alternative signers are configured as expected, not that their holders can sign. A signed test transaction from the alternative signers remains an operator step in the key ceremony ([disable master key pair](https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/disable-master-key-pair)).
+6. **Destination checks under credential-based preauthorization.** `deposit_authorized` is queried without `credentials`, so a finisher authorized only through XLS-70 credentials is refused (fail closed) until credential IDs are passed through.
+7. **Static site CSP** still needs `'unsafe-inline'` for inline `<script>` and `<style>` blocks, and allows the Tailwind Play CDN for `demo.html`. Moving inline scripts to files (or hashes) and replacing the CDN with a pre-built stylesheet would tighten it.
+8. **Oracle verification** (`backend/src/oracle.js`) is a stub that always refuses release.
+9. **Reviewer tokens** are global (not tenant-scoped), and reads of decrypted applications are not yet audit-logged.
+10. **Fulfillment custody** includes an in-repo GF(2^8) Shamir secret-sharing implementation. We ask reviewers to examine it specifically.
 
 ---
 
@@ -155,7 +168,7 @@ Listed openly so reviewers do not need to rediscover them:
 - [ ] CORS: exact origins only; no credentialed wildcard.
 - [ ] Rate limiter client-IP source and bypass attempts (`X-Forwarded-For`, header injection).
 - [ ] Body-size and JSON-depth limits; error responses leak no internals.
-- [ ] Wallet-proof and vendor-gate replay behavior (known limitations 1 and 2).
+- [ ] Wallet-proof single-use nonces (`walletProofNonces.js`) and vendor-gate replay behavior (open limitation 4).
 - [ ] Testnet-only enforcement (`config.js`) and closed product doors (`compliance.js`).
 
 **Data protection**
@@ -190,7 +203,7 @@ Not done. Do not market these as live. The live gate list is served at `GET http
 3. Key ceremony for oracle and release accounts ([KEY_CEREMONY_PROTOCOL.md](./KEY_CEREMONY_PROTOCOL.md)).
 4. Incident response tested ([INCIDENT_RESPONSE_RUNBOOK.md](./INCIDENT_RESPONSE_RUNBOOK.md)).
 5. Counsel sign-off on the regulatory gates below.
-6. Close the XRPL operational items in Known limitations 6 to 12: persisted transaction lifecycle records, load-aware fees, Tickets and a longer signing window for multi-signed releases, destination-account pre-checks, a `CancelAfter` upper bound, a signing pre-flight before disabling a master key, and redundant XRPL servers you operate or contract.
+6. Close the remaining XRPL operational items in the open Known limitations 1 to 5: persisted transaction lifecycle records, Tickets and a longer signing window for multi-signed releases, redundant XRPL servers you operate or contract, a vendor-gate replay store, and a witnessed signing test before disabling a master key. (Load-aware `EscrowFinish` fees, destination-account pre-checks, a `CancelAfter` upper bound, and the master-key configuration pre-flight are done.)
 
 ## Regulatory gates (Illinois)
 

@@ -129,7 +129,8 @@ Base URL: `https://api.verichar.net`. All responses are JSON and carry strict se
 | Access | Routes |
 |---|---|
 | Public, read-only | `GET /healthz`, `/v1/public/charities`, `/v1/waitlist/milestones`, `/v1/mainnet/readiness`, `/v1/monitoring/status`, `/v1/verification-standards`, `/v1/donation-rails`, `/v1/enterprise/analytics-schema`, `/v1/enterprise/portal-config` |
-| Public, stateless (nothing stored or signed) | `POST /v1/enterprise/policy/validate`, `/v1/enterprise/charity-matcher`, `/v1/networks/testnet/xaman/escrow-payload` (unsigned payload, never posted), `/v1/networks/testnet/vendor-verification/verify`, `/v1/wallet-proof/challenge`, `/v1/wallet-proof/verify` |
+| Public, stateless (nothing stored or signed) | `POST /v1/enterprise/policy/validate`, `/v1/enterprise/charity-matcher`, `/v1/networks/testnet/xaman/escrow-payload` (unsigned payload, never posted), `/v1/networks/testnet/vendor-verification/verify` |
+| Public, single-use nonce (only the nonce and challenge hash are stored, until expiry) | `POST /v1/wallet-proof/challenge`, `/v1/wallet-proof/verify` |
 | Public, bot-protected (Turnstile) | `POST /v1/applications` |
 | Bearer token, `ledger:read` / `tenant:read` | `GET /v1/tenant`, `/v1/networks/testnet/accounts/{address}[/gating\|/expired-escrows]`, `/v1/networks/testnet/credentials` |
 | Bearer token, `applications:review` | `GET /v1/reviewer/applications[/{id}[/irs-status\|/update-preview]]`, `POST /v1/reviewer/applications/{id}/status` |
