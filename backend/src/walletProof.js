@@ -23,8 +23,10 @@
  *
  * Honest limits: the proof shows control of the key pair whose address is the account's
  * master address. An account that signs only with a regular key or a signer list (or has
- * disabled its master key) cannot prove ownership this way. The verifier is stateless:
- * the caller must store each nonce and accept it once, so a proof cannot be replayed.
+ * disabled its master key) cannot prove ownership this way. This verifier is stateless;
+ * single use is enforced by the API: `/v1/wallet-proof/challenge` records each nonce it
+ * issues, and `/v1/wallet-proof/verify` consumes it once (walletProofNonces.js). Any other
+ * caller of verifyOwnershipProof must store each nonce and accept it once.
  */
 
 const { createHash, randomBytes } = require('node:crypto');

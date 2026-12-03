@@ -114,6 +114,12 @@ describe('buildXamanEscrowPayload', () => {
     assert.equal(code(() => rails.buildXamanEscrowPayload(escrowParams({ cancelAfter: undefined }))), 'invalid_cancel_after');
     assert.equal(code(() => rails.buildXamanEscrowPayload(escrowParams({ cancelAfter: NOW_RIPPLE - 1 }))), 'invalid_cancel_after');
     assert.equal(code(() => rails.buildXamanEscrowPayload(escrowParams({ finishAfter: NOW_RIPPLE + 8 * 86400 }))), 'invalid_finish_after');
+    // X-6: CancelAfter upper bound, and FinishAfter must be in the future when set.
+    const maxCancel = NOW_RIPPLE + rails.MAX_CANCEL_AFTER_SECONDS;
+    assert.equal(code(() => rails.buildXamanEscrowPayload(escrowParams({ cancelAfter: maxCancel + 1 }))), 'invalid_cancel_after');
+    assert.equal(rails.buildXamanEscrowPayload(escrowParams({ cancelAfter: maxCancel })).txjson.CancelAfter, maxCancel);
+    assert.equal(code(() => rails.buildXamanEscrowPayload(escrowParams({ finishAfter: NOW_RIPPLE }))), 'invalid_finish_after');
+    assert.equal(code(() => rails.buildXamanEscrowPayload(escrowParams({ finishAfter: NOW_RIPPLE - 60 }))), 'invalid_finish_after');
     assert.equal(code(() => rails.buildXamanEscrowPayload(escrowParams({ returnUrl: 'http://verichar.net' }))), 'invalid_return_url');
     assert.equal(code(() => rails.buildXamanEscrowPayload(escrowParams({ identifier: 'has spaces and personal data' }))), 'invalid_identifier');
     assert.equal(code(() => rails.buildXamanEscrowPayload(escrowParams({ txblob: 'ABCD' }))), 'unknown_field');
