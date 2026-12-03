@@ -4,6 +4,8 @@
 
 **Verifiable charity on chain. Proof before payment.**
 
+**Brianne Salato — Founder & Architect**
+
 VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XRPL). A donor's gift is locked in a native XRPL conditional escrow that pays a vendor for a specific listed need. Funds release only after the invoice and proof of delivery check out, and they are refundable to the donor if that never happens. The charity never freely controls the cash, and VeriChar never holds funds, keys, or fulfillments.
 
 > **Status: XRPL Testnet prototype.** No real donations, no Mainnet funds. Mainnet is disabled in source (`backend/src/config.js` refuses any non-Testnet endpoint, and the product "doors" in `backend/src/compliance.js` are closed). The public site's giving flow is a simulation. **No independent security audit has been completed yet.** Scope packet: [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md).
@@ -164,7 +166,7 @@ All settings are environment variables. See [`backend/.env.example`](./backend/.
 
 ## Security and vulnerability disclosure
 
-Please report suspected vulnerabilities privately to **VeriChar@proton.me**. Do not open a public issue. Our disclosure policy, threat model, trust boundaries, and in-scope checklist for reviewers are in **[SECURITY.md](./SECURITY.md)**.
+Please report suspected vulnerabilities privately to **VeriChar@proton.me**, or to **vericharonchain@outlook.com**. Do not open a public issue. Our disclosure policy, threat model, trust boundaries, and in-scope checklist for reviewers are in **[SECURITY.md](./SECURITY.md)**.
 
 ## Documentation index
 
@@ -197,7 +199,8 @@ Apache License 2.0. See [LICENSE](./LICENSE).
 
 ## Links
 
+- Founder: Brianne Salato — Founder & Architect
 - Site: [verichar.net](https://verichar.net) · Enterprise: [verichar.net/enterprise](https://verichar.net/enterprise)
 - X: [@VeriCharOnChain](https://x.com/VeriCharOnChain)
-- Contact: VeriChar@proton.me
+- Contact: VeriChar@proton.me · vericharonchain@outlook.com
 - XRPL documentation: [xrpl.org](https://xrpl.org)

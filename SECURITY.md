@@ -2,6 +2,8 @@
 
 # Security Policy
 
+**Brianne Salato — Founder & Architect**
+
 VeriChar is an **XRPL Testnet prototype**. No real funds move, and Mainnet is disabled in source. We still treat security reports seriously, because the design is meant to carry real charitable funds after independent review.
 
 **Not legal advice. Not a claim of legal immunity.** These controls reduce custody and fraud surface. They do not cancel statutes, contracts, or liability.
@@ -10,7 +12,7 @@ VeriChar is an **XRPL Testnet prototype**. No real funds move, and Mainnet is di
 
 ## Reporting a vulnerability
 
-**Email: [VeriChar@proton.me](mailto:VeriChar@proton.me)**. Please use the subject line `SECURITY: <short summary>`.
+**Primary email: [VeriChar@proton.me](mailto:VeriChar@proton.me)**. Secondary: [vericharonchain@outlook.com](mailto:vericharonchain@outlook.com). Please use the subject line `SECURITY: <short summary>`.
 
 Please include:
 - the affected component (file path, route, or URL) and commit hash if known;
@@ -210,4 +212,4 @@ The application does not process charitable contributions or hold charitable pro
 
 ---
 
-Contact: **VeriChar@proton.me** · Repository: `github.com/VeriCharXRPL/VeriChar.Net`
+**Brianne Salato — Founder & Architect** · Contact: **VeriChar@proton.me** · **vericharonchain@outlook.com** · X: [@VeriCharOnChain](https://x.com/VeriCharOnChain) · Site: [verichar.net](https://verichar.net) · Repository: `github.com/VeriCharXRPL/VeriChar.Net`
