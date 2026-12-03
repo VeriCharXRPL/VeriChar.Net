@@ -404,7 +404,9 @@ function verifyAuditMemo(memoOrMemos, { data, codeHash, event } = {}) {
 
 /**
  * Look up a validated transaction by hash (tx command, api_version 2) and
- * verify its VeriChar audit memo.
+ * verify its VeriChar audit memo. Fails closed: a result that is not from a
+ * validated ledger is never reported as valid (xrpl.org, Finality of Results:
+ * only `validated: true` is final), and carries reason `transaction_not_validated`.
  */
 async function fetchAndVerifyAuditMemo(client, hash, expected = {}) {
   if (!hash || typeof hash !== 'string') {
@@ -421,10 +423,14 @@ async function fetchAndVerifyAuditMemo(client, hash, expected = {}) {
     throw new Error('tx lookup did not return Memos');
   }
   const verification = verifyAuditMemo(memos, expected);
+  const validated = response.result.validated === true;
+  const reasons = validated ? verification.reasons : [...verification.reasons, 'transaction_not_validated'];
   return {
     ...verification,
+    valid: verification.valid && validated,
+    reasons,
     hash: response.result.hash || hash,
-    validated: response.result.validated === true,
+    validated,
     memos,
     tx: response.result,
   };
