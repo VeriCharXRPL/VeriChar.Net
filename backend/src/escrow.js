@@ -14,6 +14,10 @@ const { xrpl } = require('./client');
 const { generateConditionPair, validateFulfillment } = require('./condition');
 const { attachAuditMemo } = require('./auditMemo');
 
+// Policy ceiling for CancelAfter (xrpl.org Escrow: funds stay locked until CancelAfter).
+// Matches donationRails.MAX_CANCEL_AFTER_SECONDS; Mainnet value to be confirmed with counsel.
+const MAX_CANCEL_AFTER_SECONDS = 365 * 24 * 60 * 60;
+
 /**
  * Create a conditional XRP escrow.
  *
@@ -52,6 +56,9 @@ async function createConditionalEscrow(client, senderWallet, opts) {
   }
   if (!cancelAfterSeconds || cancelAfterSeconds < 1) {
     throw new Error('cancelAfterSeconds must be >= 1 (every escrow needs CancelAfter)');
+  }
+  if (cancelAfterSeconds > MAX_CANCEL_AFTER_SECONDS) {
+    throw new Error(`cancelAfterSeconds must be <= ${MAX_CANCEL_AFTER_SECONDS} (365 days)`);
   }
 
   let condition = providedCondition;
@@ -130,8 +137,44 @@ function escrowFinishFeeDrops(fulfillmentHex, referenceFeeDrops = '10') {
 }
 
 /**
+ * Pick the EscrowFinish fee: the larger of the load-aware fee xrpl.js autofill computed
+ * and the xrpl.org fulfillment minimum, refusing anything above an explicit ceiling.
+ * Pure function so the policy is testable offline.
+ *
+ * xrpl.org (Transaction Cost): the open-ledger cost rises with load, and an EscrowFinish
+ * with a fulfillment costs at least reference_fee * (33 + fulfillment_bytes / 16).
+ * https://xrpl.org/docs/concepts/transactions/transaction-cost
+ *
+ * @param {string} autofilledFeeDrops - Fee from client.autofill (load-aware)
+ * @param {string} minFeeDrops - escrowFinishFeeDrops(...) at the current reference fee
+ * @param {string} [maxFeeDrops] - optional ceiling; above it the finish is refused
+ * @returns {string} fee in drops
+ */
+function resolveEscrowFinishFee(autofilledFeeDrops, minFeeDrops, maxFeeDrops) {
+  for (const [name, value] of [['autofilledFeeDrops', autofilledFeeDrops], ['minFeeDrops', minFeeDrops]]) {
+    if (!/^\d+$/.test(String(value)) || BigInt(value) <= 0n) {
+      throw new Error(`${name} must be a positive integer string.`);
+    }
+  }
+  const autofilled = BigInt(autofilledFeeDrops);
+  const minimum = BigInt(minFeeDrops);
+  const fee = autofilled > minimum ? autofilled : minimum;
+  if (maxFeeDrops !== undefined && maxFeeDrops !== null) {
+    if (!/^\d+$/.test(String(maxFeeDrops)) || BigInt(maxFeeDrops) <= 0n) {
+      throw new Error('maxFeeDrops must be a positive integer string.');
+    }
+    if (fee > BigInt(maxFeeDrops)) {
+      throw new Error(`EscrowFinish fee ${fee} drops exceeds the ${maxFeeDrops}-drop ceiling`);
+    }
+  }
+  return fee.toString();
+}
+
+/**
  * Finish a conditional escrow by supplying the fulfillment.
- * Fee is set explicitly to at least the xrpl.org EscrowFinish-with-fulfillment minimum.
+ * Fee is left to xrpl.js autofill (load-aware, includes the fulfillment surcharge) and
+ * then floored at the xrpl.org EscrowFinish-with-fulfillment minimum. An optional
+ * `maxFeeDrops` ceiling refuses to sign when network load pushes the fee above it.
  *
  * @param {xrpl.Client} client
  * @param {xrpl.Wallet} finisherWallet - pays the fee
@@ -140,6 +183,7 @@ function escrowFinishFeeDrops(fulfillmentHex, referenceFeeDrops = '10') {
  * @param {number} opts.offerSequence
  * @param {string} opts.condition
  * @param {string} opts.fulfillment - secret; never log
+ * @param {string} [opts.maxFeeDrops] - optional fee ceiling in drops
  * @param {{ codeHash: string, data?: object }} [opts.audit] - optional on-chain audit memo (hashes only)
  * @returns {Promise<object>}
  */
@@ -164,7 +208,6 @@ async function finishEscrow(client, finisherWallet, opts) {
     OfferSequence: offerSequence,
     Condition: condition,
     Fulfillment: fulfillment,
-    Fee: minFee,
   }, opts.audit && {
     codeHash: opts.audit.codeHash,
     data: opts.audit.data ?? {
@@ -176,11 +219,9 @@ async function finishEscrow(client, finisherWallet, opts) {
 
   xrpl.validate(tx);
 
+  // No explicit Fee: xrpl.js only computes its load-aware fee when Fee is absent.
   const prepared = await client.autofill(tx);
-  // Keep explicit minimum if autofill returned something lower
-  if (BigInt(prepared.Fee) < BigInt(minFee)) {
-    prepared.Fee = minFee;
-  }
+  prepared.Fee = resolveEscrowFinishFee(prepared.Fee, minFee, opts.maxFeeDrops);
 
   const signed = finisherWallet.sign(prepared);
   const result = await client.submitAndWait(signed.tx_blob);
@@ -243,8 +284,10 @@ async function cancelEscrow(client, cancelerWallet, opts) {
 }
 
 module.exports = {
+  MAX_CANCEL_AFTER_SECONDS,
   createConditionalEscrow,
   finishEscrow,
   cancelEscrow,
   escrowFinishFeeDrops,
+  resolveEscrowFinishFee,
 };
