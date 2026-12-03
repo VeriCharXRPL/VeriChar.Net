@@ -159,24 +159,7 @@ async function submitSignerListSet(client, wallet, opts) {
   return submitSingleSigned(client, wallet, buildSignerListSetTx(opts), 'SignerListSet');
 }
 
-/**
- * Disable the master key so the signer list is the only way to authorize the
- * release account. xrpl.org: must be signed by the master key, after a signer list exists.
- */
-async function disableMasterKey(client, wallet, { audit } = {}) {
-  const tx = attachAuditMemo({
-    TransactionType: 'AccountSet',
-    Account: wallet.address,
-    SetFlag: xrpl.AccountSetAsfFlags.asfDisableMaster,
-  }, audit && {
-    codeHash: audit.codeHash,
-    data: audit.data ?? { account: wallet.address, setFlag: 'asfDisableMaster' },
-  }, 'account-set');
-  xrpl.validate(tx);
-  return submitSingleSigned(client, wallet, tx, 'AccountSet asfDisableMaster');
-}
-
-/** Read the validated signer list and master-key flag of an account. */
+/** Read the validated signer list, regular key, and master-key flag of an account. */
 async function getSigningSetup(client, account) {
   assertAddress(account, 'account');
   const response = await client.request({
@@ -189,12 +172,88 @@ async function getSigningSetup(client, account) {
   const result = response.result;
   const list = result.signer_lists?.[0] || result.account_data?.signer_lists?.[0] || null;
   return {
+    validated: result.validated === true,
     disableMasterKey: result.account_flags?.disableMasterKey === true,
+    regularKey: typeof result.account_data?.RegularKey === 'string' ? result.account_data.RegularKey : null,
     signerQuorum: list ? list.SignerQuorum : null,
     signers: list
       ? list.SignerEntries.map((e) => ({ account: e.SignerEntry.Account, weight: e.SignerEntry.SignerWeight }))
       : [],
   };
+}
+
+function sameSignerList(actual, expected) {
+  if (actual.signerQuorum !== expected.signerQuorum) return false;
+  if (actual.signers.length !== expected.signers.length) return false;
+  const want = new Map(expected.signers.map((s) => [s.account, s.weight]));
+  return actual.signers.every((s) => want.get(s.account) === s.weight);
+}
+
+/**
+ * Pre-flight before asfDisableMaster (xrpl.org, Disable Master Key Pair: confirm another
+ * way to sign exists and works before locking the master key). Reads the validated
+ * ledger and throws unless a regular key or a satisfiable signer list is in place.
+ * When expectedSignerList / expectedRegularKey are given, the on-ledger setup must match
+ * them exactly, so a stale or tampered signer list is never locked in.
+ *
+ * Honest limit: this proves the alternative is configured as expected, not that its
+ * holders can sign. A signed test transaction from the alternative signers is still the
+ * operator's job before Mainnet (see KEY_CEREMONY_PROTOCOL.md).
+ *
+ * @param {xrpl.Client} client
+ * @param {string} account
+ * @param {{ expectedSignerList?: { signerQuorum: number, signers: { account: string, weight: number }[] },
+ *   expectedRegularKey?: string }} [opts]
+ * @returns {Promise<object>} the validated signing setup
+ */
+async function assertAlternativeSigningReady(client, account, { expectedSignerList, expectedRegularKey } = {}) {
+  const setup = await getSigningSetup(client, account);
+  if (!setup.validated) {
+    throw new Error('master-key pre-flight: account_info is not from a validated ledger');
+  }
+  if (setup.disableMasterKey) {
+    throw new Error('master-key pre-flight: master key is already disabled');
+  }
+  const totalWeight = setup.signers.reduce((sum, s) => sum + s.weight, 0);
+  const signerListUsable = setup.signerQuorum !== null && setup.signerQuorum > 0
+    && setup.signers.length > 0 && totalWeight >= setup.signerQuorum
+    && !setup.signers.some((s) => s.account === account);
+  const regularKeyUsable = setup.regularKey !== null && setup.regularKey !== account;
+  if (!signerListUsable && !regularKeyUsable) {
+    throw new Error('master-key pre-flight: no regular key or satisfiable signer list on the validated ledger');
+  }
+  if (expectedSignerList) {
+    if (!signerListUsable || !sameSignerList(setup, expectedSignerList)) {
+      throw new Error('master-key pre-flight: on-ledger signer list does not match the expected list');
+    }
+  }
+  if (expectedRegularKey !== undefined) {
+    assertAddress(expectedRegularKey, 'expectedRegularKey');
+    if (setup.regularKey !== expectedRegularKey) {
+      throw new Error('master-key pre-flight: on-ledger regular key does not match the expected key');
+    }
+  }
+  return setup;
+}
+
+/**
+ * Disable the master key so the signer list is the only way to authorize the
+ * release account. xrpl.org: must be signed by the master key, after a signer list exists.
+ * Always runs assertAlternativeSigningReady first; nothing is signed if it fails.
+ */
+async function disableMasterKey(client, wallet, { audit, expectedSignerList, expectedRegularKey } = {}) {
+  if (!wallet || typeof wallet.address !== 'string') throw new Error('wallet is required');
+  await assertAlternativeSigningReady(client, wallet.address, { expectedSignerList, expectedRegularKey });
+  const tx = attachAuditMemo({
+    TransactionType: 'AccountSet',
+    Account: wallet.address,
+    SetFlag: xrpl.AccountSetAsfFlags.asfDisableMaster,
+  }, audit && {
+    codeHash: audit.codeHash,
+    data: audit.data ?? { account: wallet.address, setFlag: 'asfDisableMaster' },
+  }, 'account-set');
+  xrpl.validate(tx);
+  return submitSingleSigned(client, wallet, tx, 'AccountSet asfDisableMaster');
 }
 
 /**
@@ -345,6 +404,7 @@ module.exports = {
   buildSignerListSetTx,
   submitSignerListSet,
   disableMasterKey,
+  assertAlternativeSigningReady,
   getSigningSetup,
   calculateMultisigFeeDrops,
   prepareMultisigTx,

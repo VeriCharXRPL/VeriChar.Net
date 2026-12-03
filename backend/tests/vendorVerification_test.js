@@ -522,3 +522,147 @@ describe('vendor verification on live XRPL Testnet', { skip: !LIVE && 'set RUN_L
     assert.equal(await vv.fetchEscrowFacts(client, { owner: liveDonor.address, sequence: created.sequence }), null);
   });
 });
+
+describe('vendor destination DepositAuth / RequireDest pre-checks (X-4, offline)', () => {
+  const gating = require('../src/depositGating');
+  const token = 'test-token-ledger-reader-x4-0123456789abcdef';
+  let server;
+  let baseUrl;
+  let destinationFlags = 0;
+  let preauthorized = false;
+  let accountMissing = false;
+
+  before(async () => {
+    server = createApiServer({
+      tokenRecords: [{ keyHash: sha(token), tenantId: 'tenant-a', scopes: ['ledger:read'] }],
+      vendorTrust: { oracleRegistry: vv.normalizeOracleRegistry(registry), trustedReceivers: new Set([charity.address]) },
+      codeHash: CODE_HASH,
+      now: () => NOW,
+      rateLimiter: null,
+      openTestnetClient: async () => ({
+        request: async (request) => {
+          if (request.command === 'ledger_entry') {
+            return {
+              result: {
+                node: {
+                  LedgerEntryType: 'Escrow', Account: donor.address, Destination: vendor.address,
+                  Condition: condition, CancelAfter: escrow.cancel_after, Amount: '100000',
+                },
+              },
+            };
+          }
+          if (request.command === 'account_info') {
+            if (accountMissing) {
+              const error = new Error('actNotFound');
+              error.data = { error: 'actNotFound' };
+              throw error;
+            }
+            return { result: { validated: true, account_data: { Account: request.account, Flags: destinationFlags } } };
+          }
+          if (request.command === 'deposit_authorized') {
+            assert.equal(request.source_account, finisher.address);
+            assert.equal(request.destination_account, vendor.address);
+            return { result: { validated: true, deposit_authorized: preauthorized, ledger_index: 9 } };
+          }
+          throw new Error(`unexpected ${request.command}`);
+        },
+        isConnected: () => true,
+        disconnect: async () => {},
+      }),
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  after(() => new Promise((resolve) => server.close(resolve)));
+
+  const verify = () => fetch(`${baseUrl}/v1/networks/testnet/vendor-verification/verify`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      tier: 'proof_of_delivery', proof: podProof(), escrow: { owner: donor.address, sequence: SEQ },
+      verify_on_ledger: true, prepare_escrow_finish: true, finisher: finisher.address,
+    }),
+  }).then((r) => r.json());
+
+  it('prepares EscrowFinish when the destination has no DepositAuth', async () => {
+    destinationFlags = 0;
+    const body = await verify();
+    assert.equal(body.release_authorized, true, body.reason);
+    assert.deepEqual(body.destination_checks, {
+      checked_on_ledger: true, require_dest_tag: false, deposit_auth: false, finisher_authorized: true,
+    });
+    assert.equal(body.unsigned_escrow_finish.TransactionType, 'EscrowFinish');
+  });
+
+  it('fails closed when DepositAuth blocks a finisher that is not preauthorized', async () => {
+    destinationFlags = gating.LSF_DEPOSIT_AUTH;
+    preauthorized = false;
+    const body = await verify();
+    assert.equal(body.release_authorized, false);
+    assert.equal(body.reason, 'destination_deposit_auth_blocks_finisher');
+    assert.equal(body.unsigned_escrow_finish, null);
+    assert.equal(body.destination_checks.deposit_auth, true);
+  });
+
+  it('allows a preauthorized finisher under DepositAuth', async () => {
+    destinationFlags = gating.LSF_DEPOSIT_AUTH;
+    preauthorized = true;
+    const body = await verify();
+    assert.equal(body.release_authorized, true, body.reason);
+    assert.equal(body.destination_checks.finisher_authorized, true);
+  });
+
+  it('caller-supplied escrow facts are marked as not checked on-ledger', async () => {
+    const response = await fetch(`${baseUrl}/v1/networks/testnet/vendor-verification/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tier: 'proof_of_delivery', proof: podProof(), escrow }),
+    });
+    assert.deepEqual((await response.json()).destination_checks, { checked_on_ledger: false });
+  });
+
+  it('Xaman builder: check_destination refuses a missing DestinationTag under RequireDest', async () => {
+    const post = (extra) => fetch(`${baseUrl}/v1/networks/testnet/xaman/escrow-payload`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        account: donor.address, destination: vendor.address, amount_drops: '1000000', condition,
+        cancel_after: xrpl.unixTimeToRippleTime(NOW) + 86400, check_destination: true, ...extra,
+      }),
+    });
+    destinationFlags = gating.LSF_REQUIRE_DEST_TAG | gating.LSF_DEPOSIT_AUTH;
+    const refused = await post({});
+    assert.equal(refused.status, 400);
+    assert.deepEqual(await refused.json(), { error: 'destination_tag_required' });
+
+    const ok = await post({ destination_tag: 7 });
+    assert.equal(ok.status, 200);
+    const body = await ok.json();
+    assert.equal(body.xaman_payload.txjson.DestinationTag, 7);
+    assert.deepEqual(body.destination_checks, {
+      checked_on_ledger: true, require_dest_tag: true, deposit_auth: true,
+      finish_requires: 'destination_or_preauthorized_finisher',
+    });
+
+    accountMissing = true;
+    const missing = await post({ destination_tag: 7 });
+    accountMissing = false;
+    assert.equal(missing.status, 400);
+    assert.deepEqual(await missing.json(), { error: 'destination_not_found' });
+
+    const badFlag = await post({ check_destination: 'yes' });
+    assert.equal(badFlag.status, 400);
+  });
+
+  it('pure builder rejects a missing tag when destination requirements are supplied', () => {
+    const rails = require('../src/donationRails');
+    const params = {
+      account: donor.address, destination: vendor.address, amountDrops: '1000000', condition,
+      cancelAfter: xrpl.unixTimeToRippleTime(NOW) + 86400, nowMs: NOW, controlledAddresses: new Set(),
+    };
+    assert.throws(() => rails.buildXamanEscrowPayload({ ...params, destinationRequirements: { requireDestTag: true } }),
+      (error) => error.code === 'destination_tag_required');
+    assert.equal(rails.buildXamanEscrowPayload({ ...params, destinationRequirements: { requireDestTag: false } }).txjson.Destination, vendor.address);
+  });
+});

@@ -1,0 +1,7 @@
+# VeriChar security contact (RFC 9116). Please read the policy before testing.
+Contact: mailto:VeriChar@proton.me
+Contact: mailto:vericharonchain@outlook.com
+Expires: 2027-12-01T06:00:00.000Z
+Policy: https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/SECURITY.md
+Canonical: https://verichar.net/.well-known/security.txt
+Preferred-Languages: en

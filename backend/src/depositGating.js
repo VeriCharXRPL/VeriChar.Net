@@ -43,6 +43,8 @@ const { CREDENTIAL_TYPE, LSF_ACCEPTED } = require('./organizationCredential');
 
 const ASF_DEPOSIT_AUTH = 9;
 const LSF_DEPOSIT_AUTH = 0x01000000;
+// xrpl.org AccountRoot flags: lsfRequireDestTag (asfRequireDest) is 0x00020000.
+const LSF_REQUIRE_DEST_TAG = 0x00020000;
 const MAX_PREAUTH_CREDENTIALS = 8;
 const MAX_DOMAIN_CREDENTIALS = 10;
 
@@ -202,6 +204,58 @@ async function checkDepositAuthorized(client, { source, destination, credentialI
   };
 }
 
+/**
+ * Destination-side requirements for an escrow, read from the validated ledger.
+ * xrpl.org: with asfRequireDest set, an EscrowCreate without DestinationTag fails
+ * (tecDST_TAG_NEEDED); with DepositAuth set, only the destination itself or a
+ * preauthorized account can send the EscrowFinish (tecNO_PERMISSION).
+ * https://xrpl.org/docs/concepts/accounts/depositauth
+ * https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/require-destination-tags
+ * @returns {Promise<{ exists: boolean, requireDestTag: boolean, depositAuth: boolean }>}
+ */
+async function readDestinationRequirements(client, destination) {
+  assertAddress(destination, 'destination');
+  let response;
+  try {
+    response = await client.request({ command: 'account_info', account: destination, ledger_index: 'validated' });
+  } catch (err) {
+    if (err?.data?.error === 'actNotFound') return { exists: false, requireDestTag: false, depositAuth: false };
+    throw err;
+  }
+  if (response.result?.validated !== true) throw new Error('account_info is not from a validated ledger');
+  const flags = response.result?.account_data?.Flags;
+  if (!Number.isSafeInteger(flags)) throw new Error('account_info returned no Flags');
+  return {
+    exists: true,
+    requireDestTag: (flags & LSF_REQUIRE_DEST_TAG) === LSF_REQUIRE_DEST_TAG,
+    depositAuth: (flags & LSF_DEPOSIT_AUTH) === LSF_DEPOSIT_AUTH,
+  };
+}
+
+/**
+ * Can `finisher` successfully send EscrowFinish for an escrow paying `destination`?
+ * Fails closed: an unknown destination, or DepositAuth without a validated
+ * deposit_authorized(finisher -> destination), returns allowed: false with a reason.
+ * @returns {Promise<{ allowed: boolean, reason: string|null, requireDestTag: boolean,
+ *   depositAuth: boolean, finisherAuthorized: boolean }>}
+ */
+async function checkEscrowFinishAllowed(client, { destination, finisher } = {}) {
+  assertAddress(finisher, 'finisher');
+  const req = await readDestinationRequirements(client, destination);
+  const out = (reason, finisherAuthorized) => ({
+    allowed: reason === null,
+    reason,
+    requireDestTag: req.requireDestTag,
+    depositAuth: req.depositAuth,
+    finisherAuthorized,
+  });
+  if (!req.exists) return out('destination_not_found', false);
+  if (!req.depositAuth || finisher === destination) return out(null, true);
+  const auth = await checkDepositAuthorized(client, { source: finisher, destination });
+  if (!auth.validated || !auth.authorized) return out('destination_deposit_auth_blocks_finisher', false);
+  return out(null, true);
+}
+
 function isCredentialLive(node, closeTime) {
   if (!node || ((node.Flags ?? 0) & LSF_ACCEPTED) !== LSF_ACCEPTED) return false;
   if (node.Expiration === undefined) return true;
@@ -269,6 +323,7 @@ async function verifyDomainAndCredentialGate(client, { domainId, account, issuer
 module.exports = {
   ASF_DEPOSIT_AUTH,
   LSF_DEPOSIT_AUTH,
+  LSF_REQUIRE_DEST_TAG,
   CREDENTIAL_TYPE,
   buildEnableDepositAuthTx,
   buildDepositPreauthByCredentialTx,
@@ -277,6 +332,8 @@ module.exports = {
   unauthorizeCredentialDeposit,
   isDepositAuthEnabled,
   checkDepositAuthorized,
+  readDestinationRequirements,
+  checkEscrowFinishAllowed,
   isCredentialLive,
   verifyDomainAndCredentialGate,
 };

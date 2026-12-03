@@ -52,6 +52,9 @@ const MAX_SOURCE_CURRENCIES = 18;
 const MAX_SLIPPAGE_BPS = 500; // 5%: anything wider is not a "conservative" bound
 const DEFAULT_SLIPPAGE_BPS = 50; // 0.5%
 const MAX_ESCROW_DROPS = 100000000000000000n; // xrpl.org: XRP max is 10^17 drops
+// xrpl.org (Escrow): a far-future CancelAfter locks the donor's XRP that long. 365 days is
+// the Testnet policy ceiling; the Mainnet value is to be confirmed with counsel.
+const MAX_CANCEL_AFTER_SECONDS = 365 * 24 * 60 * 60;
 const XAMAN_PAYLOAD_ENDPOINT = 'https://xumm.app/api/v1/platform/payload';
 const XAMAN_IDENTIFIER_RE = /^[A-Za-z0-9._:-]{1,40}$/;
 
@@ -215,7 +218,7 @@ function sameAsset(a, b) {
 const ESCROW_INPUT_FIELDS = new Set([
   'account', 'destination', 'destinationTag', 'amountDrops', 'condition', 'cancelAfter',
   'finishAfter', 'memo', 'identifier', 'instruction', 'returnUrl', 'expireMinutes', 'nowMs',
-  'controlledAddresses',
+  'controlledAddresses', 'destinationRequirements',
 ]);
 
 /**
@@ -231,6 +234,7 @@ const ESCROW_INPUT_FIELDS = new Set([
  * @param {number} p.cancelAfter - Ripple-epoch seconds; mandatory (unfulfilled gifts return)
  * @param {number} [p.finishAfter] - Ripple-epoch seconds; must be before cancelAfter
  * @param {{codeHash: string, data?: object}} [p.memo] - optional hash-only verichar/escrow-create memo
+ * @param {{requireDestTag: boolean}} [p.destinationRequirements] - validated-ledger flags of the destination
  */
 function buildXamanEscrowPayload(p = {}) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) fail('invalid_body');
@@ -258,11 +262,25 @@ function buildXamanEscrowPayload(p = {}) {
   if (!Number.isInteger(cancelAfter) || cancelAfter <= nowRipple) {
     fail('invalid_cancel_after', 'cancelAfter is mandatory and must be in the future (Ripple epoch seconds)');
   }
-  if (finishAfter !== undefined && (!Number.isInteger(finishAfter) || finishAfter >= cancelAfter || finishAfter <= 0)) {
-    fail('invalid_finish_after', 'finishAfter must be an integer before cancelAfter');
+  if (cancelAfter > nowRipple + MAX_CANCEL_AFTER_SECONDS) {
+    fail('invalid_cancel_after', `cancelAfter must be at most ${MAX_CANCEL_AFTER_SECONDS / 86400} days from now`);
+  }
+  if (finishAfter !== undefined && (!Number.isInteger(finishAfter) || finishAfter >= cancelAfter || finishAfter <= nowRipple)) {
+    fail('invalid_finish_after', 'finishAfter must be an integer in the future and before cancelAfter');
   }
   if (destinationTag !== undefined && (!Number.isInteger(destinationTag) || destinationTag < 0 || destinationTag > 0xFFFFFFFF)) {
     fail('invalid_destination_tag');
+  }
+  // X-4: when the destination's on-ledger flags are known (depositGating.readDestinationRequirements),
+  // refuse an EscrowCreate that would fail with tecDST_TAG_NEEDED.
+  const destReq = p.destinationRequirements;
+  if (destReq !== undefined) {
+    if (!destReq || typeof destReq !== 'object' || typeof destReq.requireDestTag !== 'boolean') {
+      fail('invalid_destination_requirements');
+    }
+    if (destReq.requireDestTag && destinationTag === undefined) {
+      fail('destination_tag_required', 'the destination requires a DestinationTag (asfRequireDest)');
+    }
   }
   if (!Number.isInteger(expireMinutes) || expireMinutes < 1 || expireMinutes > 60) fail('invalid_expire');
   if (identifier !== undefined && (typeof identifier !== 'string' || !XAMAN_IDENTIFIER_RE.test(identifier))) {
@@ -646,6 +664,7 @@ module.exports = {
   DonationRailError,
   TF_PARTIAL_PAYMENT,
   MAX_SLIPPAGE_BPS,
+  MAX_CANCEL_AFTER_SECONDS,
   XAMAN_PAYLOAD_ENDPOINT,
   assertNoDonorSecrets,
   parseControlledAddresses,
