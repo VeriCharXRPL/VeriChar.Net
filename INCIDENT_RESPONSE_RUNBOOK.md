@@ -4,7 +4,7 @@
 
 **Status: DRAFT, 1 December 2026. A tabletop walkthrough was recorded in [`OPS_DRILL_EVIDENCE_2026-12-01.md`](OPS_DRILL_EVIDENCE_2026-12-01.md). Not yet independently reviewed.** The Mainnet gate `incident_response_runbook` in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) stays **Pending sign-off** until an independent reviewer has read this runbook and signed off. Scenario E (external monitor acknowledgment) still cannot be completed until an external uptime monitor and on-call owner exist.
 
-VeriChar is a solo-founder project by Briann Salatos (Brianne Salato), who is the incident owner for every step below until an on-call rotation exists. VeriChar runs on XRPL Testnet only. This document is not legal advice. Where this runbook and xrpl.org disagree about ledger behavior, xrpl.org wins.
+VeriChar is a solo-founder project by Brianne Salato, who is the incident owner for every step below until an on-call rotation exists. VeriChar runs on XRPL Testnet only. This document is not legal advice. Where this runbook and xrpl.org disagree about ledger behavior, xrpl.org wins.
 
 ## 0. Ground rules that hold in every incident
 
