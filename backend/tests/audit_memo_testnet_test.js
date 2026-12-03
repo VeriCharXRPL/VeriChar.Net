@@ -18,7 +18,10 @@ const {
 
 const CODE_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
-describe('audit memos on live Testnet', () => {
+// Live XRPL Testnet suite: runs only when RUN_LIVE_TESTNET=1 (set in GitHub Actions).
+const LIVE = process.env.RUN_LIVE_TESTNET === '1';
+
+describe('audit memos on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1' }, () => {
   let client;
   let sender;
   let vendor;

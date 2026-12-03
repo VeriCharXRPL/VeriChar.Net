@@ -196,3 +196,33 @@ describe('extract helpers', () => {
     assert.equal(findVeriCharMemo(memos).payload.event, 'page');
   });
 });
+
+describe('fetchAndVerifyAuditMemo fails closed on unvalidated results (X-8)', () => {
+  const { fetchAndVerifyAuditMemo, attachAuditMemo: attach } = require('../src/auditMemo');
+  const codeHash = 'c'.repeat(40);
+  const data = { owner: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe', offerSequence: 3 };
+  const tx = attach({ TransactionType: 'EscrowCancel', Account: data.owner, Owner: data.owner, OfferSequence: 3 },
+    { codeHash, data }, 'escrow-cancel');
+  const mockClient = (validated) => ({
+    async request(req) {
+      assert.equal(req.command, 'tx');
+      return { result: { hash: 'D'.repeat(64), validated, tx_json: { ...tx } } };
+    },
+  });
+
+  it('is valid only when the ledger result is validated', async () => {
+    const ok = await fetchAndVerifyAuditMemo(mockClient(true), 'D'.repeat(64), { event: 'escrow-cancel', codeHash, data });
+    assert.equal(ok.validated, true);
+    assert.equal(ok.valid, true, JSON.stringify(ok.reasons));
+  });
+
+  it('rejects a matching memo that is not yet validated', async () => {
+    const pending = await fetchAndVerifyAuditMemo(mockClient(false), 'D'.repeat(64), { event: 'escrow-cancel', codeHash, data });
+    assert.equal(pending.validated, false);
+    assert.equal(pending.valid, false);
+    assert.ok(pending.reasons.includes('transaction_not_validated'));
+
+    const missing = await fetchAndVerifyAuditMemo(mockClient(undefined), 'D'.repeat(64), { event: 'escrow-cancel', codeHash, data });
+    assert.equal(missing.valid, false);
+  });
+});
