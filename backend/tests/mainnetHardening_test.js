@@ -686,7 +686,7 @@ describe('live XRPL Testnet: oracle liveness, signer-list drift, escrow-expiry w
   it('after SignerListSet 2-of-2 + asfDisableMaster: healthy; a drifted expectation is critical', async () => {
     const signers = [oracleA, oracleB].map((w) => ({ account: w.address, weight: DOUBLE_ORACLE_POLICY.signerWeight }));
     await submitSignerListSet(client, release, { account: release.address, signerQuorum: 2, signers });
-    await disableMasterKey(client, release);
+    await disableMasterKey(client, release, { expectedSignerList: { signerQuorum: 2, signers } });
     const state = await fetchOracleAccountState(client, release.address);
     assert.ok(Number.isSafeInteger(state.validatedLedger));
     const healthy = evaluateOracleAccountHealth({ ...state, expectedSigners: signers, expectedQuorum: 2 });

@@ -291,3 +291,85 @@ describe('product doors stay closed', () => {
     }
   });
 });
+
+describe('disableMasterKey pre-flight (X-5, offline)', () => {
+  const { disableMasterKey, assertAlternativeSigningReady } = require('../src/multisig');
+
+  function mockClient({ validated = true, masterDisabled = false, regularKey, list }) {
+    const calls = { submitted: 0 };
+    return {
+      calls,
+      async request(req) {
+        assert.equal(req.command, 'account_info');
+        assert.equal(req.ledger_index, 'validated');
+        return {
+          result: {
+            validated,
+            account_flags: { disableMasterKey: masterDisabled },
+            account_data: { Account: req.account, ...(regularKey ? { RegularKey: regularKey } : {}) },
+            signer_lists: list
+              ? [{
+                SignerQuorum: list.signerQuorum,
+                SignerEntries: list.signers.map((s) => ({ SignerEntry: { Account: s.account, SignerWeight: s.weight } })),
+              }]
+              : [],
+          },
+        };
+      },
+      async autofill(tx) {
+        return { ...tx, Fee: '12', Sequence: 1, LastLedgerSequence: 100 };
+      },
+      async submitAndWait() {
+        calls.submitted += 1;
+        return { result: { hash: 'A'.repeat(64), meta: { TransactionResult: 'tesSUCCESS' } } };
+      },
+    };
+  }
+
+  const list = { signerQuorum: 2, signers: [sig(oracleA), sig(oracleB)] };
+
+  it('refuses to lock the master key when no alternative signing method exists', async () => {
+    const client = mockClient({});
+    await assert.rejects(disableMasterKey(client, release), /no regular key or satisfiable signer list/);
+    assert.equal(client.calls.submitted, 0);
+  });
+
+  it('refuses an unvalidated ledger view and an already-disabled master key', async () => {
+    await assert.rejects(assertAlternativeSigningReady(mockClient({ validated: false, list }), release.address), /validated ledger/);
+    await assert.rejects(assertAlternativeSigningReady(mockClient({ masterDisabled: true, list }), release.address), /already disabled/);
+  });
+
+  it('refuses a signer list whose weights cannot reach the quorum', async () => {
+    const client = mockClient({ list: { signerQuorum: 3, signers: [sig(oracleA), sig(oracleB)] } });
+    await assert.rejects(disableMasterKey(client, release), /satisfiable signer list/);
+    assert.equal(client.calls.submitted, 0);
+  });
+
+  it('refuses when the on-ledger signer list drifted from the expected list', async () => {
+    const client = mockClient({ list: { signerQuorum: 2, signers: [sig(oracleA), sig(oracleC)] } });
+    await assert.rejects(disableMasterKey(client, release, { expectedSignerList: list }), /does not match the expected list/);
+    assert.equal(client.calls.submitted, 0);
+  });
+
+  it('refuses when the on-ledger regular key is not the expected one', async () => {
+    const client = mockClient({ regularKey: oracleC.address });
+    await assert.rejects(
+      disableMasterKey(client, release, { expectedRegularKey: oracleA.address }),
+      /regular key does not match/
+    );
+    assert.equal(client.calls.submitted, 0);
+  });
+
+  it('submits asfDisableMaster once the expected signer list is verified on-ledger', async () => {
+    const client = mockClient({ list });
+    const out = await disableMasterKey(client, release, { expectedSignerList: list });
+    assert.equal(client.calls.submitted, 1);
+    assert.equal(out.tx.SetFlag, xrpl.AccountSetAsfFlags.asfDisableMaster);
+  });
+
+  it('accepts a configured regular key as the alternative', async () => {
+    const client = mockClient({ regularKey: oracleA.address });
+    const setup = await assertAlternativeSigningReady(client, release.address, { expectedRegularKey: oracleA.address });
+    assert.equal(setup.regularKey, oracleA.address);
+  });
+});
