@@ -2,7 +2,7 @@
 
 **Status on 30 November 2026: no privacy review by counsel has been started or completed.** This data map was prepared by the founder for counsel to review. It is not legal advice, not a privacy notice, and not a statement that VeriChar complies with GDPR, CCPA/CPRA, or any other law. The `privacy_review` gate in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) stays **Pending sign-off** until counsel reviews it.
 
-VeriChar is a solo-founder project by Briann Salatos (Brianne Salato), the data controller contact for this prototype. VeriChar runs on XRPL Testnet only; no real donations are accepted.
+VeriChar is a solo-founder project by Brianne Salato, the data controller contact for this prototype. VeriChar runs on XRPL Testnet only; no real donations are accepted.
 
 ## 1. Where personal data can exist
 

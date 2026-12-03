@@ -96,7 +96,7 @@ const MAINNET_GATES = Object.freeze([
     'At least one large-vendor oracle partner (Tier 1) and one small-vendor proof-of-delivery pilot (Tier 2) signed off',
     'pending_signoff', 'No vendor relationship is claimed. Requires signed partner terms and a completed pilot.'),
   gate('founder_signoff', 'operational_oracle',
-    'Founder sign-off by Briann Salatos (Brianne Salato) after every other gate is closed',
+    'Founder sign-off by Brianne Salato after every other gate is closed',
     'pending_signoff', 'Given last, in writing, only after all other gates are verified.'),
 ]);
 
