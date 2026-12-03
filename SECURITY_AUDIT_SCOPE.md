@@ -2,7 +2,7 @@
 
 **Status on 30 November 2026: no independent security audit and no penetration test has been started, performed, or completed. No auditor or testing firm has been engaged.** This packet exists so that an auditor or tester can scope the work quickly and accurately. It is not an audit report, it is not a security certification, and nothing in it is a claim that the system is secure.
 
-VeriChar is a solo-founder project by Briann Salatos (Brianne Salato). It runs on **XRP Ledger Testnet only**. Testnet XRP has no value. The design is described in [`verichar-whitepaper-v0.9.md`](verichar-whitepaper-v0.9.md); the gate list is in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) and served live at `GET https://api.verichar.net/v1/mainnet/readiness` (`ready_for_mainnet: false`).
+VeriChar is a solo-founder project by Brianne Salato. It runs on **XRP Ledger Testnet only**. Testnet XRP has no value. The design is described in [`verichar-whitepaper-v0.9.md`](verichar-whitepaper-v0.9.md); the gate list is in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) and served live at `GET https://api.verichar.net/v1/mainnet/readiness` (`ready_for_mainnet: false`).
 
 Related packets: [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md), [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md), [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md), [`LEGAL_AND_AUDIT_BRIEFING.md`](LEGAL_AND_AUDIT_BRIEFING.md), [`SECURITY.md`](SECURITY.md).
 
