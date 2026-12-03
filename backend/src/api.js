@@ -26,7 +26,13 @@ const {
   challengeHash,
   verifyOwnershipProof,
 } = require('./walletProof');
-const { isDepositAuthEnabled, verifyDomainAndCredentialGate } = require('./depositGating');
+const { createDefaultNonceStore } = require('./walletProofNonces');
+const {
+  checkEscrowFinishAllowed,
+  isDepositAuthEnabled,
+  readDestinationRequirements,
+  verifyDomainAndCredentialGate,
+} = require('./depositGating');
 const { findExpiredEscrows, buildEscrowCancelTx } = require('./escrowAutoCancel');
 const { readCredentialOnLedger } = require('./credentialLifecycle');
 const { CREDENTIAL_TYPE } = require('./organizationCredential');
@@ -214,6 +220,7 @@ const XAMAN_BODY_FIELDS = Object.freeze({
   return_url: 'returnUrl',
   expire_minutes: 'expireMinutes',
   audit_memo: null,
+  check_destination: null,
 });
 const VENDOR_VERIFY_ROUTE = /^\/v1\/networks\/([^/]+)\/vendor-verification\/verify$/;
 const CODE_HASH_RE = /^[a-fA-F0-9]{40}$|^[a-fA-F0-9]{64}$/;
@@ -260,6 +267,7 @@ function createApiServer({
   xrplProbe = createXrplProbe({ openTestnetClient }),
   railsEnv = process.env,
   rateLimiter = createRateLimiter({ env: process.env }),
+  walletProofNonces = createDefaultNonceStore(),
 } = {}) {
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
@@ -438,11 +446,35 @@ function createApiServer({
         } else if (body.audit_memo !== undefined && body.audit_memo !== false) {
           return sendJson(response, 400, { error: 'invalid_memo' });
         }
+        if (body.check_destination !== undefined && typeof body.check_destination !== 'boolean') {
+          return sendJson(response, 400, { error: 'invalid_check_destination' });
+        }
         params.nowMs = now();
         params.controlledAddresses = controlledAddresses;
-        const payload = buildXamanEscrowPayload(params);
+        // Validate everything offline first; the optional ledger read happens only for a
+        // well-formed request.
+        let payload = buildXamanEscrowPayload(params);
+        let destinationChecks = { checked_on_ledger: false };
+        if (body.check_destination === true) {
+          const lookup = await withTestnetClient(openTestnetClient, (client) => (
+            readDestinationRequirements(client, params.destination)
+          ));
+          if (lookup.error) return sendJson(response, 502, { error: lookup.error });
+          if (!lookup.value.exists) return sendJson(response, 400, { error: 'destination_not_found' });
+          params.destinationRequirements = lookup.value;
+          payload = buildXamanEscrowPayload(params);
+          destinationChecks = {
+            checked_on_ledger: true,
+            require_dest_tag: lookup.value.requireDestTag,
+            deposit_auth: lookup.value.depositAuth,
+            ...(lookup.value.depositAuth
+              ? { finish_requires: 'destination_or_preauthorized_finisher' }
+              : {}),
+          };
+        }
         return sendJson(response, 200, {
           network: 'testnet',
+          destination_checks: destinationChecks,
           xaman_payload: payload,
           xaman_endpoint: XAMAN_PAYLOAD_ENDPOINT,
           xaman_api_status: typeof railsEnv.XAMAN_API_KEY === 'string' && railsEnv.XAMAN_API_KEY.trim()
@@ -492,6 +524,7 @@ function createApiServer({
 
       let escrow = body.escrow;
       let escrowSource = 'caller_supplied';
+      let destinationCheck = null;
       if (body.verify_on_ledger === true) {
         const principal = authenticate(request, tokenRecords);
         if (!principal) return sendJson(response, 401, { error: 'unauthorized' });
@@ -504,13 +537,20 @@ function createApiServer({
           || !Number.isInteger(sequence) || sequence < 1) {
           return sendJson(response, 400, { error: 'invalid_escrow' });
         }
-        const lookup = await withTestnetClient(openTestnetClient, (client) => (
-          fetchEscrowFacts(client, { owner, sequence })
-        ));
+        const lookup = await withTestnetClient(openTestnetClient, async (client) => {
+          const facts = await fetchEscrowFacts(client, { owner, sequence });
+          // X-4: before handing out an EscrowFinish, confirm the destination's
+          // DepositAuth setting lets this finisher finish it (else tecNO_PERMISSION).
+          const finishCheck = facts && prepare && facts.destination
+            ? await checkEscrowFinishAllowed(client, { destination: facts.destination, finisher: body.finisher })
+            : null;
+          return { facts, finishCheck };
+        });
         if (lookup.error) return sendJson(response, 502, { error: lookup.error });
-        if (!lookup.value) return sendJson(response, 404, { error: 'escrow_not_found' });
-        escrow = lookup.value;
+        if (!lookup.value.facts) return sendJson(response, 404, { error: 'escrow_not_found' });
+        escrow = lookup.value.facts;
         escrowSource = 'testnet_ledger';
+        destinationCheck = lookup.value.finishCheck;
       }
 
       const gate = evaluateVendorReleaseGate({
@@ -529,6 +569,14 @@ function createApiServer({
         reason: gate.reason,
         verification: gate.verification || null,
         escrow_source: escrowSource,
+        destination_checks: destinationCheck
+          ? {
+            checked_on_ledger: true,
+            require_dest_tag: destinationCheck.requireDestTag,
+            deposit_auth: destinationCheck.depositAuth,
+            finisher_authorized: destinationCheck.finisherAuthorized,
+          }
+          : { checked_on_ledger: false },
         escrow: gate.escrow || null,
         audit_event: gate.audit_event || null,
         audit_data: gate.audit_data || null,
@@ -537,7 +585,12 @@ function createApiServer({
         signed_by_verichar: false,
         stored: false,
       };
-      if (prepare && gate.release_authorized) {
+      if (gate.release_authorized && destinationCheck && !destinationCheck.allowed) {
+        // Fail closed: an EscrowFinish this finisher cannot land is never handed out.
+        result.release_authorized = false;
+        result.reason = destinationCheck.reason;
+        result.fulfillment_required = null;
+      } else if (prepare && gate.release_authorized) {
         result.unsigned_escrow_finish = gate.unsigned_escrow_finish;
       }
       return sendJson(response, 200, result);
@@ -699,27 +752,57 @@ function createApiServer({
       }
 
       if (url.pathname === '/v1/wallet-proof/challenge') {
+        const options = { address: body.address, ein: body.ein, nowMs: now() };
+        if (body.domain !== undefined) options.domain = body.domain;
+        if (body.ttlSeconds !== undefined) options.ttlSeconds = body.ttlSeconds;
+        let challenge;
         try {
-          const options = { address: body.address, ein: body.ein };
-          if (body.domain !== undefined) options.domain = body.domain;
-          if (body.ttlSeconds !== undefined) options.ttlSeconds = body.ttlSeconds;
-          const challenge = createOwnershipChallenge(options);
-          return sendJson(response, 200, {
-            challenge,
-            message: challengeMessage(challenge),
-            messageHex: challengeMessageHex(challenge),
-            challengeHash: challengeHash(challenge),
-          });
+          challenge = createOwnershipChallenge(options);
         } catch (error) {
           return sendJson(response, 400, { error: walletProofCreateError(error) });
         }
+        const hash = challengeHash(challenge);
+        try {
+          // Server-bound, single-use: /verify accepts only nonces recorded here.
+          await walletProofNonces.issue({ nonce: challenge.nonce, challengeHash: hash, expiresAt: challenge.expiresAt });
+        } catch {
+          console.error('Wallet-proof nonce could not be recorded.');
+          return sendJson(response, 503, { error: 'wallet_proof_unavailable' });
+        }
+        return sendJson(response, 200, {
+          challenge,
+          message: challengeMessage(challenge),
+          messageHex: challengeMessageHex(challenge),
+          challengeHash: hash,
+        });
       }
 
-      return sendJson(response, 200, verifyOwnershipProof({
+      const nowMs = now();
+      const result = verifyOwnershipProof({
         challenge: body.challenge,
         publicKey: body.publicKey,
         signature: body.signature,
-      }));
+        nowMs,
+      });
+      // Only a cryptographically valid proof consumes its nonce, so a bad signature
+      // cannot burn someone else's challenge. Replays and self-built challenges fail.
+      if (result.valid) {
+        let consumed;
+        try {
+          consumed = await walletProofNonces.consume({
+            nonce: body.challenge.nonce,
+            challengeHash: result.challengeHash,
+            nowMs,
+          });
+        } catch {
+          console.error('Wallet-proof nonce check failed.');
+          return sendJson(response, 503, { error: 'wallet_proof_unavailable' });
+        }
+        if (!consumed.ok) {
+          return sendJson(response, 200, { ...result, valid: false, reason: consumed.reason });
+        }
+      }
+      return sendJson(response, 200, result);
     }
 
     const door = productDoor(url.pathname, request.method);
