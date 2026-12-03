@@ -2,115 +2,205 @@
 
 # VeriChar.Net
 
-**Verifiable charity on chain.**  
-Charity infrastructure built for transparency and proof.
+**Verifiable charity on chain. Proof before payment.**
 
-We built the code to eliminate unverifiable charity flows.  
-Proof before payment. Encoded integrity.
+**Brianne Salato — Founder & Architect**
 
-**Core principle:** Funds lock until an itemized invoice and proof of delivery both check out. Then they release straight to the vendor. The charity never freely controls the cash.
+VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XRPL). A donor's gift is locked in a native XRPL conditional escrow that pays a vendor for a specific listed need. Funds release only after the invoice and proof of delivery check out, and they are refundable to the donor if that never happens. The charity never freely controls the cash, and VeriChar never holds funds, keys, or fulfillments.
 
-No opacity. No ambiguity. No unverifiable release.
+> **Status: XRPL Testnet prototype.** No real donations, no Mainnet funds. Mainnet is disabled in source (`backend/src/config.js` refuses any non-Testnet endpoint, and the product "doors" in `backend/src/compliance.js` are closed). The public site's giving flow is a simulation. **No independent security audit has been completed yet.** Scope packet: [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md).
 
-## Current status
+---
 
-Working prototype. The public site is a simulation. Backend escrow helpers pass live **XRP Ledger Testnet** CI. No real donations or Mainnet funds.
+## Contents
 
-**Draft documents**  
-[verichar-whitepaper-v0.9.1.md](./verichar-whitepaper-v0.9.1.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [verichar-whitepaper-v0.9.md](./verichar-whitepaper-v0.9.md) · [verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md) · [verichar-whitepaper-v0.7.md](./verichar-whitepaper-v0.7.md) · [PUBLIC-IDENTITY.md](./PUBLIC-IDENTITY.md) · [SECURITY.md](./SECURITY.md)
+- [How it works](#how-it-works)
+- [System architecture](#system-architecture)
+- [Trust boundaries](#trust-boundaries)
+- [Repository layout](#repository-layout)
+- [API surface](#api-surface)
+- [Running locally](#running-locally)
+- [Configuration](#configuration)
+- [Security and vulnerability disclosure](#security-and-vulnerability-disclosure)
+- [Documentation index](#documentation-index)
+- [Explicit non-claims](#explicit-non-claims)
+- [License](#license)
 
-## Architecture direction
+---
 
-Whitepaper [v0.9.1](./verichar-whitepaper-v0.9.1.md) (draft) is fully non-custodial: the donor creates a native XRPL conditional escrow from their own wallet, payable to the vendor for a listed need. Two independent oracles, neither operated by VeriChar, must both confirm before EscrowFinish releases funds. `CancelAfter` returns unfulfilled gifts to the donor. VeriChar never holds funds, keys, or fulfillments, and never co-signs.
+## How it works
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) and [verichar-whitepaper-v0.8.md](./verichar-whitepaper-v0.8.md) (previous dedicated-account model).
+1. **A charity lists a need** (for example, a specific purchase from a specific vendor). Charities and vendors are screened against official public records: IRS EO BMF, Publication 78, IRS auto-revocation list, OFAC SDN, SAM.gov exclusions. Passing organizations can receive an XLS-70 on-ledger credential.
+2. **The donor locks funds from their own wallet.** The donor signs an `EscrowCreate` in their own wallet (for example, Xaman). It has a fixed vendor `Destination`, a PREIMAGE-SHA-256 `Condition`, and a mandatory `CancelAfter`. VeriChar only builds the *unsigned* request.
+3. **Proof is verified.** Two independent oracles, not operated by VeriChar, confirm the itemized invoice and proof of delivery.
+4. **Release.** The escrow fulfillment is sealed and its key is split between the oracles, so neither can recover it alone. When both confirm, they recover it and submit `EscrowFinish`, and funds go straight to the vendor.
+5. **Refund.** If release never happens, anyone can submit `EscrowCancel` once `CancelAfter` has passed, and the XRP can only return to the donor. An expired escrow stays in the ledger, and the donor's funds and owner reserve stay locked, until someone actually submits that `EscrowCancel` ([XRPL escrow documentation](https://xrpl.org/docs/concepts/payment-types/escrow)). `backend/src/escrowAutoCancel.js` provides the sweeper that submits it.
 
-## Giving network (free)
+Steps 2, 4, and 5 are implemented and exercised against live XRPL Testnet in CI. Step 3's verification logic (`backend/src/oracle.js`) is a **fail-closed stub** today: it never approves a release.
 
-Donors, charities, and vendors — no settlement take-rate on core giving flows.
+## System architecture
 
-## Enterprise SaaS (paid)
-
-Corporate & Enterprise Analytics: verifiable ESG / CSR reporting tied to escrow transactions, credential audit trails, board- and auditor-ready JSON / CSV proof bundles, and (roadmap) employee matching. Not legal or tax advice. VeriChar does not file returns. Schema: `GET /v1/enterprise/analytics-schema`.
-
-## Charities, vendors, and donors
-
-The site's Charities, Vendors, and Donors tabs explain the Open model and the **VeriChar Verified** tier, built on public government records with no paid KYC vendor. `GET /v1/verification-standards` returns the same standard in machine-readable form, with every source, check, reason code, and a status (`implemented_testnet`, `reviewer_manual`, `design_rule`, or `roadmap`). `backend/src/vendorRegistryCheck.js` runs the VeriChar Verified vendor check (OFAC SDN, SAM.gov exclusions, Secretary of State good standing, domain token, and wallet proof). From Dust to Dreams and Yield for Good are roadmap items; Yield for Good activates only after the XRPL Lending Protocol has a safety track record and audit and legal sign-off.
-
-## XRPL Testnet verification
-
-Backend integration tests run on every push to `main` (GitHub Actions). Live **XRP Ledger Testnet** checks include faucet wallets, conditional EscrowCreate / EscrowFinish / EscrowCancel, fee formula per xrpl.org, vendor balance change, and reserve reads.
-
-Optional **audit memos** can be attached to those Testnet helper transactions. Each memo is a common XRPL `Memos` field (hex-encoded `MemoType` / `MemoFormat` / `MemoData`, 1 KB serialized limit per [xrpl.org common fields](https://xrpl.org/docs/references/protocol/transactions/common-fields)). MemoData is compact JSON with a schema version, event name, a SHA-256 hash of off-chain canonical data, and the code commit hash. Personal data is never written on-chain, only hashes. Product doors in `backend/src/compliance.js` remain closed; this is a Testnet helper, not a live donation trail.
-
-**Double-oracle release (whitepaper v0.9, Testnet).** A release account whose master key is disabled can only act when both oracle keys sign (`SignerListSet`, quorum 2). The escrow fulfillment is sealed with AES-256-GCM, bound to one escrow, and its key is split so neither oracle can recover it alone. A live Testnet test runs SignerListSet, a donor EscrowCreate, and a multi-signed EscrowFinish, and checks that one oracle alone is rejected. VeriChar holds no funds, keys, or fulfillments. See [ARCHITECTURE.md](./ARCHITECTURE.md#double-oracle-release-and-fulfillment-custody-whitepaper-v09).
-
-**Public-registry checks and credentials (whitepaper v0.9, Testnet).** `backend/src/publicRegistryCheck.js` checks an organization against official snapshots of the IRS EO BMF, Publication 78, the IRS automatic revocation list, and OFAC's SDN list (names, aliases, and listed XRP addresses). It fails closed: a missing dataset, a revocation, or a sanctions hit means ineligible. Every snapshot is SHA-256 hashed so the decision can be reproduced, and only hashes reach the ledger. `backend/src/credentialLifecycle.js` then issues, keeps, or revokes the XLS-70 credential (`CredentialCreate` / `CredentialDelete`, with audit memos), and does nothing when the ledger already matches. A live Testnet test runs issue, accept, no-op, and automatic revocation. The credential is VeriChar's attestation about a dated snapshot, not an IRS determination or a legal sanctions clearance. See [ARCHITECTURE.md](./ARCHITECTURE.md#public-registry-checks-and-credential-lifecycle-whitepaper-v09-testnet).
-
-**Deposit gating, donor refunds, and wallet proof (whitepaper v0.9, Testnet).** `backend/src/walletProof.js` checks that an applicant controls an XRPL address: the wallet signs a short-lived challenge bound to the address, EIN, domain, and a one-time nonce, and the verifier checks the key derives to that address and the signature is valid. Only hashes are kept. `backend/src/depositGating.js` turns on `DepositAuth` and preauthorizes XLS-70 credentials with `DepositPreauth`, so only credentialed senders can pay in, and checks a Permissioned Domain gate on the validated ledger. `backend/src/escrowAutoCancel.js` finds escrows past `CancelAfter` and cancels them with `EscrowCancel`. Anyone can run it, and the XRP always returns to the donor. A live Testnet test runs all three, including a Payment rejected without credentials (`tecNO_PERMISSION`) and a third-party refund that returns the exact escrowed amount. See [ARCHITECTURE.md](./ARCHITECTURE.md#deposit-gating-automatic-donor-refund-and-wallet-ownership-proof-whitepaper-v09-testnet).
-
-**Donate in any currency, zero custody (Testnet, partner keys pending).** `backend/src/donationRails.js` builds unsigned Xaman sign requests for a donor's own conditional `EscrowCreate`, `ripple_path_find` requests and slippage-bounded `SendMax` / `DeliverMin` Payment templates that convert XRPL tokens (RLUSD, USD, EUR...) into XRP in the donor's wallet through XRP order books, and MoonPay / Coinbase Onramp adapters that may deliver only to the donor's own address. No partnership is claimed; Ripple Payments (ODL) is not integrated. See [DONATION_RAILS.md](./DONATION_RAILS.md).
-
-## Hosting
-
-The public site and the API both deploy on Render from [`render.yaml`](./render.yaml). The production site is [verichar.net](https://verichar.net). The public page calls the API at `https://api.verichar.net`. Map those custom domains in the Render dashboard; do not add placeholder `onrender.com` origins to CORS.
-
-## Backend
-
-```sh
-cd backend && npm ci && npm test && npm start
+```
+                         ┌─────────────────────────────────────────────┐
+                         │                XRPL (Testnet)               │
+                         │                                             │
+ Donor wallet ──signs──▶ │  EscrowCreate  (Destination = vendor,       │
+ (e.g. Xaman)            │                 Condition, CancelAfter)     │
+                         │       │                                     │
+                         │       ├── EscrowFinish + Fulfillment ──▶ Vendor
+                         │       │     (multi-signed by oracle A + B)  │
+                         │       └── EscrowCancel after CancelAfter ─▶ Donor
+                         │                                             │
+                         │  XLS-70 Credentials · DepositAuth ·         │
+                         │  Permissioned Domains · audit Memos (hashes)│
+                         └───────────▲───────────────────▲─────────────┘
+                                     │ read-only          │ sign & submit
+                                     │                    │
+ ┌───────────────────────┐   ┌───────┴────────────┐   ┌───┴──────────────────────┐
+ │ verichar.net          │──▶│ api.verichar.net   │   │ Independent oracles A, B │
+ │ static site (Render)  │   │ Node.js API        │   │ - each holds 1 key share │
+ │ - waitlist form       │   │ (Render)           │   │ - 2-of-2 signer list on  │
+ │   + Turnstile         │   │ - unsigned tx      │   │   release account        │
+ │ - public directory    │   │   builders only    │   │ - recover fulfillment    │
+ │ - enterprise portal   │   │ - reviewer API     │   │   only together          │
+ └───────────────────────┘   │ - never signs,     │   └──────────────────────────┘
+                             │   never submits    │
+                             └───────┬────────────┘
+                                     │ TLS (verified)
+                             ┌───────┴────────────┐
+                             │ PostgreSQL (Render)│
+                             │ applications: PII  │
+                             │ AES-256-GCM        │
+                             │ encrypted at app   │
+                             │ layer              │
+                             └────────────────────┘
 ```
 
-See [backend/.env.example](./backend/.env.example) and [API-DESIGN.md](./API-DESIGN.md). The public page uses health, early-access waitlist intake, waitlist milestone, and public-directory routes; reviewer credentials are never embedded in the site. Authenticated Testnet routes can also read deposit gating, expired escrows (as unsigned `EscrowCancel` templates), and XLS-70 credentials, and the API can issue and check wallet-ownership proofs. These routes do not submit transactions or accept signing seeds. Product doors in `backend/src/compliance.js` remain closed.
+| Component | Technology | Path |
+|---|---|---|
+| Public site | Static HTML/JS, Cloudflare Turnstile | `index.html`, `enterprise.html`, `demo.html`, `scripts/publish-static-site.sh` |
+| API | Node.js `node:http` (no framework), CommonJS | `backend/src/server.js`, `backend/src/api.js` |
+| Ledger access | `xrpl` (xrpl.js), Testnet host allowlist | `backend/src/config.js`, `backend/src/client.js` |
+| Escrow and conditions | PREIMAGE-SHA-256 conditional escrow | `backend/src/escrow.js`, `backend/src/condition.js`, `backend/src/escrowAutoCancel.js` |
+| Release custody | 2-of-2 multisig release account; AES-256-GCM sealed fulfillment with threshold-split key | `backend/src/multisig.js`, `backend/src/fulfillmentCustody.js` |
+| Verification | Public-registry screening, XLS-70 credentials, wallet-ownership proof, vendor release gate | `backend/src/publicRegistryCheck.js`, `credentialLifecycle.js`, `walletProof.js`, `vendorVerification.js`, `vendorRegistryCheck.js` |
+| Storage | PostgreSQL, parameterized SQL, idempotent migrations | `backend/src/applicationStore.js`, `backend/migrations/` |
+| Hosting | Render Blueprint (static site and web service) | `render.yaml` |
+| CI | GitHub Actions: full suite, including live Testnet tests | `.github/workflows/backend-tests.yml` |
 
-## Operations: monitoring, scheduled screening, and incident response
+## Trust boundaries
 
-These are Mainnet-readiness tools. They are built and tested, but the gates they serve (`production_monitoring`, `sanctions_screening`, `incident_response_runbook`) stay **Pending sign-off** until they are live, reviewed, and exercised. See [MAINNET_READINESS.md](./MAINNET_READINESS.md).
+| Asset | Who controls it | VeriChar's role |
+|---|---|---|
+| Donor funds | Donor's wallet, then the XRPL escrow object | None. VeriChar builds an unsigned `EscrowCreate` only. |
+| Donor and oracle private keys / seeds | Their owners | None. No API route accepts, stores, or returns a seed or private key. Secret-named fields are rejected. |
+| Escrow fulfillment (the release secret) | Generated by the party creating the condition; sealed; key split between oracles | None. VeriChar never needs the key, the shares, or the fulfillment. |
+| Release authorization | Both independent oracles (`SignerQuorum` 2, master key disabled) | Not a signer. The signer-list builder refuses any address passed in `excludedAccounts`, which is meant for VeriChar's own addresses. |
+| Refund | XRPL protocol (`CancelAfter`) | None needed. Anyone can trigger the cancel after `CancelAfter`, and funds can only go back to the donor. |
+| Applicant PII (contact details, EIN) | VeriChar database | Custodian. Encrypted with AES-256-GCM before storage; decrypted only for `applications:review` tokens. |
+| Credentials (XLS-70) | VeriChar as issuer | An attestation about a dated public-records snapshot, not an IRS determination. |
 
-**Health probes.** `GET /healthz` answers `200 {"status":"ok"}` whenever the process is up. Keep it as the Render health check (`healthCheckPath` in `render.yaml`), so a database blip does not make Render restart the service. `GET /v1/monitoring/status` (`backend/src/monitoring.js`) is for alerting. It checks the active network (Testnet), the database (`SELECT 1` when `DATABASE_URL` is set), and XRPL Testnet reachability (`server_info`, 2.5 s timeout, cached for 30 s). It reports production settings as booleans only, never values. It answers `200` when healthy and `503` when degraded. Add `?xrpl=skip` to leave out the ledger probe.
+On XRPL, anyone who holds the fulfillment can submit `EscrowFinish`; the signer list on the release account is an additional, auditable control, not a substitute for keeping the fulfillment secret. Escrows are XRP-only: XRPL token escrow (amendment enabled 2026-02-12) is not implemented.
 
-**Attach an external uptime monitor** (for example UptimeRobot or Better Stack):
+The full threat model and auditor checklist are in [SECURITY.md](./SECURITY.md). Alignment with the official XRP Ledger documentation (reliable transaction submission, escrow, multi-signing, account settings) and the open gaps are tracked in SECURITY.md under "Known limitations".
 
-1. An HTTP monitor on `https://api.verichar.net/healthz`, alerting on any non-200 response.
-2. An HTTP monitor on `https://api.verichar.net/v1/monitoring/status?xrpl=skip`, alerting on any non-200 response (`503` means degraded: read `degraded_by`).
-3. Optionally, a slower monitor (every 15 minutes or so) on `https://api.verichar.net/v1/monitoring/status`, which includes the XRPL Testnet probe.
-4. Route alerts to the on-call owner (today, the founder) by email or SMS. The `production_monitoring` gate stays open until this routing exists, along with escrow-expiry and oracle-liveness alerts.
+## Repository layout
 
-On Render's free plan the API spins down when idle, so the first check after a quiet period can be slow. Monitor requests also count as traffic and keep a free instance awake, which uses free instance hours.
+```
+.
+├── index.html, enterprise.html, demo.html   Public site (static)
+├── .well-known/xrp-ledger.toml              XRPL domain association
+├── backend/
+│   ├── src/                                 API and XRPL modules (CommonJS)
+│   ├── migrations/                          Idempotent PostgreSQL schema
+│   ├── tests/                               node:test suites (unit + live Testnet)
+│   └── .env.example                         Configuration template (no secrets)
+├── scripts/                                 Static-site publish and sync helpers
+├── render.yaml                              Render Blueprint (site + API)
+├── SECURITY.md, SECURITY_AUDIT_SCOPE.md     Security policy and audit scope
+├── ARCHITECTURE.md, API-DESIGN.md           Design references
+└── verichar-whitepaper-v0.*.md              Whitepaper drafts
+```
 
-**Scheduled re-screening.** `npm run screening:run` (`backend/src/runScreeningCron.js` → `backend/src/scheduledScreening.js`) re-screens registered charities, vendors, and donor wallets against the latest IRS EO BMF, Pub 78, Auto-Revocation, OFAC SDN (`SDN.CSV`, `ALT.CSV`, `SDN_COMMENTS.CSV`), and SAM.gov Exclusions snapshots. It reuses the existing checks unchanged. It is report-only: it prints or writes JSON with dataset SHA-256 hashes, counts, reason codes, and **unsigned** `CredentialDelete` payloads for newly flagged organizations. It never signs or reads a seed. Exit codes: `0` clean, `2` flagged for review, `1` failed closed (a missing or corrupt dataset; nobody is cleared).
+## API surface
+
+Base URL: `https://api.verichar.net`. All responses are JSON and carry strict security headers. Requests are rate-limited per client IP. Full details: [API-DESIGN.md](./API-DESIGN.md).
+
+| Access | Routes |
+|---|---|
+| Public, read-only | `GET /healthz`, `/v1/public/charities`, `/v1/waitlist/milestones`, `/v1/mainnet/readiness`, `/v1/monitoring/status`, `/v1/verification-standards`, `/v1/donation-rails`, `/v1/enterprise/analytics-schema`, `/v1/enterprise/portal-config` |
+| Public, stateless (nothing stored or signed) | `POST /v1/enterprise/policy/validate`, `/v1/enterprise/charity-matcher`, `/v1/networks/testnet/xaman/escrow-payload` (unsigned payload, never posted), `/v1/networks/testnet/vendor-verification/verify`, `/v1/wallet-proof/challenge`, `/v1/wallet-proof/verify` |
+| Public, bot-protected (Turnstile) | `POST /v1/applications` |
+| Bearer token, `ledger:read` / `tenant:read` | `GET /v1/tenant`, `/v1/networks/testnet/accounts/{address}[/gating\|/expired-escrows]`, `/v1/networks/testnet/credentials` |
+| Bearer token, `applications:review` | `GET /v1/reviewer/applications[/{id}[/irs-status\|/update-preview]]`, `POST /v1/reviewer/applications/{id}/status` |
+| Always refused (`403 compliance_closed`) | `POST /v1/donations`, `/v1/receipts`, `/v1/charities/{id}/verify`, `/v1/networks/{network}/transactions` |
+
+## Running locally
+
+Requirements: Node.js 22 and, for the application workflow, PostgreSQL.
 
 ```sh
 cd backend
-npm run screening:run -- --manifest /path/to/manifest.json --out /tmp/screening-report.json
-# add --read-ledger to read each credential and the expired escrows of listed owners from XRPL Testnet (read-only)
+npm ci
+cp .env.example .env          # local only; .env is git-ignored
+npm test                      # unit and integration tests
+RUN_LIVE_TESTNET=1 npm test   # also runs live XRPL Testnet suites (uses the public faucet)
+npm start                     # API on http://localhost:3000
 ```
 
-The manifest format is documented at the top of `backend/src/runScreeningCron.js`. The code hash for audit memos comes from `RENDER_GIT_COMMIT` or `--code-hash`.
+Database migrations run automatically at boot when `DATABASE_URL` is set, or manually with `npm run db:migrate`. Other scripts: `npm run irs:sync`, `npm run screening:run`, `npm run monitor:watch`, `npm run ops:cadence`.
 
-**Wiring a Render Cron Job (not yet done).** Render Cron Jobs are a separate, paid service type, so this would be a new service, not a change to `render.yaml`. Create it from this repo with root directory `backend`, build command `npm ci`, a schedule such as `0 12 * * *` (Render cron schedules are in UTC), and the command `npm run screening:run -- --manifest <manifest path>`. Set `XRPL_WS_URL` to a Testnet host. The job's filesystem is temporary, so the command must first download the public files named in the manifest. That download step and a non-personal source for the subject list are not automated yet, which is one reason `sanctions_screening` stays pending. A non-zero exit marks the run failed in Render, which can notify you.
+## Configuration
 
-**Incident response.** [INCIDENT_RESPONSE_RUNBOOK.md](./INCIDENT_RESPONSE_RUNBOOK.md) covers oracle key compromise, credential revocation, signer-list rotation, and disclosure (a draft, not yet reviewed or tabletop-tested). [LEGAL_AND_AUDIT_BRIEFING.md](./LEGAL_AND_AUDIT_BRIEFING.md) is the packet for counsel, security auditors, and oracle and pilot partners.
+All settings are environment variables. See [`backend/.env.example`](./backend/.env.example). Secrets are set in the hosting dashboard (`sync: false` in `render.yaml`) and are never committed.
 
-## Early-access waitlist and directory
+| Variable | Purpose | Secret |
+|---|---|---|
+| `XRPL_WS_URL` | XRPL WebSocket endpoint. Must be `wss:` and an allowlisted **Testnet** host, or the API refuses to start. | No |
+| `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. | Hashes only |
+| `API_CORS_ORIGINS` | Exact HTTPS origins allowed to call the API from a browser. | No |
+| `DATABASE_URL`, `DATABASE_SSL` | PostgreSQL connection (TLS with certificate verification by default). | Yes |
+| `APPLICATION_DATA_KEY` | 32-byte hex key for AES-256-GCM encryption of applicant data. | Yes |
+| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile server secret for the intake form. | Yes |
+| `RATE_LIMIT_*` | Optional rate-limit tuning. | No |
 
-The public Early-Access Waitlist extends the existing intake form for charities, vendors, corporations (`enterprise`), and donors. Vendors may optionally choose an `oracle_integrated` or `proof_of_delivery` track. Donors need a contact name, email, and privacy consent only. Authorized reviewers can move submissions through `submitted`, `in_review`, `verified`, and `rejected`; only charities explicitly opting into publication and marked `verified` appear in the public directory. Review status is an internal decision, not an IRS certification or XRPL account-verification claim. Wallet-based giving is not live.
+## Security and vulnerability disclosure
 
-`GET /v1/waitlist/milestones` is a public, read-only snapshot of the current honest stage (`testnet_verified`) and the milestone tracks for charities, vendors, corporations, and donors. `GET /v1/reviewer/applications/{id}/update-preview` returns a customized milestone email subject and body for that applicant’s track. It is preview/draft only and does not send mail.
+Please report suspected vulnerabilities privately to **VeriChar@proton.me**, or to **vericharonchain@outlook.com**. Do not open a public issue. Our disclosure policy, threat model, trust boundaries, and in-scope checklist for reviewers are in **[SECURITY.md](./SECURITY.md)**.
 
-The initial IRS data pipeline imports the official IRS Exempt Organizations Business Master File (EO BMF) regional CSVs. After applying migrations, run `cd backend && npm run irs:sync` to refresh the snapshot. Reviewers can query a charity application with `GET /v1/reviewer/applications/{id}/irs-status`. A subsection `03` match is only a candidate. This route does not perform representative KYC or approve applications automatically, and a missing match is not a rejection.
+## Documentation index
 
-Application records use PostgreSQL. Contact details, organization name, EIN, website, and any unpublished profile content are encrypted with AES-256-GCM before storage. The intake endpoint also requires Cloudflare Turnstile. To enable it, create a Render PostgreSQL database in the service region and use its internal connection URL; configure `DATABASE_URL`, `APPLICATION_DATA_KEY` (`openssl rand -hex 32`), and `TURNSTILE_SECRET_KEY`; set the public Turnstile site key in the `turnstile-site-key` meta tag in `index.html`, then run `cd backend && npm run db:migrate`. Keep the encryption key in deployment secrets and maintain a protected backup; losing it makes private application data unreadable. Do not rotate the key without first re-encrypting stored records.
+| Document | Purpose |
+|---|---|
+| [SECURITY.md](./SECURITY.md) | Security policy, disclosure, threat model, reviewer checklist |
+| [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md) | Audit and penetration-test scope packet |
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | Escrow, multisig release, fulfillment custody, credentials, deposit gating |
+| [API-DESIGN.md](./API-DESIGN.md) | HTTP API design |
+| [MAINNET_READINESS.md](./MAINNET_READINESS.md) | Gate checklist (`ready_for_mainnet: false`) |
+| [KEY_CEREMONY_PROTOCOL.md](./KEY_CEREMONY_PROTOCOL.md) | Oracle and release-account key ceremony |
+| [INCIDENT_RESPONSE_RUNBOOK.md](./INCIDENT_RESPONSE_RUNBOOK.md) | Incident response (draft) |
+| [PRIVACY_DATA_MAP.md](./PRIVACY_DATA_MAP.md) | Personal data inventory |
+| [DONATION_RAILS.md](./DONATION_RAILS.md) | Wallet and on-ramp adapters (unsigned, zero custody) |
+| [LEGAL_AND_AUDIT_BRIEFING.md](./LEGAL_AND_AUDIT_BRIEFING.md) | Packet for counsel, auditors, and partners |
+| [verichar-whitepaper-v0.9.1.md](./verichar-whitepaper-v0.9.1.md) | Current whitepaper draft |
 
-Reviewer API tokens must include only the `applications:review` scope where possible. Create a high-entropy token with `openssl rand -hex 32`, store only its SHA-256 hash in `API_TOKENS_JSON`, and deliver the token to the invited reviewer through a separate secure channel. The current workflow does not accept donations or create Xaman signing requests; those remain closed while the Testnet custody and escrow lifecycle is built and verified.
+## Explicit non-claims
+
+- Testnet CI passing is not Mainnet certification, a security audit, or a legal opinion.
+- The oracle verification logic is a fail-closed stub. Invoice and delivery verification is not live.
+- A VeriChar credential attests that public records matched on a dated snapshot. It is not an IRS determination or a sanctions clearance.
+- Cryptographic proof shows a record was not altered. It does not prove a photographed delivery was honest.
+- XRPL escrow does not remove charitable-solicitation, money-transmission, privacy, or tax obligations. See [SECURITY.md](./SECURITY.md#regulatory-gates-illinois) and [LEGAL_AND_AUDIT_BRIEFING.md](./LEGAL_AND_AUDIT_BRIEFING.md).
+- A donation to VeriChar itself supports the company. It is not advertised as a tax-deductible charitable gift.
 
 ## License
 
-Licensed under the Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](./LICENSE).
 
 ## Links
 
-- Site: [verichar.net](https://verichar.net)
-- XRPL docs: [xrpl.org](https://xrpl.org)
-- Ripple: [ripple.com](https://ripple.com)
+- Founder: Brianne Salato — Founder & Architect
+- Site: [verichar.net](https://verichar.net) · Enterprise: [verichar.net/enterprise](https://verichar.net/enterprise)
 - X: [@VeriCharOnChain](https://x.com/VeriCharOnChain)
+- Contact: VeriChar@proton.me · vericharonchain@outlook.com
+- XRPL documentation: [xrpl.org](https://xrpl.org)

@@ -2,7 +2,7 @@
 
 # VeriChar Legal, Security-Audit, and Pilot-Partner Briefing
 
-**Prepared 30 November 2026 by Briann Salatos (Brianne Salato), solo founder of VeriChar.** For outside counsel, independent security auditors and penetration testers, and prospective oracle and pilot partners.
+**Prepared 30 November 2026 by Brianne Salato, solo founder of VeriChar.** For outside counsel, independent security auditors and penetration testers, and prospective oracle and pilot partners.
 
 **Candid status.** VeriChar runs on **XRPL Testnet only**. No real funds move, and no Mainnet transaction can be sent by this code. Of the 19 Mainnet gates in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) (served live at `GET /v1/mainnet/readiness`), 7 technical gates are proven on live Testnet, 1 operational gate (`live_intake_database_turnstile`) is verified as live production configuration, and **11 are pending sign-off**, including every legal, audit, and partner gate this briefing asks you about. **No legal opinion, security audit, penetration test, key ceremony, or partner agreement has been obtained or is claimed.** This briefing is not legal advice, and nothing in it is a legal conclusion. Every file path, function, and line number below refers to commit `8194524` (`main`, the merge of PR #12) plus the files added on branch `feat/mainnet-ops-runbook-screening`.
 
@@ -141,4 +141,4 @@ No vendor or oracle relationship exists or is claimed today. The integration is 
 
 ## Contact and next step
 
-Briann Salatos (Brianne Salato), founder, VeriChar: through the contact on [verichar.net](https://verichar.net). Code: [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net). Please reply with scope, timeline, and fee, or with questions. Every open gate and its evidence is public at `GET https://api.verichar.net/v1/mainnet/readiness`.
+Brianne Salato, founder, VeriChar: through the contact on [verichar.net](https://verichar.net). Code: [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net). Please reply with scope, timeline, and fee, or with questions. Every open gate and its evidence is public at `GET https://api.verichar.net/v1/mainnet/readiness`.

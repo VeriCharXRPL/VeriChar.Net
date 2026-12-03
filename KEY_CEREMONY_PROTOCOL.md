@@ -2,7 +2,7 @@
 
 **Status on 30 November 2026: no key ceremony has been performed. No production oracle operator has been engaged, and no production signer key exists.** This is the protocol each independent signer would follow. The `key_ceremony_signer_custody` gate in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) stays **Pending sign-off** until a ceremony like this one is actually carried out, witnessed, and logged for every signer.
 
-VeriChar is a solo-founder project by Briann Salatos (Brianne Salato). Grounded in [`verichar-whitepaper-v0.9.md`](verichar-whitepaper-v0.9.md): two independent oracles, neither operated by VeriChar, must both approve a release.
+VeriChar is a solo-founder project by Brianne Salato. Grounded in [`verichar-whitepaper-v0.9.md`](verichar-whitepaper-v0.9.md): two independent oracles, neither operated by VeriChar, must both approve a release.
 
 ## 0. Non-negotiable rules
 
