@@ -65,7 +65,7 @@ describe('double-oracle multisig release on live Testnet', { skip: !LIVE && 'set
     assert.equal(listLookup.valid, true);
     console.log('Testnet SignerListSet:', listSet.hash);
 
-    const lock = await disableMasterKey(client, release, { audit: { codeHash: CODE_HASH } });
+    const lock = await disableMasterKey(client, release, { audit: { codeHash: CODE_HASH }, expectedSignerList: signerList });
     console.log('Testnet AccountSet asfDisableMaster:', lock.hash);
     const setup = await getSigningSetup(client, release.address);
     assert.equal(setup.disableMasterKey, true);
