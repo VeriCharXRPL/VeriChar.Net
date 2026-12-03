@@ -1,62 +1,213 @@
 <p align="center"><img src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
 
-# VeriChar security protocols
+# Security Policy
 
-Operational checklist for the XRP Ledger design and for Illinois, before any real value moves.
+VeriChar is an **XRPL Testnet prototype**. No real funds move, and Mainnet is disabled in source. We still treat security reports seriously, because the design is meant to carry real charitable funds after independent review.
 
-**Not legal advice. Not a claim of legal immunity.** No architecture is legally impenetrable. These rules reduce custody and fraud surface. They do not cancel statutes, contracts, or lawsuits.
+**Not legal advice. Not a claim of legal immunity.** These controls reduce custody and fraud surface. They do not cancel statutes, contracts, or liability.
 
-Status today: **Testnet prototype.** The public site is a simulation. The API does not submit product transactions and does not speak to Mainnet.
+---
 
-## XRPL controls enforced in this repo
+## Reporting a vulnerability
 
-| Rule | Where |
+**Email: [VeriChar@proton.me](mailto:VeriChar@proton.me)**. Please use the subject line `SECURITY: <short summary>`.
+
+Please include:
+- the affected component (file path, route, or URL) and commit hash if known;
+- steps to reproduce or a proof of concept;
+- the impact you believe it has;
+- whether you would like public credit.
+
+**Please do not** open a public GitHub issue, post details publicly, or test against other users' data.
+
+| What to expect | Target |
 |---|---|
-| Refuse startup unless `XRPL_WS_URL` is `wss://` and the hostname is an official Testnet host | `backend/src/config.js` |
-| No Mainnet account route | `backend/src/api.js` |
-| Bearer tokens stored only as SHA-256 hashes, one tenant, explicit scopes | `backend/src/config.js`, `backend/src/api.js` |
-| Browser is not given an API token; CORS is an exact origin list, never `*` | `backend/src/config.js`, `index.html` |
-| Conditional escrow is PREIMAGE-SHA-256 only | `backend/src/condition.js` |
-| Every escrow sets `CancelAfter` (Ripple epoch, not Unix) | `backend/src/escrow.js` |
-| `EscrowFinish` fee scales the fulfillment cost by the current ledger reference fee | `backend/src/escrow.js` |
-| Fulfillment is not written to logs and is not returned to the public site | escrow module; public demo is simulated |
-| Count a transaction only if `validated: true` and `tesSUCCESS` | `backend/src/monitor.js` |
-| Reserves come from the validated ledger, never a hardcoded number | `backend/src/reserves.js` |
-| Full suite, including live Testnet escrow tests, runs on every push to `main` | `.github/workflows/backend-tests.yml` |
-| Public API refuses donations, charity verification, tax receipts, and general transaction submission; credential transactions are only exercised by local/CI Testnet code | `backend/src/compliance.js`, `backend/src/api.js`, `backend/src/organizationCredential.js` |
+| Acknowledgement of your report | within 3 business days |
+| Initial assessment and severity | within 10 business days |
+| Fix or mitigation for Critical / High issues | as fast as practical; status updates at least every 14 days |
+| Coordinated public disclosure | after a fix is released, or 90 days after the report, whichever comes first, unless we agree otherwise |
 
-Ledger behavior is taken from [XRPL.org escrow](https://xrpl.org/docs/concepts/payment-types/escrow) and the conditional-escrow tutorial. If this repo and XRPL.org disagree about the ledger, XRPL.org wins.
+### Safe harbor
 
-The Testnet credential helper uses ephemeral faucet wallets and a generic public credential type. Do not put EINs or other private identifiers in `CredentialType`: XRPL credential fields are public, and an accepted credential only records an issuer's assertion. It does not verify IRS status or issuer authority.
+We will not pursue legal action against good-faith research that:
+- stays within the scope below;
+- uses only XRPL **Testnet** accounts you control, and test data;
+- does not access, modify, or keep other people's personal data (stop and report as soon as you encounter it);
+- does not degrade service for others: no volumetric DoS, no spam to the intake form, no automated scanning above the published rate limits;
+- gives us reasonable time to fix the issue before disclosure.
+
+### Scope
+
+| In scope | Out of scope |
+|---|---|
+| `https://api.verichar.net` | Render, Cloudflare, GitHub, and XRPL infrastructure themselves |
+| `https://verichar.net` (and `www`), including `/enterprise` | Third-party wallets and on-ramps (Xaman, MoonPay, Coinbase) |
+| This repository: `backend/src`, `backend/migrations`, `scripts/`, `render.yaml`, `.github/workflows`, static site files | Social engineering, phishing, physical attacks |
+| XRPL Testnet behavior of VeriChar transactions (escrow, multisig, credentials, DepositAuth, Permissioned Domains, memos) | XRPL Mainnet (disabled in source) |
+| | Findings that need a compromised end-user device or browser |
+| | Missing best-practice headers on non-sensitive static assets, without a demonstrated impact |
+
+Engaged auditors and penetration testers should also read [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md) for rules of engagement.
+
+---
+
+## System overview
+
+```
+ Donor wallet ──(signs EscrowCreate)──▶ XRPL escrow ──EscrowFinish + Fulfillment──▶ Vendor
+                                            │        (both oracles, 2-of-2 multisig)
+                                            └──EscrowCancel after CancelAfter──▶ Donor
+
+ verichar.net (static) ──HTTPS──▶ api.verichar.net (Node.js) ──TLS──▶ PostgreSQL (encrypted PII)
+                                        │
+                                        └── read-only XRPL Testnet queries; builds UNSIGNED transactions only
+```
+
+- **API** (`backend/src/api.js`): a single Node.js `http` server with no framework. It never signs, never submits, and never stores ledger transactions. It returns unsigned templates (`EscrowCancel`, `EscrowFinish`, Xaman `EscrowCreate` payloads) and read-only ledger data.
+- **Ledger helpers** that do sign (`escrow.js`, `multisig.js`, `credentialLifecycle.js`, `depositGating.js`, `escrowAutoCancel.js`, `organizationCredential.js`, `reserves.js`) take a **caller-supplied wallet**. Only tests and local scripts call them, with Testnet faucet wallets. They are not reachable from any HTTP route.
+- **Database** (`backend/src/applicationStore.js`): organization and waitlist applications. Contact details, organization name, EIN, website, and unpublished profile text are encrypted with AES-256-GCM (`backend/src/applicationData.js`) before insert.
+
+---
+
+## Non-custodial trust boundaries
+
+| # | Boundary | Guarantee | Enforced by |
+|---|---|---|---|
+| B1 | Donor wallet → XRPL | Only the donor signs `EscrowCreate`. VeriChar supplies an unsigned payload and refuses any secret-named field. | `backend/src/donationRails.js`, `api.js` (Xaman route) |
+| B2 | Escrow → vendor | `Destination` is fixed at creation. Funds can only go to the vendor (finish) or back to the donor (cancel). | XRPL protocol; `backend/src/escrow.js` requires `CancelAfter` |
+| B3 | Fulfillment custody | Whoever holds the fulfillment can finish the escrow. It is generated by the party creating the condition, sealed with AES-256-GCM bound to one escrow (`owner`, `offerSequence`, `condition`), and its key is split 2-of-n between independent oracles. VeriChar never needs the key, shares, or fulfillment. **The condition must be generated on the donor's or oracle's machine, never on VeriChar infrastructure** (`escrow.js` returns the fulfillment to its caller). | `backend/src/fulfillmentCustody.js`, `backend/src/condition.js` |
+| B4 | Release authority | The release account's signer list requires both oracles (`SignerQuorum` 2) and its master key is disabled. The builder refuses listed VeriChar addresses as signers. Note that XRPL lets anyone holding the fulfillment submit `EscrowFinish`; B3 (fulfillment custody) is the primary release control and the multi-signed release account is an additional, auditable one. | `backend/src/multisig.js` |
+| B5 | Refund | After `CancelAfter`, anyone may submit `EscrowCancel`, and XRP can only return to the escrow owner. The refund happens only when that transaction is submitted, so an operator sweeper is needed. | XRPL protocol; `backend/src/escrowAutoCancel.js` |
+| B6 | Network | The API refuses to start unless `XRPL_WS_URL` is `wss:` on an allowlisted Testnet host. | `backend/src/config.js` |
+| B7 | Product doors | Donations, tax receipts, charity verification, and general transaction submission always return `403 compliance_closed`. Opening one is a source change, never a config flag. | `backend/src/compliance.js`, `api.js` |
+| B8 | Browser → API | The browser never receives an API token. CORS is an exact HTTPS origin list (never `*`, no credentials). | `backend/src/config.js`, `index.html` |
+| B9 | API → database | Parameterized SQL only, TLS with certificate verification, PII encrypted at the application layer with a key kept outside the database. | `applicationStore.js`, `applicationData.js` |
+
+---
+
+## Security controls in this repository
+
+| Control | Where |
+|---|---|
+| Testnet-only, fail-closed XRPL endpoint | `backend/src/config.js` |
+| Bearer tokens stored only as SHA-256 hashes; constant-time comparison; per-route scopes (`tenant:read`, `ledger:read`, `applications:review`) | `backend/src/config.js`, `backend/src/api.js` |
+| Security headers on every response, errors included (HSTS, `nosniff`, `X-Frame-Options: DENY`, `default-src 'none'` CSP, `no-referrer`, CORP) | `backend/src/securityHeaders.js` |
+| Per-client-IP sliding-window rate limiting (general and stricter POST budgets), keyed on the edge-supplied client IP, never on `X-Forwarded-For` | `backend/src/securityHeaders.js` |
+| 16 KiB request-body cap; JSON nesting-depth limit checked before parsing; generic error bodies | `backend/src/api.js`, `backend/src/securityHeaders.js` |
+| Cloudflare Turnstile on application intake (action and hostname checked) | `backend/src/api.js` |
+| AES-256-GCM encryption of applicant PII | `backend/src/applicationData.js` |
+| Reviewer status changes are transactional and audit-logged | `backend/src/applicationStore.js`, `backend/migrations/001_applications.sql` |
+| PREIMAGE-SHA-256 only; canonical encoding enforced | `backend/src/condition.js` |
+| Every escrow sets `CancelAfter` | `backend/src/escrow.js` |
+| A transaction counts only if `validated: true` and `tesSUCCESS` | `backend/src/monitor.js` |
+| On-chain audit memos carry hashes only, never personal data | `backend/src/auditMemo.js` |
+| Seeds, private keys, preimages, and fulfillments are refused in request bodies | `backend/src/auditMemo.js`, `backend/src/donationRails.js` |
+| Full suite, including live Testnet escrow and multisig tests, on every push to `main` | `.github/workflows/backend-tests.yml` |
+
+---
+
+## Threat model
+
+| Threat | Example | Mitigation | Residual risk |
+|---|---|---|---|
+| Theft of donor funds | Attacker redirects an escrow | Donor signs; `Destination` is immutable; no VeriChar signing path | Donor signs a malicious payload from a phishing site |
+| Premature or fraudulent release | Fulfillment leaks, or a single oracle colludes with a vendor | Sealed fulfillment, 2-of-n key split, 2-of-2 multisig record, on-chain condition check | Both oracles collude; oracle verification logic is not yet built (stub fails closed) |
+| Funds stuck forever | Oracles disappear | Mandatory `CancelAfter`; permissionless `EscrowCancel` | Donor waits until `CancelAfter` |
+| Ineligible recipient | Revoked or sanctioned organization | Public-registry screening, XLS-70 credential lifecycle, `DepositAuth` gating | Data freshness; exact-token name matching |
+| Applicant PII exposure | Database dump; leaked reviewer token | AES-256-GCM with key outside DB; hashed, scoped tokens | Any `applications:review` token can read all applications |
+| API abuse | Credential stuffing, scraping, oversized or deeply nested JSON | Rate limits, body and depth caps, Turnstile, generic errors | In-memory limiter is per instance |
+| Mainnet misconfiguration | Pointing the API at Mainnet | Host allowlist refuses boot; product doors closed in source | Requires a source change plus review |
+| Supply chain | Malicious dependency update | Four runtime dependencies; lockfile committed | Transitive dependencies of `xrpl` and `pg` |
+| Web front end | XSS via directory content | API data rendered with `textContent`; HTML escaping in the enterprise portal | Inline scripts on static pages |
+
+### Known limitations (tracked)
+
+Listed openly so reviewers do not need to rediscover them:
+
+1. **Wallet-ownership proof replay.** `POST /v1/wallet-proof/verify` is stateless. Challenge nonces are not yet recorded server-side, so a valid proof can be re-verified until it expires. Integrators must enforce single use.
+2. **Vendor release gate.** `POST /v1/networks/testnet/vendor-verification/verify` does not yet keep a replay store, and it evaluates caller-supplied escrow facts unless `verify_on_ledger: true` is set. Its output is advisory: an `EscrowFinish` still needs the real fulfillment.
+3. **Oracle verification** (`backend/src/oracle.js`) is a stub that always refuses release.
+4. **Reviewer tokens** are global (not tenant-scoped), and reads of decrypted applications are not yet audit-logged.
+5. **Fulfillment custody** includes an in-repo GF(2^8) Shamir secret-sharing implementation. We ask reviewers to examine it specifically.
+6. **Transaction lifecycle records.** The ledger helpers wait for validated results and check the final result code, but do not yet persist a transaction hash and `LastLedgerSequence` before submitting, and they report every non-`tesSUCCESS` result as one error. A crash between submit and validation therefore needs manual reconciliation. See [reliable transaction submission](https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission).
+7. **`EscrowFinish` fee under load.** The fee is computed from the reference fee at 330 drops plus 10 drops per 16 bytes of fulfillment ([transaction cost](https://xrpl.org/docs/concepts/transactions/transaction-cost)) and is set explicitly, so it is not raised when the network's open-ledger cost rises. A transaction submitted during fee escalation can be held in the queue until `LastLedgerSequence` passes.
+8. **Multi-signed releases.** The transaction is prepared with a fixed `Sequence` and the library's default `LastLedgerSequence` window (about 20 ledgers). Both oracles must sign inside that window, and any other transaction from the release account invalidates the collected signatures. Tickets are not used yet ([Tickets](https://xrpl.org/docs/concepts/accounts/tickets)).
+9. **Destination account settings.** The code does not yet check the destination for `RequireDest` or `DepositAuth` before building an escrow or an `EscrowFinish` request. If the vendor account requires a destination tag or restricts deposits, release can fail and funds are recoverable only at `CancelAfter` ([DepositAuth](https://xrpl.org/docs/concepts/accounts/depositauth)).
+10. **No maximum `CancelAfter`.** `CancelAfter` is required and validated to be in the future, but there is no upper bound, so a very distant value would keep a donor's funds locked for that long.
+11. **Disable-master pre-flight.** `disableMasterKey` does not first prove that the signer list can sign a transaction, as the XRPL guide recommends ([disable master key pair](https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/disable-master-key-pair)).
+12. **XRPL endpoints.** The API uses one configured Testnet endpoint. Ripple's public servers are documented as not intended for sustained or business use ([public servers](https://xrpl.org/docs/tutorials/public-servers)); Mainnet needs an operated or contracted `rippled`/Clio setup with failover.
+
+---
+
+## Reviewer checklist (in scope)
+
+**Custody and release**
+- [ ] No HTTP route can sign, submit, or receive a seed, private key, preimage, or fulfillment (`backend/src/api.js` imports only unsigned builders and read-only helpers).
+- [ ] `fulfillmentCustody.js`: envelope AAD binding, share-splitting correctness, threshold enforcement, and condition re-check before release.
+- [ ] `multisig.js`: signer-list validation, `excludedAccounts`, master-key disable, fee calculation; single-oracle signature rejected (`tefBAD_QUORUM`).
+- [ ] `escrow.js` / `escrowAutoCancel.js`: `CancelAfter` always set (Ripple epoch); cancel only after the validated close time; refund only to the owner.
+- [ ] `condition.js`: PREIMAGE-SHA-256 only; non-canonical encodings rejected.
+
+**API and authentication**
+- [ ] Token hashing, constant-time comparison, and scope enforcement on every authenticated route.
+- [ ] CORS: exact origins only; no credentialed wildcard.
+- [ ] Rate limiter client-IP source and bypass attempts (`X-Forwarded-For`, header injection).
+- [ ] Body-size and JSON-depth limits; error responses leak no internals.
+- [ ] Wallet-proof and vendor-gate replay behavior (known limitations 1 and 2).
+- [ ] Testnet-only enforcement (`config.js`) and closed product doors (`compliance.js`).
+
+**Data protection**
+- [ ] AES-256-GCM usage (nonce generation, tag verification, key handling) in `applicationData.js`.
+- [ ] SQL injection: all queries in `applicationStore.js`, `irsRegistry.js`, and `migrate.js`.
+- [ ] Reviewer access to decrypted PII.
+
+**Front end**
+- [ ] DOM injection in `index.html` (public directory, waitlist) and `enterprise.html` (dataset import, CSV export).
+- [ ] Turnstile integration and intake-form abuse.
+
+**Build and deploy**
+- [ ] `render.yaml`: secrets declared `sync: false`; build reproducibility.
+- [ ] `.github/workflows`: token permissions and third-party actions.
+- [ ] `npm audit` on `backend/package-lock.json`.
+
+Reproduce the test suite:
+
+```sh
+cd backend && npm ci && npm test
+RUN_LIVE_TESTNET=1 npm test   # adds live XRPL Testnet suites
+```
+
+---
 
 ## Required before real funds
 
-Not done. Do not market these as live.
+Not done. Do not market these as live. The live gate list is served at `GET https://api.verichar.net/v1/mainnet/readiness` and documented in [MAINNET_READINESS.md](./MAINNET_READINESS.md).
 
-1. Fulfillment and seeds live only in a secret store. Never in git, frontend bundles, or logs.
-2. Independent security review of release authority: who can finish an escrow, and who can see the fulfillment.
-3. Oracle checks for invoice and delivery are real, or the product says they are manual. The current oracle is a stub.
-4. Testnet-only config stays on until counsel and security review clear a Mainnet change.
-5. Incident plan for a bad release, a leaked fulfillment, or a compromised API token.
+1. Independent security audit of release authority and fulfillment custody, with findings resolved.
+2. Real invoice and delivery verification by independent oracles, or the product states clearly that review is manual.
+3. Key ceremony for oracle and release accounts ([KEY_CEREMONY_PROTOCOL.md](./KEY_CEREMONY_PROTOCOL.md)).
+4. Incident response tested ([INCIDENT_RESPONSE_RUNBOOK.md](./INCIDENT_RESPONSE_RUNBOOK.md)).
+5. Counsel sign-off on the regulatory gates below.
+6. Close the XRPL operational items in Known limitations 6 to 12: persisted transaction lifecycle records, load-aware fees, Tickets and a longer signing window for multi-signed releases, destination-account pre-checks, a `CancelAfter` upper bound, a signing pre-flight before disabling a master key, and redundant XRPL servers you operate or contract.
 
-## Illinois gates
+## Regulatory gates (Illinois)
 
-The application does not process charitable contributions or hold charitable property. The homepage's “Support VeriChar” link opens the public Mainnet account in an XRPL explorer; it does not sign or submit a transaction, but it does expose an address that visitors could use to send XRP independently.
-
-Before that changes, Illinois counsel should confirm at least:
+The application does not process charitable contributions or hold charitable property today. Before that changes, Illinois counsel should confirm at least:
 
 | Topic | Why it is on the list | Official starting point |
 |---|---|---|
-| Charitable solicitation | Listing needs and inviting gifts in Illinois can be solicitation. Registration is **before** soliciting, unless an exemption actually applies. Soliciting first can add a late fee. | Solicitation for Charity Act, 225 ILCS 460; Ill. Admin. Code tit. 14, § 400.30; [Illinois Attorney General charities](https://www.illinoisattorneygeneral.gov/Consumer-Protection/Charities/) |
-| Charitable trusts | A person holding charitable property above the statutory threshold must register. The threshold in the Attorney General’s trust rules has been property over $4,000. | Charitable Trust Act, 760 ILCS 55 |
-| Money movement | Non-custody and XRPL escrow can reduce pooled-balance risk. They do not, by themselves, decide a money-transmission question. | Counsel, with the Illinois regulator that licenses money transmission |
-| Consumer claims | “Verified,” “proof,” and “tracked” must match what is actually live. | Illinois consumer-protection review with counsel |
-| Tax characterization | A donation **to VeriChar** is support for the company unless counsel says otherwise. It is not advertised as a deductible charitable gift. | Tax counsel; not determined by the website |
-
-The treatment, accounting, and solicitation implications of that direct account link have not been established. Keep it clearly distinguished from a tax-deductible charitable donation and have counsel review it before promoting it as a contribution path.
+| Charitable solicitation | Listing needs and inviting gifts can be solicitation; registration comes **before** soliciting unless an exemption applies. | Solicitation for Charity Act, 225 ILCS 460; [Illinois Attorney General charities](https://www.illinoisattorneygeneral.gov/Consumer-Protection/Charities/) |
+| Charitable trusts | Holding charitable property above the statutory threshold requires registration. | Charitable Trust Act, 760 ILCS 55 |
+| Money movement | Non-custody and XRPL escrow reduce pooled-balance risk, but do not by themselves decide a money-transmission question. | Counsel, with the Illinois money-transmission regulator |
+| Consumer claims | "Verified," "proof," and "tracked" must match what is actually live. | Illinois consumer-protection review with counsel |
+| Tax characterization | A donation **to VeriChar** supports the company and is not advertised as a deductible charitable gift. | Tax counsel |
 
 ## Explicit non-claims
 
-- XRPL escrow does not eliminate Illinois registration, licensing, privacy, or tax duties.
-- A passed Testnet CI run is not Mainnet certification and not a legal opinion.
-- Cryptographic proof shows a record was not altered. It does not prove the photographed delivery was honest.
+- XRPL escrow does not eliminate registration, licensing, privacy, or tax duties.
+- A passed Testnet CI run is not Mainnet certification, a security audit, or a legal opinion.
+- Cryptographic proof shows a record was not altered. It does not prove a photographed delivery was honest.
+
+---
+
+Contact: **VeriChar@proton.me** · Repository: `github.com/VeriCharXRPL/VeriChar.Net`
