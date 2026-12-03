@@ -6,9 +6,12 @@ const { runOrganizationCredentialFlow } = require('../src/organizationCredential
 
 /**
  * End-to-end Testnet validation of the organization-review credential stack.
- * Requires network access to the XRPL Testnet faucet and WSS.
+ * Requires network access to the XRPL Testnet faucet and WSS, so it runs only when
+ * RUN_LIVE_TESTNET=1 (set in GitHub Actions).
  */
-test('organization-review credential flow succeeds on Testnet', async () => {
+const LIVE = process.env.RUN_LIVE_TESTNET === '1';
+
+test('organization-review credential flow succeeds on Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1' }, async () => {
   const result = await runOrganizationCredentialFlow();
 
   assert.equal(result.createResult, 'tesSUCCESS');

@@ -9,7 +9,10 @@ const {
   checkReserveRequirement,
 } = require('../src/reserves');
 
-describe('reserves (testnet)', () => {
+// Live XRPL Testnet suite: runs only when RUN_LIVE_TESTNET=1 (set in GitHub Actions).
+const LIVE = process.env.RUN_LIVE_TESTNET === '1';
+
+describe('reserves (testnet)', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1' }, () => {
   let client;
   let wallet;
 

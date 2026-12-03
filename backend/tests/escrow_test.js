@@ -9,8 +9,9 @@ const {
   finishEscrow,
   cancelEscrow,
   escrowFinishFeeDrops,
+  resolveEscrowFinishFee,
 } = require('../src/escrow');
-const { validateFulfillment } = require('../src/condition');
+const { generateConditionPair, validateFulfillment } = require('../src/condition');
 const {
   extractDeliveredAmount,
   vendorBalanceDeltaFromEscrowFinish,
@@ -24,6 +25,78 @@ describe('escrowFinishFeeDrops', () => {
     assert.equal(escrowFinishFeeDrops('A'.repeat(64), '20'), '700');
     assert.throws(() => escrowFinishFeeDrops('not-hex'), /hexadecimal/);
     assert.throws(() => escrowFinishFeeDrops('AA', '0'), /positive integer/);
+  });
+});
+
+describe('resolveEscrowFinishFee (X-2: load-aware fee with fulfillment floor)', () => {
+  it('keeps the load-aware autofill fee when it is higher than the minimum', () => {
+    assert.equal(resolveEscrowFinishFee('1750', '350'), '1750');
+  });
+
+  it('raises an autofill fee that is below the fulfillment minimum', () => {
+    assert.equal(resolveEscrowFinishFee('12', '350'), '350');
+  });
+
+  it('refuses a fee above an explicit ceiling', () => {
+    assert.equal(resolveEscrowFinishFee('900', '350', '1000'), '900');
+    assert.throws(() => resolveEscrowFinishFee('5000', '350', '1000'), /exceeds the 1000-drop ceiling/);
+  });
+
+  it('rejects malformed inputs', () => {
+    assert.throws(() => resolveEscrowFinishFee(undefined, '350'), /autofilledFeeDrops/);
+    assert.throws(() => resolveEscrowFinishFee('10', '0'), /minFeeDrops/);
+    assert.throws(() => resolveEscrowFinishFee('10', '350', 'x'), /maxFeeDrops/);
+  });
+});
+
+describe('finishEscrow fee handling (offline)', () => {
+  function mockClient({ baseFee = '10', loadAwareFee }) {
+    const seen = { autofillInput: null, submitted: null };
+    return {
+      seen,
+      async request(req) {
+        assert.equal(req.command, 'fee');
+        return { result: { drops: { base_fee: baseFee } } };
+      },
+      async autofill(tx) {
+        seen.autofillInput = { ...tx };
+        return { ...tx, Fee: loadAwareFee, Sequence: 5, LastLedgerSequence: 100 };
+      },
+      async submitAndWait(blob) {
+        seen.submitted = xrpl.decode(blob);
+        return { result: { meta: { TransactionResult: 'tesSUCCESS' } } };
+      },
+    };
+  }
+
+  const owner = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+
+  it('lets autofill compute the fee under load (no explicit Fee is passed in)', async () => {
+    const wallet = xrpl.Wallet.generate();
+    const pair = generateConditionPair();
+    const client = mockClient({ loadAwareFee: '3500' });
+    await finishEscrow(client, wallet, { owner, offerSequence: 1, ...pair });
+    assert.equal(client.seen.autofillInput.Fee, undefined);
+    assert.equal(client.seen.submitted.Fee, '3500');
+  });
+
+  it('never signs below the xrpl.org fulfillment minimum', async () => {
+    const wallet = xrpl.Wallet.generate();
+    const pair = generateConditionPair();
+    const client = mockClient({ loadAwareFee: '10' });
+    await finishEscrow(client, wallet, { owner, offerSequence: 1, ...pair });
+    assert.equal(client.seen.submitted.Fee, escrowFinishFeeDrops(pair.fulfillment, '10'));
+  });
+
+  it('refuses to sign when the load-aware fee exceeds maxFeeDrops', async () => {
+    const wallet = xrpl.Wallet.generate();
+    const pair = generateConditionPair();
+    const client = mockClient({ loadAwareFee: '50000' });
+    await assert.rejects(
+      finishEscrow(client, wallet, { owner, offerSequence: 1, ...pair, maxFeeDrops: '10000' }),
+      /ceiling/
+    );
+    assert.equal(client.seen.submitted, null);
   });
 });
 
@@ -41,7 +114,24 @@ describe('createConditionalEscrow validation', () => {
   });
 });
 
-describe('escrow (testnet)', () => {
+describe('createConditionalEscrow CancelAfter ceiling (X-6)', () => {
+  it('rejects a CancelAfter beyond the policy ceiling before touching the network', async () => {
+    const { MAX_CANCEL_AFTER_SECONDS } = require('../src/escrow');
+    await assert.rejects(
+      createConditionalEscrow(null, { address: 'rDummy' }, {
+        destination: 'rVendor',
+        amountDrops: '1000',
+        cancelAfterSeconds: MAX_CANCEL_AFTER_SECONDS + 1,
+      }),
+      /cancelAfterSeconds must be <=/
+    );
+  });
+});
+
+// Live XRPL Testnet suite: runs only when RUN_LIVE_TESTNET=1 (set in GitHub Actions).
+const LIVE = process.env.RUN_LIVE_TESTNET === '1';
+
+describe('escrow (testnet)', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1' }, () => {
   let client;
   let sender;
   let vendor;
@@ -73,7 +163,7 @@ describe('escrow (testnet)', () => {
     assert.equal(back, created.cancelAfter);
   });
 
-  it('creates conditional escrow, finishes with explicit fee; vendor balance rises', async () => {
+  it('creates conditional escrow, finishes with load-aware fee (fulfillment floor); vendor balance rises', async () => {
     const amountDrops = '100000'; // 0.1 XRP
 
     const created = await createConditionalEscrow(client, sender, {
