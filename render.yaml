@@ -15,6 +15,35 @@ services:
     branch: main
     buildCommand: sh scripts/publish-static-site.sh
     staticPublishPath: ./site-publish
+    # Security headers for verichar.net (the API sets its own in securityHeaders.js).
+    # CSP sources, checked against index.html, enterprise.html and demo.html:
+    #   script-src  inline <script> blocks (no inline event handlers), Cloudflare Turnstile
+    #               (challenges.cloudflare.com), Tailwind Play CDN used by demo.html
+    #   style-src   inline <style> and style="" attributes, Google Fonts stylesheet
+    #   font-src    Google Fonts files;  img-src  local assets and data: images
+    #   connect-src fetch() to api.verichar.net (or same origin), Turnstile
+    #   frame-src   Turnstile challenge iframe, YouTube embed on the home page
+    # Permissions-Policy leaves autoplay / encrypted-media / fullscreen / picture-in-picture
+    # alone so the YouTube embed keeps working; tests/staticSiteHeaders_test.js checks this.
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()
 
   - type: web
     name: verichar-api
@@ -23,10 +52,14 @@ services:
     plan: free
     region: oregon
     branch: main
-    buildCommand: npm install
+    # npm ci installs exactly what backend/package-lock.json pins (fails if it drifts).
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:
+      # Matches backend/package.json engines and CI (.github/workflows/backend-tests.yml).
+      - key: NODE_VERSION
+        value: "22"
       - key: XRPL_WS_URL
         value: wss://s.altnet.rippletest.net:51233
       - key: API_TOKENS_JSON
