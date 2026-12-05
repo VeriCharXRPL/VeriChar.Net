@@ -30,7 +30,7 @@ This packet exists so tax/nonprofit counsel and fintech/money-transmission couns
 
 ## 1. Executive architectural brief (one page)
 
-**What VeriChar is.** Open-source charitable-giving infrastructure on the XRP Ledger, designed so the platform never takes possession of funds, never holds signing keys, and cannot unilaterally release or redirect an escrow. The current paper is [`verichar-whitepaper-v0.9.2.md`](verichar-whitepaper-v0.9.2.md). The one-page design summary is [`ARCHITECTURAL_STATEMENT.md`](ARCHITECTURAL_STATEMENT.md). The longer counsel briefing, with file-level citations, is [`LEGAL_AND_AUDIT_BRIEFING.md`](LEGAL_AND_AUDIT_BRIEFING.md).
+**What VeriChar is.** Open-source charitable-giving infrastructure on the XRP Ledger, designed so the platform never takes possession of funds, never holds signing keys, and cannot unilaterally release or redirect an escrow. The current paper is [`verichar-whitepaper-v0.9.3.md`](verichar-whitepaper-v0.9.3.md). Its section 8 and the public page [verichar.net/hurdles](https://verichar.net/hurdles) ([`HURDLES_AND_ANSWERS.md`](HURDLES_AND_ANSWERS.md)) list the objections the founder expects, with a status label on each. The legal ones (completed-gift timing, money transmission, solicitation) are marked open and are the questions below. The one-page design summary is [`ARCHITECTURAL_STATEMENT.md`](ARCHITECTURAL_STATEMENT.md). The longer counsel briefing, with file-level citations, is [`LEGAL_AND_AUDIT_BRIEFING.md`](LEGAL_AND_AUDIT_BRIEFING.md).
 
 **The money path (today's intended model, proven on Testnet, not live on Mainnet).**
 
@@ -144,7 +144,7 @@ All paths are in this repository on `main` (`468bf6b`) unless noted. Please read
 
 | Document | Why it is in the packet |
 | --- | --- |
-| [`verichar-whitepaper-v0.9.2.md`](verichar-whitepaper-v0.9.2.md) | Current paper (draft). Architecture, compliance design commitments (not conclusions), roadmap, honest "what is not live" list. |
+| [`verichar-whitepaper-v0.9.3.md`](verichar-whitepaper-v0.9.3.md) | Current paper (draft). Architecture, compliance design commitments (not conclusions), roadmap, honest "what is not live" list. |
 | [`LEGAL_AND_AUDIT_BRIEFING.md`](LEGAL_AND_AUDIT_BRIEFING.md) | Longer briefing with function-level citations, money-transmitter questions, verification disclaimer, OFAC and privacy tables, audit scope, and oracle-pilot outline. Prepared 30 November 2026; some commit hashes and test counts in it predate PR #23 — prefer this packet and the drill record for current evidence counts. |
 | [`ARCHITECTURAL_STATEMENT.md`](ARCHITECTURAL_STATEMENT.md) | One-page public statement of protocol-enforced, non-custodial settlement. |
 | [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md) | Every Postgres table, encryption, sub-processors, hash-only memo proof, proposed retention, data-subject procedure, and open items for counsel. **Not a privacy opinion.** |
