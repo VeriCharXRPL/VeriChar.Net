@@ -96,4 +96,4 @@ Honest limit: a valid signature proves who signed what. It does not prove that t
 - Multi-signing: <https://xrpl.org/docs/concepts/accounts/multi-signing>
 - Cryptographic keys: <https://xrpl.org/docs/concepts/accounts/cryptographic-keys>
 - Transaction common fields (Memos): <https://xrpl.org/docs/references/protocol/transactions/common-fields>
-- Whitepaper (current): [`verichar-whitepaper-v0.9.1.md`](verichar-whitepaper-v0.9.1.md) (v0.9 kept as history: [`verichar-whitepaper-v0.9.md`](verichar-whitepaper-v0.9.md))
+- Whitepaper (current): [`verichar-whitepaper-v0.9.2.md`](verichar-whitepaper-v0.9.2.md) (formatted: [web page](https://verichar.net/verichar-whitepaper.html), [PDF](https://verichar.net/verichar-whitepaper-v0.9.2.pdf)). Previous: [`verichar-whitepaper-v0.9.1.md`](verichar-whitepaper-v0.9.1.md). Earlier drafts: [`archive/whitepapers/`](archive/whitepapers/).
