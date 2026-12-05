@@ -97,6 +97,10 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     // Turnstile needs its script host and its challenge iframe.
     assert.ok(d['script-src'].includes('https://challenges.cloudflare.com'));
     assert.ok(d['frame-src'].includes('https://challenges.cloudflare.com'));
+    // Xaman sign-in (charity.html): QR image and status websocket only; no Xaman script.
+    assert.ok(d['img-src'].includes('https://xumm.app'));
+    assert.ok(d['connect-src'].includes('wss://xumm.app'));
+    assert.ok(!d['script-src'].some((src) => /xumm|xaman/.test(src)), 'no third-party wallet script runs on verichar.net');
   });
 
   it('keeps the reviewer workspace out of search engines and the sitemap', () => {

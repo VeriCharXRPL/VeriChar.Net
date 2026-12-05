@@ -23,6 +23,7 @@ function createFakeApplicationStore() {
         private_nonce: encrypted.nonce,
         private_auth_tag: encrypted.authTag,
         wallet_link_hash: application.walletLinkHash || null,
+        contact_email_hash: application.contactEmailHash || null,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
@@ -45,6 +46,18 @@ function createFakeApplicationStore() {
       const r = rows.get(id);
       if (!r || r.wallet_link_hash) return false;
       r.wallet_link_hash = hash;
+      return true;
+    },
+    async findCharitiesByEmailHash(hash) {
+      return [...rows.values()].filter((r) => r.kind === 'charity' && r.contact_email_hash === hash);
+    },
+    async listCharitiesWithoutEmailHash() {
+      return [...rows.values()].filter((r) => r.kind === 'charity' && !r.contact_email_hash);
+    },
+    async setContactEmailHash(id, hash) {
+      const r = rows.get(id);
+      if (!r || r.contact_email_hash) return false;
+      r.contact_email_hash = hash;
       return true;
     },
     async listPublicCharities() {
