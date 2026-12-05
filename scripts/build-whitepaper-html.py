@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build the VeriChar white paper v0.9.2 as a standalone HTML page and a print HTML for PDF.
+"""Build the VeriChar white paper v0.9.3 as a standalone HTML page and a print HTML for PDF.
 Formatting only: the Markdown text is converted as-is.
 
 Usage (needs: pip install markdown; Google Chrome for the PDF):
   python3 scripts/build-whitepaper-html.py . /tmp/wp-print.html
   google-chrome --headless=new --no-pdf-header-footer \
-    --print-to-pdf=verichar-whitepaper-v0.9.2.pdf file:///tmp/wp-print.html
+    --print-to-pdf=verichar-whitepaper-v0.9.3.pdf file:///tmp/wp-print.html
 Run Chrome from the repo root copy of the print file if the logo is missing
 (the print HTML references assets/logo-hero-recolored.png relatively)."""
 import re, sys, html
@@ -14,11 +14,11 @@ import markdown
 from markdown.extensions.toc import TocExtension
 
 REPO = Path(sys.argv[1])
-SRC = REPO / "verichar-whitepaper-v0.9.2.md"
+SRC = REPO / "verichar-whitepaper-v0.9.3.md"
 OUT_HTML = REPO / "verichar-whitepaper.html"
 OUT_PRINT = Path(sys.argv[2])  # print version (not committed)
-PDF_NAME = "verichar-whitepaper-v0.9.2.pdf"
-MD_NAME = "verichar-whitepaper-v0.9.2.md"
+PDF_NAME = "verichar-whitepaper-v0.9.3.pdf"
+MD_NAME = "verichar-whitepaper-v0.9.3.md"
 SITE = "https://verichar.net/"
 
 def gh_slug(value, sep="-"):
@@ -141,7 +141,7 @@ footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;t
 
 /* Print / PDF */
 @page{size:Letter;margin:20mm 18mm 20mm 18mm;
-  @bottom-left{content:"VeriChar White Paper · Version 0.9.2 (Draft)";font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
+  @bottom-left{content:"VeriChar White Paper · Version 0.9.3 (Draft)";font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
   @bottom-right{content:"Page " counter(page) " of " counter(pages);font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
   @top-right{content:"verichar.net";font:600 8pt 'Instrument Sans',sans-serif;color:#b8912a}}
 @page :first{margin:0;@bottom-left{content:none}@bottom-right{content:none}@top-right{content:none}}
@@ -186,14 +186,14 @@ def page(mode):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VeriChar White Paper v0.9.2 (Draft) · VeriChar.Net</title>
-<meta name="description" content="VeriChar white paper, Version 0.9.2 (Draft): non-custodial, verifiable charitable giving on the XRP Ledger. By Brianne Salato, Founder &amp; Architect, VeriChar.Net.">
+<title>VeriChar White Paper v0.9.3 (Draft) · VeriChar.Net</title>
+<meta name="description" content="VeriChar white paper, Version 0.9.3 (Draft): non-custodial, verifiable charitable giving on the XRP Ledger. By Brianne Salato, Founder &amp; Architect, VeriChar.Net.">
 <meta name="author" content="Brianne Salato">
 <link rel="canonical" href="{SITE}verichar-whitepaper.html">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <meta property="og:type" content="article">
-<meta property="og:title" content="VeriChar White Paper v0.9.2 (Draft)">
+<meta property="og:title" content="VeriChar White Paper v0.9.3 (Draft)">
 <meta property="og:description" content="Proof before payment: donor-created conditional escrow on the XRP Ledger that nobody holds.">
 <meta property="og:url" content="{SITE}verichar-whitepaper.html">
 <meta property="og:image" content="{SITE}og-card-v2.png">
@@ -219,7 +219,7 @@ def page(mode):
 {bod}
 </article>
 </div>
-<footer class="site">VeriChar.Net · <a href="/">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain">@vericharonchain</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="{PDF_NAME}" download>PDF</a> · <a href="{MD_NAME}">Markdown</a></footer>
+<footer class="site">VeriChar.Net · <a href="/">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain">@vericharonchain</a> · <a href="/hurdles">Hard questions</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="{PDF_NAME}" download>PDF</a> · <a href="{MD_NAME}">Markdown</a></footer>
 </body>
 </html>
 """

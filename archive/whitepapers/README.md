@@ -2,7 +2,9 @@
 
 These drafts are kept for the record. They are **not** the current paper.
 
-The current paper is [verichar-whitepaper-v0.9.2.md](../../verichar-whitepaper-v0.9.2.md), also published as a [formatted web page](https://verichar.net/verichar-whitepaper.html) and a [PDF](https://verichar.net/verichar-whitepaper-v0.9.2.pdf).
+The current paper is [verichar-whitepaper-v0.9.3.md](../../verichar-whitepaper-v0.9.3.md), also published as a [formatted web page](https://verichar.net/verichar-whitepaper.html) and a [PDF](https://verichar.net/verichar-whitepaper-v0.9.3.pdf).
+
+Version 0.9.2 remains available at [verichar-whitepaper-v0.9.2.md](../../verichar-whitepaper-v0.9.2.md) and [verichar-whitepaper-v0.9.2.pdf](https://verichar.net/verichar-whitepaper-v0.9.2.pdf).
 
 Version 0.9.1 remains available at the original URLs: [verichar-whitepaper-v0.9.1.md](../../verichar-whitepaper-v0.9.1.md) and [verichar-whitepaper-v0.9.1.pdf](https://verichar.net/verichar-whitepaper-v0.9.1.pdf).
 
