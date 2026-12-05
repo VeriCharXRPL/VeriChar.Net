@@ -143,7 +143,7 @@ const STANDARDS = deepFreeze({
       summary: 'Anyone can start a VeriChar need page and ask for a specific, itemized need. Donors decide whether to give. Open pages carry no VeriChar Verified badge.',
       requests: [
         item('contact', 'Contact name and email', 'implemented_testnet', 'Collected by the early-access waitlist and encrypted at rest (applicationData.js). Never on-chain.'),
-        item('itemized_need', 'Itemized need: what, quantity, price, and the named vendor that will supply it', 'roadmap', 'The need-listing portal is not live. The public demo is a simulation.'),
+        item('itemized_need', 'Itemized need: what, quantity, price, and the named vendor that will supply it', 'roadmap', 'Open need pages are not live. Verified charities can list itemized needs in the Testnet Charity Portal (see VeriChar Verified).'),
         item('reason', 'The specific reason for the request, in the requester\'s own words', 'roadmap', 'Shown to donors as written. VeriChar does not vouch for it on the Open model.'),
         item('vendor_destination', 'A vendor XRPL address as the only escrow destination', 'design_rule', 'Funds can only ever go to the vendor, never to the requester.'),
       ],
@@ -165,6 +165,7 @@ const STANDARDS = deepFreeze({
         item('state_registration', 'State charitable-solicitation registration (or exemption) and Secretary of State good standing', 'reviewer_manual', 'Checked against the state attorney general and Secretary of State public records for each state where the charity solicits.'),
         item('filings', 'Most recent Form 990, 990-EZ, 990-PF, or 990-N', 'reviewer_manual', 'Confirms the organization is filing; IRS e-file data or ProPublica Nonprofit Explorer.'),
         item('contact', 'Authorized officer contact', 'implemented_testnet', 'Encrypted at rest; never on-chain.'),
+        item('itemized_need_listing', 'Itemized needs: item, quantity, unit price in XRP, the named vendor and its classic XRPL account, a description, a listing end date, and the escrow CancelAfter window', 'implemented_testnet', 'Charity Portal (charity.html; charityPortal.js, charityPortalApi.js). Sign-in is the wallet-ownership proof, and only a charity application in verified status can create, edit, or withdraw needs. The vendor must differ from the charity account. RLUSD stays unavailable until its issuer enables Allow Trust Line Locking. A listing is not a donation or a receipt.', { sources: ['xrpl_keys'] }),
       ],
       checks: [
         item('eo_bmf', 'Listed in IRS EO BMF with subsection 03 (501(c)(3))', 'implemented_testnet', 'Fails closed on a miss or any other subsection.', { sources: ['irs_teos', 'irs_eo_bmf'], reason_codes: ['eo_bmf_not_found', 'eo_bmf_not_501c3'] }),

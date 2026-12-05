@@ -1,0 +1,374 @@
+'use strict';
+
+/**
+ * Charity Portal (Testnet): wallet sign-in, sessions, and itemized need listings.
+ *
+ * Sign-in. A charity proves control of its XRPL account with the existing off-ledger
+ * wallet-ownership proof (walletProof.js): a server-issued, single-use challenge bound
+ * to one classic address, one EIN, the verichar.net domain, and a random nonce. The
+ * portal then looks for a charity application whose encrypted EIN and XRPL account
+ * match the proven pair. No match means no session (fail closed). A match opens a
+ * short-lived session tied to that application; the application's current review
+ * status is re-read on every request, so a charity moved out of `verified` loses
+ * need-listing access immediately.
+ *
+ * Lookup without decrypting every row: each charity application carries
+ * wallet_link_hash = HMAC-SHA256(linkKey, "charity:<ein>:<classic address>"), where
+ * linkKey is derived from APPLICATION_DATA_KEY with HKDF-SHA256. The hash reveals
+ * neither value without the deployment key.
+ *
+ * Needs. A verified charity lists a specific item, quantity, unit price, and the named
+ * vendor whose XRPL account is the only escrow destination. VeriChar stores the
+ * listing only: it never receives, holds, or moves funds, and a need is not a
+ * donation, a receipt, or a ledger transaction.
+ *
+ * XRPL rules applied (checked against xrpl.org):
+ * - Amounts: XRP is expressed in drops, integer strings; 1 XRP = 1,000,000 drops;
+ *   at most 6 decimal places of XRP; total XRP supply is 10^17 drops.
+ *   https://xrpl.org/docs/references/protocol/data-types/basic-data-types#specifying-currency-amounts
+ * - Escrow: CancelAfter and FinishAfter are seconds since the Ripple Epoch
+ *   (2000-01-01T00:00:00Z, Unix 946684800) and immutable; a conditional escrow must
+ *   carry CancelAfter. https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate
+ * - Token escrow (TokenEscrow amendment): a trust line token can be escrowed only when
+ *   its issuer has enabled Allow Trust Line Locking. RLUSD stays unavailable here until
+ *   that is true for the RLUSD issuer.
+ * - Destination: EscrowCreate Destination is an AccountID, so the vendor must give a
+ *   classic address (an X-address is refused; an optional destination tag is separate).
+ */
+
+const { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } = require('node:crypto');
+const xrpl = require('xrpl');
+const { normalizeEin } = require('./irsRegistry');
+
+const SESSION_TTL_SECONDS = 2 * 60 * 60;
+const SESSION_TOKEN_PREFIX = 'vcs_';
+const SESSION_TOKEN_RE = /^vcs_[0-9a-f]{64}$/;
+const PORTAL_PROOF_DOMAINS = Object.freeze(['verichar.net', 'www.verichar.net']);
+
+const RIPPLE_EPOCH_UNIX = 946684800;
+const MAX_XRP_DROPS = 100000000000000000n; // 10^17 drops: the entire XRP supply
+const MAX_QUANTITY = 1_000_000;
+const MIN_CANCEL_AFTER_DAYS = 1;
+const MAX_CANCEL_AFTER_DAYS = 365; // matches donationRails.MAX_CANCEL_AFTER_SECONDS
+const MAX_LISTING_DAYS = 365;
+const MAX_OPEN_NEEDS = 50;
+const UINT32_MAX = 0xFFFFFFFF;
+
+const NEED_FIELDS = Object.freeze([
+  'item', 'quantity', 'unitPriceXrp', 'currency', 'vendorName', 'vendorAddress',
+  'vendorDestinationTag', 'description', 'listingExpiresAt', 'cancelAfterDays',
+]);
+
+const CURRENCIES = Object.freeze({
+  XRP: Object.freeze({ code: 'XRP', available: true, note: 'Native XRP conditional escrow (EscrowCreate Amount in drops).' }),
+  RLUSD: Object.freeze({
+    code: 'RLUSD',
+    available: false,
+    note: 'Unavailable: escrowing a trust line token requires the issuer to enable Allow Trust Line Locking (TokenEscrow). The RLUSD issuer has not enabled it.',
+  }),
+});
+
+const CHARITY_STATUS_COPY = Object.freeze({
+  submitted: 'Application received. A reviewer has not started yet.',
+  in_review: 'A reviewer is checking your application against public records.',
+  verified: 'Verified on Testnet by a VeriChar reviewer against dated public records. This is not an IRS determination.',
+  rejected: 'Not verified. Contact VeriChar@proton.me if you believe this is a mistake.',
+});
+
+class CharityPortalError extends Error {
+  constructor(code, field, status = 400) {
+    super(code);
+    this.code = code;
+    this.field = field || null;
+    this.status = status;
+  }
+}
+
+function safeEin(value) {
+  try {
+    return normalizeEin(value);
+  } catch {
+    return null;
+  }
+}
+
+function fail(code, field, status) {
+  throw new CharityPortalError(code, field, status);
+}
+
+/** 32-byte HMAC key for wallet links, derived from the application data key. */
+function deriveWalletLinkKey(applicationDataKey) {
+  if (!Buffer.isBuffer(applicationDataKey) || applicationDataKey.length !== 32) {
+    throw new Error('application data key must be 32 bytes');
+  }
+  return Buffer.from(hkdfSync('sha256', applicationDataKey, Buffer.alloc(0), 'verichar charity wallet link v1', 32));
+}
+
+/** Classic address for a classic or X-address, or null. */
+function toClassicAddress(address) {
+  if (typeof address !== 'string') return null;
+  if (xrpl.isValidClassicAddress(address)) return address;
+  if (xrpl.isValidXAddress(address)) {
+    try {
+      return xrpl.xAddressToClassicAddress(address).classicAddress;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** HMAC link between one EIN and one classic XRPL address, or null when either is missing. */
+function walletLinkHash(linkKey, ein, address) {
+  const normalized = safeEin(ein);
+  const classic = toClassicAddress(address);
+  if (!normalized || !classic) return null;
+  return createHmac('sha256', linkKey).update(`charity:${normalized}:${classic}`, 'utf8').digest('hex');
+}
+
+/** Link hash for a charity application's decrypted private data, or null. */
+function walletLinkHashForApplication(linkKey, kind, privateData) {
+  if (kind !== 'charity' || !privateData) return null;
+  return walletLinkHash(linkKey, privateData.taxId, privateData.xrplAccount);
+}
+
+/**
+ * Marker stored for a charity application with no EIN or no XRPL account, so it is not
+ * rescanned on every sign-in. Its HMAC input has a different prefix, so it can never
+ * equal a real charity wallet link.
+ */
+function unlinkableMarker(linkKey, applicationId) {
+  return createHmac('sha256', linkKey).update(`unlinkable:${applicationId}`, 'utf8').digest('hex');
+}
+
+function createSessionToken() {
+  return SESSION_TOKEN_PREFIX + randomBytes(32).toString('hex');
+}
+
+function hashSessionToken(token) {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+/** Session token from an Authorization header, or null. */
+function readSessionToken(request) {
+  const header = request.headers.authorization;
+  if (typeof header !== 'string') return null;
+  const match = /^Bearer (\S+)$/.exec(header);
+  if (!match || !SESSION_TOKEN_RE.test(match[1])) return null;
+  return match[1];
+}
+
+function sameHex(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+}
+
+/** Pick the application a proven wallet signs in to: verified first, then most recent. */
+function chooseLinkedApplication(applications) {
+  const charities = (applications || []).filter((a) => a && a.kind === 'charity');
+  if (charities.length === 0) return null;
+  const rank = { verified: 0, in_review: 1, submitted: 2, rejected: 3 };
+  return [...charities].sort((a, b) => {
+    const byStatus = (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
+    if (byStatus !== 0) return byStatus;
+    return Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0);
+  })[0];
+}
+
+function text(value, field, max, { required = true } = {}) {
+  if (value === undefined || value === null || value === '') {
+    if (required) fail('invalid_field', field);
+    return '';
+  }
+  if (typeof value !== 'string') fail('invalid_field', field);
+  // Plain text only: no control characters other than newline and tab.
+  const normalized = value.replace(/\r\n?/g, '\n').trim();
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(normalized)) fail('invalid_field', field);
+  if ((required && !normalized) || normalized.length > max) fail('invalid_field', field);
+  return normalized;
+}
+
+/** XRP decimal string (max 6 decimals) to integer drops, as a BigInt. */
+function xrpToDropsBigInt(value, field) {
+  if (typeof value !== 'string' || !/^\d{1,12}(\.\d{1,6})?$/.test(value.trim())) fail('invalid_amount', field);
+  let drops;
+  try {
+    drops = BigInt(xrpl.xrpToDrops(value.trim()));
+  } catch {
+    fail('invalid_amount', field);
+  }
+  if (drops <= 0n) fail('invalid_amount', field);
+  return drops;
+}
+
+function dropsToXrpString(drops) {
+  const d = BigInt(drops);
+  const whole = d / 1_000_000n;
+  const frac = (d % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return frac ? `${whole}.${frac}` : whole.toString();
+}
+
+/**
+ * Validate a need create/update body. Returns normalized fields; throws CharityPortalError.
+ * @param {object} input
+ * @param {{ nowMs: number, charityAddress?: string|null, controlledAddresses?: Set<string> }} ctx
+ */
+function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, controlledAddresses = new Set() } = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail('invalid_body');
+  for (const key of Object.keys(input)) {
+    if (!NEED_FIELDS.includes(key)) fail('unknown_field', key);
+  }
+
+  const currency = input.currency === undefined ? 'XRP' : input.currency;
+  if (typeof currency !== 'string' || !Object.hasOwn(CURRENCIES, currency)) fail('invalid_currency', 'currency');
+  if (!CURRENCIES[currency].available) fail('currency_unavailable', 'currency', 422);
+
+  const item = text(input.item, 'item', 120);
+  const description = text(input.description, 'description', 1000);
+  const vendorName = text(input.vendorName, 'vendorName', 120);
+
+  const quantity = input.quantity;
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) fail('invalid_quantity', 'quantity');
+
+  const unitPriceDrops = xrpToDropsBigInt(input.unitPriceXrp, 'unitPriceXrp');
+  const totalDrops = unitPriceDrops * BigInt(quantity);
+  if (totalDrops > MAX_XRP_DROPS) fail('invalid_amount', 'unitPriceXrp');
+
+  const vendorAddress = input.vendorAddress;
+  if (typeof vendorAddress !== 'string' || !xrpl.isValidClassicAddress(vendorAddress)) {
+    fail('invalid_vendor_address', 'vendorAddress');
+  }
+  const charityClassic = toClassicAddress(charityAddress);
+  if (charityClassic && vendorAddress === charityClassic) {
+    // Funds go only to the vendor; a charity can never name its own account.
+    fail('vendor_is_charity', 'vendorAddress');
+  }
+  if (controlledAddresses.has(vendorAddress)) fail('custodial_address_rejected', 'vendorAddress');
+
+  let vendorDestinationTag = null;
+  if (input.vendorDestinationTag !== undefined && input.vendorDestinationTag !== null && input.vendorDestinationTag !== '') {
+    const tag = input.vendorDestinationTag;
+    if (!Number.isInteger(tag) || tag < 0 || tag > UINT32_MAX) fail('invalid_destination_tag', 'vendorDestinationTag');
+    vendorDestinationTag = tag;
+  }
+
+  const cancelAfterDays = input.cancelAfterDays;
+  if (!Number.isInteger(cancelAfterDays) || cancelAfterDays < MIN_CANCEL_AFTER_DAYS || cancelAfterDays > MAX_CANCEL_AFTER_DAYS) {
+    fail('invalid_cancel_after_days', 'cancelAfterDays');
+  }
+
+  if (typeof input.listingExpiresAt !== 'string') fail('invalid_listing_expires_at', 'listingExpiresAt');
+  const expiresMs = Date.parse(input.listingExpiresAt);
+  if (!Number.isFinite(expiresMs) || expiresMs <= nowMs + 60 * 60 * 1000 || expiresMs > nowMs + MAX_LISTING_DAYS * 86400 * 1000) {
+    fail('invalid_listing_expires_at', 'listingExpiresAt');
+  }
+  // The last possible escrow CancelAfter (a gift made at the listing's final second)
+  // must fit the XRPL UInt32 Ripple-epoch field.
+  const latestCancelAfter = xrpl.unixTimeToRippleTime(expiresMs) + cancelAfterDays * 86400;
+  if (latestCancelAfter > UINT32_MAX) fail('invalid_listing_expires_at', 'listingExpiresAt');
+
+  return {
+    item,
+    quantity,
+    unitPriceDrops: unitPriceDrops.toString(),
+    totalDrops: totalDrops.toString(),
+    currency,
+    vendorName,
+    vendorAddress,
+    vendorDestinationTag,
+    description,
+    listingExpiresAt: new Date(expiresMs).toISOString(),
+    cancelAfterDays,
+  };
+}
+
+/**
+ * Escrow terms a donor's own EscrowCreate would carry for this need if signed at nowMs.
+ * Informational only: VeriChar does not build, sign, or submit anything here.
+ */
+function escrowTermsForNeed(need, nowMs = Date.now()) {
+  const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+  const cancelAfter = nowRipple + need.cancelAfterDays * 86400;
+  return {
+    destination: need.vendorAddress,
+    destinationTag: need.vendorDestinationTag,
+    amountDrops: need.totalDrops,
+    cancelAfterSeconds: need.cancelAfterDays * 86400,
+    cancelAfterIfSignedNow: cancelAfter,
+    cancelAfterIfSignedNowIso: new Date(xrpl.rippleTimeToUnixTime(cancelAfter)).toISOString(),
+    rippleEpochUnix: RIPPLE_EPOCH_UNIX,
+    condition: 'PREIMAGE-SHA-256, required',
+  };
+}
+
+/** Public/charity view of a stored need record. */
+function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {}) {
+  const expired = record.status === 'open' && Date.parse(record.listingExpiresAt) <= nowMs;
+  const view = {
+    id: record.id,
+    charityId: record.applicationId,
+    status: expired ? 'expired' : record.status,
+    item: record.item,
+    quantity: record.quantity,
+    unitPriceXrp: dropsToXrpString(record.unitPriceDrops),
+    unitPriceDrops: record.unitPriceDrops,
+    totalXrp: dropsToXrpString(record.totalDrops),
+    totalDrops: record.totalDrops,
+    currency: record.currency,
+    vendor: {
+      name: record.vendorName,
+      address: record.vendorAddress,
+      destinationTag: record.vendorDestinationTag,
+    },
+    description: record.description,
+    listingExpiresAt: record.listingExpiresAt,
+    cancelAfterDays: record.cancelAfterDays,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    withdrawnAt: record.withdrawnAt || null,
+    network: 'testnet',
+  };
+  if (view.status === 'open') view.escrowTerms = escrowTermsForNeed(record, nowMs);
+  if (includeEvents && record.events) view.events = record.events;
+  return view;
+}
+
+function maskEin(ein) {
+  const n = safeEin(ein);
+  return n ? `XX-XXX${n.slice(5)}` : null;
+}
+
+function portalCurrencies() {
+  return Object.values(CURRENCIES).map((c) => ({ ...c }));
+}
+
+module.exports = {
+  CharityPortalError,
+  CHARITY_STATUS_COPY,
+  CURRENCIES,
+  MAX_CANCEL_AFTER_DAYS,
+  MAX_LISTING_DAYS,
+  MAX_OPEN_NEEDS,
+  MAX_QUANTITY,
+  MAX_XRP_DROPS,
+  NEED_FIELDS,
+  PORTAL_PROOF_DOMAINS,
+  RIPPLE_EPOCH_UNIX,
+  SESSION_TTL_SECONDS,
+  chooseLinkedApplication,
+  createSessionToken,
+  deriveWalletLinkKey,
+  dropsToXrpString,
+  escrowTermsForNeed,
+  hashSessionToken,
+  maskEin,
+  portalCurrencies,
+  presentNeed,
+  readSessionToken,
+  sameHex,
+  toClassicAddress,
+  unlinkableMarker,
+  validateNeedInput,
+  walletLinkHash,
+  walletLinkHashForApplication,
+};

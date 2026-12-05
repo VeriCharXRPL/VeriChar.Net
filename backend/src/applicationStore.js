@@ -71,9 +71,9 @@ function createApplicationStore({ pool } = {}) {
       const { rows } = await getPool().query(
         `INSERT INTO applications (
            id, kind, public_name, public_summary, xrpl_account, public_listing,
-           private_data, private_nonce, private_auth_tag
+           private_data, private_nonce, private_auth_tag, wallet_link_hash
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING id, kind, public_name, status, created_at`,
         [
           application.id,
@@ -85,9 +85,47 @@ function createApplicationStore({ pool } = {}) {
           encryptedPrivateData.data,
           encryptedPrivateData.nonce,
           encryptedPrivateData.authTag,
+          application.walletLinkHash || null,
         ]
       );
       return rows[0];
+    },
+
+    /** Charity applications whose HMAC wallet link matches (charityPortal.js). */
+    async findCharitiesByWalletLink(linkHash) {
+      const { rows } = await getPool().query(
+        `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+         FROM applications
+         WHERE kind = 'charity' AND wallet_link_hash = $1
+         ORDER BY created_at DESC
+         LIMIT 20`,
+        [linkHash]
+      );
+      return rows;
+    },
+
+    /** Charity applications created before wallet links existed (backfilled on sign-in). */
+    async listCharitiesWithoutWalletLink(limit = 500) {
+      const { rows } = await getPool().query(
+        `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+         FROM applications
+         WHERE kind = 'charity' AND wallet_link_hash IS NULL
+         ORDER BY created_at
+         LIMIT $1`,
+        [limit]
+      );
+      return rows;
+    },
+
+    async setWalletLinkHash(id, linkHash) {
+      const { rowCount } = await getPool().query(
+        `UPDATE applications SET wallet_link_hash = $2
+         WHERE id = $1 AND kind = 'charity' AND wallet_link_hash IS NULL`,
+        [id, linkHash]
+      );
+      return rowCount === 1;
     },
 
     async listPublicCharities() {

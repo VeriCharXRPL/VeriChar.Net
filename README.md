@@ -134,6 +134,9 @@ Base URL: `https://api.verichar.net`. All responses are JSON and carry strict se
 | Public, stateless (nothing stored or signed) | `POST /v1/enterprise/policy/validate`, `/v1/enterprise/charity-matcher`, `/v1/networks/testnet/xaman/escrow-payload` (unsigned payload, never posted), `/v1/networks/testnet/vendor-verification/verify` |
 | Public, single-use nonce (only the nonce and challenge hash are stored, until expiry) | `POST /v1/wallet-proof/challenge`, `/v1/wallet-proof/verify` |
 | Public, bot-protected (Turnstile) | `POST /v1/applications` |
+| Public, read-only (Charity Portal) | `GET /v1/public/needs[?charity={id}]` (open needs of verified, publicly listed charities), `/v1/charity/portal-config` |
+| Charity session (wallet-ownership proof, 2-hour bearer session; only its SHA-256 is stored) | `POST /v1/charity/session` (sign in; fails closed with `403 wallet_not_linked`), `GET /v1/charity/session`, `POST /v1/charity/session/logout` |
+| Charity session, application `verified` | `GET`/`POST /v1/charity/needs`, `POST /v1/charity/needs/{id}` (edit), `POST /v1/charity/needs/{id}/withdraw` |
 | Bearer token, `ledger:read` / `tenant:read` | `GET /v1/tenant`, `/v1/networks/testnet/accounts/{address}[/gating\|/expired-escrows]`, `/v1/networks/testnet/credentials` |
 | Bearer token, `applications:review` | `GET /v1/reviewer/applications[/{id}[/irs-status\|/update-preview]]`, `POST /v1/reviewer/applications/{id}/status` |
 | Always refused (`403 compliance_closed`) | `POST /v1/donations`, `/v1/receipts`, `/v1/charities/{id}/verify`, `/v1/networks/{network}/transactions` |
@@ -152,6 +155,8 @@ npm start                     # API on http://localhost:3000
 ```
 
 Database migrations run automatically at boot when `DATABASE_URL` is set, or manually with `npm run db:migrate`. Other scripts: `npm run irs:sync`, `npm run screening:run`, `npm run monitor:watch`, `npm run ops:cadence`.
+
+Charity Portal (`/charity`, Testnet): a charity signs in by signing a one-time wallet-ownership challenge with its XRPL account's master key pair. For Testnet wallets, `WALLET_SEED=<testnet seed> npm run wallet-proof:sign -- '<challenge JSON>'` signs locally (no network request; the seed is never printed or sent) and prints the public key and signature to paste into the portal. Postgres integration tests for the portal run with `CHARITY_PORTAL_TEST_DATABASE_URL=<postgres URL> npm test`; they create and drop their own schema.
 
 ## Configuration
 
