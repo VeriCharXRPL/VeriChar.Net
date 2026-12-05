@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Terms of Use (draft) — VeriChar.Net</title>
+<meta name="description" content="Terms for using VeriChar.Net: Testnet-only, non-custodial, not financial advice. Draft, pending legal review.">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0a2540">
+<link rel="canonical" href="https://verichar.net/terms">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#0a2540;--ink:#eef1f6;--soft:#dbe5f5;--muted:#9fb4d3;--red:#c8102e;--teal:#19c3b0;--gold:#e3c16f;--gold2:#d4af37;--goldsoft:#f3dfa5;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--navy);color:var(--ink);font:400 16px/1.6 'Instrument Sans',system-ui,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header.top{border-bottom:2px solid var(--gold2);box-shadow:0 1px 0 rgba(227,193,111,.22)}
+header.top .in{max-width:900px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.brand{display:flex;align-items:center;gap:8px;color:#fff;text-decoration:none;white-space:nowrap}
+.brand img{height:38px;width:auto;display:block;filter:drop-shadow(0 0 10px rgba(227,193,111,.35))}
+.brand .wordmark{font:600 22px/1.1 'Newsreader',Georgia,serif;letter-spacing:.02em;text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff,0 0 1px #fff}
+.wm-veri{color:#00a054}.wm-char{color:#0044a0}.wm-net{color:#fff}
+.toplinks{display:flex;gap:14px;font-size:14px}
+.toplinks a{color:var(--goldsoft);text-decoration:none}
+.toplinks a:hover,.toplinks a[aria-current]{text-decoration:underline}
+main{max-width:780px;margin:0 auto;padding:28px 16px 48px}
+h1{font:600 clamp(28px,5vw,40px)/1.15 'Newsreader',Georgia,serif;color:var(--gold);letter-spacing:-.02em;margin:0 0 6px}
+h2{font:600 clamp(21px,3.5vw,26px)/1.2 'Newsreader',Georgia,serif;color:var(--goldsoft);margin:34px 0 8px;letter-spacing:-.01em}
+h3{font:600 17px/1.3 'Instrument Sans',sans-serif;color:var(--ink);margin:18px 0 4px}
+p,li{color:var(--soft)}
+p{margin:0 0 12px}
+ul,ol{margin:0 0 12px;padding-left:22px}
+li{margin:4px 0}
+a{color:var(--teal)}
+.meta{color:var(--muted);font-size:14px;margin:0 0 18px}
+.draft{border:1px solid var(--gold2);background:rgba(212,175,55,.10);border-radius:12px;padding:12px 14px;margin:14px 0 18px;color:var(--goldsoft)}
+.draft b{color:#fff}
+.box{border:1px solid rgba(227,193,111,.28);background:rgba(255,255,255,.04);border-radius:12px;padding:12px 16px;margin:12px 0}
+.box p:last-child,.box ul:last-child{margin-bottom:0}
+table{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:14.5px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-top:1px solid rgba(227,193,111,.22);color:var(--soft)}
+th{color:var(--goldsoft);font-weight:600;border-top:0;border-bottom:1px solid rgba(227,193,111,.45)}
+code{font-size:.92em;background:rgba(255,255,255,.08);padding:1px 5px;border-radius:5px}
+nav.toc{border:1px solid rgba(227,193,111,.22);border-radius:12px;padding:10px 16px;margin:14px 0}
+nav.toc ol{columns:2;column-gap:28px;margin:6px 0 0;font-size:14.5px}
+@media(max-width:560px){nav.toc ol{columns:1}.brand .wordmark{font-size:17px}.brand img{height:30px}}
+footer.site{border-top:1px solid rgba(212,175,55,.28);padding:18px 16px 26px;text-align:center;color:var(--muted);font-size:13px;line-height:1.7}
+footer.site a{color:var(--teal);text-decoration:none}
+footer.site a:hover{text-decoration:underline}
+.cta{display:inline-block;margin-top:6px;padding:10px 18px;border:1px solid var(--gold);border-radius:10px;background:linear-gradient(135deg,#f8ebc2,var(--gold2));color:#1b1406;font:600 15px 'Instrument Sans',sans-serif;text-decoration:none}
+.err{text-align:center;padding:48px 0 10px}
+.err .code{font:600 clamp(64px,16vw,112px)/1 'Newsreader',Georgia,serif;color:var(--gold);margin:0}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+ <a class="brand" href="/" aria-label="VeriChar.Net home"><img src="/assets/logo-mark.png" alt=""><span class="wordmark"><span class="wm-veri">Veri</span><span class="wm-char">Char</span><span class="wm-net">.Net</span></span></a>
+ <div class="toplinks"><a href="/privacy">Privacy</a><a href="/terms" aria-current="page">Terms</a></div>
+</div></header>
+<main>
+<h1>Terms of Use</h1>
+<p class="meta">VeriChar.Net · Effective and last updated December 5, 2026</p>
+<div class="draft" role="note"><b>Draft — pending legal review.</b> This page was written by the founder from what the site and API actually do today. A lawyer has not reviewed it yet. It is not legal advice. Effective and last updated: <b>December 5, 2026</b>.</div>
+
+<p>These terms apply to your use of <b>verichar.net</b>, the VeriChar API at <code>api.verichar.net</code>, and related pages (together, the “Site”). The Site is operated by VeriChar, founded by Brianne Salato, Island Lake, Illinois (“VeriChar”, “we”). By using the Site or joining the waitlist, you agree to these terms and to our <a href="/privacy">Privacy Policy</a>. If you do not agree, please do not use the Site.</p>
+
+<div class="box"><p><b>The short version</b></p><ul>
+<li>VeriChar is a <b>Testnet-only prototype</b>. No real money moves. Mainnet is not live.</li>
+<li>VeriChar is <b>non-custodial</b> by design. We never hold your keys or funds.</li>
+<li>Nothing here is financial, investment, tax, or legal advice.</li>
+<li>The Site is provided as is, with no guarantees.</li>
+</ul></div>
+
+<nav class="toc" aria-label="Contents"><b>Contents</b><ol>
+<li><a href="#testnet">Testnet only</a></li><li><a href="#noncustodial">Non-custodial design</a></li><li><a href="#advice">No advice</a></li><li><a href="#tax">Tax deductibility</a></li><li><a href="#waitlist">The waitlist</a></li><li><a href="#responsibilities">Your responsibilities</a></li><li><a href="#content">Public listings and attestations</a></li><li><a href="#license">Open-source license and marks</a></li><li><a href="#disclaimer">Disclaimers</a></li><li><a href="#liability">Limitation of liability</a></li><li><a href="#law">Governing law</a></li><li><a href="#changes">Changes</a></li><li><a href="#contact">Contact</a></li></ol></nav>
+
+<h2 id="testnet">1. Testnet only. No real funds.</h2>
+<p>Everything VeriChar does on the XRP Ledger today happens on <b>XRPL Testnet</b>. Testnet XRP has no monetary value. VeriChar does not accept real donations, does not pay vendors, and does not move real money. <b>Mainnet is not live</b>, and it will not open until a series of legal, security, and compliance reviews are complete. The simulation and sample data on the Site are fictional and labeled as such. <b>Do not send real XRP or any other asset</b> in connection with the Site. If you do, we cannot recover or return it.</p>
+
+<h2 id="noncustodial">2. Non-custodial design</h2>
+<p>VeriChar is designed so that we never take control of your money or your keys. We never ask for your seed, secret, or private keys, and you should never enter them on the Site. Funds in a VeriChar-style gift would be locked in native XRP Ledger escrow and released only when the escrow’s conditions are met, according to the rules of the ledger and the transactions you sign yourself. VeriChar is software that helps prepare and check that flow. It is not a bank, an exchange, or a custodian of your assets. The legal review of this design is still pending, and these terms will be updated if the design or the law requires it.</p>
+
+<h2 id="advice">3. Not financial, investment, tax, or legal advice</h2>
+<p>The Site, the white paper, the calculators and estimators, and the enterprise portal are for information and demonstration only. They are not financial, investment, accounting, tax, or legal advice, and they are not an offer or solicitation to buy or sell anything. Figures shown are illustrative. Talk to a qualified professional before you make decisions about giving, taxes, or digital assets. Digital assets are volatile and can lose all of their value.</p>
+
+<h2 id="tax">4. No promise of tax deductibility</h2>
+<p>VeriChar does not guarantee that any gift is tax deductible, and does not issue tax receipts today. Whether a gift is deductible depends on the recipient, your circumstances, and the law. A VeriChar credential or screening result is not an IRS determination.</p>
+
+<h2 id="waitlist">5. The waitlist</h2>
+<p>Joining the waitlist is not a contract and does not guarantee access, a launch date, or any service. We may accept, reject, or remove applications at our discretion. What we do with the information you submit is described in the <a href="/privacy">Privacy Policy</a>.</p>
+
+<h2 id="responsibilities">6. Your responsibilities</h2>
+<ul>
+<li>Give accurate information, and only submit information you are allowed to share. Do not submit documents or information unrelated to the waitlist.</li>
+<li>Do not impersonate a person or organization, or claim a charity status you do not have.</li>
+<li>Do not break the law, probe or attack the Site, overload it, scrape it in a way that harms it, or try to get around its security checks. If you find a vulnerability, please report it to us privately as described in our <a href="https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/SECURITY.md" rel="noopener noreferrer">security policy</a> (also <a href="/.well-known/security.txt">security.txt</a>).</li>
+<li>Keep your own wallets and keys secure. You are responsible for your own transactions on any ledger.</li>
+<li>Do not use the Site if you are subject to U.S. sanctions or are barred by law from using it.</li>
+<li>You must be at least 18 years old.</li>
+</ul>
+<p>We may suspend or block access to the Site for anyone who breaks these terms or puts the Site at risk.</p>
+
+<h2 id="content">7. Public listings and attestations</h2>
+<p>A charity appears in the public directory only if it opted in and was approved. A listing, credential, or verification result is VeriChar’s statement about public records as of a certain date. It is not an endorsement, a rating, or a guarantee that an organization is trustworthy, legally compliant, or will use funds as described. Links to other sites are provided for convenience, and we do not control them.</p>
+
+<h2 id="license">8. Open-source license and marks</h2>
+<p>VeriChar’s source code is open source under the <a href="https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LICENSE" rel="noopener noreferrer">Apache License 2.0</a> (see the LICENSE file in the <a href="https://github.com/VeriCharXRPL/VeriChar.Net" rel="noopener noreferrer">repository</a>). That license governs your use of the code, and it is separate from these terms. The license does not grant any right to use the VeriChar name or logo, other than to describe where the code came from. Outside the code, all rights in the Site’s text, images, and branding are reserved unless a page says otherwise.</p>
+
+<h2 id="disclaimer">9. Disclaimers</h2>
+<p>The Site is a prototype. To the fullest extent the law allows, VeriChar provides it “as is” and “as available,” without warranties of any kind, whether express or implied, including warranties of merchantability, fitness for a particular purpose, accuracy, availability, and non-infringement. We do not promise the Site will be uninterrupted, error-free, or secure. The XRP Ledger, its Testnet, and third-party services are outside our control and may change or fail.</p>
+
+<h2 id="liability">10. Limitation of liability</h2>
+<p>To the fullest extent the law allows, VeriChar and its founder will not be liable for any indirect, incidental, special, consequential, or punitive damages, or for lost profits, lost data, or loss of digital assets, arising from your use of the Site. Our total liability for any claim relating to the Site is limited to the amount you paid us for it in the 12 months before the claim. Because the Site is free, that amount is zero. Some places do not allow these limits, so they may not fully apply to you.</p>
+
+<h2 id="law">11. Governing law</h2>
+<p>These terms are governed by the laws of the State of Illinois, without regard to its conflict-of-law rules. Any dispute will be brought in the state or federal courts located in Illinois, and you agree to their jurisdiction.</p>
+
+<h2 id="changes">12. Changes</h2>
+<p>We may update these terms as VeriChar develops, especially before any Mainnet launch, which would come with its own additional terms. The date at the top shows the latest version. If you keep using the Site after a change, you accept the updated terms.</p>
+
+<h2 id="contact">13. Contact</h2>
+<p>VeriChar, founded by Brianne Salato, Island Lake, Illinois<br>Email: <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a></p>
+</main>
+<footer class="site">
+ VeriChar.Net · Verifiable charity on chain · XRPL Testnet only · no real donations<br>
+ <a href="/">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain" rel="noopener noreferrer">@vericharonchain</a>
+</footer>
+</body>
+</html>
