@@ -95,7 +95,7 @@ function createApplicationStore({ pool } = {}) {
     async findCharitiesByWalletLink(linkHash) {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
-                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
          FROM applications
          WHERE kind = 'charity' AND wallet_link_hash = $1
          ORDER BY created_at DESC
@@ -109,7 +109,7 @@ function createApplicationStore({ pool } = {}) {
     async listCharitiesWithoutWalletLink(limit = 500) {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
-                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
          FROM applications
          WHERE kind = 'charity' AND wallet_link_hash IS NULL
          ORDER BY created_at
@@ -133,6 +133,7 @@ function createApplicationStore({ pool } = {}) {
         `SELECT id, public_name AS name, public_summary AS summary, xrpl_account AS account
          FROM applications
          WHERE kind = 'charity' AND status = 'verified' AND public_listing = TRUE
+           AND flagged_at IS NULL
          ORDER BY public_name`
       );
       return rows;
@@ -141,7 +142,7 @@ function createApplicationStore({ pool } = {}) {
     async listForReview() {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
-                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
          FROM applications
          ORDER BY created_at DESC
          LIMIT 100`
@@ -152,7 +153,7 @@ function createApplicationStore({ pool } = {}) {
     async getForReview(id) {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
-                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
          FROM applications
          WHERE id = $1`,
         [id]
