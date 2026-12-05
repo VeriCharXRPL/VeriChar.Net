@@ -119,7 +119,8 @@ The full threat model and auditor checklist are in [SECURITY.md](./SECURITY.md).
 ├── render.yaml                              Render Blueprint (site + API)
 ├── SECURITY.md, SECURITY_AUDIT_SCOPE.md     Security policy and audit scope
 ├── ARCHITECTURE.md, API-DESIGN.md           Design references
-├── verichar-whitepaper-v0.9.2.md            Current whitepaper draft
+├── verichar-whitepaper-v0.9.3.md            Current whitepaper draft
+├── HURDLES_AND_ANSWERS.md                   Hard questions, straight answers (also verichar.net/hurdles)
 └── archive/whitepapers/                    Historical whitepaper drafts
 ```
 
@@ -184,7 +185,8 @@ Please report suspected vulnerabilities privately to **VeriChar@proton.me**, or 
 | [PRIVACY_DATA_MAP.md](./PRIVACY_DATA_MAP.md) | Personal data inventory |
 | [DONATION_RAILS.md](./DONATION_RAILS.md) | Wallet and on-ramp adapters (unsigned, zero custody) |
 | [LEGAL_AND_AUDIT_BRIEFING.md](./LEGAL_AND_AUDIT_BRIEFING.md) | Packet for counsel, auditors, and partners |
-| [verichar-whitepaper-v0.9.2.md](./verichar-whitepaper-v0.9.2.md) | Current whitepaper draft (formatted: [web page](https://verichar.net/verichar-whitepaper.html), [PDF](https://verichar.net/verichar-whitepaper-v0.9.2.pdf)). Previous: [v0.9.1 Markdown](./verichar-whitepaper-v0.9.1.md), [v0.9.1 PDF](https://verichar.net/verichar-whitepaper-v0.9.1.pdf). Earlier drafts: [archive/whitepapers/](./archive/whitepapers/) |
+| [HURDLES_AND_ANSWERS.md](./HURDLES_AND_ANSWERS.md) | Hard questions, straight answers: known hurdles (delivery verification, crypto friction, tax records, custody, oracles, price risk) with a status label on each. Web page: [verichar.net/hurdles](https://verichar.net/hurdles) |
+| [verichar-whitepaper-v0.9.3.md](./verichar-whitepaper-v0.9.3.md) | Current whitepaper draft (formatted: [web page](https://verichar.net/verichar-whitepaper.html), [PDF](https://verichar.net/verichar-whitepaper-v0.9.3.pdf)). Previous: [v0.9.2 Markdown](./verichar-whitepaper-v0.9.2.md), [v0.9.2 PDF](https://verichar.net/verichar-whitepaper-v0.9.2.pdf), [v0.9.1 Markdown](./verichar-whitepaper-v0.9.1.md), [v0.9.1 PDF](https://verichar.net/verichar-whitepaper-v0.9.1.pdf). Earlier drafts: [archive/whitepapers/](./archive/whitepapers/) |
 
 ## Explicit non-claims
 
