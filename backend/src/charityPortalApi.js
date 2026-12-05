@@ -102,6 +102,8 @@ function createCharityPortalRoutes({
   applicationDataKey,
   now,
   controlledAddresses = new Set(),
+  resolveCharity = null,
+  onWalletProof = null,
 }) {
   function keys() {
     const dataKey = getApplicationDataKey(applicationDataKey);
@@ -140,8 +142,9 @@ function createCharityPortalRoutes({
       website: privateData.website || '',
       publicSummary: privateData.publicSummary || '',
       publicListingRequested: application.public_listing === true,
-      publicDirectory: status === 'verified' && application.public_listing === true,
-      canListNeeds: status === 'verified',
+      publicDirectory: status === 'verified' && application.public_listing === true && !application.flagged_at,
+      canListNeeds: status === 'verified' && !application.flagged_at,
+      underReview: Boolean(application.flagged_at),
       submittedAt: application.created_at ? new Date(application.created_at).toISOString() : null,
       updatedAt: application.updated_at ? new Date(application.updated_at).toISOString() : null,
       network: 'testnet',
@@ -186,7 +189,9 @@ function createCharityPortalRoutes({
       sendJson(response, 401, { error: 'session_expired_or_invalid' });
       return null;
     }
-    const application = await applicationStore.getForReview(session.applicationId);
+    const application = resolveCharity
+      ? await resolveCharity(session.applicationId)
+      : await applicationStore.getForReview(session.applicationId);
     if (!application || application.kind !== 'charity') {
       sendJson(response, 401, { error: 'session_expired_or_invalid' });
       return null;
@@ -200,9 +205,14 @@ function createCharityPortalRoutes({
     return { token, session, application, privateData, nowMs };
   }
 
-  function requireVerified(ctx, response) {
+  function requireVerified(ctx, response, { allowFlagged = false } = {}) {
     if (ctx.application.status !== 'verified') {
       sendJson(response, 403, { error: 'charity_not_verified', status: ctx.application.status });
+      return false;
+    }
+    // Re-screening flagged a registry change: listing pauses until a reviewer clears it.
+    if (ctx.application.flagged_at && !allowFlagged) {
+      sendJson(response, 403, { error: 'charity_under_review' });
       return false;
     }
     return true;
@@ -268,6 +278,14 @@ function createCharityPortalRoutes({
     } catch {
       console.error('Charity session could not be stored.');
       return sendJson(response, 503, { error: 'charity_portal_unavailable' });
+    }
+    if (onWalletProof) {
+      // Evidence for the reviewer checklist: this account proved control for this EIN.
+      try {
+        await onWalletProof(application.id, challenge.address, nowMs);
+      } catch {
+        console.error('Wallet-proof evidence could not be recorded.');
+      }
     }
     return sendJson(response, 201, {
       session: { token, expiresAt, address: challenge.address, network: 'testnet' },
@@ -397,7 +415,8 @@ function createCharityPortalRoutes({
       try {
         const ctx = await requireSession(request, response);
         if (!ctx) return true;
-        if (!requireVerified(ctx, response)) return true;
+        const readOrWithdraw = (isCollection && request.method === 'GET') || Boolean(needRoute?.[2]);
+        if (!requireVerified(ctx, response, { allowFlagged: readOrWithdraw })) return true;
         if (isCollection && request.method === 'GET') {
           const rows = await portalStore.listNeedsForCharity(ctx.application.id);
           sendJson(response, 200, {
