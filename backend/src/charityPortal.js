@@ -326,6 +326,7 @@ function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {})
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     withdrawnAt: record.withdrawnAt || null,
+    publishedAt: record.publishedAt || null,
     network: 'testnet',
   };
   if (view.status === 'open') view.escrowTerms = escrowTermsForNeed(record, nowMs);
