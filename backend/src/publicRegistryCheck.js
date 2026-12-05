@@ -225,6 +225,51 @@ function loadPublicRegistries(datasets = {}) {
 }
 
 /**
+ * Build the same loaded-registries index from per-organization lookups instead of whole
+ * files, so the server can screen one EIN against snapshots kept in Postgres without
+ * holding every record in memory (registryDatasets.js). Every decision still comes from
+ * evaluatePublicRegistries below. Pass null for a dataset that is not loaded: it becomes
+ * dataset_missing:<name> and the evaluation fails closed.
+ * @param {{ eoBmf: { checksums: object, record: object|null }|null,
+ *   pub78: Map<string,string>|null, autoRevocation: Map<string,object[]>|null,
+ *   ofacSnapshots: { ofac: object|null, hashes: object, problems: string[] }|null,
+ *   hashes?: { pub78?: string, autoRevocation?: string } }} lookups
+ */
+function registriesFromLookups({ eoBmf, pub78, autoRevocation, ofacSnapshots, hashes = {} } = {}) {
+  const outHashes = {};
+  const problems = [];
+  const index = { [LOADED]: true, hashes: outHashes, problems };
+  if (eoBmf == null) problems.push('dataset_missing:eoBmf');
+  else {
+    try {
+      index.eoBmf = validateEoBmf(eoBmf);
+      outHashes.eoBmf = hashCanonical(index.eoBmf.checksums);
+    } catch {
+      problems.push('dataset_invalid:eoBmf');
+    }
+  }
+  const mapped = (name, value) => {
+    if (value == null) { problems.push(`dataset_missing:${name}`); return; }
+    if (!(value instanceof Map) || !/^[a-f0-9]{64}$/.test(hashes[name] || '')) {
+      problems.push(`dataset_invalid:${name}`);
+      return;
+    }
+    index[name] = value;
+    outHashes[name] = hashes[name];
+  };
+  mapped('pub78', pub78);
+  mapped('autoRevocation', autoRevocation);
+  if (ofacSnapshots == null) {
+    problems.push('dataset_missing:ofacSdn', 'dataset_missing:ofacAlt', 'dataset_missing:ofacSdnComments');
+  } else {
+    Object.assign(outHashes, ofacSnapshots.hashes || {});
+    problems.push(...(ofacSnapshots.problems || []));
+    if (ofacSnapshots.ofac) index.ofac = ofacSnapshots.ofac;
+  }
+  return Object.freeze(index);
+}
+
+/**
  * Evaluate one organization against every required public registry.
  * Same inputs always give the same report and the same auditData hash.
  * @returns {{ eligible: boolean, shouldRevoke: boolean, reasons: string[], checks: object,
@@ -307,6 +352,7 @@ module.exports = {
   loadOfacSnapshots,
   screenOfac,
   loadPublicRegistries,
+  registriesFromLookups,
   evaluatePublicRegistries,
   sha256Hex,
   isRaw,
