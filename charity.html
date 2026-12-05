@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>VeriChar Charity Portal — List itemized needs on the XRP Ledger (Testnet)</title>
-<meta name="description" content="VeriChar Charity Portal: verified charities sign in with an XRPL wallet-ownership proof and list itemized needs with a named vendor. Donors pay the vendor through their own conditional escrow. XRPL Testnet only; VeriChar never holds funds.">
+<meta name="description" content="VeriChar Charity Portal: verified charities sign in with their wallet (one tap with Xaman) and list itemized needs with a named vendor. Donors pay the vendor through their own conditional escrow. The charity wallet never holds donations and can stay empty. XRPL Testnet only; VeriChar never holds funds.">
 <meta name="robots" content="index,follow">
 <meta name="theme-color" content="#07090d">
 <meta name="verichar-api-base-url" content="https://api.verichar.net">
+<meta name="turnstile-site-key" content="0x4AAAAAAGaifTetgq1SppMC">
 <link rel="canonical" href="https://verichar.net/charity">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -83,8 +84,8 @@ button.btn.danger{border-color:rgba(231,123,138,.35);color:#f2b3bd}
 .btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .steps{display:grid;gap:14px}
 .step{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:rgba(255,255,255,.015)}
-.step h4{font:500 13px ui-sans-serif,system-ui;letter-spacing:.14em;text-transform:uppercase;color:var(--champ);margin-bottom:10px;display:flex;gap:10px;align-items:center}
-.step h4 i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid rgba(227,193,111,.5);font-size:11.5px;letter-spacing:0}
+.step .h4{font:500 13px ui-sans-serif,system-ui;letter-spacing:.14em;text-transform:uppercase;color:var(--champ);margin-bottom:10px;display:flex;gap:10px;align-items:center}
+.step .h4 i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid rgba(227,193,111,.5);font-size:11.5px;letter-spacing:0}
 .step.off{opacity:.45}
 .hash{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all;color:var(--champ);background:rgba(227,193,111,.06);border:1px solid rgba(227,193,111,.2);border-radius:10px;padding:10px 12px;white-space:pre-wrap}
 .msg{font-size:12.5px;padding:8px 11px;border-radius:9px;margin-top:10px}
@@ -102,6 +103,7 @@ td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
 td.n,th.n{text-align:right;white-space:nowrap}
 td small{display:block;color:var(--muted);font-size:11.5px}
 .st{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;border:1px solid var(--line2);white-space:nowrap}
+.st.draft{color:var(--soft);border-color:rgba(195,203,216,.35);border-style:dashed}
 .st.open,.st.verified{color:#9fe9c6;border-color:rgba(62,207,142,.35)}.st.withdrawn,.st.rejected{color:#f2b3bd;border-color:rgba(231,123,138,.35)}.st.expired{color:#f0d6a4;border-color:rgba(232,180,90,.35)}.st.submitted,.st.in_review{color:#a6e3f4;border-color:rgba(86,200,232,.35)}
 .timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
 .timeline div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--muted)}
@@ -124,6 +126,52 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;background:#151b25;border:1px solid var(--line2);padding:10px 16px;border-radius:12px;font-size:13px;z-index:60;transition:all .25s;pointer-events:none}
 .toast.show{opacity:1;transform:translateX(-50%)}
+/* Sign-in choices, guide, and accessibility helpers */
+.choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:4px 0 16px}
+.choice{display:grid;gap:2px;text-align:left;background:rgba(255,255,255,.02);border:1px solid var(--line2);border-radius:12px;padding:10px 12px;color:var(--soft);font-family:inherit;cursor:pointer;min-height:44px}
+.choice b{font:600 14px inherit;font-family:inherit;color:var(--ink)}
+.choice span{font-size:11.5px;color:var(--muted)}
+.choice[aria-selected="true"]{border-color:var(--champ);background:rgba(227,193,111,.08);box-shadow:inset 0 0 0 1px rgba(227,193,111,.25)}
+.choice[aria-selected="true"] b{color:var(--champ)}
+.panel{display:grid;gap:4px}
+.linkbtn{background:none;border:0;padding:0;color:var(--cy);font:inherit;cursor:pointer;text-decoration:underline}
+button.btn.big,a.btn.big{padding:12px 18px;font-size:15px;min-height:46px}
+a.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
+ol.nums,ol.guide{padding-left:22px;display:grid;gap:10px;color:var(--soft);font-size:14px}
+ol.nums{margin:4px 0 12px}
+ol.guide li::marker,ol.nums li::marker{color:var(--champ);font-weight:600}
+ol.guide b{color:var(--ink)}
+.qrbox{display:grid;place-items:center;padding:12px;background:#fff;border-radius:14px;width:max-content;margin:4px 0}
+.qrbox img{display:block;width:220px;height:220px}
+.turnstile{margin-top:12px;min-height:65px}
+.only-mobile{display:none}
+@media (hover:none) and (pointer:coarse){.only-desktop{display:none!important}.only-mobile{display:list-item}}
+#xamanWait,#signinCard,#walletGuide{scroll-margin-top:84px}
+.authbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 0}
+:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+button.btn,a.btn,.pill{min-height:40px}
+button.btn.sm{min-height:34px}
+@media (max-width:640px){
+ h1{font-size:24px}
+ .wrap{padding:0 14px}
+ .hero{padding:18px 0 0;gap:12px}
+ .hero p{font-size:14px}
+ .guard{display:none}
+ a.pill.home{display:none}
+ .banner{font-size:12.5px;padding:9px 12px}
+ .card{padding:16px}
+ .choices{grid-template-columns:1fr}
+ .tablewrap{border:0;overflow:visible}
+ table.stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+ table.stack,table.stack tbody,table.stack tr,table.stack td{display:block;width:100%}
+ table.stack tr{border:1px solid var(--line2);border-radius:14px;margin-bottom:12px;padding:6px 4px;background:var(--panel)}
+ table.stack td{border:0;padding:6px 10px;text-align:left}
+ table.stack td.n{text-align:left}
+ table.stack td[data-label]::before{content:attr(data-label);display:block;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+ .kpis{grid-template-columns:1fr 1fr}
+ aside#drawer{padding:16px}
+ .topin{gap:8px}
+}
 @media (max-width:900px){.hero,.split,.g2,.g3,.needcards{grid-template-columns:1fr}.guard{justify-content:flex-start}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fg,.fg3,.terms{grid-template-columns:1fr}.timeline{grid-template-columns:1fr}.spacer{display:none}}
 </style>
 </head>
@@ -134,7 +182,7 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
   <span class="spacer"></span>
   <span class="pill" id="health" title="Checking api.verichar.net"><i class="dot" id="hdot"></i><span id="htext">Checking API…</span></span>
   <button class="pill" type="button" id="signOut" hidden>Sign out</button>
-  <a class="pill" href="/index.html">← verichar.net</a>
+  <a class="pill home" href="/index.html">← verichar.net</a>
  </div>
 </header>
 
@@ -145,73 +193,155 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
   <div>
    <p class="eyebrow">Charity Portal · Testnet</p>
    <h1>List exactly what you need. Donors pay the vendor, on proof of delivery.</h1>
-   <p>Verified charities sign in by proving control of their XRPL account, then list itemized needs: the item, how many, the price, and the vendor that will supply it. The vendor’s XRPL address is the only place a gift can ever go.</p>
+   <p>Sign in with your charity’s wallet, then list exactly what you need: the item, how many, the price, and the vendor who will supply it. Gifts can only ever go to that vendor, and only after delivery is confirmed. Your wallet is just your sign-in key: it never holds donations, and it can stay empty.</p>
   </div>
   <div class="guard">
    <span class="chip cy">Network · XRPL Testnet</span>
    <span class="chip ro">Mainnet disabled</span>
    <span class="chip em">VeriChar custody · none</span>
    <span class="chip ch">0% fee for charities</span>
-   <span class="chip">Wallet sign-in · no password</span>
+   <span class="chip">Sign in with Xaman · no password</span>
   </div>
  </div>
 
  <!-- Sign-in -->
- <section class="view" id="signinView">
+ <section class="view" id="signinView" aria-labelledby="signinTitle">
   <div class="split">
-   <div class="card">
-    <h3>Sign in with your XRPL wallet</h3>
-    <p class="sub">Use the EIN and XRPL account from your VeriChar charity application. Nothing is sent to the ledger and no fee is charged. Your seed never leaves your wallet.</p>
-    <div class="steps">
-     <form class="step" id="challengeForm" novalidate>
-      <h4><i>1</i> Request a one-time challenge</h4>
-      <div class="fg">
-       <label class="f">EIN<input name="ein" id="ein" inputmode="numeric" autocomplete="off" placeholder="12-3456789" required></label>
-       <label class="f">XRPL account (classic address)<input name="address" id="address" autocomplete="off" spellcheck="false" placeholder="r…" required></label>
-      </div>
-      <div class="btns" style="margin-top:12px"><button class="btn gold" type="submit" id="challengeBtn">Create challenge</button><span class="note">Valid for 5 minutes, single use.</span></div>
-      <div id="challengeMsg"></div>
-     </form>
-     <div class="step off" id="signStep">
-      <h4><i>2</i> Sign it with your wallet’s key pair</h4>
-      <p class="note" style="margin-bottom:8px">Your wallet signs these exact bytes (shown as text, then hex). The challenge binds your address, EIN, verichar.net, and a random nonce.</p>
-      <div class="hash" id="challengeText">—</div>
-      <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-copy="challengeJson">Copy challenge JSON</button><button class="btn sm" type="button" data-copy="messageHex">Copy message hex</button></div>
-      <details style="margin-top:10px"><summary class="note" style="cursor:pointer">Testnet signing helper (runs on your own computer)</summary>
-       <p class="note" style="margin:8px 0">From a checkout of the open-source repo, sign locally. The seed stays on your machine; the script makes no network request. Testnet wallets only.</p>
-       <div class="hash">cd backend &amp;&amp; npm ci
-WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challenge JSON&gt;'</div>
-      </details>
-     </div>
-     <form class="step off" id="verifyForm" novalidate>
-      <h4><i>3</i> Paste the public key and signature</h4>
-      <div class="grid">
-       <label class="f">Public key (hex)<input name="publicKey" id="publicKey" autocomplete="off" spellcheck="false" placeholder="ED… or 02… / 03…"></label>
-       <label class="f">Signature (hex)<textarea class="mono" name="signature" id="signature" spellcheck="false" placeholder="Signature over the message hex"></textarea></label>
-      </div>
-      <div class="btns" style="margin-top:12px"><button class="btn gold" type="submit" id="verifyBtn" disabled>Verify and sign in</button></div>
-      <div id="verifyMsg"></div>
-     </form>
-    </div>
-   </div>
    <div class="grid">
-    <div class="card">
-     <h3>How sign-in works</h3>
-     <ul class="plain" style="margin-top:10px">
-      <li>VeriChar checks that your public key derives to the address and that the signature over the exact challenge is valid. Each challenge works once.</li>
-      <li>The proven EIN and address must match a charity application. If they don’t, you are not signed in.</li>
-      <li>Pending applications see their status only. Listing needs opens after a reviewer verifies the charity.</li>
-      <li>Sessions last two hours and end when you sign out or close this tab.</li>
-     </ul>
+    <div class="card" id="signinCard">
+     <h2 id="signinTitle">Sign in to your charity portal</h2>
+     <p class="sub">Use the details from your VeriChar charity application. No password. Signing in never sends money and never costs a fee.</p>
+
+     <div class="choices" role="tablist" aria-label="Ways to sign in">
+      <button type="button" role="tab" class="choice" id="tabXaman" data-method="xaman" aria-selected="true" aria-controls="xamanPanel"><b>Xaman app</b><span>Recommended · one tap</span></button>
+      <button type="button" role="tab" class="choice" id="tabEmail" data-method="email" aria-selected="false" aria-controls="emailPanel"><b>Email code</b><span>View and draft only</span></button>
+      <button type="button" role="tab" class="choice" id="tabManual" data-method="manual" aria-selected="false" aria-controls="manualPanel"><b>Advanced</b><span>Paste a signature</span></button>
+     </div>
+
+     <!-- One-tap Xaman -->
+     <div class="panel" id="xamanPanel" role="tabpanel" aria-labelledby="tabXaman">
+      <div id="xamanOff" class="msg warn" hidden>One-tap Xaman sign-in is not switched on for this server yet. Please use <button type="button" class="linkbtn" data-goto="manual">the advanced option</button> for now, or email <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Charity%20Portal%20sign-in">VeriChar@proton.me</a>.</div>
+      <form id="xamanForm" novalidate>
+       <label class="f">Your charity’s EIN <small>The 9-digit number on your VeriChar application. It stays with VeriChar and is not sent to Xaman.</small>
+        <input name="ein" id="xEin" inputmode="numeric" autocomplete="off" placeholder="12-3456789" required aria-describedby="xamanMsg"></label>
+       <div class="btns" style="margin-top:12px"><button class="btn gold big" type="submit" id="xamanBtn">Sign in with Xaman</button></div>
+      </form>
+      <div id="xamanWait" hidden tabindex="-1" aria-label="Waiting for your signature in Xaman">
+       <ol class="nums" id="xamanSteps">
+        <li class="only-desktop">Open Xaman on your phone and tap the <b>scan</b> button.</li>
+        <li class="only-desktop">Point your camera at this code.</li>
+        <li class="only-mobile">Tap <b>Open Xaman</b>. Your phone switches to the Xaman app.</li>
+        <li>Check that it says <b>Sign in to the VeriChar Charity Portal</b>, then slide to accept.</li>
+        <li>Come back here. You are signed in automatically.</li>
+       </ol>
+       <div class="qrbox only-desktop"><img id="xamanQr" alt="QR code to sign in with Xaman. If you cannot scan it, use the Open Xaman button." width="220" height="220"></div>
+       <div class="btns" style="margin-top:12px">
+        <a class="btn gold big" id="xamanOpen" href="#" rel="noopener noreferrer">Open Xaman</a>
+        <button class="btn" type="button" id="xamanCheck">I’ve signed, continue</button>
+        <button class="btn" type="button" id="xamanCancel">Cancel</button>
+       </div>
+       <p class="note" id="xamanTimer" aria-live="polite"></p>
+      </div>
+      <div id="xamanMsg" aria-live="polite"></div>
+      <p class="note" style="margin-top:10px">Xaman shows a sign-in request, not a payment. Nothing is sent to the ledger, and your wallet can have a zero balance.</p>
+     </div>
+
+     <!-- Email code -->
+     <div class="panel" id="emailPanel" role="tabpanel" aria-labelledby="tabEmail" hidden>
+      <div id="emailOff" class="msg warn" hidden>Email sign-in is not switched on for this server yet. Please use the Xaman app or the advanced option.</div>
+      <form id="emailForm" novalidate>
+       <label class="f">Contact email <small>The email on your VeriChar application.</small>
+        <input name="email" id="eEmail" type="email" autocomplete="email" inputmode="email" required placeholder="you@yourcharity.org"></label>
+       <div id="emailChallenge" class="turnstile" aria-label="Security check"></div>
+       <div class="btns" style="margin-top:12px"><button class="btn gold big" type="submit" id="emailBtn">Email me a code</button></div>
+      </form>
+      <form id="codeForm" novalidate hidden>
+       <label class="f">6-digit code <small>Check your inbox (and spam folder). The code works once and expires in 10 minutes.</small>
+        <input name="code" id="eCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="7" required placeholder="123456"></label>
+       <div class="btns" style="margin-top:12px"><button class="btn gold big" type="submit" id="codeBtn">Sign in</button><button class="btn" type="button" id="codeBack">Use a different email</button></div>
+      </form>
+      <div id="emailMsg" aria-live="polite"></div>
+      <p class="note" style="margin-top:10px">With an email sign-in you can see your dashboard, save draft needs, and withdraw a listing. Publishing a need still needs a wallet sign-in, so donors know it really came from your charity.</p>
+     </div>
+
+     <!-- Manual (advanced) -->
+     <div class="panel" id="manualPanel" role="tabpanel" aria-labelledby="tabManual" hidden>
+      <p class="note" style="margin-bottom:12px">For wallets other than Xaman, or for developers. You sign a one-time challenge with your wallet’s key pair and paste the result.</p>
+      <div class="steps">
+       <form class="step" id="challengeForm" novalidate>
+        <h3 class="h4"><i>1</i> Get a one-time challenge</h3>
+        <div class="fg">
+         <label class="f">EIN<input name="ein" id="ein" inputmode="numeric" autocomplete="off" placeholder="12-3456789" required></label>
+         <label class="f">XRPL account (starts with r)<input name="address" id="address" autocomplete="off" spellcheck="false" placeholder="r…" required></label>
+        </div>
+        <div class="btns" style="margin-top:12px"><button class="btn gold" type="submit" id="challengeBtn">Create challenge</button><span class="note">Valid for 5 minutes, works once.</span></div>
+        <div id="challengeMsg" aria-live="polite"></div>
+       </form>
+       <div class="step off" id="signStep">
+        <h3 class="h4"><i>2</i> Sign it with your wallet’s key pair</h3>
+        <p class="note" style="margin-bottom:8px">Your wallet signs these exact bytes. The challenge names your address, EIN, verichar.net, and a random one-time number.</p>
+        <div class="hash" id="challengeText">—</div>
+        <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-copy="challengeJson">Copy challenge JSON</button><button class="btn sm" type="button" data-copy="messageHex">Copy message hex</button></div>
+        <details style="margin-top:10px"><summary class="note" style="cursor:pointer">Testnet signing helper (runs on your own computer)</summary>
+         <p class="note" style="margin:8px 0">From a copy of the open-source repo, sign locally. The seed stays on your machine; the script makes no network request. Testnet wallets only.</p>
+         <div class="hash">cd backend &amp;&amp; npm ci
+WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challenge JSON&gt;'</div>
+        </details>
+       </div>
+       <form class="step off" id="verifyForm" novalidate>
+        <h3 class="h4"><i>3</i> Paste the public key and signature</h3>
+        <div class="grid">
+         <label class="f">Public key (hex)<input name="publicKey" id="publicKey" autocomplete="off" spellcheck="false" placeholder="ED… or 02… / 03…"></label>
+         <label class="f">Signature (hex)<textarea class="mono" name="signature" id="signature" spellcheck="false" placeholder="Signature over the message hex"></textarea></label>
+        </div>
+        <div class="btns" style="margin-top:12px"><button class="btn gold" type="submit" id="verifyBtn" disabled>Verify and sign in</button></div>
+        <div id="verifyMsg" aria-live="polite"></div>
+       </form>
+      </div>
+     </div>
     </div>
+
     <div class="card">
-     <h3>Honest limits</h3>
+     <h3>Good to know</h3>
      <ul class="plain" style="margin-top:10px">
-      <li>The proof needs your account’s master key pair. Accounts that sign only with a regular key or a signer list cannot sign in this way yet.</li>
-      <li>VeriChar verification is a reviewer attestation about dated public records. It is not an IRS determination, a tax receipt, or a legal sanctions clearance.</li>
+      <li>Your wallet is your sign-in key, like a signature pen. Donations never go to it: every gift goes straight to the vendor you name.</li>
+      <li>Your wallet can stay empty. Signing in needs only the wallet’s key, not XRP. You do not need to buy or receive crypto.</li>
+      <li>The EIN and wallet must match one VeriChar charity application. If they don’t, you are not signed in.</li>
+      <li>Until a reviewer verifies your charity, you will see your application status. Listing needs opens after verification.</li>
+      <li>Sessions last two hours and end when you sign out or close this tab.</li>
+      <li>VeriChar verification is a reviewer check of dated public records. It is not an IRS determination, a tax receipt, or a legal sanctions clearance.</li>
       <li>Not on the list yet? <a href="/#join-charity">Join the charity early-access waitlist</a>.</li>
      </ul>
     </div>
+   </div>
+
+   <!-- Guided wallet setup -->
+   <div class="card" id="walletGuide" aria-labelledby="guideTitle">
+    <p class="eyebrow" style="margin:0 0 6px">New to wallets?</p>
+    <h2 id="guideTitle">Set up a free Xaman wallet in about 5 minutes</h2>
+    <p class="sub" style="margin-top:6px">You only need a phone. No crypto, no bank card, no payment.</p>
+    <div class="msg ok" style="margin:0 0 14px"><b>What the wallet is for:</b> it is your charity’s sign-in key. Signing in with it is what lets you publish needs (and, in a later step, confirm deliveries). It never holds donations, and it can have a zero balance.</div>
+    <ol class="guide">
+     <li><b>Install Xaman.</b> It is free on the App Store and Google Play. Get it from <a href="https://xaman.app" target="_blank" rel="noopener noreferrer">xaman.app</a> so you know it is the real app. Phones only (iPhone with iOS 13+ or Android 7+).</li>
+     <li><b>Open Xaman and set a 6-digit passcode.</b> You can also turn on Face ID or fingerprint.</li>
+     <li><b>Tap “+ Add account”, then “Create a new account”.</b></li>
+     <li><b>Write down your Secret Numbers on paper.</b> Xaman shows 8 rows (A to H) of 6 digits. Write each row carefully, then type them back when Xaman asks, to confirm.
+      <div class="msg err" role="note" style="margin-top:8px"><b>Keep these secret and safe.</b> Anyone who has your Secret Numbers controls the wallet.
+       <ul class="plain" style="margin-top:6px">
+        <li>Never type them into a website, including this one. VeriChar will never ask for them.</li>
+        <li>Do not photograph, screenshot, email, or text them.</li>
+        <li>Keep the paper somewhere safe. A second copy in a different safe place is wise.</li>
+        <li>If you lose them and your phone, nobody can recover the wallet. Not Xaman, not VeriChar.</li>
+       </ul>
+      </div>
+     </li>
+     <li><b>Choose “Full access”</b> (not “Read only”), so the wallet can sign. Name it something like “Charity sign-in”.</li>
+     <li><b>Copy your account address.</b> It starts with <span class="mono">r</span> and is safe to share. Put it on your VeriChar charity application, or send it to <a href="mailto:VeriChar@proton.me?subject=VeriChar%20charity%20wallet">VeriChar@proton.me</a> if you already applied.</li>
+     <li><b>Sign in here with “Xaman app”.</b> Enter your EIN, scan the code (or tap Open Xaman on your phone), and accept.</li>
+    </ol>
+    <div class="msg warn" style="margin-top:12px">Xaman may say <b>“Your account is not activated”</b>. That is expected. Activation (a 1 XRP reserve on the XRP Ledger) is only needed to send ledger transactions, and signing in to VeriChar is not a transaction. One honest caveat: Xaman sign-in with a never-funded account should work, but we have not confirmed it on every phone yet. If Xaman refuses, use the advanced option or email us.</div>
+    <div class="btns" style="margin-top:14px"><button class="btn" type="button" id="haveWallet">I already have a wallet</button></div>
+    <p class="note" id="haveWalletNote" hidden style="margin-top:8px">Great. Use the same account you put on your VeriChar application. With Xaman, choose “Xaman app” on the left. With another wallet, choose “Advanced”.</p>
    </div>
   </div>
  </section>
@@ -224,10 +354,12 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    <div class="timeline" id="pTimeline"></div>
    <div class="grid g2">
     <dl class="kv" id="pProfile"></dl>
-    <div class="msg warn" style="margin:0;align-self:start">Need listing opens once a VeriChar reviewer verifies your charity against public records (IRS EO BMF, Publication 78, auto-revocation, and OFAC SDN). Questions: <a href="mailto:VeriChar@proton.me?subject=VeriChar%20charity%20application">VeriChar@proton.me</a>.</div>
+    <div class="msg warn" id="pListingMsg" style="margin:0;align-self:start">Need listing opens once a VeriChar reviewer verifies your charity against public records (IRS EO BMF, Publication 78, auto-revocation, and OFAC SDN). Questions: <a href="mailto:VeriChar@proton.me?subject=VeriChar%20charity%20application">VeriChar@proton.me</a>.</div>
    </div>
   </div>
  </section>
+
+ <div class="msg warn authbar" id="emailBar" role="status" hidden><span><b>Signed in with email.</b> You can view your dashboard, save drafts, and withdraw a listing. To publish a need, sign in with your wallet.</span><button class="btn sm" type="button" id="useWallet">Sign in with wallet</button></div>
 
  <!-- Dashboard -->
  <section id="dashView" hidden>
@@ -261,7 +393,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   <section class="view" data-panel="needs" hidden>
    <div class="rowh">
-    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item and one vendor. Donors’ escrows pay the vendor directly.</p></div>
+    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item and one vendor. Drafts are private until you publish them. Gifts pay the vendor directly.</p></div>
     <div class="btns"><button class="btn gold" type="button" id="newNeed">New need</button></div>
    </div>
    <div id="needsMsg"></div>
@@ -307,12 +439,13 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    <legend>Timing</legend>
    <div class="fg">
     <label class="f">Listing open until<input name="listingExpiresAt" type="date" required></label>
-    <label class="f">Escrow CancelAfter window (days)<input name="cancelAfterDays" type="number" min="1" max="365" step="1" required value="30"></label>
+    <label class="f">Refund window in days <small>If delivery is not confirmed in time, the gift goes back to the donor.</small><input name="cancelAfterDays" type="number" min="1" max="365" step="1" required value="30"></label>
    </div>
    <p class="note" style="margin-top:8px">If delivery is not confirmed within this window after a donor locks a gift, anyone can submit <code>EscrowCancel</code> and the full amount returns to the donor.</p>
   </fieldset>
   <div class="terms" id="termsPreview"></div>
-  <div class="btns" style="margin-top:16px"><button class="btn gold" type="submit" id="saveNeed">Publish need</button><span class="note">Testnet listing. Not a donation or a receipt.</span></div>
+  <div class="btns" style="margin-top:16px"><button class="btn gold" type="submit" id="saveNeed" data-intent="publish">Publish need</button><button class="btn" type="submit" id="saveDraft" data-intent="draft">Save as draft</button></div>
+  <p class="note" id="publishNote" style="margin-top:8px">Publishing makes this need visible to donors (if your charity is in the public directory). Testnet listing. Not a donation or a receipt.</p>
   <div id="needFormMsg"></div>
  </form>
 </aside>
@@ -334,6 +467,13 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   const RIPPLE_EPOCH = 946684800;
   const DAY = 86400000;
   const STORE_KEY = 'verichar.charitySession.v1';
+  // A pending Xaman sign-in survives the trip to the Xaman app and back (phones often
+  // return to a new browser tab). Holds only the request id and its one-time secret.
+  const XAMAN_KEY = 'verichar.xamanSignIn.v1';
+  const IS_LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const metaTurnstile = document.querySelector('meta[name="turnstile-site-key"]');
+  // Cloudflare's published always-pass test key is used only when this page runs on localhost.
+  const TURNSTILE_KEY = IS_LOCAL ? '1x00000000000000000000AA' : ((metaTurnstile && metaTurnstile.content.trim()) || '');
   const CLASSIC_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 
   const $ = (s, r = document) => r.querySelector(s);
@@ -346,7 +486,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const n = Number(s);
     return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '—';
   };
-  const STATUS_LABEL = { submitted: 'Submitted', in_review: 'In review', verified: 'Verified', rejected: 'Not verified', open: 'Open', withdrawn: 'Withdrawn', expired: 'Expired' };
+  const STATUS_LABEL = { submitted: 'Submitted', in_review: 'In review', verified: 'Verified', rejected: 'Not verified', draft: 'Draft (private)', open: 'Open', withdrawn: 'Withdrawn', expired: 'Expired' };
 
   const ERRORS = {
     wallet_not_linked: 'That EIN and XRPL account do not match a VeriChar charity application. Use the exact EIN and account from your application, or join the waitlist first.',
@@ -355,6 +495,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     invalid_ein: 'Enter a 9-digit EIN.',
     invalid_address: 'Enter a classic XRPL address (starts with r).',
     charity_not_verified: 'Need listing opens after your charity is verified.',
+    charity_under_review: 'Need listing is paused while a reviewer re-checks public records.',
     session_expired_or_invalid: 'Your session has ended. Please sign in again.',
     unauthorized: 'Please sign in.',
     currency_unavailable: 'RLUSD is unavailable until its issuer enables trust line locking.',
@@ -364,12 +505,27 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     vendor_is_charity: 'The vendor must be a different account from your own. Gifts never go to the charity.',
     custodial_address_rejected: 'That address is a VeriChar-controlled account and can never receive a gift.',
     invalid_destination_tag: 'A destination tag is a whole number from 0 to 4,294,967,295.',
-    invalid_cancel_after_days: 'The CancelAfter window must be 1 to 365 days.',
+    invalid_cancel_after_days: 'The refund window must be 1 to 365 days.',
     invalid_listing_expires_at: 'Choose a listing end date from tomorrow up to one year ahead.',
     open_need_limit: 'You have reached the limit of 50 open needs. Withdraw one first.',
     need_not_open: 'Only open needs can be changed.',
     rate_limited: 'Too many requests. Please wait a minute and try again.',
     secret_fields_not_accepted: 'Never paste a seed or private key. Only the public key and signature are needed.',
+    wallet_signature_required: 'Publishing or changing a public need needs your wallet. Sign in with your wallet to continue. Your drafts are saved.',
+    need_not_draft: 'Only drafts can be published.',
+    draft_limit: 'You have reached the limit of 50 drafts. Publish or discard one first.',
+    xaman_unavailable: 'Xaman sign-in is not available right now. Please try again in a minute, or use the advanced option.',
+    xaman_busy: 'Many people are signing in right now. Please wait a minute and try again.',
+    xaman_rejected: 'The sign-in was declined in Xaman. You can try again.',
+    xaman_expired: 'That sign-in request expired. Please start again.',
+    xaman_request_used: 'That sign-in request was already used. Please start again.',
+    xaman_request_not_found: 'That sign-in request is not valid here. Please start again in this browser.',
+    email_signin_unavailable: 'Email sign-in is not switched on for this server yet.',
+    invalid_email: 'Enter the email address from your VeriChar application.',
+    invalid_code: 'Enter the 6-digit code from the email.',
+    email_code_invalid: 'That code did not work. It may be mistyped, used, or expired. You can ask for a new code.',
+    security_check_failed: 'The security check did not pass. Please try again.',
+    security_check_unavailable: 'The security check is unavailable right now. Please try again in a minute.',
   };
   const FIELD_LABEL = { item: 'Item', description: 'Description', vendorName: 'Vendor name' };
   const REASONS = {
@@ -377,6 +533,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     expired: 'The challenge expired. Create a new one.', nonce_already_used: 'This challenge was already used. Create a new one.',
     unknown_nonce: 'This challenge was not issued by VeriChar. Create a new one.', malformed_public_key: 'The public key is not valid hex.',
     malformed_signature: 'The signature is not valid hex.', nonce_expired: 'The challenge expired. Create a new one.',
+    not_master_key: 'That account signed with a key that is not its own master key. Sign with the account’s original key, or use the advanced option.',
+    challenge_mismatch: 'The signed text did not match this sign-in request. Please start again.',
+    multisign_not_supported: 'Multi-signature accounts cannot sign in this way yet.',
   };
   function errorText(body, status) {
     if (!body) return status ? `Request failed (${status}).` : 'Could not reach the VeriChar API.';
@@ -387,7 +546,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   function showMsg(el, kind, text) { el.innerHTML = text ? `<div class="msg ${kind}">${esc(text)}</div>` : ''; }
   function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
 
-  let session = null; // { token, expiresAt, address }
+  let session = null; // { token, expiresAt, address, authMethod }
+  let options = { xaman: false, email: false, manual: true };
   let charity = null;
   let needs = [];
   let pending = null; // { challenge, message, messageHex }
@@ -424,7 +584,203 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#health').title = API;
   }
 
-  // ---------- sign-in ----------
+  // ---------- sign-in methods ----------
+  const METHODS = ['xaman', 'email', 'manual'];
+  function selectMethod(method, focus) {
+    METHODS.forEach((m) => {
+      const tab = $('#tab' + m[0].toUpperCase() + m.slice(1));
+      const on = m === method;
+      tab.setAttribute('aria-selected', String(on));
+      tab.tabIndex = on ? 0 : -1;
+      $('#' + m + 'Panel').hidden = !on;
+      if (on && focus) tab.focus();
+    });
+    if (method === 'email') ensureTurnstile();
+  }
+  $$('.choice').forEach((tab) => {
+    tab.addEventListener('click', () => selectMethod(tab.dataset.method));
+    tab.addEventListener('keydown', (e) => {
+      const i = METHODS.indexOf(tab.dataset.method);
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); selectMethod(METHODS[(i + 1) % 3], true); }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); selectMethod(METHODS[(i + 2) % 3], true); }
+    });
+  });
+  $$('[data-goto]').forEach((b) => b.addEventListener('click', () => selectMethod(b.dataset.goto, true)));
+  $('#haveWallet').addEventListener('click', () => {
+    $('#haveWalletNote').hidden = false;
+    selectMethod(options.xaman ? 'xaman' : 'manual');
+    $('#signinCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  async function loadOptions() {
+    const r = await api('/v1/charity/signin-options');
+    if (r.ok && r.body) options = r.body;
+    $('#xamanOff').hidden = Boolean(options.xaman);
+    $('#xamanForm').hidden = !options.xaman;
+    $('#emailOff').hidden = Boolean(options.email);
+    $('#emailForm').hidden = !options.email;
+    const preferred = options.xaman ? 'xaman' : options.email ? 'email' : 'manual';
+    if (!$('#xamanWait').hidden) return; // a Xaman sign-in is already in progress
+    selectMethod(preferred);
+  }
+
+  // ---------- one-tap Xaman ----------
+  let xamanSocket = null;
+  let xamanTimer = null;
+  let finalizing = false;
+  const readXaman = () => { try { const x = JSON.parse(localStorage.getItem(XAMAN_KEY) || 'null'); if (x && Date.parse(x.expiresAt) > Date.now()) return x; } catch (e) { /* ignore */ } localStorage.removeItem(XAMAN_KEY); return null; };
+  function stopXaman(clear) {
+    if (xamanSocket) { try { xamanSocket.close(); } catch (e) { /* ignore */ } xamanSocket = null; }
+    clearInterval(xamanTimer); xamanTimer = null;
+    if (clear) localStorage.removeItem(XAMAN_KEY);
+    $('#xamanWait').hidden = true;
+    $('#xamanForm').hidden = !options.xaman;
+  }
+  function showXamanWait(x) {
+    $('#xamanForm').hidden = true;
+    $('#xamanWait').hidden = false;
+    $('#xamanQr').src = x.qrUrl;
+    $('#xamanOpen').href = x.signUrl;
+    const openBy = Date.now() + (x.openWithinSeconds || 300) * 1000;
+    clearInterval(xamanTimer);
+    const tickTimer = () => {
+      const left = Math.max(0, Math.round((Math.min(openBy, Date.parse(x.expiresAt)) - Date.now()) / 1000));
+      $('#xamanTimer').textContent = left > 0
+        ? `Waiting for you in Xaman… Open the request within ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}.`
+        : 'If you already opened the request in Xaman, finish there and tap “I’ve signed, continue”.';
+    };
+    tickTimer();
+    xamanTimer = setInterval(tickTimer, 1000);
+    // Live status from Xaman. Only a trigger: the server re-checks the signed result itself.
+    try {
+      xamanSocket = new WebSocket(x.websocketUrl);
+      xamanSocket.onmessage = (ev) => {
+        let data = null;
+        try { data = JSON.parse(ev.data); } catch (e) { return; }
+        if (data && data.opened) $('#xamanTimer').textContent = 'Opened in Xaman. Slide to accept there.';
+        if (data && typeof data.signed === 'boolean') finalizeXaman({ auto: true });
+        if (data && data.expired === true) finalizeXaman({ auto: true });
+      };
+    } catch (e) { xamanSocket = null; }
+  }
+
+  $('#xamanForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const ein = $('#xEin').value.trim().replace(/-/g, '');
+    if (!/^\d{9}$/.test(ein)) return showMsg($('#xamanMsg'), 'err', ERRORS.invalid_ein);
+    showMsg($('#xamanMsg'), '', '');
+    $('#xamanBtn').disabled = true;
+    const r = await api('/v1/charity/xaman/start', { method: 'POST', body: { ein } });
+    $('#xamanBtn').disabled = false;
+    if (!r.ok) return showMsg($('#xamanMsg'), 'err', errorText(r.body, r.status));
+    const x = { requestId: r.body.requestId, requestSecret: r.body.requestSecret, signUrl: r.body.signUrl, qrUrl: r.body.qrUrl, websocketUrl: r.body.websocketUrl, expiresAt: r.body.expiresAt, openWithinSeconds: r.body.openWithinSeconds };
+    localStorage.setItem(XAMAN_KEY, JSON.stringify(x));
+    showXamanWait(x);
+    $('#xamanWait').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('#xamanWait').focus({ preventScroll: true });
+  });
+  $('#xamanCheck').addEventListener('click', () => finalizeXaman({ auto: false }));
+  $('#xamanCancel').addEventListener('click', () => { stopXaman(true); showMsg($('#xamanMsg'), '', ''); });
+
+  async function finalizeXaman({ auto, attempts = 1 }) {
+    const x = readXaman();
+    if (!x) { stopXaman(true); return showMsg($('#xamanMsg'), 'err', ERRORS.xaman_expired); }
+    if (finalizing) return undefined;
+    finalizing = true;
+    let r;
+    try {
+      r = await api('/v1/charity/xaman/finalize', { method: 'POST', body: { requestId: x.requestId, requestSecret: x.requestSecret } });
+    } finally { finalizing = false; }
+    if (r.status === 202) {
+      if (attempts > 1) return setTimeout(() => finalizeXaman({ auto, attempts: attempts - 1 }), 2500);
+      if (!auto) showMsg($('#xamanMsg'), 'warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
+      return undefined;
+    }
+    stopXaman(true);
+    if (!r.ok) return showMsg($('#xamanMsg'), 'err', errorText(r.body, r.status));
+    showMsg($('#xamanMsg'), 'ok', 'Signed in.');
+    signedIn(r.body);
+    await refreshAll();
+    return undefined;
+  }
+
+  // Back from the Xaman app: /charity?xaman=<request id>
+  function resumeXaman() {
+    const params = new URLSearchParams(location.search);
+    const returned = params.get('xaman');
+    const x = readXaman();
+    if (returned) {
+      params.delete('xaman');
+      const rest = params.toString();
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    }
+    if (!x) {
+      if (returned) showMsg($('#xamanMsg'), 'warn', 'Please open this page in the same browser where you started signing in, or start again here.');
+      return;
+    }
+    selectMethod('xaman');
+    showXamanWait(x);
+    if (returned && returned === x.requestId) finalizeXaman({ auto: true, attempts: 4 });
+  }
+
+  // ---------- email code ----------
+  let turnstileId = null;
+  let turnstileToken = '';
+  let emailAddress = '';
+  function ensureTurnstile() {
+    if (!options.email || turnstileId !== null || !TURNSTILE_KEY) return;
+    turnstileId = 'loading';
+    $('#emailBtn').disabled = true;
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.async = true;
+    script.onload = () => {
+      turnstileId = window.turnstile.render('#emailChallenge', {
+        sitekey: TURNSTILE_KEY,
+        action: 'charity_email_signin',
+        theme: 'dark',
+        callback: (t) => { turnstileToken = t; $('#emailBtn').disabled = false; },
+        'expired-callback': () => { turnstileToken = ''; $('#emailBtn').disabled = true; },
+        'error-callback': () => { turnstileToken = ''; $('#emailBtn').disabled = true; },
+      });
+    };
+    script.onerror = () => { turnstileId = null; showMsg($('#emailMsg'), 'err', ERRORS.security_check_unavailable); };
+    document.head.append(script);
+  }
+  $('#emailForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const email = $('#eEmail').value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showMsg($('#emailMsg'), 'err', ERRORS.invalid_email);
+    if (!turnstileToken) return showMsg($('#emailMsg'), 'err', 'Please complete the security check first.');
+    $('#emailBtn').disabled = true;
+    const r = await api('/v1/charity/email/start', { method: 'POST', body: { email, challengeToken: turnstileToken } });
+    turnstileToken = '';
+    if (window.turnstile && turnstileId && turnstileId !== 'loading') window.turnstile.reset(turnstileId);
+    if (!r.ok) { $('#emailBtn').disabled = false; return showMsg($('#emailMsg'), 'err', errorText(r.body, r.status)); }
+    emailAddress = email;
+    $('#emailForm').hidden = true;
+    $('#codeForm').hidden = false;
+    showMsg($('#emailMsg'), 'ok', `If ${email} is the contact email on a VeriChar charity application, a 6-digit code is on its way. You can ask for up to 3 codes every 15 minutes.`);
+    $('#eCode').focus();
+  });
+  $('#codeBack').addEventListener('click', () => {
+    $('#codeForm').hidden = true; $('#emailForm').hidden = false; $('#eCode').value = ''; showMsg($('#emailMsg'), '', '');
+  });
+  $('#codeForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const code = $('#eCode').value.replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(code)) return showMsg($('#emailMsg'), 'err', ERRORS.invalid_code);
+    $('#codeBtn').disabled = true;
+    const r = await api('/v1/charity/email/verify', { method: 'POST', body: { email: emailAddress, code } });
+    $('#codeBtn').disabled = false;
+    if (!r.ok) return showMsg($('#emailMsg'), 'err', errorText(r.body, r.status));
+    $('#codeForm').hidden = true; $('#emailForm').hidden = false; $('#eCode').value = '';
+    showMsg($('#emailMsg'), '', '');
+    signedIn(r.body);
+    await refreshAll();
+  });
+
+  // ---------- advanced (manual signature) sign-in ----------
   $('#challengeForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const ein = $('#ein').value.trim().replace(/-/g, '');
@@ -464,11 +820,16 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (r.body && r.body.error === 'wallet_proof_failed' && ['nonce_already_used', 'expired', 'nonce_expired'].includes(r.body.reason)) resetSignIn();
       return showMsg($('#verifyMsg'), 'err', errorText(r.body, r.status));
     }
-    saveSession({ token: r.body.session.token, expiresAt: r.body.session.expiresAt, address: r.body.session.address });
-    charity = r.body.charity;
+    signedIn(r.body);
     resetSignIn();
     await refreshAll();
   });
+
+  function signedIn(body) {
+    saveSession({ token: body.session.token, expiresAt: body.session.expiresAt, address: body.session.address, authMethod: body.session.authMethod || 'wallet' });
+    charity = body.charity;
+  }
+  const isEmailSession = () => Boolean(session && session.authMethod === 'email');
 
   function resetSignIn() {
     pending = null;
@@ -483,8 +844,15 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   $('#signOut').addEventListener('click', async () => {
     await api('/v1/charity/session/logout', { method: 'POST', auth: true });
     saveSession(null); charity = null; needs = [];
-    showMsg($('#challengeMsg'), 'ok', 'Signed out.');
+    toast('Signed out');
     render();
+  });
+  $('#useWallet').addEventListener('click', async () => {
+    await api('/v1/charity/session/logout', { method: 'POST', auth: true });
+    saveSession(null); charity = null; needs = [];
+    render();
+    selectMethod(options.xaman ? 'xaman' : 'manual', true);
+    showMsg($('#xamanMsg'), 'ok', 'Your drafts are saved. Sign in with your wallet to publish them.');
   });
 
   // ---------- data ----------
@@ -507,6 +875,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#signOut').hidden = !signedIn;
     $('#pendingView').hidden = !(signedIn && !charity.canListNeeds);
     $('#dashView').hidden = !(signedIn && charity.canListNeeds);
+    $('#emailBar').hidden = !(signedIn && isEmailSession());
+    $('#walletGuide').hidden = signedIn;
     if (!signedIn) return;
     if (!charity.canListNeeds) return renderPending();
     renderOverview(); renderNeeds();
@@ -532,14 +902,22 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#pTimeline').innerHTML = [['Submitted', 'Application received'], ['In review', 'Public-record checks'], ['Verified', 'Need listing opens']]
       .map(([t, s], i) => `<div class="${idx > i ? 'done' : idx === i ? 'now' : ''}"><b>${t}</b>${s}</div>`).join('') ;
     if (charity.status === 'rejected') $('#pTimeline').innerHTML = '<div class="now"><b>Not verified</b>See the note above</div>';
+    const paused = charity.status === 'verified' && charity.underReview;
+    if (paused) {
+      $('#pNote').textContent = 'A scheduled re-check of public records found a change. Need listing and editing are paused and your needs are hidden from donors until a reviewer finishes. Nothing is deleted. Questions: VeriChar@proton.me.';
+      $('#pTimeline').innerHTML = '<div class="done"><b>Verified</b>Reviewed earlier</div><div class="now"><b>Re-check</b>Paused for review</div>';
+    }
+    $('#pListingMsg').hidden = paused;
     $('#pProfile').innerHTML = profileRows();
   }
 
   function renderOverview() {
     const open = needs.filter((n) => n.status === 'open');
+    const drafts = needs.filter((n) => n.status === 'draft').length;
     const totalDrops = open.reduce((s, n) => s + BigInt(n.totalDrops), 0n);
     $('#kStatus').textContent = STATUS_LABEL[charity.status] || charity.status;
     $('#kOpen').textContent = String(open.length);
+    $('#kOpenSub').textContent = `of 50 allowed · ${drafts} draft${drafts === 1 ? '' : 's'}`;
     $('#kTotal').textContent = xrpFmt(Number(totalDrops) / 1e6);
     $('#kPublic').textContent = charity.publicDirectory ? 'Listed' : 'Not listed';
     $('#kPublicSub').textContent = charity.publicDirectory ? 'Needs are visible to donors' : 'Needs stay private until listed';
@@ -552,34 +930,61 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       ['Status', `<span class="st ${esc(charity.status)}">${esc(STATUS_LABEL[charity.status])}</span>`],
       ['Last update', fmtDate(charity.updatedAt)],
       ['IRS EO BMF', reg + (registry && registry.checkedAt ? ` <small class="note">· data from ${fmtDate(registry.checkedAt)}</small>` : '')],
-      ['Wallet', 'Ownership proven at sign-in'],
+      ['Wallet', isEmailSession() ? 'Not used this session (signed in with email)' : 'Ownership proven at sign-in'],
       ['Network', 'XRPL Testnet'],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
   }
 
   function renderNeeds() {
     if (!charity.publicDirectory) showMsg($('#needsMsg'), 'warn', 'Your charity is verified but not in the public directory, so donors cannot see these needs yet. Ask VeriChar to approve a public listing.');
+    else showMsg($('#needsMsg'), '', '');
     if (!needs.length) {
-      $('#needsTable').innerHTML = '<div class="empty"><b>No needs yet</b>List your first itemized need: one item, a quantity, a price, and the vendor that will supply it.</div>';
+      $('#needsTable').innerHTML = '<div class="empty"><b>No needs yet</b>List your first itemized need: one item, a quantity, a price, and the vendor that will supply it. You can save it as a private draft first.</div>';
       return;
     }
-    $('#needsTable').innerHTML = `<div class="tablewrap"><table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Unit</th><th class="n">Total</th><th>Vendor</th><th>Open until</th><th>CancelAfter</th><th>Status</th><th></th></tr></thead><tbody>${needs.map((n) => `
-      <tr><td>${esc(n.item)}<small>${esc(n.description.length > 80 ? n.description.slice(0, 80) + '…' : n.description)}</small></td>
-      <td class="n">${n.quantity.toLocaleString('en-US')}</td><td class="n">${xrpFmt(n.unitPriceXrp)}</td><td class="n"><b>${xrpFmt(n.totalXrp)}</b><small>${esc(n.totalDrops)} drops</small></td>
-      <td>${esc(n.vendor.name)}<small class="mono" title="${esc(n.vendor.address)}">${esc(short(n.vendor.address))}${n.vendor.destinationTag != null ? ' · tag ' + n.vendor.destinationTag : ''}</small></td>
-      <td>${fmtDate(n.listingExpiresAt)}</td><td>${n.cancelAfterDays} days</td>
-      <td><span class="st ${esc(n.status)}">${esc(STATUS_LABEL[n.status] || n.status)}</span></td>
-      <td>${n.status === 'open' ? `<div class="btns"><button class="btn sm" type="button" data-edit="${esc(n.id)}">Edit</button><button class="btn sm danger" type="button" data-withdraw="${esc(n.id)}">Withdraw</button></div>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    const wallet = !isEmailSession();
+    const actions = (n) => {
+      const id = esc(n.id);
+      if (n.status === 'draft') {
+        return `<div class="btns"><button class="btn sm" type="button" data-edit="${id}">Edit</button>`
+          + `<button class="btn sm gold" type="button" data-publish="${id}" ${wallet ? '' : 'disabled title="Sign in with your wallet to publish"'}>Publish</button>`
+          + `<button class="btn sm danger" type="button" data-withdraw="${id}">Discard</button></div>`;
+      }
+      if (n.status === 'open') {
+        return `<div class="btns">${wallet ? `<button class="btn sm" type="button" data-edit="${id}">Edit</button>` : ''}`
+          + `<button class="btn sm danger" type="button" data-withdraw="${id}">Withdraw</button></div>`;
+      }
+      return '';
+    };
+    $('#needsTable').innerHTML = `<div class="tablewrap"><table class="stack"><caption class="sr">Your needs</caption><thead><tr><th scope="col">Item</th><th scope="col" class="n">Qty</th><th scope="col" class="n">Unit</th><th scope="col" class="n">Total</th><th scope="col">Vendor</th><th scope="col">Open until</th><th scope="col">Refund window</th><th scope="col">Status</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${needs.map((n) => `
+      <tr><td data-label="Item">${esc(n.item)}<small>${esc(n.description.length > 80 ? n.description.slice(0, 80) + '…' : n.description)}</small></td>
+      <td class="n" data-label="Quantity">${n.quantity.toLocaleString('en-US')}</td><td class="n" data-label="Unit price">${xrpFmt(n.unitPriceXrp)}</td><td class="n" data-label="Total"><b>${xrpFmt(n.totalXrp)}</b><small>${esc(n.totalDrops)} drops</small></td>
+      <td data-label="Vendor">${esc(n.vendor.name)}<small class="mono" title="${esc(n.vendor.address)}">${esc(short(n.vendor.address))}${n.vendor.destinationTag != null ? ' · tag ' + n.vendor.destinationTag : ''}</small></td>
+      <td data-label="Open until">${fmtDate(n.listingExpiresAt)}</td><td data-label="Refund window">${n.cancelAfterDays} days</td>
+      <td data-label="Status"><span class="st ${esc(n.status)}">${esc(STATUS_LABEL[n.status] || n.status)}</span></td>
+      <td>${actions(n)}</td></tr>`).join('')}</tbody></table></div>`;
     $$('[data-edit]').forEach((b) => b.addEventListener('click', () => openDrawer(needs.find((n) => n.id === b.dataset.edit))));
     $$('[data-withdraw]').forEach((b) => b.addEventListener('click', () => withdraw(b.dataset.withdraw)));
+    $$('[data-publish]').forEach((b) => b.addEventListener('click', () => publish(b.dataset.publish)));
   }
 
   async function withdraw(id) {
     const n = needs.find((x) => x.id === id);
-    if (!n || !confirm(`Withdraw “${n.item}”? Donors will no longer see it. This cannot be undone.`)) return;
+    if (!n) return;
+    const draft = n.status === 'draft';
+    if (!confirm(draft ? `Discard the draft “${n.item}”? It was never public.` : `Withdraw “${n.item}”? Donors will no longer see it. This cannot be undone.`)) return;
     const r = await api(`/v1/charity/needs/${encodeURIComponent(id)}/withdraw`, { method: 'POST', auth: true });
     if (!r.ok) return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
-    toast('Need withdrawn');
+    toast(draft ? 'Draft discarded' : 'Need withdrawn');
+    await refreshAll();
+  }
+
+  async function publish(id) {
+    const n = needs.find((x) => x.id === id);
+    if (!n || !confirm(`Publish “${n.item}”? It becomes visible to donors if your charity is in the public directory.`)) return;
+    const r = await api(`/v1/charity/needs/${encodeURIComponent(id)}/publish`, { method: 'POST', auth: true });
+    if (!r.ok) return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
+    toast('Need published on Testnet');
     await refreshAll();
   }
 
@@ -589,8 +994,19 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   function openDrawer(need) {
     editingId = need ? need.id : null;
     form.reset();
-    $('#drawerTitle').textContent = need ? 'Edit need' : 'New need';
-    $('#saveNeed').textContent = need ? 'Save changes' : 'Publish need';
+    const status = need ? need.status : 'new';
+    const wallet = !isEmailSession();
+    $('#drawerTitle').textContent = status === 'new' ? 'New need' : status === 'draft' ? 'Edit draft' : 'Edit need';
+    // New or draft: save privately, or publish (wallet only). Open: save changes (wallet only).
+    $('#saveNeed').textContent = status === 'open' ? 'Save changes' : status === 'draft' ? 'Save and publish' : 'Publish need';
+    $('#saveNeed').hidden = !wallet;
+    $('#saveDraft').hidden = status === 'open';
+    $('#saveDraft').textContent = status === 'draft' ? 'Save draft' : 'Save as draft';
+    $('#saveDraft').className = wallet ? 'btn' : 'btn gold';
+    $('#publishNote').textContent = wallet
+      ? 'Publishing makes this need visible to donors (if your charity is in the public directory). Testnet listing. Not a donation or a receipt.'
+      : 'Signed in with email: you can save a private draft. Publishing needs your wallet.';
+    editingStatus = status;
     const min = new Date(Date.now() + DAY), max = new Date(Date.now() + 364 * DAY);
     form.listingExpiresAt.min = dateInput(min); form.listingExpiresAt.max = dateInput(max);
     if (need) {
@@ -632,8 +1048,10 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   }
   form.addEventListener('input', updateTerms);
 
+  let editingStatus = 'new';
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    const intent = (ev.submitter && ev.submitter.dataset.intent) || (isEmailSession() ? 'draft' : 'publish');
     const tag = form.vendorDestinationTag.value.trim();
     const dateValue = form.listingExpiresAt.value;
     const body = {
@@ -644,12 +1062,18 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (tag !== '') body.vendorDestinationTag = Number(tag);
     if (!CLASSIC_RE.test(body.vendorAddress)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_vendor_address);
     if (session && body.vendorAddress === session.address) return showMsg($('#needFormMsg'), 'err', ERRORS.vendor_is_charity);
-    $('#saveNeed').disabled = true;
-    const r = await api(editingId ? `/v1/charity/needs/${encodeURIComponent(editingId)}` : '/v1/charity/needs', { method: 'POST', body, auth: true });
-    $('#saveNeed').disabled = false;
+    if (!editingId && intent === 'draft') body.draft = true;
+    $('#saveNeed').disabled = true; $('#saveDraft').disabled = true;
+    let r = await api(editingId ? `/v1/charity/needs/${encodeURIComponent(editingId)}` : '/v1/charity/needs', { method: 'POST', body, auth: true });
+    let message = editingId ? (editingStatus === 'draft' ? 'Draft saved' : 'Need updated') : (intent === 'draft' ? 'Draft saved (private)' : 'Need published on Testnet');
+    if (r.ok && editingId && editingStatus === 'draft' && intent === 'publish') {
+      r = await api(`/v1/charity/needs/${encodeURIComponent(editingId)}/publish`, { method: 'POST', auth: true });
+      message = 'Need published on Testnet';
+    }
+    $('#saveNeed').disabled = false; $('#saveDraft').disabled = false;
     if (!r.ok) return showMsg($('#needFormMsg'), 'err', errorText(r.body, r.status));
     closeDrawer();
-    toast(editingId ? 'Need updated' : 'Need published on Testnet');
+    toast(message);
     await refreshAll();
   });
 
@@ -679,6 +1103,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   // ---------- boot ----------
   health();
   session = loadSession();
+  loadOptions().then(resumeXaman);
   if (session) refreshAll(); else render();
 })();
 </script>

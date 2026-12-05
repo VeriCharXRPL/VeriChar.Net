@@ -118,6 +118,30 @@ Allowed transitions are `submitted → in_review`, `in_review → verified|rejec
 
 Contact information and charity EINs are encrypted with AES-256-GCM before insertion. The encryption key is supplied as `APPLICATION_DATA_KEY` and must be kept separate from the database and backed up securely. The API limits request bodies, rejects non-HTTPS organization websites, and requires Cloudflare Turnstile for application intake. PostgreSQL schema setup is explicit: `cd backend && npm run db:migrate`. Refresh the public IRS EO BMF snapshot with `cd backend && npm run irs:sync`; the import records source URLs, HTTP last-modified values, retrieval time, and SHA-256 checksums, and replaces the previous snapshot only after every region imports successfully.
 
+### Reviewer workspace and VeriChar Verified checklist (Testnet)
+
+```http
+GET  /v1/reviewer/whoami
+GET  /v1/reviewer/registry/status            # dataset freshness + last re-screen
+POST /v1/reviewer/registry/sync              # { datasets?: [...] } -> 202, 409 sync_in_progress
+POST /v1/reviewer/rescreen                   # re-screen every verified charity now
+GET  /v1/reviewer/applications/{id}/review   # decrypted details, screen, checklist, audit trail
+POST /v1/reviewer/applications/{id}/screen   # IRS EO BMF + Pub 78 + auto-revocation + OFAC SDN
+POST /v1/reviewer/applications/{id}/checks   # { item, result, evidenceUrl, note }
+POST /v1/reviewer/applications/{id}/status   # { status, note? }  (note required to reject)
+POST /v1/reviewer/applications/{id}/flag/clear  # { note }
+```
+
+All routes need the `applications:review` scope (`401` without a token, `403` without the scope). `POST .../status` to `verified` for a charity returns `409 verification_checklist_incomplete` with the `missing` item keys until every item of the VeriChar Verified checklist (`backend/src/reviewerChecklist.js`, from `verificationStandards.js` `charity.verichar_verified`) is complete:
+
+| Key | Requirement | How it is met |
+| --- | --- | --- |
+| `eo_bmf`, `pub78`, `auto_revocation`, `ofac` | IRS EO BMF 501(c)(3) listing, Publication 78 listing, not on the automatic revocation list (or reinstated), no OFAC SDN name or XRPL address match | Latest automated screen, at most 7 days old, with every dataset loaded |
+| `wallet` | Proof of control of the XRPL account | A Charity Portal wallet-proof sign-in whose account matches the application |
+| `legal_name`, `website_domain`, `state_ag_registration` (`pass` or `exempt`), `sos_good_standing`, `form_990`, `officer_contact` | Reviewer checks of official records | A recorded result, an https evidence link, a note, the reviewer id, and a timestamp; the latest record per item counts |
+
+Notes are encrypted with the application key. Every screen, check, status change, flag, and flag clearance is an `application_review_events` row. Re-screening (`npm run registry:sync`, the Datasets refresh, or `POST /v1/reviewer/rescreen`) records a screen for each verified charity and flags only results the reviewer has not already accepted; it never changes status or deletes data. If any dataset is missing it records `failed_closed` and raises or clears nothing. A flagged charity is hidden from `/v1/public/charities` and `/v1/public/needs`, and `POST /v1/charity/needs` and edits return `403 charity_under_review` (listing and withdrawing still work). `verified` is an application status that unlocks the Testnet Charity Portal; it is not an IRS determination, a legal sanctions clearance, or an on-chain credential, and `POST /v1/charities/{id}/verify` stays `403 compliance_closed`.
+
 No donation or Xaman endpoints are enabled in this phase. The donor signing flow must be added only after the charity-account funding-to-conditional-escrow transition is demonstrable on Testnet; a payment to a charity account is not itself an escrow.
 
 ## Charity Portal (Testnet)
@@ -126,9 +150,23 @@ The Charity Portal (`/charity`) lets a charity sign in and, once verified, list 
 
 **Sign-in.** The charity requests `POST /v1/wallet-proof/challenge` with its EIN and classic XRPL address, signs the exact challenge bytes with its account's master key pair, and posts `{ challenge, publicKey, signature }` to `POST /v1/charity/session`. The server checks the signature, requires the `verichar.net` domain, consumes the single-use nonce, and then looks for a charity application whose encrypted EIN and XRPL account match the proven pair. The lookup uses `applications.wallet_link_hash = HMAC-SHA256(k, "charity:<ein>:<address>")`, with `k` derived from `APPLICATION_DATA_KEY` by HKDF-SHA256; older rows are decrypted once and backfilled. No match returns `403 wallet_not_linked` and no session. A match returns a random `vcs_…` bearer token valid for two hours; only its SHA-256 is stored (`charity_sessions`). Seeds and keys in a request body are refused with `400 secret_fields_not_accepted`.
 
+**One-tap Xaman sign-in.** Enabled when `XAMAN_API_KEY` and `XAMAN_API_SECRET` are set (`GET /v1/charity/signin-options` reports `xaman: true`); otherwise both routes answer `503 xaman_unavailable` and the portal shows the manual flow.
+
+- `POST /v1/charity/xaman/start { ein }` issues a single-use nonce, builds the sign-in text (`VeriChar Charity Portal sign-in v1`, `domain: verichar.net`, the nonce, `issuedAt`, `expiresAt` ten minutes later), and creates a Xaman payload (`POST https://xumm.app/api/v1/platform/payload`, `x-api-key` / `x-api-secret` headers, server-side only) with `txjson: { TransactionType: "SignIn", Memos: [text] }`, `options.submit: false`, `options.expire: 5` (minutes to open it), and `return_url` back to `/charity?xaman={requestId}`. Xaman receives no EIN, name, or email. The EIN is stored encrypted (AES-256-GCM) in `charity_xaman_requests` with the SHA-256 of a random `requestSecret`. Response `201 { requestId, requestSecret, signUrl, qrUrl, websocketUrl, expiresAt, openWithinSeconds }`; links are accepted only on `xumm.app` / `xaman.app`. At most 20 payloads a minute per instance (`429 xaman_busy`), under Xaman's own limits.
+- The page shows the QR code (desktop) or the Open Xaman link (phone) and listens on Xaman's status websocket. A websocket `signed` message only triggers the next call.
+- `POST /v1/charity/xaman/finalize { requestId, requestSecret }` reads the payload with `GET /api/v1/platform/payload/{uuid}` and checks it: the payload exists, its uuid matches, `tx_type` is `SignIn`, and it is resolved and signed (`202 { status: "pending" }` before that; `401 xaman_rejected`; `410 xaman_expired`). The signed blob (`response.hex`) is decoded with xrpl.js, must not be a ledger transaction type, must verify (`verifySignature`), must be signed by the account's master key (`deriveAddress(SigningPubKey) === Account`, and equal to `response.account`), and must carry exactly one memo equal to the stored sign-in text. Then the request row and the nonce are each consumed once (replays get `409 xaman_request_used`), and the decrypted EIN plus the proven account go through the same application lookup as the manual flow (`403 wallet_not_linked` if they do not match one charity application). Rejections return `401 wallet_proof_failed` with a `reason` (`challenge_mismatch`, `not_master_key`, `bad_signature`, `account_mismatch`, `not_signin`, `multisign_not_supported`).
+- No ledger lookup is made, so a wallet that holds no XRP (not yet on the ledger) can sign in. Honest limit: Xaman has an open report (issue #446) about `SignIn` from accounts that are not yet activated; Xaman could not reproduce it, and VeriChar has not yet confirmed the behavior on a device.
+
+**Email sign-in codes.** Off unless `EMAIL_PROVIDER` is `cloudflare` (or `log`, local only); otherwise `503 email_signin_unavailable`.
+
+- `POST /v1/charity/email/start { email, challengeToken }` requires Turnstile (action `charity_email_signin`) and always answers `202` with the same body, whether or not the email belongs to a charity, and also when the per-email limit is reached. Applications are matched by `applications.contact_email_hash = HMAC-SHA256(k, "email:<normalized email>")` (key from `APPLICATION_DATA_KEY` by HKDF; older rows are backfilled). A match gets a 6-digit code, stored only as an HMAC bound to the code's row id, valid for 10 minutes, single use, at most 5 tries, at most 3 codes per email per 15 minutes; a new code replaces the previous one. The email is sent without blocking the response, so timing does not reveal a match.
+- `POST /v1/charity/email/verify { email, code }` counts a try atomically, compares in constant time, consumes the code, re-checks that the contact email still matches the application, and opens a session with `authMethod: "email"`. Wrong, used, expired, or locked codes all return `401 email_code_invalid`.
+
+**Session kinds.** `charity_sessions.auth_method` is `wallet` (manual signature or Xaman) or `email`. `GET /v1/charity/session` returns `authMethod`, and the profile carries `canPublish`. Email sessions can read, create and edit drafts, and withdraw; creating an open need, editing an open need, and publishing return `403 wallet_signature_required`. Only wallet sign-ins count as wallet-proof evidence for the reviewer checklist.
+
 **Status.** The application's review status is re-read on every request. Any charity can read its own profile and status with `GET /v1/charity/session` (EIN masked; contact details are not returned). Only `verified` applications can use the need routes; others receive `403 charity_not_verified`.
 
-**Needs.** `POST /v1/charity/needs` creates, `POST /v1/charity/needs/{id}` replaces, and `POST /v1/charity/needs/{id}/withdraw` withdraws a need; `GET /v1/charity/needs` lists the charity's own needs. Each change is recorded in `charity_need_events` with the signed-in account. Validation, checked against xrpl.org:
+**Needs.** `POST /v1/charity/needs` creates an open need, or a private draft with `draft: true`; `POST /v1/charity/needs/{id}` replaces a need; `POST /v1/charity/needs/{id}/publish` turns a draft into an open need (wallet session, open-need limit applies, `409 need_not_draft` otherwise, `409 { status: "expired" }` if its listing date has passed); `POST /v1/charity/needs/{id}/withdraw` withdraws an open need or discards a draft; `GET /v1/charity/needs` lists the charity's own needs. Drafts are never in `GET /v1/public/needs` and have no `escrowTerms`; at most 50 drafts per charity. Each change is recorded in `charity_need_events` with the signed-in account and `actor_method` (`wallet` or `email`). Validation, checked against xrpl.org:
 
 | Field | Rule |
 |---|---|

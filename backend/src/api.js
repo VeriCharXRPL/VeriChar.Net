@@ -68,7 +68,13 @@ const {
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
+const { createXamanClient, readXamanConfig } = require('./xamanSignIn');
+const { createEmailSender, deriveEmailKey, emailHash } = require('./emailLogin');
 const { createDefaultCharityPortalStore } = require('./charityPortalStore');
+const { createReviewerRoutes, createRegistryService } = require('./reviewerApi');
+const { createDefaultReviewStore } = require('./reviewStore');
+const { createRegistryLookup, getRegistryStatus, syncRegistryDatasets } = require('./registryDatasets');
+const { rescreenVerifiedCharities } = require('./charityRescreen');
 const {
   JsonDepthError,
   applySecurityHeaders,
@@ -112,7 +118,7 @@ function sendJson(response, statusCode, body, headers = {}) {
   response.end(serialized);
 }
 
-async function verifyApplicationChallenge(token, secret = process.env.TURNSTILE_SECRET_KEY) {
+async function verifyApplicationChallenge(token, secret = process.env.TURNSTILE_SECRET_KEY, action = 'organization_application') {
   if (!secret) throw new Error('TURNSTILE_SECRET_KEY is not configured.');
   if (typeof token !== 'string' || !token) return false;
 
@@ -126,9 +132,33 @@ async function verifyApplicationChallenge(token, secret = process.env.TURNSTILE_
   if (!response.ok) throw new Error('Turnstile verification is unavailable.');
   const result = await response.json();
   return result.success === true
-    && result.action === 'organization_application'
+    && result.action === action
     && ['verichar.net', 'www.verichar.net', 'localhost', '127.0.0.1']
       .includes(result.hostname);
+}
+
+/** Turnstile check for the Charity Portal email sign-in form (its own widget action). */
+function verifyCharityEmailChallenge(token) {
+  return verifyApplicationChallenge(token, process.env.TURNSTILE_SECRET_KEY, 'charity_email_signin');
+}
+
+/** Xaman platform client when XAMAN_API_KEY and XAMAN_API_SECRET are set, else null. */
+function defaultXamanClient(env = process.env) {
+  const config = readXamanConfig(env);
+  return config ? createXamanClient(config) : null;
+}
+
+/** Where Xaman returns the phone after signing: https, or localhost for development. */
+function readPortalUrl(env = process.env) {
+  const value = (env.CHARITY_PORTAL_URL || 'https://verichar.net/charity').trim();
+  const url = new URL(value);
+  const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) {
+    throw new Error('CHARITY_PORTAL_URL must be an https URL.');
+  }
+  url.search = '';
+  url.hash = '';
+  return url.toString();
 }
 
 const PRODUCT_DOORS = Object.freeze({
@@ -256,6 +286,28 @@ async function withTestnetClient(openTestnetClient, fn) {
   }
 }
 
+/** Registry datasets need Postgres; without DATABASE_URL the reviewer sees registry_unavailable. */
+function defaultRegistryService(reviewStore, applicationDataKey) {
+  if (!process.env.DATABASE_URL || typeof reviewStore.getPool !== 'function') return null;
+  const pool = reviewStore.getPool();
+  const lookup = createRegistryLookup(pool);
+  return createRegistryService({
+    pool,
+    sync: syncRegistryDatasets,
+    getStatus: getRegistryStatus,
+    lookup,
+    afterSync: async () => {
+      let dataKey;
+      try {
+        dataKey = getApplicationDataKey(applicationDataKey);
+      } catch {
+        return;
+      }
+      await rescreenVerifiedCharities({ reviewStore, lookup, dataKey, trigger: 'after_sync' });
+    },
+  });
+}
+
 function createApiServer({
   tokenRecords = API_TOKENS,
   corsOrigins = API_CORS_ORIGINS,
@@ -271,9 +323,23 @@ function createApiServer({
   railsEnv = process.env,
   rateLimiter = createRateLimiter({ env: process.env }),
   walletProofNonces = createDefaultNonceStore(),
-  charityPortalStore = createDefaultCharityPortalStore(process.env, {
-    resolveCharity: (id) => applicationStore.getForReview(id),
+  reviewStore = createDefaultReviewStore(process.env, {
+    listVerifiedCharities: async () => (await applicationStore.listForReview())
+      .filter((a) => a.kind === 'charity' && a.status === 'verified'),
   }),
+  // A charity flagged by re-screening is treated as not publicly listable.
+  resolveCharity = async (id) => {
+    const application = await applicationStore.getForReview(id);
+    if (!application) return null;
+    const state = await reviewStore.getReviewState(id);
+    return { ...application, flagged_at: application.flagged_at || state?.flaggedAt || null };
+  },
+  charityPortalStore = createDefaultCharityPortalStore(process.env, { resolveCharity }),
+  registryService = defaultRegistryService(reviewStore, applicationDataKey),
+  xamanClient = defaultXamanClient(process.env),
+  emailSender = createEmailSender(process.env),
+  verifyEmailChallenge = verifyCharityEmailChallenge,
+  portalUrl = readPortalUrl(process.env),
 } = {}) {
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
@@ -286,6 +352,22 @@ function createApiServer({
     applicationDataKey,
     now,
     controlledAddresses,
+    resolveCharity,
+    onWalletProof: (applicationId, account, atMs) => reviewStore.recordWalletProof(applicationId, account, atMs),
+    xamanClient,
+    emailSender,
+    verifyEmailChallenge,
+    portalUrl,
+  });
+  const handleReviewer = createReviewerRoutes({
+    sendJson,
+    readBody,
+    authenticate: (request) => authenticate(request, tokenRecords),
+    applicationStore,
+    reviewStore,
+    registry: registryService,
+    applicationDataKey,
+    now,
   });
 
   // Every response, including errors, 204 preflights, and 429s, carries the security
@@ -358,6 +440,11 @@ function createApiServer({
     // Charity Portal (Testnet): wallet sign-in, sessions, and itemized needs (charityPortalApi.js).
     if (url.pathname.startsWith('/v1/charity/') || url.pathname === '/v1/public/needs') {
       if (await handleCharityPortal(request, response, url)) return undefined;
+    }
+
+    // Reviewer workflow: checklist, screening, manual checks, status, datasets (reviewerApi.js).
+    if (url.pathname.startsWith('/v1/reviewer/')) {
+      if (await handleReviewer(request, response, url)) return undefined;
     }
 
     if (request.method === 'GET' && url.pathname === '/v1/waitlist/milestones') {
@@ -644,6 +731,7 @@ function createApiServer({
 
       let encryptedPrivateData;
       let walletLinkHash = null;
+      let contactEmailHash = null;
       try {
         const dataKey = getApplicationDataKey(applicationDataKey);
         encryptedPrivateData = encryptPrivateData(application.privateData, dataKey);
@@ -653,6 +741,10 @@ function createApiServer({
           application.kind,
           application.privateData
         );
+        // Lets a charity request an email sign-in code (emailLogin.js); HMAC only.
+        if (application.kind === 'charity') {
+          contactEmailHash = emailHash(deriveEmailKey(dataKey), application.privateData.contactEmail);
+        }
       } catch {
         console.error('Application private-data encryption is unavailable.');
         return sendJson(response, 503, { error: 'application_intake_unavailable' });
@@ -660,7 +752,7 @@ function createApiServer({
 
       try {
         const created = await applicationStore.create(
-          { ...application, id: randomUUID(), walletLinkHash },
+          { ...application, id: randomUUID(), walletLinkHash, contactEmailHash },
           encryptedPrivateData
         );
         return sendJson(response, 201, {
@@ -678,61 +770,7 @@ function createApiServer({
     }
 
     const uuidPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
-    const reviewerStatusRoute = new RegExp(
-      `^/v1/reviewer/applications/(${uuidPattern})/status$`,
-      'i'
-    )
-      .exec(url.pathname);
-    if (request.method === 'POST' && reviewerStatusRoute) {
-      const principal = authenticate(request, tokenRecords);
-      if (!principal) {
-        return sendJson(response, 401, { error: 'unauthorized' });
-      }
-      if (!principal.scopes.includes('applications:review')) {
-        return sendJson(response, 403, { error: 'insufficient_scope' });
-      }
-
-      const body = await readBody(request);
-      if (body === null || !['in_review', 'verified', 'rejected'].includes(body.status)) {
-        return sendJson(response, 400, { error: 'invalid_status' });
-      }
-      try {
-        let publicProfile = null;
-        if (body.status === 'verified') {
-          const current = await applicationStore.getForReview(reviewerStatusRoute[1]);
-          if (!current) return sendJson(response, 404, { error: 'application_not_found' });
-          if (current.public_listing) {
-            const privateData = decryptPrivateData(
-              current,
-              getApplicationDataKey(applicationDataKey)
-            );
-            publicProfile = {
-              name: privateData.organizationName,
-              summary: privateData.publicSummary,
-              account: privateData.xrplAccount,
-            };
-          }
-        }
-        const result = await applicationStore.review(
-          reviewerStatusRoute[1],
-          body.status,
-          principal.tenantId,
-          publicProfile
-        );
-        if (!result) return sendJson(response, 404, { error: 'application_not_found' });
-        if (result.conflict) {
-          return sendJson(response, 409, {
-            error: 'invalid_status_transition',
-            status: result.status,
-          });
-        }
-        return sendJson(response, 200, { application: result });
-      } catch {
-        console.error('Application review update failed.');
-        return sendJson(response, 503, { error: 'application_service_unavailable' });
-      }
-    }
-
+    // POST /v1/reviewer/applications/:id/status is handled in reviewerApi.js (checklist gate).
     const reviewerIrsStatusRoute = new RegExp(
       `^/v1/reviewer/applications/(${uuidPattern})/irs-status$`,
       'i'
@@ -909,6 +947,7 @@ function createApiServer({
                 kind: application.kind,
                 name: privateData.organizationName || privateData.contactName,
                 status: application.status,
+                flagged: Boolean(application.flagged_at),
                 createdAt: application.created_at,
                 updatedAt: application.updated_at,
               };

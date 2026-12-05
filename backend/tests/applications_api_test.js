@@ -224,7 +224,8 @@ describe('organization application API', () => {
     });
   });
 
-  it('publishes the opted-in charity profile only after reviewer approval', async () => {
+  it('refuses to verify a charity until the VeriChar Verified checklist is complete', async () => {
+    // The full approve-and-publish path is covered in reviewer_api_test.js.
     const response = await fetch(
       `${baseUrl}/v1/reviewer/applications/${storedApplication.id}/status`,
       {
@@ -236,12 +237,15 @@ describe('organization application API', () => {
         body: JSON.stringify({ status: 'verified' }),
       }
     );
-    assert.equal(response.status, 200);
-    assert.deepEqual(reviewedStatus.publicProfile, {
-      name: 'Community Aid',
-      summary: 'Local community support.',
-      account: null,
-    });
+    assert.equal(response.status, 409);
+    const result = await response.json();
+    assert.equal(result.error, 'verification_checklist_incomplete');
+    for (const key of ['eo_bmf', 'pub78', 'auto_revocation', 'ofac', 'wallet', 'legal_name', 'website_domain',
+      'state_ag_registration', 'sos_good_standing', 'form_990', 'officer_contact']) {
+      assert.ok(result.missing.includes(key), key);
+    }
+    assert.equal(storedApplication.status, 'in_review');
+    assert.equal(reviewedStatus.status, 'in_review');
   });
 
   it('supports CORS preflight for the public application form', async () => {
