@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const ROOT = path.join(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const renderYaml = read('render.yaml');
-const PAGES = ['index.html', 'enterprise.html', 'demo.html'];
+const PAGES = ['index.html', 'enterprise.html', 'demo.html', 'charity.html'];
 
 /** Header rules of the static service: [{ path, name, value }]. */
 function staticHeaders() {

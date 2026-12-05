@@ -66,3 +66,7 @@ base64 -d "$root/favicon.ico.b64" > "$dest/favicon.ico"
 cp "$root/enterprise.html" "$dest/enterprise.html"
 mkdir -p "$dest/enterprise"
 cp "$root/enterprise.html" "$dest/enterprise/index.html"
+# Charity Portal (Testnet): served at /charity.html and /charity (directory index).
+cp "$root/charity.html" "$dest/charity.html"
+mkdir -p "$dest/charity"
+cp "$root/charity.html" "$dest/charity/index.html"

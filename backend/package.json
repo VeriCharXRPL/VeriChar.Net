@@ -13,7 +13,8 @@
     "irs:sync": "node src/syncIrsRegistry.js",
     "screening:run": "node src/runScreeningCron.js",
     "monitor:watch": "node src/runMonitoringWatch.js",
-    "ops:cadence": "node src/runOpsCadence.js"
+    "ops:cadence": "node src/runOpsCadence.js",
+    "wallet-proof:sign": "node src/signWalletProof.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
