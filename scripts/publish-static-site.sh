@@ -10,11 +10,8 @@ cp "$root/index.html" \
   "$root/demo.html" \
   "$root/robots.txt" \
   "$root/sitemap.xml" \
-  "$root/verichar-whitepaper-v0.7.md" \
-  "$root/verichar-whitepaper-v0.7.pdf" \
-  "$root/verichar-whitepaper-v0.8.md" \
-  "$root/verichar-whitepaper-v0.9.md" \
   "$root/verichar-whitepaper-v0.9.1.md" \
+  "$root/verichar-whitepaper-v0.9.2.md" \
   "$root/verichar-whitepaper.html" \
   "$root/DONATION_RAILS.md" \
   "$root/MAINNET_READINESS.md" \
@@ -29,8 +26,23 @@ cp -R "$root/assets" "$root/.well-known" "$dest/"
 # Social card is stored as base64 text (GitHub MCP file tools accept UTF-8 only)
 # and decoded to a binary 1200x630 PNG at publish time.
 base64 -d "$root/og-card-v2.png.b64" > "$dest/og-card-v2.png"
-# White paper v0.9.1 PDF is stored the same way and decoded at publish time.
+# White paper PDFs are stored as base64 text (GitHub MCP file tools accept UTF-8 only)
+# and decoded at publish time. v0.9.1 stays at its original URL so earlier outreach links keep working.
+base64 -d "$root/verichar-whitepaper-v0.9.2.pdf.b64" > "$dest/verichar-whitepaper-v0.9.2.pdf"
 base64 -d "$root/verichar-whitepaper-v0.9.1.pdf.b64" > "$dest/verichar-whitepaper-v0.9.1.pdf"
+# Historical drafts live in archive/whitepapers/. Copies are also placed at the
+# original site-root paths so existing links to v0.7–v0.9 keep working.
+mkdir -p "$dest/archive/whitepapers"
+cp "$root/archive/whitepapers/README.md" \
+  "$root/archive/whitepapers/verichar-whitepaper-v0.7.md" \
+  "$root/archive/whitepapers/verichar-whitepaper-v0.8.md" \
+  "$root/archive/whitepapers/verichar-whitepaper-v0.9.md" \
+  "$dest/archive/whitepapers/"
+base64 -d "$root/archive/whitepapers/verichar-whitepaper-v0.7.pdf.b64" > "$dest/archive/whitepapers/verichar-whitepaper-v0.7.pdf"
+cp "$dest/archive/whitepapers/verichar-whitepaper-v0.7.md" "$dest/verichar-whitepaper-v0.7.md"
+cp "$dest/archive/whitepapers/verichar-whitepaper-v0.7.pdf" "$dest/verichar-whitepaper-v0.7.pdf"
+cp "$dest/archive/whitepapers/verichar-whitepaper-v0.8.md" "$dest/verichar-whitepaper-v0.8.md"
+cp "$dest/archive/whitepapers/verichar-whitepaper-v0.9.md" "$dest/verichar-whitepaper-v0.9.md"
 # Privacy Policy and Terms of Use: clean URLs /privacy and /terms (directory index),
 # plus /privacy.html and /terms.html.
 for page in privacy terms; do
