@@ -230,7 +230,9 @@ async function syncEoBmfRegistry({ pool, fetchImpl = globalThis.fetch, now = () 
        VALUES ($1, $2, $3, $4, $5, $6)`,
       [syncId, fetchedAt, sourceUrls, lastModified, checksums, recordCount]
     );
-    await client.query('DELETE FROM irs_eo_bmf_records');
+    // TRUNCATE (transactional) frees the old snapshot at once; DELETE would leave ~2M dead
+    // rows and roughly double the table on every sync until vacuum.
+    await client.query('TRUNCATE irs_eo_bmf_records');
     await client.query(
       `INSERT INTO irs_eo_bmf_records
          (ein, organization_name, state, subsection_code, deductibility_code,
