@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VeriChar Reviewer (Testnet)</title>
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#07090d">
+<meta name="verichar-api-base-url" content="https://api.verichar.net">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07090d;--bg2:#0b0e14;--panel:#0f131a;--panel2:#141a23;--line:rgba(227,193,111,.10);--line2:rgba(227,193,111,.22);--ink:#e9edf3;--soft:#c3cbd8;--muted:#8592a6;--champ:#e3c16f;--champ2:#d4af37;--gold2:#e3c16f;--em:#3ecf8e;--cy:#56c8e8;--rose:#e77b8a;--amber:#e8b45a;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html{background:var(--bg)}
+body{min-height:100vh;background:radial-gradient(1200px 600px at 85% -10%,rgba(212,175,55,.11),transparent 58%),radial-gradient(900px 500px at -10% 10%,rgba(86,200,232,.04),transparent 60%),var(--bg);color:var(--ink);font:400 15px/1.55 "Instrument Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-font-smoothing:antialiased}
+a{color:var(--cy);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3{font-family:"Newsreader","Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:500;letter-spacing:.005em}
+h1{font-size:32px;line-height:1.15}h2{font-size:22px}h3{font-size:17px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 22px}
+header.top{position:sticky;top:0;z-index:20;background:rgba(7,9,13,.86);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(212,175,55,.32);box-shadow:0 1px 0 rgba(227,193,111,.08)}
+.topin{display:flex;align-items:center;gap:14px;min-height:64px;flex-wrap:wrap;padding:8px 0}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none}
+.brand:hover{text-decoration:none}
+.brand img{height:30px;width:auto;filter:drop-shadow(0 0 10px rgba(227,193,111,.28))}
+.brand b{font:500 20px/1 "Newsreader",Georgia,serif;letter-spacing:.02em}
+.brand small{display:block;font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--champ)}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:8px;color:var(--soft);font-size:12.5px;border:1px solid rgba(212,175,55,.32);padding:7px 12px;border-radius:999px;background:none;font-family:inherit;cursor:pointer}
+.pill:hover{border-color:var(--champ);text-decoration:none;color:var(--ink)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px rgba(133,146,166,.15)}
+.dot.ok{background:var(--em);box-shadow:0 0 0 3px rgba(62,207,142,.18)}.dot.warn{background:var(--amber);box-shadow:0 0 0 3px rgba(232,180,90,.18)}.dot.bad{background:var(--rose);box-shadow:0 0 0 3px rgba(231,123,138,.18)}
+.banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0 0;padding:11px 16px;border-radius:12px;border:1px solid rgba(227,193,111,.35);background:linear-gradient(90deg,rgba(227,193,111,.10),rgba(227,193,111,.03));font-size:13.5px;color:var(--soft)}
+.banner b{color:var(--champ);letter-spacing:.02em}
+.hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:end;padding:30px 0 8px}
+.hero p{color:var(--soft);max-width:64ch;margin-top:10px}
+.eyebrow{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--champ);margin-bottom:10px}
+.guard{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;font-size:11.5px;color:var(--soft);background:rgba(255,255,255,.02)}
+.chip.em{border-color:rgba(62,207,142,.35);color:#9fe9c6}.chip.ch{border-color:rgba(227,193,111,.35);color:var(--champ)}.chip.cy{border-color:rgba(86,200,232,.35);color:#a6e3f4}.chip.ro{border-color:rgba(231,123,138,.4);color:#f2b3bd}.chip.am{border-color:rgba(232,180,90,.4);color:#f0d6a4}
+nav.tabs{display:flex;gap:4px;border-bottom:1px solid rgba(212,175,55,.32);margin:22px 0 0;overflow-x:auto;scrollbar-width:none}
+nav.tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:500 14px inherit;font-family:inherit;padding:12px 14px;cursor:pointer;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{color:var(--gold2);border-bottom-color:var(--champ2);text-shadow:0 0 12px rgba(227,193,111,.28)}
+nav.tabs button:hover{color:var(--ink)}
+section.view{padding:24px 0 60px}
+[hidden]{display:none!important}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.split{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px;align-items:start}
+.card{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid rgba(212,175,55,.24);border-radius:16px;padding:20px;box-shadow:0 0 0 1px rgba(227,193,111,.04),0 12px 32px rgba(0,0,0,.32),inset 0 1px 0 rgba(227,193,111,.12)}
+.card h3{margin-bottom:4px}.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:14px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:rgba(212,175,55,.22);border:1px solid rgba(212,175,55,.32);border-radius:16px;overflow:hidden;margin-bottom:16px}
+.kpi{background:var(--panel);padding:16px 16px 14px}
+.kpi span{display:block;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.kpi b{display:block;font:500 24px/1.2 "Newsreader",Georgia,serif;margin-top:8px;color:var(--ink);font-variant-numeric:tabular-nums}
+.kpi small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.kpi.em b{color:#9fe9c6}.kpi.ch b{color:var(--champ)}.kpi.cy b{color:#a6e3f4}
+.rowh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}
+.empty{padding:28px;border:1px dashed var(--line2);border-radius:14px;color:var(--soft);text-align:center}
+.empty b{display:block;color:var(--ink);font:500 18px "Newsreader",Georgia,serif;margin-bottom:6px}
+label.f{display:grid;gap:6px;font-size:12px;color:var(--muted);letter-spacing:.02em}
+label.f small{color:var(--muted);font-size:11.5px;letter-spacing:0}
+input,select,textarea{width:100%;background:#0a0d13;border:1px solid var(--line2);color:var(--ink);border-radius:10px;padding:9px 11px;font:400 14px inherit;font-family:inherit;outline:none;transition:border-color .15s}
+input:focus,select:focus,textarea:focus{border-color:rgba(227,193,111,.6)}
+textarea{min-height:90px;resize:vertical}
+textarea.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;min-height:70px}
+.fg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.span2{grid-column:1/-1}
+fieldset{border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;margin:0 0 14px}
+legend{padding:0 8px;font:500 13px "Newsreader",Georgia,serif;color:var(--champ);letter-spacing:.04em}
+button.btn,a.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:500 13px inherit;font-family:inherit;padding:9px 14px;border-radius:10px;cursor:pointer;text-decoration:none}
+button.btn:hover,a.btn:hover{border-color:rgba(227,193,111,.45);text-decoration:none}
+button.btn:disabled{opacity:.5;cursor:not-allowed}
+button.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
+button.btn.sm{padding:5px 9px;font-size:12px}
+button.btn.danger{border-color:rgba(231,123,138,.35);color:#f2b3bd}
+.btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.steps{display:grid;gap:14px}
+.step{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:rgba(255,255,255,.015)}
+.step h4{font:500 13px ui-sans-serif,system-ui;letter-spacing:.14em;text-transform:uppercase;color:var(--champ);margin-bottom:10px;display:flex;gap:10px;align-items:center}
+.step h4 i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid rgba(227,193,111,.5);font-size:11.5px;letter-spacing:0}
+.step.off{opacity:.45}
+.hash{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all;color:var(--champ);background:rgba(227,193,111,.06);border:1px solid rgba(227,193,111,.2);border-radius:10px;padding:10px 12px;white-space:pre-wrap}
+.msg{font-size:12.5px;padding:8px 11px;border-radius:9px;margin-top:10px}
+.msg.err{background:rgba(231,123,138,.1);border:1px solid rgba(231,123,138,.3);color:#f6c4cc}
+.msg.warn{background:rgba(232,180,90,.08);border:1px solid rgba(232,180,90,.3);color:#f0d6a4}
+.msg.ok{background:rgba(62,207,142,.08);border:1px solid rgba(62,207,142,.3);color:#b4efd2}
+.note{font-size:12px;color:var(--muted)}
+ul.plain{padding-left:18px;color:var(--soft);font-size:13.5px;display:grid;gap:6px}
+dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 16px;font-size:13.5px}
+dl.kv dt{color:var(--muted)}dl.kv dd{color:var(--ink);word-break:break-word;margin:0}
+.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:14px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th{background:#10151d;color:var(--muted);text-align:left;font-weight:500;padding:10px 12px;border-bottom:1px solid var(--line2);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n,th.n{text-align:right;white-space:nowrap}
+td small{display:block;color:var(--muted);font-size:11.5px}
+.st{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;border:1px solid var(--line2);white-space:nowrap}
+.st.open,.st.verified{color:#9fe9c6;border-color:rgba(62,207,142,.35)}.st.withdrawn,.st.rejected{color:#f2b3bd;border-color:rgba(231,123,138,.35)}.st.expired{color:#f0d6a4;border-color:rgba(232,180,90,.35)}.st.submitted,.st.in_review{color:#a6e3f4;border-color:rgba(86,200,232,.35)}
+.timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+.timeline div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--muted)}
+.timeline div b{display:block;color:var(--soft);font-weight:500;margin-bottom:2px}
+.timeline div.done{border-color:rgba(62,207,142,.35)}.timeline div.done b{color:#9fe9c6}
+.timeline div.now{border-color:rgba(227,193,111,.5);box-shadow:inset 0 0 0 1px rgba(227,193,111,.2)}.timeline div.now b{color:var(--champ)}
+aside#drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:#0b0f15;border-left:1px solid var(--line2);z-index:40;transform:translateX(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);overflow:auto;padding:22px;box-shadow:-30px 0 60px rgba(0,0,0,.5)}
+aside#drawer.open{transform:none}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:35;display:none}#scrim.open{display:block}
+.terms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:6px}
+.terms div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.015)}
+.terms span{display:block;font-size:11px;color:var(--muted)}.terms b{display:block;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums;word-break:break-all}
+.needcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.needcard{border:1px solid var(--line2);border-radius:16px;padding:16px 18px;background:linear-gradient(180deg,var(--panel2),var(--panel))}
+.needcard h4{font:500 18px "Newsreader",Georgia,serif;margin:6px 0 4px}
+.needcard p{color:var(--soft);font-size:13.5px}
+.needcard .amt{font:500 22px "Newsreader",Georgia,serif;color:var(--champ);margin-top:10px}
+.needcard .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:var(--muted);font-size:12.5px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;background:#151b25;border:1px solid var(--line2);padding:10px 16px;border-radius:12px;font-size:13px;z-index:60;transition:all .25s;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%)}
+@media (max-width:900px){.hero,.split,.g2,.g3,.needcards{grid-template-columns:1fr}.guard{justify-content:flex-start}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fg,.fg3,.terms{grid-template-columns:1fr}.timeline{grid-template-columns:1fr}.spacer{display:none}}
+#detail .grid{gap:14px}
+#appRows tr:hover{background:rgba(227,193,111,.04)}
+
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="wrap topin">
+  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Reviewer</small></span></a>
+  <span class="spacer"></span>
+  <span class="pill" id="who" hidden><i class="dot ok"></i><span id="whoText"></span></span>
+  <button class="pill" type="button" id="signOut" hidden>Sign out</button>
+  <a class="pill" href="/index.html">← verichar.net</a>
+ </div>
+</header>
+
+<main class="wrap">
+ <div class="banner" role="note"><span><b>Reviewer workspace · XRPL Testnet.</b> Verified unlocks the Testnet Charity Portal and the public directory. It is VeriChar’s review of dated public records, not an IRS determination letter, a legal sanctions clearance, or a tax receipt. VeriChar never holds funds.</span></div>
+
+ <section class="view" id="signinView">
+  <div class="split">
+   <div class="card">
+    <p class="eyebrow">Reviewer sign-in</p>
+    <h2>Paste your reviewer token</h2>
+    <p class="sub">The token is checked by the API against the SHA-256 hash in <code>API_TOKENS_JSON</code> (scope <code>applications:review</code>). It is kept only in this browser tab and is cleared when you sign out, close the tab, or stay idle for 30 minutes.</p>
+    <form id="signinForm" autocomplete="off">
+     <label class="f">Reviewer token<input type="password" id="tokenInput" autocomplete="off" spellcheck="false" minlength="32" required></label>
+     <div class="btns" style="margin-top:12px"><button class="btn gold" type="submit">Sign in</button></div>
+     <div id="signinMsg" class="msg err" hidden></div>
+    </form>
+   </div>
+   <div class="card">
+    <h3>Security</h3>
+    <ul class="plain">
+     <li>Every reviewer route fails closed: no token is 401, a token without the review scope is 403.</li>
+     <li>Decrypted application details are shown only here, after the token is accepted.</li>
+     <li>Every status change, screen, manual check, and flag decision is recorded with your reviewer id and a timestamp. Notes are encrypted at rest.</li>
+     <li>This page is not indexed and not in the sitemap.</li>
+    </ul>
+   </div>
+  </div>
+ </section>
+
+ <section class="view" id="appView" hidden>
+  <nav class="tabs" role="tablist">
+   <button type="button" role="tab" data-tab="apps" aria-selected="true">Applications</button>
+   <button type="button" role="tab" data-tab="data" aria-selected="false">Datasets</button>
+   <button type="button" role="tab" data-tab="rescreen" aria-selected="false">Re-screening</button>
+  </nav>
+
+  <div id="tab-apps" style="padding-top:20px">
+   <div id="dataWarn" class="msg warn" hidden></div>
+   <div class="split">
+    <div class="card">
+     <div class="rowh"><h3>Applications</h3>
+      <select id="statusFilter" style="width:auto"><option value="">All statuses</option><option value="submitted">Submitted</option><option value="in_review">In review</option><option value="verified">Verified</option><option value="rejected">Rejected</option><option value="flagged">Flagged</option></select>
+     </div>
+     <div class="tablewrap"><table><thead><tr><th>Organization</th><th>Kind</th><th>Status</th><th>Submitted</th></tr></thead><tbody id="appRows"></tbody></table></div>
+     <p class="note" id="appCount" style="margin-top:8px"></p>
+    </div>
+    <div id="detail"><div class="empty"><b>Select an application</b>Its decrypted details, the VeriChar Verified checklist, and the audit trail appear here.</div></div>
+   </div>
+  </div>
+
+  <div id="tab-data" style="padding-top:20px" hidden>
+   <div class="card">
+    <div class="rowh"><div><h3>Public datasets</h3><p class="sub" style="margin:0">Official IRS and U.S. Treasury downloads, stored in Postgres with the SHA-256 of the exact bytes. A failed download keeps the previous snapshot.</p></div>
+     <button class="btn gold" type="button" id="syncAll">Refresh all datasets</button></div>
+    <div class="tablewrap"><table><thead><tr><th>Dataset</th><th>State</th><th>Loaded</th><th class="n">Records</th><th>Source last modified</th><th>Last attempt</th><th></th></tr></thead><tbody id="dataRows"></tbody></table></div>
+    <p class="note" style="margin-top:10px">Stale after: OFAC 7 days, IRS files 45 days. A full refresh takes about a minute or two; this page updates itself while it runs. After a successful refresh, every verified charity is re-screened automatically.</p>
+    <div id="dataMsg" class="msg" hidden></div>
+   </div>
+  </div>
+
+  <div id="tab-rescreen" style="padding-top:20px" hidden>
+   <div class="split">
+    <div class="card">
+     <h3>Re-screen verified charities</h3>
+     <p class="sub">Runs the IRS EO BMF, Publication 78, Automatic Revocation, and OFAC SDN checks for every verified charity against the loaded snapshots. A new problem flags the charity for you: it is hidden from the public directory and public needs, and cannot list or edit needs, until you clear the flag or change its status. Nothing is deleted.</p>
+     <div class="btns"><button class="btn gold" type="button" id="rescreenNow">Re-screen now</button></div>
+     <div id="rescreenMsg" class="msg" hidden></div>
+    </div>
+    <div class="card">
+     <h3>Last run</h3>
+     <dl class="kv" id="lastRun"><dt>Status</dt><dd>No run yet</dd></dl>
+     <p class="note" style="margin-top:12px">Scheduled runs: an optional Render Cron Job runs <code>npm run registry:sync</code> (download, then re-screen). If datasets are missing the run fails closed and no flag is raised.</p>
+    </div>
+   </div>
+  </div>
+ </section>
+</main>
+
+<footer class="foot"><div class="wrap">VeriChar · Reviewer workspace · XRPL Testnet only — Mainnet is disabled. VeriChar verification is not an IRS determination. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a></div></footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script id="vc-review">
+(function () {
+  'use strict';
+  const metaApi = document.querySelector('meta[name="verichar-api-base-url"]');
+  let API = (metaApi && metaApi.content) || 'https://api.verichar.net';
+  // Local development only: allow ?api=http://127.0.0.1:PORT when the page itself runs on localhost.
+  if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+    const override = new URLSearchParams(location.search).get('api');
+    if (override && /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(override)) API = override;
+  }
+  const KEY = 'verichar.reviewerToken.v1';
+  const IDLE_MS = 30 * 60 * 1000;
+  const $ = (id) => document.getElementById(id);
+  let token = null;
+  let lastActive = Date.now();
+  let apps = [];
+  let selectedId = null;
+  let pollTimer = null;
+
+  const CHECK_LABELS = {
+    legal_name: 'Legal name matches IRS record',
+    website_domain: 'Website domain control',
+    state_ag_registration: 'State AG charity registration',
+    sos_good_standing: 'Secretary of State good standing',
+    form_990: 'Most recent Form 990 series',
+    officer_contact: 'Authorized officer contact',
+  };
+  const STATUS_LABEL = { submitted: 'Submitted', in_review: 'In review', verified: 'Verified', rejected: 'Rejected' };
+
+  // DOM builder: text is always set with textContent, never parsed as HTML.
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const c of children.flat()) {
+      if (c === null || c === undefined || c === false) continue;
+      el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return el;
+  }
+  function safeLink(url, text) {
+    if (typeof url === 'string' && /^https:\/\//.test(url)) return h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text || url);
+    return document.createTextNode(text || '—');
+  }
+  function when(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+  function toast(text) {
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2600);
+  }
+  function msg(el, kind, text) {
+    el.hidden = !text;
+    el.className = `msg ${kind}`;
+    el.textContent = text || '';
+  }
+
+  async function api(path, options = {}) {
+    lastActive = Date.now();
+    const res = await fetch(API + path, {
+      method: options.method || 'GET',
+      headers: { authorization: `Bearer ${token}`, ...(options.body ? { 'content-type': 'application/json' } : {}) },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      cache: 'no-store',
+    });
+    let data = {};
+    try { data = await res.json(); } catch { data = {}; }
+    if (res.status === 401 || res.status === 403) {
+      if (path !== '/v1/reviewer/whoami') signOut('Your reviewer token was not accepted. Sign in again.');
+    }
+    return { status: res.status, data };
+  }
+
+  function signOut(reason) {
+    token = null;
+    sessionStorage.removeItem(KEY);
+    clearInterval(pollTimer);
+    $('appView').hidden = true;
+    $('signinView').hidden = false;
+    $('signOut').hidden = true;
+    $('who').hidden = true;
+    $('detail').replaceChildren(h('div', { class: 'empty' }, h('b', { text: 'Select an application' }), 'Its decrypted details, the VeriChar Verified checklist, and the audit trail appear here.'));
+    if (reason) msg($('signinMsg'), 'warn', reason);
+  }
+
+  async function signIn(candidate) {
+    token = candidate;
+    const { status, data } = await api('/v1/reviewer/whoami');
+    if (status !== 200) {
+      token = null;
+      sessionStorage.removeItem(KEY);
+      msg($('signinMsg'), 'err', status === 403 ? 'This token does not have the applications:review scope.' : 'Token not accepted.');
+      return;
+    }
+    sessionStorage.setItem(KEY, candidate);
+    $('tokenInput').value = '';
+    msg($('signinMsg'), 'err', '');
+    $('signinView').hidden = true;
+    $('appView').hidden = false;
+    $('signOut').hidden = false;
+    $('who').hidden = false;
+    $('whoText').textContent = `Reviewer: ${data.reviewer}`;
+    await Promise.all([loadApps(), loadRegistry()]);
+  }
+
+  // ---------- Applications ----------
+  async function loadApps() {
+    const { status, data } = await api('/v1/reviewer/applications');
+    if (status !== 200) { $('appCount').textContent = 'Applications could not be loaded.'; return; }
+    apps = data.applications || [];
+    renderApps();
+  }
+  function renderApps() {
+    const filter = $('statusFilter').value;
+    const rows = apps.filter((a) => !filter || (filter === 'flagged' ? a.flagged : a.status === filter));
+    $('appRows').replaceChildren(...rows.map((a) => h('tr', {
+      style: 'cursor:pointer' + (a.id === selectedId ? ';background:rgba(227,193,111,.06)' : ''),
+      tabindex: 0,
+      onclick: () => openApp(a.id),
+      onkeydown: (e) => { if (e.key === 'Enter') openApp(a.id); },
+    },
+    h('td', {}, a.name || '(no name)', a.flagged ? h('small', { style: 'color:var(--amber)', text: 'Flagged by re-screening' }) : null),
+    h('td', { text: a.kind }),
+    h('td', {}, h('span', { class: `st ${a.status}`, text: STATUS_LABEL[a.status] || a.status })),
+    h('td', { text: when(a.createdAt) }))));
+    $('appCount').textContent = `${rows.length} of ${apps.length} shown (newest 100).`;
+  }
+
+  async function openApp(id) {
+    selectedId = id;
+    renderApps();
+    const { status, data } = await api(`/v1/reviewer/applications/${id}/review`);
+    if (status !== 200) { $('detail').replaceChildren(h('div', { class: 'msg err', text: 'Application could not be loaded.' })); return; }
+    renderDetail(data);
+  }
+
+  function checklistTable(checklist) {
+    const statusChip = (s) => h('span', { class: `st ${s === 'complete' ? 'verified' : s === 'failed' ? 'rejected' : 'expired'}`, text: s });
+    return h('div', { class: 'tablewrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', { text: 'Requirement' }), h('th', { text: 'Status' }), h('th', { text: 'Evidence' }))),
+      h('tbody', {}, checklist.items.map((i) => h('tr', { 'data-item': i.key },
+        h('td', {}, i.label, h('small', { text: `${i.kind === 'registry' ? 'Automated registry screen' : i.kind === 'wallet' ? 'Charity Portal wallet proof' : 'Reviewer check'} · ${i.standard}` })),
+        h('td', {}, statusChip(i.status), h('small', { text: i.detail || '' })),
+        h('td', {}, i.evidenceUrl ? safeLink(i.evidenceUrl, 'Evidence link') : null,
+          h('small', { text: i.recordedAt ? `${when(i.recordedAt)}${i.reviewerId ? ` · ${i.reviewerId}` : ''}` : 'Not recorded' })))))));
+  }
+
+  function screeningCard(screening, irsRecord) {
+    const card = h('div', { class: 'card' }, h('div', { class: 'rowh' }, h('h3', { text: 'Registry screen' }),
+      h('button', { class: 'btn sm', type: 'button', id: 'runScreen', onclick: runScreen }, 'Run screen now')));
+    if (!screening) {
+      card.append(h('p', { class: 'note', text: 'No screen recorded yet. Run one after the datasets are loaded.' }));
+      return card;
+    }
+    const c = screening.checks || {};
+    const kv = h('dl', { class: 'kv' });
+    const row = (k, v) => kv.append(h('dt', { text: k }), h('dd', {}, v));
+    row('Screened', `${when(screening.createdAt)} · ${screening.reviewerId}`);
+    row('Result', screening.eligible ? 'All registry checks pass' : (screening.reasons || []).join(', '));
+    row('IRS EO BMF', c.eoBmf ? (c.eoBmf.found ? `Found · subsection ${c.eoBmf.subsectionCode}` : 'Not found') : 'Not checked');
+    if (irsRecord && irsRecord.record) row('IRS name on file', `${irsRecord.record.name} (${irsRecord.record.state})`);
+    row('Publication 78', c.pub78 ? (c.pub78.listed ? `Listed · ${c.pub78.deductibilityStatus}` : 'Not listed') : 'Not checked');
+    row('Auto-revocation', c.autoRevocation ? (c.autoRevocation.activeRevocations ? `${c.autoRevocation.activeRevocations} active revocation(s)` : (c.autoRevocation.listed ? 'Listed, reinstated' : 'Not listed')) : 'Not checked');
+    row('OFAC SDN', c.ofacSdn ? ((c.ofacSdn.nameMatches.length || c.ofacSdn.xrplAddressMatches.length)
+      ? `Possible match: entity ${[...c.ofacSdn.nameMatches, ...c.ofacSdn.xrplAddressMatches].join(', ')} (human review)` : 'No match') : 'Not checked');
+    if ((screening.datasetProblems || []).length) row('Datasets', `Missing: ${screening.datasetProblems.join(', ')}`);
+    row('Report hash', h('span', { class: 'mono', text: (screening.details && screening.details.reportHash || '').slice(0, 24) + '…' }));
+    card.append(kv);
+    return card;
+  }
+
+  function manualForm(app) {
+    const item = h('select', { id: 'mcItem' }, Object.entries(CHECK_LABELS).map(([k, v]) => h('option', { value: k, text: v })));
+    const result = h('select', { id: 'mcResult' }, h('option', { value: 'pass', text: 'Pass' }), h('option', { value: 'exempt', text: 'Exempt (state AG only)' }), h('option', { value: 'fail', text: 'Fail' }));
+    const url = h('input', { id: 'mcUrl', type: 'url', placeholder: 'https://… public record you checked', maxlength: 500 });
+    const note = h('textarea', { id: 'mcNote', maxlength: 2000, placeholder: 'What you checked and what it showed (encrypted at rest)' });
+    const out = h('div', { class: 'msg', hidden: true });
+    return h('div', { class: 'card' }, h('h3', { text: 'Record a reviewer check' }),
+      h('p', { class: 'sub', text: 'Each record keeps the result, an https evidence link, your note, your reviewer id, and the time. The latest record for an item counts.' }),
+      h('form', { id: 'manualForm', onsubmit: async (e) => {
+        e.preventDefault();
+        const { status, data } = await api(`/v1/reviewer/applications/${app.id}/checks`, { method: 'POST', body: { item: item.value, result: result.value, evidenceUrl: url.value, note: note.value } });
+        if (status === 201) { toast('Check recorded'); url.value = ''; note.value = ''; openApp(app.id); }
+        else msg(out, 'err', `Not recorded: ${data.error}${data.field ? ` (${data.field})` : ''}`);
+      } },
+      h('div', { class: 'fg' }, h('label', { class: 'f' }, 'Requirement', item), h('label', { class: 'f' }, 'Result', result),
+        h('label', { class: 'f span2' }, 'Evidence link (https)', url), h('label', { class: 'f span2' }, 'Note', note)),
+      h('div', { class: 'btns', style: 'margin-top:12px' }, h('button', { class: 'btn gold', type: 'submit' }, 'Record check')), out));
+  }
+
+  function statusCard(data) {
+    const app = data.application;
+    const note = h('textarea', { id: 'statusNote', maxlength: 2000, placeholder: 'Note for the audit trail (required to reject; encrypted at rest)' });
+    const out = h('div', { class: 'msg', hidden: true });
+    const buttons = data.transitions.map((to) => {
+      const blocked = to === 'verified' && data.checklist && !data.checklist.complete;
+      return h('button', {
+        class: `btn ${to === 'verified' ? 'gold' : to === 'rejected' ? 'danger' : ''}`,
+        type: 'button',
+        'data-to': to,
+        disabled: blocked,
+        title: blocked ? 'Complete every checklist item first' : null,
+        onclick: async () => {
+          const { status, data: res } = await api(`/v1/reviewer/applications/${app.id}/status`, { method: 'POST', body: { status: to, ...(note.value.trim() ? { note: note.value } : {}) } });
+          if (status === 200) { toast(`Moved to ${STATUS_LABEL[to]}`); await loadApps(); openApp(app.id); }
+          else msg(out, 'err', res.error === 'verification_checklist_incomplete' ? `Checklist incomplete: ${res.missing.join(', ')}` : `Not changed: ${res.error}${res.field ? ` (${res.field})` : ''}`);
+        },
+      }, to === 'in_review' ? (app.status === 'verified' ? 'Move back to review (unpublish)' : 'Start review') : to === 'verified' ? 'Verify' : 'Reject');
+    });
+    return h('div', { class: 'card' }, h('h3', { text: 'Status' }),
+      h('p', { class: 'sub', text: data.checklist ? (data.checklist.complete ? 'Every VeriChar Verified requirement is complete.' : `Verify stays locked until every requirement is complete (${data.checklist.missing.length} open).`) : 'Not a charity application: the VeriChar Verified checklist does not apply.' }),
+      h('label', { class: 'f' }, 'Note', note), h('div', { class: 'btns', style: 'margin-top:12px' }, buttons), out);
+  }
+
+  function flagCard(data) {
+    const s = data.reviewState;
+    if (!s || !s.flaggedAt) return null;
+    const note = h('textarea', { id: 'flagNote', maxlength: 2000, placeholder: 'Why these results are acceptable (required)' });
+    const out = h('div', { class: 'msg', hidden: true });
+    return h('div', { class: 'card', style: 'border-color:rgba(232,180,90,.5)' },
+      h('h3', { text: 'Flagged by re-screening' }),
+      h('p', { class: 'sub', text: `Raised ${when(s.flaggedAt)} · ${(s.flagReasons || []).join(', ')}. Hidden from the public directory and public needs; the charity cannot list or edit needs.` }),
+      h('label', { class: 'f' }, 'Note', note),
+      h('div', { class: 'btns', style: 'margin-top:12px' },
+        h('button', { class: 'btn', type: 'button', onclick: async () => {
+          const { status, data: res } = await api(`/v1/reviewer/applications/${data.application.id}/flag/clear`, { method: 'POST', body: { note: note.value } });
+          if (status === 200) { toast('Flag cleared'); await loadApps(); openApp(data.application.id); } else msg(out, 'err', `Not cleared: ${res.error}`);
+        } }, 'Accept latest screen and clear flag')),
+      h('p', { class: 'note', style: 'margin-top:8px', text: 'Or move the charity back to review to unpublish it.' }), out);
+  }
+
+  function detailsCard(data) {
+    const p = data.application.privateData || {};
+    const kv = h('dl', { class: 'kv' });
+    const row = (k, v) => kv.append(h('dt', { text: k }), h('dd', {}, v || '—'));
+    row('Organization', p.organizationName);
+    row('Kind', data.application.kind);
+    row('EIN', p.taxId ? `${p.taxId.slice(0, 2)}-${p.taxId.slice(2)}` : '');
+    row('XRPL account', p.xrplAccount ? h('span', { class: 'mono', text: p.xrplAccount }) : '');
+    row('Website', p.website);
+    row('Contact', [p.contactName, p.contactEmail].filter(Boolean).join(' · '));
+    row('Public listing', data.application.publicListing ? 'Requested' : 'Not requested');
+    row('Public summary', p.publicSummary);
+    row('Submitted', when(data.application.createdAt));
+    const s = data.reviewState || {};
+    row('Wallet proof', s.walletProofAt ? `Charity Portal sign-in ${when(s.walletProofAt)} · ${s.walletProofAccount}` : 'The charity has not signed in at /charity yet');
+    return h('div', { class: 'card' }, h('h3', { text: 'Application (decrypted)' }), kv);
+  }
+
+  function trailCard(events) {
+    const label = (e) => {
+      if (e.eventType === 'status_change') return `Status ${e.fromStatus} → ${e.toStatus}`;
+      if (e.eventType === 'manual_check') return `Check ${CHECK_LABELS[e.itemKey] || e.itemKey}: ${e.result}`;
+      if (e.eventType === 'screening') return `Registry screen: ${(e.details.reasons || []).length ? e.details.reasons.join(', ') : 'all pass'}`;
+      if (e.eventType === 'flag_raised') return `Flag raised: ${(e.details.reasons || []).join(', ')}`;
+      if (e.eventType === 'flag_cleared') return `Flag cleared; accepted: ${(e.details.acceptedReasons || []).join(', ') || 'none'}`;
+      return e.eventType;
+    };
+    return h('div', { class: 'card' }, h('h3', { text: 'Audit trail' }),
+      events.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('tbody', {}, events.slice().reverse().map((e) => h('tr', {},
+        h('td', { style: 'white-space:nowrap' }, when(e.createdAt), h('small', { text: e.reviewerId })),
+        h('td', {}, label(e), e.note ? h('small', { text: e.note }) : null, e.evidenceUrl ? h('small', {}, safeLink(e.evidenceUrl)) : null))))))
+        : h('p', { class: 'note', text: 'Nothing recorded yet.' }));
+  }
+
+  function renderDetail(data) {
+    const app = data.application;
+    const head = h('div', { class: 'card' }, h('div', { class: 'rowh' },
+      h('div', {}, h('p', { class: 'eyebrow', text: `${app.kind} application` }), h('h2', { text: app.privateData.organizationName || '(no name)' })),
+      h('span', { class: `st ${app.status}`, text: STATUS_LABEL[app.status] || app.status })),
+      data.checklist ? h('p', { class: 'note', text: data.labels.verified }) : null);
+    const parts = [head, flagCard(data), statusCard(data)];
+    if (data.checklist) {
+      parts.push(h('div', { class: 'card' }, h('h3', { text: 'VeriChar Verified checklist' }),
+        h('p', { class: 'sub', text: `Registry items use the latest screen (must be under ${data.checklist.screeningMaxAgeDays} days old with every dataset loaded). ${data.checklist.note}` }),
+        checklistTable(data.checklist)));
+      parts.push(screeningCard(data.screening, data.irsRecord));
+      parts.push(manualForm(app));
+    }
+    parts.push(detailsCard(data), trailCard(data.events || []));
+    $('detail').replaceChildren(h('div', { class: 'grid' }, parts.filter(Boolean)));
+  }
+
+  async function runScreen() {
+    const btn = $('runScreen');
+    btn.disabled = true;
+    const { status, data } = await api(`/v1/reviewer/applications/${selectedId}/screen`, { method: 'POST', body: {} });
+    btn.disabled = false;
+    if (status === 200) { toast(data.screening.eligible ? 'Screen complete: all registry checks pass' : 'Screen complete: see results'); openApp(selectedId); }
+    else toast(`Screen failed: ${data.error}`);
+  }
+
+  // ---------- Datasets ----------
+  async function loadRegistry() {
+    const { status, data } = await api('/v1/reviewer/registry/status');
+    if (status !== 200) {
+      msg($('dataWarn'), 'warn', data.error === 'registry_unavailable' ? 'Registry datasets need the API database (DATABASE_URL).' : 'Dataset status could not be loaded.');
+      return null;
+    }
+    const reg = data.registry;
+    $('dataRows').replaceChildren(...reg.datasets.map((d) => h('tr', { 'data-dataset': d.key },
+      h('td', {}, d.label, h('small', {}, ...d.sourceUrls.map((u, i) => [i ? ' · ' : '', safeLink(u, new URL(u).pathname.split('/').pop())]))),
+      h('td', {}, h('span', { class: `st ${d.state === 'fresh' ? 'verified' : d.state === 'stale' ? 'expired' : 'rejected'}`, text: d.running ? 'refreshing…' : d.state.replace('_', ' ') })),
+      h('td', {}, when(d.fetchedAt), h('small', { text: d.ageDays !== null ? `${d.ageDays} days old` : '' })),
+      h('td', { class: 'n', text: d.recordCount !== null ? d.recordCount.toLocaleString() : '—' }),
+      h('td', {}, Object.values(d.sourceLastModified || {}).filter(Boolean)[0] || '—'),
+      h('td', {}, d.lastAttempt ? `${d.lastAttempt.status}${d.lastAttempt.errorCode ? ` (${d.lastAttempt.errorCode})` : ''}` : '—', h('small', { text: d.lastAttempt ? when(d.lastAttempt.startedAt) : '' })),
+      h('td', {}, h('button', { class: 'btn sm', type: 'button', disabled: reg.syncRunning, onclick: () => startSync([d.key]) }, 'Refresh')))));
+    $('syncAll').disabled = reg.syncRunning;
+    const missing = reg.datasets.filter((d) => !d.loaded).map((d) => d.label);
+    const stale = reg.datasets.filter((d) => d.state === 'stale').map((d) => d.label);
+    if (missing.length) msg($('dataWarn'), 'warn', `Not loaded yet: ${missing.join('; ')}. Screens fail closed (dataset_not_loaded) until you refresh them on the Datasets tab.`);
+    else if (stale.length) msg($('dataWarn'), 'warn', `Stale: ${stale.join('; ')}. Refresh before verifying.`);
+    else msg($('dataWarn'), 'ok', '');
+    $('dataWarn').hidden = !missing.length && !stale.length;
+    const run = data.lastRescreen;
+    const kv = $('lastRun');
+    kv.replaceChildren();
+    const row = (k, v) => kv.append(h('dt', { text: k }), h('dd', { text: v }));
+    if (run) {
+      row('Status', run.status);
+      row('When', `${when(run.runAt)} (${run.trigger})`);
+      row('Screened', String(run.counts.screened));
+      row('Newly flagged', String(run.counts.flaggedNew));
+      row('Already flagged', String(run.counts.alreadyFlagged));
+      if ((run.datasetProblems || []).length) row('Datasets', run.datasetProblems.join(', '));
+    } else row('Status', 'No run yet');
+    clearInterval(pollTimer);
+    if (reg.syncRunning) pollTimer = setInterval(loadRegistry, 5000);
+    return reg;
+  }
+
+  async function startSync(datasets) {
+    const { status, data } = await api('/v1/reviewer/registry/sync', { method: 'POST', body: datasets ? { datasets } : {} });
+    if (status === 202) { msg($('dataMsg'), 'ok', 'Refresh started. This table updates every few seconds.'); setTimeout(loadRegistry, 1200); }
+    else msg($('dataMsg'), 'err', data.error === 'sync_in_progress' ? 'A refresh is already running.' : `Could not start: ${data.error}`);
+  }
+
+  // ---------- Wiring ----------
+  document.querySelectorAll('nav.tabs button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('nav.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    ['apps', 'data', 'rescreen'].forEach((t) => { $(`tab-${t}`).hidden = t !== b.dataset.tab; });
+    if (b.dataset.tab !== 'apps') loadRegistry();
+  }));
+  $('statusFilter').addEventListener('change', renderApps);
+  $('syncAll').addEventListener('click', () => startSync(null));
+  $('rescreenNow').addEventListener('click', async () => {
+    $('rescreenNow').disabled = true;
+    const { status, data } = await api('/v1/reviewer/rescreen', { method: 'POST', body: {} });
+    $('rescreenNow').disabled = false;
+    if (status === 200) { msg($('rescreenMsg'), data.run.status === 'failed_closed' ? 'warn' : 'ok', `Re-screen ${data.run.status}: ${data.run.counts.screened} screened, ${data.run.counts.flaggedNew} newly flagged.`); loadRegistry(); loadApps(); }
+    else msg($('rescreenMsg'), 'err', `Re-screen failed: ${data.error}`);
+  });
+  $('signinForm').addEventListener('submit', (e) => { e.preventDefault(); signIn($('tokenInput').value.trim()); });
+  $('signOut').addEventListener('click', () => signOut(''));
+  ['click', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { lastActive = Date.now(); }));
+  setInterval(() => { if (token && Date.now() - lastActive > IDLE_MS) signOut('Signed out after 30 minutes idle.'); }, 30000);
+  const saved = sessionStorage.getItem(KEY);
+  if (saved) signIn(saved);
+}());
+</script>
+</body>
+</html>

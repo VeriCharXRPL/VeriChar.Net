@@ -44,6 +44,16 @@ services:
       - path: /*
         name: Permissions-Policy
         value: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()
+      # Reviewer workspace: never indexed (also <meta name="robots"> in review.html; not in sitemap.xml).
+      - path: /review
+        name: X-Robots-Tag
+        value: noindex, nofollow, noarchive
+      - path: /review.html
+        name: X-Robots-Tag
+        value: noindex, nofollow, noarchive
+      - path: /review/*
+        name: X-Robots-Tag
+        value: noindex, nofollow, noarchive
 
   - type: web
     name: verichar-api
@@ -62,8 +72,10 @@ services:
         value: "22"
       - key: XRPL_WS_URL
         value: wss://s.altnet.rippletest.net:51233
+      # Set in the Render Dashboard (sync: false), so a Blueprint sync never resets the
+      # reviewer token list. Format: README "Reviewer workspace". Unset or [] = no tokens.
       - key: API_TOKENS_JSON
-        value: "[]"
+        sync: false
       - key: API_CORS_ORIGINS
         value: '["https://verichar.net","https://www.verichar.net"]'
       - key: DATABASE_URL
@@ -74,3 +86,31 @@ services:
         sync: false
       - key: TURNSTILE_SECRET_KEY
         sync: false
+
+  # Optional scheduled IRS / OFAC refresh and re-screen of verified charities
+  # (backend/src/runRegistrySync.js). Render cron jobs have no free plan: billing is per
+  # second of run time with a $1/month minimum per cron job (render.com/docs/cronjobs).
+  # It stays commented out so a Blueprint sync never creates a paid service by surprise.
+  # Without it, the reviewer refreshes datasets from /review (Datasets tab), which also
+  # re-screens every verified charity after a successful download.
+  # To enable: uncomment, then set DATABASE_URL and APPLICATION_DATA_KEY on the cron job
+  # to the same values as verichar-api.
+  # - type: cron
+  #   name: verichar-registry-sync
+  #   runtime: node
+  #   rootDir: backend
+  #   plan: starter
+  #   region: oregon
+  #   branch: main
+  #   schedule: "30 9 * * 1"   # Mondays 09:30 UTC (03:30 Central Standard Time)
+  #   buildCommand: npm ci --omit=dev
+  #   startCommand: npm run registry:sync
+  #   envVars:
+  #     - key: NODE_VERSION
+  #       value: "22"
+  #     - key: DATABASE_URL
+  #       sync: false
+  #     - key: DATABASE_SSL
+  #       value: "true"
+  #     - key: APPLICATION_DATA_KEY
+  #       sync: false
