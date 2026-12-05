@@ -71,9 +71,9 @@ function createApplicationStore({ pool } = {}) {
       const { rows } = await getPool().query(
         `INSERT INTO applications (
            id, kind, public_name, public_summary, xrpl_account, public_listing,
-           private_data, private_nonce, private_auth_tag, wallet_link_hash
+           private_data, private_nonce, private_auth_tag, wallet_link_hash, contact_email_hash
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING id, kind, public_name, status, created_at`,
         [
           application.id,
@@ -86,6 +86,7 @@ function createApplicationStore({ pool } = {}) {
           encryptedPrivateData.nonce,
           encryptedPrivateData.authTag,
           application.walletLinkHash || null,
+          application.contactEmailHash || null,
         ]
       );
       return rows[0];
@@ -95,7 +96,7 @@ function createApplicationStore({ pool } = {}) {
     async findCharitiesByWalletLink(linkHash) {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
-                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
          FROM applications
          WHERE kind = 'charity' AND wallet_link_hash = $1
          ORDER BY created_at DESC
@@ -109,7 +110,7 @@ function createApplicationStore({ pool } = {}) {
     async listCharitiesWithoutWalletLink(limit = 500) {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
-                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
          FROM applications
          WHERE kind = 'charity' AND wallet_link_hash IS NULL
          ORDER BY created_at
@@ -117,6 +118,43 @@ function createApplicationStore({ pool } = {}) {
         [limit]
       );
       return rows;
+    },
+
+    /** Charity applications whose HMAC contact-email hash matches (emailLogin.js). */
+    async findCharitiesByEmailHash(emailHash) {
+      const { rows } = await getPool().query(
+        `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
+         FROM applications
+         WHERE kind = 'charity' AND contact_email_hash = $1
+         ORDER BY created_at DESC
+         LIMIT 20`,
+        [emailHash]
+      );
+      return rows;
+    },
+
+    /** Charity applications created before email hashes existed (backfilled on email sign-in). */
+    async listCharitiesWithoutEmailHash(limit = 500) {
+      const { rows } = await getPool().query(
+        `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
+         FROM applications
+         WHERE kind = 'charity' AND contact_email_hash IS NULL
+         ORDER BY created_at
+         LIMIT $1`,
+        [limit]
+      );
+      return rows;
+    },
+
+    async setContactEmailHash(id, emailHash) {
+      const { rowCount } = await getPool().query(
+        `UPDATE applications SET contact_email_hash = $2
+         WHERE id = $1 AND kind = 'charity' AND contact_email_hash IS NULL`,
+        [id, emailHash]
+      );
+      return rowCount === 1;
     },
 
     async setWalletLinkHash(id, linkHash) {
@@ -133,6 +171,7 @@ function createApplicationStore({ pool } = {}) {
         `SELECT id, public_name AS name, public_summary AS summary, xrpl_account AS account
          FROM applications
          WHERE kind = 'charity' AND status = 'verified' AND public_listing = TRUE
+           AND flagged_at IS NULL
          ORDER BY public_name`
       );
       return rows;
@@ -141,7 +180,7 @@ function createApplicationStore({ pool } = {}) {
     async listForReview() {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
-                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
          FROM applications
          ORDER BY created_at DESC
          LIMIT 100`
@@ -152,7 +191,7 @@ function createApplicationStore({ pool } = {}) {
     async getForReview(id) {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
-                status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
          FROM applications
          WHERE id = $1`,
         [id]

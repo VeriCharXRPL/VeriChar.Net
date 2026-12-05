@@ -53,7 +53,7 @@ describe('charity portal on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
   }
 
   const needBody = (o = {}) => ({
-    item: 'School backpacks', quantity: 100, unitPriceXrp: '3.333333', vendorName: 'Crystal Lake Supply Co.',
+    item: 'School backpacks', quantity: 100, unitPriceXrp: '3.333333', vendorName: 'Springfield Supply Co.',
     vendorAddress: vendor.classicAddress, description: 'Backpacks for the January term.',
     listingExpiresAt: new Date(Date.now() + 10 * DAY).toISOString(), cancelAfterDays: 14, ...o,
   });
@@ -91,7 +91,7 @@ describe('charity portal on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
   it('runs the full flow: apply, verify, sign in, list, edit, publish, withdraw', async () => {
     const created = await call('POST', '/v1/applications', {
       body: {
-        kind: 'charity', organizationName: 'Island Lake Food Pantry', contactName: 'Pat', contactEmail: 'pat@example.org',
+        kind: 'charity', organizationName: 'Lakeside Food Pantry', contactName: 'Pantry Coordinator', contactEmail: 'office@example.org',
         taxId: '36-1234567', xrplAccount: charity.classicAddress, publicListing: true,
         publicSummary: 'Weekly groceries for families.', privacyConsent: true, challengeToken: 'ok',
       },
@@ -108,7 +108,7 @@ describe('charity portal on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
     assert.equal((await call('GET', '/v1/charity/needs', { token: pending.body.session.token })).status, 403);
 
     await apps.review(id, 'in_review', 'reviewer-test');
-    await apps.review(id, 'verified', 'reviewer-test', { name: 'Island Lake Food Pantry', summary: 'Weekly groceries for families.', account: charity.classicAddress });
+    await apps.review(id, 'verified', 'reviewer-test', { name: 'Lakeside Food Pantry', summary: 'Weekly groceries for families.', account: charity.classicAddress });
     const me = await call('GET', '/v1/charity/session', { token: pending.body.session.token });
     assert.equal(me.body.charity.status, 'verified', 'status is re-read on every request');
     assert.equal(me.body.registryCheck.status, 'dataset_not_loaded');
@@ -120,7 +120,7 @@ describe('charity portal on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
     assert.equal(need.body.need.totalDrops, '333333300');
     const pub = await call('GET', '/v1/public/needs');
     assert.equal(pub.body.needs.length, 1);
-    assert.equal(pub.body.needs[0].charity.name, 'Island Lake Food Pantry');
+    assert.equal(pub.body.needs[0].charity.name, 'Lakeside Food Pantry');
     assert.equal(pub.body.needs[0].charity.account, charity.classicAddress);
 
     const max = await call('POST', `/v1/charity/needs/${need.body.need.id}`, {

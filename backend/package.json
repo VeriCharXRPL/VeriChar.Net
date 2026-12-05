@@ -11,10 +11,12 @@
     "test": "node --test tests/*.js",
     "db:migrate": "node src/migrate.js",
     "irs:sync": "node src/syncIrsRegistry.js",
+    "registry:sync": "node src/runRegistrySync.js",
     "screening:run": "node src/runScreeningCron.js",
     "monitor:watch": "node src/runMonitoringWatch.js",
     "ops:cadence": "node src/runOpsCadence.js",
-    "wallet-proof:sign": "node src/signWalletProof.js"
+    "wallet-proof:sign": "node src/signWalletProof.js",
+    "reviewer:token": "node src/createReviewerToken.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",

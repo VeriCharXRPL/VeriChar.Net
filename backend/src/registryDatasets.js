@@ -1,0 +1,522 @@
+'use strict';
+
+/**
+ * IRS and OFAC public datasets kept in Postgres, so the reviewer workflow and scheduled
+ * re-screening can screen one charity at a time without loading whole files into memory.
+ *
+ * Sources (checked December 2026; all public, no account or key):
+ * - IRS EO BMF: https://www.irs.gov/pub/irs-soi/eo1.csv … eo4.csv (irsRegistry.js)
+ * - IRS Publication 78: https://apps.irs.gov/pub/epostcard/data-download-pub78.zip
+ *   one pipe-delimited file: EIN|Legal Name|City|State|Country|Deductibility Status
+ * - IRS Automatic Revocation: https://apps.irs.gov/pub/epostcard/data-download-revocation.zip
+ *   EIN|Legal Name|DBA|Address|City|State|ZIP|Country|Exemption Type|Revocation Date|
+ *   Revocation Posting Date|Exemption Reinstatement Date
+ *   (Both from https://www.irs.gov/charities-non-profits/tax-exempt-organization-search-bulk-data-downloads)
+ * - OFAC SDN legacy CSV: SDN.CSV, ALT.CSV, SDN_COMMENTS.CSV from the Treasury Sanctions List
+ *   Service (ofacDatasetSync.js; https only, Treasury hosts only).
+ *
+ * Every sync is fail-closed and atomic: a download, ZIP CRC-32, or format problem rolls
+ * back and leaves the previous snapshot in place. Each attempt is logged in
+ * registry_sync_runs with the SHA-256 of the exact bytes. Only one sync runs at a time
+ * across the API and the cron job (Postgres advisory lock).
+ *
+ * Kept per record: EIN plus the codes the checks need. Names and addresses from the IRS
+ * files are not stored (the EO BMF table, from the earlier sync, keeps the IRS name for the
+ * reviewer's side-by-side legal-name check).
+ */
+
+const { createHash, randomUUID } = require('node:crypto');
+const { normalizeEin, syncEoBmfRegistry, IRS_EO_BMF_REGIONS } = require('./irsRegistry');
+const { syncOfacLegacyDatasets } = require('./ofacDatasetSync');
+const { loadOfacSnapshots, registriesFromLookups } = require('./publicRegistryCheck');
+const { openSingleEntryStream } = require('./zipEntry');
+
+const IRS_BULK_BASE = 'https://apps.irs.gov/pub/epostcard/';
+const SOURCES = Object.freeze({
+  eo_bmf: Object.freeze({
+    label: 'IRS Exempt Organizations Business Master File (EO BMF)',
+    urls: IRS_EO_BMF_REGIONS.map((r) => r.url),
+    staleAfterDays: 45,
+  }),
+  pub78: Object.freeze({
+    label: 'IRS Publication 78 data',
+    urls: [`${IRS_BULK_BASE}data-download-pub78.zip`],
+    staleAfterDays: 45,
+  }),
+  auto_revocation: Object.freeze({
+    label: 'IRS Automatic Revocation of Exemption list',
+    urls: [`${IRS_BULK_BASE}data-download-revocation.zip`],
+    staleAfterDays: 45,
+  }),
+  ofac_sdn: Object.freeze({
+    label: 'U.S. Treasury OFAC SDN list (SDN.CSV, ALT.CSV, SDN_COMMENTS.CSV)',
+    urls: [
+      'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.CSV',
+      'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ALT.CSV',
+      'https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN_COMMENTS.CSV',
+    ],
+    staleAfterDays: 7,
+  }),
+});
+const DATASET_KEYS = Object.freeze(['ofac_sdn', 'pub78', 'auto_revocation', 'eo_bmf']);
+const SYNC_TRIGGERS = new Set(['reviewer', 'cron', 'test']);
+const ADVISORY_LOCK_KEY = 784210531; // arbitrary constant: "registry sync" lock
+const BATCH_SIZE = 1000;
+const MAX_ZIP_BYTES = 200 * 1024 * 1024;
+const MAX_LINE_LENGTH = 16_384;
+const RUNNING_STALE_MS = 2 * 60 * 60 * 1000;
+
+class RegistrySyncError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = 'RegistrySyncError';
+    this.code = code;
+  }
+}
+
+function errorCode(error) {
+  const code = typeof error?.code === 'string' && /^[a-z0-9_]{1,80}$/.test(error.code) ? error.code : null;
+  if (code) return code;
+  const message = typeof error?.message === 'string' ? error.message : '';
+  if (/^[a-z0-9_]{1,80}$/.test(message)) return message;
+  return 'sync_failed';
+}
+
+/**
+ * Stream lines from a byte stream (latin1: EINs, codes, and dates are ASCII; names are not
+ * stored). Same rules as publicRegistryCheck.parsePipeFile: \u001a removed, blank lines
+ * skipped, exact field count, fields trimmed.
+ */
+async function forEachPipeRecord(stream, columns, onRecord, onChunk = () => {}) {
+  let pending = '';
+  let count = 0;
+  const handle = async (rawLine) => {
+    const line = rawLine.replace(/\u001a/g, '').replace(/\r$/, '');
+    if (!line.trim()) return;
+    if (line.length > MAX_LINE_LENGTH) throw new RegistrySyncError('pipe_record_too_large');
+    const fields = line.split('|');
+    if (fields.length !== columns) throw new RegistrySyncError('pipe_column_count_mismatch');
+    await onRecord(fields.map((f) => f.trim()));
+    count += 1;
+  };
+  for await (const chunk of stream) {
+    onChunk(chunk);
+    pending += Buffer.isBuffer(chunk) ? chunk.toString('latin1') : String(chunk);
+    let index = pending.indexOf('\n');
+    while (index !== -1) {
+      await handle(pending.slice(0, index));
+      pending = pending.slice(index + 1);
+      index = pending.indexOf('\n');
+    }
+    if (pending.length > MAX_LINE_LENGTH) throw new RegistrySyncError('pipe_record_too_large');
+  }
+  if (pending) await handle(pending);
+  return count;
+}
+
+function einToInt(value) {
+  return Number(normalizeEin(value));
+}
+
+function einFromInt(value) {
+  return String(value).padStart(9, '0');
+}
+
+async function downloadZip(fetchImpl, url) {
+  let response;
+  try {
+    response = await fetchImpl(url, { signal: AbortSignal.timeout(300_000), redirect: 'follow' });
+  } catch {
+    throw new RegistrySyncError('irs_download_failed');
+  }
+  if (!response || response.status !== 200) throw new RegistrySyncError('irs_http_error');
+  const finalUrl = response.url ? new URL(response.url) : new URL(url);
+  if (finalUrl.protocol !== 'https:' || !['apps.irs.gov', 'www.irs.gov'].includes(finalUrl.hostname)) {
+    throw new RegistrySyncError('irs_redirect_not_allowed');
+  }
+  const declared = Number(response.headers?.get?.('content-length') || 0);
+  if (declared > MAX_ZIP_BYTES) throw new RegistrySyncError('irs_archive_too_large');
+  const raw = Buffer.from(await response.arrayBuffer());
+  if (raw.length === 0) throw new RegistrySyncError('irs_archive_empty');
+  if (raw.length > MAX_ZIP_BYTES) throw new RegistrySyncError('irs_archive_too_large');
+  return { raw, lastModified: response.headers?.get?.('last-modified') || null };
+}
+
+async function insertBatch(client, table, columns, rows) {
+  if (!rows.length) return;
+  const values = [];
+  const tuples = rows.map((row, r) => {
+    values.push(...row);
+    return `(${row.map((_, c) => `$${r * row.length + c + 1}`).join(', ')})`;
+  });
+  await client.query(`INSERT INTO ${table} (${columns.join(', ')}) VALUES ${tuples.join(', ')}`, values);
+}
+
+async function startRun(pool, dataset, trigger, now) {
+  const id = randomUUID();
+  await pool.query(
+    `INSERT INTO registry_sync_runs (id, dataset, trigger, status, started_at)
+     VALUES ($1, $2, $3, 'running', $4)`,
+    [id, dataset, trigger, new Date(now())]
+  );
+  return id;
+}
+
+async function finishRun(pool, id, now, fields) {
+  await pool.query(
+    `UPDATE registry_sync_runs
+     SET status = $2, finished_at = $3, record_count = $4, source_urls = $5,
+         last_modified = $6, checksums = $7, error_code = $8
+     WHERE id = $1`,
+    [
+      id,
+      fields.status,
+      new Date(now()),
+      fields.recordCount ?? null,
+      fields.sourceUrls || {},
+      fields.lastModified || {},
+      fields.checksums || {},
+      fields.errorCode || null,
+    ]
+  );
+}
+
+/** Load one IRS pipe-delimited ZIP into a table, atomically. */
+async function syncIrsPipeZip({ pool, fetchImpl, dataset, columns, table, tableColumns, toRow, dedupe }) {
+  const url = SOURCES[dataset].urls[0];
+  const { raw, lastModified } = await downloadZip(fetchImpl, url);
+  const { entry, stream } = openSingleEntryStream(raw);
+  const digest = createHash('sha256');
+  const client = await pool.connect();
+  let count = 0;
+  try {
+    await client.query('BEGIN');
+    await client.query(`CREATE TEMP TABLE registry_import (LIKE ${table} INCLUDING DEFAULTS) ON COMMIT DROP`);
+    let batch = dedupe ? new Map() : [];
+    const flush = async () => {
+      const rows = dedupe ? [...batch.values()] : batch;
+      if (dedupe && rows.length) {
+        // Last record wins for a repeated EIN, as in publicRegistryCheck.parsePub78.
+        const values = [];
+        const tuples = rows.map((row, r) => {
+          values.push(...row);
+          return `(${row.map((_, c) => `$${r * row.length + c + 1}`).join(', ')})`;
+        });
+        await client.query(
+          `INSERT INTO registry_import (${tableColumns.join(', ')}) VALUES ${tuples.join(', ')}
+           ON CONFLICT (ein) DO UPDATE SET ${tableColumns.slice(1).map((c) => `${c} = EXCLUDED.${c}`).join(', ')}`,
+          values
+        );
+      } else {
+        await insertBatch(client, 'registry_import', tableColumns, rows);
+      }
+      batch = dedupe ? new Map() : [];
+    };
+    if (dedupe) await client.query('ALTER TABLE registry_import ADD PRIMARY KEY (ein)');
+    count = await forEachPipeRecord(stream, columns, async (fields) => {
+      const row = toRow(fields);
+      if (dedupe) batch.set(row[0], row); else batch.push(row);
+      if ((dedupe ? batch.size : batch.length) >= BATCH_SIZE) await flush();
+    }, (chunk) => digest.update(chunk));
+    await flush();
+    if (count === 0) throw new RegistrySyncError(`empty_${dataset}`);
+    const staged = await client.query('SELECT COUNT(*)::bigint AS count FROM registry_import');
+    // TRUNCATE frees the old snapshot's space at once (it is transactional in Postgres).
+    await client.query(`TRUNCATE ${table}`);
+    await client.query(`INSERT INTO ${table} (${tableColumns.join(', ')}) SELECT ${tableColumns.join(', ')} FROM registry_import`);
+    await client.query('COMMIT');
+    return {
+      recordCount: Number(staged.rows[0].count),
+      sourceUrls: { [entry.name]: url },
+      lastModified: { [entry.name]: lastModified },
+      checksums: { [entry.name]: digest.digest('hex') },
+    };
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch { /* connection already failed */ }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+function syncPub78({ pool, fetchImpl }) {
+  return syncIrsPipeZip({
+    pool,
+    fetchImpl,
+    dataset: 'pub78',
+    columns: 6,
+    table: 'irs_pub78_records',
+    tableColumns: ['ein', 'deductibility_status'],
+    toRow: (f) => [einToInt(f[0]), f[5].slice(0, 40)],
+    dedupe: true,
+  });
+}
+
+function syncAutoRevocation({ pool, fetchImpl }) {
+  return syncIrsPipeZip({
+    pool,
+    fetchImpl,
+    dataset: 'auto_revocation',
+    columns: 12,
+    table: 'irs_auto_revocation_records',
+    tableColumns: ['ein', 'revocation_date', 'reinstatement_date'],
+    toRow: (f) => [einToInt(f[0]), f[9].slice(0, 20), f[11] ? f[11].slice(0, 20) : null],
+    dedupe: false,
+  });
+}
+
+async function syncOfac({ pool, fetchImpl, now, syncId }) {
+  const synced = await syncOfacLegacyDatasets({ fetchImpl, now });
+  // Fail closed: the three files must load with the same parser the screen uses.
+  const check = loadOfacSnapshots(synced.datasets);
+  if (check.problems.length) throw new RegistrySyncError('ofac_dataset_invalid');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const [name, raw] of Object.entries(synced.datasets)) {
+      const file = synced.sync.files[name];
+      await client.query(
+        `INSERT INTO ofac_snapshot_files (name, raw, sha256, bytes, source_url, fetched_at, sync_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (name) DO UPDATE SET raw = EXCLUDED.raw, sha256 = EXCLUDED.sha256,
+           bytes = EXCLUDED.bytes, source_url = EXCLUDED.source_url,
+           fetched_at = EXCLUDED.fetched_at, sync_id = EXCLUDED.sync_id`,
+        [name, raw, file.sha256, file.bytes, file.sourceUrl, new Date(file.fetchedAt), syncId]
+      );
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch { /* connection already failed */ }
+    throw error;
+  } finally {
+    client.release();
+  }
+  const files = synced.sync.files;
+  return {
+    recordCount: synced.sync.xrpAddressCount,
+    sourceUrls: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sourceUrl])),
+    lastModified: {},
+    checksums: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sha256])),
+  };
+}
+
+async function syncEoBmf({ pool, fetchImpl, now }) {
+  const result = await syncEoBmfRegistry({ pool, fetchImpl, now: () => new Date(now()) });
+  return {
+    recordCount: result.recordCount,
+    sourceUrls: result.sourceUrls,
+    lastModified: result.lastModified,
+    checksums: result.checksums,
+  };
+}
+
+const SYNCERS = Object.freeze({
+  ofac_sdn: syncOfac,
+  pub78: syncPub78,
+  auto_revocation: syncAutoRevocation,
+  eo_bmf: syncEoBmf,
+});
+
+function normalizeDatasetList(datasets) {
+  if (datasets == null) return [...DATASET_KEYS];
+  if (!Array.isArray(datasets) || datasets.length === 0 || datasets.length > DATASET_KEYS.length) {
+    throw new RegistrySyncError('invalid_datasets');
+  }
+  for (const d of datasets) if (!DATASET_KEYS.includes(d)) throw new RegistrySyncError('invalid_datasets');
+  return DATASET_KEYS.filter((d) => datasets.includes(d));
+}
+
+/**
+ * Download and load the requested datasets, one after another, under the advisory lock.
+ * @returns {Promise<{ skipped?: 'sync_in_progress', results: { dataset, status, recordCount?, errorCode? }[] }>}
+ */
+async function syncRegistryDatasets({
+  pool, datasets, trigger = 'reviewer', fetchImpl = globalThis.fetch, now = Date.now, onProgress = () => {},
+} = {}) {
+  if (!pool || typeof pool.connect !== 'function') throw new RegistrySyncError('database_pool_required');
+  if (!SYNC_TRIGGERS.has(trigger)) throw new RegistrySyncError('invalid_trigger');
+  const list = normalizeDatasetList(datasets);
+  const lockClient = await pool.connect();
+  try {
+    const locked = await lockClient.query('SELECT pg_try_advisory_lock($1) AS ok', [ADVISORY_LOCK_KEY]);
+    if (!locked.rows[0].ok) return { skipped: 'sync_in_progress', results: [] };
+    const results = [];
+    try {
+      for (const dataset of list) {
+        onProgress({ dataset, status: 'running' });
+        const runId = await startRun(pool, dataset, trigger, now);
+        try {
+          const out = await SYNCERS[dataset]({ pool, fetchImpl, now, syncId: runId });
+          await finishRun(pool, runId, now, { status: 'success', ...out });
+          results.push({ dataset, status: 'success', recordCount: out.recordCount });
+        } catch (error) {
+          const code = errorCode(error);
+          await finishRun(pool, runId, now, { status: 'failed', errorCode: code });
+          results.push({ dataset, status: 'failed', errorCode: code });
+        }
+        onProgress({ dataset, status: results.at(-1).status });
+      }
+    } finally {
+      await lockClient.query('SELECT pg_advisory_unlock($1)', [ADVISORY_LOCK_KEY]);
+    }
+    return { results };
+  } finally {
+    lockClient.release();
+  }
+}
+
+function freshness(fetchedAt, staleAfterDays, nowMs) {
+  if (!fetchedAt) return { state: 'not_loaded', ageDays: null };
+  const ageDays = Math.max(0, (nowMs - new Date(fetchedAt).getTime()) / 86_400_000);
+  return { state: ageDays > staleAfterDays ? 'stale' : 'fresh', ageDays: Math.round(ageDays * 10) / 10 };
+}
+
+/** Freshness of every dataset for the reviewer. Never throws for an empty database. */
+async function getRegistryStatus(pool, nowMs = Date.now()) {
+  const latest = await pool.query(
+    `SELECT DISTINCT ON (dataset, status = 'success') dataset, status, started_at, finished_at,
+            record_count, source_urls, last_modified, checksums, error_code
+     FROM registry_sync_runs
+     ORDER BY dataset, status = 'success', started_at DESC`
+  );
+  const lastAttempt = await pool.query(
+    `SELECT DISTINCT ON (dataset) dataset, status, started_at, finished_at, error_code
+     FROM registry_sync_runs ORDER BY dataset, started_at DESC`
+  );
+  const eoBmf = await pool.query(
+    `SELECT fetched_at, record_count, last_modified, checksums FROM irs_eo_bmf_sync_runs
+     ORDER BY fetched_at DESC LIMIT 1`
+  );
+  const success = Object.fromEntries(latest.rows.filter((r) => r.status === 'success').map((r) => [r.dataset, r]));
+  const attempts = Object.fromEntries(lastAttempt.rows.map((r) => [r.dataset, r]));
+  const datasets = DATASET_KEYS.map((key) => {
+    const source = SOURCES[key];
+    let loaded = success[key] || null;
+    if (key === 'eo_bmf' && eoBmf.rows[0]) {
+      // The EO BMF sync predates registry_sync_runs; its own table is authoritative.
+      const r = eoBmf.rows[0];
+      loaded = {
+        finished_at: r.fetched_at, record_count: r.record_count, last_modified: r.last_modified, checksums: r.checksums,
+      };
+    }
+    const attempt = attempts[key] || null;
+    const running = attempt && attempt.status === 'running'
+      && nowMs - new Date(attempt.started_at).getTime() < RUNNING_STALE_MS;
+    return {
+      key,
+      label: source.label,
+      sourceUrls: source.urls,
+      staleAfterDays: source.staleAfterDays,
+      loaded: Boolean(loaded),
+      fetchedAt: loaded ? new Date(loaded.finished_at).toISOString() : null,
+      recordCount: loaded ? Number(loaded.record_count) : null,
+      sourceLastModified: loaded ? loaded.last_modified || {} : {},
+      checksums: loaded ? loaded.checksums || {} : {},
+      ...freshness(loaded?.finished_at, source.staleAfterDays, nowMs),
+      running: Boolean(running),
+      lastAttempt: attempt ? {
+        status: running ? 'running' : (attempt.status === 'running' ? 'interrupted' : attempt.status),
+        startedAt: new Date(attempt.started_at).toISOString(),
+        finishedAt: attempt.finished_at ? new Date(attempt.finished_at).toISOString() : null,
+        errorCode: attempt.error_code || null,
+      } : null,
+    };
+  });
+  return {
+    datasets,
+    allLoaded: datasets.every((d) => d.loaded),
+    allFresh: datasets.every((d) => d.state === 'fresh'),
+    syncRunning: datasets.some((d) => d.running),
+  };
+}
+
+/**
+ * Per-EIN lookups shaped for publicRegistryCheck.evaluatePublicRegistries.
+ * The OFAC index is cached by the SHA-256 of the three files.
+ */
+function createRegistryLookup(pool) {
+  let ofacCache = { key: null, value: null };
+
+  async function ofacSnapshots() {
+    const meta = await pool.query('SELECT name, sha256 FROM ofac_snapshot_files ORDER BY name');
+    if (meta.rows.length !== 3) return null;
+    const key = meta.rows.map((r) => `${r.name}:${r.sha256}`).join('|');
+    if (ofacCache.key === key) return ofacCache.value;
+    const { rows } = await pool.query('SELECT name, raw FROM ofac_snapshot_files');
+    const datasets = Object.fromEntries(rows.map((r) => [r.name, r.raw]));
+    const value = loadOfacSnapshots(datasets);
+    ofacCache = { key, value };
+    return value;
+  }
+
+  async function latestChecksum(dataset) {
+    const { rows } = await pool.query(
+      `SELECT checksums FROM registry_sync_runs WHERE dataset = $1 AND status = 'success'
+       ORDER BY started_at DESC LIMIT 1`,
+      [dataset]
+    );
+    if (!rows[0]) return null;
+    const values = Object.values(rows[0].checksums || {});
+    return values.length === 1 ? values[0] : null;
+  }
+
+  return {
+    /** @returns {Promise<{ registries: object, eoBmfRecord: object|null }>} */
+    async forEin(ein) {
+      const normalized = normalizeEin(ein);
+      const asInt = Number(normalized);
+      const eoRun = await pool.query('SELECT checksums FROM irs_eo_bmf_sync_runs ORDER BY fetched_at DESC LIMIT 1');
+      let eoBmf = null;
+      let eoBmfRecord = null;
+      if (eoRun.rows[0]) {
+        const rec = await pool.query(
+          'SELECT ein, organization_name, state, subsection_code, deductibility_code FROM irs_eo_bmf_records WHERE ein = $1',
+          [normalized]
+        );
+        const row = rec.rows[0];
+        eoBmfRecord = row ? {
+          ein: row.ein, name: row.organization_name, state: row.state, subsectionCode: row.subsection_code, deductibilityCode: row.deductibility_code,
+        } : null;
+        eoBmf = { checksums: eoRun.rows[0].checksums, record: eoBmfRecord ? { ein: row.ein, subsectionCode: row.subsection_code } : null };
+      }
+      const pub78Hash = await latestChecksum('pub78');
+      let pub78 = null;
+      if (pub78Hash) {
+        const { rows } = await pool.query('SELECT deductibility_status FROM irs_pub78_records WHERE ein = $1', [asInt]);
+        pub78 = new Map(rows[0] ? [[normalized, rows[0].deductibility_status]] : []);
+      }
+      const revocationHash = await latestChecksum('auto_revocation');
+      let autoRevocation = null;
+      if (revocationHash) {
+        const { rows } = await pool.query(
+          'SELECT revocation_date, reinstatement_date FROM irs_auto_revocation_records WHERE ein = $1',
+          [asInt]
+        );
+        autoRevocation = new Map(rows.length ? [[normalized, rows.map((r) => ({
+          revocationDate: r.revocation_date, reinstatementDate: r.reinstatement_date || null,
+        }))]] : []);
+      }
+      const registries = registriesFromLookups({
+        eoBmf,
+        pub78,
+        autoRevocation,
+        ofacSnapshots: await ofacSnapshots(),
+        hashes: { pub78: pub78Hash, autoRevocation: revocationHash },
+      });
+      return { registries, eoBmfRecord };
+    },
+  };
+}
+
+module.exports = {
+  SOURCES,
+  DATASET_KEYS,
+  ADVISORY_LOCK_KEY,
+  RegistrySyncError,
+  forEachPipeRecord,
+  einFromInt,
+  normalizeDatasetList,
+  syncRegistryDatasets,
+  getRegistryStatus,
+  createRegistryLookup,
+};

@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const ROOT = path.join(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const renderYaml = read('render.yaml');
-const PAGES = ['index.html', 'enterprise.html', 'demo.html', 'charity.html'];
+const PAGES = ['index.html', 'enterprise.html', 'demo.html', 'charity.html', 'review.html'];
 
 /** Header rules of the static service: [{ path, name, value }]. */
 function staticHeaders() {
@@ -97,6 +97,22 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     // Turnstile needs its script host and its challenge iframe.
     assert.ok(d['script-src'].includes('https://challenges.cloudflare.com'));
     assert.ok(d['frame-src'].includes('https://challenges.cloudflare.com'));
+    // Xaman sign-in (charity.html): QR image and status websocket only; no Xaman script.
+    assert.ok(d['img-src'].includes('https://xumm.app'));
+    assert.ok(d['connect-src'].includes('wss://xumm.app'));
+    assert.ok(!d['script-src'].some((src) => /xumm|xaman/.test(src)), 'no third-party wallet script runs on verichar.net');
+  });
+
+  it('keeps the reviewer workspace out of search engines and the sitemap', () => {
+    const html = read('review.html');
+    assert.match(html, /<meta name="robots" content="noindex,nofollow,noarchive">/);
+    assert.doesNotMatch(read('sitemap.xml'), /review/);
+    for (const path of ['/review', '/review.html', '/review/*']) {
+      assert.ok(staticHeaders().some((h) => h.path === path && h.name === 'X-Robots-Tag' && /noindex/.test(h.value)), path);
+    }
+    assert.match(read('scripts/publish-static-site.sh'), /review\/index\.html/);
+    // Untrusted application data is never parsed as HTML on the reviewer page.
+    assert.doesNotMatch(html, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   });
 
   it('API build is reproducible: npm ci from the lockfile on a pinned Node major', () => {

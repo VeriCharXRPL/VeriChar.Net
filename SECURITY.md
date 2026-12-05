@@ -82,7 +82,8 @@ Engaged auditors and penetration testers should also read [SECURITY_AUDIT_SCOPE.
 | B5 | Refund | After `CancelAfter`, anyone may submit `EscrowCancel`, and XRP can only return to the escrow owner. The refund happens only when that transaction is submitted, so an operator sweeper is needed. | XRPL protocol; `backend/src/escrowAutoCancel.js` |
 | B6 | Network | The API refuses to start unless `XRPL_WS_URL` is `wss:` on an allowlisted Testnet host. | `backend/src/config.js` |
 | B7 | Product doors | Donations, tax receipts, charity verification, and general transaction submission always return `403 compliance_closed`. Opening one is a source change, never a config flag. | `backend/src/compliance.js`, `api.js` |
-| B8 | Browser → API | The browser never receives an API token. CORS is an exact HTTPS origin list (never `*`, no credentials). | `backend/src/config.js`, `index.html` |
+| B8 | Browser → API | The public site never embeds an API token. The only browser that holds one is the reviewer's, after the reviewer pastes it into `/review` (kept in that tab's `sessionStorage`, cleared on sign-out or after 30 minutes idle). Charity Portal session tokens are short-lived (2 hours) and kept in that tab's `sessionStorage`. The Xaman API secret and the email provider token stay on the API server; the browser only ever sees the Xaman sign link, QR image, and status websocket. CORS is an exact HTTPS origin list (never `*`, no credentials). | `backend/src/config.js`, `index.html`, `charity.html` |
+| B10 | Charity wallet → VeriChar | The charity's wallet is a signing key only: VeriChar never asks for its secret, never sends it funds, and does not need it to exist on the ledger. A Xaman `SignIn` is accepted only after the API itself re-reads the payload from Xaman and verifies the signed blob (master key, exact one-time memo bound to `verichar.net`, single-use request and nonce). Email sessions cannot publish or change a public need. | `backend/src/xamanSignIn.js`, `backend/src/charityPortalApi.js` |
 | B9 | API → database | Parameterized SQL only, TLS with certificate verification, PII encrypted at the application layer with a key kept outside the database. | `applicationStore.js`, `applicationData.js` |
 
 ---
@@ -99,7 +100,8 @@ Engaged auditors and penetration testers should also read [SECURITY_AUDIT_SCOPE.
 | Wallet-ownership proofs are single use: `/challenge` records each nonce, `/verify` consumes it once and rejects replays and self-built challenges | `backend/src/walletProofNonces.js`, `backend/migrations/003_wallet_proof_nonces.sql` |
 | Per-client-IP sliding-window rate limiting (general and stricter POST budgets), keyed on the edge-supplied client IP, never on `X-Forwarded-For` | `backend/src/securityHeaders.js` |
 | 16 KiB request-body cap; JSON nesting-depth limit checked before parsing; generic error bodies | `backend/src/api.js`, `backend/src/securityHeaders.js` |
-| Cloudflare Turnstile on application intake (action and hostname checked) | `backend/src/api.js` |
+| Cloudflare Turnstile on application intake and on Charity Portal email codes (action and hostname checked) | `backend/src/api.js` |
+| Charity Portal sign-in: Xaman `SignIn` verified server-side with xrpl.js (never trusting a client or websocket "signed" message); email codes are 6 digits, HMAC-stored, 10-minute, single-use, 5 tries, 3 per email per 15 minutes, with identical answers for unknown emails; Xaman payload creation capped per instance | `backend/src/xamanSignIn.js`, `backend/src/emailLogin.js`, `backend/src/charityPortalApi.js` |
 | AES-256-GCM encryption of applicant PII | `backend/src/applicationData.js` |
 | Reviewer status changes are transactional and audit-logged | `backend/src/applicationStore.js`, `backend/migrations/001_applications.sql` |
 | PREIMAGE-SHA-256 only; canonical encoding enforced | `backend/src/condition.js` |
@@ -149,8 +151,9 @@ Listed openly so reviewers do not need to rediscover them.
 6. **Destination checks under credential-based preauthorization.** `deposit_authorized` is queried without `credentials`, so a finisher authorized only through XLS-70 credentials is refused (fail closed) until credential IDs are passed through.
 7. **Static site CSP** still needs `'unsafe-inline'` for inline `<script>` and `<style>` blocks, and allows the Tailwind Play CDN for `demo.html`. Moving inline scripts to files (or hashes) and replacing the CDN with a pre-built stylesheet would tighten it.
 8. **Oracle verification** (`backend/src/oracle.js`) is a stub that always refuses release.
-9. **Reviewer tokens** are global (not tenant-scoped), and reads of decrypted applications are not yet audit-logged.
+9. **Reviewer tokens** are global (not tenant-scoped) bearer tokens without expiry; rotate by replacing the hash in `API_TOKENS_JSON`. Every reviewer change (screens, checks, status changes, flags) is audit-logged, but reads of decrypted applications are not yet. While pasted into `/review`, the token is readable by script on that page, so the page builds its DOM without `innerHTML` and loads no third-party script.
 10. **Fulfillment custody** includes an in-repo GF(2^8) Shamir secret-sharing implementation. We ask reviewers to examine it specifically.
+11. **Charity Portal sign-in.** The Xaman flow trusts Xaman's API (TLS to `xumm.app`) for which payload a request maps to, but checks the signature, signer, and memo itself. The email form loads Cloudflare's Turnstile script on `/charity`; while a session is open in that tab, any script on the page could read the session token, so the portal renders API data with HTML escaping and loads no other third-party script. The per-instance Xaman cap and the in-memory rate limiter are per instance. An email session proves control of the contact inbox, not of the wallet, which is why it cannot publish.
 
 ---
 

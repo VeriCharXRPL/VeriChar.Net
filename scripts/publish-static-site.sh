@@ -70,3 +70,7 @@ cp "$root/enterprise.html" "$dest/enterprise/index.html"
 cp "$root/charity.html" "$dest/charity.html"
 mkdir -p "$dest/charity"
 cp "$root/charity.html" "$dest/charity/index.html"
+# Reviewer workspace (noindex, not in the sitemap): /review.html and /review.
+cp "$root/review.html" "$dest/review.html"
+mkdir -p "$dest/review"
+cp "$root/review.html" "$dest/review/index.html"

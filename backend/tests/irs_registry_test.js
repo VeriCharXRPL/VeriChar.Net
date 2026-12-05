@@ -93,7 +93,7 @@ describe('IRS EO BMF feed parsing', () => {
 
     assert.equal(result.recordCount, 4);
     assert.equal(queries.at(-1).text, 'COMMIT');
-    assert.ok(queries.some(({ text }) => text === 'DELETE FROM irs_eo_bmf_records'));
+    assert.ok(queries.some(({ text }) => text === 'TRUNCATE irs_eo_bmf_records'));
   });
 
   it('rolls back and keeps the previous snapshot when an IRS region fails', async () => {
@@ -126,6 +126,6 @@ describe('IRS EO BMF feed parsing', () => {
     );
 
     assert.ok(queries.includes('ROLLBACK'));
-    assert.equal(queries.includes('DELETE FROM irs_eo_bmf_records'), false);
+    assert.equal(queries.includes('TRUNCATE irs_eo_bmf_records'), false);
   });
 });

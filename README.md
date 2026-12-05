@@ -134,11 +134,11 @@ Base URL: `https://api.verichar.net`. All responses are JSON and carry strict se
 | Public, stateless (nothing stored or signed) | `POST /v1/enterprise/policy/validate`, `/v1/enterprise/charity-matcher`, `/v1/networks/testnet/xaman/escrow-payload` (unsigned payload, never posted), `/v1/networks/testnet/vendor-verification/verify` |
 | Public, single-use nonce (only the nonce and challenge hash are stored, until expiry) | `POST /v1/wallet-proof/challenge`, `/v1/wallet-proof/verify` |
 | Public, bot-protected (Turnstile) | `POST /v1/applications` |
-| Public, read-only (Charity Portal) | `GET /v1/public/needs[?charity={id}]` (open needs of verified, publicly listed charities), `/v1/charity/portal-config` |
-| Charity session (wallet-ownership proof, 2-hour bearer session; only its SHA-256 is stored) | `POST /v1/charity/session` (sign in; fails closed with `403 wallet_not_linked`), `GET /v1/charity/session`, `POST /v1/charity/session/logout` |
-| Charity session, application `verified` | `GET`/`POST /v1/charity/needs`, `POST /v1/charity/needs/{id}` (edit), `POST /v1/charity/needs/{id}/withdraw` |
+| Public, read-only (Charity Portal) | `GET /v1/public/needs[?charity={id}]` (open needs of verified, publicly listed charities), `/v1/charity/portal-config`, `/v1/charity/signin-options` |
+| Charity sign-in (each fails closed with `403 wallet_not_linked` or `401`; 2-hour bearer session, only its SHA-256 is stored) | `POST /v1/charity/session` (manual signature), `POST /v1/charity/xaman/start` + `/v1/charity/xaman/finalize` (one-tap Xaman SignIn), `POST /v1/charity/email/start` (Turnstile) + `/v1/charity/email/verify` (email code), `GET /v1/charity/session`, `POST /v1/charity/session/logout` |
+| Charity session, application `verified` | `GET`/`POST /v1/charity/needs` (`draft: true` saves a private draft), `POST /v1/charity/needs/{id}` (edit), `/v1/charity/needs/{id}/withdraw`, `/v1/charity/needs/{id}/publish`. Email sessions can view, draft, and withdraw only; publishing or changing a public need returns `403 wallet_signature_required` |
 | Bearer token, `ledger:read` / `tenant:read` | `GET /v1/tenant`, `/v1/networks/testnet/accounts/{address}[/gating\|/expired-escrows]`, `/v1/networks/testnet/credentials` |
-| Bearer token, `applications:review` | `GET /v1/reviewer/applications[/{id}[/irs-status\|/update-preview]]`, `POST /v1/reviewer/applications/{id}/status` |
+| Bearer token, `applications:review` (reviewer workspace `/review`) | `GET /v1/reviewer/whoami`, `/v1/reviewer/registry/status`, `/v1/reviewer/applications[/{id}[/review\|/irs-status\|/update-preview]]`; `POST /v1/reviewer/registry/sync`, `/v1/reviewer/rescreen`, `/v1/reviewer/applications/{id}/screen\|checks\|status\|flag/clear` |
 | Always refused (`403 compliance_closed`) | `POST /v1/donations`, `/v1/receipts`, `/v1/charities/{id}/verify`, `/v1/networks/{network}/transactions` |
 
 ## Running locally
@@ -156,7 +156,36 @@ npm start                     # API on http://localhost:3000
 
 Database migrations run automatically at boot when `DATABASE_URL` is set, or manually with `npm run db:migrate`. Other scripts: `npm run irs:sync`, `npm run screening:run`, `npm run monitor:watch`, `npm run ops:cadence`.
 
-Charity Portal (`/charity`, Testnet): a charity signs in by signing a one-time wallet-ownership challenge with its XRPL account's master key pair. For Testnet wallets, `WALLET_SEED=<testnet seed> npm run wallet-proof:sign -- '<challenge JSON>'` signs locally (no network request; the seed is never printed or sent) and prints the public key and signature to paste into the portal. Postgres integration tests for the portal run with `CHARITY_PORTAL_TEST_DATABASE_URL=<postgres URL> npm test`; they create and drop their own schema.
+Charity Portal (`/charity`, Testnet): a charity signs in with its wallet. The page walks a charity with no wallet through creating a free Xaman wallet step by step. The wallet is only a signing key: it never receives donations and can hold 0 XRP, because signing in is an off-ledger signature that needs only the key pair (an XRPL account exists on the ledger only after it is funded; nothing here needs it to exist). Three ways in:
+
+- **One tap with Xaman** (when `XAMAN_API_KEY` and `XAMAN_API_SECRET` are set): the API creates a Xaman `SignIn` request whose memo is VeriChar's one-time sign-in text (domain, nonce, times; no EIN or personal data), the page shows a QR code on desktop or an Open Xaman button on a phone, and the API verifies the signed result itself with xrpl.js before opening a session.
+- **Email code** (when `EMAIL_PROVIDER` is set; off by default): a 6-digit code to the application's contact email opens a session that can view the dashboard, save drafts, and withdraw. Publishing still needs a wallet session.
+- **Advanced (manual signature):** sign a one-time challenge with the account's master key pair. For Testnet wallets, `WALLET_SEED=<testnet seed> npm run wallet-proof:sign -- '<challenge JSON>'` signs locally (no network request; the seed is never printed or sent) and prints the public key and signature to paste into the portal.
+
+Setup steps, env vars, and costs: [Charity Portal sign-in setup](#charity-portal-sign-in-setup). Postgres integration tests for the portal run with `CHARITY_PORTAL_TEST_DATABASE_URL=<postgres URL> npm test`; they create and drop their own schema.
+
+### Charity Portal sign-in setup
+
+Both options below are off until their env vars are set on the `verichar-api` service in Render. Without them, the portal offers the manual signature flow and says so.
+
+**One-tap Xaman sign-in**
+
+1. Open [apps.xaman.dev](https://apps.xaman.dev) (the Xaman Developer Console) and sign in with the Xaman app.
+2. Create an application. Required: an app name (3–60 characters), a description (10–450 characters), a homepage URL (`https://verichar.net`), a support URL (for example `https://verichar.net/charity`), and a developer email (`VeriChar@proton.me`). Optional: terms (`https://verichar.net/terms`) and privacy (`https://verichar.net/privacy`) URLs, and an app icon. Xaman may ask the developer to complete identity verification inside the Xaman app before an app can be created or changed; Xaman shows any one-time fee before you confirm. Check the console for Xaman's current terms and limits.
+3. Leave **Origin/Redirect URIs** and **Webhook URL** empty. They are for browser OAuth2 sign-in and webhooks, which this flow does not use: the API creates the request server-side and checks the result itself.
+4. On the app's **Permissions** page, allow **Sign in only** (Xaman always allows `SignIn`), so the app key can never be used to ask for a payment. Confirm the change in Xaman.
+5. Copy the **API Key** and **API Secret** (the secret is shown once; it can be regenerated) into Render → `verichar-api` → Environment as `XAMAN_API_KEY` and `XAMAN_API_SECRET`. Never put the secret in a page, a commit, or a chat.
+6. Optional: `CHARITY_PORTAL_URL` (default `https://verichar.net/charity`) is where Xaman sends the phone back after signing.
+
+The static site's CSP allows `https://xumm.app` images (the QR code) and `wss://xumm.app` (sign-in status messages). No Xaman script runs on verichar.net.
+
+**Email sign-in codes (optional)**
+
+The built-in provider is the [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/) REST API (beta). Needed: the sending domain (for example `verichar.net`) onboarded to Email Sending in Cloudflare; an API token with the **Email Sending Write** permission; and a Workers Paid plan to send to any recipient (Workers Free sends only to verified addresses). Cloudflare lists Workers Paid at $5/month with 3,000 emails/month included, then $0.35 per 1,000; confirm current pricing before subscribing. Then set `EMAIL_PROVIDER=cloudflare`, `EMAIL_FROM` (for example `signin@verichar.net`), `CLOUDFLARE_EMAIL_ACCOUNT_ID`, and `CLOUDFLARE_EMAIL_API_TOKEN`. The email form uses the existing Turnstile site key with the action `charity_email_signin`. `EMAIL_PROVIDER=log` prints codes to the console for local development only and refuses to start on Render or with `NODE_ENV=production`.
+
+Reviewer workspace (`/review`, not indexed, not in the sitemap): the reviewer pastes a token with the `applications:review` scope. The page keeps it only in that tab's `sessionStorage` and signs out after 30 minutes idle; the API checks it against the SHA-256 hash in `API_TOKENS_JSON` (no token is `401`, a token without the scope is `403`). Create one with `npm run reviewer:token -- <reviewer-id>`: it prints the token once and the matching `API_TOKENS_JSON` entry (hash only) and writes nothing to disk. A charity can be marked `verified` only after every VeriChar Verified checklist item is complete (fresh IRS EO BMF, Publication 78, automatic revocation, and OFAC SDN screen; Charity Portal wallet proof; and six recorded reviewer checks with https evidence links), and every decision is kept in an audit trail with encrypted notes.
+
+Public datasets: `npm run registry:sync [-- --datasets ofac_sdn,pub78,auto_revocation,eo_bmf] [--no-rescreen]` downloads the official IRS and OFAC files into Postgres (streamed; peak memory about 270 MB for all four), records source URLs, last-modified values, and SHA-256 checksums, keeps the previous snapshot if any file fails, and then re-screens every verified charity. The same refresh runs from the Datasets tab in `/review`. A re-screen never deletes or un-verifies anything: a new adverse result flags the charity, which hides it and its needs from the public and pauses need listing until a reviewer clears the flag with a note.
 
 ## Configuration
 
@@ -165,11 +194,14 @@ All settings are environment variables. See [`backend/.env.example`](./backend/.
 | Variable | Purpose | Secret |
 |---|---|---|
 | `XRPL_WS_URL` | XRPL WebSocket endpoint. Must be `wss:` and an allowlisted **Testnet** host, or the API refuses to start. | No |
-| `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. | Hashes only |
+| `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. Set in the dashboard (`sync: false`); generate reviewer entries with `npm run reviewer:token -- <id>`. | Hashes only |
 | `API_CORS_ORIGINS` | Exact HTTPS origins allowed to call the API from a browser. | No |
 | `DATABASE_URL`, `DATABASE_SSL` | PostgreSQL connection (TLS with certificate verification by default). | Yes |
 | `APPLICATION_DATA_KEY` | 32-byte hex key for AES-256-GCM encryption of applicant data. | Yes |
-| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile server secret for the intake form. | Yes |
+| `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile server secret for the intake form and the Charity Portal email-code form. | Yes |
+| `XAMAN_API_KEY`, `XAMAN_API_SECRET` | Optional. Xaman Developer Console app credentials for one-tap Charity Portal sign-in. Both or neither; unset = manual signature flow only. | Yes |
+| `CHARITY_PORTAL_URL` | Optional. Where Xaman returns the phone after signing (default `https://verichar.net/charity`). | No |
+| `EMAIL_PROVIDER`, `EMAIL_FROM`, `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` | Optional. Charity Portal email sign-in codes. Off unless `EMAIL_PROVIDER=cloudflare`; `log` is for local development only. | Token: yes |
 | `RATE_LIMIT_*` | Optional rate-limit tuning. | No |
 
 ## Security and vulnerability disclosure
