@@ -1,0 +1,396 @@
+<p align="center"><img src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
+
+# Hard Questions, Straight Answers
+
+**Known hurdles for verifiable charity on the XRP Ledger, and how VeriChar addresses each one.**
+
+Brianne Salato — Founder and Architect, VeriChar.Net · December 5, 2026 · Draft · published at [verichar.net/hurdles](https://verichar.net/hurdles)
+
+Anyone who looks hard at charity on a blockchain asks the same questions. This page states each one fairly and answers it from what VeriChar's code, tests, and documents actually show. Every answer carries a status label, so you can see what is built, what is waiting on someone else, and what is still open.
+
+> **VeriChar is a Testnet prototype.** The public giving experience is a simulation. No real donations or Mainnet funds are processed, and all four product doors (accept donations, mark a charity verified, issue tax receipts, submit ledger transactions) are closed in the code. This page is **not legal, tax, financial, or investment advice.**
+
+## The short version
+
+- **Nobody holds the money.** A donor locks a gift in a native XRP Ledger escrow from their own wallet. VeriChar never holds funds, keys, or the release secret, and never co-signs.
+- **Proof comes before payment.** The vendor is paid only after two independent confirmations agree. If they do not, nothing is released and the donor's money returns after the escrow's expiry date.
+- **Vendors are paid by completing the data.** The vendor gets paid only by submitting complete, matching order and delivery data, and can see the money locked on the public ledger before it ships.
+- **VeriChar produces the records. You file them.** Auditable records built for tax and audit use go to donors, charities, and their accountants. VeriChar does not file with the IRS, does not issue tax receipts, and does not give tax advice.
+
+## Status labels
+
+| Label | Meaning |
+|---|---|
+| **Addressed by design** | The mechanism is built into the architecture and has been exercised on XRP Ledger Testnet or is a published design rule. |
+| **Path defined, waiting on an external party** | The path is written down. The next step needs someone outside VeriChar: an auditor, an oracle partner, Ripple, an on-ramp, or a vendor. |
+| **Open, under legal review** | This is a legal question. VeriChar makes no claim until qualified counsel has answered it in writing. |
+| **Open design question** | Not decided yet. VeriChar says so rather than guessing. |
+
+## At a glance
+
+| Question | Status |
+|---|---|
+| [A blockchain can't see a package arrive. How does VeriChar verify delivery?](#last-mile-verification) | Addressed by design |
+| [Nonprofits and vendors don't want to deal with crypto. Isn't that a barrier?](#crypto-friction) | Path defined, waiting on an external party |
+| [What records does VeriChar produce for taxes and audits, and who files them?](#audit-ready-records) | Addressed by design |
+| [Is a gift tax-deductible? What about "dominion and control"?](#tax-deductibility) | Open, under legal review |
+| [Charities need unrestricted money for overhead. Doesn't item-by-item giving hurt them?](#restricted-giving-vs-overhead) | Addressed by design |
+| [Why would a vendor go to the trouble of submitting all that data?](#vendor-incentive) | Addressed by design |
+| [Is VeriChar a money transmitter or a custodian?](#money-transmitter) | Open, under legal review |
+| [Does VeriChar need charitable-solicitation registration?](#charitable-solicitation) | Open, under legal review |
+| [How does VeriChar keep fake charities out?](#fake-charities) | Addressed by design |
+| [How does VeriChar keep sanctioned parties out?](#sanctions-screening) | Path defined, waiting on an external party |
+| [Does anything personal go on the blockchain?](#privacy-on-chain) | Addressed by design |
+| [What happens if the vendor never delivers, or fakes it?](#vendor-never-delivers) | Addressed by design |
+| [Can donated money get stuck?](#funds-stuck) | Addressed by design |
+| [Who are the oracles, and what if they collude or get hacked?](#who-are-the-oracles) | Path defined, waiting on an external party |
+| [What if XRP's price moves while the money is locked?](#price-volatility) | Path defined, waiting on an external party |
+| [Are small gifts practical?](#minimum-gift) | Open design question |
+| [What does VeriChar cost, and how does it make money?](#business-model) | Addressed by design |
+| [Is VeriChar live? Can I donate today?](#is-it-live) | Path defined, waiting on an external party |
+| [Has the code been independently audited?](#security-audit) | Path defined, waiting on an external party |
+| [Can this scale beyond a handful of vendors?](#scale-vendor-onboarding) | Path defined, waiting on an external party |
+| [How can I check any of this instead of taking VeriChar's word for it?](#verify-it-yourself) | Addressed by design |
+
+
+## The four questions we hear most
+
+<a id="last-mile-verification"></a>
+### A blockchain can't see a package arrive. How does VeriChar verify delivery?
+
+**Status: Addressed by design.**
+
+**The concern.** A ledger only knows what it is told. If the proof of delivery is wrong or faked, the payment is wrong, and the "last mile" is where charity fraud actually happens.
+
+That is correct, and VeriChar does not pretend otherwise. It does not release money on one party's word. A release needs **two independent confirmations**, and VeriChar operates neither of them.
+
+- **Larger vendors (Tier 1).** The vendor's own order and delivery system, and an independent delivery feed such as carrier tracking, each sign a short statement that this order, for this escrow, was delivered.
+- **Small and local vendors (Tier 2).** The vendor hashes its own delivery evidence (invoice, receipt, delivery confirmation) on its own device and signs the list of hashes with its XRPL wallet. The receiving charity, or an independent verifier, countersigns that the goods arrived. The raw files never leave the vendor.
+
+Each statement is tied to one escrow, expires within 24 hours, and cannot be reused. If the two confirmations disagree, or never arrive, nothing is released and the donor's money returns after the escrow's expiry date. Each step leaves a hash-only record on the public ledger.
+
+Human trust does not disappear. It shrinks: from "trust the charity with the whole gift" to "two separate parties would have to collude, and leave a public trail, to push a false delivery through."
+
+**What is still open.** A valid signature proves who signed what. It does not prove the signer told the truth. Production oracle operators are not yet chosen (see "Who are the oracles?" below), and invoice and delivery verification against real vendors is not live.
+
+*Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Architectural Statement](ARCHITECTURAL_STATEMENT.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
+
+<a id="crypto-friction"></a>
+### Nonprofits and vendors don't want to deal with crypto. Isn't that a barrier?
+
+**Status: Path defined, waiting on an external party.**
+
+**The concern.** Most charities and small vendors have no wallets, no exchange accounts, and no appetite for price swings. Requiring crypto limits who can take part.
+
+VeriChar puts the crypto step on the party best placed to handle it, the donor, and keeps it away from the charity entirely.
+
+- **Charities never touch crypto.** A charity lists a need and confirms delivery. The money goes from the donor's escrow straight to the vendor, so the charity never receives, holds, or spends the funds.
+- **Donors can start from a card or bank account.** Through an on-ramp the donor chooses, funds arrive in the donor's own wallet, and the donor signs the escrow. Donors who already hold RLUSD or another XRPL token can convert inside their own wallet.
+- **Vendors need an XRPL address to be paid.** This is the real friction, and VeriChar says so plainly. Today a vendor receives XRP, and VeriChar does not provide an off-ramp. The planned fix is paying vendors in RLUSD, a dollar stablecoin the ledger can escrow once Ripple's issuer setting allows it (see the price-swings question below).
+
+**What is still open.** The card and bank adapters are built and tested on Testnet but are not switched on, and no partnership with MoonPay, Coinbase, or Xaman is claimed. Paying vendors in a stable currency waits on Ripple's RLUSD issuer. Real donations are closed in the code until counsel signs off.
+
+*Where to check:* [Donation rails](DONATION_RAILS.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+
+<a id="audit-ready-records"></a>
+### What records does VeriChar produce for taxes and audits, and who files them?
+
+**Status: Addressed by design.**
+
+**The concern.** Donors, charities, and corporate giving teams need paperwork that stands up to an auditor or the IRS. Someone has to produce it, and someone has to file it.
+
+VeriChar produces the records. Donors, charities, and their accountants file them. **VeriChar does not submit anything to the IRS, does not issue tax receipts, is not a donor-advised fund, and does not claim to be a 501(c)(3).** The "issue a tax receipt" function is closed in the code and answers `403 compliance_closed`.
+
+What the records contain, for each gift:
+
+- the charity's name and EIN and the result of its check against IRS public records (Exempt Organizations Business Master File, Publication 78, and the automatic-revocation list),
+- the itemized need, the named vendor, and the amount,
+- the escrow creation, release, or cancellation transaction hashes and timestamps on the public ledger,
+- the vendor's proof of delivery as confirmed under the two-tier rules, and the hash-only audit memo attached to the transaction, which commits to the off-chain record of that verification.
+
+The Corporate & Enterprise Analytics Portal's **IRS & Compliance** tab shows each charity's IRS status and latest Form 990 year and builds an **IRS / board audit packet**: a structured CSV of every grant plus a JSON summary with transaction hashes, timestamps, EINs, verification tiers, IRS status, and the giving-policy hash. The charity, not VeriChar, issues the donor's acknowledgment. This is not tax advice, and it is not an IRS determination of anything.
+
+**What is still open.** The export schema and portal are built and exercised against Testnet, sandbox, and imported data. They have not run against live donations, because there are none yet. Whether a particular record satisfies a particular filing requirement is for the donor's or charity's tax adviser.
+
+*Where to check:* [Enterprise analytics portal](https://verichar.net/enterprise), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Legal and audit briefing](LEGAL_AND_AUDIT_BRIEFING.md)
+
+<a id="tax-deductibility"></a>
+### Is a gift tax-deductible? What about "dominion and control"?
+
+**Status: Open, under legal review.**
+
+**The concern.** A gift generally has to be complete, with the donor giving up control, before it can be deducted. An escrow that can refund the donor after an expiry date raises the question of whether the gift is complete when the escrow is created, or only when the vendor is paid.
+
+This is a real tax-law question, and VeriChar does not claim an answer.
+
+What the design does: the charity decides the need, names the vendor and price, and confirms delivery. The money is paid to the vendor for that listed need and never passes through the charity or VeriChar. Needs are listed as organizational or program needs, not earmarks for named individuals, because earmarking can affect deductibility.
+
+What the design does not do: decide when the gift is complete. VeriChar's current guidance in the white paper is that the charity's acknowledgment should reflect completed fulfillment, not merely the opening of an escrow. The completed-gift question (when does a gift count, what happens if the escrow cancels, does paying a vendor still count as a gift to a qualified charity) is the first question in the packet prepared for tax counsel.
+
+Until a tax attorney has answered in writing, VeriChar makes no claim that any gift is deductible, real donations stay switched off in the code, and the charity's own tax adviser should decide what it tells donors.
+
+**What is still open.** No legal opinion has been obtained and no counsel is engaged. VeriChar will not publish a deductibility claim before one exists.
+
+*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+
+<a id="restricted-giving-vs-overhead"></a>
+### Charities need unrestricted money for overhead. Doesn't item-by-item giving hurt them?
+
+**Status: Addressed by design.**
+
+**The concern.** Nonprofits often say restricted gifts are hard to use and that operating costs are what they most need funded.
+
+VeriChar does not try to replace every kind of giving. Unrestricted gifts and general operating support keep flowing through the channels charities already use. VeriChar is built for the other kind of gift: a specific, provable need, which is where donors tend to trust least and where verification adds the most.
+
+A need is not limited to program supplies. The design allows **organizational needs** as well as program needs, so an operating cost with a named vendor and an itemized invoice can be listed. Payroll is the clear exception. There is no vendor delivery to prove, and VeriChar does not pretend otherwise.
+
+**What is still open.** No charity has used this yet, and no charity partnership is claimed.
+
+*Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+
+<a id="vendor-incentive"></a>
+### Why would a vendor go to the trouble of submitting all that data?
+
+**Status: Addressed by design.**
+
+**The concern.** Verification only works if vendors take part. If supplying order and delivery data is extra work with no payoff, vendors will skip it.
+
+Because the data is how the vendor gets paid. The vendor is the only party a VeriChar gift can pay, and payment releases only after the vendor's order and delivery data is complete and matches the escrow. The party with the most to gain from complete paperwork is the party that has to produce it.
+
+Three more things work in the vendor's favor:
+
+- **The money is locked before the vendor ships.** The vendor can see on the public ledger that the funds exist and are payable only to it.
+- **No chargebacks.** After the escrow is finished there is no card-style chargeback.
+- **0% platform fee.** Vendors pay only the network fee, a fraction of a penny.
+
+**What is still open.** This is an incentive design, not a track record. No vendor has agreed to anything, and no vendor relationship is claimed. The first vendor integration is on the roadmap.
+
+*Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Architectural Statement](ARCHITECTURAL_STATEMENT.md)
+
+
+## Money, licensing, and the law
+
+<a id="money-transmitter"></a>
+### Is VeriChar a money transmitter or a custodian?
+
+**Status: Open, under legal review.**
+
+**The concern.** Companies that hold or move other people's money usually need licenses. A charity platform that does either takes on that burden.
+
+VeriChar is designed so there is no money to hold. The donor creates the escrow from their own wallet, the destination is the vendor, and the ledger itself locks the funds. VeriChar never holds funds, private keys, or the release secret, never co-signs, and only prepares unsigned requests. The code rejects any escrow whose owner or destination is a VeriChar-controlled address, and no endpoint accepts or returns a signing seed.
+
+The posture VeriChar asks counsel to test is that of a software provider whose users keep total independent control of the value, consistent with the approach in FinCEN guidance FIN-2019-G001 and with a software-only role under the Illinois Digital Assets and Consumer Protection Act (205 ILCS 731).
+
+**What is still open.** Whether a regulator agrees depends on the final control model and is a question for fintech counsel. No opinion has been obtained, no counsel is engaged, and no license or exemption is claimed. The questions are public.
+
+*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md), [Legal and audit briefing](LEGAL_AND_AUDIT_BRIEFING.md)
+
+<a id="charitable-solicitation"></a>
+### Does VeriChar need charitable-solicitation registration?
+
+**Status: Open, under legal review.**
+
+**The concern.** States regulate who may solicit gifts for charity, and some treat businesses that promote a charity's cause as fundraisers or commercial co-venturers, even without taking a fee.
+
+That is an open legal question, starting with Illinois (the Solicitation for Charity Act, 225 ILCS 460, and the Charitable Trust Act, 760 ILCS 55) and then other states. VeriChar charges a 0% platform fee and never holds donated principal, but it does not assume that settles the registration question. Today the giving flow is a simulation and no real gift is solicited or accepted.
+
+**What is still open.** Counsel has not reviewed this. Which states to analyze first, and what would trigger registration, are in the packet prepared for counsel.
+
+*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md)
+
+<a id="fake-charities"></a>
+### How does VeriChar keep fake charities out?
+
+**Status: Addressed by design.**
+
+**The concern.** Anyone can claim to be a charity. A platform that lists needs has to check who is really behind them.
+
+Only verified 501(c)(3) organizations can list needs. The check reads official snapshots of the IRS Exempt Organizations Business Master File, IRS Publication 78, and the IRS automatic-revocation list, and it **fails closed**: a missing dataset, no match, a non-501(c)(3) subsection, or an active revocation makes the organization ineligible. Each snapshot is SHA-256 hashed so the decision can be reproduced. Passing organizations receive a short-lived on-ledger credential (31 days by default, 90 at most) that is revoked automatically when the check fails.
+
+Gifts also pay a named vendor for a specific listed need, not the charity's bank account, so a fake charity would still need a real vendor to confirm a real delivery.
+
+**What is still open.** The credential is VeriChar's dated statement about public records. It is not an IRS determination. Sign-off by counsel or a tax adviser on the verification process is still pending.
+
+*Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
+
+<a id="sanctions-screening"></a>
+### How does VeriChar keep sanctioned parties out?
+
+**Status: Path defined, waiting on an external party.**
+
+**The concern.** Charitable flows can be misused to move money to sanctioned people or addresses. Screening has to be real, current, and documented.
+
+The U.S. Treasury's OFAC sanctions list (SDN) is downloaded from official Treasury hosts only, and each file's SHA-256 is recorded so a decision can be reproduced. Charities, vendors, and their wallets are checked for name, alias, and listed XRP address matches, including the comments file where OFAC can overflow a listed address. The check fails closed, and a possible match is held for human review. It is never published as a legal finding. The download and a report-only re-screening runner were exercised against live Treasury data on December 1, 2026.
+
+**What is still open.** The scheduled production job is not created yet. IRS and SAM.gov downloads are not automated. Name matching is exact on normalized tokens, so it can miss spelling variants. Counsel has not reviewed the screening schedule or the record-retention period.
+
+*Where to check:* [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md), [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md)
+
+<a id="privacy-on-chain"></a>
+### Does anything personal go on the blockchain?
+
+**Status: Addressed by design.**
+
+**The concern.** A public ledger is permanent. Putting names, tax IDs, or documents on it would be an irreversible privacy problem.
+
+No. The audit memo VeriChar attaches to a transaction is hash-only: a code commit hash, a SHA-256 hash of a canonical off-chain record, and an event name. Personal data, keys, fulfillments, and preimages are never written on-chain, and nothing personal or secret is committed to the public code. Vendor evidence is hashed on the vendor's device and the raw files never leave it. Application fields collected on the waitlist are encrypted at rest with AES-256-GCM.
+
+A draft Privacy Policy and Terms of Use are published at [verichar.net/privacy](https://verichar.net/privacy) and [verichar.net/terms](https://verichar.net/terms).
+
+**What is still open.** The Privacy Policy and Terms are drafts pending legal review. No GDPR or CCPA review has been obtained, and the privacy readiness gate stays pending.
+
+*Where to check:* [Privacy data map](PRIVACY_DATA_MAP.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+
+
+## Delivery, risk, and the ledger
+
+<a id="vendor-never-delivers"></a>
+### What happens if the vendor never delivers, or fakes it?
+
+**Status: Addressed by design.**
+
+**The concern.** If money is committed and the goods never arrive, the donor has been defrauded, and a faked delivery scan looks the same as a real one.
+
+If the vendor never delivers, no proof arrives, nothing is released, and after the escrow's expiry date (`CancelAfter`, required on every escrow) **anyone** can submit the cancellation. The ledger returns 100% of the escrowed amount to the donor, never to the person who submitted the cancel and never to VeriChar. This was proven on Testnet on December 1, 2026: a third party cancelled an expired escrow and the full 5 XRP went back to the donor ([transaction](https://testnet.xrpl.org/transactions/F0CE46A884563E6BAD35BBAEB461908F8AB76D654ED75E054B7AA85056D99AA3)).
+
+If someone tries to fake a delivery, one party's scan is not enough. Both confirmations must agree and must be tied to that one escrow. If they disagree, the escrow stays locked and the donor's money returns at expiry.
+
+**What is still open.** Procedures for returns after a confirmed delivery and for disputed deliveries in production are still open design work. Two confirmations make a false release harder and publicly visible. They cannot make it impossible.
+
+*Where to check:* [December 1, 2026 Testnet drill record](OPS_DRILL_EVIDENCE_2026-12-01.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+
+<a id="funds-stuck"></a>
+### Can donated money get stuck?
+
+**Status: Addressed by design.**
+
+**The concern.** Funds locked in an escrow that never resolves would be worse than a failed gift.
+
+No escrow can be created without an expiry date. When it passes, anyone can cancel the escrow and the full amount returns to the donor, with no action needed from VeriChar. An escrow-expiry watchdog that finds expired escrows on the validated ledger is built and tested on Testnet.
+
+The tradeoff is that while an escrow is open, the money is committed. Nobody, including the donor, can spend it until delivery is confirmed or the expiry date passes. Each open escrow also counts toward the donor's XRP Ledger reserve until it is finished or cancelled.
+
+**What is still open.** No external uptime monitor, alert routing, or on-call owner is in place yet. Anyone can still submit the cancel without VeriChar.
+
+*Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
+
+<a id="who-are-the-oracles"></a>
+### Who are the oracles, and what if they collude or get hacked?
+
+**Status: Path defined, waiting on an external party.**
+
+**The concern.** If the two parties that confirm delivery are compromised or secretly aligned, the safeguard fails.
+
+The rules are written down and enforced in code. Neither oracle may be VeriChar, a VeriChar contractor, or an organization under VeriChar's common control, and the two must be independent of each other, with no shared keys or hardware. The release account needs both signatures (2-of-2) and its master key is disabled, so one signature alone is rejected by the ledger. The release secret is sealed with AES-256-GCM and its key is split in two, so neither oracle alone holds it. VeriChar never holds a signer key. A witnessed key-ceremony protocol and an incident-response runbook for a compromised key are drafted.
+
+Collusion would take two separate organizations working together, and the 2-of-2 approval is a public record on the ledger.
+
+**What is still open.** No oracle partner is engaged or claimed. No production signer key exists, and no key ceremony has been performed. A partner selection rubric is written, and the release path must not be used with real funds until two independent partners are in place.
+
+*Where to check:* [Oracle partner selection rubric](ORACLE_PARTNER_SELECTION_RUBRIC.md), [Key ceremony protocol](KEY_CEREMONY_PROTOCOL.md), [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md)
+
+<a id="price-volatility"></a>
+### What if XRP's price moves while the money is locked?
+
+**Status: Path defined, waiting on an external party.**
+
+**The concern.** A gift locked in a volatile asset can be worth more or less when it is released than when it was given.
+
+Today the escrow holds native XRP, so the dollar value of a gift can move between the day it is locked and the day the vendor is paid. Donors who start from dollars convert to XRP in their own wallet just before they sign, through a conversion that is bounded by a maximum spend and a 5% slippage cap.
+
+The fix is to keep the gift in RLUSD, Ripple's dollar stablecoin, for the whole lock. The XRP Ledger's token escrow feature (XLS-85) has been live on Mainnet since February 12, 2026. It only works for a token whose issuer allows trust-line locking, and **Ripple's RLUSD issuer has that setting off.** It was off when checked against the validated Mainnet ledger on December 5, 2026. VeriChar cannot change it. Once Ripple turns it on, and after VeriChar builds and tests issuer-flag checks, vendors can be paid in dollars with no price swing.
+
+**What is still open.** VeriChar has not implemented token escrow yet. The timing of Ripple's setting is not VeriChar's to promise.
+
+*Where to check:* [Donation rails](DONATION_RAILS.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+
+<a id="minimum-gift"></a>
+### Are small gifts practical?
+
+**Status: Open design question.**
+
+**The concern.** Every on-ledger action has a cost. Very small gifts could be eaten by fees.
+
+Network fees are fractions of a penny, so they are not the constraint. The constraint is the XRP Ledger's owner reserve: each open escrow counts toward the donor's reserve (about 0.2 XRP per object, subject to validator fee voting) until it is finished or cancelled. The reserve is held, not spent, but it sets a practical floor on gift size. VeriChar's design is to set a minimum gift size from measured costs instead of accepting gifts that cannot settle efficiently.
+
+**What is still open.** The minimum gift size is not set.
+
+*Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+
+
+## Status, scale, and how to check
+
+<a id="business-model"></a>
+### What does VeriChar cost, and how does it make money?
+
+**Status: Addressed by design.**
+
+**The concern.** A free platform has to be paid for somehow, and the answer can change how it treats donors, charities, and vendors.
+
+Donors, charities, and vendors pay a **0% platform fee**. Only the network fee applies, a fraction of a penny. VeriChar is designed to be paid by the optional tools around the giving trail: the Corporate & Enterprise Analytics Portal for audit-ready CSR and ESG reporting, and donations to VeriChar itself. A default percentage fee on vendor payouts and any pooling of donor funds were considered and rejected. Yield for Good remains a roadmap idea that would turn on only after a safety record and independent audit and legal sign-off, and VeriChar promises no yield.
+
+**What is still open.** The portal is built and live at [verichar.net/enterprise](https://verichar.net/enterprise) with labeled sample data. No customers, bookings, or revenue are claimed.
+
+*Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Enterprise analytics portal](https://verichar.net/enterprise)
+
+<a id="is-it-live"></a>
+### Is VeriChar live? Can I donate today?
+
+**Status: Path defined, waiting on an external party.**
+
+**The concern.** Many blockchain projects describe products that do not exist yet. People need to know what is real.
+
+No. VeriChar is a working prototype on the XRP Ledger **Testnet**. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Every Mainnet API path answers `404 network_unavailable`, and the four product doors (accept a donation, mark a charity verified, issue a tax receipt, submit a ledger transaction) are closed in the code.
+
+The readiness checklist has 19 gates. **8 are verified and 11 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, oracle partners, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.
+
+**What is still open.** Every pending gate is listed by name in the readiness checklist.
+
+*Where to check:* [Mainnet readiness checklist](MAINNET_READINESS.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+
+<a id="security-audit"></a>
+### Has the code been independently audited?
+
+**Status: Path defined, waiting on an external party.**
+
+**The concern.** Escrow and signing code that handles other people's money needs outside review before anyone should trust it.
+
+Not yet. No independent security audit or penetration test has been started, and no auditor is engaged. An audit scope packet and an outreach template are written so an auditor can start from the real architecture. The backend has an automated test suite of **451 of 451 tests passing (106 suites)** as of December 5, 2026, including live XRP Ledger Testnet checks. Tests are not a substitute for an independent audit, and VeriChar does not present them as one.
+
+**What is still open.** The independent audit and the penetration test are both required before Mainnet and neither has begun.
+
+*Where to check:* [Security audit scope](SECURITY_AUDIT_SCOPE.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
+
+<a id="scale-vendor-onboarding"></a>
+### Can this scale beyond a handful of vendors?
+
+**Status: Path defined, waiting on an external party.**
+
+**The concern.** A model that needs custom work for every vendor will not reach the long tail of local suppliers where much of charity spending happens.
+
+The two tiers are built for this. Large vendors that already have digital order and delivery data connect through Tier 1. A small vendor needs only an XRPL wallet and its own records through Tier 2: it hashes its invoice, receipt, and delivery confirmation on its own device and signs the hashes, and the charity countersigns. Vendors with public-record checks (state registration, SAM.gov, OFAC, domain, and wallet-ownership proof) can be marked VeriChar Verified by an automated, fail-closed check.
+
+**What is still open.** Scale is unproven. No vendor relationship is claimed, and the first vendor integration is on the roadmap.
+
+*Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+
+<a id="verify-it-yourself"></a>
+### How can I check any of this instead of taking VeriChar's word for it?
+
+**Status: Addressed by design.**
+
+**The concern.** Claims about transparency should be checkable by the people they are made to.
+
+The code is open source under the Apache License 2.0 at [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net). The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim.
+
+**What is still open.** Testnet proves the mechanics, not production safety.
+
+*Where to check:* [December 1, 2026 Testnet drill record](OPS_DRILL_EVIDENCE_2026-12-01.md), [Mainnet readiness checklist](MAINNET_READINESS.md), [README](README.md)
+
+---
+
+The backend test suite reports **462/462 tests passing** (107 suites) as of December 5, 2026, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test`, including live XRP Ledger Testnet checks. That shows the mechanics work on Testnet. It is not a security audit, a legal opinion, or Mainnet certification.
+
+This page invents no customers, partners, traction, or legal conclusions. If an answer here ever differs from the [white paper](verichar-whitepaper-v0.9.3.md) or the [Mainnet readiness checklist](MAINNET_READINESS.md), those documents and the live readiness API control, and this page will be corrected.
+
+Questions or corrections: [VeriChar@proton.me](mailto:VeriChar@proton.me) · [@vericharonchain](https://x.com/vericharonchain) · [verichar.net](https://verichar.net)
