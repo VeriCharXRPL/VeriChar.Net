@@ -9,14 +9,21 @@
  *     migrations/004_charity_portal.sql, safe across several API instances.
  *
  * Interface (records use camelCase; drops are decimal strings):
- *   createSession({ tokenHash, applicationId, address, expiresAt })   -> Promise<void>
- *   getSession(tokenHash, nowMs)              -> Promise<{ applicationId, address, expiresAt }|null>
+ *   createSession({ tokenHash, applicationId, address, expiresAt, authMethod })   -> Promise<void>
+ *   getSession(tokenHash, nowMs)              -> Promise<{ applicationId, address, expiresAt, authMethod }|null>
  *   revokeSession(tokenHash, nowMs)           -> Promise<boolean>
  *   listNeedsForCharity(applicationId)        -> Promise<NeedRecord[]>
- *   createNeed(record, actor, { maxOpen, nowMs }) -> Promise<NeedRecord|{ limit: true }>
- *   updateNeed(id, applicationId, fields, actor, nowMs) -> Promise<NeedRecord|null|{ conflict, status }>
+ *   createNeed(record, actor, { maxOpen, maxDrafts, draft, nowMs }) -> Promise<NeedRecord|{ limit: true }>
+ *   updateNeed(id, applicationId, fields, actor, nowMs, { statuses }) -> Promise<NeedRecord|null|{ conflict, status }>
  *   withdrawNeed(id, applicationId, actor, nowMs)       -> Promise<NeedRecord|null|{ conflict, status }>
+ *   publishNeed(id, applicationId, actor, { maxOpen, nowMs }) -> Promise<NeedRecord|null|{ conflict, status }|{ limit: true }>
  *   listPublicNeeds({ nowMs, charityId })     -> Promise<Array<NeedRecord & { charity }>>
+ *   createXamanRequest(record) / getXamanRequest(id) / finishXamanRequest(id, outcome, nowMs) -> boolean
+ *   countEmailCodes(emailHash, sinceMs) / createEmailCode(record) / attemptEmailCode(emailHash, nowMs, maxAttempts)
+ *   consumeEmailCode(id, nowMs) -> boolean
+ * `actor` is the session's XRPL account (string) or { account, method } where method is
+ * 'wallet' or 'email'; it is written to the append-only need event log.
+ * Drafts are private: never in listPublicNeeds and not counted toward the open-need cap.
  * A need is public only while it is open and unexpired AND its charity application is
  * verified with an approved public directory listing.
  */
@@ -25,7 +32,7 @@ const { Pool } = require('pg');
 
 const NEED_COLUMNS = `id, application_id, status, item, quantity, unit_price_drops::text AS unit_price_drops,
   total_drops::text AS total_drops, currency, vendor_name, vendor_address, vendor_destination_tag,
-  description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at`;
+  description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at, published_at`;
 
 const NEED_COLUMNS_N = NEED_COLUMNS.split(',').map((c) => `n.${c.trim()}`).join(', ');
 
@@ -50,6 +57,27 @@ function needFromRow(row) {
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
     withdrawnAt: iso(row.withdrawn_at),
+    publishedAt: iso(row.published_at),
+  };
+}
+
+function actorOf(actor) {
+  if (actor && typeof actor === 'object') return { account: actor.account, method: actor.method === 'email' ? 'email' : 'wallet' };
+  return { account: actor, method: 'wallet' };
+}
+
+function xamanRequestFromRow(row) {
+  return {
+    id: row.id,
+    secretHash: row.secret_hash,
+    payloadUuid: row.payload_uuid,
+    nonce: row.nonce,
+    messageHash: row.message_hash,
+    issuedAt: iso(row.issued_at),
+    ein: { data: row.ein_data, nonce: row.ein_nonce, authTag: row.ein_auth_tag },
+    expiresAt: iso(row.expires_at),
+    consumedAt: iso(row.consumed_at),
+    outcome: row.outcome || null,
   };
 }
 
@@ -64,6 +92,8 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
   const sessions = new Map();
   const needs = new Map();
   const events = [];
+  const xamanRequests = new Map();
+  const emailCodes = new Map();
   const clone = (r) => ({ ...r });
 
   function isOpen(record, nowMs) {
@@ -72,16 +102,17 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
 
   return {
     kind: 'memory',
-    async createSession({ tokenHash, applicationId, address, expiresAt }) {
+    async createSession({ tokenHash, applicationId, address, expiresAt, authMethod = 'wallet' }) {
       const nowMs = now();
       for (const [hash, s] of sessions) if (Date.parse(s.expiresAt) < nowMs) sessions.delete(hash);
       if (sessions.has(tokenHash)) throw new Error('session already exists');
-      sessions.set(tokenHash, { applicationId, address, expiresAt: iso(expiresAt), revokedAt: null });
+      if (!['wallet', 'email'].includes(authMethod)) throw new Error('invalid auth method');
+      sessions.set(tokenHash, { applicationId, address, expiresAt: iso(expiresAt), revokedAt: null, authMethod });
     },
     async getSession(tokenHash, nowMs = now()) {
       const s = sessions.get(tokenHash);
       if (!s || s.revokedAt || Date.parse(s.expiresAt) <= nowMs) return null;
-      return { applicationId: s.applicationId, address: s.address, expiresAt: s.expiresAt };
+      return { applicationId: s.applicationId, address: s.address, expiresAt: s.expiresAt, authMethod: s.authMethod };
     },
     async revokeSession(tokenHash, nowMs = now()) {
       const s = sessions.get(tokenHash);
@@ -95,33 +126,96 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
         .map(clone);
     },
-    async createNeed(record, actor, { maxOpen, nowMs = now() } = {}) {
-      const open = [...needs.values()].filter((n) => n.applicationId === record.applicationId && isOpen(n, nowMs));
-      if (Number.isInteger(maxOpen) && open.length >= maxOpen) return { limit: true };
+    async createNeed(record, actor, { maxOpen, maxDrafts, draft = false, nowMs = now() } = {}) {
+      const { account, method } = actorOf(actor);
+      const mine = [...needs.values()].filter((n) => n.applicationId === record.applicationId);
+      if (draft) {
+        if (Number.isInteger(maxDrafts) && mine.filter((n) => n.status === 'draft').length >= maxDrafts) return { limit: true };
+      } else if (Number.isInteger(maxOpen) && mine.filter((n) => isOpen(n, nowMs)).length >= maxOpen) {
+        return { limit: true };
+      }
       const at = iso(nowMs);
-      const stored = { ...record, status: 'open', createdAt: at, updatedAt: at, withdrawnAt: null };
+      const stored = { ...record, status: draft ? 'draft' : 'open', createdAt: at, updatedAt: at, withdrawnAt: null, publishedAt: draft ? null : at };
       needs.set(record.id, stored);
-      events.push({ needId: record.id, action: 'created', actor, at });
+      events.push({ needId: record.id, action: 'created', actor: account, method, at });
       return clone(stored);
     },
-    async updateNeed(id, applicationId, fields, actor, nowMs = now()) {
+    async updateNeed(id, applicationId, fields, actor, nowMs = now(), { statuses = ['open', 'draft'] } = {}) {
+      const { account, method } = actorOf(actor);
       const n = needs.get(id);
       if (!n || n.applicationId !== applicationId) return null;
-      if (!isOpen(n, nowMs)) return { conflict: true, status: n.status === 'open' ? 'expired' : n.status };
+      if (!statuses.includes(n.status)) return { conflict: true, status: n.status };
+      if (n.status === 'open' && !isOpen(n, nowMs)) return { conflict: true, status: 'expired' };
       for (const key of EDITABLE) if (Object.hasOwn(fields, key)) n[key] = fields[key];
       n.updatedAt = iso(nowMs);
-      events.push({ needId: id, action: 'updated', actor, at: n.updatedAt });
+      events.push({ needId: id, action: 'updated', actor: account, method, at: n.updatedAt });
       return clone(n);
     },
     async withdrawNeed(id, applicationId, actor, nowMs = now()) {
+      const { account, method } = actorOf(actor);
       const n = needs.get(id);
       if (!n || n.applicationId !== applicationId) return null;
-      if (n.status !== 'open') return { conflict: true, status: n.status };
+      if (n.status !== 'open' && n.status !== 'draft') return { conflict: true, status: n.status };
       n.status = 'withdrawn';
       n.withdrawnAt = iso(nowMs);
       n.updatedAt = n.withdrawnAt;
-      events.push({ needId: id, action: 'withdrawn', actor, at: n.withdrawnAt });
+      events.push({ needId: id, action: 'withdrawn', actor: account, method, at: n.withdrawnAt });
       return clone(n);
+    },
+    async publishNeed(id, applicationId, actor, { maxOpen, nowMs = now() } = {}) {
+      const { account, method } = actorOf(actor);
+      const n = needs.get(id);
+      if (!n || n.applicationId !== applicationId) return null;
+      if (n.status !== 'draft') return { conflict: true, status: n.status };
+      if (Date.parse(n.listingExpiresAt) <= nowMs) return { conflict: true, status: 'expired' };
+      const open = [...needs.values()].filter((x) => x.applicationId === applicationId && isOpen(x, nowMs));
+      if (Number.isInteger(maxOpen) && open.length >= maxOpen) return { limit: true };
+      n.status = 'open';
+      n.publishedAt = iso(nowMs);
+      n.updatedAt = n.publishedAt;
+      events.push({ needId: id, action: 'published', actor: account, method, at: n.publishedAt });
+      return clone(n);
+    },
+    async createXamanRequest(record) {
+      if (xamanRequests.has(record.id)) throw new Error('request already exists');
+      const nowMs = now();
+      for (const [key, r] of xamanRequests) if (Date.parse(r.expiresAt) < nowMs - 86_400_000) xamanRequests.delete(key);
+      xamanRequests.set(record.id, { ...record, expiresAt: iso(record.expiresAt), issuedAt: iso(record.issuedAt), consumedAt: null, outcome: null });
+    },
+    async getXamanRequest(id) {
+      const r = xamanRequests.get(id);
+      return r ? { ...r } : null;
+    },
+    async finishXamanRequest(id, outcome, nowMs = now()) {
+      const r = xamanRequests.get(id);
+      if (!r || r.consumedAt) return false;
+      r.consumedAt = iso(nowMs);
+      r.outcome = outcome;
+      return true;
+    },
+    async countEmailCodes(emailHash, sinceMs) {
+      return [...emailCodes.values()].filter((c) => c.emailHash === emailHash && Date.parse(c.createdAt) > sinceMs).length;
+    },
+    async createEmailCode(record) {
+      const nowMs = now();
+      for (const c of emailCodes.values()) if (c.emailHash === record.emailHash && !c.consumedAt) c.consumedAt = iso(nowMs);
+      for (const [key, c] of emailCodes) if (Date.parse(c.expiresAt) < nowMs - 86_400_000) emailCodes.delete(key);
+      emailCodes.set(record.id, { ...record, expiresAt: iso(record.expiresAt), createdAt: iso(record.createdAt ?? nowMs), attempts: 0, consumedAt: null });
+    },
+    /** Counts one try against the newest live code and returns it, or null. */
+    async attemptEmailCode(emailHash, nowMs, maxAttempts) {
+      const live = [...emailCodes.values()]
+        .filter((c) => c.emailHash === emailHash && !c.consumedAt && Date.parse(c.expiresAt) > nowMs)
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+      if (!live || live.attempts >= maxAttempts) return null;
+      live.attempts += 1;
+      return { id: live.id, applicationId: live.applicationId, codeHash: live.codeHash, attempts: live.attempts };
+    },
+    async consumeEmailCode(id, nowMs = now()) {
+      const c = emailCodes.get(id);
+      if (!c || c.consumedAt) return false;
+      c.consumedAt = iso(nowMs);
+      return true;
     },
     async listPublicNeeds({ nowMs = now(), charityId = null } = {}) {
       const out = [];
@@ -176,23 +270,28 @@ function createPgCharityPortalStore({ pool } = {}) {
 
   return {
     kind: 'postgres',
-    async createSession({ tokenHash, applicationId, address, expiresAt }) {
+    async createSession({ tokenHash, applicationId, address, expiresAt, authMethod = 'wallet' }) {
       const db = getPool();
       await db.query('DELETE FROM charity_sessions WHERE expires_at < now() - interval \'1 day\'');
       await db.query(
-        `INSERT INTO charity_sessions (token_hash, application_id, xrpl_account, expires_at)
-         VALUES ($1, $2, $3, $4)`,
-        [tokenHash, applicationId, address, iso(expiresAt)]
+        `INSERT INTO charity_sessions (token_hash, application_id, xrpl_account, expires_at, auth_method)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [tokenHash, applicationId, address, iso(expiresAt), authMethod]
       );
     },
     async getSession(tokenHash, nowMs = Date.now()) {
       const { rows } = await getPool().query(
-        `SELECT application_id, xrpl_account, expires_at FROM charity_sessions
+        `SELECT application_id, xrpl_account, expires_at, auth_method FROM charity_sessions
          WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2`,
         [tokenHash, iso(nowMs)]
       );
       if (!rows[0]) return null;
-      return { applicationId: rows[0].application_id, address: rows[0].xrpl_account, expiresAt: iso(rows[0].expires_at) };
+      return {
+        applicationId: rows[0].application_id,
+        address: rows[0].xrpl_account,
+        expiresAt: iso(rows[0].expires_at),
+        authMethod: rows[0].auth_method,
+      };
     },
     async revokeSession(tokenHash, nowMs = Date.now()) {
       const { rowCount } = await getPool().query(
@@ -208,11 +307,18 @@ function createPgCharityPortalStore({ pool } = {}) {
       );
       return rows.map(needFromRow);
     },
-    async createNeed(record, actor, { maxOpen, nowMs = Date.now() } = {}) {
+    async createNeed(record, actor, { maxOpen, maxDrafts, draft = false, nowMs = Date.now() } = {}) {
+      const { account, method } = actorOf(actor);
       return inTransaction(async (client) => {
         // Serialize creates per charity so the open-need cap cannot be raced.
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`charity_needs:${record.applicationId}`]);
-        if (Number.isInteger(maxOpen)) {
+        if (draft && Number.isInteger(maxDrafts)) {
+          const { rows } = await client.query(
+            'SELECT count(*)::int AS n FROM charity_needs WHERE application_id = $1 AND status = \'draft\'',
+            [record.applicationId]
+          );
+          if (rows[0].n >= maxDrafts) return { limit: true };
+        } else if (!draft && Number.isInteger(maxOpen)) {
           const { rows } = await client.query(
             `SELECT count(*)::int AS n FROM charity_needs
              WHERE application_id = $1 AND status = 'open' AND listing_expires_at > $2`,
@@ -224,22 +330,25 @@ function createPgCharityPortalStore({ pool } = {}) {
         const { rows } = await client.query(
           `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops,
              currency, vendor_name, vendor_address, vendor_destination_tag, description,
-             listing_expires_at, cancel_after_days, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
+             listing_expires_at, cancel_after_days, created_at, updated_at, status, published_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15,
+             CASE WHEN $15 = 'open' THEN $14::timestamptz END)
            RETURNING ${NEED_COLUMNS}`,
           [record.id, record.applicationId, record.item, record.quantity, record.unitPriceDrops,
             record.totalDrops, record.currency, record.vendorName, record.vendorAddress,
             record.vendorDestinationTag, record.description, record.listingExpiresAt,
-            record.cancelAfterDays, at]
+            record.cancelAfterDays, at, draft ? 'draft' : 'open']
         );
         await client.query(
-          'INSERT INTO charity_need_events (need_id, action, actor_account, created_at) VALUES ($1, \'created\', $2, $3)',
-          [record.id, actor, at]
+          `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
+           VALUES ($1, 'created', $2, $3, $4)`,
+          [record.id, account, method, at]
         );
         return needFromRow(rows[0]);
       });
     },
-    async updateNeed(id, applicationId, fields, actor, nowMs = Date.now()) {
+    async updateNeed(id, applicationId, fields, actor, nowMs = Date.now(), { statuses = ['open', 'draft'] } = {}) {
+      const { account, method } = actorOf(actor);
       return inTransaction(async (client) => {
         const selected = await client.query(
           'SELECT status, listing_expires_at FROM charity_needs WHERE id = $1 AND application_id = $2 FOR UPDATE',
@@ -247,8 +356,10 @@ function createPgCharityPortalStore({ pool } = {}) {
         );
         if (!selected.rows[0]) return null;
         const current = selected.rows[0];
-        if (current.status !== 'open') return { conflict: true, status: current.status };
-        if (new Date(current.listing_expires_at).getTime() <= nowMs) return { conflict: true, status: 'expired' };
+        if (!statuses.includes(current.status)) return { conflict: true, status: current.status };
+        if (current.status === 'open' && new Date(current.listing_expires_at).getTime() <= nowMs) {
+          return { conflict: true, status: 'expired' };
+        }
         const at = iso(nowMs);
         const { rows } = await client.query(
           `UPDATE charity_needs SET item = $3, quantity = $4, unit_price_drops = $5, total_drops = $6,
@@ -261,20 +372,22 @@ function createPgCharityPortalStore({ pool } = {}) {
             fields.description, fields.listingExpiresAt, fields.cancelAfterDays, at]
         );
         await client.query(
-          'INSERT INTO charity_need_events (need_id, action, actor_account, created_at) VALUES ($1, \'updated\', $2, $3)',
-          [id, actor, at]
+          `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
+           VALUES ($1, 'updated', $2, $3, $4)`,
+          [id, account, method, at]
         );
         return needFromRow(rows[0]);
       });
     },
     async withdrawNeed(id, applicationId, actor, nowMs = Date.now()) {
+      const { account, method } = actorOf(actor);
       return inTransaction(async (client) => {
         const selected = await client.query(
           'SELECT status FROM charity_needs WHERE id = $1 AND application_id = $2 FOR UPDATE',
           [id, applicationId]
         );
         if (!selected.rows[0]) return null;
-        if (selected.rows[0].status !== 'open') return { conflict: true, status: selected.rows[0].status };
+        if (!['open', 'draft'].includes(selected.rows[0].status)) return { conflict: true, status: selected.rows[0].status };
         const at = iso(nowMs);
         const { rows } = await client.query(
           `UPDATE charity_needs SET status = 'withdrawn', withdrawn_at = $3, updated_at = $3
@@ -282,11 +395,111 @@ function createPgCharityPortalStore({ pool } = {}) {
           [id, applicationId, at]
         );
         await client.query(
-          'INSERT INTO charity_need_events (need_id, action, actor_account, created_at) VALUES ($1, \'withdrawn\', $2, $3)',
-          [id, actor, at]
+          `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
+           VALUES ($1, 'withdrawn', $2, $3, $4)`,
+          [id, account, method, at]
         );
         return needFromRow(rows[0]);
       });
+    },
+    async publishNeed(id, applicationId, actor, { maxOpen, nowMs = Date.now() } = {}) {
+      const { account, method } = actorOf(actor);
+      return inTransaction(async (client) => {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`charity_needs:${applicationId}`]);
+        const selected = await client.query(
+          'SELECT status, listing_expires_at FROM charity_needs WHERE id = $1 AND application_id = $2 FOR UPDATE',
+          [id, applicationId]
+        );
+        if (!selected.rows[0]) return null;
+        if (selected.rows[0].status !== 'draft') return { conflict: true, status: selected.rows[0].status };
+        if (new Date(selected.rows[0].listing_expires_at).getTime() <= nowMs) return { conflict: true, status: 'expired' };
+        if (Number.isInteger(maxOpen)) {
+          const { rows } = await client.query(
+            `SELECT count(*)::int AS n FROM charity_needs
+             WHERE application_id = $1 AND status = 'open' AND listing_expires_at > $2`,
+            [applicationId, iso(nowMs)]
+          );
+          if (rows[0].n >= maxOpen) return { limit: true };
+        }
+        const at = iso(nowMs);
+        const { rows } = await client.query(
+          `UPDATE charity_needs SET status = 'open', published_at = $3, updated_at = $3
+           WHERE id = $1 AND application_id = $2 RETURNING ${NEED_COLUMNS}`,
+          [id, applicationId, at]
+        );
+        await client.query(
+          `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
+           VALUES ($1, 'published', $2, $3, $4)`,
+          [id, account, method, at]
+        );
+        return needFromRow(rows[0]);
+      });
+    },
+    async createXamanRequest(record) {
+      const db = getPool();
+      await db.query('DELETE FROM charity_xaman_requests WHERE expires_at < now() - interval \'1 day\'');
+      await db.query(
+        `INSERT INTO charity_xaman_requests (id, secret_hash, payload_uuid, nonce, message_hash, issued_at,
+           ein_data, ein_nonce, ein_auth_tag, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [record.id, record.secretHash, record.payloadUuid, record.nonce, record.messageHash, iso(record.issuedAt),
+          record.ein.data, record.ein.nonce, record.ein.authTag, iso(record.expiresAt)]
+      );
+    },
+    async getXamanRequest(id) {
+      const { rows } = await getPool().query('SELECT * FROM charity_xaman_requests WHERE id = $1', [id]);
+      return rows[0] ? xamanRequestFromRow(rows[0]) : null;
+    },
+    async finishXamanRequest(id, outcome, nowMs = Date.now()) {
+      const { rowCount } = await getPool().query(
+        'UPDATE charity_xaman_requests SET consumed_at = $2, outcome = $3 WHERE id = $1 AND consumed_at IS NULL',
+        [id, iso(nowMs), outcome]
+      );
+      return rowCount === 1;
+    },
+    async countEmailCodes(emailHash, sinceMs) {
+      const { rows } = await getPool().query(
+        'SELECT count(*)::int AS n FROM charity_email_codes WHERE email_hash = $1 AND created_at > $2',
+        [emailHash, iso(sinceMs)]
+      );
+      return rows[0].n;
+    },
+    async createEmailCode(record) {
+      return inTransaction(async (client) => {
+        await client.query('DELETE FROM charity_email_codes WHERE expires_at < now() - interval \'1 day\'');
+        // Only the newest code for an email works.
+        await client.query(
+          'UPDATE charity_email_codes SET consumed_at = now() WHERE email_hash = $1 AND consumed_at IS NULL',
+          [record.emailHash]
+        );
+        await client.query(
+          `INSERT INTO charity_email_codes (id, email_hash, application_id, code_hash, created_at, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [record.id, record.emailHash, record.applicationId, record.codeHash, iso(record.createdAt ?? Date.now()), iso(record.expiresAt)]
+        );
+      });
+    },
+    async attemptEmailCode(emailHash, nowMs, maxAttempts) {
+      const { rows } = await getPool().query(
+        `UPDATE charity_email_codes SET attempts = attempts + 1
+         WHERE id = (
+           SELECT id FROM charity_email_codes
+           WHERE email_hash = $1 AND consumed_at IS NULL AND expires_at > $2 AND attempts < $3
+           ORDER BY created_at DESC LIMIT 1
+           FOR UPDATE
+         )
+         RETURNING id, application_id, code_hash, attempts`,
+        [emailHash, iso(nowMs), maxAttempts]
+      );
+      if (!rows[0]) return null;
+      return { id: rows[0].id, applicationId: rows[0].application_id, codeHash: rows[0].code_hash, attempts: rows[0].attempts };
+    },
+    async consumeEmailCode(id, nowMs = Date.now()) {
+      const { rowCount } = await getPool().query(
+        'UPDATE charity_email_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL',
+        [id, iso(nowMs)]
+      );
+      return rowCount === 1;
     },
     async listPublicNeeds({ nowMs = Date.now(), charityId = null } = {}) {
       const { rows } = await getPool().query(

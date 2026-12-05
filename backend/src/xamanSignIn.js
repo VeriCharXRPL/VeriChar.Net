@@ -1,0 +1,225 @@
+'use strict';
+
+/**
+ * One-tap Charity Portal sign-in with Xaman (off-ledger, no transaction, no fee, no XRP needed).
+ *
+ * Flow (Xaman platform API, server side; the API secret never reaches the browser):
+ *   1. POST https://xumm.app/api/v1/platform/payload with a `SignIn` pseudo transaction
+ *      whose only content is a Memo holding VeriChar's one-time sign-in text (domain,
+ *      nonce, issue and expiry times). The EIN is NOT sent to Xaman.
+ *   2. The browser shows the QR code (desktop) or opens the deep link (phone) and listens
+ *      on the payload's status websocket. A websocket "signed" message is only a trigger.
+ *   3. The server GETs /api/v1/platform/payload/{uuid} with its secret and verifies the
+ *      signed blob itself (verifySignedSignIn below). Only then is a session created.
+ *
+ * Checked against the official docs (Dec 2026):
+ * - SignIn is a Xaman pseudo transaction type: signature only, never submitted to the
+ *   ledger. https://docs.xaman.dev/concepts/special-transaction-types/signin
+ * - Backend calls use the x-api-key / x-api-secret headers; never call the API from a
+ *   browser. https://docs.xaman.dev/concepts/authorization
+ * - Do not trust a websocket `signed: true`; GET the payload. Polling is rate limited.
+ *   https://docs.xaman.dev/concepts/payloads-sign-requests/status-updates/websocket
+ * - Verify `response.hex` with any native XRPL signature check (Xaman suggests
+ *   verify-xrpl-signature, which decodes with the binary codec and checks with
+ *   ripple-keypairs). We use xrpl.js `decode` + `verifySignature`, the same method,
+ *   with no new dependency. A real Xaman SignIn blob carries SigningPubKey, TxnSignature,
+ *   Account, and Memos, and no TransactionType field; xrpl.js decodes and verifies it.
+ * - Off-ledger signatures need only the key pair: an address is derived from the public
+ *   key, and an account exists on the ledger only after it is funded.
+ *   https://xrpl.org/docs/concepts/accounts/addresses , https://xrpl.org/docs/concepts/accounts
+ *
+ * Honest limits: the proof is the account's master key pair (same as walletProof.js);
+ * accounts that sign only with a regular key or a signer list cannot sign in this way.
+ */
+
+const { createHash } = require('node:crypto');
+const xrpl = require('xrpl');
+
+const XAMAN_ENDPOINT = 'https://xumm.app';
+const XAMAN_SIGN_HOSTS = Object.freeze(['xumm.app', 'xaman.app']);
+const SIGNIN_HEADER = 'VeriChar Charity Portal sign-in v1';
+const SIGNIN_MEMO_TYPE = 'verichar/signin';
+const SIGNIN_TTL_SECONDS = 600;
+const PAYLOAD_EXPIRE_MINUTES = 5;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NONCE_RE = /^[0-9a-f]{64}$/;
+const DOMAIN_RE = /^[a-z0-9.-]{1,253}$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+class XamanError extends Error {
+  constructor(code, status = 502) {
+    super(code);
+    this.name = 'XamanError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const hex = (text) => Buffer.from(text, 'utf8').toString('hex').toUpperCase();
+const sha256Hex = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+
+/** API key and secret, both UUIDs issued by the Xaman Developer Console, or null. */
+function readXamanConfig(env = process.env) {
+  const apiKey = (env.XAMAN_API_KEY || '').trim();
+  const apiSecret = (env.XAMAN_API_SECRET || '').trim();
+  if (!apiKey && !apiSecret) return null;
+  if (!UUID_RE.test(apiKey) || !UUID_RE.test(apiSecret)) {
+    throw new Error('XAMAN_API_KEY and XAMAN_API_SECRET must both be set to the UUIDs from the Xaman Developer Console.');
+  }
+  return { apiKey, apiSecret };
+}
+
+/** The exact text placed in the SignIn memo. No EIN, name, or contact data. */
+function signInMessage({ domain, nonce, issuedAt, expiresAt }) {
+  if (typeof domain !== 'string' || !DOMAIN_RE.test(domain)) throw new Error('invalid domain');
+  if (typeof nonce !== 'string' || !NONCE_RE.test(nonce)) throw new Error('invalid nonce');
+  for (const value of [issuedAt, expiresAt]) {
+    if (typeof value !== 'string' || !ISO_RE.test(value)) throw new Error('invalid timestamp');
+  }
+  return [
+    SIGNIN_HEADER,
+    `domain: ${domain}`,
+    `nonce: ${nonce}`,
+    `issuedAt: ${issuedAt}`,
+    `expiresAt: ${expiresAt}`,
+    'This signature only proves you control this account. It sends nothing and costs nothing.',
+  ].join('\n');
+}
+
+function signInMessageHash(message) {
+  return sha256Hex(message);
+}
+
+/** Body for POST /api/v1/platform/payload. */
+function signInPayloadBody({ message, returnUrl }) {
+  const body = {
+    txjson: {
+      TransactionType: 'SignIn',
+      Memos: [{ Memo: { MemoType: hex(SIGNIN_MEMO_TYPE), MemoFormat: hex('text/plain'), MemoData: hex(message) } }],
+    },
+    options: { submit: false, expire: PAYLOAD_EXPIRE_MINUTES },
+    custom_meta: { instruction: 'Sign in to the VeriChar Charity Portal. This sends no XRP and costs nothing.' },
+  };
+  if (returnUrl) body.options.return_url = { app: returnUrl, web: returnUrl };
+  return body;
+}
+
+/**
+ * Minimal client for the Xaman platform REST API (the same endpoints the official xumm-sdk
+ * calls). Responses are validated before use.
+ */
+function createXamanClient({ apiKey, apiSecret, fetchImpl = fetch, endpoint = XAMAN_ENDPOINT, timeoutMs = 8000 }) {
+  async function call(method, path, body) {
+    let response;
+    try {
+      response = await fetchImpl(`${endpoint}/api/v1/platform/${path}`, {
+        method,
+        headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'x-api-secret': apiSecret },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      throw new XamanError('xaman_unreachable', 503);
+    }
+    if (response.status === 429) throw new XamanError('xaman_rate_limited', 503);
+    let json = null;
+    try { json = await response.json(); } catch { json = null; }
+    if (!response.ok || !json || typeof json !== 'object' || json.error) {
+      throw new XamanError(response.status === 401 || response.status === 403 ? 'xaman_auth_failed' : 'xaman_error', 503);
+    }
+    return json;
+  }
+
+  return {
+    async createSignIn({ message, returnUrl }) {
+      const json = await call('POST', 'payload', signInPayloadBody({ message, returnUrl }));
+      const uuid = json.uuid;
+      const always = json.next && json.next.always;
+      const qr = json.refs && json.refs.qr_png;
+      const ws = json.refs && json.refs.websocket_status;
+      if (typeof uuid !== 'string' || !UUID_RE.test(uuid)) throw new XamanError('xaman_bad_response');
+      for (const [value, protocols] of [[always, ['https:']], [qr, ['https:']], [ws, ['wss:']]]) {
+        let url;
+        try { url = new URL(value); } catch { throw new XamanError('xaman_bad_response'); }
+        if (!protocols.includes(url.protocol) || !XAMAN_SIGN_HOSTS.includes(url.hostname)) throw new XamanError('xaman_bad_response');
+      }
+      return { uuid: uuid.toLowerCase(), signUrl: always, qrUrl: qr, websocketUrl: ws };
+    },
+    async getPayload(uuid) {
+      if (!UUID_RE.test(uuid)) throw new XamanError('xaman_bad_request', 400);
+      return call('GET', `payload/${uuid}`);
+    },
+    async cancelPayload(uuid) {
+      if (!UUID_RE.test(uuid)) return null;
+      try { return await call('DELETE', `payload/${uuid}`); } catch { return null; }
+    },
+  };
+}
+
+/**
+ * Decide what a fetched payload means. Pure and strict.
+ * @returns {{ state: 'pending'|'rejected'|'expired'|'signed'|'invalid', address?: string,
+ *   reason?: string, publicKeyHash?: string }}
+ */
+function verifySignedSignIn(payload, { payloadUuid, message }) {
+  const invalid = (reason) => ({ state: 'invalid', reason });
+  if (!payload || typeof payload !== 'object' || !payload.meta || !payload.payload) return invalid('malformed_payload');
+  const { meta } = payload;
+  if (meta.exists !== true || String(meta.uuid || '').toLowerCase() !== payloadUuid) return invalid('payload_mismatch');
+  if (payload.payload.tx_type !== 'SignIn') return invalid('not_signin');
+  if (meta.resolved !== true) return { state: meta.expired === true && meta.app_opened !== true ? 'expired' : 'pending' };
+  if (meta.signed !== true) return { state: 'rejected' };
+
+  const responseBody = payload.response || {};
+  const blob = responseBody.hex;
+  if (typeof blob !== 'string' || !/^([0-9A-F]{2}){40,4096}$/i.test(blob)) return invalid('missing_signature');
+  let tx;
+  try {
+    tx = xrpl.decode(blob);
+  } catch {
+    return invalid('undecodable_signature');
+  }
+  // A SignIn pseudo transaction is never a real ledger transaction.
+  if (tx.TransactionType !== undefined && tx.TransactionType !== 'SignIn') return invalid('not_signin');
+  if (typeof tx.SigningPubKey !== 'string' || !/^(02|03|ED)[0-9A-F]{64}$/i.test(tx.SigningPubKey) || typeof tx.TxnSignature !== 'string') {
+    return invalid('missing_signature');
+  }
+  if (tx.Signers !== undefined) return invalid('multisign_not_supported');
+  let signatureValid = false;
+  try {
+    signatureValid = xrpl.verifySignature(blob) === true;
+  } catch {
+    signatureValid = false;
+  }
+  if (!signatureValid) return invalid('bad_signature');
+
+  // Master key only: the public key must derive to the account that signed.
+  const derived = xrpl.deriveAddress(tx.SigningPubKey.toUpperCase());
+  if (tx.Account !== derived) return invalid('not_master_key');
+  if (responseBody.account && responseBody.account !== derived) return invalid('account_mismatch');
+
+  // The signed memo must be exactly VeriChar's one-time text (binds domain, nonce, times).
+  const memos = Array.isArray(tx.Memos) ? tx.Memos : [];
+  if (memos.length !== 1 || !memos[0].Memo) return invalid('challenge_mismatch');
+  const data = String(memos[0].Memo.MemoData || '').toUpperCase();
+  if (data !== hex(message)) return invalid('challenge_mismatch');
+
+  return {
+    state: 'signed',
+    address: derived,
+    publicKeyHash: createHash('sha256').update(Buffer.from(tx.SigningPubKey, 'hex')).digest('hex'),
+  };
+}
+
+module.exports = {
+  XAMAN_ENDPOINT,
+  SIGNIN_TTL_SECONDS,
+  PAYLOAD_EXPIRE_MINUTES,
+  XamanError,
+  readXamanConfig,
+  signInMessage,
+  signInMessageHash,
+  signInPayloadBody,
+  createXamanClient,
+  verifySignedSignIn,
+};
