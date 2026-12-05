@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VeriChar Charity Portal — List itemized needs on the XRP Ledger (Testnet)</title>
+<meta name="description" content="VeriChar Charity Portal: verified charities sign in with an XRPL wallet-ownership proof and list itemized needs with a named vendor. Donors pay the vendor through their own conditional escrow. XRPL Testnet only; VeriChar never holds funds.">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#07090d">
+<meta name="verichar-api-base-url" content="https://api.verichar.net">
+<link rel="canonical" href="https://verichar.net/charity">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07090d;--bg2:#0b0e14;--panel:#0f131a;--panel2:#141a23;--line:rgba(227,193,111,.10);--line2:rgba(227,193,111,.22);--ink:#e9edf3;--soft:#c3cbd8;--muted:#8592a6;--champ:#e3c16f;--champ2:#d4af37;--gold2:#e3c16f;--em:#3ecf8e;--cy:#56c8e8;--rose:#e77b8a;--amber:#e8b45a;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html{background:var(--bg)}
+body{min-height:100vh;background:radial-gradient(1200px 600px at 85% -10%,rgba(212,175,55,.11),transparent 58%),radial-gradient(900px 500px at -10% 10%,rgba(86,200,232,.04),transparent 60%),var(--bg);color:var(--ink);font:400 15px/1.55 "Instrument Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-font-smoothing:antialiased}
+a{color:var(--cy);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3{font-family:"Newsreader","Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:500;letter-spacing:.005em}
+h1{font-size:32px;line-height:1.15}h2{font-size:22px}h3{font-size:17px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 22px}
+header.top{position:sticky;top:0;z-index:20;background:rgba(7,9,13,.86);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(212,175,55,.32);box-shadow:0 1px 0 rgba(227,193,111,.08)}
+.topin{display:flex;align-items:center;gap:14px;min-height:64px;flex-wrap:wrap;padding:8px 0}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none}
+.brand:hover{text-decoration:none}
+.brand img{height:30px;width:auto;filter:drop-shadow(0 0 10px rgba(227,193,111,.28))}
+.brand b{font:500 20px/1 "Newsreader",Georgia,serif;letter-spacing:.02em}
+.brand small{display:block;font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--champ)}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:8px;color:var(--soft);font-size:12.5px;border:1px solid rgba(212,175,55,.32);padding:7px 12px;border-radius:999px;background:none;font-family:inherit;cursor:pointer}
+.pill:hover{border-color:var(--champ);text-decoration:none;color:var(--ink)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px rgba(133,146,166,.15)}
+.dot.ok{background:var(--em);box-shadow:0 0 0 3px rgba(62,207,142,.18)}.dot.warn{background:var(--amber);box-shadow:0 0 0 3px rgba(232,180,90,.18)}.dot.bad{background:var(--rose);box-shadow:0 0 0 3px rgba(231,123,138,.18)}
+.banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0 0;padding:11px 16px;border-radius:12px;border:1px solid rgba(227,193,111,.35);background:linear-gradient(90deg,rgba(227,193,111,.10),rgba(227,193,111,.03));font-size:13.5px;color:var(--soft)}
+.banner b{color:var(--champ);letter-spacing:.02em}
+.hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:end;padding:30px 0 8px}
+.hero p{color:var(--soft);max-width:64ch;margin-top:10px}
+.eyebrow{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--champ);margin-bottom:10px}
+.guard{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;font-size:11.5px;color:var(--soft);background:rgba(255,255,255,.02)}
+.chip.em{border-color:rgba(62,207,142,.35);color:#9fe9c6}.chip.ch{border-color:rgba(227,193,111,.35);color:var(--champ)}.chip.cy{border-color:rgba(86,200,232,.35);color:#a6e3f4}.chip.ro{border-color:rgba(231,123,138,.4);color:#f2b3bd}.chip.am{border-color:rgba(232,180,90,.4);color:#f0d6a4}
+nav.tabs{display:flex;gap:4px;border-bottom:1px solid rgba(212,175,55,.32);margin:22px 0 0;overflow-x:auto;scrollbar-width:none}
+nav.tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:500 14px inherit;font-family:inherit;padding:12px 14px;cursor:pointer;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{color:var(--gold2);border-bottom-color:var(--champ2);text-shadow:0 0 12px rgba(227,193,111,.28)}
+nav.tabs button:hover{color:var(--ink)}
+section.view{padding:24px 0 60px}
+[hidden]{display:none!important}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.split{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px;align-items:start}
+.card{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid rgba(212,175,55,.24);border-radius:16px;padding:20px;box-shadow:0 0 0 1px rgba(227,193,111,.04),0 12px 32px rgba(0,0,0,.32),inset 0 1px 0 rgba(227,193,111,.12)}
+.card h3{margin-bottom:4px}.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:14px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:rgba(212,175,55,.22);border:1px solid rgba(212,175,55,.32);border-radius:16px;overflow:hidden;margin-bottom:16px}
+.kpi{background:var(--panel);padding:16px 16px 14px}
+.kpi span{display:block;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.kpi b{display:block;font:500 24px/1.2 "Newsreader",Georgia,serif;margin-top:8px;color:var(--ink);font-variant-numeric:tabular-nums}
+.kpi small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.kpi.em b{color:#9fe9c6}.kpi.ch b{color:var(--champ)}.kpi.cy b{color:#a6e3f4}
+.rowh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}
+.empty{padding:28px;border:1px dashed var(--line2);border-radius:14px;color:var(--soft);text-align:center}
+.empty b{display:block;color:var(--ink);font:500 18px "Newsreader",Georgia,serif;margin-bottom:6px}
+label.f{display:grid;gap:6px;font-size:12px;color:var(--muted);letter-spacing:.02em}
+label.f small{color:var(--muted);font-size:11.5px;letter-spacing:0}
+input,select,textarea{width:100%;background:#0a0d13;border:1px solid var(--line2);color:var(--ink);border-radius:10px;padding:9px 11px;font:400 14px inherit;font-family:inherit;outline:none;transition:border-color .15s}
+input:focus,select:focus,textarea:focus{border-color:rgba(227,193,111,.6)}
+textarea{min-height:90px;resize:vertical}
+textarea.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;min-height:70px}
+.fg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.span2{grid-column:1/-1}
+fieldset{border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;margin:0 0 14px}
+legend{padding:0 8px;font:500 13px "Newsreader",Georgia,serif;color:var(--champ);letter-spacing:.04em}
+button.btn,a.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:500 13px inherit;font-family:inherit;padding:9px 14px;border-radius:10px;cursor:pointer;text-decoration:none}
+button.btn:hover,a.btn:hover{border-color:rgba(227,193,111,.45);text-decoration:none}
+button.btn:disabled{opacity:.5;cursor:not-allowed}
+button.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
+button.btn.sm{padding:5px 9px;font-size:12px}
+button.btn.danger{border-color:rgba(231,123,138,.35);color:#f2b3bd}
+.btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.steps{display:grid;gap:14px}
+.step{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:rgba(255,255,255,.015)}
+.step h4{font:500 13px ui-sans-serif,system-ui;letter-spacing:.14em;text-transform:uppercase;color:var(--champ);margin-bottom:10px;display:flex;gap:10px;align-items:center}
+.step h4 i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid rgba(227,193,111,.5);font-size:11.5px;letter-spacing:0}
+.step.off{opacity:.45}
+.hash{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all;color:var(--champ);background:rgba(227,193,111,.06);border:1px solid rgba(227,193,111,.2);border-radius:10px;padding:10px 12px;white-space:pre-wrap}
+.msg{font-size:12.5px;padding:8px 11px;border-radius:9px;margin-top:10px}
+.msg.err{background:rgba(231,123,138,.1);border:1px solid rgba(231,123,138,.3);color:#f6c4cc}
+.msg.warn{background:rgba(232,180,90,.08);border:1px solid rgba(232,180,90,.3);color:#f0d6a4}
+.msg.ok{background:rgba(62,207,142,.08);border:1px solid rgba(62,207,142,.3);color:#b4efd2}
+.note{font-size:12px;color:var(--muted)}
+ul.plain{padding-left:18px;color:var(--soft);font-size:13.5px;display:grid;gap:6px}
+dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 16px;font-size:13.5px}
+dl.kv dt{color:var(--muted)}dl.kv dd{color:var(--ink);word-break:break-word;margin:0}
+.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:14px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th{background:#10151d;color:var(--muted);text-align:left;font-weight:500;padding:10px 12px;border-bottom:1px solid var(--line2);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n,th.n{text-align:right;white-space:nowrap}
+td small{display:block;color:var(--muted);font-size:11.5px}
+.st{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;border:1px solid var(--line2);white-space:nowrap}
+.st.open,.st.verified{color:#9fe9c6;border-color:rgba(62,207,142,.35)}.st.withdrawn,.st.rejected{color:#f2b3bd;border-color:rgba(231,123,138,.35)}.st.expired{color:#f0d6a4;border-color:rgba(232,180,90,.35)}.st.submitted,.st.in_review{color:#a6e3f4;border-color:rgba(86,200,232,.35)}
+.timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+.timeline div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--muted)}
+.timeline div b{display:block;color:var(--soft);font-weight:500;margin-bottom:2px}
+.timeline div.done{border-color:rgba(62,207,142,.35)}.timeline div.done b{color:#9fe9c6}
+.timeline div.now{border-color:rgba(227,193,111,.5);box-shadow:inset 0 0 0 1px rgba(227,193,111,.2)}.timeline div.now b{color:var(--champ)}
+aside#drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:#0b0f15;border-left:1px solid var(--line2);z-index:40;transform:translateX(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);overflow:auto;padding:22px;box-shadow:-30px 0 60px rgba(0,0,0,.5)}
+aside#drawer.open{transform:none}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:35;display:none}#scrim.open{display:block}
+.terms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:6px}
+.terms div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.015)}
+.terms span{display:block;font-size:11px;color:var(--muted)}.terms b{display:block;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums;word-break:break-all}
+.needcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.needcard{border:1px solid var(--line2);border-radius:16px;padding:16px 18px;background:linear-gradient(180deg,var(--panel2),var(--panel))}
+.needcard h4{font:500 18px "Newsreader",Georgia,serif;margin:6px 0 4px}
+.needcard p{color:var(--soft);font-size:13.5px}
+.needcard .amt{font:500 22px "Newsreader",Georgia,serif;color:var(--champ);margin-top:10px}
+.needcard .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:var(--muted);font-size:12.5px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;background:#151b25;border:1px solid var(--line2);padding:10px 16px;border-radius:12px;font-size:13px;z-index:60;transition:all .25s;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%)}
+@media (max-width:900px){.hero,.split,.g2,.g3,.needcards{grid-template-columns:1fr}.guard{justify-content:flex-start}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fg,.fg3,.terms{grid-template-columns:1fr}.timeline{grid-template-columns:1fr}.spacer{display:none}}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="wrap topin">
+  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Charity Portal</small></span></a>
+  <span class="spacer"></span>
+  <span class="pill" id="health" title="Checking api.verichar.net"><i class="dot" id="hdot"></i><span id="htext">Checking API…</span></span>
+  <button class="pill" type="button" id="signOut" hidden>Sign out</button>
+  <a class="pill" href="/index.html">← verichar.net</a>
+ </div>
+</header>
+
+<main class="wrap">
+ <div class="banner" role="note"><span><b>XRPL Testnet only.</b> Mainnet is disabled. VeriChar never holds funds or keys: every gift is a donor’s own conditional escrow, payable only to the vendor you name, released on verified delivery.</span></div>
+
+ <div class="hero">
+  <div>
+   <p class="eyebrow">Charity Portal · Testnet</p>
+   <h1>List exactly what you need. Donors pay the vendor, on proof of delivery.</h1>
+   <p>Verified charities sign in by proving control of their XRPL account, then list itemized needs: the item, how many, the price, and the vendor that will supply it. The vendor’s XRPL address is the only place a gift can ever go.</p>
+  </div>
+  <div class="guard">
+   <span class="chip cy">Network · XRPL Testnet</span>
+   <span class="chip ro">Mainnet disabled</span>
+   <span class="chip em">VeriChar custody · none</span>
+   <span class="chip ch">0% fee for charities</span>
+   <span class="chip">Wallet sign-in · no password</span>
+  </div>
+ </div>
+
+ <!-- Sign-in -->
+ <section class="view" id="signinView">
+  <div class="split">
+   <div class="card">
+    <h3>Sign in with your XRPL wallet</h3>
+    <p class="sub">Use the EIN and XRPL account from your VeriChar charity application. Nothing is sent to the ledger and no fee is charged. Your seed never leaves your wallet.</p>
+    <div class="steps">
+     <form class="step" id="challengeForm" novalidate>
+      <h4><i>1</i> Request a one-time challenge</h4>
+      <div class="fg">
+       <label class="f">EIN<input name="ein" id="ein" inputmode="numeric" autocomplete="off" placeholder="12-3456789" required></label>
+       <label class="f">XRPL account (classic address)<input name="address" id="address" autocomplete="off" spellcheck="false" placeholder="r…" required></label>
+      </div>
+      <div class="btns" style="margin-top:12px"><button class="btn gold" type="submit" id="challengeBtn">Create challenge</button><span class="note">Valid for 5 minutes, single use.</span></div>
+      <div id="challengeMsg"></div>
+     </form>
+     <div class="step off" id="signStep">
+      <h4><i>2</i> Sign it with your wallet’s key pair</h4>
+      <p class="note" style="margin-bottom:8px">Your wallet signs these exact bytes (shown as text, then hex). The challenge binds your address, EIN, verichar.net, and a random nonce.</p>
+      <div class="hash" id="challengeText">—</div>
+      <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-copy="challengeJson">Copy challenge JSON</button><button class="btn sm" type="button" data-copy="messageHex">Copy message hex</button></div>
+      <details style="margin-top:10px"><summary class="note" style="cursor:pointer">Testnet signing helper (runs on your own computer)</summary>
+       <p class="note" style="margin:8px 0">From a checkout of the open-source repo, sign locally. The seed stays on your machine; the script makes no network request. Testnet wallets only.</p>
+       <div class="hash">cd backend &amp;&amp; npm ci
+WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challenge JSON&gt;'</div>
+      </details>
+     </div>
+     <form class="step off" id="verifyForm" novalidate>
+      <h4><i>3</i> Paste the public key and signature</h4>
+      <div class="grid">
+       <label class="f">Public key (hex)<input name="publicKey" id="publicKey" autocomplete="off" spellcheck="false" placeholder="ED… or 02… / 03…"></label>
+       <label class="f">Signature (hex)<textarea class="mono" name="signature" id="signature" spellcheck="false" placeholder="Signature over the message hex"></textarea></label>
+      </div>
+      <div class="btns" style="margin-top:12px"><button class="btn gold" type="submit" id="verifyBtn" disabled>Verify and sign in</button></div>
+      <div id="verifyMsg"></div>
+     </form>
+    </div>
+   </div>
+   <div class="grid">
+    <div class="card">
+     <h3>How sign-in works</h3>
+     <ul class="plain" style="margin-top:10px">
+      <li>VeriChar checks that your public key derives to the address and that the signature over the exact challenge is valid. Each challenge works once.</li>
+      <li>The proven EIN and address must match a charity application. If they don’t, you are not signed in.</li>
+      <li>Pending applications see their status only. Listing needs opens after a reviewer verifies the charity.</li>
+      <li>Sessions last two hours and end when you sign out or close this tab.</li>
+     </ul>
+    </div>
+    <div class="card">
+     <h3>Honest limits</h3>
+     <ul class="plain" style="margin-top:10px">
+      <li>The proof needs your account’s master key pair. Accounts that sign only with a regular key or a signer list cannot sign in this way yet.</li>
+      <li>VeriChar verification is a reviewer attestation about dated public records. It is not an IRS determination, a tax receipt, or a legal sanctions clearance.</li>
+      <li>Not on the list yet? <a href="/#join-charity">Join the charity early-access waitlist</a>.</li>
+     </ul>
+    </div>
+   </div>
+  </div>
+ </section>
+
+ <!-- Pending -->
+ <section class="view" id="pendingView" hidden>
+  <div class="card">
+   <div class="rowh"><div><p class="eyebrow" style="margin:0 0 6px">Application status</p><h2 id="pName">—</h2></div><span class="st" id="pStatus">—</span></div>
+   <p id="pNote" style="color:var(--soft)"></p>
+   <div class="timeline" id="pTimeline"></div>
+   <div class="grid g2">
+    <dl class="kv" id="pProfile"></dl>
+    <div class="msg warn" style="margin:0;align-self:start">Need listing opens once a VeriChar reviewer verifies your charity against public records (IRS EO BMF, Publication 78, auto-revocation, and OFAC SDN). Questions: <a href="mailto:VeriChar@proton.me?subject=VeriChar%20charity%20application">VeriChar@proton.me</a>.</div>
+   </div>
+  </div>
+ </section>
+
+ <!-- Dashboard -->
+ <section id="dashView" hidden>
+  <nav class="tabs" role="tablist" aria-label="Portal sections">
+   <button role="tab" type="button" data-tab="overview" aria-selected="true">Overview</button>
+   <button role="tab" type="button" data-tab="needs" aria-selected="false">Needs</button>
+   <button role="tab" type="button" data-tab="preview" aria-selected="false">Donor preview</button>
+  </nav>
+
+  <section class="view" data-panel="overview">
+   <div class="kpis">
+    <div class="kpi em"><span>Verification</span><b id="kStatus">—</b><small>Testnet reviewer attestation</small></div>
+    <div class="kpi ch"><span>Open needs</span><b id="kOpen">0</b><small id="kOpenSub">of 50 allowed</small></div>
+    <div class="kpi"><span>Open total</span><b id="kTotal">0 XRP</b><small>Sum of open listings</small></div>
+    <div class="kpi cy"><span>Public directory</span><b id="kPublic">—</b><small id="kPublicSub"></small></div>
+   </div>
+   <div class="grid g2">
+    <div class="card">
+     <h3>Organization profile</h3>
+     <p class="sub">From your application. Contact details stay encrypted and are not shown here.</p>
+     <dl class="kv" id="profile"></dl>
+    </div>
+    <div class="card">
+     <h3>Verification</h3>
+     <p class="sub" id="vNote"></p>
+     <dl class="kv" id="verification"></dl>
+     <p class="msg warn">Not an IRS determination. VeriChar records what dated public datasets said on the day they were checked.</p>
+    </div>
+   </div>
+  </section>
+
+  <section class="view" data-panel="needs" hidden>
+   <div class="rowh">
+    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item and one vendor. Donors’ escrows pay the vendor directly.</p></div>
+    <div class="btns"><button class="btn gold" type="button" id="newNeed">New need</button></div>
+   </div>
+   <div id="needsMsg"></div>
+   <div id="needsTable"></div>
+  </section>
+
+  <section class="view" data-panel="preview" hidden>
+   <div class="rowh"><div><h3>What donors see</h3><p class="sub" style="margin:0" id="previewSub">Live from the public needs endpoint.</p></div><button class="btn sm" type="button" id="refreshPreview">Refresh</button></div>
+   <div id="previewCards"></div>
+  </section>
+ </section>
+</main>
+
+<div id="scrim"></div>
+<aside id="drawer" aria-hidden="true" aria-labelledby="drawerTitle">
+ <div class="rowh"><h2 id="drawerTitle">New need</h2><button class="btn sm" type="button" id="closeDrawer">Close</button></div>
+ <form id="needForm" novalidate>
+  <fieldset>
+   <legend>What you need</legend>
+   <div class="grid">
+    <label class="f">Item<input name="item" maxlength="120" required placeholder="Winter coats, youth sizes"></label>
+    <div class="fg3">
+     <label class="f">Quantity<input name="quantity" type="number" min="1" max="1000000" step="1" required value="1"></label>
+     <label class="f">Unit price<input name="unitPriceXrp" inputmode="decimal" required placeholder="12.5"></label>
+     <label class="f">Currency<select name="currency" id="currency"><option value="XRP">XRP</option><option value="RLUSD" disabled>RLUSD (unavailable)</option></select></label>
+    </div>
+    <p class="note" id="rlusdNote">RLUSD is unavailable: escrowing a trust line token requires the issuer to enable Allow Trust Line Locking, and the RLUSD issuer has not.</p>
+    <label class="f">Description<textarea name="description" maxlength="1000" required placeholder="Who it helps and why, in your own words."></textarea></label>
+   </div>
+  </fieldset>
+  <fieldset>
+   <legend>Named vendor</legend>
+   <div class="grid">
+    <label class="f">Vendor name<input name="vendorName" maxlength="120" required placeholder="Northside Outfitters"></label>
+    <div class="fg">
+     <label class="f">Vendor XRPL account (classic)<input name="vendorAddress" spellcheck="false" autocomplete="off" required placeholder="r…"></label>
+     <label class="f">Destination tag <small>(optional)</small><input name="vendorDestinationTag" type="number" min="0" max="4294967295" step="1"></label>
+    </div>
+    <p class="note">Gifts go only to this address, never to the charity. It must differ from your own account.</p>
+   </div>
+  </fieldset>
+  <fieldset>
+   <legend>Timing</legend>
+   <div class="fg">
+    <label class="f">Listing open until<input name="listingExpiresAt" type="date" required></label>
+    <label class="f">Escrow CancelAfter window (days)<input name="cancelAfterDays" type="number" min="1" max="365" step="1" required value="30"></label>
+   </div>
+   <p class="note" style="margin-top:8px">If delivery is not confirmed within this window after a donor locks a gift, anyone can submit <code>EscrowCancel</code> and the full amount returns to the donor.</p>
+  </fieldset>
+  <div class="terms" id="termsPreview"></div>
+  <div class="btns" style="margin-top:16px"><button class="btn gold" type="submit" id="saveNeed">Publish need</button><span class="note">Testnet listing. Not a donation or a receipt.</span></div>
+  <div id="needFormMsg"></div>
+ </form>
+</aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · Charity Portal on XRPL Testnet only — Mainnet is disabled until every readiness gate is signed off. VeriChar verification is not an IRS determination. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Charity%20Portal">VeriChar@proton.me</a></div></footer>
+
+<script id="vc-charity">
+(function () {
+  'use strict';
+  const metaApi = document.querySelector('meta[name="verichar-api-base-url"]');
+  let API = (metaApi && metaApi.content) || 'https://api.verichar.net';
+  // Local development only: allow ?api=http://127.0.0.1:PORT when the page itself runs on localhost.
+  if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+    const override = new URLSearchParams(location.search).get('api');
+    if (override && /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(override)) API = override;
+  }
+  const RIPPLE_EPOCH = 946684800;
+  const DAY = 86400000;
+  const STORE_KEY = 'verichar.charitySession.v1';
+  const CLASSIC_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
+
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—');
+  const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
+  const short = (a) => (a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-5) : a || '—');
+  const xrpFmt = (s) => {
+    const n = Number(s);
+    return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '—';
+  };
+  const STATUS_LABEL = { submitted: 'Submitted', in_review: 'In review', verified: 'Verified', rejected: 'Not verified', open: 'Open', withdrawn: 'Withdrawn', expired: 'Expired' };
+
+  const ERRORS = {
+    wallet_not_linked: 'That EIN and XRPL account do not match a VeriChar charity application. Use the exact EIN and account from your application, or join the waitlist first.',
+    wallet_proof_failed: 'The signature did not verify for this challenge.',
+    invalid_domain: 'This challenge is not for verichar.net.',
+    invalid_ein: 'Enter a 9-digit EIN.',
+    invalid_address: 'Enter a classic XRPL address (starts with r).',
+    charity_not_verified: 'Need listing opens after your charity is verified.',
+    session_expired_or_invalid: 'Your session has ended. Please sign in again.',
+    unauthorized: 'Please sign in.',
+    currency_unavailable: 'RLUSD is unavailable until its issuer enables trust line locking.',
+    invalid_amount: 'Enter a positive XRP price with at most 6 decimal places. The total cannot exceed 100,000,000,000 XRP.',
+    invalid_quantity: 'Quantity must be a whole number from 1 to 1,000,000.',
+    invalid_vendor_address: 'Enter the vendor’s classic XRPL address (starts with r).',
+    vendor_is_charity: 'The vendor must be a different account from your own. Gifts never go to the charity.',
+    custodial_address_rejected: 'That address is a VeriChar-controlled account and can never receive a gift.',
+    invalid_destination_tag: 'A destination tag is a whole number from 0 to 4,294,967,295.',
+    invalid_cancel_after_days: 'The CancelAfter window must be 1 to 365 days.',
+    invalid_listing_expires_at: 'Choose a listing end date from tomorrow up to one year ahead.',
+    open_need_limit: 'You have reached the limit of 50 open needs. Withdraw one first.',
+    need_not_open: 'Only open needs can be changed.',
+    rate_limited: 'Too many requests. Please wait a minute and try again.',
+    secret_fields_not_accepted: 'Never paste a seed or private key. Only the public key and signature are needed.',
+  };
+  const FIELD_LABEL = { item: 'Item', description: 'Description', vendorName: 'Vendor name' };
+  const REASONS = {
+    bad_signature: 'The signature does not match the challenge bytes.', address_mismatch: 'The public key does not belong to this address.',
+    expired: 'The challenge expired. Create a new one.', nonce_already_used: 'This challenge was already used. Create a new one.',
+    unknown_nonce: 'This challenge was not issued by VeriChar. Create a new one.', malformed_public_key: 'The public key is not valid hex.',
+    malformed_signature: 'The signature is not valid hex.', nonce_expired: 'The challenge expired. Create a new one.',
+  };
+  function errorText(body, status) {
+    if (!body) return status ? `Request failed (${status}).` : 'Could not reach the VeriChar API.';
+    if (body.error === 'invalid_field') return `${FIELD_LABEL[body.field] || 'A field'} is required (plain text, within the length limit).`;
+    if (body.error === 'wallet_proof_failed' && REASONS[body.reason]) return REASONS[body.reason];
+    return ERRORS[body.error] || `Request failed (${body.error || status}).`;
+  }
+  function showMsg(el, kind, text) { el.innerHTML = text ? `<div class="msg ${kind}">${esc(text)}</div>` : ''; }
+  function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
+
+  let session = null; // { token, expiresAt, address }
+  let charity = null;
+  let needs = [];
+  let pending = null; // { challenge, message, messageHex }
+  let editingId = null;
+
+  function loadSession() {
+    try { const s = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null'); if (s && Date.parse(s.expiresAt) > Date.now()) return s; } catch (e) { /* ignore */ }
+    sessionStorage.removeItem(STORE_KEY);
+    return null;
+  }
+  function saveSession(s) { session = s; if (s) sessionStorage.setItem(STORE_KEY, JSON.stringify(s)); else sessionStorage.removeItem(STORE_KEY); }
+
+  async function api(path, { method = 'GET', body, auth = false } = {}) {
+    const headers = { accept: 'application/json' };
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (auth && session) headers.authorization = 'Bearer ' + session.token;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (auth && res.status === 401) { saveSession(null); render(); }
+      return { ok: res.ok, status: res.status, body: data };
+    } catch (e) {
+      return { ok: false, status: 0, body: null };
+    } finally { clearTimeout(timer); }
+  }
+
+  async function health() {
+    const r = await api('/healthz');
+    $('#hdot').className = 'dot ' + (r.ok ? 'ok' : 'bad');
+    $('#htext').textContent = r.ok ? 'API online · Testnet' : 'API unreachable';
+    $('#health').title = API;
+  }
+
+  // ---------- sign-in ----------
+  $('#challengeForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const ein = $('#ein').value.trim().replace(/-/g, '');
+    const address = $('#address').value.trim();
+    if (!/^\d{9}$/.test(ein)) return showMsg($('#challengeMsg'), 'err', ERRORS.invalid_ein);
+    if (!CLASSIC_RE.test(address)) return showMsg($('#challengeMsg'), 'err', ERRORS.invalid_address);
+    $('#challengeBtn').disabled = true;
+    const r = await api('/v1/wallet-proof/challenge', { method: 'POST', body: { address, ein } });
+    $('#challengeBtn').disabled = false;
+    if (!r.ok) return showMsg($('#challengeMsg'), 'err', errorText(r.body, r.status));
+    pending = { challenge: r.body.challenge, message: r.body.message, messageHex: r.body.messageHex };
+    $('#challengeText').textContent = r.body.message;
+    $('#signStep').classList.remove('off');
+    $('#verifyForm').classList.remove('off');
+    $('#verifyBtn').disabled = false;
+    showMsg($('#challengeMsg'), 'ok', `Challenge created. It expires at ${fmtDateTime(r.body.challenge.expiresAt)}.`);
+  });
+
+  $$('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+    if (!pending) return;
+    const value = b.dataset.copy === 'challengeJson' ? JSON.stringify(pending.challenge) : pending.messageHex;
+    try { await navigator.clipboard.writeText(value); toast('Copied'); } catch (e) { toast('Copy failed: select the text instead'); }
+  }));
+
+  $('#verifyForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!pending) return;
+    const publicKey = $('#publicKey').value.trim();
+    const signature = $('#signature').value.trim().replace(/\s+/g, '');
+    if (/^s[1-9A-HJ-NP-Za-km-z]{20,}$/.test(publicKey) || /^s[1-9A-HJ-NP-Za-km-z]{20,}$/.test(signature)) {
+      return showMsg($('#verifyMsg'), 'err', ERRORS.secret_fields_not_accepted);
+    }
+    $('#verifyBtn').disabled = true;
+    const r = await api('/v1/charity/session', { method: 'POST', body: { challenge: pending.challenge, publicKey, signature } });
+    $('#verifyBtn').disabled = false;
+    if (!r.ok) {
+      if (r.body && r.body.error === 'wallet_proof_failed' && ['nonce_already_used', 'expired', 'nonce_expired'].includes(r.body.reason)) resetSignIn();
+      return showMsg($('#verifyMsg'), 'err', errorText(r.body, r.status));
+    }
+    saveSession({ token: r.body.session.token, expiresAt: r.body.session.expiresAt, address: r.body.session.address });
+    charity = r.body.charity;
+    resetSignIn();
+    await refreshAll();
+  });
+
+  function resetSignIn() {
+    pending = null;
+    $('#challengeText').textContent = '—';
+    $('#signStep').classList.add('off');
+    $('#verifyForm').classList.add('off');
+    $('#verifyBtn').disabled = true;
+    $('#publicKey').value = '';
+    $('#signature').value = '';
+  }
+
+  $('#signOut').addEventListener('click', async () => {
+    await api('/v1/charity/session/logout', { method: 'POST', auth: true });
+    saveSession(null); charity = null; needs = [];
+    showMsg($('#challengeMsg'), 'ok', 'Signed out.');
+    render();
+  });
+
+  // ---------- data ----------
+  let registry = null;
+  async function refreshAll() {
+    const me = await api('/v1/charity/session', { auth: true });
+    if (!me.ok) { render(); return; }
+    charity = me.body.charity; registry = me.body.registryCheck;
+    if (charity.canListNeeds) {
+      const r = await api('/v1/charity/needs', { auth: true });
+      needs = r.ok ? r.body.needs : [];
+      if (!r.ok) showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
+    } else needs = [];
+    render();
+  }
+
+  function render() {
+    const signedIn = Boolean(session && charity);
+    $('#signinView').hidden = signedIn;
+    $('#signOut').hidden = !signedIn;
+    $('#pendingView').hidden = !(signedIn && !charity.canListNeeds);
+    $('#dashView').hidden = !(signedIn && charity.canListNeeds);
+    if (!signedIn) return;
+    if (!charity.canListNeeds) return renderPending();
+    renderOverview(); renderNeeds();
+  }
+
+  function profileRows() {
+    return [
+      ['Organization', esc(charity.organizationName)],
+      ['EIN', `<span class="mono">${esc(charity.einMasked)}</span>`],
+      ['XRPL account', `<a class="mono" href="https://testnet.xrpl.org/accounts/${encodeURIComponent(charity.xrplAccount)}" target="_blank" rel="noopener noreferrer">${esc(charity.xrplAccount)}</a>`],
+      ['Website', charity.website ? `<a href="${esc(charity.website)}" target="_blank" rel="noopener noreferrer">${esc(charity.website)}</a>` : '—'],
+      ['Public summary', esc(charity.publicSummary) || '—'],
+      ['Applied', fmtDate(charity.submittedAt)],
+    ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  }
+
+  function renderPending() {
+    $('#pName').textContent = charity.organizationName || 'Your charity';
+    const st = $('#pStatus'); st.className = 'st ' + charity.status; st.textContent = STATUS_LABEL[charity.status] || charity.status;
+    $('#pNote').textContent = charity.statusNote;
+    const order = ['submitted', 'in_review', 'verified'];
+    const idx = order.indexOf(charity.status);
+    $('#pTimeline').innerHTML = [['Submitted', 'Application received'], ['In review', 'Public-record checks'], ['Verified', 'Need listing opens']]
+      .map(([t, s], i) => `<div class="${idx > i ? 'done' : idx === i ? 'now' : ''}"><b>${t}</b>${s}</div>`).join('') ;
+    if (charity.status === 'rejected') $('#pTimeline').innerHTML = '<div class="now"><b>Not verified</b>See the note above</div>';
+    $('#pProfile').innerHTML = profileRows();
+  }
+
+  function renderOverview() {
+    const open = needs.filter((n) => n.status === 'open');
+    const totalDrops = open.reduce((s, n) => s + BigInt(n.totalDrops), 0n);
+    $('#kStatus').textContent = STATUS_LABEL[charity.status] || charity.status;
+    $('#kOpen').textContent = String(open.length);
+    $('#kTotal').textContent = xrpFmt(Number(totalDrops) / 1e6);
+    $('#kPublic').textContent = charity.publicDirectory ? 'Listed' : 'Not listed';
+    $('#kPublicSub').textContent = charity.publicDirectory ? 'Needs are visible to donors' : 'Needs stay private until listed';
+    $('#profile').innerHTML = profileRows();
+    $('#vNote').textContent = charity.statusNote;
+    const reg = registry && registry.record
+      ? `${esc(registry.record.name)} · subsection ${esc(registry.record.subsectionCode)} (${registry.status === 'candidate_501c3' ? '501(c)(3) listing' : 'other subsection'})`
+      : registry ? (registry.status === 'dataset_not_loaded' ? 'IRS dataset not loaded on this server yet' : 'Not found in the loaded IRS dataset') : 'Unavailable';
+    $('#verification').innerHTML = [
+      ['Status', `<span class="st ${esc(charity.status)}">${esc(STATUS_LABEL[charity.status])}</span>`],
+      ['Last update', fmtDate(charity.updatedAt)],
+      ['IRS EO BMF', reg + (registry && registry.checkedAt ? ` <small class="note">· data from ${fmtDate(registry.checkedAt)}</small>` : '')],
+      ['Wallet', 'Ownership proven at sign-in'],
+      ['Network', 'XRPL Testnet'],
+    ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  }
+
+  function renderNeeds() {
+    if (!charity.publicDirectory) showMsg($('#needsMsg'), 'warn', 'Your charity is verified but not in the public directory, so donors cannot see these needs yet. Ask VeriChar to approve a public listing.');
+    if (!needs.length) {
+      $('#needsTable').innerHTML = '<div class="empty"><b>No needs yet</b>List your first itemized need: one item, a quantity, a price, and the vendor that will supply it.</div>';
+      return;
+    }
+    $('#needsTable').innerHTML = `<div class="tablewrap"><table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Unit</th><th class="n">Total</th><th>Vendor</th><th>Open until</th><th>CancelAfter</th><th>Status</th><th></th></tr></thead><tbody>${needs.map((n) => `
+      <tr><td>${esc(n.item)}<small>${esc(n.description.length > 80 ? n.description.slice(0, 80) + '…' : n.description)}</small></td>
+      <td class="n">${n.quantity.toLocaleString('en-US')}</td><td class="n">${xrpFmt(n.unitPriceXrp)}</td><td class="n"><b>${xrpFmt(n.totalXrp)}</b><small>${esc(n.totalDrops)} drops</small></td>
+      <td>${esc(n.vendor.name)}<small class="mono" title="${esc(n.vendor.address)}">${esc(short(n.vendor.address))}${n.vendor.destinationTag != null ? ' · tag ' + n.vendor.destinationTag : ''}</small></td>
+      <td>${fmtDate(n.listingExpiresAt)}</td><td>${n.cancelAfterDays} days</td>
+      <td><span class="st ${esc(n.status)}">${esc(STATUS_LABEL[n.status] || n.status)}</span></td>
+      <td>${n.status === 'open' ? `<div class="btns"><button class="btn sm" type="button" data-edit="${esc(n.id)}">Edit</button><button class="btn sm danger" type="button" data-withdraw="${esc(n.id)}">Withdraw</button></div>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    $$('[data-edit]').forEach((b) => b.addEventListener('click', () => openDrawer(needs.find((n) => n.id === b.dataset.edit))));
+    $$('[data-withdraw]').forEach((b) => b.addEventListener('click', () => withdraw(b.dataset.withdraw)));
+  }
+
+  async function withdraw(id) {
+    const n = needs.find((x) => x.id === id);
+    if (!n || !confirm(`Withdraw “${n.item}”? Donors will no longer see it. This cannot be undone.`)) return;
+    const r = await api(`/v1/charity/needs/${encodeURIComponent(id)}/withdraw`, { method: 'POST', auth: true });
+    if (!r.ok) return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
+    toast('Need withdrawn');
+    await refreshAll();
+  }
+
+  // ---------- need form ----------
+  const form = $('#needForm');
+  function dateInput(iso) { return new Date(iso).toISOString().slice(0, 10); }
+  function openDrawer(need) {
+    editingId = need ? need.id : null;
+    form.reset();
+    $('#drawerTitle').textContent = need ? 'Edit need' : 'New need';
+    $('#saveNeed').textContent = need ? 'Save changes' : 'Publish need';
+    const min = new Date(Date.now() + DAY), max = new Date(Date.now() + 364 * DAY);
+    form.listingExpiresAt.min = dateInput(min); form.listingExpiresAt.max = dateInput(max);
+    if (need) {
+      form.item.value = need.item; form.quantity.value = need.quantity; form.unitPriceXrp.value = need.unitPriceXrp;
+      form.description.value = need.description; form.vendorName.value = need.vendor.name; form.vendorAddress.value = need.vendor.address;
+      form.vendorDestinationTag.value = need.vendor.destinationTag != null ? need.vendor.destinationTag : '';
+      form.listingExpiresAt.value = dateInput(need.listingExpiresAt); form.cancelAfterDays.value = need.cancelAfterDays;
+    } else {
+      form.listingExpiresAt.value = dateInput(new Date(Date.now() + 30 * DAY));
+    }
+    showMsg($('#needFormMsg'), '', '');
+    updateTerms();
+    $('#drawer').classList.add('open'); $('#scrim').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
+    setTimeout(() => form.item.focus(), 50);
+  }
+  function closeDrawer() { $('#drawer').classList.remove('open'); $('#scrim').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true'); }
+  $('#newNeed').addEventListener('click', () => openDrawer(null));
+  $('#closeDrawer').addEventListener('click', closeDrawer);
+  $('#scrim').addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+  function toDrops(xrp) {
+    if (!/^\d{1,12}(\.\d{1,6})?$/.test(xrp)) return null;
+    const [w, f = ''] = xrp.split('.');
+    return BigInt(w) * 1000000n + BigInt((f + '000000').slice(0, 6));
+  }
+  function updateTerms() {
+    const qty = Number(form.quantity.value);
+    const unit = toDrops(form.unitPriceXrp.value.trim());
+    const days = Number(form.cancelAfterDays.value);
+    const total = unit !== null && Number.isInteger(qty) && qty > 0 ? unit * BigInt(qty) : null;
+    const cancelUnix = Date.now() + (Number.isInteger(days) ? days : 0) * DAY;
+    const ripple = Math.floor(cancelUnix / 1000) - RIPPLE_EPOCH;
+    $('#termsPreview').innerHTML = [
+      ['Total a donor locks', total !== null ? xrpFmt(Number(total) / 1e6) : '—'],
+      ['EscrowCreate Amount', total !== null ? `${total} drops` : '—'],
+      ['CancelAfter if a gift is signed now', Number.isInteger(days) && days > 0 ? `${fmtDate(new Date(cancelUnix).toISOString())} · Ripple time ${ripple}` : '—'],
+    ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
+  }
+  form.addEventListener('input', updateTerms);
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const tag = form.vendorDestinationTag.value.trim();
+    const dateValue = form.listingExpiresAt.value;
+    const body = {
+      item: form.item.value, quantity: Number(form.quantity.value), unitPriceXrp: form.unitPriceXrp.value.trim(), currency: form.currency.value,
+      vendorName: form.vendorName.value, vendorAddress: form.vendorAddress.value.trim(), description: form.description.value,
+      listingExpiresAt: dateValue ? new Date(dateValue + 'T23:59:59').toISOString() : '', cancelAfterDays: Number(form.cancelAfterDays.value),
+    };
+    if (tag !== '') body.vendorDestinationTag = Number(tag);
+    if (!CLASSIC_RE.test(body.vendorAddress)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_vendor_address);
+    if (session && body.vendorAddress === session.address) return showMsg($('#needFormMsg'), 'err', ERRORS.vendor_is_charity);
+    $('#saveNeed').disabled = true;
+    const r = await api(editingId ? `/v1/charity/needs/${encodeURIComponent(editingId)}` : '/v1/charity/needs', { method: 'POST', body, auth: true });
+    $('#saveNeed').disabled = false;
+    if (!r.ok) return showMsg($('#needFormMsg'), 'err', errorText(r.body, r.status));
+    closeDrawer();
+    toast(editingId ? 'Need updated' : 'Need published on Testnet');
+    await refreshAll();
+  });
+
+  // ---------- tabs & preview ----------
+  $$('nav.tabs button').forEach((b) => b.addEventListener('click', () => {
+    $$('nav.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    $$('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== b.dataset.tab; });
+    if (b.dataset.tab === 'preview') loadPreview();
+  }));
+  $('#refreshPreview').addEventListener('click', loadPreview);
+  async function loadPreview() {
+    if (!charity) return;
+    const r = await api('/v1/public/needs?charity=' + encodeURIComponent(charity.id));
+    if (!r.ok) { $('#previewCards').innerHTML = `<div class="msg err">${esc(errorText(r.body, r.status))}</div>`; return; }
+    $('#previewSub').textContent = charity.publicDirectory ? 'Live from the public needs endpoint, exactly as donors receive it.' : 'Your charity is not in the public directory, so donors see nothing yet.';
+    if (!r.body.needs.length) { $('#previewCards').innerHTML = '<div class="empty"><b>Nothing public yet</b>Open needs from a verified, publicly listed charity appear here.</div>'; return; }
+    $('#previewCards').innerHTML = '<div class="needcards">' + r.body.needs.map((n) => `
+      <article class="needcard"><span class="chip cy">Testnet</span> <span class="chip em">Verified charity</span>
+       <h4>${esc(n.quantity.toLocaleString('en-US'))} × ${esc(n.item)}</h4>
+       <p>${esc(n.description)}</p>
+       <div class="amt">${xrpFmt(n.totalXrp)}</div>
+       <p class="note">${xrpFmt(n.unitPriceXrp)} each · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span></p>
+       <div class="meta"><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span><span class="chip ch">Returns to donor if undelivered after ${n.cancelAfterDays} days</span></div>
+      </article>`).join('') + '</div>';
+  }
+
+  // ---------- boot ----------
+  health();
+  session = loadSession();
+  if (session) refreshAll(); else render();
+})();
+</script>
+</body>
+</html>
