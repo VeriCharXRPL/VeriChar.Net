@@ -183,7 +183,7 @@ Please report suspected vulnerabilities privately to **VeriChar@proton.me**, or 
 | [PRIVACY_DATA_MAP.md](./PRIVACY_DATA_MAP.md) | Personal data inventory |
 | [DONATION_RAILS.md](./DONATION_RAILS.md) | Wallet and on-ramp adapters (unsigned, zero custody) |
 | [LEGAL_AND_AUDIT_BRIEFING.md](./LEGAL_AND_AUDIT_BRIEFING.md) | Packet for counsel, auditors, and partners |
-| [verichar-whitepaper-v0.9.1.md](./verichar-whitepaper-v0.9.1.md) | Current whitepaper draft |
+| [verichar-whitepaper-v0.9.1.md](./verichar-whitepaper-v0.9.1.md) | Current whitepaper draft (formatted: [web page](https://verichar.net/verichar-whitepaper.html), [PDF](https://verichar.net/verichar-whitepaper-v0.9.1.pdf)) |
 
 ## Explicit non-claims
 
