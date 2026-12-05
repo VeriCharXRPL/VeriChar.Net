@@ -115,7 +115,7 @@ describe('monitoring: evaluateOperationalStatus', () => {
     ]);
     assert.ok(Object.values(flags).every((v) => v === true));
     assert.ok(Object.values(configPresence({ DATABASE_URL: '   ' })).every((v) => v === false));
-    // render.yaml ships API_TOKENS_JSON "[]": an empty list is reported as not configured.
+    // API_TOKENS_JSON "[]" (or unset): an empty list is reported as not configured.
     const empty = configPresence({ API_TOKENS_JSON: '[]', VENDOR_ORACLE_REGISTRY_JSON: 'not json', VENDOR_POD_TRUSTED_RECEIVERS_JSON: '{}' });
     assert.equal(empty.api_tokens, false);
     assert.equal(empty.vendor_oracle_registry, false);
