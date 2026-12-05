@@ -224,7 +224,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    <div class="timeline" id="pTimeline"></div>
    <div class="grid g2">
     <dl class="kv" id="pProfile"></dl>
-    <div class="msg warn" style="margin:0;align-self:start">Need listing opens once a VeriChar reviewer verifies your charity against public records (IRS EO BMF, Publication 78, auto-revocation, and OFAC SDN). Questions: <a href="mailto:VeriChar@proton.me?subject=VeriChar%20charity%20application">VeriChar@proton.me</a>.</div>
+    <div class="msg warn" id="pListingMsg" style="margin:0;align-self:start">Need listing opens once a VeriChar reviewer verifies your charity against public records (IRS EO BMF, Publication 78, auto-revocation, and OFAC SDN). Questions: <a href="mailto:VeriChar@proton.me?subject=VeriChar%20charity%20application">VeriChar@proton.me</a>.</div>
    </div>
   </div>
  </section>
@@ -355,6 +355,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     invalid_ein: 'Enter a 9-digit EIN.',
     invalid_address: 'Enter a classic XRPL address (starts with r).',
     charity_not_verified: 'Need listing opens after your charity is verified.',
+    charity_under_review: 'Need listing is paused while a reviewer re-checks public records.',
     session_expired_or_invalid: 'Your session has ended. Please sign in again.',
     unauthorized: 'Please sign in.',
     currency_unavailable: 'RLUSD is unavailable until its issuer enables trust line locking.',
@@ -532,6 +533,12 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#pTimeline').innerHTML = [['Submitted', 'Application received'], ['In review', 'Public-record checks'], ['Verified', 'Need listing opens']]
       .map(([t, s], i) => `<div class="${idx > i ? 'done' : idx === i ? 'now' : ''}"><b>${t}</b>${s}</div>`).join('') ;
     if (charity.status === 'rejected') $('#pTimeline').innerHTML = '<div class="now"><b>Not verified</b>See the note above</div>';
+    const paused = charity.status === 'verified' && charity.underReview;
+    if (paused) {
+      $('#pNote').textContent = 'A scheduled re-check of public records found a change. Need listing and editing are paused and your needs are hidden from donors until a reviewer finishes. Nothing is deleted. Questions: VeriChar@proton.me.';
+      $('#pTimeline').innerHTML = '<div class="done"><b>Verified</b>Reviewed earlier</div><div class="now"><b>Re-check</b>Paused for review</div>';
+    }
+    $('#pListingMsg').hidden = paused;
     $('#pProfile').innerHTML = profileRows();
   }
 
