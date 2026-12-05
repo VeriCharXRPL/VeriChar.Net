@@ -20,15 +20,18 @@ services:
     #   script-src  inline <script> blocks (no inline event handlers), Cloudflare Turnstile
     #               (challenges.cloudflare.com), Tailwind Play CDN used by demo.html
     #   style-src   inline <style> and style="" attributes, Google Fonts stylesheet
-    #   font-src    Google Fonts files;  img-src  local assets and data: images
-    #   connect-src fetch() to api.verichar.net (or same origin), Turnstile
+    #   font-src    Google Fonts files
+    #   img-src     local assets, data: images, and the Xaman sign-in QR code (xumm.app,
+    #               charity.html; only when one-tap Xaman sign-in is turned on)
+    #   connect-src fetch() to api.verichar.net (or same origin), Turnstile, and the Xaman
+    #               sign-in status websocket (wss://xumm.app; read-only status messages)
     #   frame-src   Turnstile challenge iframe, YouTube embed on the home page
     # Permissions-Policy leaves autoplay / encrypted-media / fullscreen / picture-in-picture
     # alone so the YouTube embed keeps working; tests/staticSiteHeaders_test.js checks this.
     headers:
       - path: /*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com wss://xumm.app; frame-src https://challenges.cloudflare.com https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /*
         name: Strict-Transport-Security
         value: max-age=31536000; includeSubDomains
@@ -85,6 +88,24 @@ services:
       - key: APPLICATION_DATA_KEY
         sync: false
       - key: TURNSTILE_SECRET_KEY
+        sync: false
+      # One-tap Charity Portal sign-in with Xaman (backend/src/xamanSignIn.js). Both come
+      # from the Xaman Developer Console (apps.xaman.dev). Unset = the portal offers only the
+      # manual signature flow. Never put the secret in a page or a public repo.
+      - key: XAMAN_API_KEY
+        sync: false
+      - key: XAMAN_API_SECRET
+        sync: false
+      # Email sign-in codes (backend/src/emailLogin.js). Off unless EMAIL_PROVIDER=cloudflare
+      # and the three Cloudflare values are set (unset = off). Email sessions can view and
+      # draft only. sync: false so a Blueprint sync never switches email back off or on.
+      - key: EMAIL_PROVIDER
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: CLOUDFLARE_EMAIL_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_EMAIL_API_TOKEN
         sync: false
 
   # Optional scheduled IRS / OFAC refresh and re-screen of verified charities

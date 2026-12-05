@@ -133,10 +133,12 @@ footer.site a:hover{text-decoration:underline}
 <li><b>Cloudflare</b> acts as a network proxy in front of our services and runs the Turnstile bot check on the waitlist form. It sees your IP address and request details, plus the browser signals Turnstile uses. See <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noopener noreferrer">Cloudflare’s Turnstile privacy terms</a>.</li>
 <li><b>Google Fonts.</b> Our pages load fonts from Google, so your browser contacts Google when a page loads. The demo page also loads a style library from cdn.tailwindcss.com.</li>
 <li><b>YouTube.</b> The home page has an embedded video that loads only if you press play. YouTube then sees your visit under its own terms.</li>
+<li><b>Xaman</b> (XRPL Labs), only for charities that choose “Sign in with Xaman” on the Charity Portal, and only once we switch that option on. We send Xaman a sign-in request that contains a random one-time number and the time, never your EIN, name, or email. Your browser loads the sign-in QR code from Xaman, so Xaman sees your IP address. Inside the Xaman app, Xaman’s own terms apply.</li>
+<li><b>Our email provider</b> (Cloudflare Email Sending), only if a charity asks for an email sign-in code, and only once we switch that option on. It receives the contact email address and the message with the code.</li>
 <li><b>The public.</b> A charity’s name, summary, and XRPL account only if it chose the public directory and was approved.</li>
 <li><b>Legal requests.</b> We may disclose information if the law requires it or to protect people from harm or fraud.</li>
 </ul>
-<p>VeriChar downloads public datasets (IRS, U.S. Treasury OFAC, SAM.gov) but sends them no personal information. Our Testnet API reads from and writes to XRPL Testnet servers, which see public ledger data only. We do not give your information to Xaman, MoonPay, Coinbase, or any other wallet or payment company.</p>
+<p>VeriChar downloads public datasets (IRS, U.S. Treasury OFAC, SAM.gov) but sends them no personal information. Our Testnet API reads from and writes to XRPL Testnet servers, which see public ledger data only. Apart from the Xaman sign-in request described above (which carries no personal information), we do not give your information to Xaman, MoonPay, Coinbase, or any other wallet or payment company.</p>
 
 <h2 id="keep">5. How long we keep it</h2>
 <p>Automated deletion is not built yet, so we do this by hand. Our current policy is:</p>
