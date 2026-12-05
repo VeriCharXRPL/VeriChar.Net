@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en" class="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VeriChar White Paper v0.9.1 (Draft) · VeriChar.Net</title>
+<meta name="description" content="VeriChar white paper, Version 0.9.1 (Draft): non-custodial, verifiable charitable giving on the XRP Ledger. By Brianne Salato, Founder &amp; Architect, VeriChar.Net.">
+<meta name="author" content="Brianne Salato">
+<link rel="canonical" href="https://verichar.net/verichar-whitepaper.html">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta property="og:type" content="article">
+<meta property="og:title" content="VeriChar White Paper v0.9.1 (Draft)">
+<meta property="og:description" content="Proof before payment: donor-created conditional escrow on the XRP Ledger that nobody holds.">
+<meta property="og:url" content="https://verichar.net/verichar-whitepaper.html">
+<meta property="og:image" content="https://verichar.net/og-card-v2.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@vericharonchain">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,500;0,600;1,500&amp;family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&amp;family=IBM+Plex+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+:root{--navy:#0a2540;--navy2:#132f52;--ink:#1c2530;--muted:#5b6b80;--line:#d9e0ea;--gold:#b8912a;--gold2:#d4af37;--goldsoft:#f7efd6;--teal:#0f8f81;--green:#00a054;--blue:#0044a0;--code:#f3f6fa}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:#fff;color:var(--ink);font:400 16px/1.62 'Instrument Sans',system-ui,-apple-system,'Segoe UI',sans-serif}
+a{color:var(--blue);text-decoration:none;border-bottom:1px solid rgba(0,68,160,.25);overflow-wrap:anywhere}
+a:hover{border-bottom-color:var(--blue)}
+h1,h2,h3,h4{font-family:'Newsreader',Georgia,serif;color:var(--navy);line-height:1.2;letter-spacing:-.01em}
+h2{font-size:1.75em;font-weight:600;margin:2.2em 0 .6em;padding-bottom:.3em;border-bottom:2px solid var(--gold2)}
+h3{font-size:1.28em;font-weight:600;margin:1.7em 0 .45em}
+p,li{overflow-wrap:break-word}
+ul,ol{padding-left:1.4em}
+li{margin:.25em 0}
+strong{color:#0d1b2a}
+hr{border:0;border-top:1px solid var(--line);margin:2.2em 0}
+code{font:500 .86em/1.4 'IBM Plex Mono','DejaVu Sans Mono',ui-monospace,monospace;background:var(--code);border:1px solid #e3e9f1;border-radius:4px;padding:.05em .3em;overflow-wrap:anywhere;color:#12314f}
+pre{background:var(--navy);color:#e8eef7;border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:13px;line-height:1.45;border-left:4px solid var(--gold2)}
+pre code{background:none;border:0;padding:0;color:inherit;font-size:inherit;overflow-wrap:normal;white-space:pre}
+table{width:100%;border-collapse:collapse;margin:1.1em 0 1.4em;font-size:.9em;line-height:1.45}
+thead th{background:var(--navy);color:#fff;font-weight:600;text-align:left;padding:8px 10px;border:1px solid var(--navy)}
+td{padding:8px 10px;border:1px solid var(--line);vertical-align:top}
+tbody tr:nth-child(even) td{background:#f7f9fc}
+td:first-child{font-weight:600;color:var(--navy);width:18%}
+
+/* Cover */
+.cover{text-align:center}
+.cover .logo{width:220px;height:auto;margin:0 auto 18px;display:block}
+.cover .kicker{font:600 12px/1 'Instrument Sans',sans-serif;letter-spacing:.22em;text-transform:uppercase;color:var(--gold)}
+.cover h1.cover-title{font-size:2.9em;font-weight:600;margin:.25em 0 .35em;border:0}
+.cover p{max-width:40em;margin:.7em auto}
+.cover p:first-of-type{font-size:1.15em}
+.cover a{border-bottom-color:rgba(0,68,160,.2)}
+
+/* Contents */
+.toc h2{margin-top:0}
+.toc ol{list-style:none;padding-left:0;margin:0}
+.toc>ol>li{margin:.5em 0 .2em;font-weight:600}
+.toc>ol>li>a{color:var(--navy)}
+.toc ol ol{padding-left:1.2em;margin:.15em 0 .4em;font-weight:400;font-size:.94em}
+.toc ol ol li{margin:.12em 0}
+.toc a{border:0}
+
+/* Web page chrome */
+.topbar{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;border-bottom:2px solid var(--gold2)}
+.topbar .in{max-width:1180px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px}
+.topbar a{color:#fff;border:0}
+.brand{display:flex;align-items:center;gap:8px;font:600 20px/1 'Newsreader',Georgia,serif}
+.brand img{height:26px;width:auto}
+.wm-veri{color:#2fd27f}.wm-char{color:#8fb4ff}.wm-net{color:#fff}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.btn{display:inline-block;padding:7px 13px;border-radius:9px;font:600 13px/1.2 'Instrument Sans',sans-serif;white-space:nowrap}
+.btn.gold{background:linear-gradient(135deg,#f8ebc2,var(--gold2));color:#1b1406!important}
+.btn.ghost{border:1px solid rgba(255,255,255,.55)!important}
+.layout{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:260px minmax(0,1fr);gap:48px;padding:32px 20px 64px}
+.layout aside.toc{position:sticky;top:70px;align-self:start;max-height:calc(100vh - 90px);overflow:auto;font-size:14px;padding-right:6px}
+.layout aside.toc h2{font-size:1.1em;border:0;padding:0;margin:0 0 .6em;color:var(--gold);text-transform:uppercase;letter-spacing:.14em;font-family:'Instrument Sans',sans-serif}
+article{max-width:780px}
+.web .cover{background:linear-gradient(165deg,#0a2540 0%,#0d2e52 60%,#103a66 100%);color:#e8eef7;border-radius:14px;padding:40px 32px 30px;margin-bottom:12px}
+.web .cover h1.cover-title{color:#fff}
+.web .cover strong{color:#fff}
+.web .cover a{color:#f3dfa5;border-bottom-color:rgba(243,223,165,.4)}
+.web .cover .kicker{color:var(--gold2)}
+.web .cover .logo{background:#fff;border-radius:12px;padding:12px 18px;width:210px}
+.web .cover .dl{margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.web .cover .dl .btn.ghost{color:#fff}
+footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;text-align:center;padding:20px}
+@media (max-width:900px){.layout{grid-template-columns:minmax(0,1fr);gap:0}.layout aside.toc{position:static;max-height:280px;border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:24px}}
+@media (max-width:560px){body{font-size:15px}.web .cover{padding:28px 18px}.cover h1.cover-title{font-size:2.2em}.topbar .in{padding:8px 12px}.brand{font-size:17px}.btn{padding:6px 10px;font-size:12px}table{font-size:.82em}td:first-child{width:auto}article{overflow-wrap:anywhere}.tablewrap{overflow-x:auto}}
+
+/* Print / PDF */
+@page{size:Letter;margin:20mm 18mm 20mm 18mm;
+  @bottom-left{content:"VeriChar White Paper · Version 0.9.1 (Draft)";font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
+  @bottom-right{content:"Page " counter(page) " of " counter(pages);font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
+  @top-right{content:"verichar.net";font:600 8pt 'Instrument Sans',sans-serif;color:#b8912a}}
+@page :first{margin:0;@bottom-left{content:none}@bottom-right{content:none}@top-right{content:none}}
+.print body{font-size:10.2pt;line-height:1.5}
+.print .cover{height:279.4mm;padding:30mm 24mm 22mm;display:flex;flex-direction:column;justify-content:center;background:linear-gradient(170deg,#fff 0%,#fff 62%,#f7efd6 100%);border-top:10mm solid var(--navy);position:relative}
+.print .cover::after{content:"";position:absolute;left:0;right:0;top:0;height:2mm;background:var(--gold2)}
+.print .cover .logo{width:62mm}
+.print .cover h1.cover-title{font-size:32pt}
+.print .cover p{font-size:10.5pt}
+.print .cover p:first-of-type{font-size:12.5pt}
+.print .toc{break-after:page;font-size:10pt}
+.print .toc ol ol{font-size:9.4pt}
+.print h2{font-size:17pt;margin-top:1.5em;break-after:avoid}
+.print h2[id="1-executive-summary"],.print h2[id^="appendix"]{break-before:page;margin-top:0}
+.print main>h2:first-child{margin-top:0}
+.print h3{break-after:avoid}.print h2+p,.print h3+p{break-before:avoid}
+.print h3{font-size:12.5pt;break-after:avoid}
+.print hr{display:none}
+.print pre{font-size:8.2pt;line-height:1.38;break-inside:avoid;white-space:pre;overflow:hidden}
+.print table{font-size:8.6pt;break-inside:auto}
+.print tr{break-inside:avoid}
+.print thead{display:table-header-group}
+.print p,.print li{orphans:3;widows:3}
+.print a{border:0;color:var(--blue)}
+.print code{font-size:.84em}
+</style>
+</head>
+<body class="web">
+<header class="topbar"><div class="in">
+  <a class="brand" href="/" aria-label="VeriChar.Net home"><img src="assets/logo-mark.png" alt=""><span><span class="wm-veri">Veri</span><span class="wm-char">Char</span><span class="wm-net">.Net</span></span></a>
+  <nav class="actions" aria-label="White paper"><a class="btn ghost" href="/">Home</a><a class="btn gold" href="verichar-whitepaper-v0.9.1.pdf" download>Download PDF</a></nav>
+</div></header>
+<div class="layout">
+<aside class="toc" aria-label="Contents"><h2>Contents</h2><ol><li><a href="#document-status">Document status</a></li><li><a href="#implementation--xrpl-testnet-verification-status-december-1-2026">Implementation &amp; XRPL Testnet Verification Status (December 1, 2026)</a><ol><li><a href="#mainnet-readiness-checklist">Mainnet readiness checklist</a></li><li><a href="#on-chain-hash-only-audit-memos">On-chain hash-only audit memos</a></li><li><a href="#2-of-2-double-oracle-multisig-and-zero-custody-fulfillment-sealing">2-of-2 double-oracle multisig and zero-custody fulfillment sealing</a></li><li><a href="#automated-xls-70-credential-issue-and-revoke-backed-by-public-registries">Automated XLS-70 credential issue and revoke, backed by public registries</a></li><li><a href="#depositauth-permissioned-domain-gating-permissionless-escrowcancel-and-wallet-ownership-proof">DepositAuth, Permissioned Domain gating, permissionless EscrowCancel, and wallet-ownership proof</a></li><li><a href="#two-tier-vendor-verification">Two-tier vendor verification</a></li><li><a href="#multi-currency-donation-rails-testnet-live-giving-closed">Multi-currency donation rails (Testnet; live giving closed)</a></li><li><a href="#mainnet-security-hardening-operational-monitoring-and-audit-packets">Mainnet security hardening, operational monitoring, and audit packets</a></li><li><a href="#corporate--enterprise-analytics-portal">Corporate &amp; Enterprise Analytics Portal</a></li><li><a href="#architectural-statement">Architectural Statement</a></li><li><a href="#what-is-still-not-live">What is still not live</a></li></ol></li><li><a href="#1-executive-summary">1. Executive summary</a></li><li><a href="#2-the-problem">2. The problem</a></li><li><a href="#3-the-verichar-approach">3. The VeriChar approach</a><ol><li><a href="#intended-flow">Intended flow</a></li><li><a href="#nobody-holds-the-funds">Nobody holds the funds</a></li><li><a href="#building-blocks">Building blocks</a></li></ol></li><li><a href="#4-system-architecture">4. System architecture</a><ol><li><a href="#ledger-layer-xrpl">Ledger layer (XRPL)</a></li><li><a href="#control-model">Control model</a></li><li><a href="#reserves-and-fees">Reserves and fees</a></li><li><a href="#verification-layer">Verification layer</a></li><li><a href="#application-layer">Application layer</a></li><li><a href="#token--rlusd-path">Token / RLUSD path</a></li></ol></li><li><a href="#5-business-model">5. Business model</a></li><li><a href="#6-compliance--responsible-design">6. Compliance &amp; Responsible Design</a></li><li><a href="#7-security-and-risk">7. Security and risk</a></li><li><a href="#8-roadmap-high-level">8. Roadmap (high level)</a></li><li><a href="#9-conclusion">9. Conclusion</a></li><li><a href="#appendix--open-design-questions">Appendix — Open design questions</a></li><li><a href="#version-history">Version history</a></li></ol></aside>
+<article>
+<section class="cover"><img class="logo" src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="582" height="380"><h1 class="cover-title">VeriChar Whitepaper</h1>
+<p><strong>Verifiable charity on chain</strong><br>
+<em>Charity infrastructure built for transparency and proof.</em></p>
+<p><strong>You don't have to trust us. Verifiable charity onchain. Proof over promises.</strong></p>
+<p><strong>Brianne Salato</strong><br>
+Founder &amp; Architect, VeriChar.Net</p>
+<p>Brianne Salato founded and built VeriChar as a solo founder to develop practical XRPL infrastructure for accountable charitable giving. Her work focuses on clear fund flows, defined release conditions, and evidence that can be reviewed. VeriChar is a working prototype, and this paper distinguishes the intended model from what is currently live.</p>
+<p><strong>Version 0.9.1 (Draft)</strong> · 21 November 2026 · updated 1 December 2026<br>
+<a href="https://verichar.net">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · X: <a href="https://x.com/VeriCharOnChain">@VeriCharOnChain</a></p><div class="dl"><a class="btn gold" href="verichar-whitepaper-v0.9.1.pdf" download>Download PDF</a><a class="btn ghost" href="verichar-whitepaper-v0.9.1.md">Markdown source</a></div></section>
+<h2 id="document-status">Document status</h2>
+<p>This is <strong>Version 0.9.1</strong>, a draft. It is the current paper. It builds on Version 0.9 and does not change the fully non-custodial architecture introduced there. Version 0.9 is kept as a historical record at <a href="verichar-whitepaper-v0.9.md">verichar-whitepaper-v0.9.md</a>. The native conditional escrow flow has <strong>passed XRP Ledger Testnet</strong>.</p>
+<p><strong>What changed from 0.9 to 0.9.1 (1 December 2026)</strong></p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>v0.9 (updated 30 November 2026)</th>
+<th>v0.9.1 (1 December 2026)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Attribution</td>
+<td>Brianne Salato, Founder and Product Architect</td>
+<td><strong>Brianne Salato — Founder &amp; Architect, VeriChar.Net.</strong> Solo founder. Approved tagline included.</td>
+</tr>
+<tr>
+<td>Readiness</td>
+<td>Testnet helpers verified; organization intake described as not turned on</td>
+<td>Live checklist at <code>GET /v1/mainnet/readiness</code>: <strong>8 verified / 11 pending</strong> of 19 gates, including <code>live_intake_database_turnstile</code> verified in production. <code>ready_for_mainnet</code> remains <code>false</code>.</td>
+</tr>
+<tr>
+<td>Donation rails</td>
+<td>Not in the paper</td>
+<td>Non-custodial rails documented and tested on Testnet: <code>GET /v1/donation-rails</code>, <code>POST /v1/networks/testnet/xaman/escrow-payload</code>, live Testnet USD→XRP <code>ripple_path_find</code> plus Xaman <code>EscrowCreate</code> / <code>EscrowFinish</code>. Live giving stays closed.</td>
+</tr>
+<tr>
+<td>RLUSD / TokenEscrow</td>
+<td>TokenEscrow enabled 12 February 2026; RLUSD escrows possible if the issuer permits</td>
+<td>TokenEscrow (XLS-85) is enabled on XRPL Mainnet since 2026-02-12. Ripple's official RLUSD issuer (<code>rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De</code>) currently has <code>allowTrustLineLocking: false</code>, so VeriChar locks gifts in native XRP until that flag is enabled. Token escrow is <strong>not implemented</strong> in VeriChar yet.</td>
+</tr>
+<tr>
+<td>Security hardening &amp; audit packets</td>
+<td>Not in the paper</td>
+<td><code>securityHeaders.js</code>, official OFAC SDN sync with SHA-256 provenance and GovCloud redirect pinning, escrow-expiry and oracle-liveness / signer-list drift monitors, and drafted (unsigned) packets for audit, key ceremony, privacy, incident response, and legal briefing. No audit, pentest, or legal opinion is claimed.</td>
+</tr>
+<tr>
+<td>Enterprise</td>
+<td>Named as a funding path</td>
+<td>Corporate &amp; Enterprise Analytics Portal is live at <a href="https://verichar.net/enterprise">verichar.net/enterprise</a> (Testnet only; sandbox data is fictional).</td>
+</tr>
+<tr>
+<td>Architectural Statement</td>
+<td>Not in the paper</td>
+<td>Published at <a href="https://verichar.net/ARCHITECTURAL_STATEMENT.md">verichar.net/ARCHITECTURAL_STATEMENT.md</a> and summarized below.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The 0.8 → 0.9 architecture change — from a dedicated charity account under multi-signature rules to a donor-created native conditional escrow that VeriChar never holds, signs, or co-signs — is unchanged. See <a href="verichar-whitepaper-v0.9.md">verichar-whitepaper-v0.9.md</a> for that comparison table.</p>
+<p>The backend test suite at this <code>main</code> tip, run with <code>XRPL_WS_URL=wss://testnet.xrpl-labs.com npm test</code>, reports <strong>380/380 tests passing</strong> (90 suites), including live XRP Ledger Testnet checks.</p>
+<p>As of 1 December 2026, the Testnet helpers described in this paper — hash-only audit memos, 2-of-2 double-oracle multisig release, zero-custody fulfillment sealing, public-registry credential issue and revoke, DepositAuth and Permissioned Domain gating, permissionless <code>EscrowCancel</code>, wallet-ownership proof, two-tier vendor verification, and non-custodial donation rails — have been built and verified on XRP Ledger Testnet. Application intake with encrypted Postgres storage and Cloudflare Turnstile is configured in production. The public site and demonstration remain simulations. All four product doors stay closed. Mainnet API paths return <code>404 network_unavailable</code>. No endpoint accepts or returns a signing seed. No personal data or secrets are written on-chain or committed to git. See <a href="#implementation--xrpl-testnet-verification-status-december-1-2026">Implementation &amp; XRPL Testnet Verification Status</a> below.</p>
+<p>VeriChar remains a <strong>working prototype</strong>. The public website and demonstration are <strong>simulations</strong>. No real donations or Mainnet funds are processed. This paper invents no customers, live traction, partnerships, or Mainnet launch.</p>
+<p><strong>This document is not legal, financial, tax, or investment advice.</strong> A qualified tax attorney must review the final structure before any claim of deductibility on real funds.</p>
+<hr>
+<h2 id="implementation--xrpl-testnet-verification-status-december-1-2026">Implementation &amp; XRPL Testnet Verification Status (December 1, 2026)</h2>
+<p>This section records what has been built and verified as of 1 December 2026, grounded in this repository on <code>main</code>. It does not claim a live giving product, a Mainnet deployment, a legal determination, or any partnership. The public website and demonstration remain simulations. No real donations are accepted.</p>
+<p>The work is implemented as Testnet helpers, read-only APIs, and automated tests in this repository. <code>backend/src/config.js</code> still refuses any non-Testnet WebSocket URL. The four product doors in <code>backend/src/compliance.js</code> — accepting donations, marking a charity verified as a product action, issuing tax receipts, and submitting ledger transactions as a product — remain closed in source and return <code>403 compliance_closed</code>. Opening one requires an edit to that file after counsel, not an environment variable. Every Mainnet API path returns <code>404 network_unavailable</code>. No endpoint accepts or returns a signing seed; <code>POST /v1/networks/testnet/credentials</code> returns <code>405</code>.</p>
+<h3 id="mainnet-readiness-checklist">Mainnet readiness checklist</h3>
+<p>The same 19-gate list is documented in <a href="MAINNET_READINESS.md"><code>MAINNET_READINESS.md</code></a> and served live at <code>GET /v1/mainnet/readiness</code> (<code>backend/src/mainnetReadiness.js</code>). A finished checklist does not switch anything on.</p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Count</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Verified</td>
+<td><strong>8</strong></td>
+<td>Seven technical XRPL gates proven by live Testnet tests, plus <code>live_intake_database_turnstile</code> verified as production configuration on 30 November 2026 (<code>GET https://api.verichar.net/v1/monitoring/status</code> reported <code>database: ok</code>, <code>application_data_key_valid: true</code>, and <code>turnstile_secret_key: true</code>; <code>verichar.net</code> serves Turnstile site key <code>0x4AAAAAAGaifTetgq1SppMC</code>). That last gate is a configuration check, not a privacy, legal, or security sign-off.</td>
+</tr>
+<tr>
+<td>Pending sign-off</td>
+<td><strong>11</strong></td>
+<td>Every legal, audit, key-ceremony, penetration-test, incident-response review, sanctions-cadence, privacy, production-monitoring, oracle-partner, and founder-sign-off gate. Code cannot give itself these sign-offs.</td>
+</tr>
+<tr>
+<td>Ready for Mainnet</td>
+<td><strong><code>false</code></strong></td>
+<td>Mainnet stays disabled in source until every gate is closed and the founder deliberately changes <code>config.js</code> and <code>compliance.js</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Verified technical gates: <code>testnet_e2e_escrow</code>, <code>multisig_2of2_disable_master</code>, <code>zero_custody_fulfillment</code>, <code>deposit_auth_preauth</code>, <code>permissionless_escrow_cancel</code>, <code>two_tier_vendor_verification</code>, and <code>zero_signing_seed_endpoints</code>.</p>
+<h3 id="on-chain-hash-only-audit-memos">On-chain hash-only audit memos</h3>
+<p>Testnet helpers can attach one optional VeriChar audit memo on supported transactions, using the XRPL <code>Memos</code> common field. The memo uses schema version 1: <code>MemoType</code> <code>verichar/&lt;event&gt;</code>, <code>MemoFormat</code> <code>application/json</code>, and hex-encoded <code>MemoData</code> that carries a code commit hash, a SHA-256 hash of canonical off-chain JSON, the event name, and <code>v: 1</code>. Personal data, keys, fulfillments, and preimages are not written on-chain. Events currently used by helpers include <code>page</code>, <code>verification</code>, <code>escrow-create</code>, <code>escrow-finish</code>, <code>escrow-cancel</code>, <code>credential-issue</code>, <code>credential-accept</code>, <code>credential-delete</code>, <code>permissioned-domain-set</code>, <code>proof</code>, <code>signer-list-set</code>, <code>account-set</code>, and <code>deposit-preauth</code>. The serialized <code>Memos</code> field stays within the 1 KB binary limit documented by xrpl.org.</p>
+<h3 id="2-of-2-double-oracle-multisig-and-zero-custody-fulfillment-sealing">2-of-2 double-oracle multisig and zero-custody fulfillment sealing</h3>
+<p>A release account can set a <code>SignerListSet</code> naming two independent oracle keys (weight 1 each, <code>SignerQuorum</code> 2) and then disable its master key (<code>AccountSet</code> <code>asfDisableMaster</code>). After that, only both oracles together can authorize a transaction from that account. The escrow fulfillment is sealed with AES-256-GCM (a random 12-byte IV, with AAD bound to the escrow owner, <code>offerSequence</code>, condition, and envelope version) and the 32-byte sealing key is split into 2-of-2 shares over GF(256). One share reveals nothing. A recovered fulfillment is checked against the on-chain <code>Condition</code> before use. A live Testnet test ran <code>SignerListSet</code>, a donor <code>EscrowCreate</code>, and a multi-signed <code>EscrowFinish</code>, and confirmed that a single oracle signature is rejected (<code>tefBAD_QUORUM</code>). Honest limit: on XRPL anyone who holds the fulfillment may submit <code>EscrowFinish</code>; the multi-signature is a public record that both oracles approved the release, not a ledger-level lock on the escrow itself. VeriChar does not hold funds, keys, or fulfillments, and does not co-sign.</p>
+<h3 id="automated-xls-70-credential-issue-and-revoke-backed-by-public-registries">Automated XLS-70 credential issue and revoke, backed by public registries</h3>
+<p>An off-chain check reads official snapshots of the IRS Exempt Organizations Business Master File, IRS Publication 78, the IRS Automatic Revocation of Exemption list, and OFAC's SDN files (<code>SDN.CSV</code>, <code>ALT.CSV</code>, and <code>SDN_COMMENTS.CSV</code>; the comments file is required because OFAC can overflow listed XRP addresses out of the truncated Remarks field). The check fails closed: a missing dataset, an EO BMF miss or a non-<code>03</code> subsection, a Publication 78 miss, an active automatic revocation, or an OFAC name, alias, or listed XRP address match makes the organization ineligible. Each snapshot is SHA-256 hashed so the decision can be reproduced; only hashes and reason codes are suitable for an audit memo. <code>credentialLifecycle.js</code> then reads the XLS-70 <code>Credential</code> entry from one validated ledger and issues (<code>CredentialCreate</code>, default 31-day and maximum 90-day Ripple-epoch expiration), leaves it unchanged, or revokes it (<code>CredentialDelete</code>). The subject accepts with <code>CredentialAccept</code>. A live Testnet test ran issue, accept, no-op, and automatic revocation. Honest limit: the credential is VeriChar's attestation about a dated public snapshot. It is not an IRS determination and it is not a legal sanctions clearance.</p>
+<h3 id="depositauth-permissioned-domain-gating-permissionless-escrowcancel-and-wallet-ownership-proof">DepositAuth, Permissioned Domain gating, permissionless <code>EscrowCancel</code>, and wallet-ownership proof</h3>
+<p>A recipient can enable <code>DepositAuth</code> and preauthorize XLS-70 credentials with <code>DepositPreauth</code> (<code>AuthorizeCredentials</code> / <code>UnauthorizeCredentials</code>), so only credentialed senders can pay in. A Permissioned Domain plus <code>Credential</code> membership check is read from a single validated ledger, matching rippled's <code>accountInDomain</code> rule. Expired donor escrows can be found on that same validated ledger and cancelled with <code>EscrowCancel</code>; any third party may submit the cancel, and the exact escrowed XRP returns to the donor. Wallet-ownership proof is an off-ledger, time-limited challenge bound to a classic XRPL address, a 9-digit EIN, a relying domain, and a one-time nonce; the wallet signs the exact bytes, and the verifier checks that the public key derives to that address and that the signature is valid. Only hashes are retained. A live Testnet test showed an uncredentialed Payment rejected (<code>tecNO_PERMISSION</code>), a credentialed Payment succeeding, and an independent sweeper cancelling an expired escrow and returning the exact amount to the donor.</p>
+<h3 id="two-tier-vendor-verification">Two-tier vendor verification</h3>
+<p>Every gift is a conditional escrow the donor creates from their own wallet, payable to the vendor. The XRP stays locked until delivery is proven. If no proof arrives before <code>CancelAfter</code>, the XRP returns to the donor.</p>
+<ul>
+<li><strong>Tier 1, large vendors (<code>oracle_integrated</code>).</strong> The vendor's own order and delivery system and an independent delivery feed (for example, carrier tracking) each sign a short statement that this order for this escrow was delivered. VeriChar operates neither of them. Both statements are required. They contain only a hash of the order reference, never customer details.</li>
+<li><strong>Tier 2, small vendors (<code>proof_of_delivery</code>).</strong> The vendor hashes its delivery evidence on its own device and signs the list of hashes with its XRPL wallet. The receiving charity, or an independent verifier, countersigns to confirm arrival. Raw files never leave the vendor; only hashes are checked or recorded.</li>
+</ul>
+<p>In both tiers, each statement is tied to one escrow, expires within 24 hours, and cannot be reused. When every check passes, VeriChar prepares an unsigned <code>EscrowFinish</code> that carries a hash-only audit memo. VeriChar never signs it and never holds the fulfillment. A live Testnet test ran <code>EscrowCreate</code>, Tier 2 verification, and <code>EscrowFinish</code> with a <code>verichar/vendor-pod-verified</code> memo (<code>backend/tests/vendorVerification_test.js</code>). Honest limit: a valid signature proves who signed what. It does not prove that the signer told the truth. That is why two independent parties are required in each tier.</p>
+<h3 id="multi-currency-donation-rails-testnet-live-giving-closed">Multi-currency donation rails (Testnet; live giving closed)</h3>
+<p>Donors can start from a card, bank account, BTC, ETH, SOL, USDC, an XRPL token such as RLUSD, or XRP, without VeriChar ever holding money or keys. The only parties in the money path are the donor, the on-ramp the donor chose (for a fiat leg), the XRP Ledger, and the vendor. VeriChar is software that prepares unsigned requests and reads the public ledger. Details: <a href="DONATION_RAILS.md"><code>DONATION_RAILS.md</code></a>, <code>backend/src/donationRails.js</code>.</p>
+<pre><code>Card / bank / BTC / ETH / SOL / USDC          XRPL tokens already held (RLUSD, USD, EUR, ...)
+            |                                              |
+            v                                              |
+  On-ramp (MoonPay, Coinbase Onramp)                       |
+  delivers XRP to the DONOR'S OWN address                  |
+            |                                              |
+            +-------------------&gt; Donor's own Xaman / XRPL wallet &lt;---+
+                                          |
+              (optional) donor-signed cross-currency Payment to self,
+              Paths from ripple_path_find, bounded by SendMax / DeliverMin
+                                          |
+                                          v
+              Donor signs a conditional EscrowCreate (XRP) in Xaman,
+              Destination = verified vendor, mandatory CancelAfter
+</code></pre>
+<ul>
+<li><code>GET /v1/donation-rails</code> returns the catalog: wallet, on-ramp adapters, path-finding rules, escrow-asset status, and guardrails.</li>
+<li><code>POST /v1/networks/testnet/xaman/escrow-payload</code> builds the body for Xaman's Platform API: an unsigned <code>EscrowCreate</code> (<code>Account</code> = donor, <code>Destination</code> = vendor, PREIMAGE-SHA-256 <code>Condition</code>, mandatory <code>CancelAfter</code>, optional hash-only memo). It has no <code>Fee</code>, <code>Sequence</code>, signature, or <code>Fulfillment</code>. <code>options.submit</code> is <code>true</code> so Xaman submits after the donor signs; VeriChar never submits. <code>force_network</code> is <code>TESTNET</code>. Any seed, secret, private key, mnemonic, preimage, fulfillment, or API secret field is rejected with <code>400 secret_fields_not_accepted</code>. VeriChar-controlled addresses can never own or receive a donor escrow. Until <code>XAMAN_API_KEY</code> is configured, the route reports <code>xaman_api_status: "adapter_ready_unconfigured"</code> and posts nothing to Xaman.</li>
+<li>MoonPay and Coinbase Onramp adapters describe a funding step that may deliver XRP only to the donor's own address. They reject a different address, a destination tag, and any VeriChar-controlled address. Without partner keys the status is <code>adapter_ready_unconfigured</code>; with a key it is <code>adapter_configured_pending_launch</code> and <code>live_checkout</code> stays <code>false</code>. <strong>No partnership with MoonPay, Coinbase, or Xaman is claimed.</strong> Ripple Payments / ODL is <strong>not integrated</strong>; VeriChar is not a Ripple Payments customer or partner.</li>
+<li><code>buildPathFindRequest</code> / <code>fetchTestnetPathQuote</code> build and, on Testnet, run a read-only <code>ripple_path_find</code> from a donor-held token to XRP in the donor's own wallet. <code>summarizeBridgeQuote</code> turns the result into an unsigned self-Payment with <code>SendMax</code> (and optional <code>DeliverMin</code>) and slippage capped at 5%. The donor signs that Payment. It either delivers within its bounds in one validated ledger transaction or fails.</li>
+<li>A live Testnet suite (<code>backend/tests/donationRails_test.js</code>) issues USD to a donor, posts a USD/XRP offer, finds a USD→XRP path, checks <code>delivered_amount</code> on the slippage-bounded self-Payment, and has the donor sign the exact <code>txjson</code> from <code>buildXamanEscrowPayload</code>. The escrow is read back with <code>ledger_entry</code> and finished to the vendor with the fulfillment. Test keys stand in for the donor's Xaman wallet. VeriChar code signs nothing.</li>
+<li><code>POST /v1/networks/mainnet/xaman/escrow-payload</code> returns <code>404 network_unavailable</code>. <code>POST /v1/donations</code> remains <code>403 compliance_closed</code>.</li>
+</ul>
+<h3 id="mainnet-security-hardening-operational-monitoring-and-audit-packets">Mainnet security hardening, operational monitoring, and audit packets</h3>
+<p>These are readiness preparations. None of them is a completed audit, penetration test, legal opinion, or live Mainnet deployment.</p>
+<ul>
+<li><strong>API hardening</strong> (<code>backend/src/securityHeaders.js</code>): production security headers on every response, a per-IP sliding-window rate limiter (<code>429 rate_limited</code>), and a JSON depth cap (<code>400 invalid_json_depth</code>, max depth 12). Request bodies over 16 KiB are refused.</li>
+<li><strong>OFAC SDN sync</strong> (<code>backend/src/ofacDatasetSync.js</code>): downloads official U.S. Treasury SDN XML/CSV exports over https from Treasury hosts only, records SHA-256 provenance of the exact bytes, and pins allowed GovCloud redirect targets for the Sanctions List Service. The re-screening runner (<code>backend/src/scheduledScreening.js</code>) is report-only. The Render Cron Job command is written down in <a href="INCIDENT_RESPONSE_RUNBOOK.md"><code>INCIDENT_RESPONSE_RUNBOOK.md</code></a> but is not created yet. IRS and SAM.gov downloads are not automated, and counsel has not reviewed the cadence. The <code>sanctions_screening</code> gate stays pending.</li>
+<li><strong>Operational monitors</strong> (<code>backend/src/monitoring.js</code>): live health probes at <code>GET /v1/monitoring/status</code> (booleans only; secrets are never returned). An escrow-expiry watchdog (<code>evaluateEscrowExpiries</code>), an oracle-liveness and signer-list drift check (<code>evaluateOracleAccountHealth</code>), and a secret-free alert payload (<code>buildAlertPayload</code>) are built and tested on live Testnet, with CLI <code>npm run monitor:watch</code>. No external uptime monitor, scheduled watch job, alert routing, or on-call owner is in place yet. The <code>production_monitoring</code> gate stays pending.</li>
+<li><strong>External sign-off packets</strong> (drafted, not reviewed, and not a sign-off by themselves): <a href="SECURITY_AUDIT_SCOPE.md"><code>SECURITY_AUDIT_SCOPE.md</code></a>, <a href="KEY_CEREMONY_PROTOCOL.md"><code>KEY_CEREMONY_PROTOCOL.md</code></a>, <a href="PRIVACY_DATA_MAP.md"><code>PRIVACY_DATA_MAP.md</code></a>, <a href="INCIDENT_RESPONSE_RUNBOOK.md"><code>INCIDENT_RESPONSE_RUNBOOK.md</code></a>, and <a href="LEGAL_AND_AUDIT_BRIEFING.md"><code>LEGAL_AND_AUDIT_BRIEFING.md</code></a>. No independent security audit, penetration test, witnessed key ceremony, tabletop exercise, or counsel review has been started or is claimed.</li>
+</ul>
+<h3 id="corporate--enterprise-analytics-portal">Corporate &amp; Enterprise Analytics Portal</h3>
+<p>The Corporate &amp; Enterprise Analytics Portal is live at <a href="https://verichar.net/enterprise">https://verichar.net/enterprise</a>. It is the paid SaaS surface around the free giving network: audit-ready CSR / ESG reporting views, giving-policy rules, an auditable charity chooser, IRS and compliance views, and exportable JSON / CSV proof bundles. It is <strong>not</strong> legal or tax advice, and VeriChar does not file returns. Giving is not live, so the portal does not invent customers, bookings, or revenue figures. Sandbox data is fictional and labeled. Mainnet grants are disabled until every readiness gate is signed off.</p>
+<p>Six tabs: Executive Overview, Giving Rules, Charity Chooser, IRS &amp; Compliance, Data Explorer, and Sources &amp; Method.</p>
+<p>Three data modes: <strong>Live Testnet API</strong>, <strong>Interactive Sandbox</strong>, and <strong>Import JSON / CSV</strong> (analyzed in the browser; nothing is uploaded to VeriChar).</p>
+<p>Read-only and stateless APIs:</p>
+<ul>
+<li><code>GET /v1/enterprise/portal-config</code> — schema, policy rules, and guardrails</li>
+<li><code>GET /v1/enterprise/analytics-schema</code> — report line schema</li>
+<li><code>POST /v1/enterprise/policy/validate</code> — validates a giving policy and returns a SHA-256 over canonical JSON</li>
+<li><code>POST /v1/enterprise/charity-matcher</code> — auditable matcher</li>
+</ul>
+<p><code>POST /v1/enterprise/policy/validate</code> and <code>POST /v1/enterprise/charity-matcher</code> store nothing, sign nothing, submit nothing, and refuse any seed, secret, or private-key field. Employee matching remains a roadmap item.</p>
+<h3 id="architectural-statement">Architectural Statement</h3>
+<p>The short public statement of protocol-enforced settlement is published at <a href="https://verichar.net/ARCHITECTURAL_STATEMENT.md">https://verichar.net/ARCHITECTURAL_STATEMENT.md</a>. In brief: conventional charitable infrastructure needs custodial licensing and manual reconciliation because an operator sits in the middle holding third-party funds. VeriChar replaces custodial discretion with protocol-level enforcement on the XRP Ledger — native conditional escrow, zero-custody fulfillment sealing and 2-of-2 multi-signature governance, permissioned deposit gating, deterministic <code>EscrowFinish</code> to the vendor (or permissionless <code>EscrowCancel</code> back to the donor), cross-currency path-finding the donor signs, and hash-only on-chain memos. The stack is open-source at <a href="https://github.com/VeriCharXRPL/VeriChar.Net">github.com/VeriCharXRPL/VeriChar.Net</a>.</p>
+<p><strong>You don't have to trust us. Verifiable charity onchain. Proof over promises.</strong></p>
+<h3 id="what-is-still-not-live">What is still not live</h3>
+<p>The public giving flow is a simulation. Waitlist and organization application intake is configured in production (encrypted Postgres and Cloudflare Turnstile), but it does not accept donations or create Xaman signing requests. Reviewer "verified" status is an internal review decision, not an IRS certification. The API does not accept donations, issue tax receipts, or take signing seeds. Mainnet remains unavailable. Token escrow is not implemented. No vendor, on-ramp, oracle, or institutional partnership is claimed. Open design questions — including production oracle operators, dispute and return handling, issued-token escrow once the issuer flag allows it, minimum gift size, and tax-counsel review — remain listed in the appendix.</p>
+<hr>
+<h2 id="1-executive-summary">1. Executive summary</h2>
+<p>Charitable giving still runs on trust that is hard to verify. Money moves first. Proof comes later — if at all.</p>
+<p><strong>VeriChar</strong> is infrastructure and software for charitable giving on the XRP Ledger. It is not a custodian, a wallet holder, or a co-signer. The goal is the <strong>gold standard</strong> — the BBB of giving: strict, transparent, cheap to use, easy to integrate, and designed for compliance without abandoning pure intent.</p>
+<p>The code exists to eliminate unverifiable charity flows.<br>
+Proof before payment. Encoded integrity.</p>
+<p><strong>You don't have to trust us. Verifiable charity onchain. Proof over promises.</strong></p>
+<p>The XRP Ledger makes this practical: deep liquidity, instant settlement, energy-efficient consensus, and fees of fractions of a penny on the dollar.</p>
+<p><strong>Core rules (non-negotiable)</strong></p>
+<ul>
+<li>Proof comes <strong>before</strong> payment.</li>
+<li>Dual verification required: <strong>itemized merchant invoice</strong> (or vendor order and delivery data) and <strong>proof of delivery</strong>.</li>
+<li>Funds release <strong>directly to the vendor</strong>.</li>
+<li>The charity does <strong>not</strong> receive, hold, or spend the funds.</li>
+<li>VeriChar does <strong>not</strong> hold funds, private keys, release keys, or fulfillments, and does <strong>not</strong> co-sign.</li>
+<li>Nobody holds the funds. The ledger locks them until proof is met or the escrow expires.</li>
+<li>Every settlement step is recorded on a <strong>public ledger</strong>.</li>
+<li>No opacity. No ambiguity. No unverifiable release.</li>
+</ul>
+<p><strong>Architecture direction (unchanged from v0.9)</strong></p>
+<p>A donor chooses a specific need listed by a verified 501(c)(3) — cases of water, cat food for a shelter, a program supply order from a named vendor (e.g., Walmart). From their own wallet, the donor creates a native XRPL <strong>conditional escrow</strong> payable to that vendor. The ledger itself locks the funds. There is no custodian.</p>
+<p>A <strong>double-oracle</strong> path releases them. Two independent oracles, neither operated by VeriChar — for example, the vendor's digitized order and delivery data plus a carrier tracking feed — must both confirm that the need was fulfilled. When both confirm, EscrowFinish is submitted automatically and funds move to the vendor. If confirmation never arrives, the required <code>CancelAfter</code> date returns the funds to the donor.</p>
+<p>The donor, the vendor, and the ledger are the only parties in the money path. VeriChar is the software that makes that path usable.</p>
+<p><strong>Who pays nothing on core giving flows</strong></p>
+<p>Donors, charities, and vendors pay <strong>$0</strong> in platform settlement fees. Network fees on the XRP Ledger remain fractions of a penny.</p>
+<p><strong>How the platform is funded</strong></p>
+<ol>
+<li>Donations to VeriChar itself (trackable as the system matures).</li>
+<li>Enterprise SaaS — the Corporate &amp; Enterprise Analytics Portal — for audit-ready CSR / ESG reporting and related tooling. The portal is built and exercised on Testnet. Giving is not live, and this paper does not invent customers, bookings, or revenue figures.</li>
+</ol>
+<hr>
+<h2 id="2-the-problem">2. The problem</h2>
+<p>Four structural failures persist in conventional giving:</p>
+<ol>
+<li><strong>Opacity</strong> — donations pool into general funds; individual dollars are hard to trace.</li>
+<li><strong>Diversion risk</strong> — money moves before evidence exists.</li>
+<li><strong>Burden of proof</strong> — honest organizations still assemble evidence after the fact.</li>
+<li><strong>Trust gap</strong> — donors must rely on reputation and reports instead of verifiable release conditions.</li>
+</ol>
+<p>VeriChar inverts the sequence: lock first, prove, then release. Because nobody holds the funds in between, a charity cannot black-box the money, and VeriChar cannot either.</p>
+<hr>
+<h2 id="3-the-verichar-approach">3. The VeriChar approach</h2>
+<h3 id="intended-flow">Intended flow</h3>
+<ol>
+<li>A verified 501(c)(3) lists a <strong>specific, itemized organizational or program need</strong>, with a named vendor and price — for example, cases of water or cat food for a shelter.</li>
+<li>The donor, from <strong>their own wallet</strong>, creates a native XRPL <strong>conditional escrow</strong> payable to that vendor, with a PREIMAGE-SHA-256 condition and a mandatory <code>CancelAfter</code> expiry. Donors who start in another currency convert into XRP in their own wallet first (see donation rails above), until issued-token escrow is implemented and permitted.</li>
+<li>Two independent oracles, <strong>neither operated by VeriChar</strong>, confirm fulfillment: vendor order and delivery data, and proof of delivery (for example, carrier tracking). For smaller vendors, the same two-party rule is a vendor-signed, charity-countersigned proof of delivery made of evidence hashes.</li>
+<li>When both oracles confirm, <strong>EscrowFinish</strong> is submitted automatically and the ledger releases funds <strong>directly to the vendor</strong>.</li>
+<li>If both proofs never arrive, <code>CancelAfter</code> returns the funds to the donor. The donor never has to trust VeriChar or the charity to send them back.</li>
+</ol>
+<h3 id="nobody-holds-the-funds">Nobody holds the funds</h3>
+<ul>
+<li>The XRP Ledger replaces a third-party escrow holder. Funds are locked by the ledger itself.</li>
+<li>VeriChar never holds the funds, never holds private keys or release keys, never holds the escrow fulfillment, and never co-signs any account.</li>
+<li>The charity never takes intermediate custody of spendable cash.</li>
+<li>On a conditional escrow, anyone can submit EscrowFinish, but only by supplying the correct fulfillment. In this design, that release is triggered by independent oracle confirmation of delivery, not by VeriChar.</li>
+<li><code>CancelAfter</code> is required for conditional escrows on the XRP Ledger. It is the backstop when delivery is never confirmed.</li>
+</ul>
+<p>This is the structural change introduced in v0.9 and carried forward here. It keeps pure intent and makes the "we are just infrastructure" position match the actual control model.</p>
+<h3 id="building-blocks">Building blocks</h3>
+<p><strong>Verified charities</strong> — EIN (or equivalent) check + identity binding. Listed organizations are verified 501(c)(3)s.<br>
+<strong>Itemized needs</strong> — specific goods or services with a named vendor and price, framed as organizational or program needs.<br>
+<strong>Conditional escrow</strong> — PREIMAGE-SHA-256 (the only supported crypto-condition type on XRPL), created by the donor, with mandatory expiry (<code>CancelAfter</code>).<br>
+<strong>Double-oracle proofs</strong> — two independent oracles, neither operated by VeriChar; both required.<br>
+<strong>Direct vendor settlement</strong> — charity does not take intermediate custody of spendable cash.<br>
+<strong>Infrastructure only</strong> — VeriChar is software. It does not stand in the money path.</p>
+<hr>
+<h2 id="4-system-architecture">4. System architecture</h2>
+<h3 id="ledger-layer-xrpl">Ledger layer (XRPL)</h3>
+<ul>
+<li>Native <strong>EscrowCreate / EscrowFinish / EscrowCancel</strong>.</li>
+<li>Conditional escrows with PREIMAGE-SHA-256 crypto-conditions.</li>
+<li>Public, validated ledger records for every material step.</li>
+<li>Instant settlement, native escrow (no custom custody contract), energy-efficient consensus, and fees of fractions of a penny.</li>
+</ul>
+<p>Key references (xrpl.org):
+- Escrow concepts and conditional escrow tutorials
+- EscrowCreate / EscrowFinish / EscrowCancel transaction references
+- TokenEscrow (XLS-85; enabled on XRPL Mainnet 12 February 2026)
+- Future Smart Escrows (XLS-0100) noted but not assumed</p>
+<h3 id="control-model">Control model</h3>
+<ol>
+<li>The donor, from their own wallet, submits EscrowCreate for a specific listed need, with the vendor as destination and a mandatory <code>CancelAfter</code>.</li>
+<li>The ledger locks the funds. No party — not VeriChar, not the charity, not the vendor — can spend them until the condition is met or the escrow expires.</li>
+<li>Two independent oracles, neither operated by VeriChar, attest to invoice or order match and to delivery.</li>
+<li>Only if both attestations pass is EscrowFinish submitted, with the correct fulfillment, so funds move to the vendor. VeriChar cannot finish or cancel the escrow.</li>
+<li>If the oracles disagree, or if confirmation never arrives, funds are not released. After <code>CancelAfter</code>, they return to the donor.</li>
+</ol>
+<h3 id="reserves-and-fees">Reserves and fees</h3>
+<p>Each open escrow counts as one object toward the <strong>sender's</strong> owner reserve. The donor, as sender, bears this reserve for every open escrow until it is finished or canceled. On Mainnet the current figures are approximately 1 XRP base reserve + 0.2 XRP per owned object (subject to fee voting).</p>
+<p>EscrowFinish costs at least 330 drops plus 10 drops per 16 bytes of fulfillment and condition data. These network costs, plus the owner reserve, set a practical <strong>minimum gift size</strong>. Fees remain fractions of a penny; the reserve, not the transaction fee, is what matters for small gifts.</p>
+<h3 id="verification-layer">Verification layer</h3>
+<p>Application-level dual-check (itemized invoice or vendor order data + delivery evidence), performed by two independent oracles that VeriChar does not operate. Only then is EscrowFinish triggered. The public product remains a simulation; the escrow flow has passed Testnet.</p>
+<h3 id="application-layer">Application layer</h3>
+<p>Donor experience, charity need-listing portal, waitlist intake, and the Corporate &amp; Enterprise Analytics Portal. VeriChar's software can display status, package evidence, help a donor construct an unsigned escrow transaction, and help a corporation model giving rules and export proof bundles. It cannot sign, release, or cancel on anyone's behalf. The public giving experience remains a simulation until productized settlement is ready.</p>
+<h3 id="token--rlusd-path">Token / RLUSD path</h3>
+<p><strong>TokenEscrow (XLS-85)</strong> is enabled on XRPL Mainnet as of 2026-02-12 (<code>enabled: true</code> on the known-amendments list at <a href="https://xrpl.org/resources/known-amendments">xrpl.org</a>). It lets trust-line tokens and MPTs be escrowed, but only if the issuer has Allow Trust Line Locking on (trust-line tokens) or Can Escrow plus Can Transfer (MPTs). The issuer can turn the trust-line flag off later, and authorization and deep-freeze rules apply.</p>
+<p>Ripple's official RLUSD issuer on Mainnet is <code>rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De</code> (<a href="https://docs.ripple.com/products/stablecoin/overview/token-addresses">Ripple docs</a>). As of 1 December 2026 that account's <code>allowTrustLineLocking</code> flag is <strong><code>false</code></strong>, so RLUSD IOUs cannot be locked in an Escrow object today. That is why VeriChar's current flow converts a donor-held token into XRP in the donor's own wallet, then locks <strong>native XRP</strong> in a conditional escrow. Once the issuer enables the flag, and after VeriChar implements issuer-flag checks and tests, the gift itself can stay in RLUSD and avoid XRP price moves during the lock.</p>
+<p><strong>VeriChar has not implemented token escrow yet.</strong> Optional RLUSD (or similar) escrows remain the intended path for a stable gift amount, on the same ledger with the same release rules, when those conditions are met.</p>
+<hr>
+<h2 id="5-business-model">5. Business model</h2>
+<p><strong>Free for the giving network</strong> — donors, charities, vendors: no platform settlement take-rate.</p>
+<p>One set of rules solves the same problem from every angle: a gift stays locked in the donor's own conditional escrow until delivery is confirmed, then it pays the vendor directly. VeriChar never holds the funds, the keys, or the fulfillment.</p>
+<ul>
+<li><strong>Donors · 0% fee.</strong> Give in any currency. A donor does not need to hold XRP, and VeriChar never takes custody. The ledger record shows that the goods or services were delivered — or, if confirmation never arrives, anyone can cancel the expired escrow and the funds return to the donor.</li>
+<li><strong>Charities · 0% fee.</strong> Verified needs are funded directly at the named vendor. Charities never hold the donated cash.</li>
+<li><strong>Vendors · 0% fee.</strong> Payment is locked in escrow, payable only to the vendor, before shipment. After <code>EscrowFinish</code>, there is no card-style chargeback.</li>
+<li><strong>Corporations, CEOs, and ESG teams.</strong> Corporate giving can be publicly auditable: transaction hashes, hash-only verification records, and structured exports suitable for board and auditor review. This is not legal or tax advice, and VeriChar does not file returns.</li>
+</ul>
+<p><strong>Revenue</strong></p>
+<ul>
+<li>Enterprise SaaS: the Corporate &amp; Enterprise Analytics Portal for audit-ready CSR / ESG reporting, credential audit trails, compliance workflows, and structured exports. The report schema and portal are built and exercised on Testnet. Giving is not live, and VeriChar will not invent customers, bookings, or revenue figures.</li>
+<li>Donations to VeriChar (platform support, trackable over time).</li>
+<li>Yield for Good and further institutional tooling remain roadmap items. Yield for Good would turn on only after the XRPL Lending Protocol has a proven safety record and after independent audit and legal sign-off. Lending carries real risk, including loss of principal. VeriChar promises no yield.</li>
+</ul>
+<p><strong>Rejected</strong></p>
+<ul>
+<li>Default percentage fees on vendor payouts.</li>
+<li>Opaque pooling of donor funds inside VeriChar.</li>
+<li>Any design in which VeriChar holds funds, keys, or fulfillments.</li>
+</ul>
+<p><strong>Savings framing (illustrative, not a result)</strong></p>
+<p>The public site includes a browser-only fee and audit-prep comparison under the Business model tab. Nothing is sent or saved. It is a comparison the visitor controls, not a VeriChar result, forecast, or customer case. Direct fee savings = annual volume × the traditional fee entered (VeriChar's platform fee is 0%). Cross-border friction saved = annual volume × the FX or wire spread entered. Audit-prep savings = hours saved per campaign × campaigns per year × hourly cost, shown separately as operating cost. "Additional dollars reaching real needs" is fee savings plus FX savings only. XRPL network fees (a 10-drop <code>EscrowCreate</code> reference of 0.00001 XRP, and a typical <code>EscrowFinish</code> near 350 drops) are fractions of a penny and are omitted from those dollar totals because they are de minimis next to gift size. They are not zero. Combined savings are not a promise of results.</p>
+<p><strong>Tax compliance remains with the charity.</strong> The ledger trail supports substantiation and donor records, but VeriChar does not issue deductions, file returns, or act as a donor-advised fund.</p>
+<hr>
+<h2 id="6-compliance--responsible-design">6. Compliance &amp; Responsible Design</h2>
+<p>These are <strong>design commitments</strong>, not legal conclusions. This section is not legal, tax, or regulatory advice. Counsel should review the live structure before Mainnet use.</p>
+<ul>
+<li><strong>Non-custodial / no control.</strong> VeriChar is designed so that users retain control of their own wallets and VeriChar cannot move, freeze, or release funds. The intended posture is a software provider whose users keep total independent control of the value, consistent with the approach described in FinCEN FIN-2019-G001, and a software-only role under Illinois DACPA (205 ILCS 731) when the provider does not control transactions. Whether a regulator agrees depends on the implemented control model, which this version is written to match.</li>
+<li><strong>Qualified charities.</strong> Listed organizations are designed to be verified 501(c)(3) entities registered with applicable state charity regulators.</li>
+<li><strong>Donor acknowledgments.</strong> The charity, not VeriChar, issues donor acknowledgments. Because an unfulfilled escrow can return to the donor at <code>CancelAfter</code>, acknowledgments should reflect a completed fulfillment, not merely the opening of an escrow.</li>
+<li><strong>Program needs, not personal earmarks.</strong> Needs are listed as organizational or program needs (for example, cat food for a shelter, cases of water for a relief program). The design avoids earmarking gifts to named individuals, which can affect deductibility.</li>
+<li><strong>Sanctions screening.</strong> The design includes OFAC screening of relevant wallets — donors, charities, and vendors — against U.S. sanctions lists. Automated official SDN downloads and a report-only re-screening runner are built; the production cron job, remaining dataset automation, and counsel review of cadence are still pending.</li>
+<li><strong>Oracle disagreement and disputes.</strong> If the two oracles disagree, or if delivery is disputed (for example, a "delivered" scan on goods that did not arrive, or a return after delivery), funds are not released. The escrow remains locked until both oracles confirm, or until <code>CancelAfter</code> returns the funds to the donor. A documented dispute path is part of the design.</li>
+<li><strong>Minimum gift size.</strong> Owner reserve and EscrowFinish costs make very small gifts impractical. The design will set a minimum gift size based on measured XRPL costs rather than process gifts that cannot settle efficiently.</li>
+<li><strong>Privacy.</strong> Nothing personal is written on-chain. Intake fields are encrypted at rest with AES-256-GCM. The data map for counsel is in <a href="PRIVACY_DATA_MAP.md"><code>PRIVACY_DATA_MAP.md</code></a>; a GDPR / CCPA review has not been obtained.</li>
+</ul>
+<p>Illinois registration and other jurisdictional requirements remain in scope as the project moves toward productized settlement.</p>
+<hr>
+<h2 id="7-security-and-risk">7. Security and risk</h2>
+<ul>
+<li>The fulfillment is the control point on a conditional escrow: anyone who has it can finish the escrow. VeriChar must not hold it. Independent oracles, and the rule that both must confirm, are the release path.</li>
+<li>Oracle independence and integrity are operational responsibilities. A compromised or conflicted oracle is a material risk; that is why neither oracle is operated by VeriChar and why both must agree. A witnessed key ceremony and hardware custody for those keys have been specified (<a href="KEY_CEREMONY_PROTOCOL.md"><code>KEY_CEREMONY_PROTOCOL.md</code></a>) and have not been performed.</li>
+<li>Escrows must carry <code>CancelAfter</code> to avoid permanent lock and to return unfulfilled gifts to the donor.</li>
+<li>Cryptographic and ledger records prove authenticity of records; they do not by themselves prove real-world honesty. The system makes misuse harder and more visible. Proof of delivery is not, by itself, proof of later use, which is why gifts are tied to a specific listed need and paid to the vendor rather than to the charity.</li>
+<li>API hardening, OFAC sync, and monitoring watchdogs reduce operational risk. They are not a substitute for an independent security audit or penetration test, neither of which has been started. See <a href="SECURITY_AUDIT_SCOPE.md"><code>SECURITY_AUDIT_SCOPE.md</code></a> and <a href="INCIDENT_RESPONSE_RUNBOOK.md"><code>INCIDENT_RESPONSE_RUNBOOK.md</code></a>.</li>
+</ul>
+<hr>
+<h2 id="8-roadmap-high-level">8. Roadmap (high level)</h2>
+<ol>
+<li><strong>Done (Testnet, through 1 December 2026):</strong> native conditional escrow; hash-only <code>verichar/*</code> audit memos (schema v1); 2-of-2 double-oracle multisig and AES-256-GCM + GF(256) fulfillment sealing; public-registry XLS-70 credential issue and revoke; DepositAuth / DepositPreauth / Permissioned Domain gating; permissionless <code>EscrowCancel</code>; wallet-ownership proof; two-tier vendor verification; non-custodial donation rails (unsigned Xaman payloads and Testnet path finding); API hardening, OFAC SDN sync, and monitoring watchdogs; encrypted waitlist intake with Turnstile in production; the Corporate &amp; Enterprise Analytics Portal; and the Architectural Statement. The public giving flow remains a simulation, and all four product doors remain closed.</li>
+<li>First vendor integration (for example, a retailer whose order and delivery data is already digitized) plus a second, independent delivery oracle such as a carrier tracking feed. No vendor relationship is claimed today.</li>
+<li>Oracle disagreement, returns, and dispute handling in the release path.</li>
+<li>Exportable audit packages for live gifts, suitable for substantiation (portal JSON / CSV exports exist today against schema and sandbox or imported data, not against live donations).</li>
+<li>Legal, tax, and regulatory review of the completed non-custodial design, plus the remaining Mainnet readiness sign-offs (audit, pentest, key ceremony, privacy, sanctions cadence, production monitoring, founder sign-off).</li>
+<li>Controlled productization beyond simulation, including token escrow after the RLUSD issuer enables Allow Trust Line Locking and after issuer-flag checks and tests.</li>
+<li>Further enterprise tooling (including employee matching) and, only after a safety track record and audit and legal sign-off, Yield for Good.</li>
+</ol>
+<hr>
+<h2 id="9-conclusion">9. Conclusion</h2>
+<p>VeriChar exists to answer one question with evidence: <strong>where did the money go?</strong></p>
+<p>The answer is proof before payment on the XRP Ledger: itemized needs, a donor-created conditional escrow that nobody holds, independent dual-oracle verification, and direct vendor settlement. Instant, cheap, and energy-efficient, because the ledger already works that way.</p>
+<p>The pure intent remains. The structure in this version is the practical path toward making that intent the gold standard others can integrate and trust — infrastructure, not a middleman.</p>
+<p>No opacity. No ambiguity. No unverifiable release.</p>
+<p><strong>You don't have to trust us. Verifiable charity onchain. Proof over promises.</strong></p>
+<p><strong>Brianne Salato</strong><br>
+Founder &amp; Architect, VeriChar.Net</p>
+<hr>
+<h2 id="appendix--open-design-questions">Appendix — Open design questions</h2>
+<ul>
+<li>Exact oracle operators, attestation format, and the mechanism that triggers EscrowFinish without VeriChar holding the fulfillment.</li>
+<li>Dispute, return, and false-delivery procedures in production.</li>
+<li>RLUSD (and other issued-token) escrow configuration, including issuer flags and pre-authorization, now that TokenEscrow is enabled on Mainnet and while Ripple's official RLUSD issuer still has <code>allowTrustLineLocking: false</code>.</li>
+<li>Minimum gift size after measured XRPL costs (including owner reserves).</li>
+<li>Final tax-counsel-approved acknowledgment and documentation package, including when a gift is treated as complete.</li>
+<li>Vendor API or partnership terms for the first digitized retailer integration (no vendor relationship is claimed in this draft).</li>
+</ul>
+<hr>
+<h2 id="version-history">Version history</h2>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Version</th>
+<th>Date</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v0.7</td>
+<td>Historical</td>
+<td>Early draft. See <a href="verichar-whitepaper-v0.7.md">verichar-whitepaper-v0.7.md</a>.</td>
+</tr>
+<tr>
+<td>v0.8</td>
+<td>Historical</td>
+<td>Dedicated XRPL account per verified 501(c)(3) under controlled multi-signature rules. See <a href="verichar-whitepaper-v0.8.md">verichar-whitepaper-v0.8.md</a>.</td>
+</tr>
+<tr>
+<td>v0.9</td>
+<td>21 November 2026, updated 30 November 2026</td>
+<td>Fully non-custodial donor-created conditional escrow; Testnet verification of memos, 2-of-2 oracles, credentials, gating, <code>EscrowCancel</code>, and wallet proof. Kept as a historical record at <a href="verichar-whitepaper-v0.9.md">verichar-whitepaper-v0.9.md</a>.</td>
+</tr>
+<tr>
+<td><strong>v0.9.1</strong></td>
+<td><strong>1 December 2026</strong></td>
+<td>This document. No change to the v0.9 control model. Adds the approved founder attribution and tagline; the live 8-verified / 11-pending readiness checklist; multi-currency donation rails; accurate RLUSD / TokenEscrow status; Mainnet hardening, monitoring, and unsigned audit packets; the Corporate &amp; Enterprise Analytics Portal; the Architectural Statement; and business-model / savings framing already on the public site.</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<p><em>Version 0.9.1 (Draft) · 21 November 2026 · updated 1 December 2026 · verichar.net</em></p>
+</article>
+</div>
+<footer class="site">VeriChar.Net · <a href="/">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain">@vericharonchain</a> · <a href="verichar-whitepaper-v0.9.1.pdf" download>PDF</a> · <a href="verichar-whitepaper-v0.9.1.md">Markdown</a></footer>
+</body>
+</html>
