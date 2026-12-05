@@ -128,7 +128,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       for (const n of needs.values()) {
         if (!isOpen(n, nowMs) || (charityId && n.applicationId !== charityId)) continue;
         const charity = await resolveCharity(n.applicationId);
-        if (!charity || charity.kind !== 'charity' || charity.status !== 'verified' || charity.public_listing !== true) continue;
+        if (!charity || charity.kind !== 'charity' || charity.status !== 'verified' || charity.public_listing !== true || charity.flagged_at) continue;
         out.push({ ...clone(n), charity: { id: n.applicationId, name: charity.public_name, account: charity.xrpl_account || null } });
       }
       return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
@@ -295,6 +295,7 @@ function createPgCharityPortalStore({ pool } = {}) {
          JOIN applications AS a ON a.id = n.application_id
          WHERE n.status = 'open' AND n.listing_expires_at > $1
            AND a.kind = 'charity' AND a.status = 'verified' AND a.public_listing = TRUE
+           AND a.flagged_at IS NULL
            AND ($2::uuid IS NULL OR n.application_id = $2::uuid)
          ORDER BY n.created_at DESC
          LIMIT 500`,
