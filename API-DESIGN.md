@@ -120,6 +120,32 @@ Contact information and charity EINs are encrypted with AES-256-GCM before inser
 
 No donation or Xaman endpoints are enabled in this phase. The donor signing flow must be added only after the charity-account funding-to-conditional-escrow transition is demonstrable on Testnet; a payment to a charity account is not itself an escrow.
 
+## Charity Portal (Testnet)
+
+The Charity Portal (`/charity`) lets a charity sign in and, once verified, list itemized needs. It stores listings only. It never receives, holds, or moves funds, and a listing is not a donation, a receipt, or a ledger transaction.
+
+**Sign-in.** The charity requests `POST /v1/wallet-proof/challenge` with its EIN and classic XRPL address, signs the exact challenge bytes with its account's master key pair, and posts `{ challenge, publicKey, signature }` to `POST /v1/charity/session`. The server checks the signature, requires the `verichar.net` domain, consumes the single-use nonce, and then looks for a charity application whose encrypted EIN and XRPL account match the proven pair. The lookup uses `applications.wallet_link_hash = HMAC-SHA256(k, "charity:<ein>:<address>")`, with `k` derived from `APPLICATION_DATA_KEY` by HKDF-SHA256; older rows are decrypted once and backfilled. No match returns `403 wallet_not_linked` and no session. A match returns a random `vcs_…` bearer token valid for two hours; only its SHA-256 is stored (`charity_sessions`). Seeds and keys in a request body are refused with `400 secret_fields_not_accepted`.
+
+**Status.** The application's review status is re-read on every request. Any charity can read its own profile and status with `GET /v1/charity/session` (EIN masked; contact details are not returned). Only `verified` applications can use the need routes; others receive `403 charity_not_verified`.
+
+**Needs.** `POST /v1/charity/needs` creates, `POST /v1/charity/needs/{id}` replaces, and `POST /v1/charity/needs/{id}/withdraw` withdraws a need; `GET /v1/charity/needs` lists the charity's own needs. Each change is recorded in `charity_need_events` with the signed-in account. Validation, checked against xrpl.org:
+
+| Field | Rule |
+|---|---|
+| `item`, `vendorName` | Plain text, 1–120 characters |
+| `description` | Plain text, 1–1,000 characters |
+| `quantity` | Integer, 1–1,000,000 |
+| `unitPriceXrp` | Positive XRP decimal, at most 6 decimal places, converted to integer drops (1 XRP = 1,000,000 drops); `quantity × price` at most 10^17 drops (the entire XRP supply) |
+| `currency` | `XRP`. `RLUSD` returns `422 currency_unavailable`: token escrow requires the issuer's Allow Trust Line Locking flag, which the RLUSD issuer has not enabled |
+| `vendorAddress` | Classic address (EscrowCreate `Destination` is an AccountID; X-addresses are refused), different from the charity's account, never a VeriChar-controlled address |
+| `vendorDestinationTag` | Optional UInt32 |
+| `cancelAfterDays` | Integer, 1–365: the window after a donor's EscrowCreate before `EscrowCancel` may return the gift |
+| `listingExpiresAt` | ISO date, more than 1 hour and at most 365 days ahead |
+
+At most 50 open needs per charity. Open needs include informational `escrowTerms` (destination, amount in drops, and `CancelAfter` in seconds since the Ripple Epoch, 2000-01-01T00:00:00Z) for a donor's own conditional escrow; nothing is built, signed, or submitted by VeriChar. `GET /v1/public/needs` returns open, unexpired needs only for charities that are `verified` with an approved public listing.
+
+The `403 compliance_closed` product doors are unchanged.
+
 ## Two-tier vendor verification and Mainnet readiness
 
 Two stateless, non-custodial endpoints sit on top of the whitepaper v0.9 release path. Neither one stores data, signs, or accepts a seed, key, preimage, or fulfillment (a body containing any of those fields gets `400 secret_fields_not_accepted`).
