@@ -138,7 +138,7 @@ Base URL: `https://api.verichar.net`. All responses are JSON and carry strict se
 | Charity session (wallet-ownership proof, 2-hour bearer session; only its SHA-256 is stored) | `POST /v1/charity/session` (sign in; fails closed with `403 wallet_not_linked`), `GET /v1/charity/session`, `POST /v1/charity/session/logout` |
 | Charity session, application `verified` | `GET`/`POST /v1/charity/needs`, `POST /v1/charity/needs/{id}` (edit), `POST /v1/charity/needs/{id}/withdraw` |
 | Bearer token, `ledger:read` / `tenant:read` | `GET /v1/tenant`, `/v1/networks/testnet/accounts/{address}[/gating\|/expired-escrows]`, `/v1/networks/testnet/credentials` |
-| Bearer token, `applications:review` | `GET /v1/reviewer/applications[/{id}[/irs-status\|/update-preview]]`, `POST /v1/reviewer/applications/{id}/status` |
+| Bearer token, `applications:review` (reviewer workspace `/review`) | `GET /v1/reviewer/whoami`, `/v1/reviewer/registry/status`, `/v1/reviewer/applications[/{id}[/review\|/irs-status\|/update-preview]]`; `POST /v1/reviewer/registry/sync`, `/v1/reviewer/rescreen`, `/v1/reviewer/applications/{id}/screen\|checks\|status\|flag/clear` |
 | Always refused (`403 compliance_closed`) | `POST /v1/donations`, `/v1/receipts`, `/v1/charities/{id}/verify`, `/v1/networks/{network}/transactions` |
 
 ## Running locally
@@ -158,6 +158,10 @@ Database migrations run automatically at boot when `DATABASE_URL` is set, or man
 
 Charity Portal (`/charity`, Testnet): a charity signs in by signing a one-time wallet-ownership challenge with its XRPL account's master key pair. For Testnet wallets, `WALLET_SEED=<testnet seed> npm run wallet-proof:sign -- '<challenge JSON>'` signs locally (no network request; the seed is never printed or sent) and prints the public key and signature to paste into the portal. Postgres integration tests for the portal run with `CHARITY_PORTAL_TEST_DATABASE_URL=<postgres URL> npm test`; they create and drop their own schema.
 
+Reviewer workspace (`/review`, not indexed, not in the sitemap): the reviewer pastes a token with the `applications:review` scope. The page keeps it only in that tab's `sessionStorage` and signs out after 30 minutes idle; the API checks it against the SHA-256 hash in `API_TOKENS_JSON` (no token is `401`, a token without the scope is `403`). Create one with `npm run reviewer:token -- <reviewer-id>`: it prints the token once and the matching `API_TOKENS_JSON` entry (hash only) and writes nothing to disk. A charity can be marked `verified` only after every VeriChar Verified checklist item is complete (fresh IRS EO BMF, Publication 78, automatic revocation, and OFAC SDN screen; Charity Portal wallet proof; and six recorded reviewer checks with https evidence links), and every decision is kept in an audit trail with encrypted notes.
+
+Public datasets: `npm run registry:sync [-- --datasets ofac_sdn,pub78,auto_revocation,eo_bmf] [--no-rescreen]` downloads the official IRS and OFAC files into Postgres (streamed; peak memory about 270 MB for all four), records source URLs, last-modified values, and SHA-256 checksums, keeps the previous snapshot if any file fails, and then re-screens every verified charity. The same refresh runs from the Datasets tab in `/review`. A re-screen never deletes or un-verifies anything: a new adverse result flags the charity, which hides it and its needs from the public and pauses need listing until a reviewer clears the flag with a note.
+
 ## Configuration
 
 All settings are environment variables. See [`backend/.env.example`](./backend/.env.example). Secrets are set in the hosting dashboard (`sync: false` in `render.yaml`) and are never committed.
@@ -165,7 +169,7 @@ All settings are environment variables. See [`backend/.env.example`](./backend/.
 | Variable | Purpose | Secret |
 |---|---|---|
 | `XRPL_WS_URL` | XRPL WebSocket endpoint. Must be `wss:` and an allowlisted **Testnet** host, or the API refuses to start. | No |
-| `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. | Hashes only |
+| `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. Set in the dashboard (`sync: false`); generate reviewer entries with `npm run reviewer:token -- <id>`. | Hashes only |
 | `API_CORS_ORIGINS` | Exact HTTPS origins allowed to call the API from a browser. | No |
 | `DATABASE_URL`, `DATABASE_SSL` | PostgreSQL connection (TLS with certificate verification by default). | Yes |
 | `APPLICATION_DATA_KEY` | 32-byte hex key for AES-256-GCM encryption of applicant data. | Yes |

@@ -82,7 +82,7 @@ Engaged auditors and penetration testers should also read [SECURITY_AUDIT_SCOPE.
 | B5 | Refund | After `CancelAfter`, anyone may submit `EscrowCancel`, and XRP can only return to the escrow owner. The refund happens only when that transaction is submitted, so an operator sweeper is needed. | XRPL protocol; `backend/src/escrowAutoCancel.js` |
 | B6 | Network | The API refuses to start unless `XRPL_WS_URL` is `wss:` on an allowlisted Testnet host. | `backend/src/config.js` |
 | B7 | Product doors | Donations, tax receipts, charity verification, and general transaction submission always return `403 compliance_closed`. Opening one is a source change, never a config flag. | `backend/src/compliance.js`, `api.js` |
-| B8 | Browser → API | The browser never receives an API token. CORS is an exact HTTPS origin list (never `*`, no credentials). | `backend/src/config.js`, `index.html` |
+| B8 | Browser → API | The public site never embeds an API token. The only browser that holds one is the reviewer's, after the reviewer pastes it into `/review` (kept in that tab's `sessionStorage`, cleared on sign-out or after 30 minutes idle). CORS is an exact HTTPS origin list (never `*`, no credentials). | `backend/src/config.js`, `index.html` |
 | B9 | API → database | Parameterized SQL only, TLS with certificate verification, PII encrypted at the application layer with a key kept outside the database. | `applicationStore.js`, `applicationData.js` |
 
 ---
@@ -149,7 +149,7 @@ Listed openly so reviewers do not need to rediscover them.
 6. **Destination checks under credential-based preauthorization.** `deposit_authorized` is queried without `credentials`, so a finisher authorized only through XLS-70 credentials is refused (fail closed) until credential IDs are passed through.
 7. **Static site CSP** still needs `'unsafe-inline'` for inline `<script>` and `<style>` blocks, and allows the Tailwind Play CDN for `demo.html`. Moving inline scripts to files (or hashes) and replacing the CDN with a pre-built stylesheet would tighten it.
 8. **Oracle verification** (`backend/src/oracle.js`) is a stub that always refuses release.
-9. **Reviewer tokens** are global (not tenant-scoped), and reads of decrypted applications are not yet audit-logged.
+9. **Reviewer tokens** are global (not tenant-scoped) bearer tokens without expiry; rotate by replacing the hash in `API_TOKENS_JSON`. Every reviewer change (screens, checks, status changes, flags) is audit-logged, but reads of decrypted applications are not yet. While pasted into `/review`, the token is readable by script on that page, so the page builds its DOM without `innerHTML` and loads no third-party script.
 10. **Fulfillment custody** includes an in-repo GF(2^8) Shamir secret-sharing implementation. We ask reviewers to examine it specifically.
 
 ---

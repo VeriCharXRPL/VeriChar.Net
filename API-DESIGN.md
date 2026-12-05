@@ -118,6 +118,30 @@ Allowed transitions are `submitted → in_review`, `in_review → verified|rejec
 
 Contact information and charity EINs are encrypted with AES-256-GCM before insertion. The encryption key is supplied as `APPLICATION_DATA_KEY` and must be kept separate from the database and backed up securely. The API limits request bodies, rejects non-HTTPS organization websites, and requires Cloudflare Turnstile for application intake. PostgreSQL schema setup is explicit: `cd backend && npm run db:migrate`. Refresh the public IRS EO BMF snapshot with `cd backend && npm run irs:sync`; the import records source URLs, HTTP last-modified values, retrieval time, and SHA-256 checksums, and replaces the previous snapshot only after every region imports successfully.
 
+### Reviewer workspace and VeriChar Verified checklist (Testnet)
+
+```http
+GET  /v1/reviewer/whoami
+GET  /v1/reviewer/registry/status            # dataset freshness + last re-screen
+POST /v1/reviewer/registry/sync              # { datasets?: [...] } -> 202, 409 sync_in_progress
+POST /v1/reviewer/rescreen                   # re-screen every verified charity now
+GET  /v1/reviewer/applications/{id}/review   # decrypted details, screen, checklist, audit trail
+POST /v1/reviewer/applications/{id}/screen   # IRS EO BMF + Pub 78 + auto-revocation + OFAC SDN
+POST /v1/reviewer/applications/{id}/checks   # { item, result, evidenceUrl, note }
+POST /v1/reviewer/applications/{id}/status   # { status, note? }  (note required to reject)
+POST /v1/reviewer/applications/{id}/flag/clear  # { note }
+```
+
+All routes need the `applications:review` scope (`401` without a token, `403` without the scope). `POST .../status` to `verified` for a charity returns `409 verification_checklist_incomplete` with the `missing` item keys until every item of the VeriChar Verified checklist (`backend/src/reviewerChecklist.js`, from `verificationStandards.js` `charity.verichar_verified`) is complete:
+
+| Key | Requirement | How it is met |
+| --- | --- | --- |
+| `eo_bmf`, `pub78`, `auto_revocation`, `ofac` | IRS EO BMF 501(c)(3) listing, Publication 78 listing, not on the automatic revocation list (or reinstated), no OFAC SDN name or XRPL address match | Latest automated screen, at most 7 days old, with every dataset loaded |
+| `wallet` | Proof of control of the XRPL account | A Charity Portal wallet-proof sign-in whose account matches the application |
+| `legal_name`, `website_domain`, `state_ag_registration` (`pass` or `exempt`), `sos_good_standing`, `form_990`, `officer_contact` | Reviewer checks of official records | A recorded result, an https evidence link, a note, the reviewer id, and a timestamp; the latest record per item counts |
+
+Notes are encrypted with the application key. Every screen, check, status change, flag, and flag clearance is an `application_review_events` row. Re-screening (`npm run registry:sync`, the Datasets refresh, or `POST /v1/reviewer/rescreen`) records a screen for each verified charity and flags only results the reviewer has not already accepted; it never changes status or deletes data. If any dataset is missing it records `failed_closed` and raises or clears nothing. A flagged charity is hidden from `/v1/public/charities` and `/v1/public/needs`, and `POST /v1/charity/needs` and edits return `403 charity_under_review` (listing and withdrawing still work). `verified` is an application status that unlocks the Testnet Charity Portal; it is not an IRS determination, a legal sanctions clearance, or an on-chain credential, and `POST /v1/charities/{id}/verify` stays `403 compliance_closed`.
+
 No donation or Xaman endpoints are enabled in this phase. The donor signing flow must be added only after the charity-account funding-to-conditional-escrow transition is demonstrable on Testnet; a payment to a charity account is not itself an escrow.
 
 ## Charity Portal (Testnet)

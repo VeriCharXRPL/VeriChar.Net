@@ -18,7 +18,7 @@ VeriChar is a solo-founder project by Brianne Salato, the data controller contac
 
 ## 2. Postgres inventory (every table in `backend/migrations`)
 
-The schema has four tables. (There are no separate `charity_applications` or `waitlist_signups` tables: charity, vendor, enterprise, and donor waitlist submissions all live in `applications`, distinguished by `kind`.)
+The schema's tables are listed below. (There are no separate `charity_applications` or `waitlist_signups` tables: charity, vendor, enterprise, and donor waitlist submissions all live in `applications`, distinguished by `kind`.)
 
 | Table | Columns | Personal data | Protection |
 | --- | --- | --- | --- |
@@ -28,6 +28,10 @@ The schema has four tables. (There are no separate `charity_applications` or `wa
 | `charity_sessions` | `token_hash`, `application_id`, `xrpl_account`, `created_at`, `expires_at`, `revoked_at` | The signed-in charity's public XRPL account; organization data, not personal data | Only the SHA-256 of the bearer token is stored; sessions expire after 2 hours |
 | `charity_needs` | `id`, `application_id`, `status`, `item`, `quantity`, `unit_price_drops`, `total_drops`, `currency`, `vendor_name`, `vendor_address`, `vendor_destination_tag`, `description`, `listing_expires_at`, `cancel_after_days`, timestamps | None by design: listings describe items and a vendor business. Charities are told not to include personal data in descriptions | Public once the charity is verified and listed (`GET /v1/public/needs`) |
 | `charity_need_events` | `id`, `need_id`, `action`, `actor_account`, `created_at` | `actor_account` is the charity's public XRPL account | Append-only listing history |
+| `applications` (review columns) | `flagged_at`, `flag_reasons`, `accepted_screening_reasons`, `wallet_proof_at`, `wallet_proof_account` | Reason codes and the charity's public XRPL account; no personal data | Plain |
+| `application_review_events` | `id`, `application_id`, `event_type`, `item_key`, `result`, `from_status`, `to_status`, `evidence_url`, `details`, `note_data`, `note_nonce`, `note_auth_tag`, `reviewer_id`, `created_at` | Reviewer notes may mention organization officers; `evidence_url` links to public records; `details` holds screening reason codes and dataset hashes; the EIN appears only inside an unsalted SHA-256 subject hash of EIN, legal name, and XRPL account (EINs are public organization identifiers) | Notes AES-256-GCM encrypted with `APPLICATION_DATA_KEY`; evidence links must be https |
+| `registry_sync_runs`, `registry_rescreen_runs` | Dataset, trigger, status, counts, source URLs, last-modified values, checksums, error code | None | Public-data provenance |
+| `irs_pub78_records`, `irs_auto_revocation_records`, `ofac_snapshot_files` | EIN and deductibility code; EIN with revocation and reinstatement dates; raw OFAC CSV bytes with SHA-256 | Public IRS and Treasury data (the OFAC list names sanctioned individuals as published by Treasury); organization names from the IRS files are not stored | Public datasets |
 | `irs_eo_bmf_sync_runs` | `id`, `fetched_at`, `source_urls`, `last_modified`, `checksums`, `record_count` | None | Public-data provenance |
 | `irs_eo_bmf_records` | `ein`, `organization_name`, `state`, `subsection_code`, `deductibility_code`, `source_region`, `sync_id` | Organization data from the public IRS Exempt Organizations Business Master File, not personal data | Public dataset |
 
@@ -68,7 +72,9 @@ Automated retention jobs are **not implemented yet**. Proposed windows:
 | `application_status_events` | Same as the application it belongs to |
 | `charity_sessions` | Expired rows are pruned one day after expiry |
 | `charity_needs` and `charity_need_events` | Same as the charity application they belong to |
-| IRS EO BMF tables | Replaced on each sync; public data |
+| `application_review_events` | Same as the application it belongs to |
+| IRS EO BMF, Publication 78, revocation, and OFAC snapshot tables | Replaced on each sync; public data |
+| `registry_sync_runs`, `registry_rescreen_runs` | Proposed: 24 months |
 | Rate-limiter IP entries | 60 seconds, in memory only |
 | Render platform logs and Postgres backups | Per Render's plan retention; deleted rows can persist in managed backups until they age out |
 
