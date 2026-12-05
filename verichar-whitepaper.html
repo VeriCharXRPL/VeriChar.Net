@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VeriChar White Paper v0.9.2 (Draft) · VeriChar.Net</title>
-<meta name="description" content="VeriChar white paper, Version 0.9.2 (Draft): non-custodial, verifiable charitable giving on the XRP Ledger. By Brianne Salato, Founder &amp; Architect, VeriChar.Net.">
+<title>VeriChar White Paper v0.9.3 (Draft) · VeriChar.Net</title>
+<meta name="description" content="VeriChar white paper, Version 0.9.3 (Draft): non-custodial, verifiable charitable giving on the XRP Ledger. By Brianne Salato, Founder &amp; Architect, VeriChar.Net.">
 <meta name="author" content="Brianne Salato">
 <link rel="canonical" href="https://verichar.net/verichar-whitepaper.html">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <meta property="og:type" content="article">
-<meta property="og:title" content="VeriChar White Paper v0.9.2 (Draft)">
+<meta property="og:title" content="VeriChar White Paper v0.9.3 (Draft)">
 <meta property="og:description" content="Proof before payment: donor-created conditional escrow on the XRP Ledger that nobody holds.">
 <meta property="og:url" content="https://verichar.net/verichar-whitepaper.html">
 <meta property="og:image" content="https://verichar.net/og-card-v2.png">
@@ -89,7 +89,7 @@ footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;t
 
 /* Print / PDF */
 @page{size:Letter;margin:20mm 18mm 20mm 18mm;
-  @bottom-left{content:"VeriChar White Paper · Version 0.9.2 (Draft)";font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
+  @bottom-left{content:"VeriChar White Paper · Version 0.9.3 (Draft)";font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
   @bottom-right{content:"Page " counter(page) " of " counter(pages);font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
   @top-right{content:"verichar.net";font:600 8pt 'Instrument Sans',sans-serif;color:#b8912a}}
 @page :first{margin:0;@bottom-left{content:none}@bottom-right{content:none}@top-right{content:none}}
@@ -121,10 +121,10 @@ footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;t
 <body class="web">
 <header class="topbar"><div class="in">
   <a class="brand" href="/" aria-label="VeriChar.Net home"><img src="assets/logo-mark.png" alt=""><span><span class="wm-veri">Veri</span><span class="wm-char">Char</span><span class="wm-net">.Net</span></span></a>
-  <nav class="actions" aria-label="White paper"><a class="btn ghost" href="/">Home</a><a class="btn gold" href="verichar-whitepaper-v0.9.2.pdf" download>Download PDF</a></nav>
+  <nav class="actions" aria-label="White paper"><a class="btn ghost" href="/">Home</a><a class="btn gold" href="verichar-whitepaper-v0.9.3.pdf" download>Download PDF</a></nav>
 </div></header>
 <div class="layout">
-<aside class="toc" aria-label="Contents"><h2>Contents</h2><p class="toc-label">Front matter</p><ol><li><a href="#document-status">Document status</a></li><li><a href="#implementation--xrpl-testnet-verification-status-december-5-2026">Implementation &amp; XRPL Testnet Verification Status (December 5, 2026)</a><ol><li><a href="#mainnet-readiness-checklist">Mainnet readiness checklist</a></li><li><a href="#on-chain-hash-only-audit-memos">On-chain hash-only audit memos</a></li><li><a href="#2-of-2-double-oracle-multisig-and-zero-custody-fulfillment-sealing">2-of-2 double-oracle multisig and zero-custody fulfillment sealing</a></li><li><a href="#automated-xls-70-credential-issue-and-revoke-backed-by-public-registries">Automated XLS-70 credential issue and revoke, backed by public registries</a></li><li><a href="#depositauth-permissioned-domain-gating-permissionless-escrowcancel-and-wallet-ownership-proof">DepositAuth, Permissioned Domain gating, permissionless EscrowCancel, and wallet-ownership proof</a></li><li><a href="#two-tier-vendor-verification">Two-tier vendor verification</a></li><li><a href="#multi-currency-donation-rails-testnet-live-giving-closed">Multi-currency donation rails (Testnet; live giving closed)</a></li><li><a href="#mainnet-security-hardening-operational-monitoring-and-audit-packets">Mainnet security hardening, operational monitoring, and audit packets</a></li><li><a href="#corporate--enterprise-analytics-portal">Corporate &amp; Enterprise Analytics Portal</a></li><li><a href="#architectural-statement">Architectural Statement</a></li><li><a href="#what-is-still-not-live">What is still not live</a></li></ol></li></ol><p class="toc-label">Paper</p><ol><li><a href="#1-executive-summary">1. Executive summary</a></li><li><a href="#2-the-problem">2. The problem</a></li><li><a href="#3-the-verichar-approach">3. The VeriChar approach</a><ol><li><a href="#intended-flow">Intended flow</a></li><li><a href="#nobody-holds-the-funds">Nobody holds the funds</a></li><li><a href="#building-blocks">Building blocks</a></li></ol></li><li><a href="#4-system-architecture">4. System architecture</a><ol><li><a href="#ledger-layer-xrpl">Ledger layer (XRPL)</a></li><li><a href="#control-model">Control model</a></li><li><a href="#reserves-and-fees">Reserves and fees</a></li><li><a href="#verification-layer">Verification layer</a></li><li><a href="#application-layer">Application layer</a></li><li><a href="#token--rlusd-path">Token / RLUSD path</a></li></ol></li><li><a href="#5-business-model">5. Business model</a></li><li><a href="#6-compliance--responsible-design">6. Compliance &amp; Responsible Design</a></li><li><a href="#7-security-and-risk">7. Security and risk</a></li><li><a href="#8-roadmap-high-level">8. Roadmap (high level)</a></li><li><a href="#9-conclusion">9. Conclusion</a></li><li><a href="#appendix--open-design-questions">Appendix — Open design questions</a></li><li><a href="#version-history">Version history</a></li></ol></aside>
+<aside class="toc" aria-label="Contents"><h2>Contents</h2><p class="toc-label">Front matter</p><ol><li><a href="#document-status">Document status</a></li><li><a href="#implementation--xrpl-testnet-verification-status-december-5-2026">Implementation &amp; XRPL Testnet Verification Status (December 5, 2026)</a><ol><li><a href="#mainnet-readiness-checklist">Mainnet readiness checklist</a></li><li><a href="#on-chain-hash-only-audit-memos">On-chain hash-only audit memos</a></li><li><a href="#2-of-2-double-oracle-multisig-and-zero-custody-fulfillment-sealing">2-of-2 double-oracle multisig and zero-custody fulfillment sealing</a></li><li><a href="#automated-xls-70-credential-issue-and-revoke-backed-by-public-registries">Automated XLS-70 credential issue and revoke, backed by public registries</a></li><li><a href="#depositauth-permissioned-domain-gating-permissionless-escrowcancel-and-wallet-ownership-proof">DepositAuth, Permissioned Domain gating, permissionless EscrowCancel, and wallet-ownership proof</a></li><li><a href="#two-tier-vendor-verification">Two-tier vendor verification</a></li><li><a href="#multi-currency-donation-rails-testnet-live-giving-closed">Multi-currency donation rails (Testnet; live giving closed)</a></li><li><a href="#mainnet-security-hardening-operational-monitoring-and-audit-packets">Mainnet security hardening, operational monitoring, and audit packets</a></li><li><a href="#corporate--enterprise-analytics-portal">Corporate &amp; Enterprise Analytics Portal</a></li><li><a href="#architectural-statement">Architectural Statement</a></li><li><a href="#what-is-still-not-live">What is still not live</a></li></ol></li></ol><p class="toc-label">Paper</p><ol><li><a href="#1-executive-summary">1. Executive summary</a></li><li><a href="#2-the-problem">2. The problem</a></li><li><a href="#3-the-verichar-approach">3. The VeriChar approach</a><ol><li><a href="#intended-flow">Intended flow</a></li><li><a href="#nobody-holds-the-funds">Nobody holds the funds</a></li><li><a href="#building-blocks">Building blocks</a></li></ol></li><li><a href="#4-system-architecture">4. System architecture</a><ol><li><a href="#ledger-layer-xrpl">Ledger layer (XRPL)</a></li><li><a href="#control-model">Control model</a></li><li><a href="#reserves-and-fees">Reserves and fees</a></li><li><a href="#verification-layer">Verification layer</a></li><li><a href="#application-layer">Application layer</a></li><li><a href="#token--rlusd-path">Token / RLUSD path</a></li></ol></li><li><a href="#5-business-model">5. Business model</a></li><li><a href="#6-compliance--responsible-design">6. Compliance &amp; Responsible Design</a></li><li><a href="#7-security-and-risk">7. Security and risk</a></li><li><a href="#8-anticipated-objections-and-answers">8. Anticipated objections and answers</a></li><li><a href="#9-roadmap-high-level">9. Roadmap (high level)</a></li><li><a href="#10-conclusion">10. Conclusion</a></li><li><a href="#appendix--open-design-questions">Appendix — Open design questions</a></li><li><a href="#version-history">Version history</a></li></ol></aside>
 <article>
 <section class="cover"><img class="logo" src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="582" height="380"><h1 class="cover-title">VeriChar Whitepaper</h1>
 <p><strong>Verifiable charity onchain</strong><br>
@@ -133,45 +133,45 @@ footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;t
 <p><strong>Brianne Salato</strong><br>
 Founder &amp; Architect, VeriChar.Net</p>
 <p>Brianne Salato founded and built VeriChar as a solo founder to develop practical XRPL infrastructure for accountable charitable giving. Her work focuses on clear fund flows, defined release conditions, and evidence that can be reviewed. VeriChar is a working prototype, and this paper distinguishes the intended model from what is currently live.</p>
-<p><strong>Version 0.9.2 (Draft)</strong> · November 21, 2026 · updated December 5, 2026<br>
-<a href="https://verichar.net">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · X: <a href="https://x.com/VeriCharOnChain">@VeriCharOnChain</a></p><div class="dl"><a class="btn gold" href="verichar-whitepaper-v0.9.2.pdf" download>Download PDF</a><a class="btn ghost" href="verichar-whitepaper-v0.9.2.md">Markdown source</a></div></section>
+<p><strong>Version 0.9.3 (Draft)</strong> · November 21, 2026 · updated December 5, 2026<br>
+<a href="https://verichar.net">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · X: <a href="https://x.com/VeriCharOnChain">@VeriCharOnChain</a></p><div class="dl"><a class="btn gold" href="verichar-whitepaper-v0.9.3.pdf" download>Download PDF</a><a class="btn ghost" href="verichar-whitepaper-v0.9.3.md">Markdown source</a></div></section>
 <section class="front-matter"><h2 id="document-status">Document status</h2>
-<p>This is <strong>Version 0.9.2</strong>, a draft. It is the current paper. It builds on Version 0.9.1 and does not change the fully non-custodial architecture introduced in Version 0.9. Version 0.9.1 is kept at <a href="verichar-whitepaper-v0.9.1.md">verichar-whitepaper-v0.9.1.md</a>, the same public URL sent with earlier outreach. Earlier drafts (v0.7, v0.8, and v0.9) are kept as historical records in <a href="archive/whitepapers/">archive/whitepapers/</a>. The native conditional escrow flow has <strong>passed XRP Ledger Testnet</strong>.</p>
-<p><strong>What changed from 0.9.1 to 0.9.2 (December 5, 2026)</strong></p>
+<p>This is <strong>Version 0.9.3</strong>, a draft. It is the current paper. It builds on Versions 0.9.2 and 0.9.1 and does not change the fully non-custodial architecture introduced in Version 0.9. Version 0.9.2 is kept at <a href="verichar-whitepaper-v0.9.2.md">verichar-whitepaper-v0.9.2.md</a> and Version 0.9.1 at <a href="verichar-whitepaper-v0.9.1.md">verichar-whitepaper-v0.9.1.md</a>, the same public URLs sent with earlier outreach. Earlier drafts (v0.7, v0.8, and v0.9) are kept as historical records in <a href="archive/whitepapers/">archive/whitepapers/</a>. The native conditional escrow flow has <strong>passed XRP Ledger Testnet</strong>.</p>
+<p><strong>What changed from 0.9.2 to 0.9.3 (December 5, 2026)</strong></p>
 <div class="tablewrap"><table>
 <thead>
 <tr>
 <th>Topic</th>
-<th>v0.9.1 (December 1, 2026)</th>
 <th>v0.9.2 (December 5, 2026)</th>
+<th>v0.9.3 (December 5, 2026)</th>
 </tr>
 </thead>
 <tbody>
 <tr>
+<td>Anticipated objections</td>
+<td>The hard questions a reviewer is likely to ask (delivery verification, crypto friction, tax records and deductibility, custody, oracles, price risk) were answered across several sections and in correspondence</td>
+<td>A new <a href="#8-anticipated-objections-and-answers">section 8, Anticipated objections and answers</a>, gathers them with a status label on each (addressed by design, path defined and waiting on an external party, open under legal review, or open design question). The full text is public at <a href="https://verichar.net/hurdles">verichar.net/hurdles</a> and in <a href="HURDLES_AND_ANSWERS.md">HURDLES_AND_ANSWERS.md</a>.</td>
+</tr>
+<tr>
+<td>Section numbering</td>
+<td>Roadmap was section 8 and Conclusion was section 9</td>
+<td>Roadmap is section 9 and Conclusion is section 10. Sections 1 through 7 are unchanged.</td>
+</tr>
+<tr>
 <td>Test suite</td>
-<td>380/380 tests passing (90 suites)</td>
-<td><strong>451/451 tests passing</strong> (106 suites) as of December 5, 2026, including live XRP Ledger Testnet checks.</td>
+<td>451/451 tests passing (106 suites)</td>
+<td><strong>462/462 tests passing</strong> (107 suites) as of December 5, 2026, including live XRP Ledger Testnet checks. The added tests cover the new public page.</td>
 </tr>
 <tr>
-<td>Public legal pages</td>
-<td>Not published on the site; privacy material was the data map and a consent checkbox</td>
-<td>A Privacy Policy and Terms of Use are published at <a href="https://verichar.net/privacy">verichar.net/privacy</a> and <a href="https://verichar.net/terms">verichar.net/terms</a>. Both are marked <strong>draft, pending legal review</strong>. They do not close the privacy or legal Mainnet-readiness gates.</td>
-</tr>
-<tr>
-<td>Editorial</td>
-<td>Mixed spellings of "on-chain," "onchain," and "on chain"; mixed date formats; two unnumbered sections before the Executive summary</td>
-<td>Technical prose uses <strong>on-chain</strong>. The approved tagline, "Verifiable charity onchain," is unchanged. Dates use Month D, YYYY. Document status and Implementation status are front matter, not numbered chapters.</td>
-</tr>
-<tr>
-<td>Historical drafts</td>
-<td>v0.7, v0.8, and v0.9 sat in the repository root next to the current paper</td>
-<td>Earlier drafts moved to <a href="archive/whitepapers/">archive/whitepapers/</a>. The v0.9.1 Markdown and PDF URLs are unchanged.</td>
+<td>Architecture, controls, and status</td>
+<td>Unchanged</td>
+<td>Unchanged. No new capability, partnership, legal conclusion, or Mainnet claim is added.</td>
 </tr>
 </tbody>
 </table></div>
-<p>The 0.9 → 0.9.1 changes — founder attribution, the live readiness checklist, donation rails, RLUSD / TokenEscrow status, Mainnet hardening and unsigned audit packets, the Corporate &amp; Enterprise Analytics Portal, the Architectural Statement, and the business-model framing already on the public site — are recorded in <a href="verichar-whitepaper-v0.9.1.md">verichar-whitepaper-v0.9.1.md</a>. The 0.8 → 0.9 architecture change — from a dedicated charity account under multi-signature rules to a donor-created native conditional escrow that VeriChar never holds, signs, or co-signs — is unchanged. See <a href="archive/whitepapers/verichar-whitepaper-v0.9.md">archive/whitepapers/verichar-whitepaper-v0.9.md</a> for that comparison table.</p>
-<p>The backend test suite at this <code>main</code> tip, run with <code>XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test</code>, reports <strong>451/451 tests passing</strong> (106 suites) as of December 5, 2026, including live XRP Ledger Testnet checks.</p>
-<p>As of December 5, 2026, the Testnet helpers described in this paper — hash-only audit memos, 2-of-2 double-oracle multisig release, zero-custody fulfillment sealing, public-registry credential issue and revoke, DepositAuth and Permissioned Domain gating, permissionless <code>EscrowCancel</code>, wallet-ownership proof, two-tier vendor verification, and non-custodial donation rails — have been built and verified on XRP Ledger Testnet. Application intake with encrypted Postgres storage and Cloudflare Turnstile is configured in production. A Privacy Policy and Terms of Use are published as drafts pending legal review. The public site and demonstration remain simulations. All four product doors stay closed. Mainnet API paths return <code>404 network_unavailable</code>. No endpoint accepts or returns a signing seed. No personal data or secrets are written on-chain or committed to git. See <a href="#implementation--xrpl-testnet-verification-status-december-5-2026">Implementation &amp; XRPL Testnet Verification Status</a> below.</p>
+<p>The 0.9.1 → 0.9.2 changes (test count, the published draft Privacy Policy and Terms of Use, on-chain spelling and date format, front-matter treatment of Document status and Implementation status, and the archive of v0.7–v0.9 drafts) are recorded in <a href="verichar-whitepaper-v0.9.2.md">verichar-whitepaper-v0.9.2.md</a>. The 0.9 → 0.9.1 changes — founder attribution, the live readiness checklist, donation rails, RLUSD / TokenEscrow status, Mainnet hardening and unsigned audit packets, the Corporate &amp; Enterprise Analytics Portal, the Architectural Statement, and the business-model framing already on the public site — are recorded in <a href="verichar-whitepaper-v0.9.1.md">verichar-whitepaper-v0.9.1.md</a>. The 0.8 → 0.9 architecture change — from a dedicated charity account under multi-signature rules to a donor-created native conditional escrow that VeriChar never holds, signs, or co-signs — is unchanged. See <a href="archive/whitepapers/verichar-whitepaper-v0.9.md">archive/whitepapers/verichar-whitepaper-v0.9.md</a> for that comparison table.</p>
+<p>The backend test suite at this <code>main</code> tip, run with <code>XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test</code>, reports <strong>462/462 tests passing</strong> (107 suites) as of December 5, 2026, including live XRP Ledger Testnet checks.</p>
+<p>As of December 5, 2026, the Testnet helpers described in this paper — hash-only audit memos, 2-of-2 double-oracle multisig release, zero-custody fulfillment sealing, public-registry credential issue and revoke, DepositAuth and Permissioned Domain gating, permissionless <code>EscrowCancel</code>, wallet-ownership proof, two-tier vendor verification, and non-custodial donation rails — have been built and verified on XRP Ledger Testnet. Application intake with encrypted Postgres storage and Cloudflare Turnstile is configured in production. A Privacy Policy and Terms of Use are published as drafts pending legal review. The public site and demonstration remain simulations. All four product doors stay closed. Mainnet API paths return <code>404 network_unavailable</code>. No endpoint accepts or returns a signing seed. No personal data or secrets are written on-chain or committed to git. See <a href="#implementation--xrpl-testnet-verification-status-december-5-2026">Implementation &amp; XRPL Testnet Verification Status</a> below, and <a href="#8-anticipated-objections-and-answers">section 8</a> for the hard questions a reviewer is likely to ask and the status of each answer.</p>
 <p>VeriChar remains a <strong>working prototype</strong>. The public website and demonstration are <strong>simulations</strong>. No real donations or Mainnet funds are processed. This paper invents no customers, live traction, partnerships, or Mainnet launch.</p>
 <p><strong>This document is not legal, financial, tax, or investment advice.</strong> A qualified tax attorney must review the final structure before any claim of deductibility on real funds.</p>
 <hr>
@@ -420,7 +420,85 @@ Proof before payment. Encoded integrity.</p>
 <li>API hardening, OFAC sync, and monitoring watchdogs reduce operational risk. They are not a substitute for an independent security audit or penetration test, neither of which has been started. See <a href="SECURITY_AUDIT_SCOPE.md"><code>SECURITY_AUDIT_SCOPE.md</code></a> and <a href="INCIDENT_RESPONSE_RUNBOOK.md"><code>INCIDENT_RESPONSE_RUNBOOK.md</code></a>.</li>
 </ul>
 <hr>
-<h2 id="8-roadmap-high-level">8. Roadmap (high level)</h2>
+<h2 id="8-anticipated-objections-and-answers">8. Anticipated objections and answers</h2>
+<p>Anyone who looks hard at charity on a blockchain asks the same questions. This section lists the most predictable ones and answers each from what this paper, the code, and the tests show. The full text of every answer, with the concern stated fairly, what is still open, and where to check, is published at <a href="https://verichar.net/hurdles">verichar.net/hurdles</a> and as <a href="HURDLES_AND_ANSWERS.md">HURDLES_AND_ANSWERS.md</a>. Nothing in this section is a legal conclusion, and it adds no claim beyond the rest of this paper.</p>
+<p>Each answer carries one of four labels:</p>
+<ul>
+<li><strong>Addressed by design.</strong> The mechanism is built into the architecture and has been exercised on XRP Ledger Testnet or is a published design rule.</li>
+<li><strong>Path defined, waiting on an external party.</strong> The path is written down. The next step needs someone outside VeriChar: an auditor, an oracle partner, Ripple, an on-ramp, or a vendor.</li>
+<li><strong>Open, under legal review.</strong> This is a legal question. VeriChar makes no claim until qualified counsel has answered it in writing.</li>
+<li><strong>Open design question.</strong> Not decided yet. VeriChar says so rather than guessing.</li>
+</ul>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Status</th>
+<th>Short answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Can a blockchain verify a delivery?</td>
+<td>Addressed by design</td>
+<td>Not alone. Two independent confirmations, neither operated by VeriChar, must agree. Otherwise nothing releases and the donor is refunded at <code>CancelAfter</code>.</td>
+</tr>
+<tr>
+<td>Is crypto a barrier for charities and vendors?</td>
+<td>Path defined, waiting on an external party</td>
+<td>Charities never touch crypto. Donors can start from card or bank adapters (built, not live). Vendors currently need an XRPL address and receive XRP. RLUSD payout waits on Ripple's issuer setting.</td>
+</tr>
+<tr>
+<td>Why would vendors supply the data?</td>
+<td>Addressed by design</td>
+<td>The vendor is paid only by submitting complete, matching order and delivery data, and sees the funds locked on the ledger before shipping. No vendor has agreed yet.</td>
+</tr>
+<tr>
+<td>Who produces tax and audit records, and who files?</td>
+<td>Addressed by design</td>
+<td>VeriChar produces auditable records. Donors, charities, and accountants file. VeriChar does not file, issue receipts, or advise.</td>
+</tr>
+<tr>
+<td>Is a gift deductible? Dominion and control?</td>
+<td>Open, under legal review</td>
+<td>Open. No claim until a tax attorney answers in writing.</td>
+</tr>
+<tr>
+<td>Doesn't item-by-item giving hurt overhead funding?</td>
+<td>Addressed by design</td>
+<td>VeriChar complements unrestricted giving. Organizational needs with a vendor and invoice are in scope. Payroll is not.</td>
+</tr>
+<tr>
+<td>Money transmitter or custodian?</td>
+<td>Open, under legal review</td>
+<td>Designed so VeriChar holds no funds, keys, or release secrets. No legal opinion yet.</td>
+</tr>
+<tr>
+<td>Fake charities and sanctions?</td>
+<td>Path defined, waiting on an external party</td>
+<td>Fail-closed IRS-registry and OFAC checks are built. The production schedule and counsel review of it are pending.</td>
+</tr>
+<tr>
+<td>Oracles, collusion, and compromised keys?</td>
+<td>Path defined, waiting on an external party</td>
+<td>2-of-2 with disabled master key and independence rules are built. No partner is engaged and no key ceremony has been performed.</td>
+</tr>
+<tr>
+<td>Price moves while funds are locked?</td>
+<td>Path defined, waiting on an external party</td>
+<td>XRP escrow today. RLUSD escrow waits on Ripple enabling trust-line locking, which was off on December 5, 2026.</td>
+</tr>
+<tr>
+<td>Live? Audited? Scale?</td>
+<td>Path defined, waiting on an external party</td>
+<td>Testnet only. 8 of 19 readiness gates verified, 11 pending. No audit started. No vendor relationship claimed.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Why vendors take part.</strong> The vendor is the only party a gift can pay, and it is paid only after its own order and delivery data is complete and matches the escrow. The party with the most to gain from complete paperwork is the one that has to produce it. The money is locked on the public ledger before the vendor ships, there is no chargeback after release, and the platform fee is 0%. This is an incentive design, not a track record: no vendor has agreed to anything, and no vendor relationship is claimed.</p>
+<p><strong>Who produces the records, and who files them.</strong> VeriChar produces auditable records: the verified charity and its IRS-registry check, the itemized need and named vendor, transaction hashes and timestamps, and the proof-of-delivery verification, exported from the Corporate &amp; Enterprise Analytics Portal as an IRS / board audit packet. Donors, charities, and their accountants file them. VeriChar does not submit anything to the IRS, does not issue tax receipts, is not a donor-advised fund, does not claim to be a 501(c)(3), and does not give tax advice. When a gift counts as complete for deduction purposes is an open question for tax counsel (section 6 and the appendix), and VeriChar makes no deductibility claim until it is answered.</p>
+<hr>
+<h2 id="9-roadmap-high-level">9. Roadmap (high level)</h2>
 <ol>
 <li><strong>Done (Testnet, through December 5, 2026):</strong> native conditional escrow; hash-only <code>verichar/*</code> audit memos (schema v1); 2-of-2 double-oracle multisig and AES-256-GCM + GF(256) fulfillment sealing; public-registry XLS-70 credential issue and revoke; DepositAuth / DepositPreauth / Permissioned Domain gating; permissionless <code>EscrowCancel</code>; wallet-ownership proof; two-tier vendor verification; non-custodial donation rails (unsigned Xaman payloads and Testnet path finding); API hardening, OFAC SDN sync, and monitoring watchdogs; encrypted waitlist intake with Turnstile in production; the Corporate &amp; Enterprise Analytics Portal; the Architectural Statement; and published draft Privacy Policy and Terms of Use (pending legal review). The public giving flow remains a simulation, and all four product doors remain closed.</li>
 <li>First vendor integration (for example, a retailer whose order and delivery data is already digitized) plus a second, independent delivery oracle such as a carrier tracking feed. No vendor relationship is claimed today.</li>
@@ -431,7 +509,7 @@ Proof before payment. Encoded integrity.</p>
 <li>Further enterprise tooling (including employee matching) and, only after a safety track record and audit and legal sign-off, Yield for Good.</li>
 </ol>
 <hr>
-<h2 id="9-conclusion">9. Conclusion</h2>
+<h2 id="10-conclusion">10. Conclusion</h2>
 <p>VeriChar exists to answer one question with evidence: <strong>where did the money go?</strong></p>
 <p>The answer is proof before payment on the XRP Ledger: itemized needs, a donor-created conditional escrow that nobody holds, independent dual-oracle verification, and direct vendor settlement. Instant, cheap, and energy-efficient, because the ledger already works that way.</p>
 <p>The pure intent remains. The structure in this version is the practical path toward making that intent the gold standard others can integrate and trust — infrastructure, not a middleman.</p>
@@ -481,16 +559,21 @@ Founder &amp; Architect, VeriChar.Net</p>
 <td>No change to the v0.9 control model. Adds the approved founder attribution and tagline; the live 8-verified / 11-pending readiness checklist; multi-currency donation rails; accurate RLUSD / TokenEscrow status; Mainnet hardening, monitoring, and unsigned audit packets; the Corporate &amp; Enterprise Analytics Portal; the Architectural Statement; and business-model / savings framing already on the public site. Kept at <a href="verichar-whitepaper-v0.9.1.md">verichar-whitepaper-v0.9.1.md</a> and <a href="verichar-whitepaper-v0.9.1.pdf">verichar-whitepaper-v0.9.1.pdf</a>.</td>
 </tr>
 <tr>
-<td><strong>v0.9.2</strong></td>
+<td>v0.9.2</td>
+<td>December 5, 2026</td>
+<td>No change to the v0.9 control model. Updates the test-suite count as of December 5, 2026; records the published draft Privacy Policy and Terms of Use; standardizes on-chain spelling and date format; treats Document status and Implementation status as front matter; and moves v0.7–v0.9 drafts into <a href="archive/whitepapers/">archive/whitepapers/</a>.</td>
+</tr>
+<tr>
+<td><strong>v0.9.3</strong></td>
 <td><strong>December 5, 2026</strong></td>
-<td>This document. No change to the v0.9 control model. Updates the test-suite count as of December 5, 2026; records the published draft Privacy Policy and Terms of Use; standardizes on-chain spelling and date format; treats Document status and Implementation status as front matter; and moves v0.7–v0.9 drafts into <a href="archive/whitepapers/">archive/whitepapers/</a>.</td>
+<td>This document. No change to the v0.9 control model. Adds section 8, Anticipated objections and answers, with a status label on each answer and a public companion page at <a href="https://verichar.net/hurdles">verichar.net/hurdles</a> (<a href="HURDLES_AND_ANSWERS.md">HURDLES_AND_ANSWERS.md</a>); renumbers Roadmap to section 9 and Conclusion to section 10; updates the test-suite count as of December 5, 2026. Kept at <a href="verichar-whitepaper-v0.9.3.md">verichar-whitepaper-v0.9.3.md</a> and <a href="verichar-whitepaper-v0.9.3.pdf">verichar-whitepaper-v0.9.3.pdf</a>. v0.9.2 stays at <a href="verichar-whitepaper-v0.9.2.md">verichar-whitepaper-v0.9.2.md</a> and <a href="verichar-whitepaper-v0.9.2.pdf">verichar-whitepaper-v0.9.2.pdf</a>.</td>
 </tr>
 </tbody>
 </table></div>
 <hr>
-<p><em>Version 0.9.2 (Draft) · November 21, 2026 · updated December 5, 2026 · verichar.net</em></p>
+<p><em>Version 0.9.3 (Draft) · November 21, 2026 · updated December 5, 2026 · verichar.net</em></p>
 </article>
 </div>
-<footer class="site">VeriChar.Net · <a href="/">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain">@vericharonchain</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="verichar-whitepaper-v0.9.2.pdf" download>PDF</a> · <a href="verichar-whitepaper-v0.9.2.md">Markdown</a></footer>
+<footer class="site">VeriChar.Net · <a href="/">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain">@vericharonchain</a> · <a href="/hurdles">Hard questions</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="verichar-whitepaper-v0.9.3.pdf" download>PDF</a> · <a href="verichar-whitepaper-v0.9.3.md">Markdown</a></footer>
 </body>
 </html>
