@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build the VeriChar white paper v0.9.1 as a standalone HTML page and a print HTML for PDF.
+"""Build the VeriChar white paper v0.9.2 as a standalone HTML page and a print HTML for PDF.
 Formatting only: the Markdown text is converted as-is.
 
 Usage (needs: pip install markdown; Google Chrome for the PDF):
   python3 scripts/build-whitepaper-html.py . /tmp/wp-print.html
   google-chrome --headless=new --no-pdf-header-footer \
-    --print-to-pdf=verichar-whitepaper-v0.9.1.pdf file:///tmp/wp-print.html
+    --print-to-pdf=verichar-whitepaper-v0.9.2.pdf file:///tmp/wp-print.html
 Run Chrome from the repo root copy of the print file if the logo is missing
 (the print HTML references assets/logo-hero-recolored.png relatively)."""
 import re, sys, html
@@ -14,10 +14,11 @@ import markdown
 from markdown.extensions.toc import TocExtension
 
 REPO = Path(sys.argv[1])
-SRC = REPO / "verichar-whitepaper-v0.9.1.md"
+SRC = REPO / "verichar-whitepaper-v0.9.2.md"
 OUT_HTML = REPO / "verichar-whitepaper.html"
 OUT_PRINT = Path(sys.argv[2])  # print version (not committed)
-PDF_NAME = "verichar-whitepaper-v0.9.1.pdf"
+PDF_NAME = "verichar-whitepaper-v0.9.2.pdf"
+MD_NAME = "verichar-whitepaper-v0.9.2.md"
 SITE = "https://verichar.net/"
 
 def gh_slug(value, sep="-"):
@@ -30,7 +31,10 @@ text = SRC.read_text(encoding="utf-8")
 lines = text.splitlines()
 split = next(i for i, l in enumerate(lines) if l.strip() == "---")
 cover_md = "\n".join(lines[:split])
-body_md = "\n".join(lines[split + 1:])
+rest = lines[split + 1:]
+exec_i = next(i for i, l in enumerate(rest) if l.startswith("## 1. Executive summary"))
+front_md = "\n".join(rest[:exec_i]).strip()
+body_md = "\n".join(rest[exec_i:])
 
 def md(s, toc=False):
     exts = ["tables", "fenced_code", "sane_lists"]
@@ -41,6 +45,7 @@ def md(s, toc=False):
     return out, (m.toc_tokens if toc else None)
 
 cover_html, _ = md(cover_md)
+front_html, front_tokens = md(front_md, toc=True)
 body_html, toc_tokens = md(body_md, toc=True)
 
 # Cover: drop the inline logo paragraph (we place the logo ourselves) and tag the title.
@@ -58,6 +63,11 @@ def toc_list(tokens):
     return "".join(out)
 
 toc_html = toc_list(toc_tokens)
+front_toc_html = toc_list(front_tokens)
+combined_toc = (
+    '<p class="toc-label">Front matter</p>' + front_toc_html +
+    '<p class="toc-label">Paper</p>' + toc_html
+)
 
 CSS = r"""
 :root{--navy:#0a2540;--navy2:#132f52;--ink:#1c2530;--muted:#5b6b80;--line:#d9e0ea;--gold:#b8912a;--gold2:#d4af37;--goldsoft:#f7efd6;--teal:#0f8f81;--green:#00a054;--blue:#0044a0;--code:#f3f6fa}
@@ -100,6 +110,7 @@ td:first-child{font-weight:600;color:var(--navy);width:18%}
 .toc ol ol{padding-left:1.2em;margin:.15em 0 .4em;font-weight:400;font-size:.94em}
 .toc ol ol li{margin:.12em 0}
 .toc a{border:0}
+.toc .toc-label{font:600 11px/1 'Instrument Sans',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin:1em 0 .4em}
 
 /* Web page chrome */
 .topbar{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;border-bottom:2px solid var(--gold2)}
@@ -130,7 +141,7 @@ footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;t
 
 /* Print / PDF */
 @page{size:Letter;margin:20mm 18mm 20mm 18mm;
-  @bottom-left{content:"VeriChar White Paper · Version 0.9.1 (Draft)";font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
+  @bottom-left{content:"VeriChar White Paper · Version 0.9.2 (Draft)";font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
   @bottom-right{content:"Page " counter(page) " of " counter(pages);font:400 8pt 'Instrument Sans',sans-serif;color:#5b6b80}
   @top-right{content:"verichar.net";font:600 8pt 'Instrument Sans',sans-serif;color:#b8912a}}
 @page :first{margin:0;@bottom-left{content:none}@bottom-right{content:none}@top-right{content:none}}
@@ -142,6 +153,7 @@ footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;t
 .print .cover p{font-size:10.5pt}
 .print .cover p:first-of-type{font-size:12.5pt}
 .print .toc{break-after:page;font-size:10pt}
+.print .front-matter{break-after:page}
 .print .toc ol ol{font-size:9.4pt}
 .print h2{font-size:17pt;margin-top:1.5em;break-after:avoid}
 .print h2[id="1-executive-summary"],.print h2[id^="appendix"]{break-before:page;margin-top:0}
@@ -166,6 +178,7 @@ def page(mode):
             return re.sub(r'href="(?!https?:|mailto:|#)([^"]+)"', lambda m: f'href="{SITE}{m.group(1)}"', h)
         return h
     cov = fix_links(cover_html)
+    front = fix_links(front_html)
     bod = fix_links(body_html)
     logo = "assets/logo-hero-recolored.png"
     head = f"""<!doctype html>
@@ -173,14 +186,14 @@ def page(mode):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VeriChar White Paper v0.9.1 (Draft) · VeriChar.Net</title>
-<meta name="description" content="VeriChar white paper, Version 0.9.1 (Draft): non-custodial, verifiable charitable giving on the XRP Ledger. By Brianne Salato, Founder &amp; Architect, VeriChar.Net.">
+<title>VeriChar White Paper v0.9.2 (Draft) · VeriChar.Net</title>
+<meta name="description" content="VeriChar white paper, Version 0.9.2 (Draft): non-custodial, verifiable charitable giving on the XRP Ledger. By Brianne Salato, Founder &amp; Architect, VeriChar.Net.">
 <meta name="author" content="Brianne Salato">
 <link rel="canonical" href="{SITE}verichar-whitepaper.html">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <meta property="og:type" content="article">
-<meta property="og:title" content="VeriChar White Paper v0.9.1 (Draft)">
+<meta property="og:title" content="VeriChar White Paper v0.9.2 (Draft)">
 <meta property="og:description" content="Proof before payment: donor-created conditional escrow on the XRP Ledger that nobody holds.">
 <meta property="og:url" content="{SITE}verichar-whitepaper.html">
 <meta property="og:image" content="{SITE}og-card-v2.png">
@@ -192,27 +205,29 @@ def page(mode):
 """
     kicker = ''
     if mode == "web":
-        dl = f'<div class="dl"><a class="btn gold" href="{PDF_NAME}" download>Download PDF</a><a class="btn ghost" href="verichar-whitepaper-v0.9.1.md">Markdown source</a></div>'
+        dl = f'<div class="dl"><a class="btn gold" href="{PDF_NAME}" download>Download PDF</a><a class="btn ghost" href="{MD_NAME}">Markdown source</a></div>'
         return head + f"""<body class="web">
 <header class="topbar"><div class="in">
   <a class="brand" href="/" aria-label="VeriChar.Net home"><img src="assets/logo-mark.png" alt=""><span><span class="wm-veri">Veri</span><span class="wm-char">Char</span><span class="wm-net">.Net</span></span></a>
   <nav class="actions" aria-label="White paper"><a class="btn ghost" href="/">Home</a><a class="btn gold" href="{PDF_NAME}" download>Download PDF</a></nav>
 </div></header>
 <div class="layout">
-<aside class="toc" aria-label="Contents"><h2>Contents</h2>{toc_html}</aside>
+<aside class="toc" aria-label="Contents"><h2>Contents</h2>{combined_toc}</aside>
 <article>
 <section class="cover"><img class="logo" src="{logo}" alt="VeriChar.Net" width="582" height="380">{kicker}{cov}{dl}</section>
+<section class="front-matter">{front}</section>
 {bod}
 </article>
 </div>
-<footer class="site">VeriChar.Net · <a href="/">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain">@vericharonchain</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="{PDF_NAME}" download>PDF</a> · <a href="verichar-whitepaper-v0.9.1.md">Markdown</a></footer>
+<footer class="site">VeriChar.Net · <a href="/">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain">@vericharonchain</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="{PDF_NAME}" download>PDF</a> · <a href="{MD_NAME}">Markdown</a></footer>
 </body>
 </html>
 """
     else:
         return head + f"""<body>
 <section class="cover"><img class="logo" src="{logo}" alt="VeriChar.Net">{kicker}{cov}</section>
-<nav class="toc"><h2>Contents</h2>{toc_html}</nav>
+<nav class="toc"><h2>Contents</h2>{combined_toc}</nav>
+<section class="front-matter">{front}</section>
 <main>{bod}</main>
 </body>
 </html>
@@ -224,4 +239,4 @@ web = page("web")
 web = web.replace("<table>", '<div class="tablewrap"><table>').replace("</table>", "</table></div>")
 OUT_HTML.write_text(web, encoding="utf-8")
 OUT_PRINT.write_text(page("print"), encoding="utf-8")
-print("ok", len(toc_tokens), "top-level sections")
+print("ok", len(front_tokens), "front-matter sections,", len(toc_tokens), "top-level paper sections")

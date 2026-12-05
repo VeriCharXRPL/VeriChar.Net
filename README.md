@@ -119,7 +119,8 @@ The full threat model and auditor checklist are in [SECURITY.md](./SECURITY.md).
 ├── render.yaml                              Render Blueprint (site + API)
 ├── SECURITY.md, SECURITY_AUDIT_SCOPE.md     Security policy and audit scope
 ├── ARCHITECTURE.md, API-DESIGN.md           Design references
-└── verichar-whitepaper-v0.*.md              Whitepaper drafts
+├── verichar-whitepaper-v0.9.2.md            Current whitepaper draft
+└── archive/whitepapers/                    Historical whitepaper drafts
 ```
 
 ## API surface
@@ -183,7 +184,7 @@ Please report suspected vulnerabilities privately to **VeriChar@proton.me**, or 
 | [PRIVACY_DATA_MAP.md](./PRIVACY_DATA_MAP.md) | Personal data inventory |
 | [DONATION_RAILS.md](./DONATION_RAILS.md) | Wallet and on-ramp adapters (unsigned, zero custody) |
 | [LEGAL_AND_AUDIT_BRIEFING.md](./LEGAL_AND_AUDIT_BRIEFING.md) | Packet for counsel, auditors, and partners |
-| [verichar-whitepaper-v0.9.1.md](./verichar-whitepaper-v0.9.1.md) | Current whitepaper draft (formatted: [web page](https://verichar.net/verichar-whitepaper.html), [PDF](https://verichar.net/verichar-whitepaper-v0.9.1.pdf)) |
+| [verichar-whitepaper-v0.9.2.md](./verichar-whitepaper-v0.9.2.md) | Current whitepaper draft (formatted: [web page](https://verichar.net/verichar-whitepaper.html), [PDF](https://verichar.net/verichar-whitepaper-v0.9.2.pdf)). Previous: [v0.9.1 Markdown](./verichar-whitepaper-v0.9.1.md), [v0.9.1 PDF](https://verichar.net/verichar-whitepaper-v0.9.1.pdf). Earlier drafts: [archive/whitepapers/](./archive/whitepapers/) |
 
 ## Explicit non-claims
 
