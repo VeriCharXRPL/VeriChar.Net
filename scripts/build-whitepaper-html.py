@@ -205,7 +205,7 @@ def page(mode):
 {bod}
 </article>
 </div>
-<footer class="site">VeriChar.Net · <a href="/">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain">@vericharonchain</a> · <a href="{PDF_NAME}" download>PDF</a> · <a href="verichar-whitepaper-v0.9.1.md">Markdown</a></footer>
+<footer class="site">VeriChar.Net · <a href="/">verichar.net</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain">@vericharonchain</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="{PDF_NAME}" download>PDF</a> · <a href="verichar-whitepaper-v0.9.1.md">Markdown</a></footer>
 </body>
 </html>
 """
