@@ -68,6 +68,8 @@ const {
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
+const { createXamanClient, readXamanConfig } = require('./xamanSignIn');
+const { createEmailSender, deriveEmailKey, emailHash } = require('./emailLogin');
 const { createDefaultCharityPortalStore } = require('./charityPortalStore');
 const { createReviewerRoutes, createRegistryService } = require('./reviewerApi');
 const { createDefaultReviewStore } = require('./reviewStore');
@@ -116,7 +118,7 @@ function sendJson(response, statusCode, body, headers = {}) {
   response.end(serialized);
 }
 
-async function verifyApplicationChallenge(token, secret = process.env.TURNSTILE_SECRET_KEY) {
+async function verifyApplicationChallenge(token, secret = process.env.TURNSTILE_SECRET_KEY, action = 'organization_application') {
   if (!secret) throw new Error('TURNSTILE_SECRET_KEY is not configured.');
   if (typeof token !== 'string' || !token) return false;
 
@@ -130,9 +132,33 @@ async function verifyApplicationChallenge(token, secret = process.env.TURNSTILE_
   if (!response.ok) throw new Error('Turnstile verification is unavailable.');
   const result = await response.json();
   return result.success === true
-    && result.action === 'organization_application'
+    && result.action === action
     && ['verichar.net', 'www.verichar.net', 'localhost', '127.0.0.1']
       .includes(result.hostname);
+}
+
+/** Turnstile check for the Charity Portal email sign-in form (its own widget action). */
+function verifyCharityEmailChallenge(token) {
+  return verifyApplicationChallenge(token, process.env.TURNSTILE_SECRET_KEY, 'charity_email_signin');
+}
+
+/** Xaman platform client when XAMAN_API_KEY and XAMAN_API_SECRET are set, else null. */
+function defaultXamanClient(env = process.env) {
+  const config = readXamanConfig(env);
+  return config ? createXamanClient(config) : null;
+}
+
+/** Where Xaman returns the phone after signing: https, or localhost for development. */
+function readPortalUrl(env = process.env) {
+  const value = (env.CHARITY_PORTAL_URL || 'https://verichar.net/charity').trim();
+  const url = new URL(value);
+  const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) {
+    throw new Error('CHARITY_PORTAL_URL must be an https URL.');
+  }
+  url.search = '';
+  url.hash = '';
+  return url.toString();
 }
 
 const PRODUCT_DOORS = Object.freeze({
@@ -310,6 +336,10 @@ function createApiServer({
   },
   charityPortalStore = createDefaultCharityPortalStore(process.env, { resolveCharity }),
   registryService = defaultRegistryService(reviewStore, applicationDataKey),
+  xamanClient = defaultXamanClient(process.env),
+  emailSender = createEmailSender(process.env),
+  verifyEmailChallenge = verifyCharityEmailChallenge,
+  portalUrl = readPortalUrl(process.env),
 } = {}) {
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
@@ -324,6 +354,10 @@ function createApiServer({
     controlledAddresses,
     resolveCharity,
     onWalletProof: (applicationId, account, atMs) => reviewStore.recordWalletProof(applicationId, account, atMs),
+    xamanClient,
+    emailSender,
+    verifyEmailChallenge,
+    portalUrl,
   });
   const handleReviewer = createReviewerRoutes({
     sendJson,
@@ -697,6 +731,7 @@ function createApiServer({
 
       let encryptedPrivateData;
       let walletLinkHash = null;
+      let contactEmailHash = null;
       try {
         const dataKey = getApplicationDataKey(applicationDataKey);
         encryptedPrivateData = encryptPrivateData(application.privateData, dataKey);
@@ -706,6 +741,10 @@ function createApiServer({
           application.kind,
           application.privateData
         );
+        // Lets a charity request an email sign-in code (emailLogin.js); HMAC only.
+        if (application.kind === 'charity') {
+          contactEmailHash = emailHash(deriveEmailKey(dataKey), application.privateData.contactEmail);
+        }
       } catch {
         console.error('Application private-data encryption is unavailable.');
         return sendJson(response, 503, { error: 'application_intake_unavailable' });
@@ -713,7 +752,7 @@ function createApiServer({
 
       try {
         const created = await applicationStore.create(
-          { ...application, id: randomUUID(), walletLinkHash },
+          { ...application, id: randomUUID(), walletLinkHash, contactEmailHash },
           encryptedPrivateData
         );
         return sendJson(response, 201, {
