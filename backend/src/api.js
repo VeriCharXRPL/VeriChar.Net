@@ -66,6 +66,9 @@ const {
   fetchEscrowFacts,
   readVendorTrustConfig,
 } = require('./vendorVerification');
+const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
+const { createCharityPortalRoutes } = require('./charityPortalApi');
+const { createDefaultCharityPortalStore } = require('./charityPortalStore');
 const {
   JsonDepthError,
   applySecurityHeaders,
@@ -268,9 +271,22 @@ function createApiServer({
   railsEnv = process.env,
   rateLimiter = createRateLimiter({ env: process.env }),
   walletProofNonces = createDefaultNonceStore(),
+  charityPortalStore = createDefaultCharityPortalStore(process.env, {
+    resolveCharity: (id) => applicationStore.getForReview(id),
+  }),
 } = {}) {
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
+  const handleCharityPortal = createCharityPortalRoutes({
+    sendJson,
+    readBody,
+    applicationStore,
+    portalStore: charityPortalStore,
+    walletProofNonces,
+    applicationDataKey,
+    now,
+    controlledAddresses,
+  });
 
   // Every response, including errors, 204 preflights, and 429s, carries the security
   // headers. Rate limiting runs before any route; unexpected errors answer a generic 500.
@@ -337,6 +353,11 @@ function createApiServer({
         console.error('Public charity directory request failed.');
         return sendJson(response, 503, { error: 'application_service_unavailable' });
       }
+    }
+
+    // Charity Portal (Testnet): wallet sign-in, sessions, and itemized needs (charityPortalApi.js).
+    if (url.pathname.startsWith('/v1/charity/') || url.pathname === '/v1/public/needs') {
+      if (await handleCharityPortal(request, response, url)) return undefined;
     }
 
     if (request.method === 'GET' && url.pathname === '/v1/waitlist/milestones') {
@@ -622,10 +643,15 @@ function createApiServer({
       }
 
       let encryptedPrivateData;
+      let walletLinkHash = null;
       try {
-        encryptedPrivateData = encryptPrivateData(
-          application.privateData,
-          getApplicationDataKey(applicationDataKey)
+        const dataKey = getApplicationDataKey(applicationDataKey);
+        encryptedPrivateData = encryptPrivateData(application.privateData, dataKey);
+        // Lets the Charity Portal find this application from a proven (EIN, wallet) pair.
+        walletLinkHash = walletLinkHashForApplication(
+          deriveWalletLinkKey(dataKey),
+          application.kind,
+          application.privateData
         );
       } catch {
         console.error('Application private-data encryption is unavailable.');
@@ -634,7 +660,7 @@ function createApiServer({
 
       try {
         const created = await applicationStore.create(
-          { ...application, id: randomUUID() },
+          { ...application, id: randomUUID(), walletLinkHash },
           encryptedPrivateData
         );
         return sendJson(response, 201, {
