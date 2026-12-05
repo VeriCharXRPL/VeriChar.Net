@@ -362,7 +362,7 @@ Each answer carries one of four labels:
 | Is a gift deductible? Dominion and control? | Open, under legal review | Open. No claim until a tax attorney answers in writing. |
 | Doesn't item-by-item giving hurt overhead funding? | Addressed by design | VeriChar complements unrestricted giving. Organizational needs with a vendor and invoice are in scope. Payroll is not. |
 | Money transmitter or custodian? | Open, under legal review | Designed so VeriChar holds no funds, keys, or release secrets. No legal opinion yet. |
-| Fake charities and sanctions? | Addressed by design | Fail-closed IRS-registry and OFAC checks are built. The production schedule and counsel review of it are pending. |
+| Fake charities and sanctions? | Path defined, waiting on an external party | Fail-closed IRS-registry and OFAC checks are built. The production schedule and counsel review of it are pending. |
 | Oracles, collusion, and compromised keys? | Path defined, waiting on an external party | 2-of-2 with disabled master key and independence rules are built. No partner is engaged and no key ceremony has been performed. |
 | Price moves while funds are locked? | Path defined, waiting on an external party | XRP escrow today. RLUSD escrow waits on Ripple enabling trust-line locking, which was off on December 5, 2026. |
 | Live? Audited? Scale? | Path defined, waiting on an external party | Testnet only. 8 of 19 readiness gates verified, 11 pending. No audit started. No vendor relationship claimed. |
