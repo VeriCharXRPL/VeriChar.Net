@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Privacy Policy (draft) — VeriChar.Net</title>
+<meta name="description" content="How VeriChar collects, uses, protects, and deletes personal information. Draft, pending legal review. Testnet-only prototype.">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#0a2540">
+<link rel="canonical" href="https://verichar.net/privacy">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#0a2540;--ink:#eef1f6;--soft:#dbe5f5;--muted:#9fb4d3;--red:#c8102e;--teal:#19c3b0;--gold:#e3c16f;--gold2:#d4af37;--goldsoft:#f3dfa5;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--navy);color:var(--ink);font:400 16px/1.6 'Instrument Sans',system-ui,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header.top{border-bottom:2px solid var(--gold2);box-shadow:0 1px 0 rgba(227,193,111,.22)}
+header.top .in{max-width:900px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.brand{display:flex;align-items:center;gap:8px;color:#fff;text-decoration:none;white-space:nowrap}
+.brand img{height:38px;width:auto;display:block;filter:drop-shadow(0 0 10px rgba(227,193,111,.35))}
+.brand .wordmark{font:600 22px/1.1 'Newsreader',Georgia,serif;letter-spacing:.02em;text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff,0 0 1px #fff}
+.wm-veri{color:#00a054}.wm-char{color:#0044a0}.wm-net{color:#fff}
+.toplinks{display:flex;gap:14px;font-size:14px}
+.toplinks a{color:var(--goldsoft);text-decoration:none}
+.toplinks a:hover,.toplinks a[aria-current]{text-decoration:underline}
+main{max-width:780px;margin:0 auto;padding:28px 16px 48px}
+h1{font:600 clamp(28px,5vw,40px)/1.15 'Newsreader',Georgia,serif;color:var(--gold);letter-spacing:-.02em;margin:0 0 6px}
+h2{font:600 clamp(21px,3.5vw,26px)/1.2 'Newsreader',Georgia,serif;color:var(--goldsoft);margin:34px 0 8px;letter-spacing:-.01em}
+h3{font:600 17px/1.3 'Instrument Sans',sans-serif;color:var(--ink);margin:18px 0 4px}
+p,li{color:var(--soft)}
+p{margin:0 0 12px}
+ul,ol{margin:0 0 12px;padding-left:22px}
+li{margin:4px 0}
+a{color:var(--teal)}
+.meta{color:var(--muted);font-size:14px;margin:0 0 18px}
+.draft{border:1px solid var(--gold2);background:rgba(212,175,55,.10);border-radius:12px;padding:12px 14px;margin:14px 0 18px;color:var(--goldsoft)}
+.draft b{color:#fff}
+.box{border:1px solid rgba(227,193,111,.28);background:rgba(255,255,255,.04);border-radius:12px;padding:12px 16px;margin:12px 0}
+.box p:last-child,.box ul:last-child{margin-bottom:0}
+table{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:14.5px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-top:1px solid rgba(227,193,111,.22);color:var(--soft)}
+th{color:var(--goldsoft);font-weight:600;border-top:0;border-bottom:1px solid rgba(227,193,111,.45)}
+code{font-size:.92em;background:rgba(255,255,255,.08);padding:1px 5px;border-radius:5px}
+nav.toc{border:1px solid rgba(227,193,111,.22);border-radius:12px;padding:10px 16px;margin:14px 0}
+nav.toc ol{columns:2;column-gap:28px;margin:6px 0 0;font-size:14.5px}
+@media(max-width:560px){nav.toc ol{columns:1}.brand .wordmark{font-size:17px}.brand img{height:30px}}
+footer.site{border-top:1px solid rgba(212,175,55,.28);padding:18px 16px 26px;text-align:center;color:var(--muted);font-size:13px;line-height:1.7}
+footer.site a{color:var(--teal);text-decoration:none}
+footer.site a:hover{text-decoration:underline}
+.cta{display:inline-block;margin-top:6px;padding:10px 18px;border:1px solid var(--gold);border-radius:10px;background:linear-gradient(135deg,#f8ebc2,var(--gold2));color:#1b1406;font:600 15px 'Instrument Sans',sans-serif;text-decoration:none}
+.err{text-align:center;padding:48px 0 10px}
+.err .code{font:600 clamp(64px,16vw,112px)/1 'Newsreader',Georgia,serif;color:var(--gold);margin:0}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+ <a class="brand" href="/" aria-label="VeriChar.Net home"><img src="/assets/logo-mark.png" alt=""><span class="wordmark"><span class="wm-veri">Veri</span><span class="wm-char">Char</span><span class="wm-net">.Net</span></span></a>
+ <div class="toplinks"><a href="/privacy" aria-current="page">Privacy</a><a href="/terms">Terms</a></div>
+</div></header>
+<main>
+<h1>Privacy Policy</h1>
+<p class="meta">VeriChar.Net · Effective and last updated December 5, 2026</p>
+<div class="draft" role="note"><b>Draft — pending legal review.</b> This page was written by the founder from what the site and API actually do today. A lawyer has not reviewed it yet. It is not legal advice. Effective and last updated: <b>December 5, 2026</b>.</div>
+
+<p>This policy explains what personal information VeriChar collects at <b>verichar.net</b> and through its API (<code>api.verichar.net</code>), why, how long we keep it, who can see it, and how you can ask us to correct or delete it. VeriChar is founded by Brianne Salato, Island Lake, Illinois. Questions or requests: <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a>.</p>
+
+<div class="box"><p><b>The short version</b></p><ul>
+<li>VeriChar is an early-stage prototype. It runs on the XRP Ledger <b>Testnet</b> only. It does not accept real donations or hold anyone’s money or keys.</li>
+<li>The only form that sends us personal information is the <b>early-access waitlist</b>. Contact details and tax ID are encrypted before they are stored.</li>
+<li>We do not sell your information, and we do not use it for advertising.</li>
+<li>We do not set our own cookies and do not run analytics or advertising trackers on the site.</li>
+<li>We write no personal information to the XRP Ledger. The ledger is public and permanent, so anything you put there yourself cannot be erased.</li>
+<li>To see, fix, or delete your information, email <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a>.</li>
+</ul></div>
+
+<nav class="toc" aria-label="Contents"><b>Contents</b><ol>
+<li><a href="#collect">What we collect</a></li><li><a href="#use">Why we use it</a></li><li><a href="#protect">How we protect it</a></li><li><a href="#share">Who can see it</a></li><li><a href="#keep">How long we keep it</a></li><li><a href="#cookies">Cookies and tracking</a></li><li><a href="#ledger">The public ledger</a></li><li><a href="#rights">Your choices and requests</a></li><li><a href="#children">Children</a></li><li><a href="#transfers">Where data is processed</a></li><li><a href="#changes">Changes</a></li><li><a href="#contact">Contact</a></li></ol></nav>
+
+<h2 id="collect">1. What we collect</h2>
+<h3>Waitlist form (the Waitlist tab on the home page)</h3>
+<p>If you join the waitlist, you choose whether you are joining as a 501(c)(3) charity, vendor, corporation, or donor. We collect:</p>
+<table>
+<tr><th>Information</th><th>Notes</th></tr>
+<tr><td>Which group you are joining as</td><td>Charity, vendor, corporation, or donor.</td></tr>
+<tr><td>Organization name</td><td>Required for charities, vendors, and corporations; optional for donors.</td></tr>
+<tr><td>Contact name and contact email</td><td>Required.</td></tr>
+<tr><td>Organization website</td><td>Optional. Must be an https address.</td></tr>
+<tr><td>EIN (tax ID)</td><td>Required for charities, so we can check the organization against public IRS records. We do not ask donors for one.</td></tr>
+<tr><td>XRPL account (wallet address)</td><td>Optional. This is a public address. Never enter a seed, secret, or private key anywhere on VeriChar.</td></tr>
+<tr><td>Vendor verification track</td><td>Optional, vendors only.</td></tr>
+<tr><td>Short public profile summary</td><td>Optional, up to 500 characters.</td></tr>
+<tr><td>Public directory choice</td><td>Charities only. A box you can tick to let us publish your name, summary, and XRPL account after approval.</td></tr>
+<tr><td>Your consent</td><td>A required checkbox. We do not accept a submission without it.</td></tr>
+<tr><td>Date and status</td><td>When the record was created or changed, and its review status.</td></tr>
+</table>
+<p>The form also runs a Cloudflare Turnstile bot check. We receive only the pass or fail result from it.</p>
+<h3>Technical data</h3>
+<ul>
+<li><b>Request logs.</b> Our hosting providers (Render and Cloudflare, see section 4) may log your IP address, the page requested, and the time. Our own API error logs are fixed messages and do not contain what you submitted.</li>
+<li><b>Rate limiting.</b> To stop abuse, the API briefly remembers your IP address in memory, for about one minute. It is never written to a database.</li>
+</ul>
+<h3>Email you send us</h3>
+<p>If you email <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a>, we keep the message and your address so we can reply.</p>
+<h3>What stays in your browser</h3>
+<ul>
+<li><b>Simulation (demo) page.</b> The sample charity onboarding form is a simulation. What you type is handled in your browser and is not sent to us. Please use sample information only.</li>
+<li><b>Enterprise portal.</b> In Sandbox mode the data is fictional. If you import your own JSON or CSV file, it is analyzed in your browser and is not uploaded. In Live Testnet mode, the policy and charity-matching settings you enter are sent to our Testnet API to be evaluated; please do not put personal information in those fields. The portal also remembers your chosen mode (sandbox, live, or import) in your browser’s local storage under the name <code>vc-ent-mode</code>. That setting never leaves your device.</li>
+</ul>
+<h3>What we do not collect</h3>
+<p>We have no user accounts or passwords, take no payments or card details, and never ask for or receive your wallet seed, secret, or private keys. VeriChar does not connect to your wallet on this site today.</p>
+
+<h2 id="use">2. Why we use it</h2>
+<ul>
+<li>To review waitlist applications, and to check charities against public records such as the IRS Exempt Organizations list.</li>
+<li>To contact you about your application and to send progress updates as VeriChar moves from Testnet toward launch. No waitlist emails are being sent yet. When they start, they will be about VeriChar progress and your application only.</li>
+<li>To publish a charity’s public profile, only if the charity ticked the public directory box and the profile has been approved.</li>
+<li>To keep the service secure and prevent abuse, and to meet legal obligations.</li>
+</ul>
+<p>We do not sell your personal information, share it for advertising, or use it to make automated decisions about you.</p>
+
+<h2 id="protect">3. How we protect it</h2>
+<p>Your contact name, email, website, EIN, XRPL account, and summary are encrypted (AES-256-GCM) before they go into our database. They are visible only to authorized reviewers. The database and the encryption key are kept separately on our hosting provider. No system is perfectly secure. Anyone who got both the database and the key, for example by breaking into the hosting account, could read the data. We will tell affected people if we learn that happened, as the law requires.</p>
+
+<h2 id="share">4. Who can see it</h2>
+<ul>
+<li><b>VeriChar.</b> Brianne Salato and any reviewer she authorizes.</li>
+<li><b>Render</b> (Render Services, Inc.) hosts the website, the API, and the database. It holds your encrypted record and request logs.</li>
+<li><b>Cloudflare</b> acts as a network proxy in front of our services and runs the Turnstile bot check on the waitlist form. It sees your IP address and request details, plus the browser signals Turnstile uses. See <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noopener noreferrer">Cloudflare’s Turnstile privacy terms</a>.</li>
+<li><b>Google Fonts.</b> Our pages load fonts from Google, so your browser contacts Google when a page loads. The demo page also loads a style library from cdn.tailwindcss.com.</li>
+<li><b>YouTube.</b> The home page has an embedded video that loads only if you press play. YouTube then sees your visit under its own terms.</li>
+<li><b>The public.</b> A charity’s name, summary, and XRPL account only if it chose the public directory and was approved.</li>
+<li><b>Legal requests.</b> We may disclose information if the law requires it or to protect people from harm or fraud.</li>
+</ul>
+<p>VeriChar downloads public datasets (IRS, U.S. Treasury OFAC, SAM.gov) but sends them no personal information. Our Testnet API reads from and writes to XRPL Testnet servers, which see public ledger data only. We do not give your information to Xaman, MoonPay, Coinbase, or any other wallet or payment company.</p>
+
+<h2 id="keep">5. How long we keep it</h2>
+<p>Automated deletion is not built yet, so we do this by hand. Our current policy is:</p>
+<table>
+<tr><th>Information</th><th>How long</th></tr>
+<tr><td>Waitlist records that are rejected or withdrawn</td><td>Deleted 12 months after the last status change.</td></tr>
+<tr><td>Donor waitlist records</td><td>Until you ask us to delete the record, or 24 months after the last update, whichever comes first.</td></tr>
+<tr><td>Verified charity or vendor records</td><td>While the organization is active, plus up to 7 years for the audit trail of our verification decisions.</td></tr>
+<tr><td>IP address in the rate limiter</td><td>About 60 seconds, in memory only.</td></tr>
+<tr><td>Hosting logs and database backups</td><td>Kept by Render and Cloudflare under their own schedules. A record we delete can remain in a backup until the backup expires.</td></tr>
+<tr><td>Emails to VeriChar@proton.me</td><td>As long as needed to handle your request.</td></tr>
+</table>
+<p>You can ask us to delete your information sooner at any time (section 8).</p>
+
+<h2 id="cookies">6. Cookies and tracking</h2>
+<p>VeriChar’s own pages set no cookies and run no analytics, advertising, or tracking scripts. The one thing we store in your browser is the enterprise portal mode setting described above. Third parties we load, namely Cloudflare Turnstile (on the waitlist form), Google Fonts, and YouTube (only if you play the video), may use their own cookies or storage under their own policies. Your browser may send a “Do Not Track” signal, and since we do not track you across sites, there is nothing for us to turn off.</p>
+
+<h2 id="ledger">7. The public ledger</h2>
+<p>VeriChar writes no names, emails, EINs, or other personal information to the XRP Ledger. The audit records it creates contain only cryptographic hashes and fixed codes. Still, the XRP Ledger is public and permanent. Your own wallet address, and any escrow or payment you make from it, is visible to everyone and cannot be deleted by us or anyone else. Someone analyzing the ledger might be able to link a wallet address to a person.</p>
+
+<h2 id="rights">8. Your choices and requests</h2>
+<p>You can ask us to tell you what we hold about you, send you a copy, correct it, delete it, or stop using it (including by withdrawing your consent). Email <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> from the address you gave us. We will reply to that address to confirm it is really you. We aim to answer within 30 days and will not take longer than the law allows. Deletion removes your record from our live database. We cannot delete public ledger data, and copies in provider backups age out on their own schedule. If you are unhappy with our answer, you may also contact your state attorney general or other data-protection authority.</p>
+
+<h2 id="children">9. Children</h2>
+<p>VeriChar is not for children. The waitlist is for adults and organizations, and you must be at least 18 to join it. We do not knowingly collect information from anyone under 18. If you believe a child has sent us information, email us and we will delete it.</p>
+
+<h2 id="transfers">10. Where data is processed</h2>
+<p>Our API and database run on Render in its Oregon, United States region. Cloudflare serves traffic through its global network. If you are outside the United States, your information will be processed in the United States.</p>
+
+<h2 id="changes">11. Changes</h2>
+<p>We will update this page when what we collect or do changes, and change the date at the top. This is a draft pending legal review, so expect revisions. If a change is significant, we will say so on the home page.</p>
+
+<h2 id="contact">12. Contact</h2>
+<p>VeriChar, founded by Brianne Salato, Island Lake, Illinois<br>Email: <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a></p>
+<p>See also our <a href="/terms">Terms of Use</a>. A technical, line-by-line description of the data we handle is in the <a href="/PRIVACY_DATA_MAP.md">privacy data map</a>.</p>
+</main>
+<footer class="site">
+ VeriChar.Net · Verifiable charity on chain · XRPL Testnet only · no real donations<br>
+ <a href="/">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain" rel="noopener noreferrer">@vericharonchain</a>
+</footer>
+</body>
+</html>
