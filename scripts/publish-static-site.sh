@@ -12,6 +12,8 @@ cp "$root/index.html" \
   "$root/sitemap.xml" \
   "$root/verichar-whitepaper-v0.9.1.md" \
   "$root/verichar-whitepaper-v0.9.2.md" \
+  "$root/verichar-whitepaper-v0.9.3.md" \
+  "$root/HURDLES_AND_ANSWERS.md" \
   "$root/verichar-whitepaper.html" \
   "$root/DONATION_RAILS.md" \
   "$root/MAINNET_READINESS.md" \
@@ -27,7 +29,8 @@ cp -R "$root/assets" "$root/.well-known" "$dest/"
 # and decoded to a binary 1200x630 PNG at publish time.
 base64 -d "$root/og-card-v2.png.b64" > "$dest/og-card-v2.png"
 # White paper PDFs are stored as base64 text (GitHub MCP file tools accept UTF-8 only)
-# and decoded at publish time. v0.9.1 stays at its original URL so earlier outreach links keep working.
+# and decoded at publish time. v0.9.1 and v0.9.2 stay at their original URLs so earlier outreach links keep working.
+base64 -d "$root/verichar-whitepaper-v0.9.3.pdf.b64" > "$dest/verichar-whitepaper-v0.9.3.pdf"
 base64 -d "$root/verichar-whitepaper-v0.9.2.pdf.b64" > "$dest/verichar-whitepaper-v0.9.2.pdf"
 base64 -d "$root/verichar-whitepaper-v0.9.1.pdf.b64" > "$dest/verichar-whitepaper-v0.9.1.pdf"
 # Historical drafts live in archive/whitepapers/. Copies are also placed at the
@@ -50,6 +53,10 @@ for page in privacy terms; do
   mkdir -p "$dest/$page"
   cp "$root/$page.html" "$dest/$page/index.html"
 done
+# Hard Questions, Straight Answers: clean URL /hurdles (directory index) plus /hurdles.html.
+cp "$root/hurdles.html" "$dest/hurdles.html"
+mkdir -p "$dest/hurdles"
+cp "$root/hurdles.html" "$dest/hurdles/index.html"
 # Branded 404: Render serves /404.html (status 404) for paths that do not exist.
 cp "$root/404.html" "$dest/404.html"
 # favicon.ico is stored as base64 text (GitHub MCP file tools accept UTF-8 only)
