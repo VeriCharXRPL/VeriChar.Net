@@ -11,10 +11,10 @@ VeriChar is a solo-founder project by Brianne Salato, the data controller contac
 | Render Postgres (`api.verichar.net`) | **Yes**, encrypted fields only (section 2) | The only store of applicant contact data |
 | XRP Ledger (Testnet today) | **No personal data written by VeriChar** (section 4) | Hash-only `verichar/*` memos |
 | Git repository | **No** | No PII, seeds, or secrets are committed; `.gitignore` and `assertNoSecretKeys` are backstops |
-| Render environment variables | No personal data | Secrets only (`DATABASE_URL`, `APPLICATION_DATA_KEY`, `TURNSTILE_SECRET_KEY`), plus public oracle keys and addresses |
+| Render environment variables | No personal data | Secrets only (`DATABASE_URL`, `APPLICATION_DATA_KEY`, `TURNSTILE_SECRET_KEY`, and when enabled `XAMAN_API_KEY`, `XAMAN_API_SECRET`, `CLOUDFLARE_EMAIL_API_TOKEN`), plus public oracle keys and addresses and the sender address `EMAIL_FROM` |
 | Application logs (Render) | Not by design | API error logs are fixed strings (for example `Application persistence failed.`) with no request bodies. Render's platform request logs may include client IP addresses and paths |
 | In-memory rate limiter | Client IP addresses, transient | Kept in process memory for at most one window (60 s default), never written to disk or the database |
-| Static site (`verichar.net`) | No server-side storage | The form posts to the API; the browser loads Cloudflare Turnstile |
+| Static site (`verichar.net`) | No server-side storage | The form posts to the API; the browser loads Cloudflare Turnstile. On `/charity`, the browser keeps the session token in that tab's `sessionStorage`, and a pending Xaman sign-in (request id and one-time secret only, removed when used or expired) in `localStorage`; when a Xaman sign-in is shown, the browser loads the QR image from `xumm.app` and opens Xaman's status websocket, so Xaman sees the visitor's IP address |
 
 ## 2. Postgres inventory (every table in `backend/migrations`)
 
@@ -25,9 +25,12 @@ The schema's tables are listed below. (There are no separate `charity_applicatio
 | `applications` | `id`, `kind` (`charity`, `vendor`, `enterprise`, `donor`), `public_name`, `public_summary`, `xrpl_account`, `public_listing`, `status`, `private_data`, `private_nonce`, `private_auth_tag`, `created_at`, `updated_at` | **`private_data`** holds the encrypted JSON `{ organizationName, contactName, contactEmail, website, taxId, xrplAccount, publicSummary, vendorTier? }`. At intake, `public_name`, `public_summary`, and `xrpl_account` are stored empty or null; a reviewer can later publish an organization's public profile for a verified charity that opted into `public_listing` | AES-256-GCM, 12-byte random nonce per record, 16-byte auth tag (`backend/src/applicationData.js`) |
 | `application_status_events` | `id`, `application_id`, `from_status`, `to_status`, `reviewer_id`, `created_at` | `reviewer_id` is an internal reviewer identifier (tenant/principal), not applicant data | Plain; no applicant contact data |
 | `applications.wallet_link_hash` | HMAC-SHA256 of the charity's EIN and XRPL account, keyed from `APPLICATION_DATA_KEY` (HKDF) | Not reversible without the deployment key; used only to find the application at Charity Portal sign-in | Keyed hash; no plaintext EIN or address |
-| `charity_sessions` | `token_hash`, `application_id`, `xrpl_account`, `created_at`, `expires_at`, `revoked_at` | The signed-in charity's public XRPL account; organization data, not personal data | Only the SHA-256 of the bearer token is stored; sessions expire after 2 hours |
+| `applications.contact_email_hash` | HMAC-SHA256 of the normalized contact email, keyed from `APPLICATION_DATA_KEY` (HKDF) | A keyed hash of a personal email address; not reversible without the deployment key; used only to find the application for an email sign-in code | Keyed hash; the address itself stays in the encrypted `private_data` |
+| `charity_sessions` | `token_hash`, `application_id`, `xrpl_account`, `auth_method` (`wallet` or `email`), `created_at`, `expires_at`, `revoked_at` | The signed-in charity's public XRPL account; organization data, not personal data | Only the SHA-256 of the bearer token is stored; sessions expire after 2 hours |
+| `charity_xaman_requests` | `id`, `secret_hash`, `payload_uuid`, `nonce`, `message_hash`, `issued_at`, `ein_data`/`ein_nonce`/`ein_auth_tag`, `expires_at`, `consumed_at`, `outcome` | The EIN typed at sign-in (organization data), encrypted | AES-256-GCM for the EIN; only the SHA-256 of the browser's one-time secret; rows pruned one day after expiry |
+| `charity_email_codes` | `id`, `email_hash`, `application_id`, `code_hash`, `created_at`, `expires_at`, `attempts`, `consumed_at` | A keyed hash of the email address | The code is stored only as an HMAC bound to the row id; codes expire after 10 minutes; rows pruned one day after expiry |
 | `charity_needs` | `id`, `application_id`, `status`, `item`, `quantity`, `unit_price_drops`, `total_drops`, `currency`, `vendor_name`, `vendor_address`, `vendor_destination_tag`, `description`, `listing_expires_at`, `cancel_after_days`, timestamps | None by design: listings describe items and a vendor business. Charities are told not to include personal data in descriptions | Public once the charity is verified and listed (`GET /v1/public/needs`) |
-| `charity_need_events` | `id`, `need_id`, `action`, `actor_account`, `created_at` | `actor_account` is the charity's public XRPL account | Append-only listing history |
+| `charity_need_events` | `id`, `need_id`, `action`, `actor_account`, `actor_method`, `created_at` | `actor_account` is the charity's public XRPL account; `actor_method` is `wallet` or `email` | Append-only listing history |
 | `applications` (review columns) | `flagged_at`, `flag_reasons`, `accepted_screening_reasons`, `wallet_proof_at`, `wallet_proof_account` | Reason codes and the charity's public XRPL account; no personal data | Plain |
 | `application_review_events` | `id`, `application_id`, `event_type`, `item_key`, `result`, `from_status`, `to_status`, `evidence_url`, `details`, `note_data`, `note_nonce`, `note_auth_tag`, `reviewer_id`, `created_at` | Reviewer notes may mention organization officers; `evidence_url` links to public records; `details` holds screening reason codes and dataset hashes; the EIN appears only inside an unsalted SHA-256 subject hash of EIN, legal name, and XRPL account (EINs are public organization identifiers) | Notes AES-256-GCM encrypted with `APPLICATION_DATA_KEY`; evidence links must be https |
 | `registry_sync_runs`, `registry_rescreen_runs` | Dataset, trigger, status, counts, source URLs, last-modified values, checksums, error code | None | Public-data provenance |
@@ -47,8 +50,10 @@ The schema's tables are listed below. (There are no separate `charity_applicatio
 | Cloudflare (in front of Render, and Turnstile) | CDN/proxy for Render services; Turnstile bot check on the application form | Client IP and request metadata; the Turnstile token and the browser signals Turnstile collects. The API sends Cloudflare only the token and the secret (`siteverify`) |
 | U.S. Treasury OFAC, IRS, SAM.gov | Public datasets VeriChar **downloads** | None: VeriChar sends no personal data to them |
 | XRPL Testnet servers (allowlisted in `backend/src/config.js`) | Ledger reads and Testnet writes | Public ledger data only |
+| XRPL Labs (Xaman), **only when `XAMAN_API_KEY` is set** | One-tap Charity Portal sign-in | From VeriChar's API: the `SignIn` request (a memo with the domain, a random nonce, and two timestamps; no EIN, name, or email) and the return URL. From the charity's browser: its IP address when it loads the QR image or status websocket. Inside the Xaman app, the charity's own account and device data under Xaman's terms. VeriChar reads back only the signed blob, the signing account, and the payload status |
+| Cloudflare Email Sending, **only when `EMAIL_PROVIDER=cloudflare`** | Email sign-in codes | The charity's contact email address and the message (code, organization name) |
 
-Xaman, MoonPay, and Coinbase are **not** sub-processors: VeriChar builds unsigned payloads and adapter descriptions only and sends them no data.
+MoonPay and Coinbase are **not** sub-processors, and neither is Xaman for the donor escrow builder: VeriChar builds unsigned payloads and adapter descriptions only and sends them no data.
 
 ## 4. Proof that VeriChar writes no personal data to the XRPL
 
@@ -71,6 +76,7 @@ Automated retention jobs are **not implemented yet**. Proposed windows:
 | Donor waitlist (`kind = 'donor'`) | Until the person unsubscribes or asks for deletion, or 24 months after the last update, whichever is first |
 | `application_status_events` | Same as the application it belongs to |
 | `charity_sessions` | Expired rows are pruned one day after expiry |
+| `charity_xaman_requests`, `charity_email_codes` | Pruned one day after expiry (on the next sign-in request) |
 | `charity_needs` and `charity_need_events` | Same as the charity application they belong to |
 | `application_review_events` | Same as the application it belongs to |
 | IRS EO BMF, Publication 78, revocation, and OFAC snapshot tables | Replaced on each sync; public data |
@@ -89,6 +95,11 @@ Until a self-service route exists, requests are handled manually by Brianne Sala
    ```sql
    BEGIN;
    DELETE FROM application_status_events WHERE application_id = '<uuid>';
+   DELETE FROM application_review_events WHERE application_id = '<uuid>';
+   DELETE FROM charity_email_codes WHERE application_id = '<uuid>';
+   DELETE FROM charity_sessions WHERE application_id = '<uuid>';
+   DELETE FROM charity_need_events WHERE need_id IN (SELECT id FROM charity_needs WHERE application_id = '<uuid>');
+   DELETE FROM charity_needs WHERE application_id = '<uuid>';
    DELETE FROM applications WHERE id = '<uuid>';
    COMMIT;
    ```
