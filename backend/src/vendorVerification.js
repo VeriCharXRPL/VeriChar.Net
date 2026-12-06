@@ -59,6 +59,7 @@ const { escrowFinishFeeDrops } = require('./escrow');
 const { buildAuditMemo, canonicalize } = require('./auditMemo');
 const { isPublicKeyHex } = require('./walletProof');
 const { VENDOR_TIERS } = require('./applicationData');
+const statements = require('./deliveryStatements');
 
 // Same ripple-keypairs copy xrpl.js uses (as in walletProof.js). Used only by the
 // reference signing helpers below (tests / the signer's own machine).
@@ -495,6 +496,15 @@ function addressSet(list) {
  * Verify a Tier 2 bundle: both signatures, both keys derive to the named addresses,
  * the receiver is trusted (verified charity or independent verifier), the vendor is the
  * escrow Destination, and the bundle is bound to this escrow and still fresh.
+ *
+ * Signatures come in two shapes:
+ *   - raw (original): vendor { public_key, signature } over podBundleMessage, receiver
+ *     { public_key, signature } over podCountersignMessage;
+ *   - signed statement (deliveryStatements.js), { format, statement, ... }: the vendor
+ *     statement names this bundle_hash; the charity's decision statement must say
+ *     `decision: confirm` and name sha256(podCountersignMessage) for THIS vendor
+ *     signature. Statements can be signed in Xaman (off-ledger SignIn memo) or raw.
+ * Either way the same bytes are bound; only the envelope differs.
  */
 function verifyPodBundle(
   { bundle, vendor_signature: vendorSig, receiver_signature: receiverSig } = {},
@@ -514,17 +524,41 @@ function verifyPodBundle(
     receiver_key_hash: null,
   };
   const out = (reason) => ({ valid: reason === null, reason, ...base });
+  const isStatement = (sig) => Boolean(sig && typeof sig === 'object' && typeof sig.format === 'string');
+  const sameEscrow = (f) => f.escrow_owner === b.escrow_owner && f.escrow_sequence === b.escrow_sequence;
 
-  if (!vendorSig || !isPublicKeyHex(vendorSig.public_key)) return out('malformed_vendor_signature');
-  base.vendor_key_hash = sha256Hex(Buffer.from(vendorSig.public_key, 'hex'));
-  if (typeof vendorSig.signature !== 'string' || !SIGNATURE_RE.test(vendorSig.signature)) return out('malformed_vendor_signature');
-  if (!receiverSig) return out('missing_receiver_countersignature');
-  if (!isPublicKeyHex(receiverSig.public_key)
-    || typeof receiverSig.signature !== 'string' || !SIGNATURE_RE.test(receiverSig.signature)) {
-    return out('malformed_receiver_signature');
+  // ---- shape checks (no crypto yet)
+  let vendorStatement = null;
+  if (isStatement(vendorSig)) {
+    try {
+      vendorStatement = statements.parseStatement(vendorSig.statement);
+    } catch {
+      return out('malformed_vendor_signature');
+    }
+    if (vendorStatement.kind !== 'vendor') return out('malformed_vendor_signature');
+  } else {
+    if (!vendorSig || !isPublicKeyHex(vendorSig.public_key)) return out('malformed_vendor_signature');
+    base.vendor_key_hash = sha256Hex(Buffer.from(vendorSig.public_key, 'hex'));
+    if (typeof vendorSig.signature !== 'string' || !SIGNATURE_RE.test(vendorSig.signature)) return out('malformed_vendor_signature');
   }
-  base.receiver_key_hash = sha256Hex(Buffer.from(receiverSig.public_key, 'hex'));
+  if (!receiverSig) return out('missing_receiver_countersignature');
+  let decision = null;
+  if (isStatement(receiverSig)) {
+    try {
+      decision = statements.parseStatement(receiverSig.statement);
+    } catch {
+      return out('malformed_receiver_signature');
+    }
+    if (decision.kind !== 'decision') return out('malformed_receiver_signature');
+  } else {
+    if (!isPublicKeyHex(receiverSig.public_key)
+      || typeof receiverSig.signature !== 'string' || !SIGNATURE_RE.test(receiverSig.signature)) {
+      return out('malformed_receiver_signature');
+    }
+    base.receiver_key_hash = sha256Hex(Buffer.from(receiverSig.public_key, 'hex'));
+  }
 
+  // ---- binding, freshness, trust
   const timeReason = checkWindow(b, nowMs);
   if (timeReason) return out(timeReason);
   if (escrow && !bindingMatches(b, escrow)) return out('escrow_mismatch');
@@ -532,23 +566,68 @@ function verifyPodBundle(
   if (!addressSet(trustedReceivers).has(b.receiver_address)) return out('receiver_not_trusted');
   if (isSeen(seen, base.bundle_hash)) return out('replayed');
 
-  let vendorAddress;
-  let receiverAddress;
-  try {
-    vendorAddress = xrpl.deriveAddress(vendorSig.public_key.toUpperCase());
-    receiverAddress = xrpl.deriveAddress(receiverSig.public_key.toUpperCase());
-  } catch {
-    return out('malformed_public_key');
+  // ---- vendor signature
+  let vendorKey; // { public_key, signature } that the countersignature message names
+  if (vendorStatement) {
+    const f = vendorStatement.fields;
+    if (f.bundle_hash !== base.bundle_hash || f.vendor_address !== b.vendor_address || !sameEscrow(f)) {
+      return out('vendor_statement_mismatch');
+    }
+    const checked = statements.verifyStatementSignature(vendorSig, { statement: vendorSig.statement, address: b.vendor_address });
+    if (!checked.valid) return out(checked.reason === 'signer_mismatch' ? 'vendor_key_mismatch' : 'bad_vendor_signature');
+    base.vendor_key_hash = checked.publicKeyHash;
+    vendorKey = { public_key: checked.publicKey, signature: checked.signature };
+  } else {
+    let vendorAddress;
+    try {
+      vendorAddress = xrpl.deriveAddress(vendorSig.public_key.toUpperCase());
+    } catch {
+      return out('malformed_public_key');
+    }
+    if (vendorAddress !== b.vendor_address) return out('vendor_key_mismatch');
+    if (!verifySignature(toHex(podBundleMessage(b)), vendorSig.signature, vendorSig.public_key)) {
+      return out('bad_vendor_signature');
+    }
+    vendorKey = vendorSig;
   }
-  if (vendorAddress !== b.vendor_address) return out('vendor_key_mismatch');
-  if (receiverAddress !== b.receiver_address) return out('receiver_key_mismatch');
-  if (!verifySignature(toHex(podBundleMessage(b)), vendorSig.signature, vendorSig.public_key)) {
-    return out('bad_vendor_signature');
-  }
-  if (!verifySignature(toHex(podCountersignMessage(b, vendorSig)), receiverSig.signature, receiverSig.public_key)) {
-    return out('bad_receiver_signature');
+
+  // ---- receiver countersignature
+  const countersignMessage = podCountersignMessage(b, vendorKey);
+  if (decision) {
+    const f = decision.fields;
+    if (f.decision !== 'confirm') return out('receiver_disputed');
+    if (f.bundle_hash !== base.bundle_hash || f.receiver_address !== b.receiver_address || !sameEscrow(f)
+      || f.condition !== b.condition || f.countersign_sha256 !== sha256Hex(Buffer.from(countersignMessage, 'utf8'))) {
+      return out('receiver_statement_mismatch');
+    }
+    const checked = statements.verifyStatementSignature(receiverSig, { statement: receiverSig.statement, address: b.receiver_address });
+    if (!checked.valid) return out(checked.reason === 'signer_mismatch' ? 'receiver_key_mismatch' : 'bad_receiver_signature');
+    base.receiver_key_hash = checked.publicKeyHash;
+  } else {
+    let receiverAddress;
+    try {
+      receiverAddress = xrpl.deriveAddress(receiverSig.public_key.toUpperCase());
+    } catch {
+      return out('malformed_public_key');
+    }
+    if (receiverAddress !== b.receiver_address) return out('receiver_key_mismatch');
+    if (!verifySignature(toHex(countersignMessage), receiverSig.signature, receiverSig.public_key)) {
+      return out('bad_receiver_signature');
+    }
   }
   return out(null);
+}
+
+/** sha256 of the exact countersignature text for this bundle and vendor signature. */
+function podCountersignHash(bundle, vendorSignature) {
+  let vendorKey = vendorSignature;
+  if (vendorSignature && typeof vendorSignature.format === 'string') {
+    const b = normalizePodBundle(bundle);
+    const checked = statements.verifyStatementSignature(vendorSignature, { statement: vendorSignature.statement, address: b.vendor_address });
+    if (!checked.valid) fail('bad_vendor_signature');
+    vendorKey = { public_key: checked.publicKey, signature: checked.signature };
+  }
+  return sha256Hex(Buffer.from(podCountersignMessage(bundle, vendorKey), 'utf8'));
 }
 
 /** Hash-only audit data for a `verichar/vendor-pod-verified` memo. */
@@ -786,6 +865,7 @@ module.exports = {
   podBundleMessage,
   podBundleHash,
   podCountersignMessage,
+  podCountersignHash,
   createPodBundle,
   signPodBundleAsVendor,
   countersignPodBundle,

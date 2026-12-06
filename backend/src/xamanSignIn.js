@@ -90,15 +90,24 @@ function signInMessageHash(message) {
   return sha256Hex(message);
 }
 
-/** Body for POST /api/v1/platform/payload. */
-function signInPayloadBody({ message, returnUrl }) {
+const DEFAULT_INSTRUCTION = 'Sign in to the VeriChar Charity Portal. This sends no XRP and costs nothing.';
+const MEMO_TYPE_RE = /^verichar\/[a-z-]{1,32}$/;
+
+/**
+ * Body for POST /api/v1/platform/payload. The same off-ledger SignIn pseudo transaction
+ * also carries signed statements (memoType verichar/statement): a delivery confirmation
+ * or dispute, or a vendor's proof-of-delivery statement. It is never submitted.
+ */
+function signInPayloadBody({ message, returnUrl, instruction = DEFAULT_INSTRUCTION, memoType = SIGNIN_MEMO_TYPE }) {
+  if (typeof memoType !== 'string' || !MEMO_TYPE_RE.test(memoType)) throw new Error('invalid memo type');
+  if (typeof instruction !== 'string' || instruction.length < 1 || instruction.length > 280) throw new Error('invalid instruction');
   const body = {
     txjson: {
       TransactionType: 'SignIn',
-      Memos: [{ Memo: { MemoType: hex(SIGNIN_MEMO_TYPE), MemoFormat: hex('text/plain'), MemoData: hex(message) } }],
+      Memos: [{ Memo: { MemoType: hex(memoType), MemoFormat: hex('text/plain'), MemoData: hex(message) } }],
     },
     options: { submit: false, expire: PAYLOAD_EXPIRE_MINUTES },
-    custom_meta: { instruction: 'Sign in to the VeriChar Charity Portal. This sends no XRP and costs nothing.' },
+    custom_meta: { instruction },
   };
   if (returnUrl) body.options.return_url = { app: returnUrl, web: returnUrl };
   return body;
@@ -131,8 +140,8 @@ function createXamanClient({ apiKey, apiSecret, fetchImpl = fetch, endpoint = XA
   }
 
   return {
-    async createSignIn({ message, returnUrl }) {
-      const json = await call('POST', 'payload', signInPayloadBody({ message, returnUrl }));
+    async createSignIn({ message, returnUrl, instruction, memoType }) {
+      const json = await call('POST', 'payload', signInPayloadBody({ message, returnUrl, instruction, memoType }));
       const uuid = json.uuid;
       const always = json.next && json.next.always;
       const qr = json.refs && json.refs.qr_png;
@@ -171,7 +180,22 @@ function verifySignedSignIn(payload, { payloadUuid, message }) {
   if (meta.signed !== true) return { state: 'rejected' };
 
   const responseBody = payload.response || {};
-  const blob = responseBody.hex;
+  const checked = verifySignedMemoBlob(responseBody.hex, { message });
+  if (!checked.valid) return invalid(checked.reason);
+  if (responseBody.account && responseBody.account !== checked.address) return invalid('account_mismatch');
+  return { state: 'signed', address: checked.address, publicKeyHash: checked.publicKeyHash };
+}
+
+/**
+ * Verify a signed SignIn blob on its own (also used later to re-check a stored
+ * signature): the blob decodes, carries a valid single signature, the public key
+ * derives to Account (master key), and its only memo is exactly `message`.
+ * @returns {{ valid: boolean, reason: string|null, address?: string, publicKey?: string,
+ *   signature?: string, publicKeyHash?: string }}
+ */
+function verifySignedMemoBlob(blob, { message, address } = {}) {
+  const invalid = (reason) => ({ valid: false, reason });
+  if (typeof message !== 'string' || message.length === 0) return invalid('missing_message');
   if (typeof blob !== 'string' || !/^([0-9A-F]{2}){40,4096}$/i.test(blob)) return invalid('missing_signature');
   let tx;
   try {
@@ -196,17 +220,20 @@ function verifySignedSignIn(payload, { payloadUuid, message }) {
   // Master key only: the public key must derive to the account that signed.
   const derived = xrpl.deriveAddress(tx.SigningPubKey.toUpperCase());
   if (tx.Account !== derived) return invalid('not_master_key');
-  if (responseBody.account && responseBody.account !== derived) return invalid('account_mismatch');
+  if (address !== undefined && address !== derived) return invalid('signer_mismatch');
 
-  // The signed memo must be exactly VeriChar's one-time text (binds domain, nonce, times).
+  // The signed memo must be exactly VeriChar's text (binds every field in it).
   const memos = Array.isArray(tx.Memos) ? tx.Memos : [];
   if (memos.length !== 1 || !memos[0].Memo) return invalid('challenge_mismatch');
   const data = String(memos[0].Memo.MemoData || '').toUpperCase();
   if (data !== hex(message)) return invalid('challenge_mismatch');
 
   return {
-    state: 'signed',
+    valid: true,
+    reason: null,
     address: derived,
+    publicKey: tx.SigningPubKey.toUpperCase(),
+    signature: tx.TxnSignature.toUpperCase(),
     publicKeyHash: createHash('sha256').update(Buffer.from(tx.SigningPubKey, 'hex')).digest('hex'),
   };
 }
@@ -222,4 +249,5 @@ module.exports = {
   signInPayloadBody,
   createXamanClient,
   verifySignedSignIn,
+  verifySignedMemoBlob,
 };

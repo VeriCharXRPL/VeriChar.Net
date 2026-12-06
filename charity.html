@@ -110,8 +110,8 @@ td small{display:block;color:var(--muted);font-size:11.5px}
 .timeline div b{display:block;color:var(--soft);font-weight:500;margin-bottom:2px}
 .timeline div.done{border-color:rgba(62,207,142,.35)}.timeline div.done b{color:#9fe9c6}
 .timeline div.now{border-color:rgba(227,193,111,.5);box-shadow:inset 0 0 0 1px rgba(227,193,111,.2)}.timeline div.now b{color:var(--champ)}
-aside#drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:#0b0f15;border-left:1px solid var(--line2);z-index:40;transform:translateX(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);overflow:auto;padding:22px;box-shadow:-30px 0 60px rgba(0,0,0,.5)}
-aside#drawer.open{transform:none}
+aside#drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:#0b0f15;border-left:1px solid var(--line2);z-index:40;transform:translateX(105%);visibility:hidden;transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s;overflow:auto;padding:22px;box-shadow:-30px 0 60px rgba(0,0,0,.5)}
+aside#drawer.open{transform:none;visibility:visible;transition-delay:0s}
 #scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:35;display:none}#scrim.open{display:block}
 .terms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:6px}
 .terms div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.015)}
@@ -151,6 +151,30 @@ ol.guide b{color:var(--ink)}
 :focus-visible{outline:2px solid var(--cy);outline-offset:2px}
 button.btn,a.btn,.pill{min-height:40px}
 button.btn.sm{min-height:34px}
+/* Deliveries */
+ol.tl{list-style:none;padding:0;margin:12px 0;display:grid;gap:0}
+ol.tl li{position:relative;padding:0 0 14px 28px;font-size:13.5px;color:var(--soft)}
+ol.tl li::before{content:"";position:absolute;left:6px;top:4px;width:12px;height:12px;border-radius:50%;border:2px solid var(--line2);background:var(--bg)}
+ol.tl li::after{content:"";position:absolute;left:12px;top:18px;bottom:0;width:1px;background:var(--line2)}
+ol.tl li:last-child::after{display:none}
+ol.tl li b{display:block;color:var(--ink);font-weight:600}
+ol.tl li.done::before{background:var(--em);border-color:var(--em)}
+ol.tl li.current::before{border-color:var(--champ);box-shadow:0 0 0 3px rgba(227,193,111,.2)}
+ol.tl li.current b{color:var(--champ)}
+ol.tl li.blocked::before{background:var(--rose);border-color:var(--rose)}
+ol.tl li.blocked b{color:#f2b3bd}
+ol.tl li.skipped,ol.tl li.upcoming{color:var(--muted)}
+ol.tl li.upcoming b,ol.tl li.skipped b{color:var(--muted);font-weight:500}
+ol.tl small{display:block;color:var(--muted);font-size:12px}
+.gift{border:1px solid var(--line2);border-radius:16px;padding:16px 18px;background:linear-gradient(180deg,var(--panel2),var(--panel));margin-bottom:14px}
+.gift h4{font:500 18px "Newsreader",Georgia,serif;margin:4px 0}
+.ev{display:grid;gap:6px;margin:8px 0;padding:0;list-style:none}
+.ev li{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:13px}
+.ev li code{color:var(--champ);word-break:break-all}
+.decide{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;display:grid;gap:10px}
+.badge{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--champ2);color:#1a1407;font-size:11px;font-weight:700;margin-left:6px}
+details.audit summary{cursor:pointer;color:var(--soft);font-size:13px;min-height:32px;display:flex;align-items:center}
+details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:grid;gap:4px;margin-top:6px}
 @media (max-width:640px){
  h1{font-size:24px}
  .wrap{padding:0 14px}
@@ -366,6 +390,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   <nav class="tabs" role="tablist" aria-label="Portal sections">
    <button role="tab" type="button" data-tab="overview" aria-selected="true">Overview</button>
    <button role="tab" type="button" data-tab="needs" aria-selected="false">Needs</button>
+   <button role="tab" type="button" data-tab="deliveries" aria-selected="false">Deliveries<span class="badge" id="delBadge" hidden></span></button>
    <button role="tab" type="button" data-tab="preview" aria-selected="false">Donor preview</button>
   </nav>
 
@@ -398,6 +423,15 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    </div>
    <div id="needsMsg"></div>
    <div id="needsTable"></div>
+  </section>
+
+  <section class="view" data-panel="deliveries" hidden>
+   <div class="rowh">
+    <div><h3>Deliveries</h3><p class="sub" style="margin:0">When a vendor delivers, check what arrived, then confirm it or report a problem. Confirming lets the gift be paid to the vendor. Nothing here moves money by itself.</p></div>
+    <button class="btn sm" type="button" id="refreshDeliveries">Refresh</button>
+   </div>
+   <div id="deliveriesMsg" aria-live="polite"></div>
+   <div id="deliveriesList"></div>
   </section>
 
   <section class="view" data-panel="preview" hidden>
@@ -526,6 +560,25 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     email_code_invalid: 'That code did not work. It may be mistyped, used, or expired. You can ask for a new code.',
     security_check_failed: 'The security check did not pass. Please try again.',
     security_check_unavailable: 'The security check is unavailable right now. Please try again in a minute.',
+    wallet_signature_required_delivery: 'Confirming or reporting a problem needs your charity wallet. Sign in with your wallet to continue.',
+    proof_not_pending: 'This delivery was already decided, or its proof expired.',
+    proof_not_found: 'That delivery was not found for your charity.',
+    wrong_wallet: 'This must be signed by the charity wallet you signed in with.',
+    invalid_signature: 'That signature did not verify for this statement. Paste the full output of npm run statement:sign.',
+    signature_request_expired: 'That signing request expired. Please start again.',
+    signature_request_used: 'That signing request was already used. Please refresh.',
+    signature_request_not_found: 'That signing request is not valid here. Please start again.',
+    signature_rejected: 'The request was declined in Xaman. You can try again.',
+    signature_expired: 'That Xaman request expired. Please start again.',
+    signature_required: 'Paste the signature, or use Xaman.',
+    release_gate_refused: 'The delivery could not be confirmed: the proof or the locked gift no longer checks out. Nothing was recorded.',
+    release_preparation_unavailable: 'Confirmations are paused on this server right now. Please try again later.',
+    escrow_not_on_ledger: 'The gift is no longer locked on the XRP Ledger (already paid out or refunded). Refresh to see its status.',
+    testnet_unavailable: 'The XRP Ledger Testnet could not be reached. Please try again in a minute.',
+    ledger_busy: 'Many ledger checks right now. Please wait a minute and try again.',
+    gift_closed: 'This gift is already paid out or refunded.',
+    invalid_reason: 'Choose what went wrong.',
+    delivery_unavailable: 'Deliveries are unavailable right now. Please try again in a minute.',
   };
   const FIELD_LABEL = { item: 'Item', description: 'Description', vendorName: 'Vendor name' };
   const REASONS = {
@@ -867,6 +920,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (!r.ok) showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
     } else needs = [];
     render();
+    if (charity.canListNeeds) { loadDeliveries(); resumeDecision(); }
   }
 
   function render() {
@@ -1082,6 +1136,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $$('nav.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
     $$('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== b.dataset.tab; });
     if (b.dataset.tab === 'preview') loadPreview();
+    if (b.dataset.tab === 'deliveries') loadDeliveries();
   }));
   $('#refreshPreview').addEventListener('click', loadPreview);
   async function loadPreview() {
@@ -1100,11 +1155,200 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       </article>`).join('') + '</div>';
   }
 
+
+  // ---------- deliveries ----------
+  // Confirm or dispute = a wallet signature over a short statement (off-ledger, no XRP, no fee).
+  // A pending signature survives the trip to Xaman and back; it holds only the request id and secret.
+  const DECISION_KEY = 'verichar.deliveryDecision.v1';
+  let deliveries = null;
+  const readDecision = () => { try { const d = JSON.parse(localStorage.getItem(DECISION_KEY) || 'null'); if (d && Date.parse(d.expiresAt) > Date.now()) return d; } catch (e) { /* ignore */ } localStorage.removeItem(DECISION_KEY); return null; };
+  const shortHash = (h) => (h ? h.slice(0, 10) + '…' + h.slice(-6) : '—');
+  const STAGE_LABEL = { listed: 'Waiting for a gift', funded: 'Gift locked', delivered: 'Delivered, check it', confirmed: 'Confirmed', disputed: 'Problem reported', released: 'Paid to vendor', refunded: 'Returned to donor', refund_window: 'Refund window open' };
+
+  function timelineHtml(steps) {
+    return '<ol class="tl">' + steps.map((st) => `<li class="${esc(st.state)}"><b>${esc(st.label)}${st.state === 'current' ? ' <span class="sr">(current step)</span>' : ''}</b>${st.at ? `<small>${fmtDateTime(st.at)}</small>` : ''}${st.note ? `<span>${esc(st.note)}</span>` : ''}${st.explorerUrl ? ` <a href="${esc(st.explorerUrl)}" target="_blank" rel="noopener noreferrer">View on the Testnet explorer<span class="sr"> (opens in a new tab)</span></a>` : ''}</li>`).join('') + '</ol>';
+  }
+
+  async function sha256File(file) {
+    const buf = await file.arrayBuffer();
+    const d = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function giftHtml(entry, g, i) {
+    const p = g.proof;
+    const id = `g${i}`;
+    let body = timelineHtml(g.timeline);
+    if (p) {
+      body += `<h4 style="font-size:15px;margin-top:6px">What the vendor sent</h4>
+       <p class="note">Files stay with the vendor. You see their fingerprints. To check a file you received, choose it below: it is checked on this device and never uploaded.</p>
+       <ul class="ev">${p.evidence.map((e) => `<li><span>${esc(e.label)}</span><code title="${esc(e.sha256)}">${esc(shortHash(e.sha256))}</code></li>`).join('')}</ul>
+       <label class="f">Check a file you received<input type="file" data-check="${id}" aria-describedby="${id}-check"></label>
+       <div id="${id}-check" aria-live="polite"></div>
+       <p class="note">Delivered ${fmtDateTime(p.deliveredAt)} · vendor <span class="mono">${esc(short(p.vendorAddress))}</span></p>`;
+      if (p.status === 'confirmed' && p.releasePackage && g.escrow.status === 'funded') {
+        body += `<div class="msg ok">Confirmed. The payout is prepared but not signed. The people who hold the release key submit it. VeriChar cannot move the funds.</div>
+         <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-download="${id}">Download the release package</button></div>`;
+      }
+      if (g.canConfirm || g.canDispute) {
+        body += `<div class="decide" id="${id}-decide">
+          <p class="note">Only confirm if everything on the invoice arrived as described. Confirming or reporting a problem uses your charity wallet: it signs a short statement, sends no XRP, and costs nothing.</p>
+          <div class="btns">${g.canConfirm ? `<button class="btn gold" type="button" data-decide="confirm" data-gift="${id}">Confirm delivery</button>` : ''}
+          <button class="btn danger" type="button" data-decide="dispute" data-gift="${id}">Report a problem</button></div>
+          <div id="${id}-dispute" hidden><label class="f">What went wrong?<select id="${id}-reason">${deliveries.disputeReasons.map((r) => `<option value="${esc(r.code)}">${esc(r.label)}</option>`).join('')}</select></label>
+           <p class="note">${esc(deliveries.labels.dispute)}</p>
+           <div class="btns" style="margin-top:8px"><button class="btn danger" type="button" data-decide="dispute-go" data-gift="${id}">Sign and report the problem</button></div></div>
+          <div id="${id}-sign"></div>
+         </div>`;
+      } else if (p.status === 'pending' && !deliveries.canDecide) {
+        body += `<div class="msg warn">${esc(deliveries.labels.emailSession)}</div>`;
+      }
+    }
+    return `<article class="gift" aria-labelledby="${id}-t"><span class="chip cy">Testnet</span> <span class="chip">${esc(STAGE_LABEL[entry.stage] || entry.stage)}</span>
+      <h4 id="${id}-t">${esc(entry.need.quantity.toLocaleString('en-US'))} × ${esc(entry.need.item)}</h4>
+      <p class="note">${g.escrow.status === 'released' ? `${xrpFmt(g.escrow.amountXrp)} paid to <b>${esc(entry.need.vendor.name)}</b>` : g.escrow.status === 'refunded' ? `${xrpFmt(g.escrow.amountXrp)} returned to the donor` : `${xrpFmt(g.escrow.amountXrp)} locked for <b>${esc(entry.need.vendor.name)}</b> · refund window opens ${fmtDateTime(g.escrow.refundWindowOpensAt)}`}</p>
+      ${body}</article>`;
+  }
+
+  function renderDeliveries() {
+    const list = $('#deliveriesList');
+    if (!deliveries) { list.innerHTML = ''; return; }
+    const gifts = [];
+    deliveries.needs.forEach((entry) => entry.gifts.forEach((g) => gifts.push([entry, g])));
+    const waiting = gifts.filter(([, g]) => g.canConfirm || g.canDispute).length;
+    $('#delBadge').hidden = !waiting; $('#delBadge').textContent = String(waiting);
+    if (!gifts.length) { list.innerHTML = '<div class="empty"><b>No gifts yet</b>When a donor locks a gift for one of your needs, its delivery status appears here.</div>'; return; }
+    list.innerHTML = gifts.map(([entry, g], i) => giftHtml(entry, g, i)).join('')
+      + '<details class="audit"><summary>Audit trail</summary><ul>' + deliveries.needs.flatMap((n) => n.audit.map((e) => `<li>${fmtDateTime(e.at)} · ${esc(n.need.item)} · ${esc(e.action.replace(/_/g, ' '))}${e.details && e.details.txHash ? ` · <a href="https://testnet.xrpl.org/transactions/${esc(e.details.txHash)}" target="_blank" rel="noopener noreferrer">transaction</a>` : ''}</li>`)).join('') + '</ul></details>';
+    list.__gifts = gifts;
+  }
+
+  async function loadDeliveries() {
+    if (!session || !charity || !charity.canListNeeds) return;
+    const r = await api('/v1/charity/deliveries', { auth: true });
+    if (!r.ok) { deliveries = null; showMsg($('#deliveriesMsg'), 'err', errorText(r.body, r.status)); renderDeliveries(); return; }
+    deliveries = r.body;
+    if (!deliveries.canDecide) showMsg($('#deliveriesMsg'), 'warn', deliveries.labels.emailSession);
+    renderDeliveries();
+  }
+  $('#refreshDeliveries').addEventListener('click', loadDeliveries);
+
+  function giftFor(id) { const gifts = $('#deliveriesList').__gifts || []; return gifts[Number(id.slice(1))]; }
+
+  $('#deliveriesList').addEventListener('change', async (ev) => {
+    const input = ev.target.closest('input[data-check]');
+    if (!input || !input.files || !input.files[0]) return;
+    const [, g] = giftFor(input.dataset.check);
+    const out = $('#' + input.dataset.check + '-check');
+    out.innerHTML = '<p class="note">Checking on this device…</p>';
+    const h = await sha256File(input.files[0]);
+    const match = g.proof.evidence.find((e) => e.sha256 === h);
+    showMsg(out, match ? 'ok' : 'warn', match ? `Matches: ${match.label}. This is the same file the vendor signed for.` : 'This file does not match any fingerprint the vendor signed for. It may be a different copy or version.');
+  });
+
+  $('#deliveriesList').addEventListener('click', async (ev) => {
+    const dl = ev.target.closest('[data-download]');
+    if (dl) {
+      const [, g] = giftFor(dl.dataset.download);
+      const blob = new Blob([JSON.stringify(g.proof.releasePackage, null, 2) + '\n'], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = `verichar-release-${g.escrow.owner.slice(0, 8)}-${g.escrow.sequence}.json`;
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      return;
+    }
+    const b = ev.target.closest('[data-decide]');
+    if (!b) return;
+    const id = b.dataset.gift;
+    if (b.dataset.decide === 'dispute') { const box = $('#' + id + '-dispute'); box.hidden = !box.hidden; if (!box.hidden) $('#' + id + '-reason').focus(); return; }
+    const [, g] = giftFor(id);
+    const decision = b.dataset.decide === 'confirm' ? 'confirm' : 'dispute';
+    const body = { decision };
+    if (decision === 'dispute') body.reason = $('#' + id + '-reason').value;
+    b.disabled = true;
+    const r = await api(`/v1/charity/deliveries/${g.proof.id}/decision`, { method: 'POST', auth: true, body });
+    b.disabled = false;
+    const box = $('#' + id + '-sign');
+    if (!r.ok) return showMsg(box, 'err', r.body && r.body.error === 'wallet_signature_required' ? ERRORS.wallet_signature_required_delivery : errorText(r.body, r.status));
+    const d = { requestId: r.body.requestId, requestSecret: r.body.requestSecret, decision, statement: r.body.statement, xaman: r.body.xaman, expiresAt: r.body.expiresAt, gift: id };
+    localStorage.setItem(DECISION_KEY, JSON.stringify(d));
+    showSignBox(box, d);
+  });
+
+  function showSignBox(box, d) {
+    const verb = d.decision === 'confirm' ? 'confirm this delivery' : 'report this problem';
+    box.innerHTML = `${d.xaman ? `<p><b>Sign in Xaman to ${verb}.</b> It shows a sign request, not a payment.</p>
+      <div class="qrbox only-desktop"><img src="${esc(d.xaman.qrUrl)}" alt="QR code: scan with Xaman to sign"></div>
+      <div class="btns"><a class="btn gold big" href="${esc(d.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" data-finish="1">I’ve signed, continue</button></div>` : ''}
+      <details${d.xaman ? '' : ' open'}><summary class="note" style="cursor:pointer;min-height:32px">Advanced: sign without Xaman</summary>
+       <p class="note">On your own computer: <code>WALLET_SEED=… npm run statement:sign -- "statement"</code>, then paste the output. Never paste a seed here.</p>
+       <div class="hash" tabindex="0" aria-label="Statement to sign">${esc(d.statement)}</div>
+       <label class="f" style="margin-top:8px">Signature output (JSON)<textarea class="mono" data-manual="1" spellcheck="false" autocomplete="off"></textarea></label>
+       <div class="btns" style="margin-top:8px"><button class="btn" type="button" data-finish="manual">Submit signature</button></div>
+      </details>
+      <div data-signmsg="1" aria-live="polite"></div>`;
+    box.querySelectorAll('[data-finish]').forEach((btn) => btn.addEventListener('click', () => finishDecision(box, btn.dataset.finish === 'manual')));
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  async function finishDecision(box, manual, { auto = false, attempts = 1, quiet = false } = {}) {
+    const d = readDecision();
+    const msg = box && box.querySelector('[data-signmsg]');
+    const say = (kind, text) => (msg ? showMsg(msg, kind, text) : showMsg($('#deliveriesMsg'), kind, text));
+    if (!d) return say('err', ERRORS.signature_request_expired);
+    const body = { requestSecret: d.requestSecret };
+    if (manual) {
+      let sig = null;
+      try { sig = JSON.parse(box.querySelector('[data-manual]').value); } catch (e) { sig = null; }
+      if (!sig || typeof sig !== 'object') return say('err', ERRORS.invalid_signature);
+      body.signature = { format: sig.format, statement: sig.statement, public_key: sig.public_key, signature: sig.signature };
+    }
+    const r = await api(`/v1/charity/deliveries/signatures/${d.requestId}/finish`, { method: 'POST', auth: true, body });
+    if (r.status === 202) {
+      if (attempts > 1) return setTimeout(() => finishDecision(box, false, { auto, attempts: attempts - 1, quiet }), 2500);
+      if (!auto) say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
+      return undefined;
+    }
+    if (!r.ok) { if (r.status === 409 || r.status === 410) localStorage.removeItem(DECISION_KEY); return quiet ? undefined : say('err', errorText(r.body, r.status)); }
+    localStorage.removeItem(DECISION_KEY);
+    showMsg($('#deliveriesMsg'), '', '');
+    toast(r.body.decision === 'confirm' ? 'Delivery confirmed' : 'Problem reported');
+    await loadDeliveries();
+    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. The payout to the vendor is prepared; the release key holders submit it.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
+    return undefined;
+  }
+
+  // Back from Xaman: /charity?decision=<request id>. Phones often return in a new tab, where
+  // the session is gone: the request waits (up to 10 minutes) until the charity signs in again.
+  let returnedDecision = (function captureDecision() {
+    const params = new URLSearchParams(location.search);
+    const returned = params.get('decision');
+    if (!returned) return null;
+    params.delete('decision');
+    const rest = params.toString();
+    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    return returned;
+  })();
+  function resumeDecision() {
+    const returned = returnedDecision;
+    returnedDecision = null;
+    const d = readDecision();
+    if (returned && (!d || d.requestId !== returned)) { showMsg($('#deliveriesMsg'), 'warn', 'Please open this page in the same browser where you started signing, or start again here.'); return; }
+    if (!d) return;
+    // A request signed in Xaman but not yet recorded (for example, the sign-in itself went
+    // through Xaman in another tab). Recording only succeeds if the wallet really signed it.
+    if (returned) $$('nav.tabs button').find((x) => x.dataset.tab === 'deliveries').click();
+    finishDecision(null, false, { auto: true, attempts: returned ? 4 : 1, quiet: !returned });
+  }
+
   // ---------- boot ----------
   health();
   session = loadSession();
   loadOptions().then(resumeXaman);
-  if (session) refreshAll(); else render();
+  if (session) refreshAll();
+  else {
+    render();
+    if (returnedDecision) showMsg($('#xamanMsg'), 'warn', 'Sign in with your charity wallet to finish confirming the delivery. Your signed request is kept for 10 minutes.');
+  }
 })();
 </script>
 </body>
