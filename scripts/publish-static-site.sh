@@ -70,6 +70,10 @@ cp "$root/enterprise.html" "$dest/enterprise/index.html"
 cp "$root/charity.html" "$dest/charity.html"
 mkdir -p "$dest/charity"
 cp "$root/charity.html" "$dest/charity/index.html"
+# Vendor proof of delivery (Testnet, noindex): served at /vendor.html and /vendor (directory index).
+cp "$root/vendor.html" "$dest/vendor.html"
+mkdir -p "$dest/vendor"
+cp "$root/vendor.html" "$dest/vendor/index.html"
 # Reviewer workspace (noindex, not in the sitemap): /review.html and /review.
 cp "$root/review.html" "$dest/review.html"
 mkdir -p "$dest/review"

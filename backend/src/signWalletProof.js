@@ -11,8 +11,8 @@
  * this script makes no network request. Use a Testnet wallet only.
  */
 
-const xrpl = require('xrpl');
 const { signOwnershipChallenge, challengeMessage } = require('./walletProof');
+const { walletFromSeed } = require('./seedWallet');
 
 async function readInput(argv) {
   if (argv[2]) return argv[2];
@@ -30,7 +30,7 @@ function signFromInput(raw, seed) {
     throw new Error('Pass the challenge JSON exactly as the portal shows it.');
   }
   const challenge = parsed && parsed.challenge ? parsed.challenge : parsed;
-  const wallet = xrpl.Wallet.fromSeed(seed.trim());
+  const wallet = walletFromSeed(seed);
   const signed = signOwnershipChallenge(challenge, wallet);
   return { address: wallet.classicAddress, message: challengeMessage(challenge), ...signed };
 }

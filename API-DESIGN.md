@@ -184,6 +184,31 @@ At most 50 open needs per charity. Open needs include informational `escrowTerms
 
 The `403 compliance_closed` product doors are unchanged.
 
+## Delivery confirmation (Testnet)
+
+Builds on the Charity Portal and the Tier 2 proof-of-delivery model below. The server reads the validated ledger and verifies signatures; it never signs or submits a transaction and never holds a fulfillment, key, or funds.
+
+| Route | Who | What |
+|---|---|---|
+| `GET /v1/deliveries/needs/{id}` | Public | The need, its linked gifts, a timeline (`listed`, `funded`, `delivered`, `confirmed` or `disputed`, `released` or `refunded`, refund window) with Testnet explorer links, the proof (fingerprints, signatures, and a `verification` object for independent re-checking), and the audit trail |
+| `GET /v1/deliveries/needs/{id}/candidates` | Public | Escrows on the validated ledger whose terms match the need |
+| `POST /v1/deliveries/needs/{id}/escrows` | Public | `{ owner, sequence }`: link a donor's escrow after every term is checked against the validated ledger |
+| `POST /v1/deliveries/escrows/{id}/check` | Public | Optional `{ txHash }`: re-read the ledger and record a payout (`EscrowFinish`) or refund (`EscrowCancel`) |
+| `POST /v1/deliveries/escrows/{id}/proofs` | Vendor | Start a proof: the evidence list (kind and SHA-256; file names are not sent) and delivery time; returns the statement to sign and, when configured, a Xaman request |
+| `POST /v1/deliveries/signatures/{id}/finish` | Vendor | Finish with the Xaman result or a manual `verichar_statement_v1` signature from the escrow `Destination`'s key |
+| `GET /v1/charity/deliveries` | Charity session | The charity's gifts with timelines and proofs |
+| `POST /v1/charity/deliveries/{proofId}/decision` | Charity wallet session | `{ decision: "confirm" }` or `{ decision: "dispute", reason }`; email sessions get `403 wallet_signature_required` |
+| `POST /v1/charity/deliveries/signatures/{id}/finish` | Charity wallet session | Finish with a signature from the charity's linked wallet; a confirmation returns the release package |
+
+Rules:
+
+- **Funding match.** Amount (XRP drops), `Destination`, `DestinationTag` (when the need lists one), a `Condition`, `CancelAfter` within the need's refund terms, owner not the vendor, and the escrow created no earlier than 60 seconds before the need was published (`escrow_predates_need`; `escrow_created_time_unknown` fails closed). A `DestinationTag` per need is recommended so needs with the same vendor and amount are unambiguous.
+- **Evidence.** At least one itemized invoice and at least one delivery record (`receipt`, `photo`, `carrier_tracking`, `signed_delivery_note`); files are hashed on the vendor's device and never uploaded. Proofs last 24 hours and are refused within 15 minutes of `CancelAfter`.
+- **Statements.** Plain text bound to the need, escrow, condition, bundle hash, and (for decisions) the Tier 2 countersignature hash. Signed either as the only memo of a Xaman `SignIn` (`MemoType` `verichar/statement`) or as a raw `verichar_statement_v1` signature. One-time requests expire after 10 minutes.
+- **Release package.** `{ version: 1, network: "testnet", unsigned_escrow_finish }`: `Owner`, `OfferSequence`, `Condition`, and one hash-only `verichar/vendor-pod-verified` memo bound to `RENDER_GIT_COMMIT`; no `Fulfillment` and no signature. Without a valid commit hash the decision returns `503 release_preparation_unavailable` before the signature request is used.
+- **Dispute.** Freezes the gift in VeriChar (no release package, no new proof: `409 gift_disputed`). It does not stop a custodian who already holds a package and the fulfillment; the fulfillment custody is the real control. No arbitration is offered; `CancelAfter` is the refund backstop.
+- **Audit.** Each step (`escrow_linked`, `proof_submitted`, `delivery_confirmed`, `delivery_disputed`, `released`, `refunded`) is an append-only `charity_need_events` row with the actor's public account and method (`wallet` or `ledger`).
+
 ## Two-tier vendor verification and Mainnet readiness
 
 Two stateless, non-custodial endpoints sit on top of the whitepaper v0.9 release path. Neither one stores data, signs, or accepts a seed, key, preimage, or fulfillment (a body containing any of those fields gets `400 secret_fields_not_accepted`).

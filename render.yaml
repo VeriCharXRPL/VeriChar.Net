@@ -22,7 +22,7 @@ services:
     #   style-src   inline <style> and style="" attributes, Google Fonts stylesheet
     #   font-src    Google Fonts files
     #   img-src     local assets, data: images, and the Xaman sign-in QR code (xumm.app,
-    #               charity.html; only when one-tap Xaman sign-in is turned on)
+    #               charity.html and vendor.html; only when one-tap Xaman sign-in is turned on)
     #   connect-src fetch() to api.verichar.net (or same origin), Turnstile, and the Xaman
     #               sign-in status websocket (wss://xumm.app; read-only status messages)
     #   frame-src   Turnstile challenge iframe, YouTube embed on the home page
