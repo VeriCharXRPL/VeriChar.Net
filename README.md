@@ -137,6 +137,8 @@ Base URL: `https://api.verichar.net`. All responses are JSON and carry strict se
 | Public, read-only (Charity Portal) | `GET /v1/public/needs[?charity={id}]` (open needs of verified, publicly listed charities), `/v1/charity/portal-config`, `/v1/charity/signin-options` |
 | Charity sign-in (each fails closed with `403 wallet_not_linked` or `401`; 2-hour bearer session, only its SHA-256 is stored) | `POST /v1/charity/session` (manual signature), `POST /v1/charity/xaman/start` + `/v1/charity/xaman/finalize` (one-tap Xaman SignIn), `POST /v1/charity/email/start` (Turnstile) + `/v1/charity/email/verify` (email code), `GET /v1/charity/session`, `POST /v1/charity/session/logout` |
 | Charity session, application `verified` | `GET`/`POST /v1/charity/needs` (`draft: true` saves a private draft), `POST /v1/charity/needs/{id}` (edit), `/v1/charity/needs/{id}/withdraw`, `/v1/charity/needs/{id}/publish`. Email sessions can view, draft, and withdraw only; publishing or changing a public need returns `403 wallet_signature_required` |
+| Public, delivery confirmation (vendor page `/vendor`; read-only or signature-gated, rate-limited) | `GET /v1/deliveries/needs/{id}` (timeline and proof), `/v1/deliveries/needs/{id}/candidates`; `POST /v1/deliveries/needs/{id}/escrows` (link a donor's escrow, read from the validated ledger), `/v1/deliveries/escrows/{id}/check` (record a payout or refund from the ledger), `/v1/deliveries/escrows/{id}/proofs` + `/v1/deliveries/signatures/{id}/finish` (vendor proof, signed by the escrow `Destination`'s key) |
+| Charity session, delivery decisions | `GET /v1/charity/deliveries`; `POST /v1/charity/deliveries/{proofId}/decision` + `/v1/charity/deliveries/signatures/{id}/finish` (confirm or report a problem with a wallet signature; email sessions get `403 wallet_signature_required`) |
 | Bearer token, `ledger:read` / `tenant:read` | `GET /v1/tenant`, `/v1/networks/testnet/accounts/{address}[/gating\|/expired-escrows]`, `/v1/networks/testnet/credentials` |
 | Bearer token, `applications:review` (reviewer workspace `/review`) | `GET /v1/reviewer/whoami`, `/v1/reviewer/registry/status`, `/v1/reviewer/applications[/{id}[/review\|/irs-status\|/update-preview]]`; `POST /v1/reviewer/registry/sync`, `/v1/reviewer/rescreen`, `/v1/reviewer/applications/{id}/screen\|checks\|status\|flag/clear` |
 | Always refused (`403 compliance_closed`) | `POST /v1/donations`, `/v1/receipts`, `/v1/charities/{id}/verify`, `/v1/networks/{network}/transactions` |
@@ -187,6 +189,31 @@ Reviewer workspace (`/review`, not indexed, not in the sitemap): the reviewer pa
 
 Public datasets: `npm run registry:sync [-- --datasets ofac_sdn,pub78,auto_revocation,eo_bmf] [--no-rescreen]` downloads the official IRS and OFAC files into Postgres (streamed; peak memory about 270 MB for all four), records source URLs, last-modified values, and SHA-256 checksums, keeps the previous snapshot if any file fails, and then re-screens every verified charity. The same refresh runs from the Datasets tab in `/review`. A re-screen never deletes or un-verifies anything: a new adverse result flags the charity, which hides it and its needs from the public and pauses need listing until a reviewer clears the flag with a note.
 
+### Delivery confirmation (Testnet)
+
+The last step of a listed need. Open in the charity portal's **Deliveries** tab and on the vendor page (`/vendor`, not indexed).
+
+1. **Funded.** A donor locks the gift with their own conditional `EscrowCreate` (vendor as `Destination`, the need's exact amount, a `Condition`, and `CancelAfter`). Anyone can link it to the need; the API reads it from the validated ledger and accepts it only if every term matches, including that the escrow was created after the need was published (60 seconds of clock skew allowed; unknown creation time fails closed). Listing a `vendorDestinationTag` on each need is recommended: without one, two needs with the same vendor and amount cannot be told apart on the ledger.
+2. **Delivered.** The vendor picks the itemized invoice and delivery records (receipt, photo, carrier tracking, or signed delivery note). The files are hashed in the browser and never uploaded; only their SHA-256 fingerprints are shared. The vendor signs a statement naming that bundle with the escrow `Destination`'s key: one tap in Xaman, or `WALLET_SEED=<testnet seed> npm run statement:sign -- '<statement>'` and paste the JSON. A proof is valid for 24 hours and is refused within 15 minutes of `CancelAfter`.
+3. **Confirmed or disputed.** The charity reviews the fingerprints (and can check a file it received against them on its own device), then confirms or reports a problem with its linked wallet. An email session can follow deliveries but cannot decide. A confirmation runs the Tier 2 proof-of-delivery gate against validated-ledger facts and returns a **release package**: an unsigned `EscrowFinish` with a hash-only `verichar/vendor-pod-verified` memo and no fulfillment. A dispute pauses the gift: no release is prepared and no new proof is accepted. VeriChar does not decide disputes; if the gift is not paid out, the donor can be refunded once `CancelAfter` passes.
+4. **Released or refunded.** The fulfillment custodians release on their own computers (below). Anyone can then record the payout or the refund with **Check the ledger**; the API reads the result from the validated ledger.
+
+Every step is written to the need's audit trail and shown on a timeline with Testnet explorer links. Confirmations need the deployed commit hash (`RENDER_GIT_COMMIT`, set by Render); without it the API returns `503 release_preparation_unavailable` before using the signature. Migration `007_delivery_confirmation.sql` adds the tables and runs at boot (or `npm run db:migrate`).
+
+**Release a confirmed gift** (on a custodian's own computer; nothing is sent to VeriChar):
+
+```sh
+FINISHER_SEED=<testnet seed> FULFILLMENT=<hex> npm run escrow:release -- release-package.json
+# or recover the fulfillment from the sealed envelope and the custodians' key shares:
+FINISHER_SEED=<testnet seed> ESCROW_ENVELOPE_FILE=envelope.json \
+  ESCROW_KEY_SHARE_FILES=custodian-a-share.json,custodian-b-share.json \
+  npm run escrow:release -- release-package.json
+```
+
+The tool checks the package (Testnet `EscrowFinish`, one VeriChar memo, no fulfillment), checks the fulfillment against the escrow's `Condition`, re-reads the escrow from the validated ledger, refuses after `CancelAfter`, signs locally, submits, and prints the transaction hash and explorer link. Handing key shares between custodians happens outside VeriChar.
+
+Seeds: `statement:sign`, `wallet-proof:sign`, and `escrow:release` derive the key type from the seed itself (secp256k1 seeds, such as Xaman's, and ed25519 `sEd` seeds both work).
+
 ## Configuration
 
 All settings are environment variables. See [`backend/.env.example`](./backend/.env.example). Secrets are set in the hosting dashboard (`sync: false` in `render.yaml`) and are never committed.
@@ -202,6 +229,8 @@ All settings are environment variables. See [`backend/.env.example`](./backend/.
 | `XAMAN_API_KEY`, `XAMAN_API_SECRET` | Optional. Xaman Developer Console app credentials for one-tap Charity Portal sign-in. Both or neither; unset = manual signature flow only. | Yes |
 | `CHARITY_PORTAL_URL` | Optional. Where Xaman returns the phone after signing (default `https://verichar.net/charity`). | No |
 | `EMAIL_PROVIDER`, `EMAIL_FROM`, `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` | Optional. Charity Portal email sign-in codes. Off unless `EMAIL_PROVIDER=cloudflare`; `log` is for local development only. | Token: yes |
+| `VENDOR_POD_TRUSTED_RECEIVERS_JSON` | Optional. Extra receiving organizations or independent verifiers allowed to countersign proof of delivery. The charity that listed a need is always allowed for its own deliveries. | No |
+| `RENDER_GIT_COMMIT` | Set by Render. Recorded as `codeHash` in release memos; delivery confirmations are refused without it. | No |
 | `RATE_LIMIT_*` | Optional rate-limit tuning. | No |
 
 ## Security and vulnerability disclosure
