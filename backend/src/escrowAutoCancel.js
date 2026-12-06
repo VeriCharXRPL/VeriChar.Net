@@ -82,7 +82,13 @@ async function resolveOfferSequence(client, entry, owner) {
   if (xrpl.hashes.hashEscrow(owner, offerSequence).toUpperCase() !== String(entry.index).toUpperCase()) {
     throw new Error('resolved OfferSequence does not reproduce the Escrow ID');
   }
-  return { offerSequence, createTxHash: String(response.result.hash || entry.PreviousTxnID).toUpperCase() };
+  // Validated close time of the EscrowCreate (an Escrow entry is never modified after it is
+  // created, so PreviousTxnID is always its EscrowCreate). close_time_iso (api_version 2) or
+  // the Ripple-epoch `date`; null if the server returns neither.
+  const date = Number.isInteger(tx.date) ? tx.date : response.result.date;
+  const createdAt = response.result.close_time_iso
+    || (Number.isInteger(date) ? new Date(xrpl.rippleTimeToUnixTime(date)).toISOString() : null);
+  return { offerSequence, createTxHash: String(response.result.hash || entry.PreviousTxnID).toUpperCase(), createdAt };
 }
 
 /**
@@ -220,6 +226,7 @@ async function sweepExpiredEscrows(client, ownerAddress, submitterWallet, { audi
 
 module.exports = {
   isEscrowCancellable,
+  resolveOfferSequence,
   findExpiredEscrows,
   buildEscrowCancelTx,
   cancelExpiredEscrow,

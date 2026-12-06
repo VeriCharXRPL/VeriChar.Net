@@ -1,0 +1,718 @@
+'use strict';
+
+/**
+ * Delivery confirmation routes (Testnet). Mounted by api.js before the charity portal.
+ *
+ * Public (anyone; the vendor proves itself by signing with the escrow Destination key):
+ *   GET  /v1/deliveries/needs/:needId              need, its gifts, proofs, and timeline
+ *   GET  /v1/deliveries/needs/:needId/candidates   unlinked ledger escrows that fund it exactly
+ *   POST /v1/deliveries/needs/:needId/escrows      link a donor escrow { owner, sequence }
+ *   POST /v1/deliveries/escrows/:escrowId/check    re-read the ledger (released / refunded)
+ *   POST /v1/deliveries/escrows/:escrowId/proofs   vendor starts a proof { evidence, deliveredAt }
+ *   POST /v1/deliveries/signatures/:id/finish      vendor signature (Xaman or manual)
+ * Charity session:
+ *   GET  /v1/charity/deliveries                    the charity's gifts, timelines, audit trail
+ *   POST /v1/charity/deliveries/:proofId/decision  start a confirm or dispute { decision, reason? }
+ *   POST /v1/charity/deliveries/signatures/:id/finish   charity signature (Xaman or manual)
+ *
+ * Rules: an email session can view but never confirm or dispute (403
+ * wallet_signature_required). Every decision is a wallet signature over a statement
+ * bound to the need, the escrow, its condition, the bundle hash, and the Tier 2
+ * countersignature hash. A confirmation passes the existing fail-closed release gate
+ * (vendorVerification.evaluateVendorReleaseGate) against the validated ledger before it
+ * is recorded, and the result is an UNSIGNED EscrowFinish. Nothing here signs, submits,
+ * or receives a seed, key, preimage, or fulfillment. The compliance_closed doors in
+ * compliance.js are not touched: VeriChar accepts no donation and submits no transaction.
+ */
+
+const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
+const xrpl = require('xrpl');
+const { presentNeed, toClassicAddress } = require('./charityPortal');
+const { assertNoSecretKeys } = require('./auditMemo');
+const { decryptPrivateData, getApplicationDataKey } = require('./applicationData');
+const { createSlidingWindow } = require('./securityHeaders');
+const vv = require('./vendorVerification');
+const statements = require('./deliveryStatements');
+const delivery = require('./deliveryConfirmation');
+const xaman = require('./xamanSignIn');
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const ROUTES = {
+  need: new RegExp(`^/v1/deliveries/needs/(${UUID})$`, 'i'),
+  candidates: new RegExp(`^/v1/deliveries/needs/(${UUID})/candidates$`, 'i'),
+  link: new RegExp(`^/v1/deliveries/needs/(${UUID})/escrows$`, 'i'),
+  check: new RegExp(`^/v1/deliveries/escrows/(${UUID})/check$`, 'i'),
+  proofs: new RegExp(`^/v1/deliveries/escrows/(${UUID})/proofs$`, 'i'),
+  vendorFinish: new RegExp(`^/v1/deliveries/signatures/(${UUID})/finish$`, 'i'),
+  decision: new RegExp(`^/v1/charity/deliveries/(${UUID})/decision$`, 'i'),
+  charityFinish: new RegExp(`^/v1/charity/deliveries/signatures/(${UUID})/finish$`, 'i'),
+};
+const HEX64 = /^[0-9a-f]{64}$/;
+const CODE_HASH_RE = /^[a-fA-F0-9]{40}$|^[a-fA-F0-9]{64}$/;
+const LEDGER_READS_PER_MINUTE = 60;
+const XAMAN_STARTS_PER_MINUTE = 20;
+// Refuse new proofs this close to CancelAfter: the ledger rejects EscrowFinish after it.
+const CANCEL_MARGIN_SECONDS = 15 * 60;
+const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+
+const LABELS = Object.freeze({
+  network: 'XRPL Testnet only. Mainnet is disabled.',
+  custody: 'VeriChar never holds funds, keys, or the release secret. The gift stays locked on the XRP Ledger until it is paid to the vendor or returned to the donor.',
+  evidence: 'Files never leave the vendor\'s device. Only their fingerprints (SHA-256) are shared and signed.',
+  decision: 'Confirming or reporting a problem needs your charity wallet. It signs a short statement: no XRP is sent and there is no fee.',
+  emailSession: 'Signed in with email: you can follow deliveries, but confirming or reporting a problem needs a wallet sign-in.',
+  dispute: 'Reporting a problem pauses this gift. VeriChar does not decide disputes. If the gift is not paid out, the donor can be refunded once the refund window opens.',
+  release: 'Paying out is done by the people who hold the release key, on their own computer. VeriChar prepares the unsigned transaction only.',
+});
+
+function sameSecret(secret, hash) {
+  if (typeof secret !== 'string' || !HEX64.test(secret) || typeof hash !== 'string') return false;
+  return timingSafeEqual(Buffer.from(sha256(secret), 'hex'), Buffer.from(hash, 'hex'));
+}
+
+function createDeliveryRoutes({
+  sendJson,
+  readBody,
+  portalStore,
+  deliveryStore,
+  resolveCharity,
+  charityAuth,
+  applicationDataKey,
+  ledger,
+  xamanClient = null,
+  now = Date.now,
+  codeHash,
+  vendorTrust = { trustedReceivers: new Set() },
+  vendorPortalUrl = 'https://verichar.net/vendor',
+  charityPortalUrl = 'https://verichar.net/charity',
+}) {
+  const ledgerReads = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
+  const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
+
+  const methodNotAllowed = (response, allow) => {
+    response.setHeader('allow', allow);
+    return sendJson(response, 405, { error: 'method_not_allowed' });
+  };
+
+  async function readObjectBody(request, response) {
+    const body = await readBody(request);
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      sendJson(response, 400, { error: 'invalid_json_or_body_too_large' });
+      return null;
+    }
+    try {
+      assertNoSecretKeys(body, 'body');
+    } catch {
+      sendJson(response, 400, { error: 'secret_fields_not_accepted' });
+      return null;
+    }
+    return body;
+  }
+
+  function ledgerAllowed(response) {
+    if (ledgerReads.hit('ledger', LEDGER_READS_PER_MINUTE).allowed) return true;
+    response.setHeader('retry-after', '60');
+    sendJson(response, 429, { error: 'ledger_busy' });
+    return false;
+  }
+
+  /** A non-draft need of a verified charity, with the charity's linked wallet. */
+  async function loadNeed(needId) {
+    const need = await portalStore.getNeed(needId);
+    if (!need || need.status === 'draft') return null;
+    const charity = await resolveCharity(need.applicationId);
+    if (!charity || charity.kind !== 'charity' || charity.status !== 'verified') return null;
+    return { need, charity };
+  }
+
+  function charityWallet(charity) {
+    const privateData = decryptPrivateData(charity, getApplicationDataKey(applicationDataKey));
+    return toClassicAddress(privateData.xrplAccount);
+  }
+
+  function pickProof(proofs, escrowId) {
+    const mine = proofs.filter((p) => p.escrowId === escrowId);
+    return mine.find((p) => ['pending', 'confirmed', 'disputed'].includes(p.status))
+      || mine.find((p) => p.status === 'expired') || null;
+  }
+
+  async function giftsFor(needs, nowMs, { includeRelease = true } = {}) {
+    await deliveryStore.expireProofs(nowMs);
+    const escrows = await deliveryStore.listEscrowsForNeeds(needs.map((n) => n.id));
+    const proofs = await deliveryStore.listProofsForEscrows(escrows.map((e) => e.id));
+    const byNeed = new Map(needs.map((n) => [n.id, []]));
+    for (const escrow of escrows) {
+      const proof = pickProof(proofs, escrow.id);
+      const need = needs.find((n) => n.id === escrow.needId);
+      byNeed.get(escrow.needId).push({
+        escrow,
+        proof,
+        view: {
+          escrow: delivery.presentEscrow(escrow),
+          proof: delivery.presentProof(proof, { nowMs, includeRelease }),
+          timeline: delivery.giftTimeline({ need, escrow, proof, nowMs }),
+        },
+      });
+    }
+    return byNeed;
+  }
+
+  // ------------------------------------------------------------- public reads
+
+  async function handleNeedRead(response, needId) {
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    const nowMs = now();
+    const gifts = (await giftsFor([loaded.need], nowMs)).get(needId);
+    return sendJson(response, 200, {
+      network: 'testnet',
+      need: presentNeed(loaded.need, { nowMs }),
+      charity: { id: loaded.charity.id, name: loaded.charity.public_name || '' },
+      stage: delivery.needDeliveryStage(loaded.need, gifts, nowMs),
+      gifts: gifts.map((g) => g.view),
+      timeline: gifts.length ? null : delivery.giftTimeline({ need: loaded.need, escrow: null, proof: null, nowMs }),
+      labels: LABELS,
+    });
+  }
+
+  async function handleCandidates(response, needId) {
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    if (!ledgerAllowed(response)) return undefined;
+    let found;
+    try {
+      found = await ledger.listEscrowsTo(loaded.need.vendorAddress);
+    } catch {
+      return sendJson(response, 502, { error: 'testnet_unavailable' });
+    }
+    const candidates = [];
+    for (const facts of found) {
+      if (delivery.escrowMismatch(facts, loaded.need)) continue;
+      if (await deliveryStore.findEscrowByOwnerSequence(facts.owner, facts.sequence)) continue;
+      candidates.push({
+        owner: facts.owner,
+        sequence: facts.sequence,
+        amountDrops: facts.amount,
+        refundWindowOpensAt: new Date(xrpl.rippleTimeToUnixTime(facts.cancelAfter)).toISOString(),
+        createTxHash: facts.createTxHash,
+        createTxUrl: delivery.explorerTx(facts.createTxHash),
+      });
+    }
+    return sendJson(response, 200, { network: 'testnet', candidates });
+  }
+
+  // ------------------------------------------------------------- public writes
+
+  async function handleLink(request, response, needId) {
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    const { owner } = body;
+    const sequence = body.sequence;
+    if (typeof owner !== 'string' || !xrpl.isValidClassicAddress(owner)) return sendJson(response, 400, { error: 'invalid_escrow_owner' });
+    if (!Number.isInteger(sequence) || sequence < 1 || sequence > 4294967295) return sendJson(response, 400, { error: 'invalid_escrow_sequence' });
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    if (!ledgerAllowed(response)) return undefined;
+    let facts;
+    try {
+      facts = await ledger.readEscrow({ owner, sequence });
+    } catch {
+      return sendJson(response, 502, { error: 'testnet_unavailable' });
+    }
+    const mismatch = delivery.escrowMismatch(facts, loaded.need);
+    if (mismatch) return sendJson(response, mismatch === 'escrow_not_found' ? 404 : 409, { error: mismatch });
+    const result = await deliveryStore.linkEscrow({
+      id: randomUUID(),
+      needId,
+      owner,
+      sequence,
+      condition: facts.condition,
+      destination: facts.destination,
+      destinationTag: facts.destinationTag,
+      amountDrops: facts.amount,
+      cancelAfter: facts.cancelAfter,
+      finishAfter: facts.finishAfter,
+      createTxHash: facts.createTxHash,
+    }, now());
+    if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    return sendJson(response, 201, { network: 'testnet', escrow: delivery.presentEscrow(result) });
+  }
+
+  async function handleCheck(request, response, escrowId) {
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    if (body.txHash !== undefined && (typeof body.txHash !== 'string' || !/^[0-9A-Fa-f]{64}$/.test(body.txHash))) {
+      return sendJson(response, 400, { error: 'invalid_tx_hash' });
+    }
+    const escrow = await deliveryStore.getEscrow(escrowId);
+    if (!escrow) return sendJson(response, 404, { error: 'escrow_not_found' });
+    if (escrow.status !== 'funded') return sendJson(response, 200, { network: 'testnet', escrow: delivery.presentEscrow(escrow), changed: false });
+    if (!ledgerAllowed(response)) return undefined;
+    let outcome;
+    try {
+      outcome = await ledger.findEscrowOutcome({ owner: escrow.owner, sequence: escrow.sequence, txHash: body.txHash });
+    } catch {
+      return sendJson(response, 502, { error: 'testnet_unavailable' });
+    }
+    if (outcome.state === 'released' || outcome.state === 'refunded') {
+      const proofs = await deliveryStore.listProofsForEscrows([escrow.id]);
+      const closed = await deliveryStore.closeEscrow(escrow.id, {
+        status: outcome.state,
+        closeTxHash: outcome.txHash,
+        closedAt: outcome.closedAt ? Date.parse(outcome.closedAt) : undefined,
+        closedBy: xrpl.isValidClassicAddress(outcome.account || '') ? outcome.account : 'ledger',
+        releasedWithConfirmedProof: proofs.some((p) => p.status === 'confirmed'),
+      }, now());
+      const current = closed || (await deliveryStore.getEscrow(escrow.id));
+      return sendJson(response, 200, { network: 'testnet', escrow: delivery.presentEscrow(current), changed: Boolean(closed) });
+    }
+    return sendJson(response, 200, {
+      network: 'testnet',
+      escrow: delivery.presentEscrow(escrow),
+      changed: false,
+      ledger: outcome.state === 'open' ? 'still_locked' : 'closed_not_found_in_recent_history',
+    });
+  }
+
+  async function startXaman(statement, { instruction, returnUrl }) {
+    if (!xamanClient) return null;
+    if (!xamanStarts.hit('xaman', XAMAN_STARTS_PER_MINUTE).allowed) return { busy: true };
+    const created = await xamanClient.createSignIn({ message: statement, memoType: statements.STATEMENT_MEMO_TYPE, instruction, returnUrl });
+    return created;
+  }
+
+  async function handleProofStart(request, response, escrowId) {
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    const nowMs = now();
+    const escrow = await deliveryStore.getEscrow(escrowId);
+    if (!escrow) return sendJson(response, 404, { error: 'escrow_not_found' });
+    if (escrow.status !== 'funded') return sendJson(response, 409, { error: 'gift_closed', status: escrow.status });
+    const loaded = await loadNeed(escrow.needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    if (loaded.charity.flagged_at) return sendJson(response, 409, { error: 'charity_under_review' });
+    const policy = delivery.evidencePolicyReason(body.evidence);
+    if (policy) return sendJson(response, 400, { error: policy });
+    await deliveryStore.expireProofs(nowMs);
+    const live = (await deliveryStore.listProofsForEscrows([escrowId])).find((p) => ['pending', 'confirmed', 'disputed'].includes(p.status));
+    if (live) return sendJson(response, 409, { error: live.status === 'disputed' ? 'gift_disputed' : 'gift_has_live_proof' });
+    const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+    const secondsLeft = escrow.cancelAfter - nowRipple - CANCEL_MARGIN_SECONDS;
+    if (secondsLeft < 60) return sendJson(response, 409, { error: 'refund_window_too_close' });
+
+    let receiverAddress;
+    try {
+      receiverAddress = charityWallet(loaded.charity);
+    } catch {
+      receiverAddress = null;
+    }
+    if (!receiverAddress) return sendJson(response, 409, { error: 'charity_wallet_unavailable' });
+
+    let bundle;
+    try {
+      bundle = vv.createPodBundle({
+        escrowOwner: escrow.owner,
+        escrowSequence: escrow.sequence,
+        condition: escrow.condition,
+        vendorAddress: escrow.destination,
+        receiverAddress,
+        receiverRole: 'charity',
+        evidenceHashes: Array.isArray(body.evidence) ? body.evidence.map((e) => ({ kind: e && e.kind, sha256: typeof e?.sha256 === 'string' ? e.sha256.toLowerCase() : e?.sha256 })) : body.evidence,
+        deliveredAt: body.deliveredAt,
+        ttlSeconds: Math.min(delivery.PROOF_TTL_SECONDS, secondsLeft),
+        nowMs,
+      });
+    } catch (error) {
+      return sendJson(response, 400, { error: error.reason || 'invalid_proof' });
+    }
+    const bundleHash = vv.podBundleHash(bundle);
+    const issuedAt = new Date(Math.floor(nowMs / 1000) * 1000).toISOString();
+    const statement = statements.buildVendorStatement({
+      need_id: escrow.needId,
+      escrow_owner: escrow.owner,
+      escrow_sequence: escrow.sequence,
+      bundle_hash: bundleHash,
+      vendor_address: escrow.destination,
+      issued_at: issuedAt,
+      nonce: randomBytes(32).toString('hex'),
+    });
+    const proofId = randomUUID();
+    const requestId = randomUUID();
+    const requestSecret = randomBytes(32).toString('hex');
+    const expiresAt = new Date(nowMs + delivery.SIGNATURE_REQUEST_TTL_SECONDS * 1000).toISOString();
+    let created = null;
+    try {
+      await deliveryStore.createProof({
+        id: proofId, escrowId, needId: escrow.needId, bundle, bundleHash, receiverAddress,
+        vendorStatement: statement, expiresAt: bundle.expires_at,
+      }, nowMs);
+      created = await startXaman(statement, {
+        instruction: 'Sign your VeriChar proof of delivery. This sends no XRP and costs nothing.',
+        returnUrl: `${vendorPortalUrl}?need=${escrow.needId}&sign=${requestId}`,
+      });
+      if (created && created.busy) created = null;
+      await deliveryStore.createSignatureRequest({
+        id: requestId, purpose: 'vendor_proof', proofId, signerAddress: escrow.destination,
+        secretHash: sha256(requestSecret), statement, payloadUuid: created ? created.uuid : null, expiresAt,
+      });
+    } catch (error) {
+      if (created && created.uuid && xamanClient.cancelPayload) await xamanClient.cancelPayload(created.uuid);
+      console.error(`Vendor proof could not start (${error && error.code ? error.code : 'error'}).`);
+      return sendJson(response, 503, { error: 'delivery_unavailable' });
+    }
+    const proof = await deliveryStore.getProof(proofId);
+    return sendJson(response, 201, {
+      network: 'testnet',
+      proof: delivery.presentProof(proof, { nowMs }),
+      requestId,
+      requestSecret,
+      statement,
+      signer: escrow.destination,
+      xaman: created ? { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl } : null,
+      expiresAt,
+      labels: LABELS,
+    });
+  }
+
+  /**
+   * Shared signature check for a stored request: Xaman (fetch and verify the signed
+   * SignIn) or manual (a raw statement signature). Sends the error answer itself and
+   * returns null, or returns the signature object to store.
+   */
+  async function resolveSignature(response, requestRecord, body) {
+    const nowMs = now();
+    if (!requestRecord || !sameSecret(body.requestSecret, requestRecord.secretHash)) {
+      sendJson(response, 404, { error: 'signature_request_not_found' });
+      return null;
+    }
+    if (requestRecord.consumedAt) {
+      sendJson(response, 409, { error: 'signature_request_used' });
+      return null;
+    }
+    if (Date.parse(requestRecord.expiresAt) <= nowMs) {
+      await deliveryStore.finishSignatureRequest(requestRecord.id, 'expired', nowMs);
+      sendJson(response, 410, { error: 'signature_request_expired' });
+      return null;
+    }
+    let signature;
+    if (body.signature !== undefined) {
+      signature = body.signature;
+      if (!signature || typeof signature !== 'object' || signature.format !== statements.FORMAT_RAW) {
+        sendJson(response, 400, { error: 'invalid_signature' });
+        return null;
+      }
+    } else {
+      if (!xamanClient || !requestRecord.payloadUuid) {
+        sendJson(response, 400, { error: 'signature_required' });
+        return null;
+      }
+      let payload;
+      try {
+        payload = await xamanClient.getPayload(requestRecord.payloadUuid);
+      } catch {
+        sendJson(response, 503, { error: 'xaman_unavailable' });
+        return null;
+      }
+      const result = xaman.verifySignedSignIn(payload, { payloadUuid: requestRecord.payloadUuid, message: requestRecord.statement });
+      if (result.state === 'pending') {
+        sendJson(response, 202, { state: 'pending' });
+        return null;
+      }
+      if (result.state !== 'signed') {
+        await deliveryStore.finishSignatureRequest(requestRecord.id, result.state === 'invalid' ? 'invalid' : result.state, nowMs);
+        sendJson(response, 409, { error: `signature_${result.state}` });
+        return null;
+      }
+      signature = { format: statements.FORMAT_XAMAN, statement: requestRecord.statement, signed_tx: String(payload.response.hex).toUpperCase() };
+    }
+    const checked = statements.verifyStatementSignature(signature, { statement: requestRecord.statement, address: requestRecord.signerAddress });
+    if (!checked.valid) {
+      if (checked.reason === 'signer_mismatch') {
+        sendJson(response, 403, { error: 'wrong_wallet', expected: requestRecord.signerAddress });
+      } else {
+        sendJson(response, 400, { error: 'invalid_signature', reason: checked.reason });
+      }
+      return null;
+    }
+    return signature;
+  }
+
+  async function handleVendorFinish(request, response, requestId) {
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    const record = await deliveryStore.getSignatureRequest(requestId);
+    if (record && record.purpose !== 'vendor_proof') return sendJson(response, 404, { error: 'signature_request_not_found' });
+    const signature = await resolveSignature(response, record, body);
+    if (!signature) return undefined;
+    const nowMs = now();
+    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) return sendJson(response, 409, { error: 'signature_request_used' });
+    const result = await deliveryStore.activateProof(record.proofId, signature, nowMs);
+    if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    return sendJson(response, 200, { network: 'testnet', proof: delivery.presentProof(result, { nowMs }) });
+  }
+
+  // ------------------------------------------------------------- charity
+
+  const walletRequired = (response) => sendJson(response, 403, { error: 'wallet_signature_required', message: LABELS.emailSession });
+
+  async function handleCharityList(request, response) {
+    const ctx = await charityAuth.requireSession(request, response);
+    if (!ctx) return undefined;
+    if (!charityAuth.requireVerified(ctx, response, { allowFlagged: true })) return undefined;
+    const needs = (await portalStore.listNeedsForCharity(ctx.application.id)).filter((n) => n.status !== 'draft');
+    const byNeed = await giftsFor(needs, ctx.nowMs);
+    const funded = needs.filter((n) => byNeed.get(n.id).length > 0);
+    const events = await deliveryStore.listEvents(funded.map((n) => n.id));
+    const canDecide = ctx.session.authMethod !== 'email';
+    return sendJson(response, 200, {
+      network: 'testnet',
+      canDecide,
+      wallet: ctx.session.address,
+      needs: funded.map((need) => ({
+        need: presentNeed(need, { nowMs: ctx.nowMs }),
+        stage: delivery.needDeliveryStage(need, byNeed.get(need.id), ctx.nowMs),
+        gifts: byNeed.get(need.id).map((g) => ({
+          ...g.view,
+          canConfirm: canDecide && g.proof && delivery.proofStatus(g.proof, ctx.nowMs) === 'pending'
+            && g.proof.receiverAddress === ctx.session.address && !ctx.application.flagged_at,
+          canDispute: canDecide && g.proof && delivery.proofStatus(g.proof, ctx.nowMs) === 'pending'
+            && g.proof.receiverAddress === ctx.session.address,
+        })),
+        audit: events.filter((e) => e.needId === need.id),
+      })),
+      disputeReasons: Object.entries(delivery.DISPUTE_REASON_LABELS).map(([code, label]) => ({ code, label })),
+      labels: LABELS,
+    });
+  }
+
+  async function loadCharityProof(ctx, response, proofId) {
+    await deliveryStore.expireProofs(ctx.nowMs);
+    const proof = await deliveryStore.getProof(proofId);
+    const need = proof ? await portalStore.getNeed(proof.needId) : null;
+    if (!proof || !need || need.applicationId !== ctx.application.id) {
+      sendJson(response, 404, { error: 'proof_not_found' });
+      return null;
+    }
+    return { proof, need };
+  }
+
+  async function handleDecisionStart(request, response, proofId) {
+    const ctx = await charityAuth.requireSession(request, response);
+    if (!ctx) return undefined;
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    if (ctx.session.authMethod === 'email') return walletRequired(response);
+    const decision = body.decision;
+    if (!statements.DECISIONS.includes(decision)) return sendJson(response, 400, { error: 'invalid_decision' });
+    // Re-screening pauses confirmations, but a charity can always report a problem.
+    if (!charityAuth.requireVerified(ctx, response, { allowFlagged: decision === 'dispute' })) return undefined;
+    let reason;
+    if (decision === 'dispute') {
+      reason = body.reason;
+      if (!statements.DISPUTE_REASONS.includes(reason)) return sendJson(response, 400, { error: 'invalid_reason' });
+    }
+    const loaded = await loadCharityProof(ctx, response, proofId);
+    if (!loaded) return undefined;
+    const { proof } = loaded;
+    if (proof.status !== 'pending') return sendJson(response, 409, { error: 'proof_not_pending', status: proof.status });
+    if (proof.receiverAddress !== ctx.session.address) return sendJson(response, 403, { error: 'wrong_wallet', expected: proof.receiverAddress });
+    const escrow = await deliveryStore.getEscrow(proof.escrowId);
+    if (!escrow || escrow.status !== 'funded') return sendJson(response, 409, { error: 'gift_closed' });
+
+    const nowMs = ctx.nowMs;
+    const statement = statements.buildDecisionStatement({
+      decision,
+      need_id: proof.needId,
+      escrow_owner: escrow.owner,
+      escrow_sequence: escrow.sequence,
+      condition: escrow.condition,
+      bundle_hash: proof.bundleHash,
+      countersign_sha256: vv.podCountersignHash(proof.bundle, proof.vendorSignature),
+      receiver_address: proof.receiverAddress,
+      reason: decision === 'dispute' ? reason : 'none',
+      issued_at: new Date(Math.floor(nowMs / 1000) * 1000).toISOString(),
+      nonce: randomBytes(32).toString('hex'),
+    });
+    const requestId = randomUUID();
+    const requestSecret = randomBytes(32).toString('hex');
+    const expiresAt = new Date(nowMs + delivery.SIGNATURE_REQUEST_TTL_SECONDS * 1000).toISOString();
+    let created = null;
+    try {
+      created = await startXaman(statement, {
+        instruction: decision === 'confirm'
+          ? 'Confirm this delivery for your charity. This sends no XRP and costs nothing.'
+          : 'Report a problem with this delivery. This sends no XRP and costs nothing.',
+        returnUrl: `${charityPortalUrl}?decision=${requestId}`,
+      });
+      if (created && created.busy) created = null;
+      await deliveryStore.createSignatureRequest({
+        id: requestId, purpose: decision === 'confirm' ? 'charity_confirm' : 'charity_dispute', proofId,
+        applicationId: ctx.application.id, signerAddress: proof.receiverAddress, secretHash: sha256(requestSecret),
+        statement, disputeReason: reason || null, payloadUuid: created ? created.uuid : null, expiresAt,
+      });
+    } catch (error) {
+      if (created && created.uuid && xamanClient.cancelPayload) await xamanClient.cancelPayload(created.uuid);
+      console.error(`Delivery decision could not start (${error && error.code ? error.code : 'error'}).`);
+      return sendJson(response, 503, { error: 'delivery_unavailable' });
+    }
+    return sendJson(response, 201, {
+      network: 'testnet',
+      requestId,
+      requestSecret,
+      decision,
+      statement,
+      signer: proof.receiverAddress,
+      xaman: created ? { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl } : null,
+      expiresAt,
+    });
+  }
+
+  function releasePackage(gate, escrow, proof, nowMs) {
+    return {
+      version: 1,
+      network: 'testnet',
+      prepared_at: new Date(nowMs).toISOString(),
+      need_id: proof.needId,
+      bundle_hash: proof.bundleHash,
+      escrow: {
+        owner: escrow.owner,
+        sequence: escrow.sequence,
+        condition: escrow.condition,
+        destination: escrow.destination,
+        cancel_after: escrow.cancelAfter,
+        refund_window_opens_at: new Date(xrpl.rippleTimeToUnixTime(escrow.cancelAfter)).toISOString(),
+      },
+      unsigned_escrow_finish: gate.unsigned_escrow_finish,
+      audit_event: gate.audit_event,
+      audit_data: gate.audit_data,
+      fulfillment_required: true,
+      signing: 'not_signed_by_verichar',
+      how_to_release: 'On a custodian\'s own computer: npm run escrow:release -- release-package.json (see README, "Release a confirmed gift"). Any account may submit it; the fulfillment is the control.',
+    };
+  }
+
+  async function handleCharityFinish(request, response, requestId) {
+    const ctx = await charityAuth.requireSession(request, response);
+    if (!ctx) return undefined;
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    if (ctx.session.authMethod === 'email') return walletRequired(response);
+    const record = await deliveryStore.getSignatureRequest(requestId);
+    if (record && (record.applicationId !== ctx.application.id || record.purpose === 'vendor_proof')) {
+      return sendJson(response, 404, { error: 'signature_request_not_found' });
+    }
+    const decision = record && record.purpose === 'charity_confirm' ? 'confirm' : 'dispute';
+    if (record && !charityAuth.requireVerified(ctx, response, { allowFlagged: decision === 'dispute' })) return undefined;
+    const signature = await resolveSignature(response, record, body);
+    if (!signature) return undefined;
+    const loaded = await loadCharityProof(ctx, response, record.proofId);
+    if (!loaded) return undefined;
+    const { proof } = loaded;
+    if (proof.status !== 'pending') {
+      await deliveryStore.finishSignatureRequest(requestId, 'refused', now());
+      return sendJson(response, 409, { error: 'proof_not_pending', status: proof.status });
+    }
+    const escrow = await deliveryStore.getEscrow(proof.escrowId);
+
+    let pkg = null;
+    if (decision === 'confirm') {
+      // The release memo records the deployed commit (RENDER_GIT_COMMIT); without it no
+      // honest release package can be prepared, so refuse before using the signature.
+      if (!(typeof codeHash === 'string' && CODE_HASH_RE.test(codeHash))) {
+        return sendJson(response, 503, { error: 'release_preparation_unavailable' });
+      }
+      let facts;
+      try {
+        facts = await ledger.escrowFacts({ owner: escrow.owner, sequence: escrow.sequence });
+      } catch {
+        return sendJson(response, 502, { error: 'testnet_unavailable' });
+      }
+      if (!facts) {
+        await deliveryStore.finishSignatureRequest(requestId, 'refused', now());
+        return sendJson(response, 409, { error: 'escrow_not_on_ledger' });
+      }
+      const trusted = new Set([...(vendorTrust.trustedReceivers || []), proof.receiverAddress]);
+      const gate = vv.evaluateVendorReleaseGate({
+        tier: vv.TIER_POD,
+        proof: { bundle: proof.bundle, vendor_signature: proof.vendorSignature, receiver_signature: signature },
+        escrow: facts,
+        finisher: escrow.destination,
+        codeHash,
+        trust: { trustedReceivers: trusted },
+        nowMs: now(),
+      });
+      if (!gate.release_authorized) {
+        await deliveryStore.finishSignatureRequest(requestId, 'refused', now());
+        return sendJson(response, 409, { error: 'release_gate_refused', reason: gate.reason });
+      }
+      pkg = releasePackage(gate, escrow, proof, now());
+    }
+    const nowMs = now();
+    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) return sendJson(response, 409, { error: 'signature_request_used' });
+    const result = await deliveryStore.decideProof(proof.id, {
+      decision,
+      statement: record.statement,
+      signature,
+      decidedBy: proof.receiverAddress,
+      disputeReason: record.disputeReason,
+      releasePackage: pkg,
+    }, nowMs);
+    if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    const need = await portalStore.getNeed(proof.needId);
+    return sendJson(response, 200, {
+      network: 'testnet',
+      decision,
+      proof: delivery.presentProof(result, { nowMs }),
+      timeline: delivery.giftTimeline({ need, escrow, proof: result, nowMs }),
+    });
+  }
+
+  // ------------------------------------------------------------- dispatch
+
+  const POSTS = [
+    [ROUTES.link, handleLink],
+    [ROUTES.check, handleCheck],
+    [ROUTES.proofs, handleProofStart],
+    [ROUTES.vendorFinish, handleVendorFinish],
+    [ROUTES.decision, handleDecisionStart],
+    [ROUTES.charityFinish, handleCharityFinish],
+  ];
+
+  return async function handleDeliveries(request, response, url) {
+    const path = url.pathname;
+    try {
+      if (path === '/v1/charity/deliveries') {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        await handleCharityList(request, response);
+        return true;
+      }
+      let m = ROUTES.need.exec(path);
+      if (m) {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        await handleNeedRead(response, m[1].toLowerCase());
+        return true;
+      }
+      m = ROUTES.candidates.exec(path);
+      if (m) {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        await handleCandidates(response, m[1].toLowerCase());
+        return true;
+      }
+      for (const [re, handler] of POSTS) {
+        m = re.exec(path);
+        if (!m) continue;
+        if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+        await handler(request, response, m[1].toLowerCase());
+        return true;
+      }
+    } catch (error) {
+      if (error && error.name === 'JsonDepthError') throw error;
+      console.error('Delivery request failed.');
+      if (!response.headersSent) sendJson(response, 503, { error: 'delivery_unavailable' });
+      return true;
+    }
+    return false;
+  };
+}
+
+module.exports = { createDeliveryRoutes, DELIVERY_LABELS: LABELS };
