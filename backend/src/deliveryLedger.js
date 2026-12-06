@@ -1,0 +1,190 @@
+'use strict';
+
+/**
+ * Read-only XRPL Testnet lookups for the delivery flow. Nothing here signs or submits.
+ *
+ * Checked against xrpl.org:
+ * - ledger_entry { escrow: { owner, seq } } on the validated ledger returns the Escrow
+ *   entry (Account, Destination, DestinationTag, Amount, Condition, CancelAfter,
+ *   FinishAfter, PreviousTxnID) or entryNotFound once it is finished or cancelled.
+ *   https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/ledger-methods/ledger_entry
+ *   https://xrpl.org/docs/references/protocol/ledger-data/ledger-entry-types/escrow
+ * - The Escrow ID is SHA-512Half(0x0075, owner, sequence); OfferSequence comes from the
+ *   EscrowCreate that PreviousTxnID names (escrowAutoCancel.resolveOfferSequence).
+ * - account_objects on the destination also lists escrows it will receive.
+ *   https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_objects
+ * - EscrowFinish / EscrowCancel carry Owner and OfferSequence; tx and account_tx return
+ *   validated results with TransactionResult in meta.
+ *   https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish
+ *   https://xrpl.org/docs/references/protocol/transactions/types/escrowcancel
+ *   https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_tx
+ */
+
+const xrpl = require('xrpl');
+const { resolveOfferSequence } = require('./escrowAutoCancel');
+const { fetchEscrowFacts } = require('./vendorVerification');
+
+const TX_HASH_RE = /^[0-9A-F]{64}$/i;
+const MAX_CANDIDATES = 20;
+const ACCOUNT_TX_LIMIT = 200;
+
+function isNotFound(error) {
+  return error?.data?.error === 'entryNotFound' || /entryNotFound/.test(error?.message || '')
+    || error?.data?.error === 'txnNotFound' || /txnNotFound/.test(error?.message || '');
+}
+
+function factsFromEntry(node, { owner, sequence, createTxHash, createdAt }) {
+  return {
+    owner,
+    sequence,
+    destination: node.Destination,
+    destinationTag: Number.isInteger(node.DestinationTag) ? node.DestinationTag : null,
+    amount: node.Amount,
+    condition: typeof node.Condition === 'string' ? node.Condition.toUpperCase() : null,
+    cancelAfter: Number.isInteger(node.CancelAfter) ? node.CancelAfter : null,
+    finishAfter: Number.isInteger(node.FinishAfter) ? node.FinishAfter : null,
+    createTxHash,
+    createdAt: createdAt || null,
+  };
+}
+
+/** The escrow (owner, sequence) as the validated ledger has it, or null if absent. */
+async function readEscrow(client, { owner, sequence }) {
+  let response;
+  try {
+    response = await client.request({
+      command: 'ledger_entry', escrow: { owner, seq: sequence }, ledger_index: 'validated', api_version: 2,
+    });
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+  const node = response.result?.node;
+  if (!node || node.LedgerEntryType !== 'Escrow' || node.Account !== owner) return null;
+  const { offerSequence, createTxHash, createdAt } = await resolveOfferSequence(client, node, owner);
+  if (offerSequence !== sequence) return null;
+  return factsFromEntry(node, { owner, sequence, createTxHash, createdAt });
+}
+
+/** Unlinked-candidate discovery: escrows payable to `destination` (first page, capped). */
+async function listEscrowsTo(client, destination, { limit = MAX_CANDIDATES } = {}) {
+  const response = await client.request({
+    command: 'account_objects', account: destination, type: 'escrow', ledger_index: 'validated', limit: 200,
+  });
+  const out = [];
+  for (const node of response.result?.account_objects || []) {
+    if (out.length >= limit) break;
+    if (node.LedgerEntryType !== 'Escrow' || node.Destination !== destination || node.Account === destination) continue;
+    try {
+      const { offerSequence, createTxHash, createdAt } = await resolveOfferSequence(client, node, node.Account);
+      out.push(factsFromEntry(node, { owner: node.Account, sequence: offerSequence, createTxHash, createdAt }));
+    } catch {
+      // An entry whose creating transaction cannot be proven is skipped, not guessed.
+    }
+  }
+  return out;
+}
+
+function txShape(result) {
+  // api_version 2 puts the transaction in tx_json; version 1 inlines it.
+  const tx = result.tx_json || result.tx || result;
+  return {
+    tx,
+    hash: String(result.hash || tx.hash || '').toUpperCase(),
+    meta: result.meta || result.metaData,
+    validated: result.validated === true,
+    closeTimeIso: result.close_time_iso || null,
+  };
+}
+
+function outcomeFrom(shape, { owner, sequence }) {
+  const { tx, meta } = shape;
+  if (!shape.validated || !meta || meta.TransactionResult !== 'tesSUCCESS') return null;
+  if (tx.Owner !== owner || tx.OfferSequence !== sequence) return null;
+  if (tx.TransactionType === 'EscrowFinish') return { state: 'released', txHash: shape.hash, closedAt: shape.closeTimeIso, account: tx.Account };
+  if (tx.TransactionType === 'EscrowCancel') return { state: 'refunded', txHash: shape.hash, closedAt: shape.closeTimeIso, account: tx.Account };
+  return null;
+}
+
+/**
+ * What happened to an escrow: still open, released (EscrowFinish), refunded
+ * (EscrowCancel), or closed but not found in the owner's recent history.
+ * A supplied txHash is checked exactly; otherwise the owner's account_tx is scanned.
+ */
+async function findEscrowOutcome(client, { owner, sequence, txHash } = {}) {
+  const live = await readEscrowStillOpen(client, { owner, sequence });
+  if (live) return { state: 'open' };
+  if (txHash !== undefined) {
+    if (typeof txHash !== 'string' || !TX_HASH_RE.test(txHash)) return { state: 'closed_unknown', reason: 'invalid_tx_hash' };
+    try {
+      const response = await client.request({ command: 'tx', transaction: txHash.toUpperCase(), binary: false, api_version: 2 });
+      const found = outcomeFrom(txShape(response.result), { owner, sequence });
+      if (found) return found;
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+    }
+  }
+  const response = await client.request({
+    command: 'account_tx', account: owner, ledger_index_min: -1, ledger_index_max: -1,
+    limit: ACCOUNT_TX_LIMIT, forward: false, api_version: 2,
+  });
+  for (const entry of response.result?.transactions || []) {
+    const found = outcomeFrom(txShape(entry), { owner, sequence });
+    if (found) return found;
+  }
+  return { state: 'closed_unknown' };
+}
+
+async function readEscrowStillOpen(client, { owner, sequence }) {
+  try {
+    const response = await client.request({
+      command: 'ledger_entry', escrow: { owner, seq: sequence }, ledger_index: 'validated', api_version: 2,
+    });
+    return Boolean(response.result?.node && response.result.node.LedgerEntryType === 'Escrow');
+  } catch (error) {
+    if (isNotFound(error)) return false;
+    throw error;
+  }
+}
+
+/** Validated ledger close time (Ripple-epoch seconds), for refund-window decisions. */
+async function validatedCloseTime(client) {
+  const response = await client.request({ command: 'ledger', ledger_index: 'validated' });
+  const closeTime = response.result?.ledger?.close_time;
+  if (!Number.isSafeInteger(closeTime)) throw new Error('no validated close time');
+  return closeTime;
+}
+
+/**
+ * Bundle the lookups behind one object so the API can be tested with a fake.
+ * openClient: async () => connected xrpl.Client (Testnet only; client.js enforces it).
+ */
+function createDeliveryLedger({ openClient }) {
+  async function withClient(fn) {
+    const client = await openClient();
+    try {
+      return await fn(client);
+    } finally {
+      if (client.isConnected()) {
+        try { await client.disconnect(); } catch { /* closing errors do not change the answer */ }
+      }
+    }
+  }
+  return {
+    readEscrow: (q) => withClient((c) => readEscrow(c, q)),
+    listEscrowsTo: (destination, opts) => withClient((c) => listEscrowsTo(c, destination, opts)),
+    findEscrowOutcome: (q) => withClient((c) => findEscrowOutcome(c, q)),
+    validatedCloseTime: () => withClient((c) => validatedCloseTime(c)),
+    // The release gate's own reader (vendorVerification.fetchEscrowFacts), for confirmation.
+    escrowFacts: (q) => withClient((c) => fetchEscrowFacts(c, q)),
+  };
+}
+
+module.exports = {
+  readEscrow,
+  listEscrowsTo,
+  findEscrowOutcome,
+  validatedCloseTime,
+  createDeliveryLedger,
+  xrplTimeToIso: (rippleSeconds) => new Date(xrpl.rippleTimeToUnixTime(rippleSeconds)).toISOString(),
+};
