@@ -35,10 +35,10 @@ function createFakeXamanClient() {
   return {
     created,
     payloads,
-    async createSignIn({ message, returnUrl }) {
+    async createSignIn({ message, returnUrl, instruction, memoType }) {
       const uuid = randomUUID();
       const { signInPayloadBody } = require('../../src/xamanSignIn');
-      const body = signInPayloadBody({ message, returnUrl });
+      const body = signInPayloadBody({ message, returnUrl, instruction, memoType });
       created.push({ uuid, body });
       payloads.set(uuid, {
         meta: { exists: true, uuid, resolved: false, signed: false, cancelled: false, expired: false, app_opened: false },
@@ -66,7 +66,8 @@ function createFakeXamanClient() {
     },
     sign(uuid, wallet, { memoText, account } = {}) {
       const p = payloads.get(uuid);
-      const blob = signInBlob(wallet, memoText ?? p.message, { account: account ?? wallet.classicAddress });
+      const memoType = Buffer.from(p.payload.request_json.Memos[0].Memo.MemoType, 'hex').toString('utf8');
+      const blob = signInBlob(wallet, memoText ?? p.message, { account: account ?? wallet.classicAddress, memoType });
       Object.assign(p.meta, { resolved: true, signed: true, app_opened: true });
       p.response = { hex: blob, account: account ?? wallet.classicAddress, txid: null };
     },
