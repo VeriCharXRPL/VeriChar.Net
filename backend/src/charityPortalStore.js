@@ -120,6 +120,10 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       s.revokedAt = iso(nowMs);
       return true;
     },
+    async getNeed(id) {
+      const n = needs.get(id);
+      return n ? clone(n) : null;
+    },
     async listNeedsForCharity(applicationId) {
       return [...needs.values()]
         .filter((n) => n.applicationId === applicationId)
@@ -299,6 +303,10 @@ function createPgCharityPortalStore({ pool } = {}) {
         [tokenHash, iso(nowMs)]
       );
       return rowCount === 1;
+    },
+    async getNeed(id) {
+      const { rows } = await getPool().query(`SELECT ${NEED_COLUMNS} FROM charity_needs WHERE id = $1`, [id]);
+      return rows[0] ? needFromRow(rows[0]) : null;
     },
     async listNeedsForCharity(applicationId) {
       const { rows } = await getPool().query(

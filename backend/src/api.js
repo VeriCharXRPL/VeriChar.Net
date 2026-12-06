@@ -68,6 +68,9 @@ const {
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
+const { createDeliveryRoutes } = require('./deliveryApi');
+const { createDefaultDeliveryStore } = require('./deliveryStore');
+const { createDeliveryLedger } = require('./deliveryLedger');
 const { createXamanClient, readXamanConfig } = require('./xamanSignIn');
 const { createEmailSender, deriveEmailKey, emailHash } = require('./emailLogin');
 const { createDefaultCharityPortalStore } = require('./charityPortalStore');
@@ -158,6 +161,16 @@ function readPortalUrl(env = process.env) {
   }
   url.search = '';
   url.hash = '';
+  return url.toString();
+}
+
+/** The vendor page next to the charity portal (…/charity -> …/vendor, charity.html -> vendor.html). */
+function siblingPortalUrl(portalUrl, page) {
+  const url = new URL(portalUrl);
+  url.pathname = /charity\.html$/.test(url.pathname)
+    ? url.pathname.replace(/charity\.html$/, `${page}.html`)
+    : url.pathname.replace(/charity\/?$/, page);
+  if (!url.pathname.includes(page)) url.pathname = `/${page}`;
   return url.toString();
 }
 
@@ -340,6 +353,8 @@ function createApiServer({
   emailSender = createEmailSender(process.env),
   verifyEmailChallenge = verifyCharityEmailChallenge,
   portalUrl = readPortalUrl(process.env),
+  deliveryStore = createDefaultDeliveryStore(process.env),
+  deliveryLedger = createDeliveryLedger({ openClient: openTestnetClient }),
 } = {}) {
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
@@ -358,6 +373,22 @@ function createApiServer({
     emailSender,
     verifyEmailChallenge,
     portalUrl,
+  });
+  const handleDeliveries = createDeliveryRoutes({
+    sendJson,
+    readBody,
+    portalStore: charityPortalStore,
+    deliveryStore,
+    resolveCharity,
+    charityAuth: handleCharityPortal,
+    applicationDataKey,
+    ledger: deliveryLedger,
+    xamanClient,
+    now,
+    codeHash,
+    vendorTrust,
+    vendorPortalUrl: siblingPortalUrl(portalUrl, 'vendor'),
+    charityPortalUrl: portalUrl,
   });
   const handleReviewer = createReviewerRoutes({
     sendJson,
@@ -435,6 +466,11 @@ function createApiServer({
         console.error('Public charity directory request failed.');
         return sendJson(response, 503, { error: 'application_service_unavailable' });
       }
+    }
+
+    // Delivery confirmation (Testnet): gifts, vendor proof, charity decision (deliveryApi.js).
+    if (url.pathname.startsWith('/v1/deliveries/') || url.pathname.startsWith('/v1/charity/deliveries')) {
+      if (await handleDeliveries(request, response, url)) return undefined;
     }
 
     // Charity Portal (Testnet): wallet sign-in, sessions, and itemized needs (charityPortalApi.js).
