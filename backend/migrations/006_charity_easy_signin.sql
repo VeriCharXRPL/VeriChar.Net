@@ -12,7 +12,7 @@ CREATE INDEX IF NOT EXISTS applications_contact_email_hash_idx
 -- How a session was opened. Only wallet sessions can publish or edit a public need.
 ALTER TABLE charity_sessions ADD COLUMN IF NOT EXISTS auth_method TEXT NOT NULL DEFAULT 'wallet';
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'charity_sessions_auth_method_check') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'charity_sessions'::regclass AND conname = 'charity_sessions_auth_method_check') THEN
     ALTER TABLE charity_sessions ADD CONSTRAINT charity_sessions_auth_method_check
       CHECK (auth_method IN ('wallet', 'email'));
   END IF;
@@ -22,7 +22,7 @@ END $$;
 DO $$ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
-     WHERE conname = 'charity_needs_status_check'
+     WHERE conrelid = 'charity_needs'::regclass AND conname = 'charity_needs_status_check'
        AND pg_get_constraintdef(oid) LIKE '%draft%'
   ) THEN
     ALTER TABLE charity_needs DROP CONSTRAINT IF EXISTS charity_needs_status_check;
@@ -35,7 +35,7 @@ ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;
 DO $$ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
-     WHERE conname = 'charity_need_events_action_check'
+     WHERE conrelid = 'charity_need_events'::regclass AND conname = 'charity_need_events_action_check'
        AND pg_get_constraintdef(oid) LIKE '%published%'
   ) THEN
     ALTER TABLE charity_need_events DROP CONSTRAINT IF EXISTS charity_need_events_action_check;
@@ -46,7 +46,7 @@ END $$;
 -- Which kind of session made the change (wallet signature or email code).
 ALTER TABLE charity_need_events ADD COLUMN IF NOT EXISTS actor_method TEXT NOT NULL DEFAULT 'wallet';
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'charity_need_events_actor_method_check') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'charity_need_events'::regclass AND conname = 'charity_need_events_actor_method_check') THEN
     ALTER TABLE charity_need_events ADD CONSTRAINT charity_need_events_actor_method_check
       CHECK (actor_method IN ('wallet', 'email'));
   END IF;
