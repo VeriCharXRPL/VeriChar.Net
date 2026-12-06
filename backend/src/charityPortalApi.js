@@ -713,7 +713,7 @@ function createCharityPortalRoutes({
   }
 
   /** @returns {Promise<boolean>} true when the route was handled here. */
-  return async function handleCharityPortal(request, response, url) {
+  async function handleCharityPortal(request, response, url) {
     const path = url.pathname;
 
     if (path === '/v1/charity/portal-config') {
@@ -822,7 +822,11 @@ function createCharityPortalRoutes({
     }
 
     return false;
-  };
+  }
+  // Shared with deliveryApi.js so delivery routes use the same session and status rules.
+  handleCharityPortal.requireSession = requireSession;
+  handleCharityPortal.requireVerified = requireVerified;
+  return handleCharityPortal;
 }
 
 module.exports = { createCharityPortalRoutes, portalConfig, LABELS };
