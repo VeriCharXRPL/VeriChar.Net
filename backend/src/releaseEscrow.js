@@ -72,6 +72,11 @@ async function releaseFromPackage({ client, wallet, releasePackage, fulfillment,
   const facts = await fetchEscrowFacts(client, { owner: unsigned.Owner, sequence: unsigned.OfferSequence });
   if (!facts) throw new Error('escrow is no longer on the ledger (already finished or cancelled)');
   if (facts.condition !== unsigned.Condition || facts.destination !== releasePackage.escrow.destination) throw new Error('ledger escrow does not match the package');
+  // Packages from stage 5 on name the need's destination tag; the ledger escrow must carry it.
+  if (releasePackage.escrow.destination_tag !== undefined
+    && (facts.destination_tag ?? null) !== (releasePackage.escrow.destination_tag ?? null)) {
+    throw new Error('ledger escrow destination tag does not match the package');
+  }
   const ledger = await client.request({ command: 'ledger', ledger_index: 'validated' });
   if (Number.isInteger(facts.cancel_after) && ledger.result.ledger.close_time >= facts.cancel_after) {
     throw new Error('the refund window is open; EscrowFinish would fail (tecNO_PERMISSION)');
