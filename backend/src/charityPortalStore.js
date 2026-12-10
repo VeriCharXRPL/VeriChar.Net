@@ -29,10 +29,13 @@
  */
 
 const { Pool } = require('pg');
+const { allocateDestinationTag, isDestinationTag } = require('./charityPortal');
+
+const TAG_ATTEMPTS = 32;
 
 const NEED_COLUMNS = `id, application_id, status, item, quantity, unit_price_drops::text AS unit_price_drops,
   total_drops::text AS total_drops, currency, vendor_name, vendor_address, vendor_destination_tag,
-  description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at, published_at`;
+  destination_tag, destination_tag_source, destination_tag_assigned_at, description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at, published_at`;
 
 const NEED_COLUMNS_N = NEED_COLUMNS.split(',').map((c) => `n.${c.trim()}`).join(', ');
 
@@ -51,6 +54,9 @@ function needFromRow(row) {
     vendorName: row.vendor_name,
     vendorAddress: row.vendor_address,
     vendorDestinationTag: row.vendor_destination_tag == null ? null : Number(row.vendor_destination_tag),
+    destinationTag: Number(row.destination_tag),
+    destinationTagSource: row.destination_tag_source,
+    destinationTagAssignedAt: iso(row.destination_tag_assigned_at),
     description: row.description,
     listingExpiresAt: iso(row.listing_expires_at),
     cancelAfterDays: Number(row.cancel_after_days),
@@ -81,14 +87,15 @@ function xamanRequestFromRow(row) {
   };
 }
 
+// The destination tag is never editable: it is the need's stable identity on the ledger.
 const EDITABLE = ['item', 'quantity', 'unitPriceDrops', 'totalDrops', 'currency', 'vendorName',
-  'vendorAddress', 'vendorDestinationTag', 'description', 'listingExpiresAt', 'cancelAfterDays'];
+  'vendorAddress', 'description', 'listingExpiresAt', 'cancelAfterDays'];
 
 /**
  * @param {{ resolveCharity?: (id: string) => Promise<{ status: string, public_listing: boolean,
  *   public_name: string, public_summary?: string, xrpl_account?: string }|null>, now?: () => number }} opts
  */
-function createMemoryCharityPortalStore({ resolveCharity = async () => null, now = Date.now } = {}) {
+function createMemoryCharityPortalStore({ resolveCharity = async () => null, now = Date.now, allocateTag = allocateDestinationTag } = {}) {
   const sessions = new Map();
   const needs = new Map();
   const events = [];
@@ -124,6 +131,12 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       const n = needs.get(id);
       return n ? clone(n) : null;
     },
+    /** Non-draft needs (any status) paying this vendor this amount: the legacy-match ambiguity check. */
+    async listNeedsByVendorAmount(vendorAddress, totalDrops) {
+      return [...needs.values()]
+        .filter((n) => n.vendorAddress === vendorAddress && String(n.totalDrops) === String(totalDrops) && n.status !== 'draft')
+        .slice(0, 50).map(clone);
+    },
     async listNeedsForCharity(applicationId) {
       return [...needs.values()]
         .filter((n) => n.applicationId === applicationId)
@@ -139,7 +152,21 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         return { limit: true };
       }
       const at = iso(nowMs);
-      const stored = { ...record, status: draft ? 'draft' : 'open', createdAt: at, updatedAt: at, withdrawnAt: null, publishedAt: draft ? null : at };
+      const used = new Set([...needs.values()].map((n) => n.destinationTag));
+      let destinationTag = null;
+      for (let i = 0; i < TAG_ATTEMPTS && destinationTag === null; i += 1) {
+        const candidate = allocateTag();
+        if (isDestinationTag(candidate) && !used.has(candidate)) destinationTag = candidate;
+      }
+      if (destinationTag === null) throw new Error('could not allocate a destination tag');
+      const stored = {
+        vendorDestinationTag: null,
+        ...record,
+        destinationTag,
+        destinationTagSource: 'assigned',
+        destinationTagAssignedAt: at,
+        status: draft ? 'draft' : 'open', createdAt: at, updatedAt: at, withdrawnAt: null, publishedAt: draft ? null : at,
+      };
       needs.set(record.id, stored);
       events.push({ needId: record.id, action: 'created', actor: account, method, at });
       return clone(stored);
@@ -233,11 +260,18 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     },
     /** Test helper: the append-only event log. */
     events: () => events.map(clone),
+    /** Test helper: model a need created before tags existed (migration 008 backfill). */
+    markLegacy(id, { destinationTagSource = 'backfilled', destinationTagAssignedAt, vendorDestinationTag = null } = {}) {
+      const n = needs.get(id);
+      if (!n) return null;
+      Object.assign(n, { destinationTagSource, destinationTagAssignedAt: iso(destinationTagAssignedAt), vendorDestinationTag });
+      return clone(n);
+    },
   };
 }
 
 /** Postgres store (same pool settings as applicationStore.js). */
-function createPgCharityPortalStore({ pool } = {}) {
+function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag } = {}) {
   let connectionPool = pool;
 
   function getPool() {
@@ -304,6 +338,14 @@ function createPgCharityPortalStore({ pool } = {}) {
       );
       return rowCount === 1;
     },
+    async listNeedsByVendorAmount(vendorAddress, totalDrops) {
+      const { rows } = await getPool().query(
+        `SELECT ${NEED_COLUMNS} FROM charity_needs
+         WHERE vendor_address = $1 AND total_drops = $2 AND status <> 'draft' LIMIT 50`,
+        [vendorAddress, String(totalDrops)]
+      );
+      return rows.map(needFromRow);
+    },
     async getNeed(id) {
       const { rows } = await getPool().query(`SELECT ${NEED_COLUMNS} FROM charity_needs WHERE id = $1`, [id]);
       return rows[0] ? needFromRow(rows[0]) : null;
@@ -335,17 +377,29 @@ function createPgCharityPortalStore({ pool } = {}) {
           if (rows[0].n >= maxOpen) return { limit: true };
         }
         const at = iso(nowMs);
+        // One global lock for tag allocation (same key as migration 008's backfill), then
+        // pick random candidates until one is unused; the unique index is the backstop.
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['charity_needs:destination_tag']);
+        let destinationTag = null;
+        for (let i = 0; i < TAG_ATTEMPTS && destinationTag === null; i += 1) {
+          const candidate = allocateTag();
+          if (!isDestinationTag(candidate)) continue;
+          const taken = await client.query('SELECT 1 FROM charity_needs WHERE destination_tag = $1', [candidate]);
+          if (!taken.rows[0]) destinationTag = candidate;
+        }
+        if (destinationTag === null) throw new Error('could not allocate a destination tag');
         const { rows } = await client.query(
           `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops,
-             currency, vendor_name, vendor_address, vendor_destination_tag, description,
-             listing_expires_at, cancel_after_days, created_at, updated_at, status, published_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15,
-             CASE WHEN $15 = 'open' THEN $14::timestamptz END)
+             currency, vendor_name, vendor_address, description,
+             listing_expires_at, cancel_after_days, created_at, updated_at, status, published_at,
+             destination_tag, destination_tag_source, destination_tag_assigned_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14,
+             CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13)
            RETURNING ${NEED_COLUMNS}`,
           [record.id, record.applicationId, record.item, record.quantity, record.unitPriceDrops,
             record.totalDrops, record.currency, record.vendorName, record.vendorAddress,
-            record.vendorDestinationTag, record.description, record.listingExpiresAt,
-            record.cancelAfterDays, at, draft ? 'draft' : 'open']
+            record.description, record.listingExpiresAt,
+            record.cancelAfterDays, at, draft ? 'draft' : 'open', destinationTag]
         );
         await client.query(
           `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
@@ -371,12 +425,12 @@ function createPgCharityPortalStore({ pool } = {}) {
         const at = iso(nowMs);
         const { rows } = await client.query(
           `UPDATE charity_needs SET item = $3, quantity = $4, unit_price_drops = $5, total_drops = $6,
-             currency = $7, vendor_name = $8, vendor_address = $9, vendor_destination_tag = $10,
-             description = $11, listing_expires_at = $12, cancel_after_days = $13, updated_at = $14
+             currency = $7, vendor_name = $8, vendor_address = $9,
+             description = $10, listing_expires_at = $11, cancel_after_days = $12, updated_at = $13
            WHERE id = $1 AND application_id = $2
            RETURNING ${NEED_COLUMNS}`,
           [id, applicationId, fields.item, fields.quantity, fields.unitPriceDrops, fields.totalDrops,
-            fields.currency, fields.vendorName, fields.vendorAddress, fields.vendorDestinationTag,
+            fields.currency, fields.vendorName, fields.vendorAddress,
             fields.description, fields.listingExpiresAt, fields.cancelAfterDays, at]
         );
         await client.query(

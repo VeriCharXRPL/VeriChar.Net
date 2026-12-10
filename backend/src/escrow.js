@@ -92,6 +92,9 @@ async function createConditionalEscrow(client, senderWallet, opts) {
       destination,
     },
   }, 'escrow-create');
+  // Stage 5: a gift for a listed need carries the need's destination tag and need memo.
+  if (opts.destinationTag !== undefined && opts.destinationTag !== null) tx.DestinationTag = opts.destinationTag;
+  if (Array.isArray(opts.memos) && opts.memos.length) tx.Memos = [...(tx.Memos || []), ...opts.memos];
 
   xrpl.validate(tx);
 

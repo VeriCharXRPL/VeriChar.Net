@@ -33,7 +33,7 @@ function isNotFound(error) {
     || error?.data?.error === 'txnNotFound' || /txnNotFound/.test(error?.message || '');
 }
 
-function factsFromEntry(node, { owner, sequence, createTxHash, createdAt }) {
+function factsFromEntry(node, { owner, sequence, createTxHash, createdAt, needMemo }) {
   return {
     owner,
     sequence,
@@ -45,6 +45,7 @@ function factsFromEntry(node, { owner, sequence, createTxHash, createdAt }) {
     finishAfter: Number.isInteger(node.FinishAfter) ? node.FinishAfter : null,
     createTxHash,
     createdAt: createdAt || null,
+    needMemo: needMemo || null,
   };
 }
 
@@ -61,9 +62,9 @@ async function readEscrow(client, { owner, sequence }) {
   }
   const node = response.result?.node;
   if (!node || node.LedgerEntryType !== 'Escrow' || node.Account !== owner) return null;
-  const { offerSequence, createTxHash, createdAt } = await resolveOfferSequence(client, node, owner);
+  const { offerSequence, createTxHash, createdAt, needMemo } = await resolveOfferSequence(client, node, owner);
   if (offerSequence !== sequence) return null;
-  return factsFromEntry(node, { owner, sequence, createTxHash, createdAt });
+  return factsFromEntry(node, { owner, sequence, createTxHash, createdAt, needMemo });
 }
 
 /** Unlinked-candidate discovery: escrows payable to `destination` (first page, capped). */
@@ -76,13 +77,80 @@ async function listEscrowsTo(client, destination, { limit = MAX_CANDIDATES } = {
     if (out.length >= limit) break;
     if (node.LedgerEntryType !== 'Escrow' || node.Destination !== destination || node.Account === destination) continue;
     try {
-      const { offerSequence, createTxHash, createdAt } = await resolveOfferSequence(client, node, node.Account);
-      out.push(factsFromEntry(node, { owner: node.Account, sequence: offerSequence, createTxHash, createdAt }));
+      const { offerSequence, createTxHash, createdAt, needMemo } = await resolveOfferSequence(client, node, node.Account);
+      out.push(factsFromEntry(node, { owner: node.Account, sequence: offerSequence, createTxHash, createdAt, needMemo }));
     } catch {
       // An entry whose creating transaction cannot be proven is skipped, not guessed.
     }
   }
   return out;
+}
+
+/** Escrows the donor `owner` funded that are still open (first page, capped). */
+async function listEscrowsOwnedBy(client, owner, { limit = MAX_CANDIDATES } = {}) {
+  const response = await client.request({
+    command: 'account_objects', account: owner, type: 'escrow', ledger_index: 'validated', limit: 200,
+  });
+  const out = [];
+  for (const node of response.result?.account_objects || []) {
+    if (out.length >= limit) break;
+    if (node.LedgerEntryType !== 'Escrow' || node.Account !== owner) continue;
+    try {
+      const { offerSequence, createTxHash, createdAt, needMemo } = await resolveOfferSequence(client, node, owner);
+      out.push(factsFromEntry(node, { owner, sequence: offerSequence, createTxHash, createdAt, needMemo }));
+    } catch {
+      // Skipped, not guessed (see listEscrowsTo).
+    }
+  }
+  return out;
+}
+
+// Account flags (xrpl.org AccountRoot): lsfRequireDestTag 0x00020000, lsfDepositAuth 0x01000000.
+const LSF_REQUIRE_DEST_TAG = 0x00020000;
+const LSF_DEPOSIT_AUTH = 0x01000000;
+
+/**
+ * Settings of an account on the validated ledger that matter for gifts to it.
+ * A vendor with RequireDest set makes the ledger itself refuse untagged incoming funds
+ * (tecDST_TAG_NEEDED), so a gift cannot be sent without the need's tag.
+ * https://xrpl.org/docs/references/protocol/ledger-data/ledger-entry-types/accountroot
+ * https://xrpl.org/docs/references/protocol/transactions/types/accountset
+ */
+async function accountSettings(client, address) {
+  try {
+    const response = await client.request({ command: 'account_info', account: address, ledger_index: 'validated' });
+    const flags = Number(response.result?.account_data?.Flags || 0);
+    return {
+      exists: true,
+      requireDestTag: (flags & LSF_REQUIRE_DEST_TAG) !== 0,
+      depositAuth: (flags & LSF_DEPOSIT_AUTH) !== 0,
+    };
+  } catch (error) {
+    if (error?.data?.error === 'actNotFound' || /actNotFound/.test(error?.message || '')) {
+      return { exists: false, requireDestTag: false, depositAuth: false };
+    }
+    throw error;
+  }
+}
+
+/**
+ * A validated, successful EscrowCreate by hash (the donor flow's proof that a gift exists).
+ * Returns null when it is not found, not validated, not successful, or not an EscrowCreate.
+ */
+async function readEscrowCreateTx(client, txHash) {
+  if (typeof txHash !== 'string' || !TX_HASH_RE.test(txHash)) return null;
+  let response;
+  try {
+    response = await client.request({ command: 'tx', transaction: txHash.toUpperCase(), binary: false, api_version: 2 });
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+  const shape = txShape(response.result);
+  const { tx, meta } = shape;
+  if (!shape.validated || !meta || meta.TransactionResult !== 'tesSUCCESS' || tx.TransactionType !== 'EscrowCreate') return null;
+  const sequence = tx.Sequence === 0 && Number.isInteger(tx.TicketSequence) ? tx.TicketSequence : tx.Sequence;
+  return { owner: tx.Account, sequence, hash: shape.hash };
 }
 
 function txShape(result) {
@@ -155,6 +223,14 @@ async function validatedCloseTime(client) {
   return closeTime;
 }
 
+/** The latest validated ledger index (for a manual transaction's LastLedgerSequence). */
+async function validatedLedgerIndex(client) {
+  const response = await client.request({ command: 'ledger', ledger_index: 'validated' });
+  const index = Number(response.result?.ledger_index ?? response.result?.ledger?.ledger_index);
+  if (!Number.isSafeInteger(index) || index < 1) throw new Error('no validated ledger index');
+  return index;
+}
+
 /**
  * Bundle the lookups behind one object so the API can be tested with a fake.
  * openClient: async () => connected xrpl.Client (Testnet only; client.js enforces it).
@@ -175,6 +251,10 @@ function createDeliveryLedger({ openClient }) {
     listEscrowsTo: (destination, opts) => withClient((c) => listEscrowsTo(c, destination, opts)),
     findEscrowOutcome: (q) => withClient((c) => findEscrowOutcome(c, q)),
     validatedCloseTime: () => withClient((c) => validatedCloseTime(c)),
+    validatedLedgerIndex: () => withClient((c) => validatedLedgerIndex(c)),
+    listEscrowsOwnedBy: (owner, opts) => withClient((c) => listEscrowsOwnedBy(c, owner, opts)),
+    accountSettings: (address) => withClient((c) => accountSettings(c, address)),
+    readEscrowCreateTx: (txHash) => withClient((c) => readEscrowCreateTx(c, txHash)),
     // The release gate's own reader (vendorVerification.fetchEscrowFacts), for confirmation.
     escrowFacts: (q) => withClient((c) => fetchEscrowFacts(c, q)),
   };
@@ -183,8 +263,12 @@ function createDeliveryLedger({ openClient }) {
 module.exports = {
   readEscrow,
   listEscrowsTo,
+  listEscrowsOwnedBy,
+  accountSettings,
+  readEscrowCreateTx,
   findEscrowOutcome,
   validatedCloseTime,
+  validatedLedgerIndex,
   createDeliveryLedger,
   xrplTimeToIso: (rippleSeconds) => new Date(xrpl.rippleTimeToUnixTime(rippleSeconds)).toISOString(),
 };

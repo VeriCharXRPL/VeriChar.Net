@@ -116,6 +116,16 @@ References: [Deposit Authorization](https://xrpl.org/docs/concepts/accounts/depo
 
 The last step of a listed need closes the loop between the donor's escrow and the Tier 2 proof-of-delivery gate: listed → funded (a donor's own matching escrow, read from the validated ledger and created after the need was published) → delivered (the vendor signs SHA-256 fingerprints of an itemized invoice and delivery records) → confirmed (the charity's linked wallet signs) → released (fulfillment custodians submit the unsigned `EscrowFinish` on their own machines) or refunded after `CancelAfter`. A charity can instead report a problem, which pauses the gift in VeriChar; there is no arbitration, and the refund window is the backstop. Each step is an audit-trail entry with Testnet explorer links. See [API-DESIGN.md](./API-DESIGN.md#delivery-confirmation-testnet).
 
+## Gift tags and donor giving (Testnet)
+
+Every need has its own permanent gift tag (an XRPL `DestinationTag`). A gift counts for a need only when its escrow carries that tag and pays that vendor the exact amount, so needs that share a vendor and price never collide. Vendors can make the ledger enforce tags with `asfRequireDest`.
+
+Donors give from their own wallet on the donor page. VeriChar prepares the unsigned `EscrowCreate`, and the donor signs it in Xaman (Xaman submits it from the donor's app) or in any other wallet. The API links the gift only after the validated ledger shows a matching escrow with the condition the request was given.
+
+Release conditions come from a pool made in advance by the two release key holders on their own computers. Each fulfillment is sealed and its key is split 2-of-2, and only the public conditions are uploaded. Each condition is used for one gift, ever. VeriChar holds no funds, keys, or fulfillments at any point.
+
+Donors follow their gifts by address ("My gifts"). Once the refund window opens, they get an unsigned `EscrowCancel` to take a gift back. See [API-DESIGN.md](./API-DESIGN.md#donors-testnet).
+
 ## Tax & Compliance Note
 
 This architecture is designed to improve the chance that contributions can be treated as gifts to a qualified 501(c)(3). It does **not** constitute legal or tax advice. A qualified tax attorney must review the final structure, acknowledgment process, and documentation package before any real-money or Mainnet deployment that claims deductibility.

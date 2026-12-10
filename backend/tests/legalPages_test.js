@@ -20,7 +20,7 @@ describe('privacy, terms, 404 and favicon', () => {
       const html = read(file);
       assert.match(html, new RegExp(`<h1>${heading}</h1>`));
       assert.match(html, /Draft — pending legal review/);
-      assert.match(html, /December 5, 2026/);
+      assert.match(html, /Effective and last updated:? (?:<b>)?December \d{1,2}, 2026/);
       assert.match(html, /mailto:VeriChar@proton\.me/);
       assert.match(html, new RegExp(`<link rel="canonical" href="https://verichar\\.net/${file.replace('.html', '')}">`));
     });

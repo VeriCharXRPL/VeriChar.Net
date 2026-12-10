@@ -27,6 +27,7 @@ const { connectClient, xrpl } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
 const { generateConditionPair } = require('../src/condition');
 const { createConditionalEscrow } = require('../src/escrow');
+const { buildNeedMemo } = require('../src/needMemo');
 const { cancelExpiredEscrow } = require('../src/escrowAutoCancel');
 const custody = require('../src/fulfillmentCustody');
 const { releaseFromPackage } = require('../src/releaseEscrow');
@@ -97,6 +98,7 @@ describe('delivery confirmation on live Testnet', { skip: !LIVE && 'set RUN_LIVE
     const pair = generateConditionPair();
     const created = await createConditionalEscrow(client, donor, {
       destination: vendor.classicAddress, amountDrops: need.totalDrops, cancelAfterSeconds, condition: pair.condition, fulfillment: pair.fulfillment,
+      destinationTag: need.destinationTag, memos: [buildNeedMemo(need.id)],
     });
     const binding = { owner: donor.classicAddress, offerSequence: created.sequence, condition: pair.condition };
     const sealed = custody.sealAndSplitForCustodians({ fulfillmentHex: pair.fulfillment, ...binding });
@@ -181,6 +183,8 @@ describe('delivery confirmation on live Testnet', { skip: !LIVE && 'set RUN_LIVE
     const linked = await link(need, escrow);
     assert.equal(linked.amountDrops, need.totalDrops);
     assert.equal(linked.condition, escrow.condition);
+    assert.equal(linked.destinationTag, need.destinationTag);
+    assert.equal(linked.matchMethod, 'destination_tag');
 
     const proof = await vendorProof(linked.id, { invoice: 'Invoice 1001: 3 blankets at 0.75 XRP', photo: 'photo bytes of the delivered blankets' });
     assert.equal(proof.status, 'pending');

@@ -176,11 +176,11 @@ The Charity Portal (`/charity`) lets a charity sign in and, once verified, list 
 | `unitPriceXrp` | Positive XRP decimal, at most 6 decimal places, converted to integer drops (1 XRP = 1,000,000 drops); `quantity × price` at most 10^17 drops (the entire XRP supply) |
 | `currency` | `XRP`. `RLUSD` returns `422 currency_unavailable`: token escrow requires the issuer's Allow Trust Line Locking flag, which the RLUSD issuer has not enabled |
 | `vendorAddress` | Classic address (EscrowCreate `Destination` is an AccountID; X-addresses are refused), different from the charity's account, never a VeriChar-controlled address |
-| `vendorDestinationTag` | Optional UInt32 |
+| `vendorDestinationTag` | Retired. Each need gets its own gift tag (below); a value returns `422 vendor_destination_tag_retired` (`null` or `""` is ignored) |
 | `cancelAfterDays` | Integer, 1–365: the window after a donor's EscrowCreate before `EscrowCancel` may return the gift |
 | `listingExpiresAt` | ISO date, more than 1 hour and at most 365 days ahead |
 
-At most 50 open needs per charity. Open needs include informational `escrowTerms` (destination, amount in drops, and `CancelAfter` in seconds since the Ripple Epoch, 2000-01-01T00:00:00Z) for a donor's own conditional escrow; nothing is built, signed, or submitted by VeriChar. `GET /v1/public/needs` returns open, unexpired needs only for charities that are `verified` with an approved public listing.
+At most 50 open needs per charity. Every need carries a `destinationTag` (its gift tag): random, unique across all needs, in 1–4294967295, assigned at creation and never editable, with `destinationTagSource` (`assigned`, `backfilled`, or `legacy_vendor_tag`). Open needs include informational `escrowTerms` (destination, `destinationTag` with `destinationTagRequired: true`, amount in drops, and `CancelAfter` in seconds since the Ripple Epoch, 2000-01-01T00:00:00Z) for a donor's own conditional escrow; VeriChar's server signs and submits nothing. `GET /v1/public/needs` returns open, unexpired needs only for charities that are `verified` with an approved public listing.
 
 The `403 compliance_closed` product doors are unchanged.
 
@@ -202,12 +202,36 @@ Builds on the Charity Portal and the Tier 2 proof-of-delivery model below. The s
 
 Rules:
 
-- **Funding match.** Amount (XRP drops), `Destination`, `DestinationTag` (when the need lists one), a `Condition`, `CancelAfter` within the need's refund terms, owner not the vendor, and the escrow created no earlier than 60 seconds before the need was published (`escrow_predates_need`; `escrow_created_time_unknown` fails closed). A `DestinationTag` per need is recommended so needs with the same vendor and amount are unambiguous.
+- **Funding match.** Amount (XRP drops), `Destination`, the need's `DestinationTag` (`escrow_missing_destination_tag`, `escrow_wrong_destination_tag`), a `Condition`, `CancelAfter` within the need's refund terms, owner not the vendor, and the escrow created no earlier than 60 seconds before the need was published (`escrow_predates_need`; `escrow_created_time_unknown` fails closed). An optional `verichar/need` memo (`application/json`, `{"needId","v":1}`) must name this need (`escrow_memo_names_other_need`, `escrow_need_memo_invalid`). Linked escrows record `matchMethod`: `destination_tag`, or `legacy_pre_tag` for an escrow created before its need had a tag. The legacy method requires all of the following: the tag was backfilled by migration 008; the escrow predates the tag; the escrow carries the old vendor tag or none; and no other non-draft need has the same vendor and amount. Otherwise the result is `legacy_escrow_ambiguous`. Release packages name the escrow's `destination_tag` and `match_method`, and `escrow:release` checks the tag against the ledger.
+- **Vendor account.** `GET /v1/deliveries/needs/{id}/vendor-account` reads the vendor's AccountRoot (`exists`, `requireDestTag` from `lsfRequireDestTag` 0x00020000, `depositAuth`) and, when the tag is not required, returns an unsigned `AccountSet { SetFlag: 1 }` (`asfRequireDest`) for the vendor's own wallet. With it on, the ledger refuses untagged gifts (`tecDST_TAG_NEEDED`, confirmed on Testnet).
 - **Evidence.** At least one itemized invoice and at least one delivery record (`receipt`, `photo`, `carrier_tracking`, `signed_delivery_note`); files are hashed on the vendor's device and never uploaded. Proofs last 24 hours and are refused within 15 minutes of `CancelAfter`.
 - **Statements.** Plain text bound to the need, escrow, condition, bundle hash, and (for decisions) the Tier 2 countersignature hash. Signed either as the only memo of a Xaman `SignIn` (`MemoType` `verichar/statement`) or as a raw `verichar_statement_v1` signature. One-time requests expire after 10 minutes.
 - **Release package.** `{ version: 1, network: "testnet", unsigned_escrow_finish }`: `Owner`, `OfferSequence`, `Condition`, and one hash-only `verichar/vendor-pod-verified` memo bound to `RENDER_GIT_COMMIT`; no `Fulfillment` and no signature. Without a valid commit hash the decision returns `503 release_preparation_unavailable` before the signature request is used.
 - **Dispute.** Freezes the gift in VeriChar (no release package, no new proof: `409 gift_disputed`). It does not stop a custodian who already holds a package and the fulfillment; the fulfillment custody is the real control. No arbitration is offered; `CancelAfter` is the refund backstop.
 - **Audit.** Each step (`escrow_linked`, `proof_submitted`, `delivery_confirmed`, `delivery_disputed`, `released`, `refunded`) is an append-only `charity_need_events` row with the actor's public account and method (`wallet` or `ledger`).
+
+## Donors (Testnet)
+
+Donors give from their own wallet. The server prepares unsigned transactions, reads the validated ledger, and stores public data only. It never signs or submits, and never holds funds, keys, or fulfillments.
+
+| Route | Who | What |
+|---|---|---|
+| `GET /v1/donor/needs` | Public | Open needs of verified, listed charities with `destinationTag`, vendor, amount, refund window, a `funded` flag, and `giving: { xaman, manual, available }` |
+| `POST /v1/donor/needs/{id}/gifts` | Public | `{ method: "xaman" \| "manual", account? }`: hold the need, take one unused release condition, and return the unsigned `EscrowCreate` (`Destination`, `DestinationTag`, `Amount`, `Condition`, `CancelAfter` = now + `cancelAfterDays`, need memo). `manual` also sets `Account` (if given) and `LastLedgerSequence` = validated ledger + 250. `xaman` returns a sign request (`submit: true`, `force_network: "TESTNET"`, expires in 10 minutes) with no `Account`, so the signer is whoever opens it |
+| `POST /v1/donor/gifts/{id}/finish` | Public | `{ txHash? }` (`manual` needs it; for `xaman` the txid comes from the signed payload). `202 { state }` while `waiting_for_signature`, `waiting_for_ledger`, `declined`, or `expired`; `201` once linked |
+| `GET /v1/donor/gifts?account=r…` | Public | "My gifts": the account's linked gifts (need, escrow, timeline, refund package) and pending requests |
+| `POST /v1/donor/escrows/{id}/refund-xaman` | Public | After `CancelAfter`, a Xaman sign request for the refund `EscrowCancel` |
+| `GET /v1/custody/conditions` | `custody:conditions` token | Pool counts: `{ total, assigned, available }` |
+| `POST /v1/custody/conditions` | `custody:conditions` token | `{ batchId, conditions }`: up to 500 public PREIMAGE-SHA-256 conditions; `{ added, duplicates, pool }` |
+
+Rules:
+
+- **Verified on the ledger, never trusted.** A gift is linked only when `tx` shows a validated, successful `EscrowCreate`. The escrow must pass the funding match above and carry the exact condition this request was given (`escrow_condition_mismatch`). What Xaman reports (`dispatched_result`) is never trusted on its own.
+- **One donor at a time.** A started request holds the need: about 15 minutes for Xaman, 25 for manual (LastLedgerSequence + 250 is about 12–21 minutes at 3–5 seconds per ledger). A second donor gets `409 need_reserved`. A funded need returns `409 need_already_funded`, a need that is not open returns `409 need_not_open`, and an empty pool returns `503 no_release_conditions`.
+- **Conditions are single-use.** Each condition is assigned to at most one request, ever, even if the request lapses. Postgres enforces this with a unique `donor_gift_requests.condition` and a trigger that refuses to unassign, reassign, or delete an assigned condition.
+- **Refund package.** `{ available, refund_window_opens_at, unsigned_escrow_cancel: { Account, Owner, OfferSequence } }`. It is offered only after `CancelAfter` for a still-funded gift, and it is never signed by VeriChar.
+- **Errors and limits.** Unknown body fields return `400 unknown_field`. Secret-looking fields (`fulfillment`, `seed`, …) return `400 secret_fields_not_accepted`. Starts share a limit of 20 per minute (`429 donor_busy`), and ledger reads share the delivery routes' 60 per minute (`429 ledger_busy`).
+- **Audit.** Each start writes a `gift_requested` row to `charity_need_events` (`actor_method` `donor`).
 
 ## Two-tier vendor verification and Mainnet readiness
 

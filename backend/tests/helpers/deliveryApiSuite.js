@@ -45,8 +45,15 @@ function createFakeLedger() {
     async listEscrowsTo(vendor) { return [...escrows.values()].filter((e) => e.destination === vendor); },
     async escrowFacts({ owner, sequence }) {
       const e = escrows.get(key(owner, sequence));
-      return e ? { owner: e.owner, sequence: e.sequence, condition: e.condition, destination: e.destination, cancel_after: e.cancelAfter } : null;
+      return e ? { owner: e.owner, sequence: e.sequence, condition: e.condition, destination: e.destination, cancel_after: e.cancelAfter,
+        ...(e.destinationTag == null ? {} : { destination_tag: e.destinationTag }) } : null;
     },
+    accounts: new Map(),
+    async accountSettings(address) { return this.accounts.get(address) || { exists: false, requireDestTag: false, depositAuth: false }; },
+    txs: new Map(),
+    ledgerIndex: 1000,
+    async validatedLedgerIndex() { return this.ledgerIndex; },
+    async readEscrowCreateTx(hash) { return this.txs.get(String(hash).toUpperCase()) || null; },
     async findEscrowOutcome({ owner, sequence }) {
       if (escrows.has(key(owner, sequence))) return { state: 'open' };
       return outcomes.get(key(owner, sequence)) || { state: 'closed_unknown' };
@@ -85,8 +92,9 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     return { status: response.status, body: await response.json() };
   };
   const rippleIn = (days) => xrpl.unixTimeToRippleTime(clock) + Math.round(days * 86400);
-  const escrowFacts = (sequence, o = {}) => ({
-    owner: donor.classicAddress, sequence, destination: vendor.classicAddress, destinationTag: null, amount: '42000000',
+  // A donor escrow on the fake ledger; it carries the target need's tag unless overridden.
+  const escrowFacts = (sequence, o = {}, forNeed = need) => ({
+    owner: donor.classicAddress, sequence, destination: vendor.classicAddress, destinationTag: forNeed ? forNeed.destinationTag : null, amount: '42000000',
     condition, cancelAfter: rippleIn(30), finishAfter: null, createTxHash: sha(`create${sequence}`).toUpperCase(),
     createdAt: new Date(clock).toISOString(), ...o,
   });
@@ -127,8 +135,8 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
   }
 
   async function fundedGift(sequence) {
-    ledger.add(escrowFacts(sequence));
     const n = await publishNeed();
+    ledger.add(escrowFacts(sequence, {}, n));
     const linked = await call('POST', `/v1/deliveries/needs/${n.id}/escrows`, { body: { owner: donor.classicAddress, sequence } });
     assert.equal(linked.status, 201, JSON.stringify(linked.body));
     return { need: n, escrow: linked.body.escrow };
@@ -229,6 +237,66 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     need.escrowId = ok.body.escrow.id;
   });
 
+  it('requires the need\'s own destination tag, and checks the need memo when present', async () => {
+    const n = await publishNeed();
+    assert.ok(Number.isInteger(n.destinationTag) && n.destinationTag >= 1 && n.destinationTag <= 4294967295);
+    assert.equal(n.escrowTerms.destinationTag, n.destinationTag);
+    assert.equal(n.escrowTerms.destinationTagRequired, true);
+    const link = (sequence) => call('POST', `/v1/deliveries/needs/${n.id}/escrows`, { body: { owner: donor.classicAddress, sequence } });
+    ledger.add(escrowFacts(61, { destinationTag: null }, n));
+    ledger.add(escrowFacts(62, { destinationTag: n.destinationTag === 1 ? 2 : n.destinationTag - 1 }, n));
+    ledger.add(escrowFacts(63, { needMemo: { needId: need.id } }, n));
+    ledger.add(escrowFacts(64, { needMemo: { invalid: true } }, n));
+    const missing = await link(61);
+    assert.deepEqual([missing.status, missing.body.error, missing.body.destinationTag], [409, 'escrow_missing_destination_tag', n.destinationTag]);
+    assert.equal((await link(62)).body.error, 'escrow_wrong_destination_tag');
+    assert.equal((await link(63)).body.error, 'escrow_memo_names_other_need');
+    assert.equal((await link(64)).body.error, 'escrow_need_memo_invalid');
+    const cands = await call('GET', `/v1/deliveries/needs/${n.id}/candidates`);
+    assert.equal(cands.body.destinationTag, n.destinationTag);
+    assert.deepEqual(cands.body.candidates, []);
+    assert.deepEqual(cands.body.refused.map((r) => `${r.sequence}:${r.reason}`).sort(),
+      ['61:escrow_missing_destination_tag', '62:escrow_wrong_destination_tag', '63:escrow_memo_names_other_need']);
+    ledger.add(escrowFacts(65, { needMemo: { needId: n.id } }, n));
+    const ok = await link(65);
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.deepEqual([ok.body.escrow.destinationTag, ok.body.escrow.matchMethod, ok.body.escrow.matchNote], [n.destinationTag, 'destination_tag', null]);
+    const view = await call('GET', `/v1/deliveries/needs/${n.id}`);
+    assert.match(view.body.gifts[0].timeline.find((st) => st.key === 'funded').note, new RegExp(`destination tag ${n.destinationTag}`));
+  });
+
+  it('legacy fallback: an untagged gift locked before the need got its tag, only when unambiguous', async () => {
+    const store = backend.charityPortalStore;
+    if (typeof store.markLegacy !== 'function') return; // Postgres: covered by the migration test
+    const unique = await publishNeed({ unitPriceXrp: '4.7' }); // 47 XRP: no other need pays this vendor this amount
+    store.markLegacy(unique.id, { destinationTagAssignedAt: clock + 60_000 });
+    ledger.add(escrowFacts(71, { destinationTag: null, amount: '47000000' }, unique));
+    const r = await call('POST', `/v1/deliveries/needs/${unique.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 71 } });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.escrow.matchMethod, 'legacy_pre_tag');
+    assert.match(r.body.escrow.matchNote, /before VeriChar gave each need its own tag/);
+
+    const shared = await publishNeed(); // 42 XRP to the same vendor as many other needs
+    store.markLegacy(shared.id, { destinationTagAssignedAt: clock + 60_000 });
+    ledger.add(escrowFacts(72, { destinationTag: null }, shared));
+    assert.equal((await call('POST', `/v1/deliveries/needs/${shared.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 72 } })).body.error, 'legacy_escrow_ambiguous');
+
+    const fresh = await publishNeed({ unitPriceXrp: '4.9' }); // tagged from the start: no fallback
+    ledger.add(escrowFacts(73, { destinationTag: null, amount: '49000000' }, fresh));
+    assert.equal((await call('POST', `/v1/deliveries/needs/${fresh.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 73 } })).body.error, 'escrow_missing_destination_tag');
+  });
+
+  it('reports the vendor account settings that make the ledger enforce the tag', async () => {
+    let r = await call('GET', `/v1/deliveries/needs/${need.id}/vendor-account`);
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.exists, r.body.requireDestTag, r.body.destinationTag], [false, false, need.destinationTag]);
+    assert.deepEqual(r.body.requireDestTx, { TransactionType: 'AccountSet', Account: vendor.classicAddress, SetFlag: 1 });
+    ledger.accounts.set(vendor.classicAddress, { exists: true, requireDestTag: true, depositAuth: false });
+    r = await call('GET', `/v1/deliveries/needs/${need.id}/vendor-account`);
+    assert.deepEqual([r.body.requireDestTag, r.body.requireDestTx], [true, null]);
+    ledger.accounts.delete(vendor.classicAddress);
+  });
+
   it('requires an invoice and delivery evidence, and never accepts files or secrets', async () => {
     assert.equal((await startProof(need.escrowId, { evidence: [evidence[1]], deliveredAt: new Date(clock).toISOString() })).body.error, 'invoice_required');
     assert.equal((await startProof(need.escrowId, { evidence: [evidence[0]], deliveredAt: new Date(clock).toISOString() })).body.error, 'delivery_evidence_required');
@@ -300,6 +368,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal(pkg.unsigned_escrow_finish.OfferSequence, 12);
     assert.equal(pkg.unsigned_escrow_finish.Condition, condition);
     assert.equal(pkg.unsigned_escrow_finish.Fulfillment, undefined);
+    assert.deepEqual([pkg.escrow.destination_tag, pkg.escrow.match_method], [need.destinationTag, 'destination_tag']);
     assert.ok(!JSON.stringify(pkg).includes(fulfillment));
     const memo = decodeAuditMemo(pkg.unsigned_escrow_finish.Memos[0]);
     assert.equal(memo.payload.event, 'vendor-pod-verified');
@@ -370,8 +439,8 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal(gift.proof.status, 'expired');
     assert.equal(gift.canConfirm, false);
 
-    ledger.add(escrowFacts(41, { cancelAfter: rippleIn(0.005) }));
     const n4 = await publishNeed();
+    ledger.add(escrowFacts(41, { cancelAfter: rippleIn(0.005) }, n4));
     const linked = await call('POST', `/v1/deliveries/needs/${n4.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 41 } });
     assert.equal(linked.status, 201);
     assert.equal((await startProof(linked.body.escrow.id)).body.error, 'refund_window_too_close');
@@ -401,7 +470,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       x2.sign(x2.last().uuid, charity);
       const token = (await c2('POST', '/v1/charity/xaman/finalize', { requestId: st.body.requestId, requestSecret: st.body.requestSecret })).body.session.token;
       const n = (await c2('POST', '/v1/charity/needs', { item: 'Cots', quantity: 10, unitPriceXrp: '4.2', vendorName: 'Lakeside Medical Supply', vendorAddress: vendor.classicAddress, description: 'Cots.', listingExpiresAt: new Date(clock + 20 * DAY).toISOString(), cancelAfterDays: 21 }, token)).body.need;
-      l2.add(escrowFacts(51));
+      l2.add(escrowFacts(51, {}, n));
       const e = (await c2('POST', `/v1/deliveries/needs/${n.id}/escrows`, { owner: donor.classicAddress, sequence: 51 })).body.escrow;
       const p = await c2('POST', `/v1/deliveries/escrows/${e.id}/proofs`, { evidence, deliveredAt: new Date(clock - 60_000).toISOString() });
       await c2('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) });
@@ -426,4 +495,4 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
 });
 }
 
-module.exports = { deliveryApiSuite, createFakeLedger };
+module.exports = { createFakeLedger, deliveryApiSuite };
