@@ -72,6 +72,7 @@ const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
 const { createDonorRoutes } = require('./donorApi');
 const { createDefaultDonorStore } = require('./donorStore');
+const { parseOracleConfig } = require('./oracleConfig');
 const { createDeliveryLedger } = require('./deliveryLedger');
 const { createXamanClient, readXamanConfig } = require('./xamanSignIn');
 const { createEmailSender, deriveEmailKey, emailHash } = require('./emailLogin');
@@ -358,6 +359,8 @@ function createApiServer({
   deliveryStore = createDefaultDeliveryStore(process.env),
   deliveryLedger = createDeliveryLedger({ openClient: openTestnetClient }),
   donorStore = createDefaultDonorStore(process.env),
+  // The two independent oracles' public keys (oracleConfig.js). [] keeps giving paused.
+  oracles = parseOracleConfig(process.env.ORACLE_PUBLIC_KEYS_JSON),
 } = {}) {
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
@@ -406,6 +409,7 @@ function createApiServer({
     xamanClient,
     now,
     donorPortalUrl: siblingPortalUrl(portalUrl, 'donate'),
+    oracles,
   });
   const handleReviewer = createReviewerRoutes({
     sendJson,
@@ -490,8 +494,10 @@ function createApiServer({
       if (await handleDeliveries(request, response, url)) return undefined;
     }
 
-    // Donors (Testnet): give from your own wallet, track gifts; release condition pool (donorApi.js).
-    if (url.pathname.startsWith('/v1/donor/') || url.pathname === '/v1/custody/conditions') {
+    // Donors (Testnet): give from your own wallet with a release lock made on your device, track
+    // gifts; sealed release kits for the oracles; the retired release condition pool (donorApi.js).
+    if (url.pathname.startsWith('/v1/donor/') || url.pathname === '/v1/custody/conditions'
+      || url.pathname.startsWith('/v1/custody/release-kits/')) {
       if (await handleDonor(request, response, url)) return undefined;
     }
 

@@ -56,7 +56,7 @@ const API_SCOPES = new Set([
   'tenant:read',
   'ledger:read',
   'applications:review',
-  // Release key holders upload public release conditions (never fulfillments).
+  // Reads the retired stage 5 release condition pool's history (counts only).
   'custody:conditions',
 ]);
 

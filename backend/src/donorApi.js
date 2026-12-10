@@ -6,19 +6,28 @@
  * and never holds funds, keys, or the release secret. The compliance_closed doors in
  * compliance.js are unchanged: VeriChar accepts no donation and submits no transaction.
  *
+ * The release lock is made on the donor's own device (whitepaper v0.9; releaseKit.js):
+ * the donor's browser makes the PREIMAGE-SHA-256 condition and fulfillment, seals the
+ * fulfillment, splits the sealing key 2-of-2, and encrypts each share to one independent
+ * oracle's public key. This API receives only the condition and those sealed, encrypted
+ * parts; it checks their public shape and stores them for the oracles. It never receives a
+ * preimage, a fulfillment, a sealing key, or a readable share, and it cannot open the kit.
+ *
  * Public:
- *   GET  /v1/donor/needs                       open needs donors can give to, with tags
- *   POST /v1/donor/needs/:needId/gifts         start a gift { method: 'xaman'|'manual', account? }
+ *   GET  /v1/donor/needs                       open needs, gift tags, and the two oracles' public keys
+ *   POST /v1/donor/needs/:needId/gifts         start a gift { method, account?, condition, sealedEnvelope, oracleShares }
  *   POST /v1/donor/gifts/:requestId/finish     link it once the ledger shows it { txHash? }
  *   GET  /v1/donor/gifts?account=r...          "my gifts": timelines and refund packages
  *   POST /v1/donor/escrows/:escrowId/refund-xaman   Xaman sign request for an EscrowCancel
- * Release key holders (bearer token with the custody:conditions scope):
- *   GET  /v1/custody/conditions                pool status (counts only)
- *   POST /v1/custody/conditions                upload public conditions { batchId, conditions }
+ *   GET  /v1/custody/release-kits/:condition   a gift's sealed release kit, for the oracles (public;
+ *                                              it opens only with both oracles' private keys)
+ * Retired (stage 5 release condition pool):
+ *   GET  /v1/custody/conditions                pool history, counts only (custody:conditions scope)
+ *   POST /v1/custody/conditions                410 release_condition_pool_retired
  *
  * A gift becomes a linked gift only when the validated ledger shows an EscrowCreate that
- * matches the need (its tag, vendor, amount, refund terms) and carries the condition this
- * request was given. Nothing a browser or Xaman reports is trusted on its own.
+ * matches the need (its tag, vendor, amount, refund terms) and carries the condition the
+ * donor's device registered. Nothing a browser or Xaman reports is trusted on its own.
  */
 
 const { randomUUID } = require('node:crypto');
@@ -26,13 +35,16 @@ const xrpl = require('xrpl');
 const { presentNeed } = require('./charityPortal');
 const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
+const { checkReleaseKitShape, CONDITION_RE } = require('./releaseKit');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
   start: new RegExp(`^/v1/donor/needs/(${UUID})/gifts$`, 'i'),
   finish: new RegExp(`^/v1/donor/gifts/(${UUID})/finish$`, 'i'),
   refundXaman: new RegExp(`^/v1/donor/escrows/(${UUID})/refund-xaman$`, 'i'),
+  releaseKit: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})$/,
 };
+const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares'];
 const TX_HASH_RE = /^[0-9A-Fa-f]{64}$/;
 const STARTS_PER_MINUTE = 20;
 // A manual transaction can be included until LastLedgerSequence; at 3-5 seconds per
@@ -42,6 +54,7 @@ const MANUAL_RESERVATION_SECONDS = 25 * 60;
 const LABELS = Object.freeze({
   network: 'XRPL Testnet only. Mainnet is disabled. Testnet XRP has no value.',
   custody: 'You give from your own wallet. VeriChar never holds your XRP, your keys, or the release secret.',
+  lock: 'Your device makes this gift\'s release lock. Its secret is sealed and split between two independent oracles before anything is sent. VeriChar never sees it.',
   how: 'Your gift is locked on the XRP Ledger, payable only to the named vendor. It is paid out only after the vendor proves delivery and the charity confirms it. If not, you can take it back once the refund window opens.',
   tag: 'Every need has its own gift tag (an XRPL destination tag). Your gift carries it, so it can match only this need.',
   tax: 'VeriChar issues no tax receipts. This is not an IRS determination.',
@@ -60,7 +73,10 @@ function createDonorRoutes({
   xamanClient = null,
   now = Date.now,
   donorPortalUrl = 'https://verichar.net/donate',
+  oracles = [],
 }) {
+  const oraclesReady = Array.isArray(oracles) && oracles.length === 2;
+  const publicOracles = oraclesReady ? oracles.map((o) => ({ id: o.id, name: o.name, keyId: o.keyId, publicKeyJwk: o.publicKeyJwk })) : [];
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const { loadNeed, linkFromLedger, giftsFor, ledgerAllowed, readObjectBody, methodNotAllowed } = shared;
 
@@ -94,10 +110,16 @@ function createDonorRoutes({
     const rows = await portalStore.listPublicNeeds({ nowMs });
     const escrows = await deliveryStore.listEscrowsForNeeds(rows.map((r) => r.id));
     const funded = new Set(escrows.filter((e) => e.status === 'funded' || e.status === 'released').map((e) => e.needId));
-    const pool = await donorStore.conditionPoolStatus();
     return sendJson(response, 200, {
       network: 'testnet',
-      giving: { xaman: Boolean(xamanClient), manual: true, available: pool.available > 0 },
+      giving: {
+        xaman: Boolean(xamanClient),
+        manual: true,
+        available: oraclesReady,
+        pausedReason: oraclesReady ? null : 'oracles_not_configured',
+        releaseLock: 'made_on_donor_device',
+        oracles: publicOracles,
+      },
       needs: rows.map((row) => ({ ...donorNeedView(row, { id: row.charity.id, name: row.charity.name }, nowMs), funded: funded.has(row.id) })),
       labels: LABELS,
     });
@@ -106,15 +128,30 @@ function createDonorRoutes({
   async function handleStart(request, response, needId) {
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
-    if (Object.keys(body).some((k) => !['method', 'account'].includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    if (Object.keys(body).some((k) => !START_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     const { method } = body;
     const account = body.account === undefined || body.account === '' ? null : body.account;
     if (!['xaman', 'manual'].includes(method)) return sendJson(response, 400, { error: 'invalid_method' });
     if (account !== null && (typeof account !== 'string' || !xrpl.isValidClassicAddress(account))) return sendJson(response, 400, { error: 'invalid_account' });
     if (method === 'xaman' && !xamanClient) return sendJson(response, 503, { error: 'xaman_not_configured' });
+    const condition = typeof body.condition === 'string' ? body.condition.toUpperCase() : '';
+    if (!CONDITION_RE.test(condition)) return sendJson(response, 400, { error: 'invalid_condition' });
+    if (!oraclesReady) return sendJson(response, 503, { error: 'oracles_not_configured' });
     const nowMs = now();
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    // The kit's public shape must name this gift and the two configured oracles. Its
+    // secrets cannot be checked here (only the oracles can open them), and do not need to
+    // be: an escrow whose kit is bad can never be finished, only refunded to the donor.
+    let kitError;
+    try {
+      kitError = await checkReleaseKitShape({ sealedEnvelope: body.sealedEnvelope, oracleShares: body.oracleShares }, {
+        condition, needId, destination: loaded.need.vendorAddress, destinationTag: loaded.need.destinationTag, amountDrops: String(loaded.need.totalDrops),
+      }, oracles);
+    } catch {
+      kitError = 'release_kit_wrong_gift';
+    }
+    if (kitError) return sendJson(response, 400, { error: kitError });
     const publicRow = (await portalStore.listPublicNeeds({ nowMs, charityId: loaded.need.applicationId })).find((n) => n.id === needId);
     if (!publicRow) return sendJson(response, 409, { error: 'need_not_open' });
     if (account === loaded.need.vendorAddress) return sendJson(response, 400, { error: 'donor_is_vendor' });
@@ -139,6 +176,9 @@ function createDonorRoutes({
     const started = await donorStore.startRequest({
       id: randomUUID(),
       needId,
+      condition,
+      sealedEnvelope: body.sealedEnvelope,
+      oracleShares: body.oracleShares,
       destination: need.vendorAddress,
       destinationTag: need.destinationTag,
       amountDrops: String(need.totalDrops),
@@ -148,13 +188,14 @@ function createDonorRoutes({
       lastLedgerSequence,
       expiresAt: nowMs + holdSeconds * 1000,
     }, nowMs);
-    if (started.conflict) return sendJson(response, started.conflict === 'need_reserved' ? 409 : 503, { error: started.conflict });
+    if (started.conflict) return sendJson(response, 409, { error: started.conflict });
     const tx = gifts.buildDonorEscrowCreate({ need, condition: started.condition, account, nowMs, lastLedgerSequence });
     await deliveryStore.logNeedEvent(needId, 'gift_requested', account || 'donor', 'donor',
       { requestId: started.id, method, destinationTag: need.destinationTag }, nowMs);
     const out = {
       network: 'testnet',
-      gift: { id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt },
+      gift: { id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt, condition: started.condition },
+      releaseKit: { url: `/v1/custody/release-kits/${started.condition}`, oracles: publicOracles.map((o) => ({ id: o.id, name: o.name, keyId: o.keyId })) },
       unsignedTx: tx,
       labels: LABELS,
     };
@@ -287,23 +328,47 @@ function createDonorRoutes({
   }
 
   async function handleConditions(request, response) {
+    // The stage 5 release condition pool is retired: conditions are made on the donor's
+    // device. History stays readable for the release key holders; nothing new is accepted.
+    if (request.method === 'POST') return sendJson(response, 410, { error: 'release_condition_pool_retired' });
+    if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
     const principal = authenticate(request);
     if (!principal) return sendJson(response, 401, { error: 'unauthorized' });
     if (!principal.scopes.includes('custody:conditions')) return sendJson(response, 403, { error: 'forbidden' });
-    if (request.method === 'GET') return sendJson(response, 200, { network: 'testnet', pool: await donorStore.conditionPoolStatus() });
-    if (request.method !== 'POST') return methodNotAllowed(response, 'GET, POST');
-    const body = await readObjectBody(request, response);
-    if (!body) return undefined;
-    const checked = gifts.validateConditionUpload(body);
-    if (checked.error) return sendJson(response, 400, { error: checked.error });
-    const result = await donorStore.addConditions(checked.batchId, checked.conditions, principal.tenantId, now());
-    return sendJson(response, 201, { network: 'testnet', ...result, pool: await donorStore.conditionPoolStatus() });
+    return sendJson(response, 200, { network: 'testnet', pool: await donorStore.conditionPoolStatus() });
+  }
+
+  /**
+   * A gift's sealed release kit, for the oracles. Public on purpose: the envelope opens only
+   * with the sealing key, and each key share only with its own oracle's private key.
+   */
+  async function handleReleaseKit(response, condition) {
+    const kit = await donorStore.getReleaseKit(condition.toUpperCase());
+    if (!kit) return sendJson(response, 404, { error: 'release_kit_not_found' });
+    return sendJson(response, 200, {
+      network: 'testnet',
+      version: 1,
+      made_on: 'donor_device',
+      gift: {
+        id: kit.giftId, needId: kit.needId, status: kit.status, escrowId: kit.escrowId, createTxHash: kit.createTxHash,
+        destination: kit.destination, destinationTag: kit.destinationTag, amountDrops: kit.amountDrops, createdAt: kit.createdAt,
+      },
+      condition: kit.condition,
+      sealedEnvelope: kit.sealedEnvelope,
+      oracleShares: kit.oracleShares,
+      note: 'Sealed on the donor\'s device. The envelope opens only when both oracles open their own key share with their own private key. VeriChar cannot open it.',
+    });
   }
 
   return async function handleDonor(request, response, url) {
     const path = url.pathname;
     try {
       if (path === '/v1/custody/conditions') return await handleConditions(request, response), true;
+      const kitMatch = ROUTES.releaseKit.exec(path);
+      if (kitMatch) {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        return await handleReleaseKit(response, kitMatch[1]), true;
+      }
       if (path === '/v1/donor/needs') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleNeeds(response), true;

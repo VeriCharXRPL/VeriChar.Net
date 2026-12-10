@@ -646,6 +646,7 @@ function createDeliveryRoutes({
         condition: escrow.condition,
         destination: escrow.destination,
         destination_tag: escrow.destinationTag,
+        amount_drops: String(escrow.amountDrops),
         match_method: escrow.matchMethod || 'destination_tag',
         cancel_after: escrow.cancelAfter,
         refund_window_opens_at: new Date(xrpl.rippleTimeToUnixTime(escrow.cancelAfter)).toISOString(),
