@@ -53,6 +53,28 @@ function createFakeXamanClient() {
         websocketUrl: `wss://xumm.app/sign/${uuid}`,
       };
     },
+    /** Transaction sign request (xamanSignIn.createPayload). Nothing is signed here. */
+    async createPayload(body) {
+      const uuid = randomUUID();
+      created.push({ uuid, body });
+      payloads.set(uuid, {
+        meta: { exists: true, uuid, resolved: false, signed: false, cancelled: false, expired: false, app_opened: false },
+        payload: { tx_type: body.txjson.TransactionType, request_json: body.txjson },
+        response: { hex: null, account: null, txid: null },
+      });
+      return {
+        uuid,
+        signUrl: `https://xumm.app/sign/${uuid}`,
+        qrUrl: `https://xumm.app/sign/${uuid}_q.png`,
+        websocketUrl: `wss://xumm.app/sign/${uuid}`,
+      };
+    },
+    /** The donor signed in Xaman and Xaman submitted it: Xaman reports a txid and account. */
+    signTx(uuid, { txid, account, dispatched = 'tesSUCCESS' }) {
+      const p = payloads.get(uuid);
+      Object.assign(p.meta, { resolved: true, signed: true, app_opened: true });
+      p.response = { hex: null, account, txid, dispatched_result: dispatched };
+    },
     async getPayload(uuid) {
       const p = payloads.get(uuid);
       if (!p) throw Object.assign(new Error('xaman_error'), { code: 'xaman_error' });
