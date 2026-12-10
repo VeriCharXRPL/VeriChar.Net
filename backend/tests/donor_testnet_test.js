@@ -9,8 +9,8 @@
  * The donor's wallet is simulated by signing locally with a Testnet key held only by this
  * test; the API never sees it. The API prepares unsigned transactions only.
  *
- * 0. The pre-made release-condition pool is retired. This test no longer loads
- *    custodyConditions.js, and it does not generate or upload a pool batch.
+ * 0. Pool: the release key holders generate a batch with the custody:conditions tool
+ *    (sealed v2 envelopes, 2-of-2 key shares) and upload only the public conditions.
  * 1. Gift tag enforcement: the vendor turns on "require destination tag" with the
  *    unsigned AccountSet from the vendor-account route; an untagged EscrowCreate to the
  *    vendor then fails on the ledger with tecDST_TAG_NEEDED.
@@ -30,7 +30,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { connectClient, xrpl } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
-const cc = require('five-bells-condition');
+const { generateBatch, uploadBatch } = require('../src/custodyConditions');
 const { fulfillmentFromEnv, releaseFromPackage } = require('../src/releaseEscrow');
 const { readNeedMemo } = require('../src/needMemo');
 const { signStatement } = require('../src/signStatement');
@@ -150,10 +150,12 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     assert.equal(session.status, 201);
     token = session.body.session.token;
 
-    // The pre-made release-condition pool is retired, so this test no longer generates
-    // or uploads a batch. The untagged-gift check below uses a throwaway condition
-    // made here, which the ledger refuses before any pool or release is involved.
+    // 0. The release key holders' batch: public conditions uploaded, secrets stay in files.
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-donor-live-'));
+    batchDir = path.join(tmp, 'batch');
+    generateBatch({ count: 3, out: batchDir, batchId: 'live-testnet' });
+    const up = await uploadBatch({ dir: batchDir, apiUrl: base, token: CUSTODY_TOKEN });
+    assert.equal(up.added, 3);
   });
 
   after(async () => {
@@ -184,7 +186,7 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const untagged = await walletSignAndSubmit(client, donor, {
       TransactionType: 'EscrowCreate', Destination: vendor.classicAddress, Amount: String(need.totalDrops),
       CancelAfter: xrpl.unixTimeToRippleTime(Date.now()) + 3600,
-      Condition: new cc.PreimageSha256().setPreimage(randomBytes(32)).getConditionBinary().toString('hex').toUpperCase(),
+      Condition: JSON.parse(fs.readFileSync(path.join(batchDir, 'conditions.json'), 'utf8')).conditions[2],
     });
     assert.equal(untagged.result, 'tecDST_TAG_NEEDED');
     hashes.untagged_escrow_create_refused = untagged.hash;
