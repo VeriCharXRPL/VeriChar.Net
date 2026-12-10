@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "pretest": "node src/oracleRuleBook.js check && node src/oracleMemo.js",
     "test": "node --test tests/*.js",
     "db:migrate": "node src/migrate.js",
     "irs:sync": "node src/syncIrsRegistry.js",
@@ -19,7 +20,9 @@
     "reviewer:token": "node src/createReviewerToken.js",
     "statement:sign": "node src/signStatement.js",
     "escrow:release": "node src/releaseEscrow.js",
-    "custody:conditions": "node src/custodyConditions.js"
+    "custody:conditions": "node src/custodyConditions.js",
+    "oracle:rules": "node src/oracleRuleBook.js",
+    "oracle:memo-sizes": "node src/oracleMemo.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
