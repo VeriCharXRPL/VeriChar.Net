@@ -139,9 +139,13 @@ function createXamanClient({ apiKey, apiSecret, fetchImpl = fetch, endpoint = XA
     return json;
   }
 
-  return {
+  const client = {
     async createSignIn({ message, returnUrl, instruction, memoType }) {
-      const json = await call('POST', 'payload', signInPayloadBody({ message, returnUrl, instruction, memoType }));
+      return client.createPayload(signInPayloadBody({ message, returnUrl, instruction, memoType }));
+    },
+    /** Any prepared payload body (stage 5: a donor's EscrowCreate or EscrowCancel). */
+    async createPayload(body) {
+      const json = await call('POST', 'payload', body);
       const uuid = json.uuid;
       const always = json.next && json.next.always;
       const qr = json.refs && json.refs.qr_png;
@@ -163,6 +167,7 @@ function createXamanClient({ apiKey, apiSecret, fetchImpl = fetch, endpoint = XA
       try { return await call('DELETE', `payload/${uuid}`); } catch { return null; }
     },
   };
+  return client;
 }
 
 /**
