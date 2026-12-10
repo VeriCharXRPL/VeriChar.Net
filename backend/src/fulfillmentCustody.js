@@ -299,7 +299,7 @@ function custodyAuditData({ envelope, keyShares } = {}) {
     owner: envelope.owner,
     shareCommitments: keyShares.map((s) => sha256Hex(canonicalize(s))),
     threshold: keyShares[0].threshold,
-    v: ENVELOPE_VERSION,
+    v: envelope.v,
   };
 }
 
