@@ -193,7 +193,7 @@ Public datasets: `npm run registry:sync [-- --datasets ofac_sdn,pub78,auto_revoc
 
 The last step of a listed need. Open in the charity portal's **Deliveries** tab and on the vendor page (`/vendor`, not indexed).
 
-1. **Funded.** A donor locks the gift with their own conditional `EscrowCreate` (vendor as `Destination`, the need's exact amount, a `Condition`, and `CancelAfter`). Anyone can link it to the need; the API reads it from the validated ledger and accepts it only if every term matches, including that the escrow was created after the need was published (60 seconds of clock skew allowed; unknown creation time fails closed). Listing a `vendorDestinationTag` on each need is recommended: without one, two needs with the same vendor and amount cannot be told apart on the ledger.
+1. **Funded.** A donor locks the gift with their own conditional `EscrowCreate` (vendor as `Destination`, the need's **gift tag** as `DestinationTag`, the need's exact amount, a `Condition`, and `CancelAfter`). Donors can do this from the donor page (below) or with any wallet. Anyone can link it to the need; the API reads it from the validated ledger and accepts it only if every term matches, including the gift tag and that the escrow was created after the need was published (60 seconds of clock skew allowed; unknown creation time fails closed).
 2. **Delivered.** The vendor picks the itemized invoice and delivery records (receipt, photo, carrier tracking, or signed delivery note). The files are hashed in the browser and never uploaded; only their SHA-256 fingerprints are shared. The vendor signs a statement naming that bundle with the escrow `Destination`'s key: one tap in Xaman, or `WALLET_SEED=<testnet seed> npm run statement:sign -- '<statement>'` and paste the JSON. A proof is valid for 24 hours and is refused within 15 minutes of `CancelAfter`.
 3. **Confirmed or disputed.** The charity reviews the fingerprints (and can check a file it received against them on its own device), then confirms or reports a problem with its linked wallet. An email session can follow deliveries but cannot decide. A confirmation runs the Tier 2 proof-of-delivery gate against validated-ledger facts and returns a **release package**: an unsigned `EscrowFinish` with a hash-only `verichar/vendor-pod-verified` memo and no fulfillment. A dispute pauses the gift: no release is prepared and no new proof is accepted. VeriChar does not decide disputes; if the gift is not paid out, the donor can be refunded once `CancelAfter` passes.
 4. **Released or refunded.** The fulfillment custodians release on their own computers (below). Anyone can then record the payout or the refund with **Check the ledger**; the API reads the result from the validated ledger.
@@ -212,6 +212,34 @@ FINISHER_SEED=<testnet seed> ESCROW_ENVELOPE_FILE=envelope.json \
 
 The tool checks the package (Testnet `EscrowFinish`, one VeriChar memo, no fulfillment), checks the fulfillment against the escrow's `Condition`, re-reads the escrow from the validated ledger, refuses after `CancelAfter`, signs locally, submits, and prints the transaction hash and explorer link. Handing key shares between custodians happens outside VeriChar.
 
+### Gift tags and giving from the donor's wallet (Testnet)
+
+**Gift tags.** Every need gets its own random, permanent gift tag (an XRPL destination tag, 1 to 4294967295) when it is created. Charities cannot choose or change it. A gift counts for a need only if its `EscrowCreate` carries that tag, so two needs with the same vendor and amount can always be told apart. Gifts also carry a `verichar/need` memo (`application/json`, `{"needId":"…","v":1}`); a memo that names another need is refused, and a missing memo is allowed. The charity portal, the vendor page, and the donor page show the tag. On the vendor page, vendors can turn on the ledger's "require destination tag" setting (`AccountSet` with `SetFlag: 1`, `asfRequireDest`), signed in their own wallet. After that, the ledger itself refuses untagged gifts with `tecDST_TAG_NEEDED`.
+
+*Older gifts.* Migration `008_need_destination_tags.sql` gives every existing need a tag. If a need already listed a vendor destination tag, it keeps it when that tag is unique. An escrow made before its need had a tag can still be linked, but only under all of these conditions: the escrow predates the tag, it carries the old vendor tag (or none), and no other need pays the same vendor the same amount. Such gifts are labeled "locked before gift tags" everywhere they appear. Anything else fails closed with `legacy_escrow_ambiguous`.
+
+**Donor page** (`/donate`, not indexed). Donors browse open needs, then give from their own wallet:
+
+- **Xaman:** the API creates a Xaman sign request (Testnet only, expires in 10 minutes). The donor signs on their phone and Xaman submits it from the donor's app.
+- **Another wallet:** the page shows the unsigned `EscrowCreate` (with `LastLedgerSequence` set to the validated ledger + 250, about 12 to 21 minutes). The donor signs and submits it, then pastes the transaction hash.
+
+In both cases the API links the gift only after it reads a matching `EscrowCreate` on the validated ledger, with the gift tag and the release condition this request was given. While a donor is signing, the need is held for them (about 15 minutes for Xaman, 25 for another wallet); a second donor gets `need_reserved`. **My gifts** lists a donor's gifts by address (remembered only in that browser), with the timeline and explorer links. Once the refund window opens, it also offers an unsigned `EscrowCancel` refund file and a Xaman refund request.
+
+**Release conditions (pool).** VeriChar never sees a fulfillment. The two release key holders make conditions in advance on their own computers, and the API stores only the public conditions. Each condition is handed to one gift request, ever, even if that request is never signed, because once a fulfillment is revealed, any other escrow with the same condition could be finished.
+
+```sh
+# On a release key holder's computer:
+npm run custody:conditions -- generate --count 50 --out ./release-batch-2026-12
+# -> conditions.json (public), envelopes/ (sealed fulfillments), custodian-1/ and custodian-2/ (one key share each)
+# Give custodian-1/ and custodian-2/ to the two custodians, then delete them from this computer.
+CUSTODY_API_TOKEN=<token with custody:conditions> VERICHAR_API_URL=https://api.verichar.net \
+  npm run custody:conditions -- upload ./release-batch-2026-12
+```
+
+Envelopes are AES-256-GCM, bound to their condition (version 2), with the key split 2-of-2. Files are written with mode 600. The tool prints no secrets. To release a pooled gift, use `escrow:release` with `ESCROW_ENVELOPE_FILE=envelopes/<condition>.json` and both custodians' share files. If the pool is empty, giving pauses (`no_release_conditions`) until a new batch is uploaded; check it with `GET /v1/custody/conditions`.
+
+**What VeriChar does and does not do.** VeriChar's server never signs or submits a ledger transaction and never holds funds, keys, or fulfillments. With Xaman, the transaction is submitted by Xaman from the donor's app after the donor signs; the sign request itself is created with VeriChar's Xaman API key. The `compliance_closed` doors in `compliance.js` (accepting donations, submitting transactions) remain closed.
+
 Seeds: `statement:sign`, `wallet-proof:sign`, and `escrow:release` derive the key type from the seed itself (secp256k1 seeds, such as Xaman's, and ed25519 `sEd` seeds both work).
 
 ## Configuration
@@ -221,12 +249,12 @@ All settings are environment variables. See [`backend/.env.example`](./backend/.
 | Variable | Purpose | Secret |
 |---|---|---|
 | `XRPL_WS_URL` | XRPL WebSocket endpoint. Must be `wss:` and an allowlisted **Testnet** host, or the API refuses to start. | No |
-| `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. Set in the dashboard (`sync: false`); generate reviewer entries with `npm run reviewer:token -- <id>`. | Hashes only |
+| `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. Set in the dashboard (`sync: false`); generate reviewer entries with `npm run reviewer:token -- <id>`. Release key holders need a token with the `custody:conditions` scope to upload release conditions. | Hashes only |
 | `API_CORS_ORIGINS` | Exact HTTPS origins allowed to call the API from a browser. | No |
 | `DATABASE_URL`, `DATABASE_SSL` | PostgreSQL connection (TLS with certificate verification by default). | Yes |
 | `APPLICATION_DATA_KEY` | 32-byte hex key for AES-256-GCM encryption of applicant data. | Yes |
 | `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile server secret for the intake form and the Charity Portal email-code form. | Yes |
-| `XAMAN_API_KEY`, `XAMAN_API_SECRET` | Optional. Xaman Developer Console app credentials for one-tap Charity Portal sign-in. Both or neither; unset = manual signature flow only. | Yes |
+| `XAMAN_API_KEY`, `XAMAN_API_SECRET` | Optional. Xaman Developer Console app credentials for one-tap sign-in and signing (charities, vendors, and donors). Both or neither; unset = manual signature flow only (donors then use "Another wallet"). | Yes |
 | `CHARITY_PORTAL_URL` | Optional. Where Xaman returns the phone after signing (default `https://verichar.net/charity`). | No |
 | `EMAIL_PROVIDER`, `EMAIL_FROM`, `CLOUDFLARE_EMAIL_ACCOUNT_ID`, `CLOUDFLARE_EMAIL_API_TOKEN` | Optional. Charity Portal email sign-in codes. Off unless `EMAIL_PROVIDER=cloudflare`; `log` is for local development only. | Token: yes |
 | `VENDOR_POD_TRUSTED_RECEIVERS_JSON` | Optional. Extra receiving organizations or independent verifiers allowed to countersign proof of delivery. The charity that listed a need is always allowed for its own deliveries. | No |
