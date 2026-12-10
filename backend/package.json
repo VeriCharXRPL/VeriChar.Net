@@ -18,7 +18,8 @@
     "wallet-proof:sign": "node src/signWalletProof.js",
     "reviewer:token": "node src/createReviewerToken.js",
     "statement:sign": "node src/signStatement.js",
-    "escrow:release": "node src/releaseEscrow.js"
+    "escrow:release": "node src/releaseEscrow.js",
+    "custody:conditions": "node src/custodyConditions.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
