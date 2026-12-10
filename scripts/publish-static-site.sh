@@ -74,6 +74,10 @@ cp "$root/charity.html" "$dest/charity/index.html"
 cp "$root/vendor.html" "$dest/vendor.html"
 mkdir -p "$dest/vendor"
 cp "$root/vendor.html" "$dest/vendor/index.html"
+# Donor giving and "my gifts" (Testnet, noindex): served at /donate.html and /donate (directory index).
+cp "$root/donate.html" "$dest/donate.html"
+mkdir -p "$dest/donate"
+cp "$root/donate.html" "$dest/donate/index.html"
 # Reviewer workspace (noindex, not in the sitemap): /review.html and /review.
 cp "$root/review.html" "$dest/review.html"
 mkdir -p "$dest/review"
