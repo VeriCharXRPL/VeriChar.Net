@@ -55,33 +55,69 @@ const DISPUTE_REASON_LABELS = Object.freeze({
 const explorerTx = (hash) => (hash ? `${EXPLORER_TX}${hash}` : null);
 const rippleToIso = (seconds) => (Number.isInteger(seconds) ? new Date(xrpl.rippleTimeToUnixTime(seconds)).toISOString() : null);
 
-/**
- * Does this ledger escrow fund this need exactly? Returns null or a reason code.
- * @param {object} facts deliveryLedger.readEscrow result
- * @param {object} need stored need record
- */
 // Ledger close times are rounded (close time resolution); allow a minute of skew.
 const PUBLISH_SKEW_MS = 60_000;
+const LEGACY_SOURCES = Object.freeze(['backfilled', 'legacy_vendor_tag']);
+const LEGACY_MATCH_NOTE = 'Matched without this need\'s tag: the gift was locked before VeriChar gave each need its own tag, and no other need has the same vendor and amount.';
 
-function escrowMismatch(facts, need) {
-  if (!facts) return 'escrow_not_found';
-  if (typeof facts.amount !== 'string') return 'escrow_not_xrp';
-  if (facts.destination !== need.vendorAddress) return 'escrow_wrong_vendor';
-  const tag = need.vendorDestinationTag == null ? null : Number(need.vendorDestinationTag);
-  if ((facts.destinationTag ?? null) !== tag) return 'escrow_wrong_destination_tag';
-  if (facts.amount !== String(need.totalDrops)) return 'escrow_amount_mismatch';
-  if (!facts.condition) return 'escrow_has_no_condition';
-  if (!Number.isInteger(facts.cancelAfter)) return 'escrow_missing_cancel_after';
-  if (facts.owner === need.vendorAddress) return 'escrow_owner_is_vendor';
+/**
+ * The documented fallback for gifts made before tags existed: a need that got its tag
+ * from migration 008 may accept an escrow created BEFORE that tag was assigned, if the
+ * escrow carries what the need asked for at the time (its old vendor tag, or none).
+ * The caller must also prove no other need shares the vendor and amount (ambiguity).
+ */
+function legacyPreTagEligible(facts, need) {
+  if (!LEGACY_SOURCES.includes(need.destinationTagSource)) return false;
+  const assignedMs = Date.parse(need.destinationTagAssignedAt || '');
+  const createdMs = Date.parse(facts.createdAt || '');
+  if (!Number.isFinite(assignedMs) || !Number.isFinite(createdMs) || createdMs >= assignedMs) return false;
+  const oldTag = need.vendorDestinationTag == null ? null : Number(need.vendorDestinationTag);
+  return (facts.destinationTag ?? null) === oldTag;
+}
+
+/**
+ * Does this ledger escrow fund this need exactly? The need's DestinationTag is required;
+ * vendor (Destination) and amount are extra checks, then condition, refund terms, memo,
+ * and creation time.
+ * @param {object} facts deliveryLedger.readEscrow result
+ * @param {object} need stored need record
+ * @param {{ legacyAmbiguous?: boolean }} [opts] another need shares this vendor and amount
+ * @returns {{ reason: string|null, method: 'destination_tag'|'legacy_pre_tag'|null }}
+ */
+function matchEscrow(facts, need, { legacyAmbiguous = false } = {}) {
+  const no = (reason) => ({ reason, method: null });
+  if (!facts) return no('escrow_not_found');
+  if (typeof facts.amount !== 'string') return no('escrow_not_xrp');
+  if (facts.destination !== need.vendorAddress) return no('escrow_wrong_vendor');
+  let method = null;
+  if (Number.isInteger(need.destinationTag) && facts.destinationTag === need.destinationTag) {
+    method = 'destination_tag';
+  } else if (legacyPreTagEligible(facts, need)) {
+    if (legacyAmbiguous) return no('legacy_escrow_ambiguous');
+    method = 'legacy_pre_tag';
+  } else {
+    return no(facts.destinationTag == null ? 'escrow_missing_destination_tag' : 'escrow_wrong_destination_tag');
+  }
+  if (facts.needMemo && facts.needMemo.invalid) return no('escrow_need_memo_invalid');
+  if (facts.needMemo && facts.needMemo.needId !== need.id) return no('escrow_memo_names_other_need');
+  if (facts.amount !== String(need.totalDrops)) return no('escrow_amount_mismatch');
+  if (!facts.condition) return no('escrow_has_no_condition');
+  if (!Number.isInteger(facts.cancelAfter)) return no('escrow_missing_cancel_after');
+  if (facts.owner === need.vendorAddress) return no('escrow_owner_is_vendor');
   const latest = xrpl.unixTimeToRippleTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;
-  if (facts.cancelAfter > latest) return 'escrow_cancel_after_beyond_terms';
+  if (facts.cancelAfter > latest) return no('escrow_cancel_after_beyond_terms');
   // A gift for this need cannot predate it: an older escrow with the same amount and vendor
   // belongs to something else. Fail closed when the ledger gives no creation time.
   const createdMs = Date.parse(facts.createdAt || '');
-  if (!Number.isFinite(createdMs)) return 'escrow_created_time_unknown';
+  if (!Number.isFinite(createdMs)) return no('escrow_created_time_unknown');
   const publishedMs = Date.parse(need.publishedAt || need.createdAt || '');
-  if (!Number.isFinite(publishedMs) || createdMs < publishedMs - PUBLISH_SKEW_MS) return 'escrow_predates_need';
-  return null;
+  if (!Number.isFinite(publishedMs) || createdMs < publishedMs - PUBLISH_SKEW_MS) return no('escrow_predates_need');
+  return { reason: null, method };
+}
+
+/** Reason code, or null when the escrow funds the need (see matchEscrow). */
+function escrowMismatch(facts, need, opts) {
+  return matchEscrow(facts, need, opts).reason;
 }
 
 /** Evidence must include an itemized invoice AND a proof of delivery (dual verification). */
@@ -142,6 +178,8 @@ function presentEscrow(escrow) {
     sequence: escrow.sequence,
     destination: escrow.destination,
     destinationTag: escrow.destinationTag,
+    matchMethod: escrow.matchMethod || 'destination_tag',
+    matchNote: escrow.matchMethod === 'legacy_pre_tag' ? LEGACY_MATCH_NOTE : null,
     amountDrops: escrow.amountDrops,
     amountXrp: dropsToXrpString(escrow.amountDrops),
     condition: escrow.condition,
@@ -173,13 +211,16 @@ function giftTimeline({ need, escrow, proof, nowMs = Date.now() }) {
 
   step('listed', 'Listed', 'done', { at: need.publishedAt || need.createdAt, note: 'The charity published this need on VeriChar.' });
   if (!escrow) {
-    step('funded', 'Funded', 'current', { note: 'Waiting for a donor. A gift is locked on the XRP Ledger, payable only to the vendor.' });
+    step('funded', 'Funded', 'current', { note: `Waiting for a donor. A gift is locked on the XRP Ledger, payable only to the vendor, with destination tag ${need.destinationTag}.` });
     for (const [key, label] of [['delivered', 'Delivered'], ['confirmed', 'Confirmed'], ['released', 'Paid to vendor']]) step(key, label, 'upcoming');
     return steps;
   }
   step('funded', 'Funded', 'done', {
     at: escrow.linkedAt, txHash: escrow.createTxHash, explorerUrl: explorerTx(escrow.createTxHash),
-    note: 'A donor locked the gift on the XRP Ledger, payable only to the vendor. VeriChar never holds it.',
+    note: escrow.matchMethod === 'legacy_pre_tag'
+      ? `A donor locked the gift on the XRP Ledger, payable only to the vendor. VeriChar never holds it. ${LEGACY_MATCH_NOTE}`
+      : `A donor locked the gift on the XRP Ledger, payable only to the vendor, with destination tag ${escrow.destinationTag}. VeriChar never holds it.`,
+    destinationTag: escrow.destinationTag,
   });
 
   const closed = escrow.status === 'released' || escrow.status === 'refunded';
@@ -254,8 +295,11 @@ module.exports = {
   SIGNATURE_REQUEST_TTL_SECONDS,
   EVIDENCE_LABELS,
   DISPUTE_REASON_LABELS,
+  LEGACY_MATCH_NOTE,
   explorerTx,
   escrowMismatch,
+  matchEscrow,
+  legacyPreTagEligible,
   evidencePolicyReason,
   proofStatus,
   presentProof,
