@@ -70,6 +70,8 @@ const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charity
 const { createCharityPortalRoutes } = require('./charityPortalApi');
 const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
+const { createDonorRoutes } = require('./donorApi');
+const { createDefaultDonorStore } = require('./donorStore');
 const { createDeliveryLedger } = require('./deliveryLedger');
 const { createXamanClient, readXamanConfig } = require('./xamanSignIn');
 const { createEmailSender, deriveEmailKey, emailHash } = require('./emailLogin');
@@ -355,6 +357,7 @@ function createApiServer({
   portalUrl = readPortalUrl(process.env),
   deliveryStore = createDefaultDeliveryStore(process.env),
   deliveryLedger = createDeliveryLedger({ openClient: openTestnetClient }),
+  donorStore = createDefaultDonorStore(process.env),
 } = {}) {
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
@@ -389,6 +392,20 @@ function createApiServer({
     vendorTrust,
     vendorPortalUrl: siblingPortalUrl(portalUrl, 'vendor'),
     charityPortalUrl: portalUrl,
+  });
+  const handleDonor = createDonorRoutes({
+    sendJson,
+    readBody,
+    authenticate: (request) => authenticate(request, tokenRecords),
+    portalStore: charityPortalStore,
+    deliveryStore,
+    donorStore,
+    resolveCharity,
+    ledger: deliveryLedger,
+    shared: handleDeliveries.shared,
+    xamanClient,
+    now,
+    donorPortalUrl: siblingPortalUrl(portalUrl, 'donate'),
   });
   const handleReviewer = createReviewerRoutes({
     sendJson,
@@ -471,6 +488,11 @@ function createApiServer({
     // Delivery confirmation (Testnet): gifts, vendor proof, charity decision (deliveryApi.js).
     if (url.pathname.startsWith('/v1/deliveries/') || url.pathname.startsWith('/v1/charity/deliveries')) {
       if (await handleDeliveries(request, response, url)) return undefined;
+    }
+
+    // Donors (Testnet): give from your own wallet, track gifts; release condition pool (donorApi.js).
+    if (url.pathname.startsWith('/v1/donor/') || url.pathname === '/v1/custody/conditions') {
+      if (await handleDonor(request, response, url)) return undefined;
     }
 
     // Charity Portal (Testnet): wallet sign-in, sessions, and itemized needs (charityPortalApi.js).

@@ -27,6 +27,7 @@ function escrowFromRow(r) {
     cancelAfter: Number(r.cancel_after),
     finishAfter: r.finish_after == null ? null : Number(r.finish_after),
     createTxHash: r.create_tx_hash,
+    matchMethod: r.match_method || 'destination_tag',
     status: r.status,
     closeTxHash: r.close_tx_hash || null,
     releasedWithConfirmedProof: r.released_with_confirmed_proof == null ? null : r.released_with_confirmed_proof === true,
@@ -105,9 +106,9 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       for (const e of escrows.values()) {
         if (e.needId === record.needId && (e.status === 'funded' || e.status === 'released')) return { conflict: 'need_already_funded' };
       }
-      const stored = { ...record, status: 'funded', closeTxHash: null, releasedWithConfirmedProof: null, closedAt: null, linkedAt: iso(nowMs) };
+      const stored = { matchMethod: 'destination_tag', ...record, status: 'funded', closeTxHash: null, releasedWithConfirmedProof: null, closedAt: null, linkedAt: iso(nowMs) };
       escrows.set(record.id, stored);
-      log(record.needId, 'escrow_linked', record.owner, 'ledger', { escrowId: record.id, txHash: record.createTxHash }, nowMs);
+      log(record.needId, 'escrow_linked', record.owner, 'ledger', { escrowId: record.id, txHash: record.createTxHash, destinationTag: stored.destinationTag, matchMethod: stored.matchMethod }, nowMs);
       return clone(stored);
     },
     async getEscrow(id) {
@@ -117,6 +118,10 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
     async findEscrowByOwnerSequence(owner, sequence) {
       for (const e of escrows.values()) if (e.owner === owner && e.sequence === sequence) return clone(e);
       return null;
+    },
+    async listEscrowsByOwner(owner) {
+      return [...escrows.values()].filter((e) => e.owner === owner)
+        .sort((a, b) => Date.parse(b.linkedAt) - Date.parse(a.linkedAt)).slice(0, 200).map(clone);
     },
     async listEscrowsForNeeds(needIds) {
       const set = new Set(needIds);
@@ -209,6 +214,10 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       r.outcome = outcome;
       return true;
     },
+    /** Append one audit event (stage 5 donor flow: gift_requested). */
+    async logNeedEvent(needId, action, actor, method, details, nowMs = now()) {
+      log(needId, action, actor, method, details, nowMs);
+    },
     async listEvents(needIds) {
       const set = new Set(needIds);
       return events.filter((e) => set.has(e.needId)).map(clone);
@@ -262,12 +271,14 @@ function createPgDeliveryStore({ pool } = {}) {
         return await inTransaction(async (client) => {
           const { rows } = await client.query(
             `INSERT INTO charity_need_escrows (id, need_id, escrow_owner, escrow_sequence, condition, destination,
-               destination_tag, amount_drops, cancel_after, finish_after, create_tx_hash, linked_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+               destination_tag, amount_drops, cancel_after, finish_after, create_tx_hash, linked_at, match_method)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
             [record.id, record.needId, record.owner, record.sequence, record.condition, record.destination,
-              record.destinationTag, record.amountDrops, record.cancelAfter, record.finishAfter, record.createTxHash, iso(nowMs)]
+              record.destinationTag, record.amountDrops, record.cancelAfter, record.finishAfter, record.createTxHash, iso(nowMs),
+              record.matchMethod || 'destination_tag']
           );
-          await logEvent(client, record.needId, 'escrow_linked', record.owner, 'ledger', { escrowId: record.id, txHash: record.createTxHash }, nowMs);
+          await logEvent(client, record.needId, 'escrow_linked', record.owner, 'ledger',
+            { escrowId: record.id, txHash: record.createTxHash, destinationTag: record.destinationTag, matchMethod: record.matchMethod || 'destination_tag' }, nowMs);
           return escrowFromRow(rows[0]);
         });
       } catch (error) {
@@ -278,6 +289,12 @@ function createPgDeliveryStore({ pool } = {}) {
     async getEscrow(id) {
       const { rows } = await getPool().query('SELECT * FROM charity_need_escrows WHERE id = $1', [id]);
       return rows[0] ? escrowFromRow(rows[0]) : null;
+    },
+    async listEscrowsByOwner(owner) {
+      const { rows } = await getPool().query(
+        'SELECT * FROM charity_need_escrows WHERE escrow_owner = $1 ORDER BY linked_at DESC LIMIT 200', [owner]
+      );
+      return rows.map(escrowFromRow);
     },
     async findEscrowByOwnerSequence(owner, sequence) {
       const { rows } = await getPool().query(
@@ -401,6 +418,9 @@ function createPgDeliveryStore({ pool } = {}) {
         [id, iso(nowMs), outcome]
       );
       return rowCount === 1;
+    },
+    async logNeedEvent(needId, action, actor, method, details, nowMs = Date.now()) {
+      await logEvent(getPool(), needId, action, actor, method, details, nowMs);
     },
     async listEvents(needIds) {
       if (!needIds.length) return [];

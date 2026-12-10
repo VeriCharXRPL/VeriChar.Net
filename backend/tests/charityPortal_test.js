@@ -45,7 +45,7 @@ describe('charity portal need validation', () => {
     assert.equal(v.unitPriceDrops, '12500000');
     assert.equal(v.totalDrops, '500000000');
     assert.equal(v.currency, 'XRP');
-    assert.equal(v.vendorDestinationTag, null);
+    assert.equal(Object.hasOwn(v, 'vendorDestinationTag'), false);
     assert.equal(v.listingExpiresAt, new Date(NOW + 30 * DAY).toISOString());
   });
 
@@ -89,11 +89,28 @@ describe('charity portal need validation', () => {
     assert.equal(code(() => portal.validateNeedInput(need(), { ...ctx, controlledAddresses: controlled })).code, 'custodial_address_rejected');
   });
 
-  it('accepts an optional UInt32 destination tag', () => {
-    assert.equal(portal.validateNeedInput(need({ vendorDestinationTag: 0xFFFFFFFF }), ctx).vendorDestinationTag, 4294967295);
-    for (const tag of [-1, 0x100000000, 1.2, '7']) {
-      assert.equal(code(() => portal.validateNeedInput(need({ vendorDestinationTag: tag }), ctx)).code, 'invalid_destination_tag');
+  it('refuses a vendor-chosen destination tag: VeriChar assigns one per need', () => {
+    for (const tag of [0, 7, 0xFFFFFFFF, '7']) {
+      assert.equal(code(() => portal.validateNeedInput(need({ vendorDestinationTag: tag }), ctx)).code, 'vendor_destination_tag_retired');
     }
+    // Empty values from an old form are ignored, not refused.
+    for (const tag of [null, '']) assert.ok(portal.validateNeedInput(need({ vendorDestinationTag: tag }), ctx));
+  });
+
+  it('allocates destination tags in 1..4294967295', () => {
+    assert.equal(portal.allocateDestinationTag(() => 1), 1);
+    for (let i = 0; i < 200; i += 1) assert.ok(portal.isDestinationTag(portal.allocateDestinationTag()));
+    for (const bad of [0, -1, 0x100000000, 1.5, '9']) assert.equal(portal.isDestinationTag(bad), false);
+  });
+
+  it('shows the need tag in the public view and in the escrow terms', () => {
+    const record = { id: 'n1', applicationId: 'a1', status: 'open', item: 'Cots', quantity: 1, unitPriceDrops: '1000000', totalDrops: '1000000',
+      currency: 'XRP', vendorName: 'Sample Vendor', vendorAddress: 'rH1K1fcekQYN6ncdcayNY2WjHfGsB7f7ee', destinationTag: 3141592653,
+      destinationTagSource: 'assigned', description: 'd', listingExpiresAt: new Date(Date.now() + 86400000).toISOString(), cancelAfterDays: 7 };
+    const view = portal.presentNeed(record);
+    assert.equal(view.destinationTag, 3141592653);
+    assert.equal(view.escrowTerms.destinationTag, 3141592653);
+    assert.equal(view.escrowTerms.destinationTagRequired, true);
   });
 
   it('bounds the escrow CancelAfter window and the listing expiry', () => {

@@ -6,6 +6,7 @@
  * Public (anyone; the vendor proves itself by signing with the escrow Destination key):
  *   GET  /v1/deliveries/needs/:needId              need, its gifts, proofs, and timeline
  *   GET  /v1/deliveries/needs/:needId/candidates   unlinked ledger escrows that fund it exactly
+ *   GET  /v1/deliveries/needs/:needId/vendor-account   vendor account settings (RequireDest)
  *   POST /v1/deliveries/needs/:needId/escrows      link a donor escrow { owner, sequence }
  *   POST /v1/deliveries/escrows/:escrowId/check    re-read the ledger (released / refunded)
  *   POST /v1/deliveries/escrows/:escrowId/proofs   vendor starts a proof { evidence, deliveredAt }
@@ -40,6 +41,7 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const ROUTES = {
   need: new RegExp(`^/v1/deliveries/needs/(${UUID})$`, 'i'),
   candidates: new RegExp(`^/v1/deliveries/needs/(${UUID})/candidates$`, 'i'),
+  vendorAccount: new RegExp(`^/v1/deliveries/needs/(${UUID})/vendor-account$`, 'i'),
   link: new RegExp(`^/v1/deliveries/needs/(${UUID})/escrows$`, 'i'),
   check: new RegExp(`^/v1/deliveries/escrows/(${UUID})/check$`, 'i'),
   proofs: new RegExp(`^/v1/deliveries/escrows/(${UUID})/proofs$`, 'i'),
@@ -157,6 +159,19 @@ function createDeliveryRoutes({
     return byNeed;
   }
 
+  /**
+   * Match an escrow to a need (deliveryConfirmation.matchEscrow). The legacy fallback is
+   * allowed only when no other need pays the same vendor the same amount.
+   */
+  async function matchFor(facts, need) {
+    let legacyAmbiguous = false;
+    if (facts && delivery.legacyPreTagEligible(facts, need)) {
+      const peers = await portalStore.listNeedsByVendorAmount(need.vendorAddress, need.totalDrops);
+      legacyAmbiguous = peers.some((n) => n.id !== need.id);
+    }
+    return delivery.matchEscrow(facts, need, { legacyAmbiguous });
+  }
+
   // ------------------------------------------------------------- public reads
 
   async function handleNeedRead(response, needId) {
@@ -186,19 +201,54 @@ function createDeliveryRoutes({
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
     const candidates = [];
+    const refused = [];
+    // Escrows carrying another need's tag belong to that need: not shown as refused here.
+    const peerTags = new Set((await portalStore.listNeedsByVendorAmount(loaded.need.vendorAddress, loaded.need.totalDrops))
+      .filter((n) => n.id !== loaded.need.id).map((n) => n.destinationTag));
     for (const facts of found) {
-      if (delivery.escrowMismatch(facts, loaded.need)) continue;
       if (await deliveryStore.findEscrowByOwnerSequence(facts.owner, facts.sequence)) continue;
+      const match = await matchFor(facts, loaded.need);
+      if (match.reason) {
+        // Same vendor and amount but not usable: say why (for example, no destination tag).
+        if (facts.amount === String(loaded.need.totalDrops) && !peerTags.has(facts.destinationTag) && ['escrow_missing_destination_tag', 'escrow_wrong_destination_tag',
+          'legacy_escrow_ambiguous', 'escrow_memo_names_other_need'].includes(match.reason)) {
+          refused.push({ owner: facts.owner, sequence: facts.sequence, destinationTag: facts.destinationTag, reason: match.reason,
+            createTxUrl: delivery.explorerTx(facts.createTxHash) });
+        }
+        continue;
+      }
       candidates.push({
         owner: facts.owner,
         sequence: facts.sequence,
+        destinationTag: facts.destinationTag,
+        matchMethod: match.method,
         amountDrops: facts.amount,
         refundWindowOpensAt: new Date(xrpl.rippleTimeToUnixTime(facts.cancelAfter)).toISOString(),
         createTxHash: facts.createTxHash,
         createTxUrl: delivery.explorerTx(facts.createTxHash),
       });
     }
-    return sendJson(response, 200, { network: 'testnet', candidates });
+    return sendJson(response, 200, { network: 'testnet', destinationTag: loaded.need.destinationTag, candidates, refused: refused.slice(0, 10) });
+  }
+
+  async function handleVendorAccount(response, needId) {
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    if (!ledgerAllowed(response)) return undefined;
+    let settings;
+    try {
+      settings = await ledger.accountSettings(loaded.need.vendorAddress);
+    } catch {
+      return sendJson(response, 502, { error: 'testnet_unavailable' });
+    }
+    return sendJson(response, 200, {
+      network: 'testnet',
+      address: loaded.need.vendorAddress,
+      destinationTag: loaded.need.destinationTag,
+      ...settings,
+      // AccountSet with SetFlag asfRequireDest (1); the vendor signs it in its own wallet.
+      requireDestTx: settings.requireDestTag ? null : { TransactionType: 'AccountSet', Account: loaded.need.vendorAddress, SetFlag: 1 },
+    });
   }
 
   // ------------------------------------------------------------- public writes
@@ -213,15 +263,31 @@ function createDeliveryRoutes({
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     if (!ledgerAllowed(response)) return undefined;
+    const out = await linkFromLedger(loaded, owner, sequence);
+    return sendJson(response, out.status, out.body);
+  }
+
+  /**
+   * Read one escrow from the validated ledger, match it to the need, and link it.
+   * Shared by the public link route and the donor flow (donorApi.js).
+   * @param {{ need: object }} loaded loadNeed() result
+   * @param {{ condition?: string }} [expect] the donor flow also requires its assigned condition
+   * @returns {Promise<{ status: number, body: object, escrow?: object }>}
+   */
+  async function linkFromLedger(loaded, owner, sequence, expect = {}) {
+    const needId = loaded.need.id;
     let facts;
     try {
       facts = await ledger.readEscrow({ owner, sequence });
     } catch {
-      return sendJson(response, 502, { error: 'testnet_unavailable' });
+      return { status: 502, body: { error: 'testnet_unavailable' } };
     }
-    const mismatch = delivery.escrowMismatch(facts, loaded.need);
-    if (mismatch) return sendJson(response, mismatch === 'escrow_not_found' ? 404 : 409, { error: mismatch });
+    const match = await matchFor(facts, loaded.need);
+    const mismatch = match.reason;
+    if (mismatch) return { status: mismatch === 'escrow_not_found' ? 404 : 409, body: { error: mismatch, destinationTag: loaded.need.destinationTag } };
+    if (expect.condition && facts.condition !== expect.condition) return { status: 409, body: { error: 'escrow_condition_mismatch' } };
     const result = await deliveryStore.linkEscrow({
+      matchMethod: match.method,
       id: randomUUID(),
       needId,
       owner,
@@ -234,8 +300,8 @@ function createDeliveryRoutes({
       finishAfter: facts.finishAfter,
       createTxHash: facts.createTxHash,
     }, now());
-    if (result.conflict) return sendJson(response, 409, { error: result.conflict });
-    return sendJson(response, 201, { network: 'testnet', escrow: delivery.presentEscrow(result) });
+    if (result.conflict) return { status: 409, body: { error: result.conflict } };
+    return { status: 201, body: { network: 'testnet', escrow: delivery.presentEscrow(result) }, escrow: result };
   }
 
   async function handleCheck(request, response, escrowId) {
@@ -579,6 +645,8 @@ function createDeliveryRoutes({
         sequence: escrow.sequence,
         condition: escrow.condition,
         destination: escrow.destination,
+        destination_tag: escrow.destinationTag,
+        match_method: escrow.matchMethod || 'destination_tag',
         cancel_after: escrow.cancelAfter,
         refund_window_opens_at: new Date(xrpl.rippleTimeToUnixTime(escrow.cancelAfter)).toISOString(),
       },
@@ -678,7 +746,7 @@ function createDeliveryRoutes({
     [ROUTES.charityFinish, handleCharityFinish],
   ];
 
-  return async function handleDeliveries(request, response, url) {
+  async function handleDeliveries(request, response, url) {
     const path = url.pathname;
     try {
       if (path === '/v1/charity/deliveries') {
@@ -698,6 +766,12 @@ function createDeliveryRoutes({
         await handleCandidates(response, m[1].toLowerCase());
         return true;
       }
+      m = ROUTES.vendorAccount.exec(path);
+      if (m) {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        await handleVendorAccount(response, m[1].toLowerCase());
+        return true;
+      }
       for (const [re, handler] of POSTS) {
         m = re.exec(path);
         if (!m) continue;
@@ -712,7 +786,10 @@ function createDeliveryRoutes({
       return true;
     }
     return false;
-  };
+  }
+  // Helpers the donor routes reuse, so gifts are linked and shown exactly one way.
+  handleDeliveries.shared = { loadNeed, linkFromLedger, giftsFor, ledgerAllowed, readObjectBody, methodNotAllowed };
+  return handleDeliveries;
 }
 
 module.exports = { createDeliveryRoutes, DELIVERY_LABELS: LABELS };

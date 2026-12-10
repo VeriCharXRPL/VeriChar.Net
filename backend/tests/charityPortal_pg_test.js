@@ -123,12 +123,19 @@ describe('charity portal on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
     assert.equal(pub.body.needs[0].charity.name, 'Lakeside Food Pantry');
     assert.equal(pub.body.needs[0].charity.account, charity.classicAddress);
 
+    const tag = need.body.need.destinationTag;
+    assert.ok(Number.isInteger(tag) && tag >= 1 && tag <= 4294967295, 'every need gets its own tag');
+    assert.equal(pub.body.needs[0].destinationTag, tag);
+    const retired = await call('POST', `/v1/charity/needs/${need.body.need.id}`, {
+      token, body: needBody({ vendorDestinationTag: 4294967295 }),
+    });
+    assert.equal(retired.body.error, 'vendor_destination_tag_retired');
     const max = await call('POST', `/v1/charity/needs/${need.body.need.id}`, {
-      token, body: needBody({ unitPriceXrp: '100000000000', quantity: 1, vendorDestinationTag: 4294967295 }),
+      token, body: needBody({ unitPriceXrp: '100000000000', quantity: 1 }),
     });
     assert.equal(max.status, 200);
     assert.equal(max.body.need.totalDrops, '100000000000000000');
-    assert.equal(max.body.need.vendor.destinationTag, 4294967295);
+    assert.equal(max.body.need.destinationTag, tag, 'the tag is stable across edits');
 
     assert.equal((await call('POST', `/v1/charity/needs/${need.body.need.id}/withdraw`, { token })).status, 200);
     assert.equal((await call('GET', '/v1/public/needs')).body.needs.length, 0);
@@ -182,23 +189,23 @@ describe('charity portal on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
     const appId = (await pool.query('SELECT id FROM applications LIMIT 1')).rows[0].id;
     const insertNeed = (total, currency) => pool.query(
       `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops, currency, vendor_name,
-         vendor_address, description, listing_expires_at, cancel_after_days)
-       VALUES ($1, $2, 'x', 1, 1, $3, $4, 'v', $5, 'd', now() + interval '1 day', 30) RETURNING id`,
-      [randomUUID(), appId, total, currency, vendor.classicAddress]
+         vendor_address, description, listing_expires_at, cancel_after_days, destination_tag, destination_tag_source, destination_tag_assigned_at)
+       VALUES ($1, $2, 'x', 1, 1, $3, $4, 'v', $5, 'd', now() + interval '1 day', 30, $6, 'assigned', now()) RETURNING id`,
+      [randomUUID(), appId, total, currency, vendor.classicAddress, 1000 + Math.floor(Math.random() * 1e9)]
     );
     assert.equal((await insertNeed('1', 'XRP')).rows.length, 1, 'control row is accepted');
     await assert.rejects(insertNeed('100000000000000001', 'XRP'), /check constraint/);
     await assert.rejects(insertNeed('1', 'RLUSD'), /check constraint/);
     await assert.rejects(pool.query(
       `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops, currency, vendor_name,
-         vendor_address, description, listing_expires_at, cancel_after_days)
-       VALUES ($1, $2, 'x', 1, 1, 100000000000000001, 'XRP', 'v', $3, 'd', now() + interval '1 day', 30)`,
+         vendor_address, description, listing_expires_at, cancel_after_days, destination_tag, destination_tag_source, destination_tag_assigned_at)
+       VALUES ($1, $2, 'x', 1, 1, 100000000000000001, 'XRP', 'v', $3, 'd', now() + interval '1 day', 30, 11, 'assigned', now())`,
       [randomUUID(), appId, vendor.classicAddress]
     ));
     await assert.rejects(pool.query(
       `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops, currency, vendor_name,
-         vendor_address, description, listing_expires_at, cancel_after_days)
-       VALUES ($1, $2, 'x', 1, 1, 1, 'RLUSD', 'v', $3, 'd', now() + interval '1 day', 30)`,
+         vendor_address, description, listing_expires_at, cancel_after_days, destination_tag, destination_tag_source, destination_tag_assigned_at)
+       VALUES ($1, $2, 'x', 1, 1, 1, 'RLUSD', 'v', $3, 'd', now() + interval '1 day', 30, 12, 'assigned', now())`,
       [randomUUID(), appId, vendor.classicAddress]
     ));
   });

@@ -33,6 +33,12 @@ const { canonicalize } = require('./auditMemo');
 const { xrpl } = require('./client');
 
 const ENVELOPE_VERSION = 1;
+// Version 2 envelopes belong to the release condition pool (stage 5): they are made before
+// any escrow exists, so they are bound to the condition alone. That is enough because a
+// pool condition is handed to at most one gift, ever, and its fulfillment opens only an
+// escrow with that exact Condition.
+const CONDITION_ENVELOPE_VERSION = 2;
+const CONDITION_PURPOSE = 'verichar-release-condition';
 const ALG = 'AES-256-GCM';
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
@@ -154,6 +160,11 @@ function escrowBinding({ owner, offerSequence, condition } = {}) {
   return { condition: condition.toUpperCase(), offerSequence, owner, v: ENVELOPE_VERSION };
 }
 
+function conditionBinding({ condition } = {}) {
+  assertHex(condition, 'condition');
+  return { condition: condition.toUpperCase(), purpose: CONDITION_PURPOSE, v: CONDITION_ENVELOPE_VERSION };
+}
+
 function aadFor(binding) {
   return Buffer.from(canonicalize(binding), 'utf8');
 }
@@ -162,8 +173,8 @@ function aadFor(binding) {
  * Seal a fulfillment for one escrow. Returns the envelope (safe to store) and the key
  * (secret: split it with splitSecret and wipe it with key.fill(0)).
  */
-function sealFulfillment({ fulfillmentHex, owner, offerSequence, condition, key } = {}) {
-  const binding = escrowBinding({ owner, offerSequence, condition });
+function sealFulfillment({ fulfillmentHex, owner, offerSequence, condition, key, conditionOnly = false } = {}) {
+  const binding = conditionOnly ? conditionBinding({ condition }) : escrowBinding({ owner, offerSequence, condition });
   if (!verifyFulfillmentMatchesCondition(fulfillmentHex, binding.condition)) {
     throw new Error('fulfillment does not match condition; refusing to seal');
   }
@@ -196,10 +207,12 @@ function sealFulfillment({ fulfillmentHex, owner, offerSequence, condition, key 
  * @returns {string} fulfillment hex (uppercase). Secret: never log.
  */
 function unsealFulfillment(envelope, key, expected) {
-  const binding = escrowBinding(expected);
-  if (!envelope || envelope.v !== ENVELOPE_VERSION || envelope.alg !== ALG) {
+  if (!envelope || ![ENVELOPE_VERSION, CONDITION_ENVELOPE_VERSION].includes(envelope.v) || envelope.alg !== ALG) {
     throw new Error('unsupported envelope');
   }
+  const binding = envelope.v === CONDITION_ENVELOPE_VERSION
+    ? conditionBinding({ condition: expected && expected.condition })
+    : escrowBinding(expected);
   if (!Buffer.isBuffer(key) || key.length !== KEY_BYTES) {
     throw new Error('key must be a 32-byte Buffer');
   }
@@ -241,6 +254,19 @@ function sealAndSplitForCustodians({ fulfillmentHex, owner, offerSequence, condi
   }
 }
 
+/**
+ * Pool version: seal a fulfillment bound to its condition only (no escrow exists yet),
+ * then split the key. Run on a release key holder's own machine (custody:conditions).
+ */
+function sealAndSplitConditionForCustodians({ fulfillmentHex, condition, custodians = 2, threshold = 2 } = {}) {
+  const { envelope, key } = sealFulfillment({ fulfillmentHex, condition, conditionOnly: true });
+  try {
+    return { envelope, keyShares: splitSecret(key, { shares: custodians, threshold }) };
+  } finally {
+    key.fill(0);
+  }
+}
+
 /** Recover the fulfillment from the envelope and at least `threshold` key shares. */
 function recoverFulfillment({ envelope, keyShares, owner, offerSequence, condition } = {}) {
   const key = reconstructSecret(keyShares);
@@ -273,7 +299,7 @@ function custodyAuditData({ envelope, keyShares } = {}) {
     owner: envelope.owner,
     shareCommitments: keyShares.map((s) => sha256Hex(canonicalize(s))),
     threshold: keyShares[0].threshold,
-    v: ENVELOPE_VERSION,
+    v: envelope.v,
   };
 }
 
@@ -288,6 +314,8 @@ module.exports = {
   sealFulfillment,
   unsealFulfillment,
   sealAndSplitForCustodians,
+  sealAndSplitConditionForCustodians,
+  CONDITION_ENVELOPE_VERSION,
   recoverFulfillment,
   custodyAuditData,
 };

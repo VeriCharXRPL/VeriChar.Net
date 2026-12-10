@@ -33,10 +33,17 @@
  *   its issuer has enabled Allow Trust Line Locking. RLUSD stays unavailable here until
  *   that is true for the RLUSD issuer.
  * - Destination: EscrowCreate Destination is an AccountID, so the vendor must give a
- *   classic address (an X-address is refused; an optional destination tag is separate).
+ *   classic address (an X-address is refused).
+ * - Destination tag: VeriChar assigns every need its own unique, stable DestinationTag
+ *   (UInt32, 1..4294967295). A donor's EscrowCreate carries it so the gift can be matched
+ *   to exactly one need. Tags "do not have direct on-ledger functionality" except that an
+ *   account with RequireDest (lsfRequireDestTag) refuses untagged incoming funds.
+ *   https://xrpl.org/docs/concepts/transactions/source-and-destination-tags
+ *   A vendor therefore must receive at an XRPL account it controls itself, not a hosted
+ *   (exchange) deposit address that needs its own tag: one transaction carries one tag.
  */
 
-const { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } = require('node:crypto');
+const { createHash, createHmac, hkdfSync, randomBytes, randomInt, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const { normalizeEin } = require('./irsRegistry');
 
@@ -245,11 +252,10 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
   }
   if (controlledAddresses.has(vendorAddress)) fail('custodial_address_rejected', 'vendorAddress');
 
-  let vendorDestinationTag = null;
+  // VeriChar assigns the destination tag (allocateDestinationTag); a vendor-chosen tag
+  // would collide with it, because one transaction carries one DestinationTag.
   if (input.vendorDestinationTag !== undefined && input.vendorDestinationTag !== null && input.vendorDestinationTag !== '') {
-    const tag = input.vendorDestinationTag;
-    if (!Number.isInteger(tag) || tag < 0 || tag > UINT32_MAX) fail('invalid_destination_tag', 'vendorDestinationTag');
-    vendorDestinationTag = tag;
+    fail('vendor_destination_tag_retired', 'vendorDestinationTag');
   }
 
   const cancelAfterDays = input.cancelAfterDays;
@@ -275,11 +281,22 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
     currency,
     vendorName,
     vendorAddress,
-    vendorDestinationTag,
     description,
     listingExpiresAt: new Date(expiresMs).toISOString(),
     cancelAfterDays,
   };
+}
+
+/**
+ * A random destination tag candidate (1..4294967295). Random rather than sequential so a
+ * tag reveals nothing about how many needs exist; the store retries until it is unused.
+ */
+function allocateDestinationTag(random = randomInt) {
+  return random(1, UINT32_MAX + 1);
+}
+
+function isDestinationTag(value) {
+  return Number.isInteger(value) && value >= 1 && value <= UINT32_MAX;
 }
 
 /**
@@ -291,7 +308,8 @@ function escrowTermsForNeed(need, nowMs = Date.now()) {
   const cancelAfter = nowRipple + need.cancelAfterDays * 86400;
   return {
     destination: need.vendorAddress,
-    destinationTag: need.vendorDestinationTag,
+    destinationTag: need.destinationTag,
+    destinationTagRequired: true,
     amountDrops: need.totalDrops,
     cancelAfterSeconds: need.cancelAfterDays * 86400,
     cancelAfterIfSignedNow: cancelAfter,
@@ -315,10 +333,12 @@ function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {})
     totalXrp: dropsToXrpString(record.totalDrops),
     totalDrops: record.totalDrops,
     currency: record.currency,
+    destinationTag: record.destinationTag,
+    destinationTagSource: record.destinationTagSource || 'assigned',
     vendor: {
       name: record.vendorName,
       address: record.vendorAddress,
-      destinationTag: record.vendorDestinationTag,
+      destinationTag: record.destinationTag,
     },
     description: record.description,
     listingExpiresAt: record.listingExpiresAt,
@@ -353,6 +373,7 @@ module.exports = {
   MAX_QUANTITY,
   MAX_XRP_DROPS,
   NEED_FIELDS,
+  UINT32_MAX,
   PORTAL_PROOF_DOMAINS,
   RIPPLE_EPOCH_UNIX,
   SESSION_TTL_SECONDS,
@@ -362,6 +383,8 @@ module.exports = {
   dropsToXrpString,
   escrowTermsForNeed,
   hashSessionToken,
+  allocateDestinationTag,
+  isDestinationTag,
   maskEin,
   portalCurrencies,
   presentNeed,

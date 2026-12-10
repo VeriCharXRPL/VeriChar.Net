@@ -656,18 +656,19 @@ function podAuditData(result, escrow) {
  */
 function normalizeEscrowFacts(escrow) {
   assertPlainObject(escrow, 'missing_escrow');
-  const { owner, sequence, condition, destination, cancel_after: cancelAfter, finish_after: finishAfter } = escrow;
+  const { owner, sequence, condition, destination, cancel_after: cancelAfter, finish_after: finishAfter, destination_tag: destinationTag } = escrow;
   const binding = normalizeEscrowBinding({ escrow_owner: owner, escrow_sequence: sequence, condition });
   if (destination !== undefined && (typeof destination !== 'string' || !xrpl.isValidClassicAddress(destination))) {
     fail('invalid_escrow_destination');
   }
-  for (const [value, reason] of [[cancelAfter, 'invalid_cancel_after'], [finishAfter, 'invalid_finish_after']]) {
+  for (const [value, reason] of [[cancelAfter, 'invalid_cancel_after'], [finishAfter, 'invalid_finish_after'], [destinationTag, 'invalid_destination_tag']]) {
     if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > MAX_UINT32)) fail(reason);
   }
   const facts = { owner: binding.escrow_owner, sequence: binding.escrow_sequence, condition: binding.condition };
   if (destination !== undefined) facts.destination = destination;
   if (cancelAfter !== undefined) facts.cancel_after = cancelAfter;
   if (finishAfter !== undefined) facts.finish_after = finishAfter;
+  if (destinationTag !== undefined) facts.destination_tag = destinationTag;
   return facts;
 }
 
@@ -698,6 +699,7 @@ async function fetchEscrowFacts(client, { owner, sequence }) {
     destination: node.Destination,
     cancel_after: node.CancelAfter,
     finish_after: node.FinishAfter,
+    destination_tag: node.DestinationTag,
   });
 }
 
