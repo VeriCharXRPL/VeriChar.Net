@@ -93,6 +93,7 @@ button.btn.danger{border-color:rgba(231,123,138,.35);color:#f2b3bd}
 .msg.warn{background:rgba(232,180,90,.08);border:1px solid rgba(232,180,90,.3);color:#f0d6a4}
 .msg.ok{background:rgba(62,207,142,.08);border:1px solid rgba(62,207,142,.3);color:#b4efd2}
 .note{font-size:12px;color:var(--muted)}
+.warn-note{color:var(--amber)}
 ul.plain{padding-left:18px;color:var(--soft);font-size:13.5px;display:grid;gap:6px}
 dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 16px;font-size:13.5px}
 dl.kv dt{color:var(--muted)}dl.kv dd{color:var(--ink);word-break:break-word;margin:0}
@@ -462,11 +463,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    <legend>Named vendor</legend>
    <div class="grid">
     <label class="f">Vendor name<input name="vendorName" maxlength="120" required placeholder="Northside Outfitters"></label>
-    <div class="fg">
-     <label class="f">Vendor XRPL account (classic)<input name="vendorAddress" spellcheck="false" autocomplete="off" required placeholder="r…"></label>
-     <label class="f">Destination tag <small>(optional)</small><input name="vendorDestinationTag" type="number" min="0" max="4294967295" step="1"></label>
-    </div>
-    <p class="note">Gifts go only to this address, never to the charity. It must differ from your own account.</p>
+    <label class="f">Vendor XRPL account (classic)<input name="vendorAddress" spellcheck="false" autocomplete="off" required placeholder="r…"></label>
+    <p class="note">Gifts go only to this address, never to the charity. It must differ from your own account, and it must be an account the vendor controls itself (not an exchange deposit address). When you save, VeriChar gives this need its own gift tag (an XRPL destination tag). Every gift for this need carries that tag, so each gift matches exactly one need. The tag never changes.</p>
    </div>
   </fieldset>
   <fieldset>
@@ -538,7 +536,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     invalid_vendor_address: 'Enter the vendor’s classic XRPL address (starts with r).',
     vendor_is_charity: 'The vendor must be a different account from your own. Gifts never go to the charity.',
     custodial_address_rejected: 'That address is a VeriChar-controlled account and can never receive a gift.',
-    invalid_destination_tag: 'A destination tag is a whole number from 0 to 4,294,967,295.',
+    vendor_destination_tag_retired: 'VeriChar now gives every need its own gift tag, so a vendor tag is no longer used. Reload the page and save again.',
     invalid_cancel_after_days: 'The refund window must be 1 to 365 days.',
     invalid_listing_expires_at: 'Choose a listing end date from tomorrow up to one year ahead.',
     open_need_limit: 'You have reached the limit of 50 open needs. Withdraw one first.',
@@ -1013,7 +1011,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#needsTable').innerHTML = `<div class="tablewrap"><table class="stack"><caption class="sr">Your needs</caption><thead><tr><th scope="col">Item</th><th scope="col" class="n">Qty</th><th scope="col" class="n">Unit</th><th scope="col" class="n">Total</th><th scope="col">Vendor</th><th scope="col">Open until</th><th scope="col">Refund window</th><th scope="col">Status</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${needs.map((n) => `
       <tr><td data-label="Item">${esc(n.item)}<small>${esc(n.description.length > 80 ? n.description.slice(0, 80) + '…' : n.description)}</small></td>
       <td class="n" data-label="Quantity">${n.quantity.toLocaleString('en-US')}</td><td class="n" data-label="Unit price">${xrpFmt(n.unitPriceXrp)}</td><td class="n" data-label="Total"><b>${xrpFmt(n.totalXrp)}</b><small>${esc(n.totalDrops)} drops</small></td>
-      <td data-label="Vendor">${esc(n.vendor.name)}<small class="mono" title="${esc(n.vendor.address)}">${esc(short(n.vendor.address))}${n.vendor.destinationTag != null ? ' · tag ' + n.vendor.destinationTag : ''}</small></td>
+      <td data-label="Vendor">${esc(n.vendor.name)}<small class="mono" title="${esc(n.vendor.address)}">${esc(short(n.vendor.address))}</small><small>Gift tag <span class="mono">${esc(n.destinationTag)}</span></small></td>
       <td data-label="Open until">${fmtDate(n.listingExpiresAt)}</td><td data-label="Refund window">${n.cancelAfterDays} days</td>
       <td data-label="Status"><span class="st ${esc(n.status)}">${esc(STATUS_LABEL[n.status] || n.status)}</span></td>
       <td>${actions(n)}</td></tr>`).join('')}</tbody></table></div>`;
@@ -1066,7 +1064,6 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (need) {
       form.item.value = need.item; form.quantity.value = need.quantity; form.unitPriceXrp.value = need.unitPriceXrp;
       form.description.value = need.description; form.vendorName.value = need.vendor.name; form.vendorAddress.value = need.vendor.address;
-      form.vendorDestinationTag.value = need.vendor.destinationTag != null ? need.vendor.destinationTag : '';
       form.listingExpiresAt.value = dateInput(need.listingExpiresAt); form.cancelAfterDays.value = need.cancelAfterDays;
     } else {
       form.listingExpiresAt.value = dateInput(new Date(Date.now() + 30 * DAY));
@@ -1106,14 +1103,12 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const intent = (ev.submitter && ev.submitter.dataset.intent) || (isEmailSession() ? 'draft' : 'publish');
-    const tag = form.vendorDestinationTag.value.trim();
     const dateValue = form.listingExpiresAt.value;
     const body = {
       item: form.item.value, quantity: Number(form.quantity.value), unitPriceXrp: form.unitPriceXrp.value.trim(), currency: form.currency.value,
       vendorName: form.vendorName.value, vendorAddress: form.vendorAddress.value.trim(), description: form.description.value,
       listingExpiresAt: dateValue ? new Date(dateValue + 'T23:59:59').toISOString() : '', cancelAfterDays: Number(form.cancelAfterDays.value),
     };
-    if (tag !== '') body.vendorDestinationTag = Number(tag);
     if (!CLASSIC_RE.test(body.vendorAddress)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_vendor_address);
     if (session && body.vendorAddress === session.address) return showMsg($('#needFormMsg'), 'err', ERRORS.vendor_is_charity);
     if (!editingId && intent === 'draft') body.draft = true;
@@ -1150,7 +1145,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
        <h4>${esc(n.quantity.toLocaleString('en-US'))} × ${esc(n.item)}</h4>
        <p>${esc(n.description)}</p>
        <div class="amt">${xrpFmt(n.totalXrp)}</div>
-       <p class="note">${xrpFmt(n.unitPriceXrp)} each · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span></p>
+       <p class="note">${xrpFmt(n.unitPriceXrp)} each · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span> · gift tag <span class="mono">${esc(n.destinationTag)}</span></p>
        <div class="meta"><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span><span class="chip ch">Returns to donor if undelivered after ${n.cancelAfterDays} days</span></div>
       </article>`).join('') + '</div>';
   }
@@ -1206,6 +1201,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     }
     return `<article class="gift" aria-labelledby="${id}-t"><span class="chip cy">Testnet</span> <span class="chip">${esc(STAGE_LABEL[entry.stage] || entry.stage)}</span>
       <h4 id="${id}-t">${esc(entry.need.quantity.toLocaleString('en-US'))} × ${esc(entry.need.item)}</h4>
+      <p class="note">Gift tag <span class="mono">${esc(g.escrow.destinationTag != null ? g.escrow.destinationTag : 'none')}</span>${g.escrow.matchNote ? ` · <span class="warn-note">${esc(g.escrow.matchNote)}</span>` : ''}</p>
       <p class="note">${g.escrow.status === 'released' ? `${xrpFmt(g.escrow.amountXrp)} paid to <b>${esc(entry.need.vendor.name)}</b>` : g.escrow.status === 'refunded' ? `${xrpFmt(g.escrow.amountXrp)} returned to the donor` : `${xrpFmt(g.escrow.amountXrp)} locked for <b>${esc(entry.need.vendor.name)}</b> · refund window opens ${fmtDateTime(g.escrow.refundWindowOpensAt)}`}</p>
       ${body}</article>`;
   }

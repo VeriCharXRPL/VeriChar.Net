@@ -91,6 +91,7 @@ button.btn.danger{border-color:rgba(231,123,138,.35);color:#f2b3bd}
 .msg.warn{background:rgba(232,180,90,.08);border:1px solid rgba(232,180,90,.3);color:#f0d6a4}
 .msg.ok{background:rgba(62,207,142,.08);border:1px solid rgba(62,207,142,.3);color:#b4efd2}
 .note{font-size:12px;color:var(--muted)}
+.warn-note{color:var(--amber)}
 ul.plain{padding-left:18px;color:var(--soft);font-size:13.5px;display:grid;gap:6px}
 dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 16px;font-size:13.5px}
 dl.kv dt{color:var(--muted)}dl.kv dd{color:var(--ink);word-break:break-word;margin:0}
@@ -243,6 +244,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
    <h2 id="linkTitle">2. Find the donor’s gift</h2>
    <p class="sub">A donor locks the gift on the XRP Ledger, payable only to you. Find it here so you can send proof for it.</p>
    <div class="btns"><button class="btn gold" type="button" id="findGifts">Look for gifts on the ledger</button></div>
+   <div id="acctBox"></div>
    <div id="candidates" aria-live="polite"></div>
    <details style="margin-top:12px"><summary class="note" style="cursor:pointer;min-height:32px">I have the gift details</summary>
     <form id="linkForm" class="fg" novalidate style="margin-top:8px">
@@ -321,6 +323,11 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     escrow_owner_is_vendor: 'A vendor cannot fund its own order.',
     escrow_predates_need: 'That gift was locked before this need was listed, so it belongs to something else.',
     escrow_created_time_unknown: 'The ledger did not say when that gift was locked, so it cannot be used. Please try again.',
+    escrow_missing_destination_tag: 'That gift has no gift tag, so it cannot be matched to this need. The donor can wait for the refund window and give again with the right tag.',
+    escrow_wrong_destination_tag: 'That gift carries a different gift tag, so it is not for this need.',
+    escrow_memo_names_other_need: 'That gift’s note names a different need.',
+    escrow_need_memo_invalid: 'That gift’s VeriChar note is not readable, so it cannot be matched.',
+    legacy_escrow_ambiguous: 'That gift was locked before needs had their own tags, and another need has the same vendor and amount, so it cannot be matched safely.',
     testnet_unavailable: 'The XRP Ledger Testnet could not be reached. Please try again in a minute.',
     ledger_busy: 'Many ledger checks right now. Please wait a minute and try again.',
     secret_fields_not_accepted: 'Never paste a seed or private key here.',
@@ -360,11 +367,12 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     $('#needView').hidden = false;
     $('#stageChip').textContent = STAGE_LABEL[view.stage] || view.stage;
     $('#needTitle').textContent = `${n.quantity.toLocaleString('en-US')} × ${n.item}`;
-    $('#needSub').innerHTML = `${xrpFmt(n.totalXrp)} for ${esc(view.charity.name || 'a verified charity')} · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span>`;
+    $('#needSub').innerHTML = `${xrpFmt(n.totalXrp)} for ${esc(view.charity.name || 'a verified charity')} · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span> · gift tag <span class="mono">${esc(n.destinationTag)}</span>`;
     const gift = view.gifts[0];
     let html = timelineHtml(gift ? gift.timeline : view.timeline);
     if (gift) {
       html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
+      html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
         html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared; the release key holders submit it.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
       }
@@ -374,9 +382,27 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     if ($('#dlPkg')) $('#dlPkg').addEventListener('click', () => download(gift));
     if ($('#checkLedger')) $('#checkLedger').addEventListener('click', () => checkLedger(gift));
     $('#linkView').hidden = Boolean(gift) || view.stage !== 'listed';
+    if (!$('#linkView').hidden) loadVendorAccount(id);
     const live = gift && gift.proof && ['pending', 'confirmed', 'disputed'].includes(gift.proof.status);
     $('#proofView').hidden = !(gift && gift.escrow.status === 'funded' && !live);
     return undefined;
+  }
+
+  // Is the vendor's account set to refuse gifts without a tag (RequireDest)? Read-only.
+  async function loadVendorAccount(id) {
+    const box = $('#acctBox');
+    const r = await api(`/v1/deliveries/needs/${id}/vendor-account`);
+    if (!r.ok) { box.innerHTML = ''; return; }
+    const a = r.body;
+    if (a.requireDestTag) {
+      box.innerHTML = '<div class="msg ok">Your account refuses gifts without a gift tag, so every gift to you must carry one. Good.</div>';
+      return;
+    }
+    box.innerHTML = `<div class="msg warn">Recommended: set your account to refuse gifts without a gift tag. Then the XRP Ledger itself stops a gift that forgot this need’s tag (${esc(a.destinationTag)}).</div>
+      <details style="margin-top:8px"><summary class="note" style="cursor:pointer;min-height:32px">How to turn it on</summary>
+       <p class="note">${a.exists ? '' : 'Your account is not on the ledger yet; this works once it has been funded. '}Sign this unsigned AccountSet (SetFlag 1, “require destination tag”) with your own wallet. VeriChar never signs for you:</p>
+       <pre class="mono" style="white-space:pre-wrap;word-break:break-all;font-size:12px">${esc(JSON.stringify(a.requireDestTx, null, 2))}</pre>
+      </details>`;
   }
 
   function download(gift) {
@@ -404,8 +430,9 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   $('#findGifts').addEventListener('click', async () => {
     const r = await api(`/v1/deliveries/needs/${needId}/candidates`);
     if (!r.ok) return showMsg($('#candidates'), 'err', errorText(r.body, r.status));
-    if (!r.body.candidates.length) return showMsg($('#candidates'), 'warn', 'No matching gift is locked on the ledger yet. A gift must be for exactly this amount and payable to you.');
-    $('#candidates').innerHTML = '<ul class="ev" style="margin-top:12px">' + r.body.candidates.map((c, i) => `<li><span>${xrpFmt(Number(c.amountDrops) / 1e6)} from <span class="mono">${esc(short(c.owner))}</span> · refund window opens ${fmtDateTime(c.refundWindowOpensAt)}</span> <a href="${esc(c.createTxUrl)}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a> <button class="btn sm" type="button" data-c="${i}">Use this gift</button></li>`).join('') + '</ul>';
+    const refusedHtml = (r.body.refused || []).length ? `<p class="note" style="margin-top:10px">Gifts for this amount that cannot be used for this need:</p><ul class="ev">${r.body.refused.map((x) => `<li><span>From <span class="mono">${esc(short(x.owner))}</span>: ${esc(ERRORS[x.reason] || x.reason)}</span> <a href="${esc(x.createTxUrl)}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a></li>`).join('')}</ul>` : '';
+    if (!r.body.candidates.length) { showMsg($('#candidates'), 'warn', `No matching gift is locked on the ledger yet. A gift must be for exactly this amount, payable to you, with gift tag ${r.body.destinationTag}.`); $('#candidates').insertAdjacentHTML('beforeend', refusedHtml); return undefined; }
+    $('#candidates').innerHTML = '<ul class="ev" style="margin-top:12px">' + r.body.candidates.map((c, i) => `<li><span>${xrpFmt(Number(c.amountDrops) / 1e6)} from <span class="mono">${esc(short(c.owner))}</span> · ${c.matchMethod === 'legacy_pre_tag' ? 'locked before gift tags (no tag)' : `gift tag ${esc(c.destinationTag)}`} · refund window opens ${fmtDateTime(c.refundWindowOpensAt)}</span> <a href="${esc(c.createTxUrl)}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a> <button class="btn sm" type="button" data-c="${i}">Use this gift</button></li>`).join('') + '</ul>' + refusedHtml;
     $('#candidates').querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => link(r.body.candidates[Number(b.dataset.c)].owner, r.body.candidates[Number(b.dataset.c)].sequence)));
     return undefined;
   });
