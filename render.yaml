@@ -96,6 +96,11 @@ services:
         sync: false
       - key: XAMAN_API_SECRET
         sync: false
+      # The two independent delivery oracles' public keys (backend/src/oracleConfig.js).
+      # Public data, set once both oracles have run "npm run oracle:keys -- keygen".
+      # Unset = donor giving stays paused.
+      - key: ORACLE_PUBLIC_KEYS_JSON
+        sync: false
       # Email sign-in codes (backend/src/emailLogin.js). Off unless EMAIL_PROVIDER=cloudflare
       # and the three Cloudflare values are set (unset = off). Email sessions can view and
       # draft only. sync: false so a Blueprint sync never switches email back off or on.

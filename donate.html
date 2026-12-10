@@ -285,6 +285,8 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20donor">VeriChar@proton.me</a></div></footer>
 
+<!-- The release kit runs on your device: it makes this gift's release lock and seals its secret for the two independent oracles. Source: backend/src/releaseKit.js. -->
+<script src="/assets/verichar-release-kit.js" integrity="sha384-wxtYzgtH9jb7rYcWizqtIDgIpAjBF6Lft0zutuxjJ1XqIZCHeLptIrkJy5rMoJwB"></script>
 <script id="vc-donate">
 (function () {
   'use strict';
@@ -312,7 +314,15 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     need_not_open: 'This need is no longer open for gifts.',
     need_already_funded: 'Someone already gave this item. Thank you for looking!',
     need_reserved: 'Another donor is giving this item right now. Please try again in about 15 minutes, or pick another need.',
-    no_release_conditions: 'Giving is paused for a moment while the release keys are refilled. Please try again later.',
+    oracles_not_configured: 'Giving is paused until two independent delivery oracles are connected. Nobody could release a gift without them.',
+    invalid_condition: 'Your device could not make the release lock. Please reload the page and try again.',
+    release_kit_wrong_gift: 'The release lock did not match this need. Please reload the page and try again.',
+    release_kit_wrong_oracle: 'The oracles changed while you were giving. Please reload the page and try again.',
+    release_kit_envelope_invalid: 'Your device could not seal the release lock. Please reload the page and try again.',
+    release_kit_shares_invalid: 'Your device could not seal the release lock. Please reload the page and try again.',
+    condition_already_used: 'That release lock was already used. Please prepare the gift again (a new lock is made each time).',
+    kit_failed: 'This browser could not make the release lock on your device. Please try a current version of Chrome, Safari, Firefox, or Edge.',
+    tx_mismatch: 'The prepared gift did not match what your device locked, so it was not shown. Please reload the page and try again.',
     xaman_not_configured: 'Xaman is not available right now. Choose “Another wallet”.',
     xaman_unavailable: 'Xaman did not answer. Please try again, or choose “Another wallet”.',
     invalid_account: 'That does not look like an XRPL address (it starts with r).',
@@ -373,12 +383,12 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
 
   // ---------------------------------------------------------------- needs
   let needs = [];
-  let giving = { xaman: false, manual: true, available: false };
+  let giving = { xaman: false, manual: true, available: false, oracles: [] };
   let current = null;
   let method = 'xaman';
 
   function needCard(n) {
-    const why = n.funded ? 'Already given — thank you!' : (!giving.available ? 'Giving is paused for a moment.' : '');
+    const why = n.funded ? 'Already given — thank you!' : (!giving.available ? 'Giving is paused until two independent delivery oracles are connected.' : '');
     return `<article class="needcard" aria-labelledby="n-${esc(n.id)}">
       <span class="chip cy">Testnet</span> <span class="chip ch">Gift tag <span class="tag">${esc(n.destinationTag)}</span></span>
       <h4 id="n-${esc(n.id)}">${esc(n.quantity)} × ${esc(n.item)}</h4>
@@ -441,30 +451,58 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     const account = $('#acct').value.trim();
     if (account && !CLASSIC_RE.test(account)) return showMsg($('#giveMsg'), 'err', ERRORS.invalid_account);
     if (method === 'manual' && !account) return showMsg($('#giveMsg'), 'err', 'Enter the address of the wallet that will sign.');
+    if (!giving.available || !giving.oracles || giving.oracles.length !== 2) return showMsg($('#giveMsg'), 'err', ERRORS.oracles_not_configured);
     $('#prepare').disabled = true;
-    const r = await api(`/v1/donor/needs/${current.id}/gifts`, { method: 'POST', body: account ? { method, account } : { method } });
+    showMsg($('#giveMsg'), 'warn', 'Making your gift’s release lock on this device…');
+    // The release lock is made HERE, on the donor's device (whitepaper v0.9). Only the
+    // condition, the sealed envelope, and the two oracle-encrypted shares are sent.
+    let kit;
+    try {
+      kit = await window.VeriCharReleaseKit.createReleaseKit({
+        need: { id: current.id, vendorAddress: current.vendor.address, destinationTag: current.destinationTag, totalDrops: current.totalDrops },
+        oracles: giving.oracles,
+      });
+    } catch (e) { $('#prepare').disabled = false; return showMsg($('#giveMsg'), 'err', ERRORS.kit_failed); }
+    const body = { method, condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares };
+    if (account) body.account = account;
+    const r = await api(`/v1/donor/needs/${current.id}/gifts`, { method: 'POST', body });
     $('#prepare').disabled = false;
     if (!r.ok) return showMsg($('#giveMsg'), 'err', errorText(r.body, r.status));
+    // Check what came back before showing it: it must lock exactly this need, with this device's condition.
+    const t = r.body.unsignedTx || {};
+    if (t.TransactionType !== 'EscrowCreate' || t.Condition !== kit.condition || t.Destination !== current.vendor.address
+      || t.DestinationTag !== current.destinationTag || t.Amount !== String(current.totalDrops)) return showMsg($('#giveMsg'), 'err', ERRORS.tx_mismatch);
     if (account) store.set(ACCOUNT_KEY, account);
-    const pending = { giftId: r.body.gift.id, needId: current.id, method, heldUntil: r.body.gift.heldUntil, account: account || null, xaman: r.body.xaman || null, unsignedTx: r.body.unsignedTx, title: `${current.quantity} × ${current.item}` };
+    const lock = { condition: kit.condition, oracles: giving.oracles.map((o) => ({ name: o.name, keyId: o.keyId })), kitUrl: r.body.releaseKit && r.body.releaseKit.url };
+    const pending = { giftId: r.body.gift.id, needId: current.id, method, heldUntil: r.body.gift.heldUntil, account: account || null, xaman: r.body.xaman || null, unsignedTx: r.body.unsignedTx, title: `${current.quantity} × ${current.item}`, lock };
     store.set(PENDING_KEY, pending);
     showMsg($('#giveMsg'), '', '');
     renderSign(pending);
     return undefined;
   });
 
+  function lockHtml(p) {
+    if (!p.lock) return '';
+    const who = p.lock.oracles.map((o) => `<li><b>${esc(o.name)}</b> <span class="note mono">key ${esc(String(o.keyId).slice(0, 16))}…</span></li>`).join('');
+    return `<div class="step lockbox" style="margin-top:14px"><div class="h4"><i>✓</i>Release lock made on this device</div>
+      <p class="note">This device just made your gift’s release lock. Its secret was sealed and split between two independent delivery oracles before anything was sent. VeriChar received only the lock and sealed pieces it cannot open. Both oracles must confirm delivery to pay the vendor; if they do not, you can take your gift back when the refund window opens.</p>
+      <ul class="nums">${who}</ul>
+      <p class="note mono" style="word-break:break-all">Lock: ${esc(p.lock.condition)}</p>
+      ${p.lock.kitUrl ? `<p class="note"><a href="${esc(API + p.lock.kitUrl)}" target="_blank" rel="noopener noreferrer">See the sealed release kit (public)<span class="sr"> (opens in a new tab)</span></a></p>` : ''}</div>`;
+  }
+
   function renderSign(p) {
     const held = `<p class="note">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {
-      $('#signArea').innerHTML = `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
+      $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
         <ol class="nums"><li class="only-desktop">Scan this code with the Xaman app on your phone.</li><li class="only-mobile">Tap “Open Xaman”.</li><li>Check the amount, the vendor, and the gift tag, then slide to sign. Xaman sends it to the ledger from your phone.</li></ol>
         <div class="qrbox only-desktop"><img src="${esc(p.xaman.qrUrl)}" alt="QR code: scan with Xaman to sign your gift"></div>
         <div class="btns"><a class="btn gold big" href="${esc(p.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="finishBtn">I’ve signed, continue</button></div>${held}</div>
         <div id="finishMsg" aria-live="polite"></div>`;
     } else {
       const json = JSON.stringify(p.unsignedTx, null, 2);
-      $('#signArea').innerHTML = `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in your wallet</div>
-        <p class="note">Load these details into your wallet, check them, then sign and submit. Your wallet fills in the fee and sequence. Please submit before ledger ${esc(p.unsignedTx.LastLedgerSequence)} (about 15 minutes).</p>
+      $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in your wallet</div>
+        <p class="note">Load these details into your wallet, check them, then sign and submit. Your wallet fills in the fee and sequence. Please submit before ledger ${esc(p.unsignedTx.LastLedgerSequence)} (about 15 minutes). Keep the Condition exactly as shown: it is the lock this device made, and the gift only counts with it.</p>
         <pre class="hash" id="txJson" tabindex="0" aria-label="Unsigned gift transaction">${esc(json)}</pre>
         <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="copyTx">Copy</button><button class="btn sm" type="button" id="dlTx">Download file</button></div>${held}</div>
         <div class="step"><div class="h4"><i>2</i>Paste the transaction ID</div>
