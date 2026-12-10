@@ -1,18 +1,25 @@
 'use strict';
 
 /**
- * Storage for the donor side (Testnet): the release condition pool and donor gift
- * requests. Memory (tests, local) and Postgres (migration 008) with one interface.
+ * Storage for the donor side (Testnet): donor gift requests, each with the release lock the
+ * donor's own device made (migrations 008 and 009). Memory (tests, local) and Postgres with
+ * one interface.
  *
- * Holds public data only: PREIMAGE-SHA-256 conditions (never fulfillments), public XRPL
- * addresses, amounts, tags, and ledger hashes.
+ * Holds public data only: PREIMAGE-SHA-256 conditions, public XRPL addresses, amounts, tags,
+ * ledger hashes, and each gift's release kit as the donor's device sent it: a sealed
+ * envelope (AES-256-GCM; useless without the sealing key) and two key shares, each
+ * encrypted to one independent oracle's public key (readable only with that oracle's
+ * private key). Never a preimage, fulfillment, sealing key, or readable share.
  *
  * Rules both stores enforce:
- * - a release condition is handed to at most one gift request, ever (once a fulfillment
- *   is revealed by an EscrowFinish, any other escrow with that condition could be
- *   finished by anyone), so a condition from an expired request is never reused;
+ * - a condition is used by at most one gift request, ever, and never one that the retired
+ *   release condition pool issued or that an already linked escrow carries (once a
+ *   fulfillment is revealed by an EscrowFinish, any other escrow with that condition
+ *   could be finished by anyone);
  * - while a request for a need is started and not expired, no second request for that
  *   need can start (two donors must not lock gifts for the same need at once).
+ * The stage 5 release condition pool is retired: nothing is handed out from it any more.
+ * Requests already made with a pool condition keep working.
  */
 
 const { Pool } = require('pg');
@@ -39,58 +46,78 @@ function requestFromRow(r) {
     createdAt: iso(r.created_at),
     expiresAt: iso(r.expires_at),
     linkedAt: iso(r.linked_at),
+    conditionSource: r.condition_source || 'release_pool',
   };
 }
 
-function createMemoryDonorStore({ now = Date.now } = {}) {
-  const conditions = new Map(); // condition -> { batchId, uploadedBy, uploadedAt, assignedGiftId, assignedAt }
-  const requests = new Map();
+function kitFromRow(r) {
   return {
-    async addConditions(batchId, list, uploadedBy, nowMs = now()) {
-      let added = 0;
-      for (const c of list) {
-        if (conditions.has(c)) continue;
-        conditions.set(c, { batchId, uploadedBy, uploadedAt: iso(nowMs), assignedGiftId: null, assignedAt: null });
-        added += 1;
-      }
-      return { added, duplicates: list.length - added };
-    },
+    giftId: r.id,
+    needId: r.need_id,
+    condition: r.condition,
+    conditionSource: r.condition_source,
+    destination: r.destination,
+    destinationTag: Number(r.destination_tag),
+    amountDrops: String(r.amount_drops),
+    status: r.status,
+    escrowId: r.escrow_id || null,
+    createTxHash: r.create_tx_hash || null,
+    createdAt: iso(r.created_at),
+    sealedEnvelope: r.sealed_envelope || null,
+    oracleShares: r.oracle_shares || null,
+  };
+}
+
+function createMemoryDonorStore({ now = Date.now, poolConditions = [], linkedConditions = async () => [] } = {}) {
+  // poolConditions: conditions the retired pool issued (tests use it to stand for history).
+  const pool = new Set(poolConditions);
+  const requests = new Map();
+  const strip = ({ sealedEnvelope, oracleShares, ...out }) => clone(out);
+  return {
     async conditionPoolStatus() {
-      const all = [...conditions.values()];
-      const assigned = all.filter((c) => c.assignedGiftId).length;
-      return { total: all.length, assigned, available: all.length - assigned };
+      const assigned = [...requests.values()].filter((r) => r.conditionSource === 'release_pool').length;
+      return { retired: true, total: pool.size, assigned, available: 0 };
     },
     async startRequest(record, nowMs = now()) {
       for (const r of requests.values()) {
         if (r.needId === record.needId && r.status === 'started' && Date.parse(r.expiresAt) > nowMs) return { conflict: 'need_reserved' };
       }
-      const free = [...conditions.entries()].find(([, c]) => !c.assignedGiftId);
-      if (!free) return { conflict: 'no_release_conditions' };
-      const [condition, entry] = free;
-      Object.assign(entry, { assignedGiftId: record.id, assignedAt: iso(nowMs) });
+      const used = [...requests.values()].some((r) => r.condition === record.condition)
+        || pool.has(record.condition) || (await linkedConditions()).includes(record.condition);
+      if (used) return { conflict: 'condition_already_used' };
       const stored = {
-        ...record, condition, status: 'started', payloadUuid: null, createTxHash: null, escrowId: null,
+        ...clone(record), conditionSource: 'donor_device', status: 'started', payloadUuid: null, createTxHash: null, escrowId: null,
         createdAt: iso(nowMs), expiresAt: iso(record.expiresAt), linkedAt: null,
       };
       requests.set(record.id, stored);
-      return clone(stored);
+      return strip(stored);
     },
     async setPayload(id, payloadUuid) {
       const r = requests.get(id);
       if (r) r.payloadUuid = payloadUuid;
     },
     async getRequest(id) {
-      return clone(requests.get(id) || null);
+      const r = requests.get(id);
+      return r ? strip(r) : null;
+    },
+    async getReleaseKit(condition) {
+      const r = [...requests.values()].find((x) => x.condition === condition);
+      if (!r || r.conditionSource !== 'donor_device') return null;
+      return clone({
+        giftId: r.id, needId: r.needId, condition: r.condition, conditionSource: r.conditionSource, destination: r.destination,
+        destinationTag: r.destinationTag, amountDrops: String(r.amountDrops), status: r.status, escrowId: r.escrowId,
+        createTxHash: r.createTxHash, createdAt: r.createdAt, sealedEnvelope: r.sealedEnvelope, oracleShares: r.oracleShares,
+      });
     },
     async markLinked(id, { escrowId, createTxHash, donorAccount }, nowMs = now()) {
       const r = requests.get(id);
       if (!r || r.status !== 'started') return null;
       Object.assign(r, { status: 'linked', escrowId, createTxHash, donorAccount: donorAccount || r.donorAccount, linkedAt: iso(nowMs) });
-      return clone(r);
+      return strip(r);
     },
     async listRequestsByAccount(account) {
       return [...requests.values()].filter((r) => r.donorAccount === account)
-        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 100).map(clone);
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 100).map(strip);
     },
   };
 }
@@ -124,49 +151,45 @@ function createPgDonorStore({ pool } = {}) {
     }
   }
   return {
-    async addConditions(batchId, list, uploadedBy, nowMs = Date.now()) {
-      const { rowCount } = await getPool().query(
-        `INSERT INTO release_conditions (condition, batch_id, uploaded_by, uploaded_at)
-         SELECT c, $2, $3, $4 FROM unnest($1::text[]) AS c
-         ON CONFLICT (condition) DO NOTHING`,
-        [list, batchId, uploadedBy, iso(nowMs)]
-      );
-      return { added: rowCount, duplicates: list.length - rowCount };
-    },
     async conditionPoolStatus() {
       const { rows } = await getPool().query(
-        `SELECT count(*)::int AS total, count(assigned_gift_id)::int AS assigned FROM release_conditions`
+        'SELECT count(*)::int AS total, count(assigned_gift_id)::int AS assigned FROM release_conditions'
       );
-      return { total: rows[0].total, assigned: rows[0].assigned, available: rows[0].total - rows[0].assigned };
+      return { retired: true, total: rows[0].total, assigned: rows[0].assigned, available: 0 };
     },
     async startRequest(record, nowMs = Date.now()) {
-      return inTransaction(async (client) => {
-        // Serialize starts per need, then check the reservation.
-        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`donor_gift:${record.needId}`]);
-        const held = await client.query(
-          `SELECT 1 FROM donor_gift_requests WHERE need_id = $1 AND status = 'started' AND expires_at > $2 LIMIT 1`,
-          [record.needId, iso(nowMs)]
-        );
-        if (held.rows[0]) return { conflict: 'need_reserved' };
-        const free = await client.query(
-          `SELECT condition FROM release_conditions WHERE assigned_gift_id IS NULL
-           ORDER BY uploaded_at, condition LIMIT 1 FOR UPDATE SKIP LOCKED`
-        );
-        if (!free.rows[0]) return { conflict: 'no_release_conditions' };
-        const { condition } = free.rows[0];
-        await client.query(
-          'UPDATE release_conditions SET assigned_gift_id = $2, assigned_at = $3 WHERE condition = $1 AND assigned_gift_id IS NULL',
-          [condition, record.id, iso(nowMs)]
-        );
-        const { rows } = await client.query(
-          `INSERT INTO donor_gift_requests (id, need_id, condition, destination, destination_tag, amount_drops, cancel_after,
-             method, donor_account, status, created_at, expires_at, last_ledger_sequence)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'started', $10, $11, $12) RETURNING *`,
-          [record.id, record.needId, condition, record.destination, record.destinationTag, record.amountDrops, record.cancelAfter,
-            record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null]
-        );
-        return requestFromRow(rows[0]);
-      });
+      try {
+        return await inTransaction(async (client) => {
+          // Serialize starts per need, then check the reservation.
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`donor_gift:${record.needId}`]);
+          const held = await client.query(
+            `SELECT 1 FROM donor_gift_requests WHERE need_id = $1 AND status = 'started' AND expires_at > $2 LIMIT 1`,
+            [record.needId, iso(nowMs)]
+          );
+          if (held.rows[0]) return { conflict: 'need_reserved' };
+          const { rows } = await client.query(
+            `INSERT INTO donor_gift_requests (id, need_id, condition, condition_source, sealed_envelope, oracle_shares,
+               destination, destination_tag, amount_drops, cancel_after, method, donor_account, status, created_at, expires_at,
+               last_ledger_sequence)
+             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14)
+             RETURNING *`,
+            [record.id, record.needId, record.condition, JSON.stringify(record.sealedEnvelope), JSON.stringify(record.oracleShares),
+              record.destination, record.destinationTag, record.amountDrops, record.cancelAfter,
+              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null]
+          );
+          return requestFromRow(rows[0]);
+        });
+      } catch (error) {
+        // UNIQUE (condition), or the condition-once trigger (migration 009).
+        if (error && error.code === '23505') return { conflict: 'condition_already_used' };
+        throw error;
+      }
+    },
+    async getReleaseKit(condition) {
+      const { rows } = await getPool().query(
+        "SELECT * FROM donor_gift_requests WHERE condition = $1 AND condition_source = 'donor_device'", [condition]
+      );
+      return rows[0] ? kitFromRow(rows[0]) : null;
     },
     async setPayload(id, payloadUuid) {
       await getPool().query('UPDATE donor_gift_requests SET payload_uuid = $2 WHERE id = $1', [id, payloadUuid]);

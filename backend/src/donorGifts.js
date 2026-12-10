@@ -12,8 +12,9 @@
  *   Destination    the need's vendor (funds can only go there, or back to the donor)
  *   DestinationTag the need's own tag: the required link between a gift and one need
  *   Amount         the need's total, in drops (XRP only)
- *   Condition      a PREIMAGE-SHA-256 condition from the release condition pool; the
- *                  fulfillment stays sealed with the release key holders
+ *   Condition      the PREIMAGE-SHA-256 condition the donor's own device made for this
+ *                  gift (releaseKit.js); the fulfillment was sealed on that device and its
+ *                  key split between two independent oracles before anything was sent
  *   CancelAfter    now + the need's refund window; after it anyone may return the gift to
  *                  the donor with EscrowCancel
  *   Memos          one verichar/need memo with the need's public id (needMemo.js)
@@ -36,8 +37,6 @@ const RESERVATION_SECONDS = 15 * 60;
 // https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission
 const MANUAL_LEDGER_WINDOW = 250;
 const XAMAN_EXPIRE_MINUTES = 10;
-const MAX_UPLOAD_CONDITIONS = 500;
-const BATCH_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 
 /**
  * Unsigned EscrowCreate for one need. `account` is optional: Xaman fills in the signer.
@@ -104,32 +103,14 @@ function refundPackage(escrow, nowMs = Date.now()) {
   };
 }
 
-/** Validate an upload of public release conditions (never fulfillments). */
-function validateConditionUpload(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'invalid_body' };
-  const keys = Object.keys(body);
-  if (keys.some((k) => !['batchId', 'conditions'].includes(k))) return { error: 'unknown_field' };
-  if (typeof body.batchId !== 'string' || !BATCH_ID_RE.test(body.batchId)) return { error: 'invalid_batch_id' };
-  if (!Array.isArray(body.conditions) || body.conditions.length < 1 || body.conditions.length > MAX_UPLOAD_CONDITIONS) return { error: 'invalid_conditions' };
-  const conditions = [];
-  for (const c of body.conditions) {
-    if (typeof c !== 'string' || !isPreimageSha256Condition(c)) return { error: 'invalid_condition' };
-    conditions.push(c.toUpperCase());
-  }
-  if (new Set(conditions).size !== conditions.length) return { error: 'duplicate_condition' };
-  return { batchId: body.batchId, conditions };
-}
-
 const explorerTx = (hash) => (hash ? `${EXPLORER_TX}${hash}` : null);
 
 module.exports = {
   RESERVATION_SECONDS,
   MANUAL_LEDGER_WINDOW,
   XAMAN_EXPIRE_MINUTES,
-  MAX_UPLOAD_CONDITIONS,
   buildDonorEscrowCreate,
   xamanTxPayloadBody,
   refundPackage,
-  validateConditionUpload,
   explorerTx,
 };
