@@ -19,7 +19,7 @@
     "reviewer:token": "node src/createReviewerToken.js",
     "statement:sign": "node src/signStatement.js",
     "escrow:release": "node src/releaseEscrow.js",
-    "custody:conditions": "node src/custodyConditions.js"
+    "oracle:keys": "node src/oracleKeys.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
