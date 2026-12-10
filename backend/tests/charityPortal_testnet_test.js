@@ -122,7 +122,7 @@ describe('charity portal on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNE
       token,
       body: {
         item: 'Testnet need: blankets', quantity: 3, unitPriceXrp: '0.75', vendorName: 'Testnet Vendor',
-        vendorAddress: vendor.classicAddress, vendorDestinationTag: 4242,
+        vendorAddress: vendor.classicAddress,
         description: 'Live Testnet check of need terms.',
         listingExpiresAt: new Date(Date.now() + 2 * 86400 * 1000).toISOString(), cancelAfterDays: 1,
       },
@@ -130,10 +130,17 @@ describe('charity portal on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNE
     assert.equal(listed.status, 201);
     const need = listed.body.need;
     assert.equal(need.totalDrops, xrpl.xrpToDrops('2.25'));
+    // Stage 5: VeriChar assigns every need its own gift tag; the charity does not send one.
+    const giftTag = need.destinationTag;
+    assert.ok(Number.isInteger(giftTag) && giftTag >= 1 && giftTag <= 4294967295, 'the need gets its own gift tag');
 
     const pub = await call('GET', '/v1/public/needs');
-    const terms = pub.body.needs.find((n) => n.id === need.id).escrowTerms;
+    const listedNeed = pub.body.needs.find((n) => n.id === need.id);
+    assert.equal(listedNeed.destinationTag, giftTag);
+    const terms = listedNeed.escrowTerms;
     assert.equal(terms.destination, vendor.classicAddress);
+    assert.equal(terms.destinationTag, giftTag, 'the published escrow terms carry the need gift tag');
+    assert.equal(terms.destinationTagRequired, true);
 
     // Donor's own conditional escrow, built only from the published terms.
     const { condition, fulfillment } = generateConditionPair();
@@ -159,7 +166,7 @@ describe('charity portal on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNE
     const escrow = entries.result.account_objects.find((o) => o.PreviousTxnID === created.result.hash);
     assert.ok(escrow, 'Escrow entry exists');
     assert.equal(escrow.Destination, vendor.classicAddress);
-    assert.equal(escrow.DestinationTag, 4242);
+    assert.equal(escrow.DestinationTag, giftTag, 'the ledger escrow carries the need gift tag');
     assert.equal(escrow.Amount, need.totalDrops);
     assert.equal(escrow.CancelAfter, terms.cancelAfterIfSignedNow);
     assert.equal(escrow.Condition, condition);
