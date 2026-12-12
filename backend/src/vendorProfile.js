@@ -12,6 +12,8 @@
  * only to the vendor's account, and VeriChar never holds funds, fiat, or keys (0% fee).
  */
 
+const { publicHttpsUrl } = require('./publicHttpsUrl');
+
 const PAYOUT_METHODS = Object.freeze(['bank_offramp', 'paypal', 'xrp_wallet']);
 const PAYOUT_LABELS = Object.freeze({
   bank_offramp: 'Bank deposit through your off-ramp provider (no crypto needed)',
@@ -78,12 +80,9 @@ function normalizeRadius(value) {
 function normalizeWebsite(value) {
   if (value === null || value === '') return null;
   if (typeof value !== 'string' || value.length > 2048) throw new VendorProfileError('invalid_website_url', 'websiteUrl');
-  let url;
-  try { url = new URL(value.trim()); } catch { throw new VendorProfileError('invalid_website_url', 'websiteUrl'); }
-  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password || !url.hostname.includes('.')) {
-    throw new VendorProfileError('invalid_website_url', 'websiteUrl');
-  }
-  return url.href;
+  const href = publicHttpsUrl(value);
+  if (!href) throw new VendorProfileError('invalid_website_url', 'websiteUrl');
+  return href;
 }
 
 function normalizePayout(value) {

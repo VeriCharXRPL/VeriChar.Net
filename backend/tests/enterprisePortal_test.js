@@ -409,7 +409,9 @@ describe('enterprise.html standalone portal', () => {
     assert.match(PAGE, /data-mode="import"[^>]*>Import JSON \/ CSV</);
     assert.match(PAGE, /Mainnet grants disabled/);
     assert.match(PAGE, /sandbox · not on ledger/);
-    for (const tab of ['overview', 'rules', 'chooser', 'irs', 'explorer']) assert.match(PAGE, new RegExp(`data-tab="${tab}"`));
+    for (const tab of ['overview', 'analytics', 'audit', 'uploads', 'profile', 'rules', 'chooser', 'irs', 'method']) assert.match(PAGE, new RegExp(`data-tab="${tab}"`));
+    assert.match(PAGE, /<tbody id="xBody"><\/tbody>/, 'the data explorer lives on inside the Audit Trail view');
+    assert.match(PAGE, /explorer: 'audit'/, 'legacy #explorer links open the Audit Trail view');
     assert.match(PAGE, /https:\/\/apps\.irs\.gov\/app\/eos\//);
     assert.match(PAGE, /href="\/index\.html"/);
   });

@@ -120,8 +120,9 @@ function authenticate(request, tokenRecords) {
 }
 
 /** RFC 4180 CSV download (enterpriseTrail.js builds the escaped body). */
-function sendCsv(response, body, filename) {
+function sendCsv(response, body, filename, extraHeaders = {}) {
   response.writeHead(200, {
+    ...extraHeaders,
     'content-type': 'text/csv; charset=utf-8',
     'content-disposition': `attachment; filename="${filename}"`,
     'content-length': Buffer.byteLength(body),
@@ -530,6 +531,7 @@ function createApiServer({
       response.setHeader('access-control-allow-origin', origin);
       response.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, OPTIONS');
       response.setHeader('access-control-allow-headers', 'authorization, content-type, x-verichar-account-session');
+      response.setHeader('access-control-expose-headers', 'x-verichar-export-hash, content-disposition');
       response.setHeader('access-control-max-age', '600');
       response.setHeader('vary', 'Origin');
     }
@@ -673,9 +675,13 @@ function createApiServer({
       }
       const stamp = new Date(nowMs).toISOString().slice(0, 10).replace(/-/g, '');
       const sorted = enterpriseTrail.sortTrail(enterpriseTrail.filterTrail(records, query), query.sort);
-      if (query.format === 'csv') return sendCsv(response, enterpriseTrail.toCsv(sorted), `verichar-audit-trail-${NETWORK}-${stamp}.csv`);
-      if (query.format === 'irs_csv') return sendCsv(response, enterpriseTrail.toIrsCsv(sorted), `verichar-irs-substantiation-${NETWORK}-${stamp}.csv`);
-      return sendJson(response, 200, { ...enterpriseTrail.buildExport(records, query, { owner, nowMs }), truncated });
+      if (query.format === 'csv' || query.format === 'irs_csv') {
+        const csv = query.format === 'csv' ? enterpriseTrail.toCsv(sorted) : enterpriseTrail.toIrsCsv(sorted);
+        const name = query.format === 'csv' ? 'audit-trail' : 'irs-substantiation';
+        return sendCsv(response, csv, `verichar-${name}-${NETWORK}-${stamp}.csv`, { 'x-verichar-export-hash': enterpriseTrail.csvHash(csv) });
+      }
+      const exported = { ...enterpriseTrail.buildExport(records, query, { owner, nowMs }), truncated };
+      return sendJson(response, 200, exported, { 'x-verichar-export-hash': exported.export_hash });
     }
 
     // Public, read-only specs: exactly what VeriChar checks, and the enterprise report schema.

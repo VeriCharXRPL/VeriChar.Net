@@ -58,20 +58,23 @@ describe('shippingTracking: UPS / USPS / FedEx', () => {
     assert.equal(kept.length, shipping.MAX_EVENTS);
     assert.equal(kept[kept.length - 1].at, many[29].at, 'newest kept');
   });
-  it('delivered is final; masking; webhook HMAC over canonical JSON', () => {
+  it('delivered is final; masking; webhook HMAC over timestamp + canonical JSON', () => {
     assert.equal(shipping.transitionAllowed('in_transit', 'delivered'), true);
     assert.equal(shipping.transitionAllowed('delivered', 'in_transit'), false);
     assert.equal(shipping.transitionAllowed('delivered', 'delivered'), true);
     assert.equal(shipping.maskTracking('1Z999AA10123456784'), '••••6784');
     const secret = 's'.repeat(40);
     const body = { b: 1, a: 'x' };
-    const sig = shipping.webhookSignature(secret, body);
+    const ts = '1796000000';
+    const sig = shipping.webhookSignature(secret, ts, body);
     assert.match(sig, /^sha256=[0-9a-f]{64}$/);
-    assert.equal(sig, shipping.webhookSignature(secret, { a: 'x', b: 1 }), 'key order does not matter');
-    assert.equal(shipping.verifyWebhookSignature(secret, body, sig), true);
-    assert.equal(shipping.verifyWebhookSignature(secret, { ...body, b: 2 }, sig), false);
-    assert.equal(shipping.verifyWebhookSignature('short', body, shipping.webhookSignature('short', body)), false, 'weak secret is closed');
-    assert.equal(shipping.verifyWebhookSignature(secret, body, 'sha256=zz'), false);
+    assert.equal(sig, shipping.webhookSignature(secret, ts, { a: 'x', b: 1 }), 'key order does not matter');
+    assert.equal(shipping.verifyWebhookSignature(secret, body, sig, ts), true);
+    assert.equal(shipping.verifyWebhookSignature(secret, { ...body, b: 2 }, sig, ts), false);
+    assert.equal(shipping.verifyWebhookSignature(secret, body, sig, '1796000001'), false, 'the timestamp is inside the signed input');
+    assert.equal(shipping.verifyWebhookSignature(secret, body, sig), false, 'no timestamp header: closed');
+    assert.equal(shipping.verifyWebhookSignature('short', body, shipping.webhookSignature('short', ts, body), ts), false, 'weak secret is closed');
+    assert.equal(shipping.verifyWebhookSignature(secret, body, 'sha256=zz', ts), false);
     const summary = shipping.presentShipmentSummary({ carrier: 'ups', trackingNumber: '1Z999AA10123456784', status: 'delivered', carrierDeliveredAt: 'x', attachedAt: 'y' });
     assert.ok(!JSON.stringify(summary).includes('1Z999AA10123456784'));
   });
@@ -81,8 +84,8 @@ describe('vendorProfile', () => {
   it('defaults to a no-crypto bank off-ramp; PATCH merges, PUT resets', () => {
     assert.deepEqual(profile.defaultProfile(), { catalog: [], serviceRadiusMiles: null, websiteUrl: null, preferredPayoutMethod: 'bank_offramp' });
     assert.deepEqual(profile.PAYOUT_METHODS, ['bank_offramp', 'paypal', 'xrp_wallet']);
-    const a = profile.applyProfileUpdate(null, { serviceRadiusMiles: '25', websiteUrl: 'http://shop.example.com', catalog: [{ name: '  Pallet   jack ', kind: 'goods' }] });
-    assert.deepEqual([a.serviceRadiusMiles, a.websiteUrl, a.catalog[0].name, a.preferredPayoutMethod], [25, 'http://shop.example.com/', 'Pallet jack', 'bank_offramp']);
+    const a = profile.applyProfileUpdate(null, { serviceRadiusMiles: '25', websiteUrl: 'https://shop.example.com', catalog: [{ name: '  Pallet   jack ', kind: 'goods' }] });
+    assert.deepEqual([a.serviceRadiusMiles, a.websiteUrl, a.catalog[0].name, a.preferredPayoutMethod], [25, 'https://shop.example.com/', 'Pallet jack', 'bank_offramp']);
     const b = profile.applyProfileUpdate(a, { preferredPayoutMethod: 'paypal' });
     assert.equal(b.serviceRadiusMiles, 25);
     const c = profile.applyProfileUpdate(b, { preferredPayoutMethod: 'paypal' }, { partial: false });
@@ -156,7 +159,9 @@ describe('enterpriseTrail', () => {
   });
   it('IRS CSV has exactly the eleven substantiation columns and the notice', () => {
     assert.equal(trail.IRS_CSV_COLUMNS.length, 11);
-    assert.equal(trail.toIrsCsv([]), `${trail.IRS_CSV_COLUMNS.map(trail.csvCell).join(',')}\r\n`);
+    // Even with no rows the file carries the notice (header + one labelled notice row; see wave2Hardening_test.js).
+    assert.ok(trail.toIrsCsv([]).startsWith(`${trail.IRS_CSV_COLUMNS.map(trail.csvCell).join(',')}\r\nNo gifts matched this export,`));
+    assert.ok(trail.toIrsCsv([]).includes(trail.SUBSTANTIATION_NOTICE));
     assert.match(trail.SUBSTANTIATION_NOTICE, /tax advisor/);
     assert.match(trail.SUBSTANTIATION_NOTICE, /not tax advice/);
     assert.ok(trail.SUBSTANTIATION_NOTICE.includes('IRC §170(f)(8)'));

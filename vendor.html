@@ -196,28 +196,177 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
  .topin{gap:8px}
 }
 @media (max-width:900px){.hero,.split,.g2,.g3,.needcards{grid-template-columns:1fr}.guard{justify-content:flex-start}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fg,.fg3,.terms{grid-template-columns:1fr}.timeline{grid-template-columns:1fr}.spacer{display:none}}
+/* ---------- Hub shell (same design system as enterprise.html): 244px sidepanel + centered single-view workspace, one view at a time ---------- */
+:root{--exec-line:rgba(227,193,111,.16)}
+.skip{position:absolute;left:12px;top:-60px;z-index:100;background:var(--champ);color:#14110a;padding:8px 12px;border-radius:8px;font-weight:600}.skip:focus{top:12px;text-decoration:none}
+.app{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:16px;padding:20px 14px 14px;border-right:1px solid var(--exec-line);background:linear-gradient(180deg,#0a0d13,#07090d);scrollbar-width:thin}
+.sidetop{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px}
+.side .brand img{height:28px}.side .brand b{font-size:19px}
+.snav{display:grid;gap:2px}
+.snav [role=tab]{position:relative;display:flex;align-items:center;gap:11px;width:100%;min-height:38px;padding:7px 10px;border:0;border-radius:10px;background:none;color:var(--soft);font:500 13.5px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:left;cursor:pointer;transition:background .15s,color .15s}
+.snav [role=tab] svg,.iconbtn svg,.more svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.snav [role=tab] svg{opacity:.75}
+.snav [role=tab]:hover{background:rgba(255,255,255,.035);color:var(--ink)}
+.snav [role=tab][aria-selected="true"]{background:rgba(227,193,111,.09);color:var(--gold2)}
+.snav [role=tab][aria-selected="true"] svg{opacity:1}
+.snav [role=tab][aria-selected="true"]::before{content:"";position:absolute;left:-14px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--champ2)}
+.nb{margin-left:auto;min-width:22px;text-align:center;font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:1px 7px;font-variant-numeric:tabular-nums}.nb:empty{display:none}
+.snav [role=tab][aria-selected="true"] .nb{color:var(--champ);border-color:rgba(227,193,111,.4)}
+.snote{margin:4px 10px 0;font-size:11.5px;color:var(--muted)}
+body.hub-out .snav [role=tab]:not([aria-selected="true"]){opacity:.55}
+.sidefoot{margin-top:auto;display:grid;gap:7px;padding:12px 4px 0;border-top:1px solid var(--exec-line)}
+.slabel{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.schips{display:flex;flex-wrap:wrap;gap:6px}
+.health{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--soft);border:1px solid rgba(212,175,55,.32);padding:7px 12px;border-radius:999px;text-decoration:none}
+a.health:hover{text-decoration:none;border-color:var(--champ);color:var(--ink)}
+.back{color:var(--soft);font-size:13px;border:1px solid rgba(212,175,55,.32);padding:7px 12px;border-radius:999px}
+.back:hover{border-color:var(--champ);text-decoration:none;color:var(--ink)}
+.side .health,.side .back,.side .sbtn{width:100%;border-radius:10px;padding:6px 10px;font-size:12px;color:var(--soft);min-height:34px}
+.side .health>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .back{display:block;text-align:center}
+.side .sbtn{background:none;border:1px solid rgba(212,175,55,.32);font-family:inherit;cursor:pointer}
+.side .sbtn:hover{border-color:var(--champ);color:var(--ink)}
+.iconbtn{display:inline-grid;place-items:center;width:44px;height:44px;flex:none;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--ink);cursor:pointer}
+.iconbtn:hover{border-color:rgba(227,193,111,.45)}
+#navClose{display:none}
+.mhead,.mtabsbar,.navscrim{display:none}
+.main{min-width:0;width:100%;max-width:1100px;margin:0 auto;padding:30px 40px 36px}
+.main:focus{outline:none}
+.main>.banner{margin:0 0 22px;padding:9px 14px;font-size:12.5px;gap:4px 10px;line-height:1.5}
+.main>.banner>span{flex:1 1 420px;min-width:0}
+.vhead{display:flex;gap:18px 28px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 22px;padding-bottom:18px;border-bottom:1px solid var(--exec-line)}
+.vhead>div:first-child{min-width:0;flex:1 1 420px}
+.vhead h1{font-size:28px}.vhead .eyebrow{margin-bottom:6px}
+.lede{color:var(--soft);max-width:68ch;margin-top:8px;font-size:14.5px}
+.vhead .guard{flex:0 1 360px}
+section.tab{padding:0 0 8px}
+section.tab:focus{outline:none}
+.main section.view{padding:0 0 16px}
+.ogrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:16px;align-items:start}
+.ogrid>*,.grid>*,.split>*{min-width:0}
+.stack16{display:grid;gap:16px;align-content:start}
+.callout{border:1px solid rgba(86,200,232,.35);background:linear-gradient(90deg,rgba(86,200,232,.09),rgba(86,200,232,.02));border-radius:14px;padding:12px 16px;font-size:13.5px;color:var(--soft);margin:0 0 16px}
+.callout b{color:#a6e3f4}
+.minis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.minis div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.015)}
+.minis span{display:block;font-size:11px;color:var(--muted)}.minis b{display:block;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
+.shiplist{display:grid;gap:12px}
+.shipcard{border:1px solid var(--line2);border-radius:14px;padding:14px 16px;background:linear-gradient(180deg,var(--panel2),var(--panel));display:grid;gap:8px}
+.shipcard .rowh{margin:0;align-items:flex-start}
+.shipcard dl.kv{font-size:12.5px}
+.st.delivered,.st.on{color:#9fe9c6;border-color:rgba(62,207,142,.35)}.st.in_transit,.st.out_for_delivery{color:#a6e3f4;border-color:rgba(86,200,232,.35)}.st.pending{color:var(--soft)}.st.exception,.st.need{color:#f2b3bd;border-color:rgba(231,123,138,.35)}.st.queued{color:var(--champ);border-color:rgba(227,193,111,.45)}.st.seen{color:var(--muted)}
+.radios{display:grid;gap:8px}
+.radios label{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line2);border-radius:12px;padding:10px 12px;cursor:pointer;font-size:13px;color:var(--soft);min-height:44px}
+.radios label:has(input:checked){border-color:rgba(227,193,111,.55);background:rgba(227,193,111,.07);color:var(--ink)}
+.radios input{width:auto;margin-top:3px;accent-color:var(--champ)}
+.radios b{color:var(--ink);font-weight:600}
+.catrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px;align-items:end;padding:12px 0;border-bottom:1px solid var(--line)}.catrow .wide{grid-column:1/-1}.catrow [data-catdel]{justify-self:start}
+input[aria-invalid="true"],textarea[aria-invalid="true"],select[aria-invalid="true"]{border-color:rgba(231,123,138,.7)}
+details.drawer{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.015);margin:16px 0 0}
+details.drawer>summary{cursor:pointer;list-style:none;padding:12px 16px;font-size:13px;color:var(--soft);display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;min-height:44px}
+details.drawer>summary b{color:var(--ink);font-weight:500}
+details.drawer>summary::after{content:"\FF0B";color:var(--champ);margin-left:auto}details.drawer[open]>summary::after{content:"\FF0D"}
+details.drawer>summary::-webkit-details-marker{display:none}
+details.drawer>.in{padding:4px 16px 16px}
+.qrbox svg{display:block;width:180px;height:180px}
+.main footer.foot{border-top:1px solid var(--exec-line);margin-top:28px;padding:20px 0 8px;font-size:12px;line-height:1.7}
+aside#drawer{z-index:80}#scrim{z-index:75}
+/* mobile: compact header, horizontal tab switcher, slide-over sidepanel drawer, centered single column */
+@media (max-width:960px){
+ .app{display:block}
+ .mhead{display:flex;position:sticky;top:0;z-index:40;align-items:center;gap:10px;min-height:60px;padding:8px 12px;background:rgba(7,9,13,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line)}
+ .mhead .brand{flex:1;min-width:0;min-height:44px}.mhead .brand img{height:26px}.mhead .brand b{font-size:18px}
+ .mpill{flex:none;font-size:11.5px;color:var(--champ);border:1px solid rgba(227,193,111,.4);border-radius:999px;padding:5px 10px;white-space:nowrap}
+ .mtabsbar{display:flex;align-items:center;position:sticky;top:60px;z-index:39;background:rgba(7,9,13,.96);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line)}
+ body.hub-out .mtabsbar{display:none}
+ .mtabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 6px 8px 12px;flex:1;min-width:0;scroll-padding:0 12px}
+ .mtabs::-webkit-scrollbar{display:none}
+ .mtabs [role=tab]{flex:none;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 13.5px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;white-space:nowrap;cursor:pointer}
+ .mtabs [role=tab][aria-selected="true"]{background:rgba(227,193,111,.13);border-color:rgba(227,193,111,.6);color:var(--gold2)}
+ .more{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0 10px 0 4px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--soft);cursor:pointer}
+ .side{position:fixed;top:0;left:0;bottom:0;z-index:60;width:min(304px,86vw);height:auto;transform:translateX(-105%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s;box-shadow:30px 0 60px rgba(0,0,0,.55);padding-top:16px;overscroll-behavior:contain}
+ .side.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+ #navClose{display:inline-grid}
+ .snav [role=tab]{min-height:46px}
+ .side .health,.side .back,.side .sbtn{min-height:44px}
+ .navscrim{display:block;position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.55);opacity:0;transition:opacity .2s}.navscrim.open{opacity:1}.navscrim[hidden]{display:none}
+ body.navlock{overflow:hidden}
+ .main{max-width:680px;padding:18px 16px 28px}
+ .main>.banner{margin-bottom:16px;font-size:12px;padding:9px 12px;display:block}.main>.banner b{display:block;margin-bottom:2px}
+ .vhead{margin-bottom:16px;padding-bottom:14px;text-align:center;justify-content:center}
+ .vhead>div:first-child{flex-basis:100%}
+ .vhead .lede{margin-left:auto;margin-right:auto;font-size:13.5px}
+ .vhead .guard{flex-basis:100%;justify-content:center}
+ .vhead h1{font-size:24px}
+ .ogrid{grid-template-columns:minmax(0,1fr)}
+ .catrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.catrow .wide{grid-column:1/-1}
+ button.btn,a.btn,button.btn.sm,a.btn.sm,.pill{min-height:44px}
+ input,select,textarea{font-size:16px;min-height:44px}
+ input[type=checkbox],input[type=radio]{min-height:0}
+ .main footer.foot{text-align:center}
+}
+@media (max-width:560px){.minis{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
 </style>
 </head>
 <body>
-<header class="top">
- <div class="wrap topin">
-  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Vendor</small></span></a>
-  <span class="spacer"></span>
-  <span class="pill" id="health" title="Checking api.verichar.net"><i class="dot" id="hdot"></i><span id="htext">Checking API…</span></span>
- </div>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mhead" id="mhead">
+ <button class="iconbtn" type="button" id="navOpen" aria-label="Open navigation" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+ <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Vendor</small></span></a>
+ <span class="mpill" id="mMode">Vendor · Testnet</span>
 </header>
+<div class="mtabsbar" id="mtabsbar">
+ <div class="mtabs" role="tablist" aria-label="Vendor hub views" id="mtabs">
+  <button role="tab" type="button" id="mt-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0">Overview</button>
+  <button role="tab" type="button" id="mt-deliveries" data-tab="deliveries" aria-controls="tab-deliveries" aria-selected="false" tabindex="-1">Deliveries</button>
+  <button role="tab" type="button" id="mt-shipping" data-tab="shipping" aria-controls="tab-shipping" aria-selected="false" tabindex="-1">Shipping</button>
+  <button role="tab" type="button" id="mt-profile" data-tab="profile" aria-controls="tab-profile" aria-selected="false" tabindex="-1">Payouts &amp; Profile</button>
+  <button role="tab" type="button" id="mt-security" data-tab="security" aria-controls="tab-security" aria-selected="false" tabindex="-1">Security</button>
+ </div>
+ <button class="more" type="button" id="navMore" aria-label="All views, status and settings" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
+</div>
+<div class="navscrim" id="navScrim" hidden></div>
+<div class="app">
+<aside class="side" id="side" aria-label="Vendor navigation">
+ <div class="sidetop">
+  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Vendor</small></span></a>
+  <button class="iconbtn" type="button" id="navClose" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+ </div>
+ <div class="snav" role="tablist" aria-orientation="vertical" aria-label="Vendor hub views" id="snav">
+   <button role="tab" type="button" id="t-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/></svg><span class="tl">Overview</span><span class="nb" id="nb-overview" aria-hidden="true"></span></button>
+   <button role="tab" type="button" id="t-deliveries" data-tab="deliveries" aria-controls="tab-deliveries" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg><span class="tl">Deliveries &amp; Photo/GPS</span><span class="nb" id="nb-deliveries" aria-hidden="true"></span></button>
+   <button role="tab" type="button" id="t-shipping" data-tab="shipping" aria-controls="tab-shipping" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 6h11v10h-11zM13.5 9.5h4l3 3.2V16h-7"/><circle cx="6.5" cy="17.5" r="1.7"/><circle cx="17" cy="17.5" r="1.7"/></svg><span class="tl">Shipping &amp; Tracking</span><span class="nb" id="nb-shipping" aria-hidden="true"></span></button>
+   <button role="tab" type="button" id="t-profile" data-tab="profile" aria-controls="tab-profile" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20.5c1.4-3.8 4.3-5.7 7.5-5.7s6.1 1.9 7.5 5.7"/></svg><span class="tl">Payouts &amp; Profile</span></button>
+   <button role="tab" type="button" id="t-security" data-tab="security" aria-controls="tab-security" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.6-3.4 7.9-8 9-4.6-1.1-8-4.4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="tl">Security</span></button>
+ </div>
 
-<main class="wrap" style="max-width:760px">
+ <div class="sidefoot">
+  <div class="schips"><span class="chip cy">XRPL Testnet</span><span class="chip ro">Mainnet off</span></div>
+  <span class="health" id="health" title="Checking api.verichar.net"><i class="dot" id="hdot"></i><span id="htext">Checking API…</span></span>
+  <a class="health" id="sess" href="/account" title="Passcode and 2-step verification are required for this account. Opens Account &amp; Privacy Settings."><i class="dot" id="sdot"></i><span id="stext">Session · checking…</span></a>
+  <a class="health" id="vchip" href="#security" data-goto-tab="security" title="Release unlock (your encrypted key vault) for this tab"><i class="dot" id="vdot"></i><span id="vtext">Release unlock · off</span></a>
+
+  <a class="back" href="/index.html">← verichar.net</a>
+ </div>
+</aside>
+
+<main class="main" id="main" tabindex="-1">
  <div class="banner" role="note"><span><b>XRPL Testnet only.</b> Mainnet is disabled. VeriChar never holds funds or keys. The gift is locked on the XRP Ledger and can only be paid to you, after the charity confirms delivery.</span></div>
 
- <div class="hero" style="grid-template-columns:1fr">
-  <div>
-   <p class="eyebrow">Vendor · Proof of delivery</p>
-   <h1>Delivered an order? Send your proof.</h1>
-   <p>Add your itemized invoice and a delivery record (a receipt, photo, tracking record, or signed delivery note). Files never leave your device: only their fingerprints are shared, and you sign them with the wallet the gift is payable to.</p>
-  </div>
- </div>
-
+ <!-- VIEW 1: Overview / active jobs -->
+ <section class="tab" id="tab-overview" data-hub role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
+  <div class="vhead"><div><p class="eyebrow">Vendor · Active jobs</p><h1>Delivered an order? Send your proof.</h1><p class="lede">Add your itemized invoice and a delivery record (a receipt, photo, tracking record, or signed delivery note). Files never leave your device: only their fingerprints are shared, and you sign them with the wallet the gift is payable to.</p></div><div class="guard">
+   <span class="chip cy">Network · XRPL Testnet</span>
+   <span class="chip ro">Mainnet disabled</span>
+   <span class="chip em">VeriChar custody · none</span>
+   <span class="chip ch">0% fee for vendors</span>
+   <span class="chip">No crypto needed for payouts</span>
+  </div></div>
+  <div class="kpis" id="anaKpis" aria-live="polite"></div>
+  <div class="ogrid">
+   <div class="stack16">
  <section class="view" aria-labelledby="findTitle" style="padding-top:12px">
   <div class="card">
    <h2 id="findTitle">1. Find the order</h2>
@@ -229,7 +378,6 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
    <div id="findMsg" aria-live="polite"></div>
   </div>
  </section>
-
  <section id="needView" hidden aria-labelledby="needTitle" style="padding-bottom:20px">
   <div class="card">
    <span class="chip cy">Testnet</span> <span class="chip" id="stageChip"></span>
@@ -238,17 +386,15 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
    <div id="giftArea"></div>
   </div>
  </section>
-
- <section id="keyView" hidden aria-labelledby="keyTitle" style="padding-bottom:20px">
-  <div class="card">
-   <h2 id="keyTitle">Your release key</h2>
-   <p class="sub">Donors can give to this order only after you and the charity each register a release key. Yours is kept in your account’s encrypted key vault (Account &amp; Privacy Settings: passcode and 2-step verification required), opened only with your passcode or a passkey (Face ID, fingerprint or device PIN). VeriChar never sees it. You confirm it once in Xaman: a sign request, not a payment.</p>
-   <div id="vaultBar" aria-live="polite"></div>
-   <div id="keyStatus" aria-live="polite"></div>
-   <div id="keySign"></div>
+   </div>
+   <div class="card"><div class="rowh"><div><h3>Your numbers</h3><p class="sub" style="margin:0">Plain English, for gifts payable to you only.</p></div><button class="btn sm" type="button" data-goto-tab="deliveries">Deliveries →</button></div><div id="anaBox" aria-live="polite"></div></div>
   </div>
  </section>
 
+ <!-- VIEW 2: Deliveries & photo/GPS proof -->
+ <section class="tab" id="tab-deliveries" data-hub role="tabpanel" aria-labelledby="t-deliveries" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Deliveries · Photo &amp; GPS proof</p><h1>Prove the drop-off. Then get paid.</h1><p class="lede">A live delivery photo, your live location and an itemized invoice. The charity checks it and confirms; then the payout opens for you. Nothing here moves money by itself.</p></div></div>
+  <div class="empty" id="delEmpty"><b>Open an order first</b>Paste the need link on Overview, then come back here to find the donor’s gift and send your proof.<div class="btns" style="justify-content:center;margin-top:12px"><button class="btn gold" type="button" data-goto-tab="overview">Go to Overview</button></div></div>
  <section id="linkView" hidden aria-labelledby="linkTitle" style="padding-bottom:20px">
   <div class="card">
    <h2 id="linkTitle">2. Find the donor’s gift</h2>
@@ -266,7 +412,6 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
    <div id="linkMsg" aria-live="polite"></div>
   </div>
  </section>
-
  <section id="proofView" hidden aria-labelledby="proofTitle" style="padding-bottom:20px">
   <div class="card">
    <h2 id="proofTitle">3. Add your proof</h2>
@@ -288,7 +433,6 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
    <div id="signBox"></div>
   </div>
  </section>
-
  <section id="releaseView" hidden aria-labelledby="releaseTitle" style="padding-bottom:20px">
   <div class="card">
    <h2 id="releaseTitle">Your payouts</h2>
@@ -298,12 +442,93 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
    <div id="queueList"></div>
   </div>
  </section>
+ <p class="note" style="margin:4px 0 0">The charity then checks the delivery and confirms it. When it does, its half of the release key is sealed to your key, and the payout can be released to you from this page (or by your own auto-release engine). VeriChar prepares it but never holds the release secret, cannot sign it, and cannot move the funds.</p>
 
- <p class="note" style="margin:0 0 40px">The charity then checks the delivery and confirms it. When it does, its half of the release key is sealed to your key, and the payout can be released to you from this page (or by your own auto-release engine). VeriChar prepares it but never holds the release secret, cannot sign it, and cannot move the funds.</p>
+ </section>
+
+ <!-- VIEW 3: Shipping & tracking (Vendor Portal v2) -->
+ <section class="tab" id="tab-shipping" data-hub role="tabpanel" aria-labelledby="t-shipping" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Shipping &amp; tracking</p><h1>Ship it. Track it. The charity gets the notice.</h1><p class="lede">Attach a UPS, USPS or FedEx tracking number to a gift. When the carrier scans it delivered, the charity is asked to check what arrived.</p></div></div>
+  <div class="callout" role="note"><b>A carrier “delivered” scan never pays out by itself.</b> It only notifies the charity. The gift stays locked on the XRP Ledger until the charity confirms receipt with its green slider and a quick Face ID, fingerprint or passcode check.</div>
+  <div class="ogrid">
+   <div class="card"><h3>Attach a tracking number</h3><p class="sub">One shipment per gift. Only you and the charity (last 4 characters) ever see it.</p>
+    <form id="shipForm" class="grid" novalidate>
+     <label class="f">Carrier<select id="shipCarrier"><option value="ups">UPS</option><option value="usps">USPS</option><option value="fedex">FedEx</option></select></label>
+     <label class="f">Tracking number<input id="shipTracking" autocomplete="off" spellcheck="false" autocapitalize="characters" maxlength="64" required placeholder="1Z…, 9400…, or 12 digits"></label>
+     <label class="f">Gift ID <small>Filled in from the order you opened on Overview.</small><input id="shipEscrow" list="shipGifts" autocomplete="off" spellcheck="false" maxlength="36" required placeholder="Open an order on Overview"><datalist id="shipGifts"></datalist></label>
+     <div class="btns"><button class="btn gold" type="submit" id="shipSave">Attach tracking</button></div>
+    </form>
+    <div id="shipMsg" aria-live="polite"></div>
+   </div>
+   <div class="card"><div class="rowh"><div><h3>Your shipments</h3><p class="sub" style="margin:0">Live carrier status for gifts payable to you.</p></div><button class="btn sm" type="button" id="shipRefresh">Refresh</button></div>
+    <div id="shipList" class="shiplist" aria-live="polite"></div>
+   </div>
+  </div>
+ </section>
+
+ <!-- VIEW 4: Payouts & profile (Vendor Portal v2) -->
+ <section class="tab" id="tab-profile" data-hub role="tabpanel" aria-labelledby="t-profile" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Payouts &amp; profile</p><h1>Get paid your way. No crypto required.</h1><p class="lede">Tell charities what you supply and how far you travel, and choose how you want to be paid. Bank deposit is the default.</p></div></div>
+  <div id="profGate" aria-live="polite"></div>
+  <form id="profForm" novalidate hidden>
+   <div class="ogrid">
+    <div class="card"><h3>Business profile</h3><p class="sub">What charities see when they name you on a need.</p>
+     <dl class="kv" id="profIdentity"></dl>
+     <fieldset style="margin-top:14px"><legend>Catalog: goods &amp; services</legend><div id="catRows"></div><div class="btns" style="margin-top:10px"><button class="btn sm" type="button" id="catAdd">Add an item</button></div></fieldset>
+     <div class="fg">
+      <label class="f">Travel radius (miles) <small>0 to 5000. Leave blank if you ship anywhere.</small><input id="profRadius" type="number" min="0" max="5000" step="1" inputmode="numeric"></label>
+      <label class="f">Website <small>Must start with https://</small><input id="profWebsite" type="url" inputmode="url" maxlength="2048" placeholder="https://example.com" autocomplete="url"></label>
+     </div>
+    </div>
+    <div class="card"><h3 id="payTitle">Payout preference</h3><p class="sub" id="payNote">Bank deposit and PayPal work through your own off-ramp provider, with no crypto needed on your side. Keeping XRP in your own wallet is optional.</p>
+     <div class="radios" role="radiogroup" aria-labelledby="payTitle">
+      <label><input type="radio" name="payout" value="bank_offramp" checked><span><b>Bank deposit (USD)</b> <span class="chip em">Default</span><br><small class="note" data-paylabel="bank_offramp">Bank deposit through your off-ramp provider (no crypto needed)</small></span></label>
+      <label><input type="radio" name="payout" value="paypal"><span><b>PayPal</b><br><small class="note" data-paylabel="paypal">PayPal through your off-ramp provider (no crypto needed)</small></span></label>
+      <label><input type="radio" name="payout" value="xrp_wallet"><span><b>Keep XRP in my own wallet</b> <span class="chip">Optional</span><br><small class="note" data-paylabel="xrp_wallet">Keep XRP in my own wallet (opt-in)</small></span></label>
+     </div>
+     <p class="note" style="margin-top:12px" id="custodyNote">VeriChar never holds your money, fiat, keys, or the release secret, and charges no fee.</p>
+     <div class="btns" style="margin-top:14px"><button class="btn gold" type="submit" id="profSave">Save profile</button><button class="btn" type="button" id="profReset">Discard changes</button></div>
+     <div id="profMsg" role="status" aria-live="polite"></div>
+    </div>
+   </div>
+  </form>
+ </section>
+
+ <!-- VIEW 5: Security -->
+ <section class="tab" id="tab-security" data-hub role="tabpanel" aria-labelledby="t-security" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Security</p><h1>Your passcode, your 2-step check, your vault.</h1><p class="lede">Vendor accounts need a passcode and 2-step verification. Your release key stays in your account’s encrypted vault, unlocked for 30 minutes at most, in this tab only.</p></div></div>
+ <section id="keyView" hidden aria-labelledby="keyTitle" style="padding-bottom:16px">
+  <div class="card">
+   <h2 id="keyTitle">Your release key</h2>
+   <p class="sub">Donors can give to this order only after you and the charity each register a release key. Yours is kept in your account’s encrypted key vault (Account &amp; Privacy Settings: passcode and 2-step verification required), opened only with your passcode or a passkey (Face ID, fingerprint or device PIN). VeriChar never sees it. You confirm it once in Xaman: a sign request, not a payment.</p>
+   <div id="vaultBar" aria-live="polite"></div>
+   <div id="keyStatus" aria-live="polite"></div>
+   <div id="keySign"></div>
+  </div>
+ </section>
+  <div class="empty" id="keyEmpty" style="margin-bottom:16px"><b>Release key</b>Open an order on Overview to register your release key for it. Donors can give to an order only after you and the charity each register one.</div>
+  <div class="ogrid">
+   <div class="card"><h3>Account security</h3><p class="sub">A passcode and 2-step verification are required for every vendor account. Your session lasts 30 minutes in this tab only.</p>
+    <dl class="kv" id="secRows"></dl>
+    <div class="btns" style="margin-top:14px"><a class="btn gold" href="/account">Open Account &amp; Privacy Settings</a><button class="btn" type="button" id="secRecheck">Check again</button></div>
+   </div>
+   <div class="card"><h3>Zero-knowledge key vault</h3><p class="sub">Your release key lives in your account’s encrypted vault, never on VeriChar’s side.</p>
+    <ul class="plain">
+     <li>Encrypted on your device before it is saved. VeriChar stores only ciphertext and can never open it.</li>
+     <li>Opens only with your passcode or a passkey (Face ID, fingerprint or device PIN), in this tab only.</li>
+     <li>Locks by itself when your 30-minute session ends, when you tap <b>Lock now</b>, or when you close the tab.</li>
+     <li>Post-quantum hybrid release key (ML-KEM-768 + P-256). Only its public part is registered; raw keys are never shown.</li>
+     <li>Zero custody: no one, including VeriChar, ever holds the funds. Each gift stays locked on the XRP Ledger until it is paid to the vendor or returned to the donor.</li>
+    </ul>
+   </div>
+  </div>
+ </section>
+
+ <footer class="foot"><div>VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20vendor">VeriChar@proton.me</a></div></footer>
 </main>
+</div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20vendor">VeriChar@proton.me</a></div></footer>
 
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
@@ -423,7 +648,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   async function load(id, { quiet = false } = {}) {
     needId = id;
     const r = await api('/v1/deliveries/needs/' + id);
-    if (!r.ok) { $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; return showMsg($('#findMsg'), 'err', errorText(r.body, r.status)); }
+    if (!r.ok) { $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; $('#delEmpty').hidden = false; return showMsg($('#findMsg'), 'err', errorText(r.body, r.status)); }
     if (!quiet) showMsg($('#findMsg'), '', '');
     view = r.body;
     const n = view.need;
@@ -437,7 +662,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
       html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
       html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
-        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts below (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
+        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
       }
       if (gift.escrow.status === 'funded') html += '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="checkLedger">Check the ledger for payout</button></div><div id="checkMsg" aria-live="polite"></div>';
     }
@@ -448,7 +673,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     if (!$('#linkView').hidden) loadVendorAccount(id);
     const live = gift && gift.proof && ['pending', 'confirmed', 'disputed'].includes(gift.proof.status);
     $('#proofView').hidden = !(gift && gift.escrow.status === 'funded' && !live);
-    loadKey(); loadQueue();
+    loadKey(); loadQueue(); hubAfterLoad();
     return undefined;
   }
 
@@ -535,7 +760,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     mismatch: 'Your Account & Privacy Settings session is for a different wallet or role. Sign in there with ' + VAULT_WHO + ', then come back to this tab.',
     novault: 'Create your encrypted key vault in Account & Privacy Settings (one step after your passcode and 2-step verification), then come back to this tab.',
   };
-  async function renderVault() {
+  async function renderVaultBar() {
     const st = await vaultState();
     const el = $('#vaultBar');
     if (!el) return st;
@@ -608,6 +833,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     return pk ? { keyId: pk.keyId, publicKeyJwk: pk.p256, mlKemPublicKey: pk.mlKem768 } : null;
   }
   function focusVault() {
+    selectTab('security', { scroll: false });
     const p = $('#vaultPass') || $('#vaultBar');
     if (!p) return;
     p.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -701,6 +927,8 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     if (!r.ok) return showMsg($('#queueMsg'), 'err', errorText(r.body, r.status));
     showMsg($('#queueMsg'), '', '');
     queueGifts = r.body.gifts || [];
+    setNb('deliveries', queueGifts.filter((g) => g.release && ['ready', 'waiting_for_delivery_proof'].includes(g.release.state)).length);
+    fillShipGiftIds();
     $('#queueList').innerHTML = queueGifts.length ? '<ul class="ev" style="margin-top:10px">' + queueGifts.map((g, i) => {
       const st = g.release && g.release.state;
       const refundAt = Number.isInteger(g.gift.cancelAfter) ? new Date((g.gift.cancelAfter + RIPPLE_EPOCH) * 1000).toISOString() : null;
@@ -729,7 +957,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     if (Number.isInteger(g.gift.cancelAfter) && (g.gift.cancelAfter + RIPPLE_EPOCH) * 1000 - Date.now() < 10 * 60 * 1000) return showMsg(out, 'err', 'The refund window opens in less than 10 minutes, so a payout could fail and burn its fee. It was not prepared.');
     let key = null;
     if (reg.keyProtection === 'zk_vault') {
-      if (!isVaultOpen()) { focusVault(); return showMsg(out, 'warn', 'Unlock your key vault first (under “Your release key” above), then tap “Release now” again.'); }
+      if (!isVaultOpen()) { focusVault(); return showMsg(out, 'warn', 'Unlock your key vault first (Security tab, under “Your release key”), then come back and tap “Release now” again.'); }
       const entry = vaultReleaseKey(reg.keyId);
       if (!entry) return showMsg(out, 'err', 'This payout is locked to a release key in a different VeriChar account’s vault. Release it with that account, or with your auto-release engine.');
       key = entry.privateKeyJwk;
@@ -800,7 +1028,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     ev.preventDefault();
     const m = UUID_RE.exec($('#needInput').value);
     if (!m) return showMsg($('#findMsg'), 'err', 'Paste the need link or its ID.');
-    history.replaceState(null, '', location.pathname + '?need=' + m[0].toLowerCase());
+    history.replaceState(null, '', location.pathname + '?need=' + m[0].toLowerCase() + location.hash);
     return load(m[0].toLowerCase());
   });
 
@@ -1016,6 +1244,372 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     return undefined;
   }
 
+
+  // ---------- hub shell: 244px sidepanel + centered single-view tabs (same design system as enterprise.html) ----------
+  // Both tablists (sidepanel + mobile switcher) drive the same panels; only one panel shows at a time and the
+  // URL hash stays in sync (#overview, #deliveries, ...). On phones the sidepanel is a slide-over drawer.
+  const $all = (s, r = document) => Array.from(r.querySelectorAll(s));
+  let hubTab = null;
+  function selectTab(name, opts) {
+    const o = opts || {};
+    const key = HUB_ALIAS[name] || name;
+    const panel = key ? document.getElementById('tab-' + key) : null;
+    if (!panel || !panel.hasAttribute('data-hub')) return false;
+    $all('[role="tab"][data-tab]').forEach((x) => { const on = x.dataset.tab === key; x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1; });
+    $all('section[data-hub]').forEach((s) => { s.hidden = s !== panel; });
+    hubTab = key;
+    if (o.hash !== false && location.hash !== '#' + key) { try { history.replaceState(null, '', location.pathname + location.search + '#' + key); } catch (e) { /* ignore */ } }
+    if (o.scroll !== false) window.scrollTo(0, 0);
+    const mt = document.getElementById('mt-' + key); const bar = $('#mtabs');
+    if (mt && bar && bar.offsetParent) bar.scrollLeft = Math.max(0, mt.offsetLeft - (bar.clientWidth - mt.offsetWidth) / 2);
+    if (o.focus) panel.focus({ preventScroll: true });
+    try { onHubTab(key); } catch (e) { /* a view loader never breaks navigation */ }
+    return true;
+  }
+  let navReturn = null;
+  const navIsDrawer = () => window.matchMedia('(max-width: 960px)').matches;
+  function openNav(from) {
+    const sd = $('#side'); if (sd.classList.contains('open')) return;
+    navReturn = from || document.activeElement;
+    sd.classList.add('open'); const sc = $('#navScrim'); sc.hidden = false; requestAnimationFrame(() => sc.classList.add('open'));
+    $all('[aria-controls="side"]').forEach((b) => b.setAttribute('aria-expanded', 'true'));
+    sd.setAttribute('role', 'dialog'); sd.setAttribute('aria-modal', 'true');
+    document.body.classList.add('navlock');
+    setTimeout(() => { const f = $('#snav [aria-selected="true"]') || $('#navClose'); if (f) f.focus(); }, 30);
+  }
+  function closeNav(restore) {
+    const sd = $('#side'); if (!sd.classList.contains('open')) return;
+    sd.classList.remove('open'); const sc = $('#navScrim'); sc.classList.remove('open'); sc.hidden = true;
+    $all('[aria-controls="side"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    sd.removeAttribute('role'); sd.removeAttribute('aria-modal');
+    document.body.classList.remove('navlock');
+    if (restore !== false && navReturn && typeof navReturn.focus === 'function' && document.contains(navReturn)) navReturn.focus();
+    navReturn = null;
+  }
+  function initHub() {
+    $all('[role="tab"][data-tab]').forEach((b) => b.addEventListener('click', () => {
+      const inDrawer = !!b.closest('#side') && $('#side').classList.contains('open');
+      selectTab(b.dataset.tab);
+      if (inDrawer) { closeNav(false); $('#main').focus({ preventScroll: true }); }
+    }));
+    ['#snav', '#mtabs'].forEach((sel) => $(sel).addEventListener('keydown', (e) => {
+      const tl = e.currentTarget;
+      const tabs = $all('[role="tab"]', tl); const i = tabs.indexOf(document.activeElement); if (i < 0) return;
+      const vertical = tl.getAttribute('aria-orientation') === 'vertical';
+      const next = vertical ? ['ArrowDown', 'ArrowRight'] : ['ArrowRight', 'ArrowDown']; const prev = vertical ? ['ArrowUp', 'ArrowLeft'] : ['ArrowLeft', 'ArrowUp'];
+      let j = -1;
+      if (next.includes(e.key)) j = (i + 1) % tabs.length; else if (prev.includes(e.key)) j = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') j = 0; else if (e.key === 'End') j = tabs.length - 1;
+      if (j < 0) return;
+      e.preventDefault(); tabs[j].focus(); selectTab(tabs[j].dataset.tab, { scroll: false });
+    }));
+    document.addEventListener('click', (e) => {
+      const g = e.target.closest('[data-goto-tab]'); if (!g) return;
+      e.preventDefault();
+      const wasOpen = $('#side').classList.contains('open');
+      selectTab(g.dataset.gotoTab);
+      if (wasOpen) closeNav(false);
+      $('#main').focus({ preventScroll: true });
+    });
+    window.addEventListener('hashchange', () => { const k = location.hash.slice(1); if (k && k !== hubTab) selectTab(k); });
+    $('#navOpen').addEventListener('click', (e) => openNav(e.currentTarget));
+    $('#navMore').addEventListener('click', (e) => openNav(e.currentTarget));
+    $('#navClose').addEventListener('click', () => closeNav());
+    $('#navScrim').addEventListener('click', () => closeNav());
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#side').classList.contains('open')) closeNav(); });
+    window.matchMedia('(max-width: 960px)').addEventListener('change', (e) => { if (!e.matches) closeNav(false); });
+    $('#side').addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || !$('#side').classList.contains('open') || !navIsDrawer()) return;
+      const f = $all('a[href],button:not([disabled]),[tabindex="0"]', $('#side')).filter((x) => x.offsetParent !== null); if (!f.length) return;
+      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    });
+    const start = location.hash.slice(1);
+    if (!selectTab(start, { scroll: false })) selectTab('overview', { scroll: false, hash: false });
+  }
+
+  // Sidepanel status: the 30-minute account session (passcode + 2-step) and release unlock for this tab.
+  let lastVaultState = null;
+  function updateChips(vstate) {
+    if (vstate !== undefined) lastVaultState = vstate;
+    const s = accountSessionInfo();
+    $('#sdot').className = 'dot ' + (s ? 'ok' : 'warn');
+    $('#stext').textContent = s ? 'Session · ' + minutesLeft(s.expiresAt) + ' min left' : 'Session · sign in at /account';
+    const open = isVaultOpen();
+    $('#vdot').className = 'dot' + (open ? ' ok' : lastVaultState === 'locked' ? ' warn' : '');
+    $('#vtext').textContent = open ? 'Release unlock · on until ' + clockTime(vaultOpen.until) : lastVaultState === 'locked' ? 'Release unlock · locked' : 'Release unlock · off';
+  }
+  setInterval(() => { if (!document.hidden) updateChips(); }, 30000);
+  async function renderVault() { const st = await renderVaultBar(); updateChips(st); return st; }
+
+  // Security view: public status only (no keys, no secrets) from /v1/account/security.
+  async function renderSecurity() {
+    const rows = $('#secRows'); if (!rows) return;
+    const s = accountSessionInfo();
+    const row = (k, v, on) => '<dt>' + esc(k) + '</dt><dd>' + (on === true ? '<span class="st on">Done</span> ' : on === false ? '<span class="st need">Needed</span> ' : '') + esc(v) + '</dd>';
+    updateChips();
+    if (!s) {
+      rows.innerHTML = row('Account session', 'Not signed in in this tab', false) + row('Passcode', 'Required for every vendor account', false) + row('2-step verification', 'Required for every vendor account', false) + row('Key vault', 'Created in Account & Privacy Settings', null);
+      return;
+    }
+    const r = await acctGet('/v1/account/security');
+    if (!r.ok || !r.body || !r.body.account) { rows.innerHTML = row('Account session', errorText(r.body, r.status), false); return; }
+    const b = r.body;
+    const sess = b.session || {};
+    rows.innerHTML = [
+      row('Signed in as', (b.account.role === 'vendor' ? 'Vendor account' : 'A ' + b.account.role + ' account (switch to your vendor account)') + ' · ' + short(b.account.address), b.account.role === 'vendor'),
+      row('Passcode', b.passcode && b.passcode.set ? (sess.passcodeOk ? 'Set, and entered this session' : 'Set. Enter it in Account & Privacy Settings') : 'Not set yet', Boolean(b.passcode && b.passcode.set && sess.passcodeOk)),
+      row('2-step verification', b.secondFactor && b.secondFactor.enabled ? (sess.secondFactorOk ? 'On, and verified this session' : 'On. Finish it in Account & Privacy Settings') : 'Not turned on yet', Boolean(b.secondFactor && b.secondFactor.enabled && sess.secondFactorOk)),
+      row('Key vault', b.vault && b.vault.present ? 'Created · ' + b.vault.passkeys + ' passkey' + (b.vault.passkeys === 1 ? '' : 's') + ' (Face ID / fingerprint)' : 'Not created yet', Boolean(b.vault && b.vault.present)),
+      row('Release unlock in this tab', isVaultOpen() ? 'On until ' + clockTime(vaultOpen.until) : 'Locked', null),
+      row('Session ends', clockTime(s.expiresAt) + ' (' + minutesLeft(s.expiresAt) + ' min left)', null),
+    ].join('');
+  }
+
+  // ---------- Vendor Portal v2 (Wave 2): plain-English analytics, carrier shipments, profile & payouts ----------
+  // Every /v1/vendor/* route needs the FULL vendor account session (passcode + 2-step) in X-VeriChar-Account-Session,
+  // and answers only for gifts whose escrow Destination is the signed-in vendor's own address.
+  Object.assign(ERRORS, {
+    invalid_carrier: 'Choose UPS, USPS or FedEx.',
+    invalid_tracking_number: 'That does not look like a tracking number for this carrier.',
+    shipment_already_delivered: 'The carrier already marked this gift delivered, so its tracking cannot change.',
+    shipment_not_found: 'No tracking number is attached to this gift yet.',
+    gift_not_found: 'No gift payable to you has that gift ID.',
+    carrier_verification_unavailable: 'Live carrier lookups are not switched on yet. The status updates by itself when the carrier reports it.',
+    carrier_unavailable: 'The carrier did not answer. Please try again in a few minutes.',
+    carrier_response_invalid: 'The carrier sent an answer we could not read. Please try again later.',
+    invalid_catalog: 'Your catalog can list up to 200 items.', invalid_catalog_item: 'One catalog item is not filled in right.',
+    invalid_catalog_kind: 'Choose Goods or Services for each catalog item.', duplicate_catalog_item: 'Two catalog items have the same name and kind.',
+    invalid_service_radius: 'Travel radius must be a whole number from 0 to 5000 miles.',
+    invalid_website_url: 'Use a website address that starts with https://.',
+    invalid_payout_method: 'Choose bank deposit, PayPal, or your own XRP wallet.',
+    invalid_text: 'Remove line breaks or shorten that text.', required: 'Fill in the item name.',
+  });
+  const HUB_ALIAS = { jobs: 'overview', home: 'overview', proof: 'deliveries', payouts: 'deliveries', tracking: 'shipping', shipments: 'shipping', payout: 'profile', vault: 'security', account: 'security' };
+  const UUID_ONLY = new RegExp('^' + UUID_RE.source + '$', 'i');
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+  function setNb(key, n) { const el = document.getElementById('nb-' + key); if (el) el.textContent = n > 0 ? String(n) : ''; }
+  async function vapi(path, { method = 'GET', body } = {}) {
+    const acct = accountSessionToken();
+    if (!acct) return { ok: false, status: 403, body: { error: 'account_security_required' } };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const res = await fetch(API + path, { method, headers: { accept: 'application/json', 'x-verichar-account-session': acct, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'omit' });
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      return { ok: res.ok, status: res.status, body: data };
+    } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(timer); }
+  }
+  const vErr = (b, status) => (b && b.error === 'invalid_tracking_number' && typeof b.message === 'string' && b.message !== b.error ? b.message : errorText(b, status));
+  function signedOutHtml(purpose) {
+    return '<div class="empty"><b>Sign in to your vendor account</b>Open Account &amp; Privacy Settings, sign in with your vendor wallet, enter your passcode and finish 2-step verification to ' + esc(purpose) + '. Then come back to this tab.'
+      + '<div class="btns" style="justify-content:center;margin-top:12px"><a class="btn gold" href="/account">Open Account &amp; Privacy Settings</a><button class="btn" type="button" data-recheck>I’m back, check again</button></div></div>';
+  }
+
+  // Overview: active jobs and earnings (GET /v1/vendor/analytics).
+  const kpiHtml = (cls, label, value, sub) => '<div class="kpi ' + cls + '"><span>' + esc(label) + '</span><b>' + esc(value) + '</b><small>' + esc(sub) + '</small></div>';
+  function renderKpis(a) {
+    $('#anaKpis').innerHTML = [
+      kpiHtml('ch', 'Active jobs', a ? String(a.awaitingDelivery + a.pendingConfirmations) : '—', a ? a.awaitingDelivery + ' to deliver · ' + a.pendingConfirmations + ' with the charity' : 'Gifts waiting on you or the charity'),
+      kpiHtml('em', 'Paid to you', a ? a.releasedPayouts.totalXrp + ' XRP' : '—', a ? plural(a.releasedPayouts.count, 'payout') + ' released' : 'Straight from the XRP Ledger'),
+      kpiHtml('cy', 'Avg. time to payout', a ? a.averageReleaseTime.label : '—', a && a.averageReleaseTime.basedOn ? 'From proof to payout · ' + plural(a.averageReleaseTime.basedOn, 'gift') : 'From delivery proof to payout'),
+      kpiHtml('', 'Orders delivered', a ? String(a.totalDeliveries) : '—', a ? plural(a.totalGifts, 'gift') + ' in total' : 'Proofs you signed'),
+    ].join('');
+  }
+  let anaBusy = false;
+  async function loadAnalytics() {
+    if (anaBusy) return undefined;
+    anaBusy = true;
+    try {
+      const box = $('#anaBox');
+      if (!accountSessionToken()) { renderKpis(null); box.innerHTML = signedOutHtml('see your active jobs, earnings and payout times'); return undefined; }
+      const r = await vapi('/v1/vendor/analytics');
+      if (!r.ok || !r.body || !r.body.analytics) { renderKpis(null); return showMsg(box, r.status === 403 ? 'warn' : 'err', errorText(r.body, r.status)); }
+      const a = r.body.analytics;
+      renderKpis(a);
+      box.innerHTML = '<p style="color:var(--soft);font-size:14px">' + esc(a.summary) + '</p>'
+        + '<div class="minis"><div><span>Waiting for the charity</span><b>' + esc(a.pendingConfirmations) + '</b></div><div><span>Problems reported</span><b>' + esc(a.disputed) + '</b></div><div><span>Returned to donors</span><b>' + esc(a.refundedToDonors) + '</b></div></div>'
+        + '<p class="note" style="margin-top:12px">' + esc(a.feeNote) + ' Updated ' + esc(fmtDateTime(r.body.generatedAt)) + '.</p>';
+      setNb('overview', a.awaitingDelivery);
+      return undefined;
+    } finally { anaBusy = false; }
+  }
+
+  // Shipping: UPS / USPS / FedEx tracking per gift (GET /v1/vendor/shipments, POST /v1/vendor/shipments/:escrowId[/verify]).
+  const CARRIER_FORMATS = { ups: [/^1Z[0-9A-Z]{16}$/], usps: [/^\d{20,22}$/, /^[A-Z]{2}\d{9}US$/], fedex: [/^\d{12}$/, /^\d{15}$/, /^\d{20}$/, /^\d{22}$/] };
+  const CARRIER_NAME = { ups: 'UPS', usps: 'USPS', fedex: 'FedEx' };
+  const SHIP_STATUS = { pending: 'Label created', in_transit: 'On the way', out_for_delivery: 'Out for delivery', delivered: 'Delivered (carrier scan)', exception: 'Carrier reported a problem' };
+  let shipments = [];
+  function currentGiftId() { const g = view && view.gifts && view.gifts[0]; return g && g.escrow && g.escrow.status === 'funded' ? g.escrow.id : null; }
+  function fillShipGiftIds() {
+    const ids = new Set();
+    const cur = currentGiftId(); if (cur) ids.add(cur);
+    queueGifts.forEach((g) => { const id = g.release && g.release.escrow && g.release.escrow.id; if (id && !['released', 'refunded'].includes(g.release.state)) ids.add(id); });
+    $('#shipGifts').innerHTML = [...ids].map((id) => '<option value="' + esc(id) + '"></option>').join('');
+    const inp = $('#shipEscrow'); if (!inp.value && cur) inp.value = cur;
+  }
+  function shipHtml(s) {
+    const url = /^https:\/\//.test(s.trackingUrl || '') ? s.trackingUrl : null;
+    const name = s.carrierLabel || CARRIER_NAME[s.carrier] || s.carrier;
+    const evs = (Array.isArray(s.events) ? s.events : []).slice(-4).reverse();
+    return '<article class="shipcard"><div class="rowh"><div><b>' + esc(name) + '</b> <span class="mono">' + esc(s.trackingNumber) + '</span></div><span class="st ' + esc(s.status) + '">' + esc(s.statusLabel || SHIP_STATUS[s.status] || s.status) + '</span></div>'
+      + '<dl class="kv"><dt>Gift</dt><dd class="mono">' + esc(short(s.escrowId)) + '</dd><dt>Attached</dt><dd>' + esc(fmtDateTime(s.attachedAt)) + '</dd>'
+      + (s.carrierDeliveredAt ? '<dt>Carrier delivered</dt><dd>' + esc(fmtDateTime(s.carrierDeliveredAt)) + '</dd>' : '')
+      + '<dt>Last checked</dt><dd>' + esc(s.lastCheckedAt ? fmtDateTime(s.lastCheckedAt) : 'Not yet') + '</dd></dl>'
+      + (evs.length ? '<ul class="ev">' + evs.map((e) => '<li><span class="st ' + esc(e.status) + '">' + esc(SHIP_STATUS[e.status] || e.status) + '</span> <small class="note">' + esc(fmtDateTime(e.at)) + '</small></li>').join('') + '</ul>' : '')
+      + (s.status === 'delivered' ? '<p class="note">The charity was asked to check this delivery. Your payout still waits for its confirmation.</p>' : '')
+      + '<div class="btns">' + (s.status !== 'delivered' ? '<button class="btn sm" type="button" data-verify="' + esc(s.escrowId) + '">Ask the carrier now</button>' : '')
+      + (url ? '<a class="btn sm" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">Track on ' + esc(name) + '<span class="sr"> (opens in a new tab)</span></a>' : '') + '</div></article>';
+  }
+  async function loadShipments() {
+    const list = $('#shipList');
+    if (!accountSessionToken()) { list.innerHTML = signedOutHtml('attach tracking numbers and follow carrier status'); setNb('shipping', 0); return undefined; }
+    const r = await vapi('/v1/vendor/shipments');
+    if (!r.ok || !r.body) return showMsg(list, r.status === 403 ? 'warn' : 'err', errorText(r.body, r.status));
+    shipments = Array.isArray(r.body.shipments) ? r.body.shipments : [];
+    if (Array.isArray(r.body.carriers) && r.body.carriers.length) {
+      const sel = $('#shipCarrier'); const cur = sel.value;
+      sel.innerHTML = r.body.carriers.filter((c) => CARRIER_FORMATS[c.code]).map((c) => '<option value="' + esc(c.code) + '">' + esc(c.label) + '</option>').join('');
+      if (cur && CARRIER_FORMATS[cur]) sel.value = cur;
+    }
+    setNb('shipping', shipments.filter((x) => x.status !== 'delivered').length);
+    list.innerHTML = shipments.length ? shipments.map(shipHtml).join('') : '<div class="empty"><b>No shipments yet</b>Attach a tracking number when you ship a gift by UPS, USPS or FedEx.</div>';
+    return undefined;
+  }
+  $('#shipRefresh').addEventListener('click', () => loadShipments());
+  $('#shipForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const carrier = $('#shipCarrier').value;
+    const tracking = $('#shipTracking').value.replace(/[\s-]+/g, '').toUpperCase();
+    const giftId = $('#shipEscrow').value.trim().toLowerCase();
+    ['#shipTracking', '#shipEscrow'].forEach((x) => $(x).removeAttribute('aria-invalid'));
+    if (!accountSessionToken()) return showMsg($('#shipMsg'), 'warn', ERRORS.account_security_required);
+    if (!UUID_ONLY.test(giftId)) { $('#shipEscrow').setAttribute('aria-invalid', 'true'); return showMsg($('#shipMsg'), 'err', 'Enter the gift ID. Open the order on Overview to fill it in.'); }
+    if (!(CARRIER_FORMATS[carrier] || []).some((re) => re.test(tracking))) { $('#shipTracking').setAttribute('aria-invalid', 'true'); return showMsg($('#shipMsg'), 'err', 'That does not look like a ' + (CARRIER_NAME[carrier] || 'carrier') + ' tracking number.'); }
+    $('#shipSave').disabled = true;
+    const r = await vapi('/v1/vendor/shipments/' + encodeURIComponent(giftId), { method: 'POST', body: { carrier, trackingNumber: tracking } });
+    $('#shipSave').disabled = false;
+    if (!r.ok) return showMsg($('#shipMsg'), 'err', vErr(r.body, r.status));
+    $('#shipTracking').value = '';
+    toast('Tracking attached');
+    showMsg($('#shipMsg'), 'ok', 'Attached. When the carrier scans it delivered, the charity is asked to check the delivery. Nothing is paid out until the charity confirms.');
+    return loadShipments();
+  });
+  $('#shipList').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-verify]'); if (!b) return undefined;
+    const id = b.dataset.verify;
+    if (!UUID_ONLY.test(id)) return undefined;
+    b.disabled = true;
+    const r = await vapi('/v1/vendor/shipments/' + encodeURIComponent(id) + '/verify', { method: 'POST', body: {} });
+    b.disabled = false;
+    if (!r.ok) { toast(vErr(r.body, r.status)); return undefined; }
+    toast(r.body.charityNotified ? 'Delivered: the charity was asked to check it' : 'Carrier status updated');
+    return loadShipments();
+  });
+
+  // Payouts & profile (GET / PUT /v1/vendor/profile). PUT replaces the whole profile, so every field is sent.
+  let prof = null; let profLoaded = false; let catalog = [];
+  const PAYOUTS = ['bank_offramp', 'paypal', 'xrp_wallet'];
+  function renderCatalog() {
+    $('#catRows').innerHTML = catalog.length ? catalog.map((c, i) => '<div class="catrow" data-cat="' + i + '">'
+      + '<label class="f wide">Item or service<input data-k="name" maxlength="120" value="' + esc(c.name || '') + '" placeholder="Winter coats"></label>'
+      + '<label class="f">Kind<select data-k="kind"><option value="goods"' + (c.kind === 'goods' ? ' selected' : '') + '>Goods</option><option value="services"' + (c.kind === 'services' ? ' selected' : '') + '>Services</option></select></label>'
+      + '<label class="f">Unit<input data-k="unit" maxlength="40" value="' + esc(c.unit || '') + '" placeholder="each"></label>'
+      + '<label class="f wide">Description<input data-k="description" maxlength="500" value="' + esc(c.description || '') + '" placeholder="Optional"></label>'
+      + '<button class="btn sm" type="button" data-catdel="' + i + '" aria-label="Remove ' + esc(c.name || 'this item') + '">Remove</button></div>').join('')
+      : '<p class="note">No items yet. Add what you supply, like “Winter coats” (goods) or “Plumbing repair” (services).</p>';
+  }
+  const onCatEdit = (e) => { const row = e.target.closest('[data-cat]'); const k = e.target.dataset && e.target.dataset.k; if (!row || !k) return; const c = catalog[Number(row.dataset.cat)]; if (c) c[k] = e.target.value; };
+  $('#catRows').addEventListener('input', onCatEdit);
+  $('#catRows').addEventListener('change', onCatEdit);
+  $('#catRows').addEventListener('click', (e) => { const b = e.target.closest('[data-catdel]'); if (!b) return; catalog.splice(Number(b.dataset.catdel), 1); renderCatalog(); });
+  $('#catAdd').addEventListener('click', () => {
+    if (catalog.length >= 200) { toast('Up to 200 items'); return; }
+    catalog.push({ name: '', kind: 'goods', unit: '', description: '' }); renderCatalog();
+    const last = $('#catRows .catrow:last-child input'); if (last) last.focus();
+  });
+  function fillProfile() {
+    catalog = (prof.catalog || []).map((c) => ({ name: c.name || '', kind: c.kind === 'services' ? 'services' : 'goods', unit: c.unit || '', description: c.description || '' }));
+    renderCatalog();
+    $('#profRadius').value = prof.serviceRadiusMiles == null ? '' : String(prof.serviceRadiusMiles);
+    $('#profWebsite').value = prof.websiteUrl || '';
+    const pm = PAYOUTS.includes(prof.preferredPayoutMethod) ? prof.preferredPayoutMethod : 'bank_offramp';
+    $all('input[name="payout"]').forEach((x) => { x.checked = x.value === pm; });
+    const named = view && view.need && view.need.vendor && view.need.vendor.address === prof.vendorAddress ? view.need.vendor.name : null;
+    $('#profIdentity').innerHTML = '<dt>Business name</dt><dd>' + (named ? esc(named) : '<span class="note">As the charity names you on each need</span>') + '</dd>'
+      + '<dt>Payout account</dt><dd class="mono">' + esc(short(prof.vendorAddress)) + '</dd>'
+      + '<dt>Last saved</dt><dd>' + esc(prof.saved ? fmtDateTime(prof.updatedAt) : 'Not saved yet (defaults shown)') + '</dd>';
+    $all('#profForm [aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
+  }
+  async function loadProfile(force) {
+    if (profLoaded && !force) return undefined;
+    if (!accountSessionToken()) { $('#profForm').hidden = true; $('#profGate').innerHTML = signedOutHtml('edit your catalog, travel radius, website and payout preference'); return undefined; }
+    const r = await vapi('/v1/vendor/profile');
+    if (!r.ok || !r.body || !r.body.profile) { $('#profForm').hidden = true; return showMsg($('#profGate'), r.status === 403 ? 'warn' : 'err', errorText(r.body, r.status)); }
+    $('#profGate').innerHTML = ''; $('#profForm').hidden = false;
+    prof = r.body.profile; profLoaded = true;
+    (r.body.payoutMethods || []).forEach((m) => { const el = $all('[data-paylabel]').find((x) => x.dataset.paylabel === m.code); if (el && m.label) el.textContent = m.label; });
+    if (r.body.labels) { if (r.body.labels.payout) $('#payNote').textContent = r.body.labels.payout; if (r.body.labels.custody) $('#custodyNote').textContent = r.body.labels.custody; }
+    fillProfile();
+    return undefined;
+  }
+  $('#profReset').addEventListener('click', () => { if (prof) { fillProfile(); showMsg($('#profMsg'), '', ''); } });
+  $('#profForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const say = (kind, t) => showMsg($('#profMsg'), kind, t);
+    $all('#profForm [aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
+    const bad = (el, t) => { if (el) { el.setAttribute('aria-invalid', 'true'); el.focus(); } return say('err', t); };
+    const rawR = $('#profRadius').value.trim();
+    let radius = null;
+    if (rawR !== '') { if (!/^\d{1,4}$/.test(rawR) || Number(rawR) > 5000) return bad($('#profRadius'), ERRORS.invalid_service_radius); radius = Number(rawR); }
+    const web = $('#profWebsite').value.trim();
+    if (web) { let u = null; try { u = new URL(web); } catch (e) { u = null; } if (!u || u.protocol !== 'https:' || !u.hostname.includes('.') || u.username || u.password) return bad($('#profWebsite'), ERRORS.invalid_website_url); }
+    const items = []; const seen = new Set();
+    for (let i = 0; i < catalog.length; i += 1) {
+      const c = catalog[i]; const name = (c.name || '').trim(); const unit = (c.unit || '').trim(); const description = (c.description || '').trim();
+      if (!name && !unit && !description) continue;
+      const row = $all('#catRows [data-cat]')[i];
+      if (!name) return bad(row && row.querySelector('[data-k="name"]'), 'Give every catalog item a name, or remove it.');
+      const k = c.kind + ':' + name.toLowerCase();
+      if (seen.has(k)) return bad(row && row.querySelector('[data-k="name"]'), ERRORS.duplicate_catalog_item);
+      seen.add(k);
+      items.push({ name, kind: c.kind === 'services' ? 'services' : 'goods', unit: unit || null, description: description || null });
+    }
+    const picked = $all('input[name="payout"]').find((x) => x.checked);
+    const payout = picked && PAYOUTS.includes(picked.value) ? picked.value : 'bank_offramp';
+    $('#profSave').disabled = true;
+    const r = await vapi('/v1/vendor/profile', { method: 'PUT', body: { catalog: items, serviceRadiusMiles: radius, websiteUrl: web || null, preferredPayoutMethod: payout } });
+    $('#profSave').disabled = false;
+    if (!r.ok || !r.body || !r.body.profile) {
+      const f = r.body && r.body.field;
+      const el = f === 'serviceRadiusMiles' ? $('#profRadius') : f === 'websiteUrl' ? $('#profWebsite') : null;
+      return el ? bad(el, errorText(r.body, r.status)) : say('err', errorText(r.body, r.status));
+    }
+    prof = r.body.profile; fillProfile();
+    toast('Profile saved');
+    return say('ok', 'Saved. ' + (prof.cryptoRequired ? 'Payouts stay as XRP in your own wallet, as you chose.' : 'No crypto needed on your side: ' + (prof.preferredPayoutLabel || 'bank deposit') + '.'));
+  });
+
+  // After an order opens (Overview), the other views follow it.
+  function hubAfterLoad() {
+    $('#delEmpty').hidden = Boolean(view && view.need);
+    $('#keyEmpty').hidden = Boolean(view && view.need);
+    fillShipGiftIds();
+    if (profLoaded && prof) fillProfile();
+  }
+  function onHubTab(key) {
+    if (key === 'overview') loadAnalytics();
+    if (key === 'shipping') { fillShipGiftIds(); loadShipments(); }
+    if (key === 'profile') loadProfile();
+    if (key === 'security') { renderSecurity(); if (view && view.need) renderVault(); }
+  }
+  document.addEventListener('click', (e) => { if (!e.target.closest('[data-recheck]')) return; profLoaded = false; updateChips(); onHubTab(hubTab); });
+  $('#secRecheck').addEventListener('click', () => { renderSecurity(); if (view && view.need) loadKey(); });
+  renderKpis(null);
+  updateChips();
+  initHub();
+
   // Boot: /vendor?need=<id>[&sign=<request id> after Xaman]
   const params = new URLSearchParams(location.search);
   const startNeed = params.get('need');
@@ -1024,9 +1618,9 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   if (startNeed && UUID_RE.test(startNeed)) {
     $('#needInput').value = startNeed;
     load(startNeed.toLowerCase()).then(() => {
-      if (keyBack) { history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase()); const k = readKeySign(); if (k && k.requestId === keyBack) finishKey(k, { attempts: 4 }); }
+      if (keyBack) { history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase() + location.hash); const k = readKeySign(); if (k && k.requestId === keyBack) finishKey(k, { attempts: 4 }); }
       if (!returned) return;
-      history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase());
+      history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase() + location.hash);
       const p = readSign();
       if (p && p.requestId === returned) { showSign(p); finish(false, { auto: true, attempts: 4 }); } else showMsg($('#findMsg'), 'warn', 'Please open this page in the same browser where you started signing, or send the proof again.');
     });

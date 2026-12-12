@@ -20,9 +20,15 @@
  *
  * CSV follows RFC 4180 (CRLF, quoted fields, doubled quotes) and neutralizes spreadsheet
  * formulas: a cell starting with = + - @ (even after leading whitespace), or with TAB, CR or
- * LF, is prefixed with an apostrophe (OWASP "CSV Injection").
+ * LF, is prefixed with an apostrophe (OWASP "CSV Injection"). An IRS-ready export with no rows still
+ * carries the IRC §170(f)(8) / "not a tax receipt" substantiation notice (one labelled row).
+ *
+ * Every export response carries X-VeriChar-Export-Hash: for format=json it is the body's
+ * export_hash (SHA-256 of the canonical record set); for format=csv and irs_csv it is the SHA-256
+ * of the exact CSV bytes downloaded (so `sha256sum` of the file matches).
  */
 
+const { createHash } = require('node:crypto');
 const { NETWORK, NETWORK_CONFIG } = require('./config');
 const { hashCanonical } = require('./auditMemo');
 const { decryptPrivateData, getApplicationDataKey } = require('./applicationData');
@@ -494,6 +500,14 @@ function xrplText(r) {
 
 function toIrsCsv(records) {
   const lines = [csvLine(IRS_CSV_COLUMNS)];
+  if (!records.length) {
+    // RFC 4180 has no comment lines, so an empty export carries its notice as one clearly labelled
+    // row (first cell says no gifts matched, last cell is the substantiation notice).
+    const cells = IRS_CSV_COLUMNS.map(() => '');
+    cells[0] = 'No gifts matched this export';
+    cells[cells.length - 1] = SUBSTANTIATION_NOTICE;
+    lines.push(csvLine(cells));
+  }
   for (const r of records) {
     lines.push(csvLine([
       r.charity ? (r.charity.legalName || r.charity.name) : '',
@@ -510,6 +524,11 @@ function toIrsCsv(records) {
     ]));
   }
   return `${lines.join('\r\n')}\r\n`;
+}
+
+/** SHA-256 (hex) of the exact CSV bytes served; `sha256sum file.csv` must equal X-VeriChar-Export-Hash. */
+function csvHash(csv) {
+  return createHash('sha256').update(csv, 'utf8').digest('hex');
 }
 
 function buildExport(records, query, { owner, nowMs }) {
@@ -555,5 +574,6 @@ module.exports = {
   csvCell,
   toCsv,
   toIrsCsv,
+  csvHash,
   buildExport,
 };
