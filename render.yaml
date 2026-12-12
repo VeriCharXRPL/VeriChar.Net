@@ -47,19 +47,19 @@ services:
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /enterprise
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-JSwz5FpI8Dbndgu8Wp1DEOuYr6OU1l/n8evoPyfAWFE=' 'sha256-AIyy+ZZ4mPeylJEFS7CchsZZx9L6g7uMj5DDlSy2x7k='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-lM1CN3XNU5+/EA8c9t4vEubvlqEzxXpxaFYGj/dqRfI=' 'sha256-l0DR4KAhBsXWTfy9NqXZv1ma5o0HCob5HhTn8P1i3ag=' 'sha256-8rrku28AUyhFxogcuow8rcC3Ee4LzC5zJ7imUU60XIo='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /enterprise
         name: Permissions-Policy
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /enterprise.html
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-JSwz5FpI8Dbndgu8Wp1DEOuYr6OU1l/n8evoPyfAWFE=' 'sha256-AIyy+ZZ4mPeylJEFS7CchsZZx9L6g7uMj5DDlSy2x7k='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-lM1CN3XNU5+/EA8c9t4vEubvlqEzxXpxaFYGj/dqRfI=' 'sha256-l0DR4KAhBsXWTfy9NqXZv1ma5o0HCob5HhTn8P1i3ag=' 'sha256-8rrku28AUyhFxogcuow8rcC3Ee4LzC5zJ7imUU60XIo='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /enterprise.html
         name: Permissions-Policy
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /enterprise/*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-JSwz5FpI8Dbndgu8Wp1DEOuYr6OU1l/n8evoPyfAWFE=' 'sha256-AIyy+ZZ4mPeylJEFS7CchsZZx9L6g7uMj5DDlSy2x7k='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-lM1CN3XNU5+/EA8c9t4vEubvlqEzxXpxaFYGj/dqRfI=' 'sha256-l0DR4KAhBsXWTfy9NqXZv1ma5o0HCob5HhTn8P1i3ag=' 'sha256-8rrku28AUyhFxogcuow8rcC3Ee4LzC5zJ7imUU60XIo='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /enterprise/*
         name: Permissions-Policy
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"

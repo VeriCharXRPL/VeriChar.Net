@@ -143,7 +143,14 @@ describe('account security store on Postgres (migrations 012, 013, 014)', { skip
   });
 
   it('release keys may now be hybrid (ML-KEM-768) and kept in the zero-knowledge vault', async () => {
-    const { rows } = await pool.query("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname LIKE 'need_release_keys%'");
+    // Scope to this test's schema: concurrent PG test files drop their own throwaway schemas, and an
+    // unscoped pg_constraint scan can hit a dropped relation (could not open relation with OID ...).
+    const { rows } = await pool.query(
+      `SELECT pg_get_constraintdef(c.oid) AS def FROM pg_constraint c
+       JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+       WHERE n.nspname = $1 AND t.relname = 'need_release_keys' AND c.conname LIKE 'need_release_keys%'`,
+      [schema]
+    );
     const defs = rows.map((r) => r.def).join('\n');
     assert.match(defs, /zk_vault/);
     assert.match(defs, /1579/);
