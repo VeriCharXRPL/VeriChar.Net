@@ -13,6 +13,7 @@
     "db:migrate": "node src/migrate.js",
     "irs:sync": "node src/syncIrsRegistry.js",
     "registry:sync": "node src/runRegistrySync.js",
+    "sam:sync": "node src/runRegistrySync.js --datasets sam_exclusions --no-rescreen",
     "screening:run": "node src/runScreeningCron.js",
     "monitor:watch": "node src/runMonitoringWatch.js",
     "ops:cadence": "node src/runOpsCadence.js",
@@ -30,5 +31,9 @@
     "five-bells-condition": "^5.0.0",
     "pg": "^8.23.1",
     "xrpl": "^4.2.3"
+  },
+  "devDependencies": {
+    "@noble/post-quantum": "0.8.0",
+    "esbuild": "0.28.2"
   }
 }
