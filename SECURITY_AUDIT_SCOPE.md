@@ -2,7 +2,9 @@
 
 **Status on 30 November 2026: no independent security audit and no penetration test has been started, performed, or completed. No auditor or testing firm has been engaged.** This packet exists so that an auditor or tester can scope the work quickly and accurately. It is not an audit report, it is not a security certification, and nothing in it is a claim that the system is secure.
 
-VeriChar is a solo-founder project by Brianne Salato. It runs on **XRP Ledger Testnet only**. Testnet XRP has no value. The design is described in [`verichar-whitepaper-v0.9.md`](verichar-whitepaper-v0.9.md); the gate list is in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) and served live at `GET https://api.verichar.net/v1/mainnet/readiness` (`ready_for_mainnet: false`).
+VeriChar is a solo-founder project by Brianne Salato. It runs on **XRP Ledger Testnet only**. Testnet XRP has no value. The design is described in [`verichar-whitepaper-v0.9.md`](archive/whitepapers/verichar-whitepaper-v0.9.md); the gate list is in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) and served live at `GET https://api.verichar.net/v1/mainnet/readiness` (`ready_for_mainnet: false`).
+
+> **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, the two oracles are now the need's vendor and its verified charity. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper.
 
 Related packets: [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md), [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md), [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md), [`LEGAL_AND_AUDIT_BRIEFING.md`](LEGAL_AND_AUDIT_BRIEFING.md), [`SECURITY.md`](SECURITY.md).
 
