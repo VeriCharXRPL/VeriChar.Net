@@ -29,7 +29,7 @@
 const { NETWORK } = require('./config');
 const { createHash } = require('node:crypto');
 const xrpl = require('xrpl');
-const { canonicalize, publicJwk, ROLES, CONDITION_RE } = require('./releaseKit');
+const { canonicalize, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE } = require('./releaseKit');
 
 const keypairs = require(require.resolve('ripple-keypairs', { paths: [require.resolve('xrpl')] }));
 
@@ -39,17 +39,22 @@ const SIGNATURE_RE = /^([0-9A-F]{2}){8,72}$/;
 
 const sha256Hex = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 
-/** Fingerprint of a release public key (same value as releaseKit.keyIdOf). */
-function keyIdFor(jwk) {
-  return sha256Hex(canonicalize(publicJwk(jwk)));
+/**
+ * Fingerprint of a release public key (same value as releaseKit.keyIdOf). With an
+ * ML-KEM-768 public key (hybrid key, FIPS 203) the fingerprint commits to both keys, so the
+ * XRPL-signed key statement below covers the post-quantum key too.
+ */
+function keyIdFor(jwk, mlKemPublicKey) {
+  if (mlKemPublicKey === undefined || mlKemPublicKey === null) return sha256Hex(canonicalize(publicJwk(jwk)));
+  return sha256Hex(canonicalize({ ...publicJwk(jwk), mlkem768: mlKemPublicKeyOf(mlKemPublicKey) }));
 }
 
-function keyStatement({ needId, role, address, publicKeyJwk }) {
+function keyStatement({ needId, role, address, publicKeyJwk, mlKemPublicKey }) {
   const n = typeof needId === 'string' ? needId.toLowerCase() : '';
   if (!UUID_RE.test(n)) throw new Error('needId must be a UUID');
   if (!ROLES.includes(role)) throw new Error('role must be vendor or charity');
   if (typeof address !== 'string' || !xrpl.isValidClassicAddress(address)) throw new Error('address must be a classic XRPL address');
-  return { address, keyId: keyIdFor(publicKeyJwk), kind: 'verichar/release-key', needId: n, network: NETWORK, role, v: 1 };
+  return { address, keyId: keyIdFor(publicKeyJwk, mlKemPublicKey), kind: 'verichar/release-key', needId: n, network: NETWORK, role, v: 1 };
 }
 
 /** Hash of a re-locked charity half, as the charity signs it. */
