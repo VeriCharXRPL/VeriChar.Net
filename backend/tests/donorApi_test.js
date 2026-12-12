@@ -17,7 +17,8 @@ donorApiSuite('memory', async () => {
     deliveryStore: createMemoryDeliveryStore(),
     donorStore: createMemoryDonorStore(),
     walletProofNonces: createMemoryNonceStore(),
-    verify: async (id) => { applicationStore.rows.get(id).status = 'verified'; },
+    // Like applicationStore.review: verification publishes the charity's linked wallet.
+    verify: async (id, account) => { Object.assign(applicationStore.rows.get(id), { status: 'verified', xrpl_account: account || null }); },
     close: async () => {},
   };
 });

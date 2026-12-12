@@ -19,6 +19,7 @@
  *    records the refund from the ledger.
  */
 
+const { locationBody } = require('./helpers/locationFixture');
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { describe, it, before, after } = require('node:test');
@@ -114,7 +115,7 @@ describe('delivery confirmation on live Testnet', { skip: !LIVE && 'set RUN_LIVE
 
   async function vendorProof(escrowId, files) {
     const evidence = Object.entries(files).map(([kind, content]) => ({ kind, sha256: sha(content) }));
-    const p = await call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(Date.now() - 3600_000).toISOString() } });
+    const p = await call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(Date.now() - 3600_000).toISOString(), location: locationBody() } });
     assert.equal(p.status, 201, JSON.stringify(p.body));
     const f = await call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, {
       body: { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) },
@@ -124,7 +125,7 @@ describe('delivery confirmation on live Testnet', { skip: !LIVE && 'set RUN_LIVE
   }
 
   async function decide(proofId, decision, reason) {
-    const s = await call('POST', `/v1/charity/deliveries/${proofId}/decision`, { auth: token, body: { decision, ...(reason ? { reason } : {}) } });
+    const s = await call('POST', `/v1/charity/deliveries/${proofId}/decision`, { auth: token, body: { decision, ...(reason ? { reason } : { location: locationBody() }) } });
     assert.equal(s.status, 201, JSON.stringify(s.body));
     return call('POST', `/v1/charity/deliveries/signatures/${s.body.requestId}/finish`, {
       auth: token, body: { requestSecret: s.body.requestSecret, signature: signStatement(s.body.statement, charity.seed) },
@@ -231,9 +232,9 @@ describe('delivery confirmation on live Testnet', { skip: !LIVE && 'set RUN_LIVE
     assert.equal(disputed.status, 200, JSON.stringify(disputed.body));
     assert.equal(disputed.body.proof.status, 'disputed');
     assert.equal(disputed.body.proof.releasePackage, undefined);
-    const again = await call('POST', `/v1/charity/deliveries/${proof.id}/decision`, { auth: token, body: { decision: 'confirm' } });
+    const again = await call('POST', `/v1/charity/deliveries/${proof.id}/decision`, { auth: token, body: { decision: 'confirm', location: locationBody() } });
     assert.equal(again.body.error, 'proof_not_pending');
-    const retry = await call('POST', `/v1/deliveries/escrows/${linked.id}/proofs`, { body: { evidence: [{ kind: 'invoice', sha256: sha('x') }, { kind: 'photo', sha256: sha('y') }], deliveredAt: new Date().toISOString() } });
+    const retry = await call('POST', `/v1/deliveries/escrows/${linked.id}/proofs`, { body: { evidence: [{ kind: 'invoice', sha256: sha('x') }, { kind: 'photo', sha256: sha('y') }], deliveredAt: new Date().toISOString(), location: locationBody() } });
     assert.equal(retry.body.error, 'gift_disputed');
     const check = await call('POST', `/v1/deliveries/escrows/${linked.id}/check`, { body: {} });
     assert.equal(check.body.ledger, 'still_locked');

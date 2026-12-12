@@ -82,4 +82,21 @@ describe('delivery tables enforce the rules in the database', { skip }, () => {
       `INSERT INTO charity_need_escrows (id, need_id, escrow_owner, escrow_sequence, condition, destination, amount_drops, cancel_after, create_tx_hash)
        VALUES ($1, $2, 'rNotAnAddress', 1, 'AA', 'rNotAnAddress', 1, 1, 'BB')`, [id, randomUUID()]));
   });
+
+  it('t56u: location evidence has no plaintext columns and refuses unsealed or unconsented rows (migration 014)', async () => {
+    const cols = await db.pool.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'delivery_location_evidence' ORDER BY column_name`);
+    const names = cols.rows.map((r) => r.column_name);
+    assert.ok(names.includes('sealed_data') && names.includes('consent_version'));
+    assert.equal(names.filter((n) => /lat|lon|accuracy|photo|gps|coord/.test(n)).length, 0, 'coordinates and the photo hash exist only inside sealed_data');
+    const insert = (o) => db.pool.query(
+      `INSERT INTO delivery_location_evidence (id, proof_id, role, consent_version, consent_accepted_at, sealed_data, sealed_nonce, sealed_auth_tag)
+       VALUES ($1, $2, $3, $4, now(), $5, $6, $7)`,
+      [randomUUID(), randomUUID(), o.role || 'vendor', o.version || 'verichar/location-photo-consent/v1', Buffer.from('x'), o.nonce || Buffer.alloc(12), o.tag || Buffer.alloc(16)]);
+    for (const [o, label] of [[{ version: 'v0' }, 'consent version'], [{ role: 'donor' }, 'role'], [{ nonce: Buffer.alloc(4) }, 'nonce'], [{ tag: Buffer.alloc(0) }, 'auth tag']]) {
+      await assert.rejects(insert(o), (e) => e.code === '23514', label);
+    }
+    await assert.rejects(insert({}), (e) => e.code === '23503', 'and it must belong to a real proof');
+    const stepped = await db.pool.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'account_sessions' AND column_name = 'stepped_up_at'`);
+    assert.equal(stepped.rowCount, 1);
+  });
 });
