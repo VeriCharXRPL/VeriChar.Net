@@ -242,7 +242,8 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
  <section id="keyView" hidden aria-labelledby="keyTitle" style="padding-bottom:20px">
   <div class="card">
    <h2 id="keyTitle">Your release key</h2>
-   <p class="sub">Donors can give to this order only after you and the charity each register a release key. Yours is made and kept on this device, unlocked with your passcode, fingerprint or Face ID. It cannot be copied, and VeriChar never sees it. You confirm it once in Xaman: a sign request, not a payment.</p>
+   <p class="sub">Donors can give to this order only after you and the charity each register a release key. Yours is kept in your account’s encrypted key vault (Account &amp; Privacy Settings: passcode and 2-step verification required), opened only with your passcode or a passkey (Face ID, fingerprint or device PIN). VeriChar never sees it. You confirm it once in Xaman: a sign request, not a payment.</p>
+   <div id="vaultBar" aria-live="polite"></div>
    <div id="keyStatus" aria-live="polite"></div>
    <div id="keySign"></div>
   </div>
@@ -269,7 +270,14 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
  <section id="proofView" hidden aria-labelledby="proofTitle" style="padding-bottom:20px">
   <div class="card">
    <h2 id="proofTitle">3. Add your proof</h2>
-   <p class="sub">Needed: an itemized invoice, plus at least one delivery record. Files are checked on this device and are never uploaded.</p>
+   <p class="sub">Needed: an itemized invoice, a live delivery photo taken at the drop-off, and your live location. Files and the photo are checked on this device and are never uploaded. Your location and the photo’s details are encrypted and kept private.</p>
+   <div class="decide" id="dropoff" style="margin-top:0;border-top:0;padding-top:0">
+    <label class="chk" style="display:flex;gap:10px;align-items:flex-start;font-size:13px"><input type="checkbox" id="geoConsent" style="width:auto;margin-top:3px"><span><b>I agree to share my live location (GPS) and the delivery photo’s details to verify this delivery.</b><br><small class="note">Required. The photo stays on this device. Your live location and the photo’s details go with your proof encrypted and kept private: never shown to donors, the public, or on shelter pages.</small></span></label>
+    <label class="f">Live delivery photo <small>Take it now, at the drop-off.</small><input type="file" id="livePhoto" accept="image/*" capture="environment"></label>
+    <div id="photoInfo" aria-live="polite"></div>
+    <div class="btns"><button class="btn" type="button" id="captureGps">Capture my live location</button></div>
+    <div id="gpsInfo" aria-live="polite"></div>
+   </div>
    <label class="f">Choose files<input type="file" id="files" multiple></label>
    <div class="tablewrap" style="margin-top:10px"><table class="stack"><thead><tr><th>File</th><th>What it is</th><th>Fingerprint</th></tr></thead><tbody id="fileRows"><tr><td colspan="3" class="note">No files yet.</td></tr></tbody></table></div>
    <label class="f" style="margin-top:12px">Delivered on<input type="datetime-local" id="deliveredAt" required></label>
@@ -291,14 +299,16 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   </div>
  </section>
 
- <p class="note" style="margin:0 0 40px">The charity then checks the delivery and confirms it. When it does, its device hands its half of the release key to your key, and the payout can be released to you from this page (or by your own auto-release engine). VeriChar prepares it but never holds the release secret, cannot sign it, and cannot move the funds.</p>
+ <p class="note" style="margin:0 0 40px">The charity then checks the delivery and confirms it. When it does, its half of the release key is sealed to your key, and the payout can be released to you from this page (or by your own auto-release engine). VeriChar prepares it but never holds the release secret, cannot sign it, and cannot move the funds.</p>
 </main>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20vendor">VeriChar@proton.me</a></div></footer>
+<footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20vendor">VeriChar@proton.me</a></div></footer>
 
-<!-- The release kit runs on your device: it keeps your release key and opens the payout once the charity confirms. Source: backend/src/releaseKit.js. -->
-<script src="/assets/verichar-release-kit.js" integrity="sha384-GZgebk71z0E6N01G65/hTPnNroESCv/3E6e5wBucoMV9MjF0rQ5cHLSJEI2Noo4N"></script>
+<!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
+<script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-69EWXOb0jCBGQxSyM+WaoYOM82Xe/Nnvifyot1R3+ouNAjz1ex0rF9YrEJk5atl8"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -320,16 +330,27 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   const shortHash = (h) => (h ? h.slice(0, 10) + '…' + h.slice(-6) : '—');
   const xrpFmt = (s) => { const n = Number(s); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '—'; };
   const ERRORS = {
+    location_consent_required: 'Please tick “I agree” to share your location and photo details. Delivery proof needs it.',
+    gps_required: 'We need your live location. Tap “Capture my live location” again, then send.',
+    photo_metadata_required: 'Take the live delivery photo again, then send.',
+    location_invalid: 'The location details did not come through right. Reload this page and try again.',
+    location_privacy_unavailable: 'Location privacy protection is unavailable right now, so nothing was saved. Please try again later.',
+    account_security_required: 'Set up your account security first: open Account & Privacy Settings (/account), set your passcode, turn on 2-step verification, and unlock. Then try again in this tab.',
+    second_factor_required: 'Finish 2-step verification in Account & Privacy Settings (/account), then try again.',
+    account_mismatch: 'Your Account & Privacy Settings session is for a different wallet or role. Sign in there with this wallet.',
+    key_statement_invalid: 'The release key must be signed by your wallet. Confirm the request in Xaman.',
+    screening_unavailable: 'Paused while sanctions screening data is unavailable. Please try again later.',
+    screening_stale: 'Paused while sanctions screening data is being refreshed. Please try again later.',
     need_not_found: 'That need was not found. Check the link, or ask the charity for it.',
     signature_declined: 'The request was declined in Xaman. You can try again.',
     xaman_not_configured: 'Xaman is not available right now. Please try again later.',
     xaman_unavailable: 'Xaman did not answer. Please try again.',
-    release_key_already_registered: 'A different release key is already registered for this order. Use the device that registered it.',
-    release_key_reused: 'This key is already used by the charity for this order. Set up a different device.',
+    release_key_already_registered: 'A different release key is already registered for this order. Use the account (or older device) that registered it.',
+    release_key_reused: 'This key is already used by the charity for this order. The vendor and the charity must use different VeriChar accounts.',
     invalid_request_secret: 'Please start again in the browser where you began.',
     key_statement_invalid: 'The Xaman signature did not check out. Please try again with the wallet this order pays.',
     invoice_required: 'Add your itemized invoice and mark it “Itemized invoice”.',
-    delivery_evidence_required: 'Add at least one delivery record: a receipt, photo, tracking record, or signed delivery note.',
+    delivery_evidence_required: 'Add at least one delivery record: take the live delivery photo, or add a receipt, tracking record, or signed delivery note.',
     missing_evidence: 'Add your files first.',
     gift_has_live_proof: 'Proof for this gift was already sent and is waiting for the charity.',
     gift_disputed: 'The charity reported a problem with this gift, so new proof cannot be sent. Contact the charity.',
@@ -362,16 +383,28 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     ledger_busy: 'Many ledger checks right now. Please wait a minute and try again.',
     secret_fields_not_accepted: 'Never paste a seed or private key here.',
     delivery_unavailable: 'Deliveries are unavailable right now. Please try again in a minute.',
+    vault_not_found: 'No key vault yet. Create it in Account & Privacy Settings (/account).',
+    account_session_required: 'Your account session ended. Sign in again at Account & Privacy Settings (/account).',
+    passcode_verification_required: 'Enter your passcode in Account & Privacy Settings (/account) first.',
   };
   const errorText = (b, status) => (b && ERRORS[b.error]) || (b && b.error ? `Request failed (${b.error}).` : status ? `Request failed (${status}).` : 'Could not reach the VeriChar API.');
   const showMsg = (el, kind, text) => { el.innerHTML = text ? `<div class="msg ${kind}">${esc(text)}</div>` : ''; };
   function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
 
+  // Account & Privacy Settings (/account): passcode + 2-step verification session for this tab.
+  // Mandatory for sensitive actions when the API enforces it (ACCOUNT_SECURITY_ENFORCED).
+  // Only an opaque, 30-minute session token is kept (sessionStorage, this tab only).
+  function accountSessionInfo() {
+    try { const s = JSON.parse(sessionStorage.getItem('verichar.accountSession.v1') || 'null'); if (s && typeof s.token === 'string' && Date.parse(s.expiresAt) > Date.now()) return s; } catch (e) { /* none */ }
+    return null;
+  }
+  const accountSessionToken = () => { const s = accountSessionInfo(); return s ? s.token : null; };
   async function api(path, { method = 'GET', body } = {}) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
+    const acct = method !== 'GET' ? accountSessionToken() : null;
     try {
-      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(acct ? { 'x-verichar-account-session': acct } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
@@ -404,7 +437,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
       html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
       html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
-        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks its device, its half of the release key is handed to your key and the gift shows “Ready to release” under Your payouts below (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
+        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts below (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
       }
       if (gift.escrow.status === 'funded') html += '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="checkLedger">Check the ledger for payout</button></div><div id="checkMsg" aria-live="polite"></div>';
     }
@@ -425,46 +458,197 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  // ---------- release key on this device (own oracle: vendor delivers, charity confirms) ----------
-  // A non-extractable key in this browser, unlocked with passcode / fingerprint / Face ID
-  // (WebAuthn). Only its public part is registered; Xaman signs the registration statement
-  // as an off-ledger SignIn (nothing is sent, no fee). No command line needed.
+  // ---------- release key (own oracle: vendor delivers, charity confirms) ----------
+  // Your release key is kept in your account's encrypted key vault (Account & Privacy
+  // Settings), opened only with your passcode or a passkey (Face ID, fingerprint or device PIN).
+  // It is post-quantum hybrid (ML-KEM-768 + P-256). Only its public part is registered; Xaman
+  // signs the registration statement as an off-ledger SignIn (nothing is sent, no fee).
+  // No command line needed.
   const Kit = window.VeriCharReleaseKit;
+  const VAULT_ROLE = 'vendor';
+  const VAULT_WHO = 'the wallet this order pays';
+  const VAULT_PURPOSE = 'register your release key and release payouts';
+  const vaultApplies = () => Boolean(view && view.need);
+  const vaultAddress = () => (view && view.need && view.need.vendor && view.need.vendor.address) || null;
+  const onVaultChange = () => loadKey();
+  // Older orders (set up before the account vault) stay locked to the device that set them up.
   const vendorDeviceReady = () => Boolean(Kit && Kit.vendorDevice && Kit.vendorDevice.supported());
+
+  // ---------- account-bound key vault (Account & Privacy Settings, /account) ----------
+  // The release key lives in this account's zero-knowledge key vault (verichar-key-vault.js):
+  // encrypted on the device before it is saved, opened here only with the account passcode or a
+  // passkey (Face ID, fingerprint or device PIN). The opened vault stays in this page's memory
+  // only (never sessionStorage or localStorage) and locks itself when the 30-minute account
+  // session ends, when "Lock now" is tapped, or when the page closes. VeriChar never receives
+  // the passcode or a key.
+  const Vault = window.VeriCharKeyVault;
+  // Same passkey RP ID as assets/verichar-account.js, where passkeys are registered: verichar.net
+  // on every verichar.net host (apex and www), and the page's own host in development.
+  const passkeyHost = location.hostname;
+  const PASSKEY_RP_ID = (passkeyHost === 'verichar.net' || passkeyHost.endsWith('.verichar.net')) ? 'verichar.net' : passkeyHost;
+  let vaultOpen = null; // { payload, keyId, until } in this page's memory only
+  let vaultInfo = null; // public status from /v1/account/security (no secrets)
+  let vaultLockTimer = null;
+  let vaultTickTimer = null;
+  let vaultNote = null; // one-line notice, e.g. after an automatic lock
+  async function acctGet(path) {
+    const s = accountSessionInfo();
+    if (!s) return { ok: false, status: 401, body: { error: 'account_session_required' } };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const res = await fetch(API + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + s.token }, signal: ctl.signal, credentials: 'omit' });
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      return { ok: res.ok, status: res.status, body: data };
+    } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(timer); }
+  }
+  const minutesLeft = (iso) => Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 60000));
+  const clockTime = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const isVaultOpen = () => Boolean(vaultOpen && Date.parse(vaultOpen.until) > Date.now());
+  const VAULT_ENDED = 'Your 30-minute account session ended, so release unlock turned off. Sign in again at Account & Privacy Settings to continue.';
+  function lockVault(note, { quiet = false } = {}) {
+    vaultOpen = null; // drop the only reference to the opened vault
+    clearTimeout(vaultLockTimer); clearInterval(vaultTickTimer);
+    vaultLockTimer = null; vaultTickTimer = null;
+    vaultNote = note || null;
+    if (!quiet) renderVault();
+  }
+  window.addEventListener('pagehide', () => lockVault(null, { quiet: true }));
+  /** Where this account stands: 'off' | 'signin' | 'verify' | 'mismatch' | 'novault' | 'locked' | 'open'. */
+  async function vaultState() {
+    if (!vaultApplies()) return 'off';
+    if (isVaultOpen()) return 'open';
+    if (vaultOpen) lockVault(VAULT_ENDED, { quiet: true });
+    if (!accountSessionInfo()) { vaultInfo = null; return 'signin'; }
+    const r = await acctGet('/v1/account/security');
+    if (!r.ok || !r.body) { vaultInfo = null; return 'signin'; }
+    vaultInfo = r.body;
+    const want = vaultAddress();
+    if (r.body.account.role !== VAULT_ROLE || (want && r.body.account.address !== want)) return 'mismatch';
+    if (!r.body.session.passcodeOk || !r.body.session.secondFactorOk) return 'verify';
+    return r.body.vault.present ? 'locked' : 'novault';
+  }
+  const VAULT_STEPS = {
+    signin: 'Sign in at Account & Privacy Settings with ' + VAULT_WHO + ', enter your passcode and finish 2-step verification, then come back to this tab.',
+    verify: 'Enter your passcode and finish 2-step verification in Account & Privacy Settings, then come back to this tab.',
+    mismatch: 'Your Account & Privacy Settings session is for a different wallet or role. Sign in there with ' + VAULT_WHO + ', then come back to this tab.',
+    novault: 'Create your encrypted key vault in Account & Privacy Settings (one step after your passcode and 2-step verification), then come back to this tab.',
+  };
+  async function renderVault() {
+    const st = await vaultState();
+    const el = $('#vaultBar');
+    if (!el) return st;
+    clearInterval(vaultTickTimer); vaultTickTimer = null;
+    if (st === 'off') { el.innerHTML = ''; return st; }
+    const note = vaultNote ? '<div class="msg warn">' + esc(vaultNote) + '</div>' : '';
+    if (st === 'open') {
+      el.innerHTML = '<div class="msg ok"><b>Release unlock is on in this tab.</b> <span id="vaultLeft"></span> <button class="btn sm" type="button" id="vaultLockNow">Lock now</button></div>';
+      const tick = () => { const left = $('#vaultLeft'); if (left && vaultOpen) left.textContent = 'It locks by itself at ' + clockTime(vaultOpen.until) + ' (' + minutesLeft(vaultOpen.until) + ' min left) or when you close this tab.'; };
+      tick(); vaultTickTimer = setInterval(tick, 30000);
+      $('#vaultLockNow').addEventListener('click', () => { lockVault('Locked. Unlock again with your passcode or Face ID / fingerprint when you need it.'); toast('Locked'); });
+      return st;
+    }
+    if (st === 'locked') {
+      const s = accountSessionInfo();
+      const passkey = Boolean(vaultInfo && vaultInfo.vault.passkeys > 0 && Vault.passkeySupported());
+      el.innerHTML = note + '<div class="msg warn"><form id="vaultForm" novalidate><b>Unlock to ' + VAULT_PURPOSE + '.</b>'
+        + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" id="vaultPass" autocomplete="current-password" required></label>'
+        + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Unlock</button>' + (passkey ? '<button class="btn sm" type="button" id="vaultPasskey">Use Face ID or fingerprint</button>' : '') + '</div>'
+        + '<p class="note" style="margin-top:6px">Stays unlocked in this tab only, until your account session ends at ' + esc(clockTime(s.expiresAt)) + ' (' + minutesLeft(s.expiresAt) + ' min). Your passcode never leaves this device, and VeriChar cannot open your vault.</p>'
+        + '<div id="vaultMsg" aria-live="polite"></div></form></div>';
+      $('#vaultForm').addEventListener('submit', (ev) => { ev.preventDefault(); unlockVault('passcode'); });
+      if ($('#vaultPasskey')) $('#vaultPasskey').addEventListener('click', () => unlockVault('passkey'));
+      clearTimeout(vaultLockTimer);
+      vaultLockTimer = setTimeout(() => { vaultNote = VAULT_ENDED; renderVault(); }, Math.max(0, Date.parse(s.expiresAt) - Date.now()));
+      return st;
+    }
+    el.innerHTML = note + '<div class="msg warn"><b>Release unlock needs your account security.</b> ' + esc(VAULT_STEPS[st])
+      + '<div class="btns" style="margin-top:8px"><a class="btn sm gold" href="/account">Open Account &amp; Privacy Settings</a><button class="btn sm" type="button" id="vaultRecheck">I’m back, check again</button></div></div>';
+    $('#vaultRecheck').addEventListener('click', () => { vaultNote = null; onVaultChange(); });
+    return st;
+  }
+  async function unlockVault(how) {
+    const say = (kind, t) => showMsg($('#vaultMsg') || $('#vaultBar'), kind, t);
+    const s = accountSessionInfo();
+    if (!s || !vaultInfo) return renderVault();
+    const passcode = how === 'passcode' && $('#vaultPass') ? $('#vaultPass').value : '';
+    if (how === 'passcode' && !passcode) return say('err', 'Enter your passcode.');
+    say('warn', how === 'passkey' ? 'Waiting for Face ID or fingerprint…' : 'Unlocking on this device…');
+    const v = await acctGet('/v1/account/vault');
+    if (!v.ok || !v.body || !v.body.vault) {
+      if ($('#vaultPass')) $('#vaultPass').value = '';
+      return say('err', v.status === 401 ? VAULT_ENDED : errorText(v.body, v.status));
+    }
+    let opened;
+    try {
+      opened = how === 'passkey'
+        ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
+        : await Vault.unlockWithPasscode(v.body.vault, passcode, { accountId: vaultInfo.account.id });
+    } catch (e) {
+      return say('err', e && e.name === 'NotAllowedError' ? 'Face ID / fingerprint was cancelled. Try again, or use your passcode.' : how === 'passkey' ? 'That passkey could not unlock your vault. Use your passcode instead.' : 'That passcode did not unlock your vault. Check it and try again.');
+    } finally { if ($('#vaultPass')) $('#vaultPass').value = ''; }
+    Vault.wipe(opened.dek);
+    vaultOpen = { payload: opened.payload, keyId: v.body.vault.publicKeys.keyId, until: s.expiresAt };
+    vaultNote = null;
+    clearTimeout(vaultLockTimer);
+    vaultLockTimer = setTimeout(() => lockVault(VAULT_ENDED), Math.max(0, Date.parse(s.expiresAt) - Date.now()));
+    toast('Unlocked');
+    return onVaultChange();
+  }
+  /** The opened vault's key for one registered keyId (any rotated version), or null. */
+  function vaultReleaseKey(keyId) {
+    if (!isVaultOpen()) return null;
+    try { return Vault.releaseKeyFor(vaultOpen.payload, keyId); } catch (e) { return null; }
+  }
+  /** The vault's current PUBLIC release key, to register (no unlock needed; nothing secret). */
+  async function vaultPublicKey() {
+    const v = await acctGet('/v1/account/vault');
+    const pk = v.ok && v.body && v.body.vault && v.body.vault.publicKeys;
+    return pk ? { keyId: pk.keyId, publicKeyJwk: pk.p256, mlKemPublicKey: pk.mlKem768 } : null;
+  }
+  function focusVault() {
+    const p = $('#vaultPass') || $('#vaultBar');
+    if (!p) return;
+    p.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (p.focus) p.focus();
+  }
+
   const KEY_SIGN = 'verichar.vendorKeySign.v1';
   let keyWs = null;
   async function loadKey() {
     if (!needId) return;
     $('#keyView').hidden = false;
-    const r = await api(`/v1/custody/needs/${needId}/release-keys`);
+    const [r, st] = await Promise.all([api(`/v1/custody/needs/${needId}/release-keys`), renderVault()]);
     if (!r.ok) { $('#keySign').innerHTML = ''; return showMsg($('#keyStatus'), 'err', errorText(r.body, r.status)); }
-    let mine = null;
-    if (vendorDeviceReady()) { try { mine = await Kit.vendorDevice.info(); } catch (e) { mine = null; } }
     const v = r.body.vendor;
     if (v) {
       $('#keySign').innerHTML = '';
-      if (mine && mine.keyId === v.keyId) return showMsg($('#keyStatus'), 'ok', r.body.charity ? 'Registered on this device. The charity’s key is registered too, so donors can give to this order.' : 'Registered on this device. Waiting for the charity to register its key before donors can give.');
+      const both = r.body.charity ? ' The charity is set up too, so donors can give to this order.' : ' Waiting for the charity to set up before donors can give.';
+      if (v.keyProtection === 'zk_vault') {
+        const elsewhere = isVaultOpen() && !vaultReleaseKey(v.keyId);
+        return showMsg($('#keyStatus'), elsewhere ? 'warn' : 'ok', elsewhere ? 'This order’s release key is in a different VeriChar account’s vault. Release payouts with that account, or with your auto-release engine.' : 'Registered from your encrypted key vault (post-quantum).' + both);
+      }
+      let mine = null;
+      if (vendorDeviceReady()) { try { mine = await Kit.vendorDevice.info(); } catch (e) { mine = null; } }
+      if (mine && mine.keyId === v.keyId) return showMsg($('#keyStatus'), 'ok', 'Registered on this device (older setup).' + both);
       return showMsg($('#keyStatus'), 'warn', 'Your release key for this order is registered on another device (or as a key file). Release payouts from there, or with your auto-release engine.');
     }
-    if (!vendorDeviceReady()) return showMsg($('#keyStatus'), 'warn', 'This browser cannot keep a device-bound key. Open this page in a current browser on your phone or computer.');
     showMsg($('#keyStatus'), 'warn', 'Not registered yet. Donors cannot give to this order until you register your release key.');
     const pending = readKeySign();
     if (pending && pending.needId === needId) return showKeySign(pending);
-    $('#keySign').innerHTML = '<div class="btns" style="margin-top:10px"><button class="btn gold big" type="button" id="regKey">Set up this device and register</button></div>';
+    if (st !== 'locked' && st !== 'open') { $('#keySign').innerHTML = ''; return undefined; } // the steps above come first
+    $('#keySign').innerHTML = '<div class="btns" style="margin-top:10px"><button class="btn gold big" type="button" id="regKey">Register my release key</button></div>';
     $('#regKey').addEventListener('click', registerKey);
     return undefined;
   }
   const readKeySign = () => { try { const k = JSON.parse(localStorage.getItem(KEY_SIGN) || 'null'); if (k && Date.parse(k.expiresAt) > Date.now()) return k; } catch (e) { /* ignore */ } localStorage.removeItem(KEY_SIGN); return null; };
   async function registerKey() {
     const btn = $('#regKey'); if (btn) btn.disabled = true;
-    let info;
-    try {
-      info = await Kit.vendorDevice.setup({ rpId: location.hostname, userLabel: 'VeriChar vendor release key' });
-    } catch (e) {
-      if (btn) btn.disabled = false;
-      return showMsg($('#keyStatus'), 'warn', e && e.name === 'NotAllowedError' ? 'The device setup was cancelled. Tap the button to try again.' : 'This device could not set up a release key. Try a current browser on your phone or computer.');
-    }
-    const r = await api(`/v1/custody/needs/${needId}/release-keys`, { method: 'POST', body: { role: 'vendor', publicKeyJwk: info.publicKeyJwk, keyProtection: 'device_webauthn', via: 'xaman' } });
+    const pub = await vaultPublicKey();
+    if (!pub) { if (btn) btn.disabled = false; return showMsg($('#keyStatus'), 'warn', 'Your key vault is not available in this tab. Follow the steps above, then try again.'); }
+    // Hybrid post-quantum public key (P-256 + ML-KEM-768) from the account vault.
+    const r = await api(`/v1/custody/needs/${needId}/release-keys`, { method: 'POST', body: { role: 'vendor', publicKeyJwk: pub.publicKeyJwk, mlKemPublicKey: pub.mlKemPublicKey, keyProtection: 'zk_vault', via: 'xaman' } });
     if (btn) btn.disabled = false;
     if (!r.ok) return showMsg($('#keyStatus'), 'err', errorText(r.body, r.status));
     if (r.body.alreadyRegistered) { toast('Already registered'); return loadKey(); }
@@ -503,7 +687,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   // ---------- payouts: watch the release queue, release from this device ----------
   const QUEUE_LABEL = {
     not_linked: 'Waiting for the donor’s gift to be found', waiting_for_delivery_proof: 'Send your delivery proof',
-    waiting_for_charity_confirmation: 'Waiting for the charity to confirm', waiting_for_charity_half: 'Confirmed. Waiting for the charity to unlock its device',
+    waiting_for_charity_confirmation: 'Waiting for the charity to confirm', waiting_for_charity_half: 'Confirmed. Waiting for the charity to unlock and hand off its half',
     ready: 'Ready to release to you', released: 'Paid to you', refunded: 'Returned to the donor', disputed: 'Problem reported by the charity',
   };
   const RIPPLE_EPOCH = 946684800;
@@ -535,21 +719,31 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   async function releaseNow(i) {
     const g = queueGifts[i];
     const out = $('#rel-' + i);
-    if (!g || !vendorDeviceReady()) return showMsg(out, 'err', 'This browser cannot unlock a device key. Use the device that registered your release key.');
-    const info = await Kit.vendorDevice.info();
+    if (!g) return undefined;
     const keys = await api(`/v1/custody/needs/${encodeURIComponent(g.gift.needId)}/release-keys`);
-    if (!info || !keys.ok || !keys.body.vendor || keys.body.vendor.keyId !== info.keyId) return showMsg(out, 'err', 'This gift is locked to your release key on another device (or a key file). Release it there, or with your auto-release engine.');
+    const reg = keys.ok && keys.body.vendor;
+    if (!reg) return showMsg(out, 'err', 'This order has no registered release key.');
     const pkg = g.release.releasePackage;
     const base = pkg && pkg.unsigned_escrow_finish;
     if (!base) return showMsg(out, 'err', 'The payout is not prepared yet. Refresh in a moment.');
     if (Number.isInteger(g.gift.cancelAfter) && (g.gift.cancelAfter + RIPPLE_EPOCH) * 1000 - Date.now() < 10 * 60 * 1000) return showMsg(out, 'err', 'The refund window opens in less than 10 minutes, so a payout could fail and burn its fee. It was not prepared.');
+    let key = null;
+    if (reg.keyProtection === 'zk_vault') {
+      if (!isVaultOpen()) { focusVault(); return showMsg(out, 'warn', 'Unlock your key vault first (under “Your release key” above), then tap “Release now” again.'); }
+      const entry = vaultReleaseKey(reg.keyId);
+      if (!entry) return showMsg(out, 'err', 'This payout is locked to a release key in a different VeriChar account’s vault. Release it with that account, or with your auto-release engine.');
+      key = entry.privateKeyJwk;
+    } else {
+      const info = vendorDeviceReady() ? await Kit.vendorDevice.info() : null;
+      if (!info || reg.keyId !== info.keyId) return showMsg(out, 'err', 'This gift is locked to your release key on another device (or a key file). Release it there, or with your auto-release engine.');
+    }
     let fulfillment;
     try {
-      const key = await Kit.vendorDevice.unlock(); // passcode, fingerprint or Face ID
+      if (!key) key = await Kit.vendorDevice.unlock(); // older setup: passcode, fingerprint or Face ID
       fulfillment = await Kit.recoverFulfillmentAsVendor({ kit: g, charityHalf: g.charityHalf, vendorPrivateKeyJwk: key,
         expectedBinding: { condition: g.condition, needId: g.gift.needId, destination: g.gift.destination, destinationTag: g.gift.destinationTag, amountDrops: g.gift.amountDrops } });
     } catch (e) {
-      return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The device unlock was cancelled. Tap “Release now” to try again.' : 'Could not open this payout on this device. Try again on the device that registered your release key.');
+      return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The unlock was cancelled. Tap “Release now” to try again.' : 'Could not open this payout here. Unlock again and try once more, or use your auto-release engine.');
     }
     // xrpl.org EscrowFinish fee with a fulfillment: reference fee × (33 + fulfillment bytes ÷ 16), burned by the ledger.
     const minFee = 10 * (33 + Math.floor(fulfillment.length / 2 / 16));
@@ -655,34 +849,128 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   $('#deliveredAt').value = nowLocal();
   $('#deliveredAt').max = nowLocal();
 
+  // ---------- live drop-off: consent, live photo, live location ----------
+  // Delivery verification needs the vendor's explicit consent, a photo taken with the camera
+  // at the drop-off, and the live browser location. The API needs the consent, the live GPS fix
+  // and the photo-metadata fingerprint with the proof: it encrypts them (AES-256-GCM) into a
+  // private record that no public, donor, charity or shelter page ever shows. The photo itself
+  // never leaves this device.
+  const GEO_CONSENT = 'verichar/location-photo-consent/v1'; // must match the API exactly
+  let consentAt = null; // when "I agree" was ticked (ISO)
+  const hexOf = (buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  /** The photo's metadata block, hashed on this device (only the fingerprint is sent). */
+  async function photoMetaSha256(p) {
+    const meta = JSON.stringify({ v: 1, fileSha256: p.sha256, type: p.type || '', size: p.size, lastModified: p.lastModified, width: p.width, height: p.height });
+    return hexOf(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(meta)));
+  }
+  let livePhoto = null; // { sha256, name, type, size, lastModified, width, height, capturedAt }
+  let liveGps = null; // { latitude, longitude, accuracyMeters, capturedAt }
+  const GEO_ERRORS = {
+    geo_unavailable: 'This browser cannot share a location. Open this page in a current browser on your phone.',
+    geo_denied: 'Location is blocked for this site. Allow location for this site in your browser settings, then try again. Delivery proof needs your live location.',
+    geo_failed: 'Could not get your location. Move near a window or outside, then try again.',
+  };
+  async function geoPermission() {
+    try { if (navigator.permissions && navigator.permissions.query) return (await navigator.permissions.query({ name: 'geolocation' })).state; } catch (e) { /* not supported: ask */ }
+    return 'prompt';
+  }
+  function livePosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) { reject(new Error('geo_unavailable')); return; }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => (pos.coords.accuracy > 0 && pos.coords.accuracy <= 10000 ? resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracyMeters: pos.coords.accuracy, capturedAt: new Date(pos.timestamp || Date.now()).toISOString() }) : reject(new Error('geo_failed'))),
+        (err) => reject(new Error(err && err.code === 1 ? 'geo_denied' : 'geo_failed')),
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    });
+  }
+  async function imageSize(file) {
+    try {
+      if (typeof createImageBitmap === 'function') { const bmp = await createImageBitmap(file); const out = { width: bmp.width, height: bmp.height }; if (bmp.close) bmp.close(); return out; }
+    } catch (e) { /* not decodable here */ }
+    return { width: null, height: null };
+  }
+  function dropoffMissing() {
+    const missing = [];
+    if (!$('#geoConsent').checked || !consentAt) missing.push('agree to share your location and photo details');
+    if (!livePhoto) missing.push('take a live delivery photo');
+    if (!liveGps) missing.push('capture your live location');
+    return missing;
+  }
+  function renderDropoff() {
+    const missing = dropoffMissing();
+    $('#signProof').disabled = missing.length > 0;
+    $('#signProof').title = missing.length ? 'First: ' + missing.join(', ') : '';
+  }
+  $('#geoConsent').addEventListener('change', () => {
+    consentAt = $('#geoConsent').checked ? new Date().toISOString() : null;
+    if (!$('#geoConsent').checked) { livePhoto = null; liveGps = null; $('#livePhoto').value = ''; showMsg($('#photoInfo'), '', ''); showMsg($('#gpsInfo'), 'warn', 'Consent withdrawn: the photo details and location were cleared from this page.'); }
+    renderDropoff();
+  });
+  $('#livePhoto').addEventListener('change', async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    livePhoto = null;
+    if (!file) { showMsg($('#photoInfo'), '', ''); return renderDropoff(); }
+    if (!$('#geoConsent').checked) { ev.target.value = ''; showMsg($('#photoInfo'), 'err', 'First agree to share your location and photo details.'); return renderDropoff(); }
+    if (!/^image\//.test(file.type || '')) { ev.target.value = ''; showMsg($('#photoInfo'), 'err', 'Take a photo with your camera.'); return renderDropoff(); }
+    showMsg($('#photoInfo'), '', 'Checking the photo on this device…');
+    const size = await imageSize(file);
+    livePhoto = { sha256: await sha256File(file), name: file.name, type: file.type, size: file.size, lastModified: new Date(file.lastModified || Date.now()).toISOString(), width: size.width, height: size.height, capturedAt: new Date().toISOString() };
+    livePhoto.metaSha256 = await photoMetaSha256(livePhoto);
+    showMsg($('#photoInfo'), 'ok', 'Photo ready' + (size.width ? ' (' + size.width + '×' + size.height + ')' : '') + '. Fingerprint ' + shortHash(livePhoto.sha256) + '. The photo itself stays on this device; only its details’ fingerprint is sent.');
+    return renderDropoff();
+  });
+  $('#captureGps').addEventListener('click', async () => {
+    liveGps = null;
+    if (!$('#geoConsent').checked) { showMsg($('#gpsInfo'), 'err', 'First agree to share your location and photo details.'); return renderDropoff(); }
+    if ((await geoPermission()) === 'denied') { showMsg($('#gpsInfo'), 'err', GEO_ERRORS.geo_denied); return renderDropoff(); }
+    showMsg($('#gpsInfo'), '', 'Getting your live location…');
+    try { liveGps = await livePosition(); } catch (e) { showMsg($('#gpsInfo'), 'err', GEO_ERRORS[e.message] || GEO_ERRORS.geo_failed); return renderDropoff(); }
+    showMsg($('#gpsInfo'), 'ok', 'Live location captured (accurate to about ' + Math.round(liveGps.accuracyMeters) + ' m) at ' + fmtDateTime(liveGps.capturedAt) + '. It is encrypted and kept private: never shown to donors, the public, or on shelter pages.');
+    return renderDropoff();
+  });
+  renderDropoff();
+
   $('#signProof').addEventListener('click', async () => {
     const gift = view && view.gifts[0];
     if (!gift) return undefined;
     if (!files.length) return showMsg($('#proofMsg'), 'err', ERRORS.missing_evidence);
     const when = new Date($('#deliveredAt').value);
     if (Number.isNaN(when.getTime()) || when.getTime() > Date.now() + 60000) return showMsg($('#proofMsg'), 'err', 'Choose when the order was delivered (not in the future).');
+    const missingDrop = dropoffMissing();
+    if (missingDrop.length) return showMsg($('#proofMsg'), 'err', 'Before sending: ' + missingDrop.join(', ') + '.');
+    if ((await geoPermission()) === 'denied') { liveGps = null; renderDropoff(); return showMsg($('#proofMsg'), 'err', GEO_ERRORS.geo_denied); }
     $('#signProof').disabled = true;
-    // Delivery details (where, when, notes) become one more record: only its fingerprint is sent.
+    // Delivery details (where, when, notes, live location, photo details, consent) become one
+    // more record whose fingerprint joins the evidence. The API also gets the location block it
+    // requires (consent, live GPS, photo-metadata fingerprint) and seals it in a private record.
     const where = $('#deliveredWhere').value.trim();
     const note = $('#deliveredNote').value.trim();
     const evidence = files.map((f) => ({ kind: f.kind, sha256: f.sha256 }));
-    let details = null;
-    if (where || note) {
-      details = JSON.stringify({ kind: 'verichar/delivery-details', v: 1, needId, escrowOwner: gift.escrow.owner, escrowSequence: gift.escrow.sequence, deliveredAt: when.toISOString(), location: where, note, recordedAt: new Date().toISOString() }, null, 2) + '\n';
-      const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(details));
-      evidence.push({ kind: 'other', sha256: Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, '0')).join('') });
-    }
-    const r = await api(`/v1/deliveries/escrows/${gift.escrow.id}/proofs`, { method: 'POST', body: { evidence, deliveredAt: when.toISOString() } });
-    $('#signProof').disabled = false;
+    if (!evidence.some((e) => e.sha256 === livePhoto.sha256)) evidence.push({ kind: 'photo', sha256: livePhoto.sha256 });
+    const details = JSON.stringify({ kind: 'verichar/delivery-details', v: 2, needId, escrowOwner: gift.escrow.owner, escrowSequence: gift.escrow.sequence, deliveredAt: when.toISOString(), location: where, note,
+      gps: liveGps, photo: livePhoto, consent: { v: GEO_CONSENT, agreedAt: consentAt, location: true, photoMetadata: true }, userAgent: navigator.userAgent, recordedAt: new Date().toISOString() }, null, 2) + '\n';
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(details));
+    evidence.push({ kind: 'other', sha256: Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, '0')).join('') });
+    const locationBody = {
+      consent: { granted: true, version: GEO_CONSENT, acceptedAt: consentAt },
+      gps: { latitude: liveGps.latitude, longitude: liveGps.longitude, accuracyMeters: liveGps.accuracyMeters, capturedAt: liveGps.capturedAt },
+      photoMetadataSha256: livePhoto.metaSha256,
+    };
+    const r = await api(`/v1/deliveries/escrows/${gift.escrow.id}/proofs`, { method: 'POST', body: { evidence, deliveredAt: when.toISOString(), location: locationBody } });
+    renderDropoff();
     if (!r.ok) return showMsg($('#proofMsg'), 'err', errorText(r.body, r.status));
     showMsg($('#proofMsg'), '', '');
     const p = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, statement: r.body.statement, signer: r.body.signer, xaman: r.body.xaman, expiresAt: r.body.expiresAt, details };
-    localStorage.setItem(SIGN_KEY, JSON.stringify(p));
+    // This tab only (sessionStorage): the pending request carries the delivery details,
+    // including the GPS fix, so it must not stay in localStorage after the tab closes.
+    // Any copy left in localStorage by an older version of this page is cleared first.
+    localStorage.removeItem(SIGN_KEY);
+    sessionStorage.setItem(SIGN_KEY, JSON.stringify(p));
     showSign(p);
     return undefined;
   });
 
-  const readSign = () => { try { const p = JSON.parse(localStorage.getItem(SIGN_KEY) || 'null'); if (p && Date.parse(p.expiresAt) > Date.now()) return p; } catch (e) { /* ignore */ } localStorage.removeItem(SIGN_KEY); return null; };
+  const readSign = () => { localStorage.removeItem(SIGN_KEY); try { const p = JSON.parse(sessionStorage.getItem(SIGN_KEY) || 'null'); if (p && Date.parse(p.expiresAt) > Date.now()) return p; } catch (e) { /* ignore */ } sessionStorage.removeItem(SIGN_KEY); return null; };
   function showSign(p) {
     const box = $('#signBox');
     box.innerHTML = `<div class="decide">${p.xaman ? `<p><b>Sign in Xaman with the wallet the gift is payable to</b> (<span class="mono">${esc(short(p.signer))}</span>). It shows a sign request, not a payment.</p>
@@ -717,10 +1005,11 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
       if (!auto) say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
       return undefined;
     }
-    if (!r.ok) { if (r.status === 409 || r.status === 410) localStorage.removeItem(SIGN_KEY); return say('err', errorText(r.body, r.status)); }
-    localStorage.removeItem(SIGN_KEY);
+    if (!r.ok) { if (r.status === 409 || r.status === 410) sessionStorage.removeItem(SIGN_KEY); return say('err', errorText(r.body, r.status)); }
+    sessionStorage.removeItem(SIGN_KEY);
     $('#signBox').innerHTML = '';
     files = []; renderFiles();
+    livePhoto = null; liveGps = null; consentAt = null; $('#geoConsent').checked = false; $('#livePhoto').value = ''; showMsg($('#photoInfo'), '', ''); showMsg($('#gpsInfo'), '', ''); renderDropoff();
     toast('Proof sent');
     await load(p.needId, { quiet: true });
     showMsg($('#findMsg'), 'ok', 'Proof sent and signed. The charity has 24 hours to confirm it or report a problem. Come back to this page to follow it.');
