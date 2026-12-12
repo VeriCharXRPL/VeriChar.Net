@@ -42,17 +42,18 @@ async function keygen({ out }) {
   if (!out) throw new Error('pass --out <new directory>');
   if (fs.existsSync(out)) throw new Error('the output directory already exists; choose a new one');
   fs.mkdirSync(out, { recursive: true, mode: 0o700 });
-  const pair = await kitLib.generatePartyKeyPair();
+  // M1: hybrid by default: P-256 + ML-KEM-768 (the private JWK also holds the ML-KEM seed).
+  const pair = await kitLib.generateHybridPartyKeyPair();
   writeSecretJson(path.join(out, 'private-key.jwk.json'), pair.privateKeyJwk);
-  fs.writeFileSync(path.join(out, 'public-key.json'), `${JSON.stringify({ publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId }, null, 2)}\n`, { mode: 0o644, flag: 'wx' });
-  return { publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId, out };
+  fs.writeFileSync(path.join(out, 'public-key.json'), `${JSON.stringify({ publicKeyJwk: pair.publicKeyJwk, mlKemPublicKey: pair.mlKemPublicKey, keyId: pair.keyId }, null, 2)}\n`, { mode: 0o644, flag: 'wx' });
+  return { publicKeyJwk: pair.publicKeyJwk, mlKemPublicKey: pair.mlKemPublicKey, keyId: pair.keyId, out };
 }
 
 /** The signed registration body for one need and role. */
-function registrationBody({ needId, role, publicKeyJwk, wallet }) {
-  const statement = partyKeys.keyStatement({ needId, role, address: wallet.address, publicKeyJwk });
+function registrationBody({ needId, role, publicKeyJwk, mlKemPublicKey, wallet }) {
+  const statement = partyKeys.keyStatement({ needId, role, address: wallet.address, publicKeyJwk, mlKemPublicKey });
   const signed = partyKeys.signStatement(statement, wallet);
-  return { statement, body: { role, publicKeyJwk: kitLib.publicJwk(publicKeyJwk), publicKey: signed.publicKey, signature: signed.signature } };
+  return { statement, body: { role, publicKeyJwk: kitLib.publicJwk(publicKeyJwk), ...(mlKemPublicKey ? { mlKemPublicKey } : {}), publicKey: signed.publicKey, signature: signed.signature } };
 }
 
 /** The charity's re-locked half and its signed statement, made from public data and the charity's own secrets. */
@@ -65,7 +66,14 @@ async function charityHalfBody({ kit, vendorKey, charityPrivateKeyJwk, wallet })
 
 async function api(base, method, route, body) {
   const res = await fetch(new URL(route, base), {
-    method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
+    method,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      // Charity / vendor accounts: a full Account & Privacy Settings session (passcode + 2-step),
+      // required when the API runs with ACCOUNT_SECURITY_ENFORCED=true (always on Mainnet).
+      ...(/^vcas_[0-9a-f]{64}$/.test(process.env.VERICHAR_ACCOUNT_SESSION || '') ? { 'x-verichar-account-session': process.env.VERICHAR_ACCOUNT_SESSION } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`${method} ${route} answered ${res.status} ${json.error || ''}`.trim());
@@ -102,8 +110,8 @@ if (require.main === module) {
     const wallet = walletFromSeed(process.env.PARTY_SEED);
     if (opts.command === 'register') {
       for (const k of ['role', 'need', 'publicKey']) if (!opts[k]) throw new Error(`missing --${k === 'publicKey' ? 'public-key' : k}`);
-      const { publicKeyJwk } = JSON.parse(fs.readFileSync(opts.publicKey, 'utf8'));
-      const { statement, body } = registrationBody({ needId: opts.need, role: opts.role, publicKeyJwk, wallet });
+      const { publicKeyJwk, mlKemPublicKey } = JSON.parse(fs.readFileSync(opts.publicKey, 'utf8'));
+      const { statement, body } = registrationBody({ needId: opts.need, role: opts.role, publicKeyJwk, mlKemPublicKey, wallet });
       if (!opts.api) return process.stdout.write(`${JSON.stringify(body, null, 2)}\n`);
       await api(opts.api, 'POST', `/v1/custody/needs/${statement.needId}/release-keys`, body);
       process.stdout.write(`Registered the ${opts.role} release key ${statement.keyId.slice(0, 16)}… for need ${statement.needId}.\n`);

@@ -134,7 +134,7 @@ if (require.main === module) {
   (async () => {
     const fs = require('node:fs');
     const { walletFromSeed } = require('./seedWallet');
-    const { connectClient } = require('./client'); // refuses any non-Testnet endpoint
+    const { connectClient } = require('./client'); // connects only to the active network's allowlisted endpoint (config.js assertNetworkUrl)
     for (const k of ['VENDOR_SEED', 'VENDOR_RELEASE_KEY_FILE', 'VERICHAR_API']) if (!process.env[k]) throw new Error(`Set ${k}.`);
     const wallet = walletFromSeed(process.env.VENDOR_SEED);
     const vendorPrivateKeyJwk = JSON.parse(fs.readFileSync(process.env.VENDOR_RELEASE_KEY_FILE, 'utf8'));

@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * IRS and OFAC public datasets kept in Postgres, so the reviewer workflow and scheduled
- * re-screening can screen one charity at a time without loading whole files into memory.
+ * IRS, OFAC, and SAM.gov public datasets kept in Postgres, so the reviewer workflow, scheduled
+ * re-screening, and the fail-closed screening gate (screeningGate.js) can screen one charity or
+ * vendor at a time without loading whole files into memory.
  *
  * Sources (checked December 2026; all public, no account or key):
  * - IRS EO BMF: https://www.irs.gov/pub/irs-soi/eo1.csv … eo4.csv (irsRegistry.js)
@@ -14,6 +15,9 @@
  *   (Both from https://www.irs.gov/charities-non-profits/tax-exempt-organization-search-bulk-data-downloads)
  * - OFAC SDN legacy CSV: SDN.CSV, ALT.CSV, SDN_COMMENTS.CSV from the Treasury Sanctions List
  *   Service (ofacDatasetSync.js; https only, Treasury hosts only).
+ * - SAM.gov Public Exclusions extract (daily, every currently active exclusion) from GSA's
+ *   Extracts Download API (samExclusionsSync.js; https://api.sam.gov only, needs a SAM.gov
+ *   Public API Key in SAM_GOV_API_KEY, or a hand-downloaded file in SAM_EXCLUSIONS_FILE).
  *
  * Every sync is fail-closed and atomic: a download, ZIP CRC-32, or format problem rolls
  * back and leaves the previous snapshot in place. Each attempt is logged in
@@ -28,8 +32,10 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { normalizeEin, syncEoBmfRegistry, IRS_EO_BMF_REGIONS } = require('./irsRegistry');
 const { syncOfacLegacyDatasets } = require('./ofacDatasetSync');
-const { loadOfacSnapshots, registriesFromLookups } = require('./publicRegistryCheck');
+const { loadOfacSnapshots, registriesFromLookups, screenOfac } = require('./publicRegistryCheck');
 const { openSingleEntryStream } = require('./zipEntry');
+const { fetchSamExclusions, SAM_EXTRACTS_API } = require('./samExclusionsSync');
+const { normalizeName } = require('./publicRegistryCheck');
 
 const IRS_BULK_BASE = 'https://apps.irs.gov/pub/epostcard/';
 const SOURCES = Object.freeze({
@@ -57,8 +63,15 @@ const SOURCES = Object.freeze({
     ],
     staleAfterDays: 7,
   }),
+  sam_exclusions: Object.freeze({
+    label: 'SAM.gov Exclusions (Public V2 extract: debarred, suspended, or excluded parties)',
+    urls: [`${SAM_EXTRACTS_API}?fileName=SAM_Exclusions_Public_Extract_V2_YYDDD.ZIP`],
+    staleAfterDays: 7,
+  }),
 });
-const DATASET_KEYS = Object.freeze(['ofac_sdn', 'pub78', 'auto_revocation', 'eo_bmf']);
+const DATASET_KEYS = Object.freeze(['ofac_sdn', 'pub78', 'auto_revocation', 'eo_bmf', 'sam_exclusions']);
+const UEI_RE = /^[A-Z0-9]{12}$/;
+const MAX_SCREEN_NAMES = 20;
 const SYNC_TRIGGERS = new Set(['reviewer', 'cron', 'test']);
 const ADVISORY_LOCK_KEY = 784210531; // arbitrary constant: "registry sync" lock
 const BATCH_SIZE = 1000;
@@ -310,12 +323,61 @@ async function syncEoBmf({ pool, fetchImpl, now }) {
   };
 }
 
+/**
+ * SAM.gov Exclusions: download (or read the operator's file), parse with the vendor review's
+ * own parser, and swap the normalized name / UEI index in atomically. Any problem rolls back
+ * and leaves the previous snapshot in place.
+ */
+async function syncSamExclusions({ pool, fetchImpl, now, sam = {} }) {
+  const got = await fetchSamExclusions({
+    fetchImpl, now, apiKey: sam.apiKey, filePath: sam.filePath, ...(sam.readFile ? { readFile: sam.readFile } : {}),
+  });
+  const rows = [];
+  for (const [value, rowNos] of got.parsed.names) {
+    if (!value || value.length > 400) continue;
+    for (const r of rowNos) rows.push(['name', value, r]);
+  }
+  for (const [value, rowNos] of got.parsed.ueis) {
+    if (!UEI_RE.test(value)) continue;
+    for (const r of rowNos) rows.push(['uei', value, r]);
+  }
+  if (got.parsed.rows === 0 || rows.length === 0) throw new RegistrySyncError('empty_sam_exclusions');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('CREATE TEMP TABLE sam_import (LIKE sam_exclusion_keys INCLUDING DEFAULTS) ON COMMIT DROP');
+    for (let i = 0; i < rows.length; i += BATCH_SIZE) {
+      await insertBatch(client, 'sam_import', ['kind', 'value', 'row_no'], rows.slice(i, i + BATCH_SIZE));
+    }
+    await client.query('TRUNCATE sam_exclusion_keys');
+    await client.query('INSERT INTO sam_exclusion_keys (kind, value, row_no) SELECT DISTINCT kind, value, row_no FROM sam_import');
+    await client.query('COMMIT');
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch { /* connection already failed */ }
+    throw error;
+  } finally {
+    client.release();
+  }
+  return {
+    recordCount: got.parsed.rows,
+    sourceUrls: { [got.fileName]: got.sourceUrl },
+    lastModified: { [got.fileName]: got.lastModified },
+    checksums: { [got.fileName]: got.sha256 },
+  };
+}
+
 const SYNCERS = Object.freeze({
   ofac_sdn: syncOfac,
   pub78: syncPub78,
   auto_revocation: syncAutoRevocation,
   eo_bmf: syncEoBmf,
+  sam_exclusions: syncSamExclusions,
 });
+
+/** SAM.gov settings from the environment: the API key and the optional hand-downloaded file. */
+function samOptionsFromEnv(env = process.env) {
+  return { apiKey: env.SAM_GOV_API_KEY || undefined, filePath: env.SAM_EXCLUSIONS_FILE || undefined };
+}
 
 function normalizeDatasetList(datasets) {
   if (datasets == null) return [...DATASET_KEYS];
@@ -332,6 +394,7 @@ function normalizeDatasetList(datasets) {
  */
 async function syncRegistryDatasets({
   pool, datasets, trigger = 'reviewer', fetchImpl = globalThis.fetch, now = Date.now, onProgress = () => {},
+  sam = samOptionsFromEnv(),
 } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new RegistrySyncError('database_pool_required');
   if (!SYNC_TRIGGERS.has(trigger)) throw new RegistrySyncError('invalid_trigger');
@@ -346,7 +409,7 @@ async function syncRegistryDatasets({
         onProgress({ dataset, status: 'running' });
         const runId = await startRun(pool, dataset, trigger, now);
         try {
-          const out = await SYNCERS[dataset]({ pool, fetchImpl, now, syncId: runId });
+          const out = await SYNCERS[dataset]({ pool, fetchImpl, now, syncId: runId, sam });
           await finishRun(pool, runId, now, { status: 'success', ...out });
           results.push({ dataset, status: 'success', recordCount: out.recordCount });
         } catch (error) {
@@ -461,6 +524,40 @@ function createRegistryLookup(pool) {
   }
 
   return {
+    /**
+     * Exact screen of XRPL addresses against the loaded OFAC SDN snapshot (screeningGate.js).
+     * @returns {Promise<{ loaded: boolean, hits: string[] }>} loaded false = no usable snapshot
+     */
+    async screenAddresses(addresses) {
+      const snap = await ofacSnapshots();
+      if (!snap || !snap.ofac) return { loaded: false, hits: [] };
+      const list = (addresses || []).filter((a) => typeof a === 'string' && a);
+      const hits = list.filter((a) => screenOfac(snap.ofac, { xrplAddresses: [a] }).xrplAddressMatches.length > 0);
+      return { loaded: true, hits };
+    },
+    /**
+     * Exact screen of names and Unique Entity IDs against the loaded SAM.gov Exclusions
+     * extract (screeningGate.js), matched the same way as vendorRegistryCheck: normalized
+     * names (token-sorted) and upper-case UEIs.
+     * @returns {Promise<{ loaded: boolean, nameHits: string[], ueiHits: string[] }>}
+     */
+    async screenSamExclusions({ names = [], ueis = [] } = {}) {
+      if (!(await latestChecksum('sam_exclusions'))) return { loaded: false, nameHits: [], ueiHits: [] };
+      const nameKeys = [...new Set((names || []).slice(0, MAX_SCREEN_NAMES).map((n) => normalizeName(n)).filter(Boolean))];
+      const ueiKeys = [...new Set((ueis || []).slice(0, MAX_SCREEN_NAMES).filter((u) => typeof u === 'string').map((u) => u.toUpperCase()).filter((u) => UEI_RE.test(u)))];
+      if (!nameKeys.length && !ueiKeys.length) return { loaded: true, nameHits: [], ueiHits: [] };
+      const { rows } = await pool.query(
+        `SELECT DISTINCT kind, value FROM sam_exclusion_keys
+         WHERE (kind = 'name' AND value = ANY($1::text[])) OR (kind = 'uei' AND value = ANY($2::text[]))`,
+        [nameKeys, ueiKeys]
+      );
+      const nameHit = new Set(rows.filter((r) => r.kind === 'name').map((r) => r.value));
+      return {
+        loaded: true,
+        nameHits: (names || []).filter((n) => nameHit.has(normalizeName(n))),
+        ueiHits: rows.filter((r) => r.kind === 'uei').map((r) => r.value),
+      };
+    },
     /** @returns {Promise<{ registries: object, eoBmfRecord: object|null }>} */
     async forEin(ein) {
       const normalized = normalizeEin(ein);
@@ -516,6 +613,7 @@ module.exports = {
   forEachPipeRecord,
   einFromInt,
   normalizeDatasetList,
+  samOptionsFromEnv,
   syncRegistryDatasets,
   getRegistryStatus,
   createRegistryLookup,
