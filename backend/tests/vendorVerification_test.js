@@ -622,7 +622,7 @@ describe('vendor destination DepositAuth / RequireDest pre-checks (X-4, offline)
     assert.deepEqual((await response.json()).destination_checks, { checked_on_ledger: false });
   });
 
-  it('Xaman builder: check_destination refuses a missing DestinationTag under RequireDest', async () => {
+  it('Xaman builder: refuses a missing DestinationTag, and always reads RequireDest/DepositAuth on the ledger', async () => {
     const post = (extra) => fetch(`${baseUrl}/v1/networks/testnet/xaman/escrow-payload`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -634,7 +634,10 @@ describe('vendor destination DepositAuth / RequireDest pre-checks (X-4, offline)
     destinationFlags = gating.LSF_REQUIRE_DEST_TAG | gating.LSF_DEPOSIT_AUTH;
     const refused = await post({});
     assert.equal(refused.status, 400);
-    assert.deepEqual(await refused.json(), { error: 'destination_tag_required' });
+    assert.deepEqual(await refused.json(), { error: 'invalid_destination_tag' }, 'every gift carries a tag >= 1');
+    const unconditional = await post({ destination_tag: 7, check_destination: false });
+    assert.equal(unconditional.status, 200);
+    assert.equal((await unconditional.json()).destination_checks.checked_on_ledger, true, 'the ledger check is not optional');
 
     const ok = await post({ destination_tag: 7 });
     assert.equal(ok.status, 200);
@@ -651,18 +654,20 @@ describe('vendor destination DepositAuth / RequireDest pre-checks (X-4, offline)
     assert.equal(missing.status, 400);
     assert.deepEqual(await missing.json(), { error: 'destination_not_found' });
 
-    const badFlag = await post({ check_destination: 'yes' });
+    const badFlag = await post({ check_destination: 'yes', destination_tag: 7 });
     assert.equal(badFlag.status, 400);
   });
 
-  it('pure builder rejects a missing tag when destination requirements are supplied', () => {
+  it('pure builder rejects a missing or zero tag, and a tag-less EscrowCreate under RequireDest', () => {
     const rails = require('../src/donationRails');
     const params = {
       account: donor.address, destination: vendor.address, amountDrops: '1000000', condition,
       cancelAfter: xrpl.unixTimeToRippleTime(NOW) + 86400, nowMs: NOW, controlledAddresses: new Set(),
     };
     assert.throws(() => rails.buildXamanEscrowPayload({ ...params, destinationRequirements: { requireDestTag: true } }),
-      (error) => error.code === 'destination_tag_required');
-    assert.equal(rails.buildXamanEscrowPayload({ ...params, destinationRequirements: { requireDestTag: false } }).txjson.Destination, vendor.address);
+      (error) => error.code === 'invalid_destination_tag');
+    assert.throws(() => rails.buildXamanEscrowPayload({ ...params, destinationTag: 0 }), (error) => error.code === 'invalid_destination_tag');
+    const built = rails.buildXamanEscrowPayload({ ...params, destinationTag: 9, destinationRequirements: { requireDestTag: true } });
+    assert.deepEqual([built.txjson.Destination, built.txjson.DestinationTag], [vendor.address, 9]);
   });
 });

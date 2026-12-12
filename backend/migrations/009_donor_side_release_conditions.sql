@@ -32,21 +32,48 @@ DROP FUNCTION IF EXISTS release_conditions_assign_once() CASCADE;
 DROP FUNCTION IF EXISTS release_conditions_pool_retired() CASCADE;
 
 -- 2. Each need's two release keys (the own oracle): one vendor key, one charity key. Each is
---    a P-256 PUBLIC key with a statement signed by the party's XRPL account (the need's
---    vendor address, or the charity's linked wallet) binding the need, the role and the key
---    fingerprint. Written once per need and role; never changed or deleted, because gifts
---    already locked to a key can only be released with it.
+--    a P-256 PUBLIC key bound to the need, the role and the key fingerprint by the party's
+--    XRPL account (the need's vendor address, or the charity's linked wallet):
+--      attestation 'wallet_signature'        : a statement signed with that account's key
+--                                              (signer_public_key + signature);
+--      attestation 'charity_wallet_session'  : charity only: registered from the charity
+--                                              portal under the charity's wallet sign-in
+--                                              (no raw key handling by the charity).
+--    key_protection 'device_webauthn' is the charity's device-bound key (non-extractable,
+--    unlocked with passcode / fingerprint / Face ID); 'software' is a key file (vendor, or
+--    the command-line fallback). Written once per need and role; never changed or deleted,
+--    because gifts already locked to a key can only be released with it.
 CREATE TABLE IF NOT EXISTS need_release_keys (
   need_id UUID NOT NULL REFERENCES charity_needs(id),
   role TEXT NOT NULL CHECK (role IN ('vendor', 'charity')),
   key_id TEXT NOT NULL CHECK (key_id ~ '^[0-9a-f]{64}$'),
   public_key_jwk JSONB NOT NULL CHECK (jsonb_typeof(public_key_jwk) = 'object' AND NOT (public_key_jwk ? 'd')),
   signer_address TEXT NOT NULL CHECK (signer_address ~ '^r[1-9A-HJ-NP-Za-km-z]{24,34}$'),
-  signer_public_key TEXT NOT NULL CHECK (signer_public_key ~ '^(02|03|ED)[0-9A-F]{64}$'),
-  signature TEXT NOT NULL CHECK (signature ~ '^([0-9A-F]{2}){8,72}$'),
+  signer_public_key TEXT CHECK (signer_public_key ~ '^(02|03|ED)[0-9A-F]{64}$'),
+  signature TEXT CHECK (signature ~ '^([0-9A-F]{2}){8,72}$'),
+  attestation TEXT NOT NULL DEFAULT 'wallet_signature' CHECK (attestation IN ('wallet_signature', 'charity_wallet_session')),
+  key_protection TEXT NOT NULL DEFAULT 'software' CHECK (key_protection IN ('software', 'device_webauthn')),
   registered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (need_id, role)
+  PRIMARY KEY (need_id, role),
+  CONSTRAINT need_release_keys_attestation_shape CHECK (
+    (attestation = 'wallet_signature' AND signer_public_key IS NOT NULL AND signature IS NOT NULL)
+    OR (attestation = 'charity_wallet_session' AND role = 'charity' AND signer_public_key IS NULL AND signature IS NULL))
 );
+-- Databases that ran an earlier draft of this migration (Testnet branch only) get the same shape.
+ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS attestation TEXT NOT NULL DEFAULT 'wallet_signature'
+  CHECK (attestation IN ('wallet_signature', 'charity_wallet_session'));
+ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS key_protection TEXT NOT NULL DEFAULT 'software'
+  CHECK (key_protection IN ('software', 'device_webauthn'));
+ALTER TABLE need_release_keys ALTER COLUMN signer_public_key DROP NOT NULL;
+ALTER TABLE need_release_keys ALTER COLUMN signature DROP NOT NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'need_release_keys'::regclass
+                 AND conname = 'need_release_keys_attestation_shape') THEN
+    ALTER TABLE need_release_keys ADD CONSTRAINT need_release_keys_attestation_shape CHECK (
+      (attestation = 'wallet_signature' AND signer_public_key IS NOT NULL AND signature IS NOT NULL)
+      OR (attestation = 'charity_wallet_session' AND role = 'charity' AND signer_public_key IS NULL AND signature IS NULL));
+  END IF;
+END $$;
 -- The vendor and charity of one need never share a key (two parties, two keys).
 CREATE UNIQUE INDEX IF NOT EXISTS need_release_keys_distinct_idx ON need_release_keys (need_id, key_id);
 CREATE OR REPLACE FUNCTION need_release_keys_write_once() RETURNS trigger AS $$
@@ -66,8 +93,9 @@ UPDATE donor_gift_requests SET condition_source = 'legacy_stage5' WHERE conditio
 ALTER TABLE donor_gift_requests ALTER COLUMN condition_source SET NOT NULL;
 ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS sealed_envelope JSONB;
 ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS oracle_shares JSONB;
--- The charity's half, re-locked to the vendor key after it confirmed delivery (R35), and the
--- charity wallet's signature over it. Ciphertext only: it opens only with the vendor key.
+-- The charity's half, re-locked to the vendor key on the charity's device after it confirmed
+-- delivery (R35), and its statement (signed by the charity wallet, or posted under the
+-- charity's wallet sign-in from the portal). Ciphertext only: it opens only with the vendor key.
 ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS charity_half JSONB;
 ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS charity_half_statement JSONB;
 ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS charity_half_at TIMESTAMPTZ;

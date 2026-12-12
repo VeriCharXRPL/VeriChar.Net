@@ -56,4 +56,13 @@ describe('donate page and the release kit it runs', () => {
     // The page checks the prepared transaction against its own lock before showing it.
     assert.match(script, /t\.Condition !== kit\.condition/);
   });
+  it('the charity portal loads the same pinned kit and keeps the charity key on the device (no raw keys)', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', '..', 'charity.html'), 'utf8');
+    const m = html.match(/<script src="\/assets\/verichar-release-kit\.js" integrity="(sha384-[A-Za-z0-9+/=]+)"><\/script>/);
+    assert.ok(m, 'charity.html pins the kit with Subresource Integrity');
+    assert.equal(m[1], `sha384-${createHash('sha384').update(fs.readFileSync(path.join(__dirname, '..', 'src', 'releaseKit.js'))).digest('base64')}`);
+    assert.match(html, /charityDevice\.unlock\(\)/, 'the device is unlocked (passcode, fingerprint or Face ID) before re-locking');
+    assert.match(html, /keyProtection: 'device_webauthn'/);
+    assert.doesNotMatch(html, /privateKeyJwk|private-key\.jwk|PARTY_SEED|oracle:keys/, 'charities never handle a raw key or a command-line tool');
+  });
 });

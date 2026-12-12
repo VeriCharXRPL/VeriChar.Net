@@ -107,7 +107,7 @@ function createReleaseEngine({ api, client, wallet, vendorPrivateKeyJwk, maxFeeD
         if (escrowId) await recordOutcome(escrowId);
         return { condition, escrowId, outcome: 'already_closed' };
       }
-      const permanent = /refund window is open|does not match|different vendor|authentication failed|fulfillment_mismatch|locked to a different key/.test(message);
+      const permanent = /refund window is open|refund window opens within|does not match|different vendor|authentication failed|fulfillment_mismatch|locked to a different key/.test(message);
       state.lastError = message;
       if (permanent) state.count = MAX_ATTEMPTS;
       state.nextAt = now() + Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (state.count - 1));

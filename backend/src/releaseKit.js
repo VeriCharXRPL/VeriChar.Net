@@ -27,9 +27,16 @@
  * What leaves the device: the condition (public, it goes on the ledger), the sealed
  * envelope, and the two encrypted shares. None of them can release a gift.
  *
+ * The charity's key is DEVICE-BOUND: the charity portal makes it in the charity's browser as
+ * a non-extractable Web Crypto key (generateDeviceKeyPair), keeps it in that browser's
+ * IndexedDB, and unlocks it only after a WebAuthn user-verification prompt (passcode,
+ * fingerprint or Face ID; charityDevice below). The charity never sees, copies or pastes a
+ * crypto key; only its public key is registered, under the charity's wallet sign-in.
+ *
  * Release (vendor delivers, charity confirms):
- *   - the charity, after confirming delivery, opens its own share on its own device and
- *     re-locks it to the vendor's registered key (relockCharityHalf; oracle-rules R35);
+ *   - the charity, when it confirms delivery, unlocks its device key and its browser opens
+ *     the charity share and re-locks it to the vendor's registered key (relockCharityHalf;
+ *     oracle-rules R35), all on the charity's device;
  *   - the vendor's own machine (releaseEngine.js) opens its share and the re-locked charity
  *     half, rebuilds the sealing key, opens the envelope, checks the fulfillment derives the
  *     on-ledger condition (R36) and submits EscrowFinish itself. VeriChar stores only
@@ -421,8 +428,33 @@
   }
 
   /**
-   * Open an encrypted share addressed to me (recipient) with my private key. Returns the
-   * plain share ({ v, threshold, x, y }) in fulfillmentCustody's format. Secret: never send it.
+   * New DEVICE-BOUND release key pair (the charity's browser): the private key is a
+   * non-extractable CryptoKey, so no script, not even this one, can read or export it. It can
+   * be stored in IndexedDB (structured clone keeps it non-extractable) and used only to
+   * derive bits. Returns { privateKey: CryptoKey, publicKeyJwk, keyId }.
+   */
+  async function generateDeviceKeyPair() {
+    const subtle = webCrypto().subtle;
+    const pair = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+    const pub = publicJwk(await subtle.exportKey('jwk', pair.publicKey));
+    return { privateKey: pair.privateKey, publicKeyJwk: pub, keyId: await keyIdOf(pub) };
+  }
+
+  /** A device key ({ privateKey: CryptoKey, publicKeyJwk }) or a private JWK, as an ECDH key and its keyId. */
+  async function privateKeyOf(key) {
+    const subtle = webCrypto().subtle;
+    if (key && key.privateKey && typeof key.privateKey === 'object' && key.privateKey.type === 'private' && key.publicKeyJwk) {
+      return { priv: key.privateKey, keyId: await keyIdOf(key.publicKeyJwk) };
+    }
+    if (!key || typeof key.d !== 'string') throw new Error('not a release private key');
+    const priv = await subtle.importKey('jwk', { crv: 'P-256', kty: 'EC', x: key.x, y: key.y, d: key.d, ext: true }, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+    return { priv, keyId: await keyIdOf(key) };
+  }
+
+  /**
+   * Open an encrypted share addressed to me (recipient) with my private key (a private JWK,
+   * or a device key { privateKey: CryptoKey, publicKeyJwk }). Returns the plain share
+   * ({ v, threshold, x, y }) in fulfillmentCustody's format. Secret: never send it.
    */
   async function openShare(encrypted, privateKeyJwk, { recipient, condition } = {}) {
     const subtle = webCrypto().subtle;
@@ -430,9 +462,8 @@
     if (![ORACLE_SHARE_PURPOSE, RELOCKED_PURPOSE].includes(encrypted.purpose)) throw new Error('not a release share');
     if (encrypted.recipient !== recipient) throw new Error('this share is locked to the other party');
     if (encrypted.condition !== String(condition).toUpperCase()) throw new Error('this share is for a different gift');
-    const myKeyId = await keyIdOf(privateKeyJwk);
+    const { priv, keyId: myKeyId } = await privateKeyOf(privateKeyJwk);
     if (encrypted.keyId !== myKeyId) throw new Error('this share was locked to a different key');
-    const priv = await subtle.importKey('jwk', { crv: 'P-256', kty: 'EC', x: privateKeyJwk.x, y: privateKeyJwk.y, d: privateKeyJwk.d, ext: true }, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
     const epk = await subtle.importKey('jwk', Object.assign(publicJwk(encrypted.epk), { ext: true }), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
     const shared = new Uint8Array(await subtle.deriveBits({ name: 'ECDH', public: epk }, priv, 256));
     const aad = shareAad({ condition: encrypted.condition, epk: publicJwk(encrypted.epk), keyId: encrypted.keyId, purpose: encrypted.purpose, recipient: encrypted.recipient, role: encrypted.role });
@@ -456,12 +487,14 @@
 
   /**
    * The charity, after confirming delivery, on its own device: open the charity share of the
-   * kit with the charity private key and re-lock it to the need's registered vendor key.
-   * The plain share never leaves this call. Returns the re-locked half (public ciphertext).
+   * kit with the charity's device key (charityDeviceKey: { privateKey: CryptoKey,
+   * publicKeyJwk }; or charityPrivateKeyJwk for the command-line fallback) and re-lock it to
+   * the need's registered vendor key. The plain share never leaves this call. Returns the
+   * re-locked half (public ciphertext).
    */
-  async function relockCharityHalf({ kit, charityPrivateKeyJwk, vendorKey }) {
+  async function relockCharityHalf({ kit, charityDeviceKey, charityPrivateKeyJwk, vendorKey }) {
     if (!kit || !Array.isArray(kit.oracleShares) || !kit.oracleShares[1]) throw new Error('not a release kit');
-    const plain = await openShare(kit.oracleShares[1], charityPrivateKeyJwk, { recipient: 'charity', condition: kit.condition });
+    const plain = await openShare(kit.oracleShares[1], charityDeviceKey || charityPrivateKeyJwk, { recipient: 'charity', condition: kit.condition });
     const y = fromHex(plain.y);
     try {
       return await encryptShare({ threshold: plain.threshold, x: plain.x, y }, { role: 'charity', recipient: 'vendor', publicKeyJwk: vendorKey.publicKeyJwk, purpose: RELOCKED_PURPOSE }, String(kit.condition).toUpperCase());
@@ -512,6 +545,82 @@
     }
   }
 
+  // ---------- charity device vault (browser only: IndexedDB + WebAuthn) ----------
+  /*
+   * The charity's release key lives only in the charity's browser: a non-extractable
+   * CryptoKey in IndexedDB, opened only after WebAuthn user verification on this device
+   * (platform authenticator, userVerification "required": passcode, fingerprint or Face ID).
+   * The WebAuthn check is a local unlock gate: the assertion is checked here (UV flag) and is
+   * not sent to VeriChar. The key itself cannot be exported, so it never leaves the device.
+   * If the browser data is cleared, the key is gone: gifts already locked to it can then only
+   * be refunded after CancelAfter (keys are write-once per need).
+   */
+  const DEVICE_DB = 'verichar-charity-device';
+  const DEVICE_STORE = 'release-key';
+  function idb(mode, fn) {
+    return new Promise((resolve, reject) => {
+      const open = globalThis.indexedDB.open(DEVICE_DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore(DEVICE_STORE);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction(DEVICE_STORE, mode);
+        const req = fn(tx.objectStore(DEVICE_STORE));
+        tx.oncomplete = () => { open.result.close(); resolve(req && req.result); };
+        tx.onerror = () => { open.result.close(); reject(tx.error); };
+      };
+    });
+  }
+  function deviceSupported() {
+    return typeof globalThis.indexedDB !== 'undefined' && typeof globalThis.PublicKeyCredential !== 'undefined'
+      && !!(globalThis.navigator && globalThis.navigator.credentials);
+  }
+  /** WebAuthn user verification; resolves only if the authenticator verified the user (UV flag). */
+  async function verifyUser(credentialId) {
+    const challenge = webCrypto().getRandomValues(new Uint8Array(32));
+    const cred = await globalThis.navigator.credentials.get({ publicKey: {
+      challenge, timeout: 120000, userVerification: 'required',
+      allowCredentials: [{ type: 'public-key', id: fromHex(credentialId) }],
+    } });
+    const flags = new Uint8Array(cred.response.authenticatorData)[32];
+    if (!(flags & 0x04)) throw new Error('device_unlock_not_verified');
+  }
+  const charityDevice = {
+    supported: deviceSupported,
+    /** The stored device key's public part, or null (no unlock prompt). */
+    async info() {
+      const rec = await idb('readonly', (st) => st.get('key'));
+      return rec ? { publicKeyJwk: rec.publicKeyJwk, keyId: rec.keyId } : null;
+    },
+    /**
+     * Set up this device once: a platform WebAuthn credential (user verification required)
+     * and a non-extractable release key. Returns the public key to register.
+     */
+    async setup({ rpId, rpName = 'VeriChar', userLabel = 'Charity release key' } = {}) {
+      const existing = await charityDevice.info();
+      if (existing) return existing;
+      const userId = webCrypto().getRandomValues(new Uint8Array(16));
+      const cred = await globalThis.navigator.credentials.create({ publicKey: {
+        challenge: webCrypto().getRandomValues(new Uint8Array(32)),
+        rp: rpId ? { id: rpId, name: rpName } : { name: rpName },
+        user: { id: userId, name: userLabel, displayName: userLabel },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+        timeout: 120000, attestation: 'none',
+      } });
+      const pair = await generateDeviceKeyPair();
+      const rec = { credentialId: toHex(new Uint8Array(cred.rawId)), privateKey: pair.privateKey, publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId };
+      await idb('readwrite', (st) => st.put(rec, 'key'));
+      return { publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId };
+    },
+    /** Unlock (passcode / fingerprint / Face ID) and return the device key for relockCharityHalf. */
+    async unlock() {
+      const rec = await idb('readonly', (st) => st.get('key'));
+      if (!rec) throw new Error('device_not_set_up');
+      await verifyUser(rec.credentialId);
+      return { privateKey: rec.privateKey, publicKeyJwk: rec.publicKeyJwk };
+    },
+  };
+
   return {
     KIT_VERSION,
     ENVELOPE_VERSION,
@@ -536,6 +645,8 @@
     checkReleaseKitShape,
     checkCharityHalfShape,
     generatePartyKeyPair,
+    generateDeviceKeyPair,
+    charityDevice,
     openShare,
     relockCharityHalf,
     recoverFulfillmentAsVendor,

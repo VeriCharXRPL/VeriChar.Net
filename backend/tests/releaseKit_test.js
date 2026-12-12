@@ -165,4 +165,20 @@ describe('release kit: sealed on the donor device, locked to the need\'s vendor 
     await assert.rejects(kitLib.createReleaseKit({ need: NEED, keys: { vendor: keys.vendor, charity: keys.vendor } }), /must be different/);
     await assert.rejects(kitLib.createReleaseKit({ need: NEED, keys: { vendor: { publicKeyJwk: { kty: 'RSA' } }, charity: keys.charity } }), /P-256/);
   });
+  it('a device-bound charity key is non-extractable and still re-locks the charity half (charity portal)', async () => {
+    const vendorPair = await kitLib.generatePartyKeyPair();
+    const device = await kitLib.generateDeviceKeyPair();
+    assert.equal(device.privateKey.extractable, false);
+    await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', device.privateKey));
+    assert.equal(device.keyId, await kitLib.keyIdOf(device.publicKeyJwk));
+    const need = { id: '7b0e4b8e-1111-4c2a-9d7e-0123456789ab', vendorAddress: 'rPEPPER7kfTD9w2To4CQk6UCfuHM9c6GDY', destinationTag: 4242, totalDrops: '1000000' };
+    const made = await kitLib.createReleaseKit({ need, keys: { vendor: { publicKeyJwk: vendorPair.publicKeyJwk }, charity: { publicKeyJwk: device.publicKeyJwk } } });
+    const half = await kitLib.relockCharityHalf({ kit: made, charityDeviceKey: { privateKey: device.privateKey, publicKeyJwk: device.publicKeyJwk }, vendorKey: { publicKeyJwk: vendorPair.publicKeyJwk } });
+    assert.equal(half.recipient, 'vendor');
+    const fulfillment = await kitLib.recoverFulfillmentAsVendor({ kit: made, charityHalf: half, vendorPrivateKeyJwk: vendorPair.privateKeyJwk,
+      expectedBinding: { amountDrops: need.totalDrops, condition: made.condition, destination: need.vendorAddress, destinationTag: need.destinationTag, needId: need.id } });
+    assert.ok(await kitLib.fulfillmentMatchesCondition(fulfillment, made.condition));
+    assert.equal(typeof kitLib.charityDevice.setup, 'function');
+    assert.equal(kitLib.charityDevice.supported(), false, 'Node has no WebAuthn: the vault is browser-only');
+  });
 });

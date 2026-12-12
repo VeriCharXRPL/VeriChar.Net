@@ -85,6 +85,8 @@ function keyFromRow(r) {
     signerAddress: r.signer_address,
     signerPublicKey: r.signer_public_key,
     signature: r.signature,
+    attestation: r.attestation,
+    keyProtection: r.key_protection,
     registeredAt: iso(r.registered_at),
   };
 }
@@ -108,7 +110,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       if (existing) return sameKey(existing, record) ? { key: clone(existing), existing: true } : { conflict: 'release_key_already_registered' };
       const other = keys.get(`${record.needId}:${record.role === 'vendor' ? 'charity' : 'vendor'}`);
       if (other && other.keyId === record.keyId) return { conflict: 'release_key_reused' };
-      const stored = { ...clone(record), registeredAt: iso(nowMs) };
+      const stored = { attestation: 'wallet_signature', keyProtection: 'software', signerPublicKey: null, signature: null, ...clone(record), registeredAt: iso(nowMs) };
       keys.set(`${record.needId}:${record.role}`, stored);
       return { key: clone(stored), existing: false };
     },
@@ -217,10 +219,12 @@ function createPgDonorStore({ pool } = {}) {
         }
         if (rows.some((r) => r.key_id === record.keyId)) return { conflict: 'release_key_reused' };
         const inserted = await client.query(
-          `INSERT INTO need_release_keys (need_id, role, key_id, public_key_jwk, signer_address, signer_public_key, signature, registered_at)
-           VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8) RETURNING *`,
+          `INSERT INTO need_release_keys (need_id, role, key_id, public_key_jwk, signer_address, signer_public_key, signature,
+             attestation, key_protection, registered_at)
+           VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10) RETURNING *`,
           [record.needId, record.role, record.keyId, JSON.stringify(record.publicKeyJwk), record.signerAddress,
-            record.signerPublicKey, record.signature, iso(nowMs)]
+            record.signerPublicKey || null, record.signature || null, record.attestation || 'wallet_signature',
+            record.keyProtection || 'software', iso(nowMs)]
         );
         return { key: keyFromRow(inserted.rows[0]), existing: false };
       });

@@ -57,6 +57,11 @@ const ROUTES = {
 const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares'];
 const KEY_FIELDS = ['role', 'publicKeyJwk', 'publicKey', 'signature'];
 const HALF_FIELDS = ['half', 'publicKey', 'signature'];
+// From the charity portal (charity wallet sign-in, Bearer session): the charity's device-bound
+// key is registered and its half posted without the charity handling any raw key.
+const DEVICE_KEY_FIELDS = ['role', 'publicKeyJwk', 'keyProtection'];
+const DEVICE_HALF_FIELDS = ['half'];
+const hasBearer = (request) => /^Bearer\s+\S+/i.test(String(request.headers.authorization || ''));
 const TX_HASH_RE = /^[0-9A-Fa-f]{64}$/;
 const STARTS_PER_MINUTE = 20;
 // A manual transaction can be included until LastLedgerSequence; at 3-5 seconds per
@@ -84,6 +89,7 @@ function createDonorRoutes({
   xamanClient = null,
   now = Date.now,
   donorPortalUrl = 'https://verichar.net/donate',
+  charityAuth = null,
 }) {
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const { loadNeed, linkFromLedger, giftsFor, ledgerAllowed, readObjectBody, methodNotAllowed, charityWallet } = shared;
@@ -91,8 +97,26 @@ function createDonorRoutes({
   /** A registered key as anyone may see it (public key, fingerprint, signed statement). */
   const publicKeyView = (k) => (k ? {
     role: k.role, keyId: k.keyId, publicKeyJwk: k.publicKeyJwk, signerAddress: k.signerAddress,
-    signerPublicKey: k.signerPublicKey, signature: k.signature, registeredAt: k.registeredAt,
+    signerPublicKey: k.signerPublicKey, signature: k.signature, attestation: k.attestation || 'wallet_signature',
+    keyProtection: k.keyProtection || 'software', registeredAt: k.registeredAt,
   } : null);
+
+  /**
+   * The charity portal's wallet sign-in for this need's charity: a wallet session (an email
+   * session can view but never act), the need's own charity, and the wallet that is the
+   * charity's linked wallet. Returns the session context, or null after answering.
+   */
+  async function charityWalletSession(request, response, loaded) {
+    if (!charityAuth) { sendJson(response, 501, { error: 'charity_portal_unavailable' }); return null; }
+    const ctx = await charityAuth.requireSession(request, response);
+    if (!ctx) return null;
+    if (ctx.session.authMethod === 'email') { sendJson(response, 403, { error: 'wallet_signature_required' }); return null; }
+    if (ctx.session.applicationId !== loaded.need.applicationId) { sendJson(response, 403, { error: 'not_your_need' }); return null; }
+    let wallet;
+    try { wallet = charityWallet(loaded.charity); } catch { sendJson(response, 409, { error: 'charity_wallet_unavailable' }); return null; }
+    if (ctx.session.address !== wallet) { sendJson(response, 403, { error: 'wrong_wallet', expected: wallet }); return null; }
+    return ctx;
+  }
   const keysReady = (keys) => Boolean(keys && keys.vendor && keys.charity);
 
   const returnUrl = (params) => {
@@ -421,6 +445,7 @@ function createDonorRoutes({
   async function handleReleaseKeyRegister(request, response, needId) {
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
+    if (hasBearer(request)) return handleDeviceKeyRegister(request, response, needId, body);
     if (Object.keys(body).some((k) => !KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     if (!ROLES.includes(body.role)) return sendJson(response, 400, { error: 'invalid_role' });
     if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
@@ -454,6 +479,38 @@ function createDonorRoutes({
   }
 
   /**
+   * The charity portal registers the charity's DEVICE-BOUND key (made non-extractable in the
+   * charity's browser, unlocked by passcode / fingerprint / Face ID) for one need, under the
+   * charity's wallet sign-in. The charity never sees or copies a key. Public key only.
+   */
+  async function handleDeviceKeyRegister(request, response, needId, body) {
+    if (Object.keys(body).some((k) => !DEVICE_KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    if (body.role !== 'charity') return sendJson(response, 400, { error: 'invalid_role' });
+    if (body.keyProtection !== 'device_webauthn') return sendJson(response, 400, { error: 'invalid_key_protection' });
+    if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
+    let jwk;
+    try {
+      jwk = publicJwk(body.publicKeyJwk);
+    } catch {
+      return sendJson(response, 400, { error: 'invalid_release_key' });
+    }
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    const ctx = await charityWalletSession(request, response, loaded);
+    if (!ctx) return undefined;
+    const address = ctx.session.address;
+    if (address === loaded.need.vendorAddress) return sendJson(response, 409, { error: 'same_party' });
+    const statement = partyKeys.keyStatement({ needId, role: 'charity', address, publicKeyJwk: jwk });
+    const out = await donorStore.registerReleaseKey({
+      needId, role: 'charity', keyId: statement.keyId, publicKeyJwk: jwk, signerAddress: address,
+      signerPublicKey: null, signature: null, attestation: 'charity_wallet_session', keyProtection: 'device_webauthn',
+    }, now());
+    if (out.conflict) return sendJson(response, 409, { error: out.conflict });
+    if (!out.existing) await deliveryStore.logNeedEvent(needId, 'release_key_registered', address, 'wallet', { role: 'charity', keyId: statement.keyId, keyProtection: 'device_webauthn' }, now());
+    return sendJson(response, out.existing ? 200 : 201, { network: 'testnet', key: publicKeyView(out.key), statement });
+  }
+
+  /**
    * The charity's half, re-locked to the vendor key on the charity's device after it
    * confirmed delivery (R35). Signed by the charity wallet that registered the charity key
    * and signed the confirmation. Storing it makes the gift ready for the vendor's
@@ -462,7 +519,8 @@ function createDonorRoutes({
   async function handleCharityHalf(request, response, condition) {
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
-    if (Object.keys(body).some((k) => !HALF_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    const fromPortal = hasBearer(request);
+    if (Object.keys(body).some((k) => !(fromPortal ? DEVICE_HALF_FIELDS : HALF_FIELDS).includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     const kit = await donorStore.getReleaseKit(condition);
     if (!kit) return sendJson(response, 404, { error: 'release_kit_not_found' });
     const release = await releaseStateFor(kit);
@@ -482,12 +540,22 @@ function createDonorRoutes({
     const address = keys.charity.signerAddress;
     if (release.proof.receiverAddress !== address) return sendJson(response, 409, { error: 'charity_wallet_changed' });
     const statement = partyKeys.charityHalfStatement({ condition: kit.condition, address, half: body.half });
-    const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
-    if (bad) return sendJson(response, 400, { error: 'charity_half_statement_invalid', reason: bad, statement });
-    const saved = await donorStore.setCharityHalf(kit.condition, {
-      half: body.half,
-      statement: { ...statement, publicKey: body.publicKey.toUpperCase(), signature: body.signature.toUpperCase() },
-    }, now());
+    let stored;
+    if (fromPortal) {
+      // The charity's browser re-locked the half with its device-bound key; the charity's
+      // wallet sign-in (the same wallet that confirmed delivery) attests it.
+      const loaded = await loadNeed(kit.needId);
+      if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+      const ctx = await charityWalletSession(request, response, loaded);
+      if (!ctx) return undefined;
+      if (ctx.session.address !== address) return sendJson(response, 403, { error: 'wrong_wallet', expected: address });
+      stored = { ...statement, attestation: 'charity_wallet_session' };
+    } else {
+      const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
+      if (bad) return sendJson(response, 400, { error: 'charity_half_statement_invalid', reason: bad, statement });
+      stored = { ...statement, attestation: 'wallet_signature', publicKey: body.publicKey.toUpperCase(), signature: body.signature.toUpperCase() };
+    }
+    const saved = await donorStore.setCharityHalf(kit.condition, { half: body.half, statement: stored }, now());
     if (saved.conflict) return sendJson(response, 409, { error: saved.conflict });
     if (!saved.existing) {
       await deliveryStore.logNeedEvent(kit.needId, 'charity_half_relocked', address, 'wallet', { escrowId: kit.escrowId, halfHash: statement.halfHash }, now());
