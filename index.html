@@ -339,7 +339,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <ol>
      <li>A donor locks funds in a conditional escrow payable to the vendor, with a required expiry.</li>
      <li>The vendor fulfills the listed need and produces the invoice plus proof of delivery.</li>
-     <li>Independent confirmation — two registered delivery oracles for large vendors, or a vendor-signed and charity-countersigned proof of delivery for small vendors — authorizes release. Only hashes of the evidence go on-chain.</li>
+     <li>Own-oracle confirmation (Plan v8) — the vendor signs proof of delivery and the charity confirms it with a step-up unlock (passcode, fingerprint, or Face ID); together they open the gift’s 2-of-2 key-vault fulfillment, so release needs no third-party oracle. Only hashes of the evidence go on-chain.</li>
      <li><code>EscrowFinish</code> pays the vendor directly. If confirmation never arrives, anyone can cancel the expired escrow after the deadline, and the funds return to the donor.</li>
     </ol>
     <p><b>Where we are today.</b> The public site is a simulation, and the escrow lifecycle is exercised on XRPL Testnet. No real donations or Mainnet funds are handled. Application review is not IRS certification.</p>
