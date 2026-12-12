@@ -2,7 +2,7 @@
 
 # VeriChar Architecture Direction
 
-**Status:** Draft design direction (October 2026)  
+**Status:** Draft design direction (October 2026; updated December 2026 for Plan v8)  
 **Goal:** Become the gold standard verification layer for charitable giving (the BBB of giving) while remaining pure, compliant, cheap, and easy to integrate.
 
 ## Core Intent (non-negotiable)
@@ -10,46 +10,36 @@
 - Proof comes **before** payment.
 - Dual verification required: itemized merchant invoice **and** proof of delivery.
 - Funds release directly to the vendor.
-- Charity does not freely control or spend the funds.
+- Charities never receive, hold, or spend the funds, and VeriChar never touches them.
 - Full transparency on the XRP Ledger.
 
-> **Whitepaper v0.9 supersedes the dedicated-account model below.** In v0.9 the donor creates the conditional escrow from their own wallet, two independent oracles (neither operated by VeriChar) must both confirm, and VeriChar never holds funds, keys, or fulfillments and never co-signs. The section [Double-oracle release and fulfillment custody](#double-oracle-release-and-fulfillment-custody-whitepaper-v09) describes the code that implements that model on Testnet. The v0.8 text is kept for history.
+> **Plan v8 is the current release model.** The donor creates the conditional escrow from their own wallet, and nobody holds the funds. Charities never receive or hold funds. VeriChar never touches funds and never holds a preimage, fulfillment, sealing key, or readable key share. The dedicated charity-account model from whitepaper v0.8 is withdrawn and kept only as history in [archive/whitepapers/verichar-whitepaper-v0.8.md](archive/whitepapers/verichar-whitepaper-v0.8.md).
 
-## Recommended Structure: Dedicated Account per Verified 501(c)(3)
+## Plan v8 control model
 
-Each verified charity receives its own dedicated XRPL account. This account is the legal and on-ledger home for funds intended for that organization’s verified needs.
+1. **One need, one escrow.** Each listed need keeps its own conditional escrow, its own unique, non-zero `DestinationTag` (1 to 4,294,967,295), and its own `CancelAfter`. Gifts are never pooled across needs.
+2. **The donor's side makes the condition.** When the donor prepares a gift, the donor's own browser creates a random 32-byte preimage and its PREIMAGE-SHA-256 `Condition`, and seals the fulfillment automatically into the vault. VeriChar never generates, receives, or stores a preimage, fulfillment, sealing key, or readable key share.
+3. **What the vault is.** The vault is an off-ledger cryptographic fulfillment vault, made of data, not money: the sealed AES-256-GCM fulfillment envelope plus the two encrypted halves of its sealing key (a 2-of-2 split). It is never a wallet and never holds funds, and it opens only when both halves are combined. It is not an XRP Ledger vault: it has nothing to do with the `SingleAssetVault` amendment (XLS-65), which is not enabled on Mainnet.
+4. **2-of-2 key split.** The vendor holds one encrypted half. The other half is encrypted to the charity's verified device and is unlocked silently with that device's passcode, fingerprint, or Face ID, so charity staff never handle crypto or raw keys.
+5. **The donor locks the gift.** The donor signs `EscrowCreate` from their own wallet: `Destination` is the need's vendor, with the need's `DestinationTag`, the exact amount, the vault's `Condition`, and `CancelAfter`.
+6. **Vendor delivers, charity confirms.** The vendor submits signed delivery proof and metadata (SHA-256 fingerprints of the itemized invoice and delivery records; the files never leave the vendor). The charity confirms receipt on its verified device.
+7. **Automatic release.** Once both are verified, the two halves unlock, the fulfillment is recovered and checked against the on-ledger `Condition`, and an `EscrowFinish` carrying it is submitted automatically, so the ledger settles the XRP directly to the vendor's wallet. On the XRP Ledger an escrow does not finish by itself: some account must submit `EscrowFinish` with the correct fulfillment. "Automatic" means no person has to take a manual release step; it does not give VeriChar any ability to release or redirect funds.
+8. **Refund backstop.** If delivery is not confirmed before `CancelAfter`, anyone (the donor, a sweeper, or VeriChar) can submit `EscrowCancel`, and the XRP can only return to the donor.
+9. **No release-condition pool, ever.** Conditions are never made in advance, stocked, or handed out by VeriChar or anyone else.
 
-### Why this structure
+**Status.** Plan v8 is the locked design, not a live product. The Testnet code on `main` at commit `9a1ce21` predates it: it still contains a Stage 5 tool that makes conditions in advance (`npm run custody:conditions`), the `GET`/`POST /v1/custody/conditions` routes, the `release_conditions` table, and a manual `npm run escrow:release` step. Those are retired under Plan v8, are not part of the design, and are being removed; the Plan v8 code is being built on a separate branch and has not been merged. Everything remains XRPL Testnet only, and Mainnet stays disabled in source.
 
-- Improves the path toward treating contributions as completed gifts to a qualified 501(c)(3).
-- Still allows strict on-ledger controls so the charity cannot simply withdraw funds at will.
-- Keeps every settlement step public and auditable.
-- Aligns with native XRPL features documented at xrpl.org.
+### Key XRPL references
 
-### Control model (aligned with xrpl.org)
-
-We use **multi-signing** (see [Multi-Signing](https://xrpl.org/docs/concepts/accounts/multi-signing)) combined with **conditional escrow** (see [Escrow](https://xrpl.org/docs/concepts/payment-types/escrow)).
-
-Typical configuration:
-
-1. A dedicated XRPL account is created and linked to the verified 501(c)(3).
-2. A SignerList is set on that account (SignerListSet transaction).
-3. Quorum and weights are designed so that:
-   - The charity cannot unilaterally finish or cancel escrows in a way that bypasses proof requirements.
-   - VeriChar (or an oracle process) participates in the release path only after dual proofs are verified.
-4. Funds for a specific need are locked with EscrowCreate using a crypto-condition (PREIMAGE-SHA-256) and appropriate CancelAfter.
-5. EscrowFinish is only possible when the correct fulfillment is supplied after invoice + proof of delivery have been checked.
-
-This follows official XRPL patterns for shared custody and conditional release.
-
-### Key XRPL references used
-
-- Multi-Signing: https://xrpl.org/docs/concepts/accounts/multi-signing
-- Set Up Multi-Signing tutorial: https://xrpl.org/docs/tutorials/best-practices/key-management/set-up-multi-signing
 - Escrow concepts: https://xrpl.org/docs/concepts/payment-types/escrow
 - Conditional Escrow tutorial: https://xrpl.org/docs/tutorials/payments/send-a-conditional-escrow
-- EscrowCreate reference: https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate
-- Smart Escrows (future programmability): XLS-0100
+- EscrowCreate (field rules, including when `CancelAfter` is required): https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate
+- EscrowFinish: https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish
+- EscrowCancel: https://xrpl.org/docs/references/protocol/transactions/types/escrowcancel
+- Transaction Cost (`EscrowFinish` with a fulfillment: 10 drops × (33 + fulfillment bytes ÷ 16); "The transaction cost is not paid to any party: the XRP is irrevocably destroyed"): https://xrpl.org/docs/concepts/transactions/transaction-cost
+- Reserves (Mainnet: 1 XRP base, 0.2 XRP per owned object; each open escrow counts toward the donor's owner reserve): https://xrpl.org/docs/concepts/accounts/reserves
+- Smart Escrows (future programmability; `SmartEscrow` is not enabled on Mainnet): XLS-0100
+- Mainnet RPC: use a dedicated or paid node. Ripple's public servers are not for sustained or business use (https://xrpl.org/docs/tutorials/public-servers), and public clusters such as `xrplcluster.com` are rate-limited (10,000 units per 60 seconds, per the error returned on December 11, 2026).
 
 ### What stays the same
 
@@ -58,21 +48,15 @@ This follows official XRPL patterns for shared custody and conditional release.
 - Free for donors, charities, and vendors on core giving flows.
 - Enterprise layer for CSR/audit tooling remains separate.
 
-### What changes
+## Double-oracle release helper and fulfillment sealing (Testnet helper from whitepaper v0.9)
 
-- Move from purely open/anonymous escrow toward per-charity dedicated accounts under controlled multi-signature rules.
-- Clearer ownership path for tax and compliance discussions.
-- Slightly higher operational complexity (key management, signer lists, account lifecycle).
-
-## Double-oracle release and fulfillment custody (whitepaper v0.9)
-
-Testnet helpers in `backend/src/multisig.js` and `backend/src/fulfillmentCustody.js`. Nothing here opens a product door in `backend/src/compliance.js`; `config.js` still refuses any non-Testnet endpoint.
+Testnet helpers in `backend/src/multisig.js` and `backend/src/fulfillmentCustody.js`. Under Plan v8 the two key halves go to the vendor and to the charity's verified device rather than to two oracles; these helpers remain Testnet building blocks. Nothing here opens a product door in `backend/src/compliance.js`; `config.js` still refuses any non-Testnet endpoint.
 
 **Flow (as exercised by `backend/tests/multisig_custody_testnet_test.js`)**
 
 1. **Release account.** A release account sets a `SignerListSet` naming the two oracle keys (weight 1 each, `SignerQuorum` 2 = both required), then disables its master key (`AccountSet` `asfDisableMaster`). After that, only both oracles together can authorize a transaction from it. VeriChar addresses can be passed as `excludedAccounts` so the builder refuses to list them.
 2. **Donor escrow.** The donor's own wallet submits `EscrowCreate` to the vendor with a PREIMAGE-SHA-256 `Condition` and a mandatory `CancelAfter`.
-3. **Fulfillment custody.** Whoever generates the condition seals the fulfillment with AES-256-GCM (random 12-byte IV; AAD binds `owner`, `offerSequence`, `condition`, `v: 1`) and splits the 32-byte sealing key into threshold shares over GF(256), one per oracle (default 2-of-2). The sealed envelope can be stored anywhere. One share reveals nothing; a tampered share, envelope, or an envelope moved to another escrow fails authentication; every recovered fulfillment is checked against the on-chain `Condition`.
+3. **Fulfillment sealing.** The party that generates the condition (under Plan v8, the donor's browser) seals the fulfillment with AES-256-GCM (random 12-byte IV; AAD binds `owner`, `offerSequence`, `condition`, `v: 1`) and splits the 32-byte sealing key into threshold shares over GF(256), one per oracle (default 2-of-2). The sealed envelope can be stored anywhere. One share reveals nothing; a tampered share, envelope, or an envelope moved to another escrow fails authentication; every recovered fulfillment is checked against the on-chain `Condition`.
 4. **Release.** When both oracles confirm, they recover the fulfillment, build `EscrowFinish` (`Owner`, `OfferSequence`, `Condition`, `Fulfillment`, `verichar/escrow-finish` memo), fix every field with `client.autofill(tx, signerCount)`, sign individually (`wallet.sign(tx, true)`), and combine with `xrpl.multisign`. The ledger records both oracle signatures in `Signers`. A single-oracle signature is rejected by the ledger (`tefBAD_QUORUM`, asserted live).
 5. **Expiry.** If the oracles never both confirm, `CancelAfter` returns the funds to the donor.
 
@@ -80,7 +64,7 @@ Testnet helpers in `backend/src/multisig.js` and `backend/src/fulfillmentCustody
 
 **Fees and reserves (xrpl.org).** Multi-signed: reference fee x (1 + N). Multi-signed `EscrowFinish` with fulfillment: reference fee x (N + 33 + floor(fulfillment bytes / 16)), for example 370 drops for 2 signers and a 36-byte fulfillment at a 10-drop reference fee. A signer list counts as one owner-reserve item. `calculateMultisigFeeDrops` implements this; `prepareMultisigTx` never sets a lower fee.
 
-**Audit memos.** New events `signer-list-set` and `account-set`. `custodyAuditData` returns only hashes and metadata (envelope hash, share commitments, threshold, custodian count) and never the preimage, fulfillment, key, or share values.
+**Audit memos.** New events `signer-list-set` and `account-set`. `custodyAuditData` returns only hashes and metadata (envelope hash, share commitments, threshold, share count) and never the preimage, fulfillment, key, or share values.
 
 References: [SignerListSet](https://xrpl.org/docs/references/protocol/transactions/types/signerlistset), [SignerList](https://xrpl.org/docs/references/protocol/ledger-data/ledger-entry-types/signerlist), [Multi-Signing](https://xrpl.org/docs/concepts/accounts/multi-signing), [Send a Multi-Signed Transaction](https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/send-a-multi-signed-transaction), [Transaction Cost](https://xrpl.org/docs/concepts/transactions/transaction-cost), [Escrow](https://xrpl.org/docs/concepts/payment-types/escrow), [EscrowFinish](https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish), [Disable Master Key Pair](https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/disable-master-key-pair).
 
@@ -114,7 +98,7 @@ References: [Deposit Authorization](https://xrpl.org/docs/concepts/accounts/depo
 
 ## Delivery confirmation (Testnet)
 
-The last step of a listed need closes the loop between the donor's escrow and the Tier 2 proof-of-delivery gate: listed → funded (a donor's own matching escrow, read from the validated ledger and created after the need was published) → delivered (the vendor signs SHA-256 fingerprints of an itemized invoice and delivery records) → confirmed (the charity's linked wallet signs) → released (fulfillment custodians submit the unsigned `EscrowFinish` on their own machines) or refunded after `CancelAfter`. A charity can instead report a problem, which pauses the gift in VeriChar; there is no arbitration, and the refund window is the backstop. Each step is an audit-trail entry with Testnet explorer links. See [API-DESIGN.md](./API-DESIGN.md#delivery-confirmation-testnet).
+The last step of a listed need closes the loop between the donor's escrow and the Tier 2 proof-of-delivery gate: listed → funded (a donor's own matching escrow, read from the validated ledger and created after the need was published) → delivered (the vendor signs SHA-256 fingerprints of an itemized invoice and delivery records) → confirmed (the charity's linked wallet signs) → released or refunded after `CancelAfter`. On `main` today, the unsigned `EscrowFinish` is completed by a manual `npm run escrow:release` step; under Plan v8, release is automatic once the vendor's proof and the charity's confirmation are verified. A charity can instead report a problem, which pauses the gift in VeriChar; there is no arbitration, and the refund window is the backstop. Each step is an audit-trail entry with Testnet explorer links. See [API-DESIGN.md](./API-DESIGN.md#delivery-confirmation-testnet).
 
 ## Gift tags and donor giving (Testnet)
 
@@ -122,7 +106,7 @@ Every need has its own permanent gift tag (an XRPL `DestinationTag`). A gift cou
 
 Donors give from their own wallet on the donor page. VeriChar prepares the unsigned `EscrowCreate`, and the donor signs it in Xaman (Xaman submits it from the donor's app) or in any other wallet. The API links the gift only after the validated ledger shows a matching escrow with the condition the request was given.
 
-Release conditions come from a pool made in advance by the two release key holders on their own computers. Each fulfillment is sealed and its key is split 2-of-2, and only the public conditions are uploaded. Each condition is used for one gift, ever. VeriChar holds no funds, keys, or fulfillments at any point.
+Under Plan v8 the condition is created in the donor's browser and its fulfillment is sealed automatically into the vault (see [Plan v8 control model](#plan-v8-control-model)). No release-condition pool, ever. VeriChar holds no funds, keys, or fulfillments at any point.
 
 Donors follow their gifts by address ("My gifts"). Once the refund window opens, they get an unsigned `EscrowCancel` to take a gift back. See [API-DESIGN.md](./API-DESIGN.md#donors-testnet).
 
@@ -144,14 +128,14 @@ Events currently used by helpers: `page`, `verification`, `escrow-create`, `escr
 
 ## Implementation Status
 
-- Current repo: Testnet escrow helpers, optional audit memos, double-oracle multisig release and sealed fulfillment custody, public-registry checks with automatic credential issue and revoke, credential-gated deposits (`DepositAuth` / `DepositPreauth`) with a Permissioned Domain check, a permissionless expired-escrow refund sweep, and wallet-ownership proof (all Testnet), and simulation only.
-- This document describes the target architecture direction.
-- White paper should be updated to v0.8 once this direction is accepted and detailed control flows are finalized.
+- Current repo (`main`, XRPL Testnet only; the public giving flow is a simulation): escrow helpers, optional audit memos, the double-oracle multisig and fulfillment-sealing helpers, public-registry checks with automatic credential issue and revoke, credential-gated deposits (`DepositAuth` / `DepositPreauth`) with a Permissioned Domain check, a permissionless expired-escrow refund sweep, wallet-ownership proof, the Charity Portal, delivery confirmation, gift tags, and the donor page.
+- Plan v8 (donor-side condition and vault sealing, vendor and charity-device key halves, automatic release) is the locked design. Its code is not merged into `main`.
+- The whitepaper (v0.9.3) describes Plan v8.
 
 ## Next engineering steps
 
-1. Prototype dedicated account creation + SignerListSet on Testnet.
-2. Define exact quorum/weight policy and recovery procedures.
-3. Map oracle / proof-verification service into the multi-sign release path.
+1. Land Plan v8 on Testnet: donor-side condition and vault sealing, the vendor's encrypted half, the charity's half bound to its verified device, and automatic release after vendor proof and charity confirmation.
+2. Remove the retired Stage 5 condition tool, routes, and table from `main`.
+3. Decide which party's software submits the automatic `EscrowFinish` and pays its network cost, and how a charity recovers from a lost device.
 4. Generate exportable audit packages (on-chain IDs + invoice + delivery proof) suitable for substantiation.
 5. Legal review of the completed design.
