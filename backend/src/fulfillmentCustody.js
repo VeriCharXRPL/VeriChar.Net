@@ -238,8 +238,9 @@ function unsealFulfillment(envelope, key, expected) {
 }
 
 /**
- * Seal, then split the sealing key across independent custodians (default: the two
- * oracles of whitepaper v0.9, both required). The key is wiped before returning.
+ * Seal, then split the sealing key 2-of-2 (generic helper; in Plan v8 the two shares go to the
+ * need's vendor key and charity key, releaseKit.js on the donor's device). The key is wiped
+ * before returning. VeriChar never holds a share it can read.
  */
 function sealAndSplitForCustodians({ fulfillmentHex, owner, offerSequence, condition, custodians = 2, threshold = 2 } = {}) {
   const { envelope, key } = sealFulfillment({ fulfillmentHex, owner, offerSequence, condition });

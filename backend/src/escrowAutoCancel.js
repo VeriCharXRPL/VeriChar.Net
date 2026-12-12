@@ -27,7 +27,7 @@
  * - EscrowCancel returns XRP from an expired escrow even if the owner uses DepositAuth:
  *   https://xrpl.org/docs/concepts/accounts/depositauth
  *
- * Opens no product door in compliance.js. Submitting helpers refuse non-Testnet URLs.
+ * Opens no product door in compliance.js. Submitting helpers accept only the active network's allowlisted URLs (config.js).
  */
 
 const xrpl = require('xrpl');
