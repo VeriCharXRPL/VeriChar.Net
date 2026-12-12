@@ -29,6 +29,7 @@
  *    package from "my gifts", signed by the donor; the API records it from the ledger.
  */
 
+const { locationBody } = require('./helpers/locationFixture');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -253,12 +254,12 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const sequence = linked.body.escrow.sequence;
 
     const p = await call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, {
-      body: { evidence: [{ kind: 'invoice', sha256: sha('Invoice 2001: 2 blankets') }, { kind: 'photo', sha256: sha('blankets photo') }], deliveredAt: new Date(Date.now() - 3600_000).toISOString() },
+      body: { evidence: [{ kind: 'invoice', sha256: sha('Invoice 2001: 2 blankets') }, { kind: 'photo', sha256: sha('blankets photo') }], deliveredAt: new Date(Date.now() - 3600_000).toISOString(), location: locationBody() },
     });
     assert.equal(p.status, 201, JSON.stringify(p.body));
     const pf = await call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { body: { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) } });
     assert.equal(pf.status, 200, JSON.stringify(pf.body));
-    const s = await call('POST', `/v1/charity/deliveries/${pf.body.proof.id}/decision`, { auth: token, body: { decision: 'confirm' } });
+    const s = await call('POST', `/v1/charity/deliveries/${pf.body.proof.id}/decision`, { auth: token, body: { decision: 'confirm', location: locationBody() } });
     assert.equal(s.status, 201, JSON.stringify(s.body));
     const confirmed = await call('POST', `/v1/charity/deliveries/signatures/${s.body.requestId}/finish`, {
       auth: token, body: { requestSecret: s.body.requestSecret, signature: signStatement(s.body.statement, charity.seed) },
