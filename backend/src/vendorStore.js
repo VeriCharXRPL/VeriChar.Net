@@ -8,12 +8,19 @@
  *   notification is unique per gift (escrow), so replays and webhook retries queue it once;
  * - "delivered" is final: a later non-delivered scan is refused (conflict), a repeated
  *   "delivered" is idempotent and keeps the first carrier delivery time;
- * - nothing here touches escrows, proofs, or release state: a notification never releases.
+ * - nothing here touches escrows, proofs, or release state: a notification never releases;
+ * - one (carrier, tracking number) belongs to ONE gift (migrations/016_shipping_hardening.sql):
+ *   attaching a pair another gift already holds answers { conflict: 'tracking_number_in_use' };
+ *   re-attaching the same gift is unchanged;
+ * - claimWebhookReplay accepts each signed carrier webhook once inside its replay window.
  */
 
 const { Pool } = require('pg');
 const { randomUUID } = require('node:crypto');
 const { MAX_EVENTS } = require('./shippingTracking');
+
+const TRACKING_UNIQUE_INDEX = 'delivery_shipping_tracking_carrier_tracking_uidx';
+const MAX_MEMORY_REPLAY_KEYS = 10_000;
 
 const iso = (value) => (value == null ? null : new Date(value).toISOString());
 
@@ -76,6 +83,7 @@ function createMemoryVendorStore({ now = Date.now } = {}) {
   const profiles = new Map();
   const shipments = new Map(); // by escrowId
   const notifications = new Map(); // by escrowId
+  const replays = new Map(); // replay key -> expiry (ms); bounded and pruned on every claim
   const clone = (v) => (v == null ? null : JSON.parse(JSON.stringify(v)));
   return {
     kind: 'memory',
@@ -94,9 +102,19 @@ function createMemoryVendorStore({ now = Date.now } = {}) {
     async findShipmentsByTracking(carrier, trackingNumber) {
       return [...shipments.values()].filter((s) => s.carrier === carrier && s.trackingNumber === trackingNumber).map(clone);
     },
+    async claimWebhookReplay(key, { nowMs = now(), ttlMs } = {}) {
+      for (const [k, expiresAt] of replays) if (expiresAt <= nowMs) replays.delete(k);
+      if (replays.has(key)) return 'replay';
+      if (replays.size >= MAX_MEMORY_REPLAY_KEYS) return 'full';
+      replays.set(key, nowMs + ttlMs);
+      return 'claimed';
+    },
     async attachShipment({ escrowId, needId, vendorAddress, carrier, trackingNumber }, nowMs = now()) {
       const prev = shipments.get(escrowId);
       if (prev && prev.status === 'delivered') return { conflict: 'shipment_already_delivered' };
+      const claimed = [...shipments.values()].some((o) => o.escrowId !== escrowId
+        && o.carrier.toLowerCase() === carrier.toLowerCase() && o.trackingNumber.toUpperCase() === trackingNumber.toUpperCase());
+      if (claimed) return { conflict: 'tracking_number_in_use' };
       const s = {
         id: prev ? prev.id : randomUUID(), escrowId, needId, vendorAddress, carrier, trackingNumber,
         status: 'pending', carrierDeliveredAt: null, events: [], lastSource: 'vendor_attach', lastCheckedAt: null,
@@ -200,31 +218,47 @@ function createPgVendorStore({ pool } = {}) {
       const { rows } = await getPool().query('SELECT * FROM delivery_shipping_tracking WHERE escrow_id = ANY($1::uuid[])', [ids]);
       return rows.map(shipmentFromRow);
     },
+    async claimWebhookReplay(key, { nowMs = Date.now(), ttlMs } = {}) {
+      const pool = getPool();
+      await pool.query('DELETE FROM carrier_webhook_replays WHERE expires_at <= $1', [iso(nowMs)]);
+      const { rows } = await pool.query(
+        'INSERT INTO carrier_webhook_replays (replay_key, seen_at, expires_at) VALUES ($1, $2, $3) ON CONFLICT (replay_key) DO NOTHING RETURNING replay_key',
+        [key, iso(nowMs), iso(nowMs + ttlMs)]
+      );
+      return rows.length === 1 ? 'claimed' : 'replay';
+    },
     async findShipmentsByTracking(carrier, trackingNumber) {
       const { rows } = await getPool().query(
-        'SELECT * FROM delivery_shipping_tracking WHERE carrier = $1 AND tracking_number = $2 ORDER BY attached_at LIMIT 50',
+        'SELECT * FROM delivery_shipping_tracking WHERE lower(carrier) = lower($1) AND upper(tracking_number) = upper($2) ORDER BY attached_at LIMIT 50',
         [carrier, trackingNumber]
       );
       return rows.map(shipmentFromRow);
     },
     async attachShipment({ escrowId, needId, vendorAddress, carrier, trackingNumber }, nowMs = Date.now()) {
-      return inTransaction(async (client) => {
-        const prev = await client.query('SELECT * FROM delivery_shipping_tracking WHERE escrow_id = $1 FOR UPDATE', [escrowId]);
-        if (prev.rows[0] && prev.rows[0].status === 'delivered') return { conflict: 'shipment_already_delivered' };
-        const { rows } = await client.query(
-          `INSERT INTO delivery_shipping_tracking (id, escrow_id, need_id, vendor_address, carrier, tracking_number, status,
-             carrier_delivered_at, carrier_events, last_source, last_checked_at, attached_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, 'pending', NULL, '[]'::jsonb, 'vendor_attach', NULL, $7, $7)
-           ON CONFLICT (escrow_id) DO UPDATE SET carrier = EXCLUDED.carrier, tracking_number = EXCLUDED.tracking_number,
-             status = 'pending', carrier_delivered_at = NULL, carrier_events = '[]'::jsonb, last_source = 'vendor_attach',
-             last_checked_at = NULL, attached_at = EXCLUDED.attached_at, updated_at = EXCLUDED.updated_at
-             WHERE delivery_shipping_tracking.status <> 'delivered'
-           RETURNING *`,
-          [randomUUID(), escrowId, needId, vendorAddress, carrier, trackingNumber, iso(nowMs)]
-        );
-        if (!rows[0]) return { conflict: 'shipment_already_delivered' };
-        return { shipment: shipmentFromRow(rows[0]) };
-      });
+      try {
+        return await inTransaction(async (client) => {
+          const prev = await client.query('SELECT * FROM delivery_shipping_tracking WHERE escrow_id = $1 FOR UPDATE', [escrowId]);
+          if (prev.rows[0] && prev.rows[0].status === 'delivered') return { conflict: 'shipment_already_delivered' };
+          const { rows } = await client.query(
+            `INSERT INTO delivery_shipping_tracking (id, escrow_id, need_id, vendor_address, carrier, tracking_number, status,
+               carrier_delivered_at, carrier_events, last_source, last_checked_at, attached_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, 'pending', NULL, '[]'::jsonb, 'vendor_attach', NULL, $7, $7)
+             ON CONFLICT (escrow_id) DO UPDATE SET carrier = EXCLUDED.carrier, tracking_number = EXCLUDED.tracking_number,
+               status = 'pending', carrier_delivered_at = NULL, carrier_events = '[]'::jsonb, last_source = 'vendor_attach',
+               last_checked_at = NULL, attached_at = EXCLUDED.attached_at, updated_at = EXCLUDED.updated_at
+               WHERE delivery_shipping_tracking.status <> 'delivered'
+             RETURNING *`,
+            [randomUUID(), escrowId, needId, vendorAddress, carrier, trackingNumber, iso(nowMs)]
+          );
+          if (!rows[0]) return { conflict: 'shipment_already_delivered' };
+          return { shipment: shipmentFromRow(rows[0]) };
+        });
+      } catch (error) {
+        // 23505 on the (carrier, tracking number) index: another gift already holds this parcel.
+        // The transaction was rolled back, so this gift's previous shipment (if any) is untouched.
+        if (error && error.code === '23505' && error.constraint === TRACKING_UNIQUE_INDEX) return { conflict: 'tracking_number_in_use' };
+        throw error;
+      }
     },
     async recordCarrierUpdate(escrowId, { status, deliveredAt, events, source }, nowMs = Date.now()) {
       return inTransaction(async (client) => {

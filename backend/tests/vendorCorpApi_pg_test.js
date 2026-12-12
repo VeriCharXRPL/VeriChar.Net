@@ -177,6 +177,65 @@ describe('migration 015 and the Postgres vendor store', { skip }, () => {
     assert.deepEqual([escrow.status, escrow.closeTxHash], ['funded', null]);
   });
 
+  it('migration 016: one tracking number per gift, replay table, https-only website; re-runs change nothing', async () => {
+    const UPS = '1Z999AA10123456784';
+    const catalog = async () => {
+      const idx = await db.pool.query(
+        `SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname = 'delivery_shipping_tracking_carrier_tracking_uidx'`, [db.schema]
+      );
+      const con = await db.pool.query(
+        `SELECT convalidated FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace s ON s.oid = t.relnamespace
+         WHERE s.nspname = $1 AND t.relname = 'vendor_profiles' AND c.conname = 'vendor_profiles_website_https_only'`, [db.schema]
+      );
+      const tbl = await db.pool.query(
+        `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'carrier_webhook_replays'`, [db.schema]
+      );
+      return { idx: idx.rows.map((r) => r.indexdef), con: con.rows.map((r) => r.convalidated), cols: tbl.rows[0].n };
+    };
+    const before016 = await catalog();
+    assert.equal(before016.idx.length, 1);
+    assert.match(before016.idx[0], /CREATE UNIQUE INDEX .* \(lower\(carrier\), upper\(tracking_number\)\)/);
+    assert.deepEqual(before016.con, [false], 'added once, NOT VALID (older rows untouched)');
+    assert.equal(before016.cols, 3);
+    await runMigrations({ pool: db.pool, log: () => {} });
+    await runMigrations({ pool: db.pool, log: () => {} });
+    assert.deepEqual(await catalog(), before016, 'two more runs: nothing added, nothing changed');
+
+    // Store level: another gift cannot take a parcel the first gift holds (any vendor); nothing is stored or changed.
+    const other = xrpl.Wallet.generate().classicAddress;
+    assert.deepEqual(await store.attachShipment({ escrowId: ids.escrow2, needId: ids.need2, vendorAddress: vendor, carrier: 'ups', trackingNumber: UPS }, NOW), { conflict: 'tracking_number_in_use' });
+    assert.deepEqual(await store.attachShipment({ escrowId: ids.escrow2, needId: ids.need2, vendorAddress: other, carrier: 'ups', trackingNumber: UPS }, NOW), { conflict: 'tracking_number_in_use' });
+    assert.equal(await store.getShipment(ids.escrow2), null);
+    const ok = await store.attachShipment({ escrowId: ids.escrow2, needId: ids.need2, vendorAddress: vendor, carrier: 'fedex', trackingNumber: '123456789012' }, NOW);
+    assert.equal(ok.shipment.trackingNumber, '123456789012');
+    // A refused re-attach rolls back and leaves the gift's current shipment as it was.
+    assert.deepEqual(await store.attachShipment({ escrowId: ids.escrow2, needId: ids.need2, vendorAddress: vendor, carrier: 'ups', trackingNumber: UPS }, NOW + 1), { conflict: 'tracking_number_in_use' });
+    const kept = await store.getShipment(ids.escrow2);
+    assert.deepEqual([kept.carrier, kept.trackingNumber, kept.id], ['fedex', '123456789012', ok.shipment.id]);
+    assert.equal((await store.attachShipment({ escrowId: ids.escrow2, needId: ids.need2, vendorAddress: vendor, carrier: 'fedex', trackingNumber: '123456789012' }, NOW + 2)).shipment.id, ok.shipment.id, 'same gift re-attaches');
+    // Concurrent claims for one parcel: exactly one gift wins. (escrow2 holds fedex; race it against the delivered UPS gift's number.)
+    const raced = await Promise.all([1, 2, 3].map(() => store.attachShipment({ escrowId: ids.escrow2, needId: ids.need2, vendorAddress: vendor, carrier: 'ups', trackingNumber: UPS }, NOW + 3)));
+    assert.ok(raced.every((r) => r.conflict === 'tracking_number_in_use'));
+    // Database level, even for a write that skips the app: the index names the violation (23505).
+    await assert.rejects(db.pool.query(`UPDATE delivery_shipping_tracking SET carrier = 'ups', tracking_number = $2 WHERE escrow_id = $1`, [ids.escrow2, UPS]),
+      (e) => e.code === '23505' && e.constraint === 'delivery_shipping_tracking_carrier_tracking_uidx');
+    assert.equal((await store.findShipmentsByTracking('UPS', UPS.toLowerCase())).length, 1, 'lookup is normalized like the index');
+
+    // Website is https-only for new writes; the replay table accepts only 64-hex keys.
+    await assert.rejects(db.pool.query('UPDATE vendor_profiles SET website_url = $2 WHERE vendor_address = $1', [vendor, 'http://warm.example/']), /vendor_profiles_website_https_only/);
+    await db.pool.query('UPDATE vendor_profiles SET website_url = $2 WHERE vendor_address = $1', [vendor, 'https://warm.example/']);
+    await assert.rejects(store.claimWebhookReplay('not-hex', { nowMs: NOW, ttlMs: 1000 }), /check constraint/);
+
+    // Replay guard on Postgres: once per key, safe under concurrency, forgotten only after the window.
+    const key = 'b'.repeat(64);
+    const claims = await Promise.all([1, 2, 3, 4, 5].map(() => store.claimWebhookReplay(key, { nowMs: NOW, ttlMs: 660_000 })));
+    assert.deepEqual(claims.slice().sort(), ['claimed', 'replay', 'replay', 'replay', 'replay']);
+    assert.equal(await store.claimWebhookReplay(key, { nowMs: NOW + 659_999, ttlMs: 660_000 }), 'replay');
+    assert.equal(await store.claimWebhookReplay(key, { nowMs: NOW + 660_000, ttlMs: 660_000 }), 'claimed', 'expired row was pruned');
+    const left = await db.pool.query('SELECT count(*)::int AS n FROM carrier_webhook_replays');
+    assert.equal(left.rows[0].n, 1, 'only the live key remains');
+  });
+
   it('escrow ledger indexes persist through link and close; vendor-scoped listing', async () => {
     const closed = await delivery.closeEscrow(ids.escrow2, { status: 'released', closeTxHash: hash('D'), closedAt: NOW, closedBy: vendor, releasedWithConfirmedProof: true, closeLedgerIndex: 4321 }, NOW);
     assert.deepEqual([closed.createLedgerIndex, closed.closeLedgerIndex, closed.createdOnLedgerAt], [4006, 4321, '2026-12-10T10:00:00.000Z']);

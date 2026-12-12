@@ -413,6 +413,47 @@ describe(`vendor portal v2 + enterprise audit trail API (${label})`, { skip }, (
     assert.equal((await exportAs(s.entA, 'format=xlsx')).body.error, 'invalid_format');
   });
 
+  it('X-VeriChar-Export-Hash on JSON, CSV and IRS CSV (also with 0 rows); 0-row IRS CSV keeps the §170(f)(8) notice', async () => {
+    const HASH = /^[0-9a-f]{64}$/;
+    const json = await exportAs(s.entA, 'format=json');
+    assert.equal(json.headers.get('x-verichar-export-hash'), json.body.export_hash, 'header equals the JSON export_hash field');
+    for (const format of ['csv', 'irs_csv']) {
+      const r = await exportAs(s.entA, `format=${format}`);
+      assert.match(r.headers.get('x-verichar-export-hash'), HASH, format);
+      assert.equal(r.headers.get('x-verichar-export-hash'), sha(r.text), `${format}: SHA-256 of the exact CSV bytes`);
+    }
+    // Zero rows: another company with no gifts, and a filter that matches nothing.
+    const entC = xrpl.Wallet.generate();
+    const sessC = (await fullSession(base, 'enterprise', entC, () => clock)).token;
+    for (const [account, qs] of [[sessC, ''], [s.entA, '&q=zzz-no-such-gift']]) {
+      const j = await exportAs(account, `format=json${qs}`);
+      assert.equal(j.body.record_count, 0);
+      assert.equal(j.headers.get('x-verichar-export-hash'), j.body.export_hash);
+      assert.match(j.headers.get('x-verichar-export-hash'), HASH);
+      const c = await exportAs(account, `format=csv${qs}`);
+      assert.equal(c.text.split('\r\n').length, 2, 'plain CSV: header only');
+      assert.equal(c.headers.get('x-verichar-export-hash'), sha(c.text));
+      const irs = await exportAs(account, `format=irs_csv${qs}`);
+      assert.equal(irs.status, 200);
+      assert.equal(irs.headers.get('x-verichar-export-hash'), sha(irs.text));
+      const lines = irs.text.split('\r\n');
+      assert.equal(lines.length, 3, 'header + one notice row + trailing CRLF');
+      assert.equal(lines[2], '');
+      assert.ok(lines[1].startsWith('No gifts matched this export,'));
+      assert.ok(lines[1].endsWith(`"${trail.SUBSTANTIATION_NOTICE.replace(/"/g, '""')}"`));
+      assert.match(lines[1], /IRC §170\(f\)\(8\)/);
+      assert.match(lines[1], /not a tax receipt/);
+      assert.equal(lines[1].split(',').length > 10, true);
+    }
+    // Different content, different hash; the same export twice is byte-identical.
+    const [x, y] = [await exportAs(s.entA, 'format=irs_csv'), await exportAs(s.entB, 'format=irs_csv')];
+    assert.notEqual(x.headers.get('x-verichar-export-hash'), y.headers.get('x-verichar-export-hash'));
+    // CORS: a browser on an allowed origin may read the hash and the file name.
+    const cors = await call('GET', '/v1/enterprise/trail/export?format=csv', { account: s.entA, headers: { origin: 'https://verichar.net' } });
+    assert.match(cors.headers.get('access-control-expose-headers'), /x-verichar-export-hash/);
+    assert.equal(cors.headers.get('x-verichar-export-hash'), sha(cors.text));
+  });
+
   // ------------------------------------------------------------------ vendor profile + analytics
 
   it('vendor profile: defaults to bank off-ramp (no crypto), validates every field, scoped to the vendor', async () => {
@@ -435,7 +476,12 @@ describe(`vendor portal v2 + enterprise audit trail API (${label})`, { skip }, (
       [{ preferredPayoutMethod: 'venmo' }, 'invalid_payout_method'], [{ serviceRadiusMiles: -1 }, 'invalid_service_radius'],
       [{ serviceRadiusMiles: 5001 }, 'invalid_service_radius'], [{ serviceRadiusMiles: 2.5 }, 'invalid_service_radius'],
       [{ websiteUrl: 'javascript:alert(1)' }, 'invalid_website_url'], [{ websiteUrl: 'ftp://files.example.com' }, 'invalid_website_url'],
-      [{ websiteUrl: 'https://user:pw@example.com' }, 'invalid_website_url'], [{ catalog: [{ name: 'A', kind: 'goods' }, { name: 'a', kind: 'goods' }] }, 'duplicate_catalog_item'],
+      [{ websiteUrl: 'https://user:pw@example.com' }, 'invalid_website_url'],
+      [{ websiteUrl: 'http://shop.example.com' }, 'invalid_website_url'], [{ websiteUrl: 'data:text/html,hi' }, 'invalid_website_url'],
+      [{ websiteUrl: 'file:///etc/passwd' }, 'invalid_website_url'], [{ websiteUrl: 'https://localhost/x' }, 'invalid_website_url'],
+      [{ websiteUrl: 'https://printer.local' }, 'invalid_website_url'], [{ websiteUrl: 'https://127.0.0.1/' }, 'invalid_website_url'],
+      [{ websiteUrl: 'https://10.0.0.5/' }, 'invalid_website_url'], [{ websiteUrl: 'https://[::1]/' }, 'invalid_website_url'],
+      [{ websiteUrl: 'https://shop.example.com:8443/' }, 'invalid_website_url'], [{ catalog: [{ name: 'A', kind: 'goods' }, { name: 'a', kind: 'goods' }] }, 'duplicate_catalog_item'],
       [{ catalog: [{ name: 'A', kind: 'weapons' }] }, 'invalid_catalog_kind'], [{ catalog: [{ name: '', kind: 'goods' }] }, 'required'],
       [{ catalog: [{ name: 'A', kind: 'goods', price: 3 }] }, 'unknown_field'], [{ payout: 'paypal' }, 'unknown_field'],
     ]) {
@@ -490,6 +536,21 @@ describe(`vendor portal v2 + enterprise audit trail API (${label})`, { skip }, (
     assert.match(ups.body.shipment.trackingUrl, /^https:\/\/www\.ups\.com\/track\?tracknum=1Z999AA10123456784$/);
     const us = await attach(gifts.A2.escrow.id, { carrier: 'usps', trackingNumber: '9400 1000 0000 0000 0000 00' });
     assert.equal(us.body.shipment.trackingNumber, USPS);
+    // One (carrier, tracking number) belongs to ONE gift: a different vendor, or the same vendor on a
+    // different gift, gets 409 tracking_number_in_use and the holder keeps its shipment untouched.
+    for (const [escrowId, body, account] of [
+      [gifts.A3.escrow.id, { carrier: 'ups', trackingNumber: UPS }, s.badVendor],
+      [gifts.A3.escrow.id, { carrier: 'UPS', trackingNumber: '1z 999 aa1 01 2345 6784' }, s.badVendor],
+      [gifts.A2.escrow.id, { carrier: 'ups', trackingNumber: UPS }, s.vendor],
+      [gifts.B1.escrow.id, { carrier: 'usps', trackingNumber: USPS }, s.vendor],
+    ]) {
+      const r = await attach(escrowId, body, account);
+      assert.deepEqual([r.status, r.body.error], [409, 'tracking_number_in_use'], JSON.stringify(body));
+      assert.ok(!r.text.includes(gifts.B1.escrow.id) && !r.text.includes(vendor.classicAddress), 'the 409 names nobody');
+    }
+    assert.equal((await attach(gifts.A2.escrow.id, { carrier: 'usps', trackingNumber: USPS })).body.shipment.trackingNumber, USPS, 're-attaching the same gift is idempotent');
+    assert.equal((await attach(id, { carrier: 'ups', trackingNumber: UPS })).status, 201, 're-attaching the same gift is idempotent');
+    assert.equal((await call('GET', '/v1/vendor/shipments', { account: s.badVendor })).body.shipments.length, 0, 'the refused attach left nothing behind');
     const list = await call('GET', '/v1/vendor/shipments', { account: s.vendor });
     assert.deepEqual(list.body.shipments.map((x) => x.carrier).sort(), ['ups', 'usps']);
     assert.deepEqual((await call('GET', '/v1/vendor/shipments', { account: s.idleVendor })).body.shipments, []);
@@ -551,17 +612,73 @@ describe(`vendor portal v2 + enterprise audit trail API (${label})`, { skip }, (
     assert.equal(b.body.records[0].delivery.status, 'awaiting_vendor_proof', 'a carrier scan is not a charity confirmation');
   });
 
+  it('carrier webhook replay protection: signed timestamp within 300 s, each signed request accepted once', async () => {
+    const path = '/v1/shipping/carrier-events';
+    const nowSec = () => Math.floor(clock / 1000);
+    const post = (b, ts, sig) => call('POST', path, { body: b, headers: { 'x-verichar-timestamp': ts, 'x-verichar-carrier-signature': sig === undefined ? shipping.webhookSignature(WEBHOOK_SECRET, ts, b) : sig } });
+    // A parcel no gift holds: every accepted request answers matched 0, so nothing else changes.
+    const mk = (n) => ({ carrier: 'fedex', trackingNumber: String(100000000000 + n), status: 'in_transit' });
+    const idle = { received: true, matched: 0, updated: 0, conflicts: 0, notificationsQueued: 0 };
+    // No timestamp header, malformed timestamp, unsigned timestamp: all closed with 401 invalid_signature.
+    const b0 = mk(0);
+    const noTs = await call('POST', path, { body: b0, headers: { 'x-verichar-carrier-signature': shipping.webhookSignature(WEBHOOK_SECRET, String(nowSec()), b0) } });
+    assert.deepEqual([noTs.status, noTs.body.error], [401, 'invalid_signature']);
+    for (const bad of ['yesterday', '', '1796000000123', '2026-12-12T07:00:00', String(nowSec()).slice(0, 9)]) {
+      const r = await post(b0, bad);
+      assert.deepEqual([r.status, r.body.error], [401, 'invalid_signature'], JSON.stringify(bad));
+    }
+    // Tampering with the timestamp (signature was made over another one) breaks the signature.
+    const t0 = String(nowSec());
+    const tampered = await post(b0, String(nowSec() - 1), shipping.webhookSignature(WEBHOOK_SECRET, t0, b0));
+    assert.deepEqual([tampered.status, tampered.body.error], [401, 'invalid_signature']);
+    // Stale (> 300 s old) and future (> 300 s ahead): rejected even though correctly signed.
+    const stale = await post(mk(1), String(nowSec() - 301));
+    assert.deepEqual([stale.status, stale.body.error], [401, 'timestamp_expired']);
+    const future = await post(mk(2), String(nowSec() + 301));
+    assert.deepEqual([future.status, future.body.error], [401, 'timestamp_in_future']);
+    const staleIso = await post(mk(3), new Date(clock - 301_000).toISOString());
+    assert.deepEqual([staleIso.status, staleIso.body.error], [401, 'timestamp_expired']);
+    // Exactly at the edges of the window, and ISO-8601 with an offset, are accepted.
+    assert.deepEqual((await post(mk(4), String(nowSec() - 300))).body, idle);
+    assert.deepEqual((await post(mk(5), String(nowSec() + 300))).body, idle);
+    assert.deepEqual((await post(mk(6), new Date(clock).toISOString())).body, idle);
+    assert.deepEqual((await post(mk(7), new Date(clock).toISOString().replace('Z', '+00:00'))).body, idle);
+    // Replay: the exact same signed request is accepted once, then 409 webhook_replay.
+    const b = mk(8);
+    const ts = String(nowSec());
+    assert.deepEqual((await post(b, ts)).body, idle);
+    for (let i = 0; i < 2; i += 1) {
+      const r = await post(b, ts);
+      assert.deepEqual([r.status, r.body], [409, { error: 'webhook_replay' }]);
+    }
+    // Replaying an old capture after the window is a timestamp failure, not a second acceptance.
+    clock += 301_000;
+    const late = await post(b, ts);
+    assert.deepEqual([late.status, late.body.error], [401, 'timestamp_expired']);
+    // A genuine retry is a new signed request (new timestamp), which is accepted.
+    assert.deepEqual((await post(b, String(nowSec()))).body, idle);
+    // A wrong-secret request never consumes a replay slot.
+    const evil = shipping.webhookSignature('z'.repeat(48), String(nowSec()), mk(9));
+    assert.equal((await post(mk(9), String(nowSec()), evil)).status, 401);
+    assert.deepEqual((await post(mk(9), String(nowSec()))).body, idle);
+  });
+
   it('carrier adapter webhook: HMAC required, counts only, queues idempotently', async () => {
     const body = { carrier: 'usps', trackingNumber: USPS, status: 'delivered', deliveredAt: new Date(clock - 120_000).toISOString(), events: [{ status: 'delivered', at: new Date(clock - 120_000).toISOString(), address: '1 Main St' }] };
-    const hook = (b, sig) => call('POST', '/v1/shipping/carrier-events', { body: b, headers: sig === undefined ? {} : { 'x-verichar-carrier-signature': sig } });
+    const hook = (b, sig, ts) => call('POST', '/v1/shipping/carrier-events', { body: b, headers: {
+      ...(sig === undefined ? {} : { 'x-verichar-carrier-signature': sig }), ...(ts === undefined ? {} : { 'x-verichar-timestamp': ts }) } });
+    const stamp = () => String(Math.floor(clock / 1000));
+    const sign = (b, ts, secret = WEBHOOK_SECRET) => hook(b, shipping.webhookSignature(secret, ts, b), ts);
     assert.equal((await hook(body)).status, 401);
-    assert.equal((await hook(body, shipping.webhookSignature('x'.repeat(48), body))).status, 401);
-    assert.equal((await hook({ ...body, status: 'in_transit' }, shipping.webhookSignature(WEBHOOK_SECRET, body))).status, 401, 'signature covers the body');
+    assert.equal((await sign(body, stamp(), 'x'.repeat(48))).status, 401);
+    assert.equal((await hook({ ...body, status: 'in_transit' }, shipping.webhookSignature(WEBHOOK_SECRET, stamp(), body), stamp())).status, 401, 'signature covers the body');
     const bad = { ...body, trackingNumber: '123' };
-    assert.equal((await hook(bad, shipping.webhookSignature(WEBHOOK_SECRET, bad))).body.error, 'invalid_tracking_number');
-    const ok = await hook(body, shipping.webhookSignature(WEBHOOK_SECRET, body));
+    assert.equal((await sign(bad, stamp())).body.error, 'invalid_tracking_number');
+    clock += 1000;
+    const ok = await sign(body, stamp());
     assert.deepEqual(ok.body, { received: true, matched: 1, updated: 1, conflicts: 0, notificationsQueued: 1 });
-    const again = await hook(body, shipping.webhookSignature(WEBHOOK_SECRET, body));
+    clock += 1000; // a carrier retry is a NEW signed request (new timestamp); processing stays idempotent
+    const again = await sign(body, stamp());
     assert.equal(again.body.notificationsQueued, 0);
     const shipments = await call('GET', '/v1/vendor/shipments', { account: s.vendor });
     const usps = shipments.body.shipments.find((x) => x.carrier === 'usps');
