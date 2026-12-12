@@ -168,11 +168,11 @@ select{border:1px solid var(--line);border-radius:8px;padding:.5rem .6rem;font-s
    <p class="mute text-sm mt-1">"From Dust to Dreams" is a concept; this simulation does not inspect wallets or move assets.</p>
    <div class="grid gap-3 md:grid-cols-3 mt-3">
     <div><div class="text-sm font-semibold">Proposed sweep</div><p class="text-sm mute mt-1">No wallet balances or trading activity are accessed.</p></div>
-    <div><div class="text-sm font-semibold">Proposed pooling</div><p class="text-sm mute mt-1">No assets are collected, routed, or held in a vault.</p></div>
-    <div><div class="text-sm font-semibold">Proposed funding goal</div><p class="text-sm mute mt-1">No pool, funding threshold, escrow, or verification flow is implemented.</p></div>
+    <div><div class="text-sm font-semibold">Proposed round-up</div><p class="text-sm mute mt-1">No assets are collected, routed, or held in a vault. VeriChar never pools donor funds.</p></div>
+    <div><div class="text-sm font-semibold">Proposed funding goal</div><p class="text-sm mute mt-1">No funding threshold, escrow, or verification flow is implemented.</p></div>
    </div>
    <div class="flex flex-wrap items-center gap-2 mt-4 text-xs">
-    <span class="badge b-lock">Proposed: scan wallet</span><span class="mute">➔</span><span class="badge b-lock">Proposed: pool funds</span><span class="mute">➔</span><span class="badge b-lock">Proposed: meet goal</span><span class="mute">➔</span><span class="badge b-ok">Proposed: create escrow</span><span class="mute">➔</span><span class="badge b-go">Proposed: vendor payment</span>
+    <span class="badge b-lock">Proposed: scan wallet</span><span class="mute">➔</span><span class="badge b-lock">Proposed: round up</span><span class="mute">➔</span><span class="badge b-lock">Proposed: meet goal</span><span class="mute">➔</span><span class="badge b-ok">Proposed: create escrow</span><span class="mute">➔</span><span class="badge b-go">Proposed: vendor payment</span>
    </div>
   </div>
   <div class="card mt-3 p-4" style="border-left:4px solid var(--blue)">
@@ -309,11 +309,11 @@ function dustPanel(){
  return `<div class="card p-3.5 mb-3" style="border-color:${dust?'var(--blue)':'var(--line)'}">
   <div class="flex items-center justify-between gap-3">
    <div><div class="text-sm font-semibold">"From Dust to Dreams" • Crypto Dust Round-Ups</div>
-    <label for="dustSw" class="text-sm">Automatically sweep fractional wallet dust into strategic charity pools.</label></div>
+    <label for="dustSw" class="text-sm">Round up fractional wallet dust into a gift for a cause you choose.</label></div>
    <button id="dustSw" class="sw" role="switch" aria-checked="${dust}" data-act="dust" aria-label="Sweep wallet dust"></button></div>
-  <fieldset class="mt-3"><legend class="text-xs mute mb-1">Target Charity Pool:</legend>
+  <fieldset class="mt-3"><legend class="text-xs mute mb-1">Cause:</legend>
    ${POOLS.map(([v,l])=>`<label class="flex items-center gap-2 text-sm py-0.5 cursor-pointer"><input type="radio" name="pool" value="${v}" ${pool===v?"checked":""} style="accent-color:var(--blue)"> ${l}</label>`).join("")}</fieldset>
-  ${dust?`<div class="mt-3 text-sm pop" style="color:var(--ok)" aria-live="polite">${dustVal>=14.32?`✨ Found <b id="dustAmt">14.32</b> XRP in leftover wallet dust. Ready to pool.<div class="mute text-xs mt-1">Destination: ${pool} pool</div>`:`<span class="spin l"></span>Scanning wallet… <b id="dustAmt">${dustVal.toFixed(2)}</b> XRP`}</div>`:""}
+  ${dust?`<div class="mt-3 text-sm pop" style="color:var(--ok)" aria-live="polite">${dustVal>=14.32?`✨ Found <b id="dustAmt">14.32</b> XRP in leftover wallet dust. Ready to give.<div class="mute text-xs mt-1">Cause: ${pool}</div>`:`<span class="spin l"></span>Scanning wallet… <b id="dustAmt">${dustVal.toFixed(2)}</b> XRP`}</div>`:""}
  </div>`;}
 document.addEventListener("change",e=>{if(e.target.name==="pool"){pool=e.target.value;render();}});
 function privacyPanel(){return guestPanel()+dustPanel();}

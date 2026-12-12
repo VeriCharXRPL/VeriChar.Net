@@ -64,6 +64,17 @@ function createFakeApplicationStore() {
       return [...rows.values()].filter((r) => r.kind === 'charity' && r.status === 'verified' && r.public_listing && !r.flagged_at)
         .map((r) => ({ id: r.id, name: r.public_name, summary: r.public_summary, account: r.xrpl_account }));
     },
+    async getPublicCharity(id) {
+      const r = rows.get(id);
+      if (!r || r.kind !== 'charity' || r.status !== 'verified' || !r.public_listing || r.flagged_at) return null;
+      return { id: r.id, name: r.public_name, summary: r.public_summary, bio: r.public_bio || null };
+    },
+    async setPublicBio(id, bio) {
+      const r = rows.get(id);
+      if (!r || r.kind !== 'charity') return false;
+      r.public_bio = JSON.parse(JSON.stringify(bio));
+      return true;
+    },
     async getIrsEoBmfRecordByEin() {
       return { source: 'IRS EO BMF', status: 'dataset_not_loaded', checkedAt: null, record: null };
     },

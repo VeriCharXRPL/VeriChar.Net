@@ -177,6 +177,28 @@ function createApplicationStore({ pool } = {}) {
       return rows;
     },
 
+    /** One publicly listed, verified charity and its bio (charityBio.js), or null. */
+    async getPublicCharity(id) {
+      const { rows } = await getPool().query(
+        `SELECT id, public_name AS name, public_summary AS summary, public_bio AS bio
+         FROM applications
+         WHERE id = $1 AND kind = 'charity' AND status = 'verified' AND public_listing = TRUE
+           AND flagged_at IS NULL`,
+        [id]
+      );
+      return rows[0] || null;
+    },
+
+    /** Save a charity's public bio (already normalized by charityBio.normalizeBio). */
+    async setPublicBio(id, bio) {
+      const { rowCount } = await getPool().query(
+        `UPDATE applications SET public_bio = $2::jsonb, updated_at = NOW()
+         WHERE id = $1 AND kind = 'charity'`,
+        [id, JSON.stringify(bio)]
+      );
+      return rowCount === 1;
+    },
+
     async listForReview() {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
@@ -191,7 +213,8 @@ function createApplicationStore({ pool } = {}) {
     async getForReview(id) {
       const { rows } = await getPool().query(
         `SELECT id, kind, public_name, public_summary, xrpl_account, public_listing,
-                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at
+                status, private_data, private_nonce, private_auth_tag, created_at, updated_at, flagged_at,
+                public_bio
          FROM applications
          WHERE id = $1`,
         [id]

@@ -57,6 +57,16 @@ services:
       - path: /review/*
         name: X-Robots-Tag
         value: noindex, nofollow, noarchive
+    # Clean URL for the white paper: /whitepaper and /whitepaper/ redirect to the canonical
+    # /verichar-whitepaper.html (its relative links to the PDF and Markdown keep working).
+    # scripts/publish-static-site.sh also writes whitepaper/index.html as a fallback redirect.
+    routes:
+      - type: redirect
+        source: /whitepaper
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /whitepaper/
+        destination: /verichar-whitepaper.html
 
   - type: web
     name: verichar-api

@@ -239,6 +239,15 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   </div>
  </section>
 
+ <section id="keyView" hidden aria-labelledby="keyTitle" style="padding-bottom:20px">
+  <div class="card">
+   <h2 id="keyTitle">Your release key</h2>
+   <p class="sub">Donors can give to this order only after you and the charity each register a release key. Yours is made and kept on this device, unlocked with your passcode, fingerprint or Face ID. It cannot be copied, and VeriChar never sees it. You confirm it once in Xaman: a sign request, not a payment.</p>
+   <div id="keyStatus" aria-live="polite"></div>
+   <div id="keySign"></div>
+  </div>
+ </section>
+
  <section id="linkView" hidden aria-labelledby="linkTitle" style="padding-bottom:20px">
   <div class="card">
    <h2 id="linkTitle">2. Find the donor’s gift</h2>
@@ -264,18 +273,32 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
    <label class="f">Choose files<input type="file" id="files" multiple></label>
    <div class="tablewrap" style="margin-top:10px"><table class="stack"><thead><tr><th>File</th><th>What it is</th><th>Fingerprint</th></tr></thead><tbody id="fileRows"><tr><td colspan="3" class="note">No files yet.</td></tr></tbody></table></div>
    <label class="f" style="margin-top:12px">Delivered on<input type="datetime-local" id="deliveredAt" required></label>
+   <label class="f" style="margin-top:12px">Where it was delivered <small>An address, or just the area. Stays on this device: only its fingerprint goes with your proof.</small><input id="deliveredWhere" maxlength="200" autocomplete="off"></label>
+   <label class="f" style="margin-top:12px">Notes (optional) <small>For example, who received it. Also kept on this device.</small><input id="deliveredNote" maxlength="300" autocomplete="off"></label>
    <div class="btns" style="margin-top:14px"><button class="btn gold big" type="button" id="signProof">Sign and send proof</button></div>
    <div id="proofMsg" aria-live="polite"></div>
    <div id="signBox"></div>
   </div>
  </section>
 
- <p class="note" style="margin:0 0 40px">The charity then checks the delivery and confirms it with its own wallet. After that, the payout to you is submitted by the people who hold the release key. VeriChar prepares it but cannot sign it or move the funds.</p>
+ <section id="releaseView" hidden aria-labelledby="releaseTitle" style="padding-bottom:20px">
+  <div class="card">
+   <h2 id="releaseTitle">Your payouts</h2>
+   <p class="sub">Every gift payable to you and where its release stands. This list refreshes by itself every 30 seconds while the page is open.</p>
+   <div class="btns"><button class="btn sm" type="button" id="refreshQueue">Refresh now</button></div>
+   <div id="queueMsg" aria-live="polite"></div>
+   <div id="queueList"></div>
+  </div>
+ </section>
+
+ <p class="note" style="margin:0 0 40px">The charity then checks the delivery and confirms it. When it does, its device hands its half of the release key to your key, and the payout can be released to you from this page (or by your own auto-release engine). VeriChar prepares it but never holds the release secret, cannot sign it, and cannot move the funds.</p>
 </main>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20vendor">VeriChar@proton.me</a></div></footer>
 
+<!-- The release kit runs on your device: it keeps your release key and opens the payout once the charity confirms. Source: backend/src/releaseKit.js. -->
+<script src="/assets/verichar-release-kit.js" integrity="sha384-GZgebk71z0E6N01G65/hTPnNroESCv/3E6e5wBucoMV9MjF0rQ5cHLSJEI2Noo4N"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -298,6 +321,13 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   const xrpFmt = (s) => { const n = Number(s); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '—'; };
   const ERRORS = {
     need_not_found: 'That need was not found. Check the link, or ask the charity for it.',
+    signature_declined: 'The request was declined in Xaman. You can try again.',
+    xaman_not_configured: 'Xaman is not available right now. Please try again later.',
+    xaman_unavailable: 'Xaman did not answer. Please try again.',
+    release_key_already_registered: 'A different release key is already registered for this order. Use the device that registered it.',
+    release_key_reused: 'This key is already used by the charity for this order. Set up a different device.',
+    invalid_request_secret: 'Please start again in the browser where you began.',
+    key_statement_invalid: 'The Xaman signature did not check out. Please try again with the wallet this order pays.',
     invoice_required: 'Add your itemized invoice and mark it “Itemized invoice”.',
     delivery_evidence_required: 'Add at least one delivery record: a receipt, photo, tracking record, or signed delivery note.',
     missing_evidence: 'Add your files first.',
@@ -374,7 +404,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
       html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
       html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
-        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. It is released automatically once the charity re-locks its half of the release key to your key and your auto-release engine (npm run oracle:auto-release) submits it. VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
+        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks its device, its half of the release key is handed to your key and the gift shows “Ready to release” under Your payouts below (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
       }
       if (gift.escrow.status === 'funded') html += '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="checkLedger">Check the ledger for payout</button></div><div id="checkMsg" aria-live="polite"></div>';
     }
@@ -385,6 +415,159 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     if (!$('#linkView').hidden) loadVendorAccount(id);
     const live = gift && gift.proof && ['pending', 'confirmed', 'disputed'].includes(gift.proof.status);
     $('#proofView').hidden = !(gift && gift.escrow.status === 'funded' && !live);
+    loadKey(); loadQueue();
+    return undefined;
+  }
+
+  function saveFile(name, text) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // ---------- release key on this device (own oracle: vendor delivers, charity confirms) ----------
+  // A non-extractable key in this browser, unlocked with passcode / fingerprint / Face ID
+  // (WebAuthn). Only its public part is registered; Xaman signs the registration statement
+  // as an off-ledger SignIn (nothing is sent, no fee). No command line needed.
+  const Kit = window.VeriCharReleaseKit;
+  const vendorDeviceReady = () => Boolean(Kit && Kit.vendorDevice && Kit.vendorDevice.supported());
+  const KEY_SIGN = 'verichar.vendorKeySign.v1';
+  let keyWs = null;
+  async function loadKey() {
+    if (!needId) return;
+    $('#keyView').hidden = false;
+    const r = await api(`/v1/custody/needs/${needId}/release-keys`);
+    if (!r.ok) { $('#keySign').innerHTML = ''; return showMsg($('#keyStatus'), 'err', errorText(r.body, r.status)); }
+    let mine = null;
+    if (vendorDeviceReady()) { try { mine = await Kit.vendorDevice.info(); } catch (e) { mine = null; } }
+    const v = r.body.vendor;
+    if (v) {
+      $('#keySign').innerHTML = '';
+      if (mine && mine.keyId === v.keyId) return showMsg($('#keyStatus'), 'ok', r.body.charity ? 'Registered on this device. The charity’s key is registered too, so donors can give to this order.' : 'Registered on this device. Waiting for the charity to register its key before donors can give.');
+      return showMsg($('#keyStatus'), 'warn', 'Your release key for this order is registered on another device (or as a key file). Release payouts from there, or with your auto-release engine.');
+    }
+    if (!vendorDeviceReady()) return showMsg($('#keyStatus'), 'warn', 'This browser cannot keep a device-bound key. Open this page in a current browser on your phone or computer.');
+    showMsg($('#keyStatus'), 'warn', 'Not registered yet. Donors cannot give to this order until you register your release key.');
+    const pending = readKeySign();
+    if (pending && pending.needId === needId) return showKeySign(pending);
+    $('#keySign').innerHTML = '<div class="btns" style="margin-top:10px"><button class="btn gold big" type="button" id="regKey">Set up this device and register</button></div>';
+    $('#regKey').addEventListener('click', registerKey);
+    return undefined;
+  }
+  const readKeySign = () => { try { const k = JSON.parse(localStorage.getItem(KEY_SIGN) || 'null'); if (k && Date.parse(k.expiresAt) > Date.now()) return k; } catch (e) { /* ignore */ } localStorage.removeItem(KEY_SIGN); return null; };
+  async function registerKey() {
+    const btn = $('#regKey'); if (btn) btn.disabled = true;
+    let info;
+    try {
+      info = await Kit.vendorDevice.setup({ rpId: location.hostname, userLabel: 'VeriChar vendor release key' });
+    } catch (e) {
+      if (btn) btn.disabled = false;
+      return showMsg($('#keyStatus'), 'warn', e && e.name === 'NotAllowedError' ? 'The device setup was cancelled. Tap the button to try again.' : 'This device could not set up a release key. Try a current browser on your phone or computer.');
+    }
+    const r = await api(`/v1/custody/needs/${needId}/release-keys`, { method: 'POST', body: { role: 'vendor', publicKeyJwk: info.publicKeyJwk, keyProtection: 'device_webauthn', via: 'xaman' } });
+    if (btn) btn.disabled = false;
+    if (!r.ok) return showMsg($('#keyStatus'), 'err', errorText(r.body, r.status));
+    if (r.body.alreadyRegistered) { toast('Already registered'); return loadKey(); }
+    const k = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, xaman: r.body.xaman, expiresAt: r.body.expiresAt };
+    localStorage.setItem(KEY_SIGN, JSON.stringify(k));
+    return showKeySign(k);
+  }
+  function showKeySign(k) {
+    $('#keySign').innerHTML = `<div class="decide"><p><b>Confirm in Xaman with the wallet this order pays.</b> It shows a sign request, not a payment.</p>
+      <div class="qrbox only-desktop"><img src="${esc(k.xaman.qrUrl)}" alt="QR code: scan with Xaman to confirm your release key"></div>
+      <div class="btns"><a class="btn gold big" href="${esc(k.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="keyDone">I’ve signed, continue</button></div>
+      <p class="note">This page moves on by itself as soon as you sign.</p><div id="keyMsg" aria-live="polite"></div></div>`;
+    $('#keyDone').addEventListener('click', () => finishKey(k, { attempts: 3 }));
+    if (keyWs) { try { keyWs.close(); } catch (e) { /* closed */ } keyWs = null; }
+    const url = k.xaman && k.xaman.websocketUrl;
+    if (url && /^wss:\/\/xumm\.app\//.test(url) && typeof WebSocket !== 'undefined') {
+      try {
+        const ws = new WebSocket(url); keyWs = ws;
+        ws.onmessage = (ev) => { let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; } if (m && typeof m.signed === 'boolean') { ws.close(); finishKey(k, { attempts: 4 }); } };
+      } catch (e) { /* the button still works */ }
+    }
+  }
+  async function finishKey(k, { attempts = 1 } = {}) {
+    const say = (kind, t) => showMsg($('#keyMsg') || $('#keyStatus'), kind, t);
+    const r = await api(`/v1/custody/release-key-requests/${k.requestId}/finish`, { method: 'POST', body: { requestSecret: k.requestSecret } });
+    if (r.status === 202) {
+      if (attempts > 1) return setTimeout(() => finishKey(k, { attempts: attempts - 1 }), 2500);
+      return say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
+    }
+    if (!r.ok) { if ([403, 409, 410].includes(r.status)) localStorage.removeItem(KEY_SIGN); return say('err', errorText(r.body, r.status)); }
+    localStorage.removeItem(KEY_SIGN);
+    toast('Release key registered');
+    return loadKey();
+  }
+
+  // ---------- payouts: watch the release queue, release from this device ----------
+  const QUEUE_LABEL = {
+    not_linked: 'Waiting for the donor’s gift to be found', waiting_for_delivery_proof: 'Send your delivery proof',
+    waiting_for_charity_confirmation: 'Waiting for the charity to confirm', waiting_for_charity_half: 'Confirmed. Waiting for the charity to unlock its device',
+    ready: 'Ready to release to you', released: 'Paid to you', refunded: 'Returned to the donor', disputed: 'Problem reported by the charity',
+  };
+  const RIPPLE_EPOCH = 946684800;
+  let queueGifts = [];
+  let queueTimer = null;
+  async function loadQueue() {
+    const addr = view && view.need && view.need.vendor && view.need.vendor.address;
+    if (!addr) return undefined;
+    $('#releaseView').hidden = false;
+    const r = await api('/v1/custody/release-queue?vendor=' + encodeURIComponent(addr));
+    if (!r.ok) return showMsg($('#queueMsg'), 'err', errorText(r.body, r.status));
+    showMsg($('#queueMsg'), '', '');
+    queueGifts = r.body.gifts || [];
+    $('#queueList').innerHTML = queueGifts.length ? '<ul class="ev" style="margin-top:10px">' + queueGifts.map((g, i) => {
+      const st = g.release && g.release.state;
+      const refundAt = Number.isInteger(g.gift.cancelAfter) ? new Date((g.gift.cancelAfter + RIPPLE_EPOCH) * 1000).toISOString() : null;
+      return `<li><span><b>${esc(QUEUE_LABEL[st] || st)}</b> · ${xrpFmt(Number(g.gift.amountDrops) / 1e6)} · gift tag <span class="mono">${esc(g.gift.destinationTag)}</span>${refundAt ? ` · refund window opens ${fmtDateTime(refundAt)}` : ''}</span>
+        ${st === 'ready' ? `<button class="btn gold sm" type="button" data-rel="${i}">Release now</button>` : ''}<div id="rel-${i}" aria-live="polite"></div></li>`;
+    }).join('') + '</ul>' : '<p class="note">No gifts payable to you yet.</p>';
+    $('#queueList').querySelectorAll('[data-rel]').forEach((b) => b.addEventListener('click', () => releaseNow(Number(b.dataset.rel))));
+    if (!queueTimer) queueTimer = setInterval(() => { if (!document.hidden) loadQueue(); }, 30000);
+    return undefined;
+  }
+  $('#refreshQueue').addEventListener('click', () => loadQueue());
+
+  // Opens the payout on THIS device only: the vendor share and the charity's re-locked half are
+  // opened with this device's release key, and the result is checked against the escrow's lock.
+  // The release secret never leaves this page; your own wallet signs and submits the payout.
+  async function releaseNow(i) {
+    const g = queueGifts[i];
+    const out = $('#rel-' + i);
+    if (!g || !vendorDeviceReady()) return showMsg(out, 'err', 'This browser cannot unlock a device key. Use the device that registered your release key.');
+    const info = await Kit.vendorDevice.info();
+    const keys = await api(`/v1/custody/needs/${encodeURIComponent(g.gift.needId)}/release-keys`);
+    if (!info || !keys.ok || !keys.body.vendor || keys.body.vendor.keyId !== info.keyId) return showMsg(out, 'err', 'This gift is locked to your release key on another device (or a key file). Release it there, or with your auto-release engine.');
+    const pkg = g.release.releasePackage;
+    const base = pkg && pkg.unsigned_escrow_finish;
+    if (!base) return showMsg(out, 'err', 'The payout is not prepared yet. Refresh in a moment.');
+    if (Number.isInteger(g.gift.cancelAfter) && (g.gift.cancelAfter + RIPPLE_EPOCH) * 1000 - Date.now() < 10 * 60 * 1000) return showMsg(out, 'err', 'The refund window opens in less than 10 minutes, so a payout could fail and burn its fee. It was not prepared.');
+    let fulfillment;
+    try {
+      const key = await Kit.vendorDevice.unlock(); // passcode, fingerprint or Face ID
+      fulfillment = await Kit.recoverFulfillmentAsVendor({ kit: g, charityHalf: g.charityHalf, vendorPrivateKeyJwk: key,
+        expectedBinding: { condition: g.condition, needId: g.gift.needId, destination: g.gift.destination, destinationTag: g.gift.destinationTag, amountDrops: g.gift.amountDrops } });
+    } catch (e) {
+      return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The device unlock was cancelled. Tap “Release now” to try again.' : 'Could not open this payout on this device. Try again on the device that registered your release key.');
+    }
+    // xrpl.org EscrowFinish fee with a fulfillment: reference fee × (33 + fulfillment bytes ÷ 16), burned by the ledger.
+    const minFee = 10 * (33 + Math.floor(fulfillment.length / 2 / 16));
+    const tx = { ...base, Fulfillment: fulfillment.toUpperCase(), Fee: String(Math.max(minFee, Number(base.Fee) || 0)) };
+    const json = JSON.stringify(tx, null, 2);
+    out.innerHTML = `<div class="decide"><p><b>Your payout is unlocked on this device.</b> Sign and submit it with the wallet this gift pays (${esc(short(base.Account || g.gift.destination))}). It can only pay you. The network fee (${esc(tx.Fee)} drops) is burned by the ledger.</p>
+      <pre class="mono" tabindex="0" aria-label="Payout transaction to sign" style="white-space:pre-wrap;word-break:break-all;font-size:12px">${esc(json)}</pre>
+      <div class="btns"><button class="btn sm" type="button" data-copy>Copy</button><button class="btn sm" type="button" data-dl>Download file</button><button class="btn sm" type="button" data-check>I’ve submitted it: check the ledger</button></div><div data-msg aria-live="polite"></div></div>`;
+    out.querySelector('[data-copy]').addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(json).then(() => toast('Copied'), () => toast('Copy failed: select the text instead')); });
+    out.querySelector('[data-dl]').addEventListener('click', () => saveFile(`verichar-payout-${g.gift.destinationTag}.json`, json + '\n'));
+    out.querySelector('[data-check]').addEventListener('click', async () => {
+      const escrowId = g.release.escrow && g.release.escrow.id;
+      if (!escrowId) return undefined;
+      const c = await api(`/v1/deliveries/escrows/${escrowId}/check`, { method: 'POST', body: {} });
+      if (!c.ok) return showMsg(out.querySelector('[data-msg]'), 'err', errorText(c.body, c.status));
+      if (c.body.changed) { toast('Paid to you'); return loadQueue(); }
+      return showMsg(out.querySelector('[data-msg]'), 'warn', 'Still locked on the ledger. Submit it from your wallet, then check again.');
+    });
     return undefined;
   }
 
@@ -479,11 +662,21 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
     const when = new Date($('#deliveredAt').value);
     if (Number.isNaN(when.getTime()) || when.getTime() > Date.now() + 60000) return showMsg($('#proofMsg'), 'err', 'Choose when the order was delivered (not in the future).');
     $('#signProof').disabled = true;
-    const r = await api(`/v1/deliveries/escrows/${gift.escrow.id}/proofs`, { method: 'POST', body: { evidence: files.map((f) => ({ kind: f.kind, sha256: f.sha256 })), deliveredAt: when.toISOString() } });
+    // Delivery details (where, when, notes) become one more record: only its fingerprint is sent.
+    const where = $('#deliveredWhere').value.trim();
+    const note = $('#deliveredNote').value.trim();
+    const evidence = files.map((f) => ({ kind: f.kind, sha256: f.sha256 }));
+    let details = null;
+    if (where || note) {
+      details = JSON.stringify({ kind: 'verichar/delivery-details', v: 1, needId, escrowOwner: gift.escrow.owner, escrowSequence: gift.escrow.sequence, deliveredAt: when.toISOString(), location: where, note, recordedAt: new Date().toISOString() }, null, 2) + '\n';
+      const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(details));
+      evidence.push({ kind: 'other', sha256: Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, '0')).join('') });
+    }
+    const r = await api(`/v1/deliveries/escrows/${gift.escrow.id}/proofs`, { method: 'POST', body: { evidence, deliveredAt: when.toISOString() } });
     $('#signProof').disabled = false;
     if (!r.ok) return showMsg($('#proofMsg'), 'err', errorText(r.body, r.status));
     showMsg($('#proofMsg'), '', '');
-    const p = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, statement: r.body.statement, signer: r.body.signer, xaman: r.body.xaman, expiresAt: r.body.expiresAt };
+    const p = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, statement: r.body.statement, signer: r.body.signer, xaman: r.body.xaman, expiresAt: r.body.expiresAt, details };
     localStorage.setItem(SIGN_KEY, JSON.stringify(p));
     showSign(p);
     return undefined;
@@ -500,7 +693,8 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
        <div class="hash" tabindex="0" aria-label="Statement to sign">${esc(p.statement)}</div>
        <label class="f" style="margin-top:8px">Signature output (JSON)<textarea class="mono" id="manualSig" spellcheck="false" autocomplete="off"></textarea></label>
        <div class="btns" style="margin-top:8px"><button class="btn" type="button" id="finishM">Submit signature</button></div>
-      </details><div id="signMsg" aria-live="polite"></div></div>`;
+      </details>${p.details ? '<p class="note" style="margin-top:8px">Keep a copy of your delivery details. Its fingerprint is part of this proof. <button class="btn sm" type="button" id="dlDetails">Save delivery details</button></p>' : ''}<div id="signMsg" aria-live="polite"></div></div>`;
+    if ($('#dlDetails')) $('#dlDetails').addEventListener('click', () => saveFile(`verichar-delivery-details-${p.needId.slice(0, 8)}.json`, p.details));
     if ($('#finishX')) $('#finishX').addEventListener('click', () => finish(false));
     $('#finishM').addEventListener('click', () => finish(true));
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -537,9 +731,11 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
   const params = new URLSearchParams(location.search);
   const startNeed = params.get('need');
   const returned = params.get('sign');
+  const keyBack = params.get('key');
   if (startNeed && UUID_RE.test(startNeed)) {
     $('#needInput').value = startNeed;
     load(startNeed.toLowerCase()).then(() => {
+      if (keyBack) { history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase()); const k = readKeySign(); if (k && k.requestId === keyBack) finishKey(k, { attempts: 4 }); }
       if (!returned) return;
       history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase());
       const p = readSign();

@@ -57,6 +57,16 @@ for page in privacy terms; do
   mkdir -p "$dest/$page"
   cp "$root/$page.html" "$dest/$page/index.html"
 done
+# White paper clean URL: /whitepaper (render.yaml redirects it) plus this fallback page at
+# /whitepaper/ that sends readers to the canonical /verichar-whitepaper.html.
+mkdir -p "$dest/whitepaper"
+cat > "$dest/whitepaper/index.html" <<'WPEOF'
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>VeriChar white paper</title>
+<meta name="robots" content="noindex"><link rel="canonical" href="https://verichar.net/verichar-whitepaper.html">
+<meta http-equiv="refresh" content="0; url=/verichar-whitepaper.html"></head>
+<body><p>The VeriChar white paper is at <a href="/verichar-whitepaper.html">/verichar-whitepaper.html</a>.</p></body></html>
+WPEOF
 # Hard Questions, Straight Answers: clean URL /hurdles (directory index) plus /hurdles.html.
 cp "$root/hurdles.html" "$dest/hurdles.html"
 mkdir -p "$dest/hurdles"

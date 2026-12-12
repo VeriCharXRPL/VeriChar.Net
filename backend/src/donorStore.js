@@ -87,6 +87,7 @@ function keyFromRow(r) {
     signature: r.signature,
     attestation: r.attestation,
     keyProtection: r.key_protection,
+    signedBlob: r.signed_blob || null,
     registeredAt: iso(r.registered_at),
   };
 }
@@ -220,11 +221,11 @@ function createPgDonorStore({ pool } = {}) {
         if (rows.some((r) => r.key_id === record.keyId)) return { conflict: 'release_key_reused' };
         const inserted = await client.query(
           `INSERT INTO need_release_keys (need_id, role, key_id, public_key_jwk, signer_address, signer_public_key, signature,
-             attestation, key_protection, registered_at)
-           VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10) RETURNING *`,
+             attestation, key_protection, registered_at, signed_blob)
+           VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
           [record.needId, record.role, record.keyId, JSON.stringify(record.publicKeyJwk), record.signerAddress,
             record.signerPublicKey || null, record.signature || null, record.attestation || 'wallet_signature',
-            record.keyProtection || 'software', iso(nowMs)]
+            record.keyProtection || 'software', iso(nowMs), record.signedBlob || null]
         );
         return { key: keyFromRow(inserted.rows[0]), existing: false };
       });

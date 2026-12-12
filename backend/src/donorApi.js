@@ -31,6 +31,9 @@
  *   GET  /v1/custody/release-kits/:condition   a gift's sealed release kit and release state
  *   POST /v1/custody/release-kits/:condition/charity-half   { half, publicKey, signature } (charity wallet)
  *   GET  /v1/custody/release-queue?vendor=r... the vendor's linked gifts and their release state
+ *   POST /v1/custody/needs/:needId/release-keys  { role: 'vendor', publicKeyJwk, keyProtection?, via: 'xaman' }
+ *        vendor key from the browser: Xaman signs the key statement as an off-ledger SignIn memo
+ *   POST /v1/custody/release-key-requests/:id/finish   { requestSecret } record it once Xaman shows it signed
  *
  * A gift becomes a linked gift only when the validated ledger shows an EscrowCreate that
  * matches the need (its tag, vendor, amount, refund terms) and carries the condition the
@@ -38,13 +41,14 @@
  */
 
 const { NETWORK } = require('./config');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, randomBytes, createHash, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const { presentNeed } = require('./charityPortal');
 const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
 const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, ROLES, CONDITION_RE } = require('./releaseKit');
 const partyKeys = require('./partyKeys');
+const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
@@ -54,6 +58,7 @@ const ROUTES = {
   releaseKit: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})$/,
   charityHalf: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})\/charity-half$/,
   releaseKeys: new RegExp(`^/v1/custody/needs/(${UUID})/release-keys$`, 'i'),
+  keyRequestFinish: new RegExp(`^/v1/custody/release-key-requests/(${UUID})/finish$`, 'i'),
 };
 const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares'];
 const KEY_FIELDS = ['role', 'publicKeyJwk', 'publicKey', 'signature'];
@@ -62,6 +67,11 @@ const HALF_FIELDS = ['half', 'publicKey', 'signature'];
 // key is registered and its half posted without the charity handling any raw key.
 const DEVICE_KEY_FIELDS = ['role', 'publicKeyJwk', 'keyProtection'];
 const DEVICE_HALF_FIELDS = ['half'];
+// From the vendor page (vendor.html): the vendor's browser makes its release key and Xaman
+// signs the key statement (no command line, no raw signature handling).
+const XAMAN_KEY_FIELDS = ['role', 'publicKeyJwk', 'keyProtection', 'via'];
+const KEY_REQUEST_TTL_MS = 10 * 60_000;
+const KEY_REQUEST_MEMO_TYPE = 'verichar/release-key';
 const hasBearer = (request) => /^Bearer\s+\S+/i.test(String(request.headers.authorization || ''));
 const TX_HASH_RE = /^[0-9A-Fa-f]{64}$/;
 const STARTS_PER_MINUTE = 20;
@@ -90,6 +100,7 @@ function createDonorRoutes({
   xamanClient = null,
   now = Date.now,
   donorPortalUrl = 'https://verichar.net/donate',
+  vendorPortalUrl = 'https://verichar.net/vendor',
   charityAuth = null,
 }) {
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
@@ -100,6 +111,7 @@ function createDonorRoutes({
     role: k.role, keyId: k.keyId, publicKeyJwk: k.publicKeyJwk, signerAddress: k.signerAddress,
     signerPublicKey: k.signerPublicKey, signature: k.signature, attestation: k.attestation || 'wallet_signature',
     keyProtection: k.keyProtection || 'software', registeredAt: k.registeredAt,
+    ...(k.signedBlob ? { signedBlob: k.signedBlob } : {}),
   } : null);
 
   /**
@@ -447,6 +459,7 @@ function createDonorRoutes({
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
     if (hasBearer(request)) return handleDeviceKeyRegister(request, response, needId, body);
+    if (body.via === 'xaman') return handleVendorKeyXamanStart(response, needId, body);
     if (Object.keys(body).some((k) => !KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     if (!ROLES.includes(body.role)) return sendJson(response, 400, { error: 'invalid_role' });
     if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
@@ -477,6 +490,103 @@ function createDonorRoutes({
     if (out.conflict) return sendJson(response, 409, { error: out.conflict });
     if (!out.existing) await deliveryStore.logNeedEvent(needId, 'release_key_registered', address, 'wallet', { role: body.role, keyId: statement.keyId }, now());
     return sendJson(response, out.existing ? 200 : 201, { network: NETWORK, key: publicKeyView(out.key), statement });
+  }
+
+  // Vendor key from the browser, signed with Xaman. Pending requests live only in memory for
+  // ten minutes (a restart means "start again"); nothing secret is kept: the request secret
+  // is stored as a hash, and the key is public.
+  const keyRequests = new Map();
+  const sha256 = (v) => createHash('sha256').update(v).digest();
+  function pruneKeyRequests(nowMs) {
+    for (const [id, r] of keyRequests) if (r.expiresAtMs <= nowMs) keyRequests.delete(id);
+    while (keyRequests.size > 500) keyRequests.delete(keyRequests.keys().next().value);
+  }
+
+  /** Start: the vendor's browser sends its PUBLIC release key; Xaman will sign the key statement. */
+  async function handleVendorKeyXamanStart(response, needId, body) {
+    if (Object.keys(body).some((k) => !XAMAN_KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    if (body.role !== 'vendor') return sendJson(response, 400, { error: 'invalid_role' });
+    if (body.keyProtection !== undefined && !['software', 'device_webauthn'].includes(body.keyProtection)) return sendJson(response, 400, { error: 'invalid_key_protection' });
+    if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
+    if (!xamanClient) return sendJson(response, 503, { error: 'xaman_not_configured' });
+    let jwk;
+    try {
+      jwk = publicJwk(body.publicKeyJwk);
+    } catch {
+      return sendJson(response, 400, { error: 'invalid_release_key' });
+    }
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    const existing = (await donorStore.getReleaseKeys(needId)) || {};
+    if (existing.vendor) {
+      return existing.vendor.keyId === partyKeys.keyIdFor(jwk)
+        ? sendJson(response, 200, { network: NETWORK, key: publicKeyView(existing.vendor), alreadyRegistered: true })
+        : sendJson(response, 409, { error: 'release_key_already_registered' });
+    }
+    const statement = partyKeys.keyStatement({ needId, role: 'vendor', address: loaded.need.vendorAddress, publicKeyJwk: jwk });
+    const message = canonicalize(statement);
+    const nowMs = now();
+    pruneKeyRequests(nowMs);
+    if (!starts.hit('start', STARTS_PER_MINUTE).allowed) return sendJson(response, 429, { error: 'donor_busy' });
+    const id = randomUUID();
+    const secret = randomBytes(32).toString('hex');
+    let created;
+    try {
+      const back = new URL(vendorPortalUrl);
+      back.searchParams.set('need', needId);
+      back.searchParams.set('key', id);
+      created = await xamanClient.createSignIn({
+        message, memoType: KEY_REQUEST_MEMO_TYPE, returnUrl: back.toString(),
+        instruction: 'Register your VeriChar release key for this order. This sends nothing and costs nothing.',
+      });
+    } catch {
+      return sendJson(response, 503, { error: 'xaman_unavailable' });
+    }
+    keyRequests.set(id, {
+      needId, statement, message, jwk, keyProtection: body.keyProtection || 'software',
+      payloadUuid: String(created.uuid || '').toLowerCase(), secretHash: sha256(secret), expiresAtMs: nowMs + KEY_REQUEST_TTL_MS,
+    });
+    return sendJson(response, 201, {
+      network: NETWORK, requestId: id, requestSecret: secret, statement,
+      expiresAt: new Date(nowMs + KEY_REQUEST_TTL_MS).toISOString(),
+      xaman: { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl },
+    });
+  }
+
+  /** Finish: record the vendor key once Xaman shows the vendor address signed its statement. */
+  async function handleVendorKeyXamanFinish(request, response, requestId) {
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    pruneKeyRequests(now());
+    const rec = keyRequests.get(requestId);
+    if (!rec) return sendJson(response, 410, { error: 'signature_request_expired' });
+    const given = typeof body.requestSecret === 'string' && /^[0-9a-f]{64}$/.test(body.requestSecret) ? sha256(body.requestSecret) : null;
+    if (!given || !timingSafeEqual(given, rec.secretHash)) return sendJson(response, 403, { error: 'invalid_request_secret' });
+    let payload;
+    try {
+      payload = await xamanClient.getPayload(rec.payloadUuid);
+    } catch {
+      return sendJson(response, 503, { error: 'xaman_unavailable' });
+    }
+    const result = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
+    if (result.state === 'pending') return sendJson(response, 202, { state: 'waiting_for_signature' });
+    if (result.state === 'rejected' || result.state === 'expired') {
+      keyRequests.delete(requestId);
+      return sendJson(response, 409, { error: result.state === 'rejected' ? 'signature_declined' : 'signature_request_expired' });
+    }
+    if (result.state !== 'signed') return sendJson(response, 400, { error: 'key_statement_invalid', reason: result.reason });
+    if (result.address !== rec.statement.address) return sendJson(response, 403, { error: 'wrong_wallet', expected: rec.statement.address });
+    const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
+    if (!blob.valid) return sendJson(response, 400, { error: 'key_statement_invalid', reason: blob.reason });
+    const out = await donorStore.registerReleaseKey({
+      needId: rec.needId, role: 'vendor', keyId: rec.statement.keyId, publicKeyJwk: rec.jwk, signerAddress: rec.statement.address,
+      signerPublicKey: blob.publicKey, signature: blob.signature, signedBlob: String(payload.response.hex).toUpperCase(),
+      attestation: 'xaman_signin_memo', keyProtection: rec.keyProtection,
+    }, now());
+    keyRequests.delete(requestId);
+    if (out.conflict) return sendJson(response, 409, { error: out.conflict });
+    if (!out.existing) await deliveryStore.logNeedEvent(rec.needId, 'release_key_registered', rec.statement.address, 'wallet', { role: 'vendor', keyId: rec.statement.keyId, attestation: 'xaman_signin_memo' }, now());
+    return sendJson(response, out.existing ? 200 : 201, { network: NETWORK, key: publicKeyView(out.key), statement: rec.statement });
   }
 
   /**
@@ -591,6 +701,11 @@ function createDonorRoutes({
         if (request.method === 'GET') return await handleReleaseKeysRead(response, keysMatch[1].toLowerCase()), true;
         if (request.method === 'POST') return await handleReleaseKeyRegister(request, response, keysMatch[1].toLowerCase()), true;
         return methodNotAllowed(response, 'GET, POST'), true;
+      }
+      const keyReqMatch = ROUTES.keyRequestFinish.exec(path);
+      if (keyReqMatch) {
+        if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+        return await handleVendorKeyXamanFinish(request, response, keyReqMatch[1].toLowerCase()), true;
       }
       if (path === '/v1/custody/release-queue') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;

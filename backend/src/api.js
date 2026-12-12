@@ -68,6 +68,7 @@ const {
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
+const { publicBioView } = require('./charityBio');
 const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
 const { createDonorRoutes } = require('./donorApi');
@@ -481,6 +482,22 @@ function createApiServer({
         return sendJson(response, 200, { charities });
       } catch {
         console.error('Public charity directory request failed.');
+        return sendJson(response, 503, { error: 'application_service_unavailable' });
+      }
+    }
+
+    // Charity bio page data (donate.html?charity=<id>): public text, an area-only location for
+    // charities that chose it (never a street address then), and a Google Maps link (charityBio.js).
+    const bioMatch = /^\/v1\/public\/charities\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(url.pathname);
+    if (bioMatch) {
+      if (request.method !== 'GET') return sendJson(response, 405, { error: 'method_not_allowed' }, { allow: 'GET' });
+      try {
+        const row = typeof applicationStore.getPublicCharity === 'function'
+          ? await applicationStore.getPublicCharity(bioMatch[1].toLowerCase()) : null;
+        if (!row) return sendJson(response, 404, { error: 'charity_not_found' });
+        return sendJson(response, 200, { network: NETWORK, charity: publicBioView(row) });
+      } catch {
+        console.error('Public charity bio request failed.');
         return sendJson(response, 503, { error: 'application_service_unavailable' });
       }
     }

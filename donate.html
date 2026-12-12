@@ -142,6 +142,7 @@ ol.guide li::marker,ol.nums li::marker{color:var(--champ);font-weight:600}
 ol.guide b{color:var(--ink)}
 .qrbox{display:grid;place-items:center;padding:12px;background:#fff;border-radius:14px;width:max-content;margin:4px 0}
 .qrbox img{display:block;width:220px;height:220px}
+.qrbox svg{display:block;width:200px;height:200px}
 .turnstile{margin-top:12px;min-height:65px}
 .only-mobile{display:none}
 @media (hover:none) and (pointer:coarse){.only-desktop{display:none!important}.only-mobile{display:list-item}}
@@ -259,11 +260,23 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
    </div>
    <label class="f" id="acctWrap">Your XRPL Testnet address <small id="acctHint">Optional with Xaman. Saved on this device so you can follow your gift.</small>
     <input id="acct" autocomplete="off" spellcheck="false" placeholder="r…" inputmode="text"></label>
+   <div class="msg" role="note" id="reserveNote" style="margin-top:14px"><b>Have a little extra XRP ready.</b> While your gift is locked, the XRP Ledger sets aside <b>0.2 XRP</b> of your own wallet as the owner reserve for this escrow (0.2 XRP for each gift that is still locked). It never leaves your wallet and is freed when the gift is paid to the vendor or returned to you. Each transaction also burns a tiny network fee (about 0.00001 XRP): the ledger destroys it, so no one, including VeriChar, receives it. So your wallet needs the gift amount, plus 0.2 XRP, plus the fee, on top of its base reserve. <a href="https://xrpl.org/docs/concepts/accounts/reserves" target="_blank" rel="noopener noreferrer">About reserves on xrpl.org<span class="sr"> (opens in a new tab)</span></a> · <a href="https://xrpl.org/docs/concepts/transactions/transaction-cost" target="_blank" rel="noopener noreferrer">About network fees<span class="sr"> (opens in a new tab)</span></a></div>
    <div class="btns" style="margin-top:14px"><button class="btn gold big" type="button" id="prepare">Prepare my gift</button></div>
    <p class="note" style="margin-top:10px">The gift is held for you for a few minutes while you sign, so no one else can give the same item at the same time.</p>
    <div id="giveMsg" aria-live="polite"></div>
    <div id="signArea"></div>
   </div>
+ </section>
+
+ <section class="view" id="bioView" hidden aria-labelledby="bioName">
+  <div class="card">
+   <button class="linkbtn" type="button" id="bioBack">← All needs</button>
+   <p class="eyebrow" style="margin-top:10px">Verified charity · Testnet</p>
+   <h2 id="bioName" tabindex="-1">Charity</h2>
+   <div id="bioMsg" aria-live="polite"></div>
+   <div id="bioBody"></div>
+  </div>
+  <div class="needcards" id="bioNeeds" style="margin-top:16px"></div>
  </section>
 
  <section class="view" id="mineView" role="tabpanel" aria-labelledby="tabMine" hidden>
@@ -286,7 +299,9 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
 <footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20donor">VeriChar@proton.me</a></div></footer>
 
 <!-- The release kit runs on your device: it makes this gift's release lock and seals its secret for this need's vendor and charity (own-oracle model). Source: backend/src/releaseKit.js. -->
-<script src="/assets/verichar-release-kit.js" integrity="sha384-mCYCCk3eH74gJc5nxGrWTyQC9yIQTM4okOF8oU+x6uAPlyrAMAbO7nlDT1Lg5AMf"></script>
+<!-- QR codes for charity pages are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
+<script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-GZgebk71z0E6N01G65/hTPnNroESCv/3E6e5wBucoMV9MjF0rQ5cHLSJEI2Noo4N"></script>
 <script id="vc-donate">
 (function () {
   'use strict';
@@ -296,6 +311,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     const override = new URLSearchParams(location.search).get('api');
     if (override && /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(override)) API = override;
   }
+  const DEFAULT_TITLE = document.title;
   const PENDING_KEY = 'verichar.donorGift.v1';
   const ACCOUNT_KEY = 'verichar.donorAccount.v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -371,7 +387,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     const needs = which === 'needs';
     $('#tabNeeds').setAttribute('aria-selected', String(needs)); $('#tabNeeds').tabIndex = needs ? 0 : -1;
     $('#tabMine').setAttribute('aria-selected', String(!needs)); $('#tabMine').tabIndex = needs ? -1 : 0;
-    $('#needsView').hidden = !needs; $('#mineView').hidden = needs; $('#giveView').hidden = true;
+    $('#needsView').hidden = !needs; $('#mineView').hidden = needs; $('#giveView').hidden = true; $('#bioView').hidden = true;
   }
   $('#tabNeeds').addEventListener('click', () => selectTab('needs'));
   $('#tabMine').addEventListener('click', () => { selectTab('mine'); const a = store.get(ACCOUNT_KEY); if (a && !$('#mineAcct').value) { $('#mineAcct').value = a; loadMine(a); } });
@@ -392,7 +408,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     return `<article class="needcard" aria-labelledby="n-${esc(n.id)}">
       <span class="chip cy">Testnet</span> <span class="chip ch">Gift tag <span class="tag">${esc(n.destinationTag)}</span></span>
       <h4 id="n-${esc(n.id)}">${esc(n.quantity)} × ${esc(n.item)}</h4>
-      <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · delivered by ${esc(n.vendor.name)}</p>
+      <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · delivered by ${esc(n.vendor.name)}${n.charity && n.charity.id ? ` · <a href="/donate?charity=${esc(n.charity.id)}" data-bio="${esc(n.charity.id)}">About this charity<span class="sr">: ${esc(n.charity.name || '')}</span></a>` : ''}</p>
       ${n.description ? `<p>${esc(n.description)}</p>` : ''}
       <div class="amt">${xrpFmt(n.totalXrp)}</div>
       <div class="meta"><span class="chip">Refund window: ${esc(n.cancelAfterDays)} days</span><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span></div>
@@ -410,6 +426,8 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     return undefined;
   }
   $('#needList').addEventListener('click', (e) => {
+    const bio = e.target.closest('[data-bio]');
+    if (bio) { e.preventDefault(); history.pushState(null, '', '/donate?charity=' + bio.getAttribute('data-bio')); openBio(bio.getAttribute('data-bio')); return; }
     const b = e.target.closest('[data-give]');
     if (b) openGive(b.getAttribute('data-give'));
   });
@@ -431,7 +449,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
   function openGive(id) {
     current = needs.find((n) => n.id === id);
     if (!current) return;
-    $('#needsView').hidden = true; $('#mineView').hidden = true; $('#giveView').hidden = false;
+    $('#needsView').hidden = true; $('#mineView').hidden = true; $('#bioView').hidden = true; $('#giveView').hidden = false;
     $('#giveNeed').innerHTML = `<p class="note">For ${esc(current.charity && current.charity.name ? current.charity.name : 'a verified charity')}</p>
       <h3 style="margin-top:4px">${esc(current.quantity)} × ${esc(current.item)} · ${xrpFmt(current.totalXrp)}</h3>
       <div class="terms"><div><span>Paid only to</span><b>${esc(current.vendor.name)}</b><small class="note mono">${esc(short(current.vendor.address))}</small></div>
@@ -498,8 +516,10 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
       $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
         <ol class="nums"><li class="only-desktop">Scan this code with the Xaman app on your phone.</li><li class="only-mobile">Tap “Open Xaman”.</li><li>Check the amount, the vendor, and the gift tag, then slide to sign. Xaman sends it to the ledger from your phone.</li></ol>
         <div class="qrbox only-desktop"><img src="${esc(p.xaman.qrUrl)}" alt="QR code: scan with Xaman to sign your gift"></div>
-        <div class="btns"><a class="btn gold big" href="${esc(p.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="finishBtn">I’ve signed, continue</button></div>${held}</div>
+        <div class="btns"><a class="btn gold big" href="${esc(p.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="finishBtn">I’ve signed, continue</button></div>${held}
+        <p class="note">This page moves on by itself as soon as you sign. Xaman is set to the XRPL Testnet for this gift.</p></div>
         <div id="finishMsg" aria-live="polite"></div>`;
+      watchXaman(p);
     } else {
       const json = JSON.stringify(p.unsignedTx, null, 2);
       $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in your wallet</div>
@@ -515,6 +535,66 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     }
     $('#finishBtn').addEventListener('click', () => finish(p, {}));
   }
+
+  // Xaman's read-only status socket (wss://xumm.app, allowed by the site CSP) tells this page
+  // when the gift was signed, so the donor does not have to come back and tap anything. The
+  // ledger is still the only source of truth: finish() asks VeriChar to read it.
+  let xamanWs = null;
+  function watchXaman(p) {
+    if (xamanWs) { try { xamanWs.close(); } catch (e) { /* closed */ } xamanWs = null; }
+    const url = p.xaman && p.xaman.websocketUrl;
+    if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') return;
+    let ws;
+    try { ws = new WebSocket(url); } catch (e) { return; }
+    xamanWs = ws;
+    ws.onmessage = (ev) => {
+      let m = null;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m || typeof m !== 'object') return;
+      if (m.opened === true) showMsg($('#finishMsg') || $('#giveMsg'), 'warn', 'Opened in Xaman. Check the amount, the vendor, and the gift tag, then slide to sign.');
+      if (m.expired === true) { ws.close(); showMsg($('#finishMsg') || $('#giveMsg'), 'err', STATE_TEXT.expired); }
+      if (typeof m.signed === 'boolean') { ws.close(); if (document.body.contains($('#finishBtn'))) finish(p, { attempts: 6 }); }
+    };
+    ws.onclose = () => { if (xamanWs === ws) xamanWs = null; };
+  }
+
+  // ---------------------------------------------------------------- charity page
+  // /donate?charity=<id>: who the charity is, where it works (area only when it asked for that,
+  // for example a domestic violence shelter), a Google Maps link, a QR code to share this page
+  // (drawn on this device), and its open needs.
+  function qrSvg(text) {
+    if (typeof window.qrcode !== 'function') return '';
+    try {
+      const q = window.qrcode(0, 'M'); q.addData(text); q.make();
+      return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true, alt: { text: 'QR code that opens this charity page' } });
+    } catch (e) { return ''; }
+  }
+  async function openBio(id) {
+    $('#needsView').hidden = true; $('#mineView').hidden = true; $('#giveView').hidden = true; $('#bioView').hidden = false;
+    $('#bioBody').innerHTML = '<div class="empty"><b>Loading…</b></div>'; $('#bioNeeds').innerHTML = ''; showMsg($('#bioMsg'), '', '');
+    const r = await api('/v1/public/charities/' + encodeURIComponent(id));
+    if (!r.ok) { $('#bioBody').innerHTML = ''; $('#bioName').textContent = 'Charity'; return showMsg($('#bioMsg'), 'err', r.status === 404 ? 'This charity page was not found. The charity may not be listed right now.' : errorText(r.body, r.status)); }
+    const c = r.body.charity;
+    const pageUrl = location.origin + c.pagePath;
+    $('#bioName').textContent = c.name || 'Verified charity';
+    document.title = (c.name || 'Charity') + ' · VeriChar';
+    const loc = c.location;
+    const where = loc ? `<p class="note"><b>Where</b> ${esc(loc.place)}${loc.areaOnly ? ' <span class="chip">Area only</span><br><small>This charity keeps its exact address private for the safety of the people it serves.</small>' : ''}</p>` : '';
+    const map = c.mapsUrl ? `<a class="btn" href="${esc(c.mapsUrl)}" target="_blank" rel="noopener noreferrer">${loc && loc.areaOnly ? 'See the area on Google Maps' : 'Open in Google Maps'}<span class="sr"> (opens in a new tab)</span></a>` : '';
+    const svg = qrSvg(pageUrl);
+    $('#bioBody').innerHTML = `${c.summary ? `<p>${esc(c.summary)}</p>` : ''}${c.about ? `<p>${esc(c.about)}</p>` : ''}${where}
+      ${c.website ? `<p class="note"><a href="${esc(c.website)}" target="_blank" rel="noopener noreferrer">${esc(c.website)}<span class="sr"> (opens in a new tab)</span></a></p>` : ''}
+      <div class="btns" style="margin-top:10px">${map}<button class="btn" type="button" id="bioCopy">Copy page link</button></div>
+      ${svg ? `<figure style="margin:16px 0 0"><div class="qrbox">${svg}</div><figcaption class="note">Scan to open this page. Print it or share it.</figcaption></figure>` : ''}`;
+    $('#bioCopy').addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(pageUrl).then(() => toast('Link copied'), () => toast('Copy failed: ' + pageUrl)); });
+    if (!needs.length) await loadNeeds();
+    const mineNeeds = needs.filter((n) => n.charity && n.charity.id === c.id);
+    $('#bioNeeds').innerHTML = mineNeeds.length ? mineNeeds.map(needCard).join('') : '<div class="empty"><b>No open needs right now</b>Please check back soon.</div>';
+    $('#bioName').focus();
+    return undefined;
+  }
+  $('#bioBack').addEventListener('click', () => { history.pushState(null, '', location.pathname); document.title = DEFAULT_TITLE; selectTab('needs'); });
+  $('#bioNeeds').addEventListener('click', (e) => { const b = e.target.closest('[data-give]'); if (b) openGive(b.getAttribute('data-give')); });
 
   function download(name, text) {
     const a = document.createElement('a');
@@ -627,7 +707,13 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
   const params = new URLSearchParams(location.search);
   const back = params.get('gift');
   const acctParam = params.get('account');
+  const charityParam = params.get('charity');
+  window.addEventListener('popstate', () => {
+    const c = new URLSearchParams(location.search).get('charity');
+    if (c && UUID_RE.test(c)) openBio(c.toLowerCase()); else { document.title = DEFAULT_TITLE; selectTab('needs'); }
+  });
   loadNeeds().then(() => {
+    if (charityParam && UUID_RE.test(charityParam)) { openBio(charityParam.toLowerCase()); return; }
     const p = store.get(PENDING_KEY);
     if (back && UUID_RE.test(back)) {
       history.replaceState(null, '', location.pathname);
