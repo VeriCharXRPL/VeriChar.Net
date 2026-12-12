@@ -42,12 +42,12 @@ describe('account security: recovery, regeneration and concurrency', () => {
     return s.token;
   }
 
-  it('mandatory 2FA covers charity, vendor and enterprise; donors are optional', async () => {
-    for (const role of ['charity', 'vendor', 'enterprise', 'donor']) {
+  it('mandatory 2FA covers charity, vendor, enterprise and clinician; donors are optional', async () => {
+    for (const role of ['charity', 'vendor', 'enterprise', 'clinician', 'donor']) {
       const s = await walletSession(base, role, xrpl.Wallet.generate());
       assert.equal(s.secondFactor.required, role !== 'donor', role);
     }
-    assert.deepEqual([...sec.GATED_ROLES].sort(), ['charity', 'enterprise', 'vendor']);
+    assert.deepEqual([...sec.GATED_ROLES].sort(), ['charity', 'clinician', 'enterprise', 'vendor']);
   });
 
   it('two parallel requests cannot use the same TOTP step', async () => {

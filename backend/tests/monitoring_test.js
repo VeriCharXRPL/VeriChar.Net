@@ -56,7 +56,7 @@ describe('monitoring: evaluateOperationalStatus', () => {
     assert.equal(body.guardrails.compliance_mainnet_closed, true);
     assert.equal(body.guardrails.product_doors, '403 compliance_closed');
     assert.equal(body.guardrails.signing_seed_endpoints, 'none');
-    assert.ok(body.warnings.some((w) => w.startsWith('mainnet_not_ready: 11 ')));
+    assert.ok(body.warnings.some((w) => w.startsWith('mainnet_not_ready: 21 '))); // 11 operations + 10 care counsel gates
     assertNoSecretValues(body);
   });
 
@@ -270,7 +270,7 @@ describe('Mainnet readiness stays honest about the new operations work', () => {
     }
     const readiness = evaluateMainnetReadiness();
     assert.equal(readiness.ready_for_mainnet, false);
-    assert.equal(readiness.summary.pending_signoff, 11);
+    assert.equal(readiness.summary.pending_signoff, 21); // 11 operations + 10 care counsel gates (pending_signoff)
   });
 
   it('ships the incident runbook and the legal and audit briefing', () => {
