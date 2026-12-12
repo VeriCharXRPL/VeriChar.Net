@@ -6,7 +6,7 @@
 
 **Brianne Salato — Founder & Architect**
 
-VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XRPL). A donor's gift is locked in a native XRPL conditional escrow that pays a vendor for a specific listed need. Funds release only after the invoice and proof of delivery check out, and they are refundable to the donor if that never happens. The charity never freely controls the cash, and VeriChar never holds funds, keys, or fulfillments.
+VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XRPL). A donor's gift is locked in a native XRPL conditional escrow that pays a vendor for a specific listed need. Funds release only after the invoice and proof of delivery check out, and they are refundable to the donor if that never happens. Charities never receive or hold the funds, and VeriChar never touches funds or holds keys or fulfillments.
 
 > **Status: XRPL Testnet prototype.** No real donations, no Mainnet funds. Mainnet is disabled in source (the fail-closed `NETWORK` switch in `backend/src/config.js` defaults to `testnet`, rejects any unknown value, and refuses `NETWORK=mainnet` unless `MAINNET_ENABLED=true` is also set; `XRPL_WS_URL` must be on the active network's allowlist, and the product "doors" in `backend/src/compliance.js` are closed). The public site's giving flow is a simulation. **No independent security audit has been completed yet.** Scope packet: [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md).
 
@@ -31,12 +31,15 @@ VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XR
 ## How it works
 
 1. **A charity lists a need** (for example, a specific purchase from a specific vendor). Charities and vendors are screened against official public records: IRS EO BMF, Publication 78, IRS auto-revocation list, OFAC SDN, SAM.gov exclusions. Passing organizations can receive an XLS-70 on-ledger credential.
-2. **The donor locks funds from their own wallet.** The donor signs an `EscrowCreate` in their own wallet (for example, Xaman). It has a fixed vendor `Destination`, a PREIMAGE-SHA-256 `Condition`, and a mandatory `CancelAfter`. VeriChar only builds the *unsigned* request.
-3. **Proof is verified.** Two independent oracles, not operated by VeriChar, confirm the itemized invoice and proof of delivery.
-4. **Release.** The escrow fulfillment is sealed and its key is split between the oracles, so neither can recover it alone. When both confirm, they recover it and submit `EscrowFinish`, and funds go straight to the vendor.
-5. **Refund.** If release never happens, anyone can submit `EscrowCancel` once `CancelAfter` has passed, and the XRP can only return to the donor. An expired escrow stays in the ledger, and the donor's funds and owner reserve stay locked, until someone actually submits that `EscrowCancel` ([XRPL escrow documentation](https://xrpl.org/docs/concepts/payment-types/escrow)). `backend/src/escrowAutoCancel.js` provides the sweeper that submits it.
+2. **The donor's browser makes the condition and seals the vault (Plan v8).** It creates a random 32-byte preimage and its PREIMAGE-SHA-256 `Condition` and seals the fulfillment automatically into the vault. The vault is an off-ledger cryptographic fulfillment vault: the sealed AES-256-GCM envelope plus two encrypted halves of its key (2-of-2), published as the gift's **release kit**. It holds data, never funds, and is not an XRPL `SingleAssetVault` (XLS-65). One half is encrypted to the vendor's release key; the other to the charity's device-bound key, which unlocks with the device's passcode, fingerprint, or Face ID, so charities never handle crypto or raw keys.
+3. **The donor locks funds from their own wallet.** The donor signs an `EscrowCreate` in their own wallet (for example, Xaman) with the vendor as `Destination`, the need's own unique, non-zero `DestinationTag`, the vault's `Condition`, and a mandatory `CancelAfter`. VeriChar only builds the *unsigned* request. Each need keeps its own escrow, tag, and expiry.
+4. **Vendor delivers, charity confirms.** The vendor submits signed delivery proof and metadata (SHA-256 fingerprints only; files never leave the vendor), and the charity confirms receipt on its verified device. Neither is VeriChar.
+5. **Automatic release.** After the charity confirms, its browser re-locks the charity half to the vendor's key and posts only ciphertext. The vendor's auto-release engine, on the vendor's own machine, recovers the fulfillment, checks it against the on-ledger `Condition`, and submits `EscrowFinish` from the vendor's wallet (the vendor pays the network fee), so funds settle directly to the vendor. VeriChar's server never sees the fulfillment and never submits. (An XRPL escrow never finishes by itself; some account must submit `EscrowFinish`. "Automatic" means no manual release step, not that VeriChar can release or redirect funds.)
+6. **Refund.** If release never happens, anyone can submit `EscrowCancel` once `CancelAfter` has passed, and the XRP can only return to the donor. An expired escrow stays in the ledger, and the donor's funds and owner reserve stay locked, until someone actually submits that `EscrowCancel` ([XRPL escrow documentation](https://xrpl.org/docs/concepts/payment-types/escrow)). `backend/src/escrowAutoCancel.js` provides the sweeper that submits it.
 
-Steps 2, 4, and 5 are implemented and exercised against live XRPL Testnet in CI. Step 3's verification logic (`backend/src/oracle.js`) is a **fail-closed stub** today: it never approves a release.
+**Network fees.** Every XRPL transaction destroys a small amount of XRP (10 drops for most transactions; for an `EscrowFinish` with a fulfillment, 10 × (33 + floor(fulfillment bytes / 16)) drops, condition bytes not counted, so 350 drops for a 36-byte fulfillment). xrpl.org: "The transaction cost is not paid to any party: the XRP is irrevocably destroyed" ([Transaction Cost](https://xrpl.org/docs/concepts/transactions/transaction-cost)). None of it goes to VeriChar, which charges no platform fee. Each open escrow also locks 0.2 XRP of the donor's owner reserve (on top of the 1 XRP base reserve) until it is finished or canceled ([Reserves](https://xrpl.org/docs/concepts/accounts/reserves)).
+
+**Status.** Testnet only. The donor's own `EscrowCreate`, per-need gift tags, the donor-device release kit, vendor proof and charity confirmation, the charity re-lock, the vendor's auto-release engine, and the refund sweep are implemented and tested on XRPL Testnet. **No release-condition pool, ever** (migration 009 drops the Stage 5 table; its routes and scope are gone). The rule book in `oracle-rules/` is a draft and is not in force. The separate oracle verification module (`backend/src/oracle.js`) is a fail-closed stub that never approves a release.
 
 ## System architecture
 
@@ -48,7 +51,7 @@ Steps 2, 4, and 5 are implemented and exercised against live XRPL Testnet in CI.
  (e.g. Xaman)            │                 Condition, CancelAfter)     │
                          │       │                                     │
                          │       ├── EscrowFinish + Fulfillment ──▶ Vendor
-                         │       │     (multi-signed by oracle A + B)  │
+                         │       │     (vendor engine, after relock)   │
                          │       └── EscrowCancel after CancelAfter ─▶ Donor
                          │                                             │
                          │  XLS-70 Credentials · DepositAuth ·         │
@@ -57,12 +60,12 @@ Steps 2, 4, and 5 are implemented and exercised against live XRPL Testnet in CI.
                                      │ read-only          │ sign & submit
                                      │                    │
  ┌───────────────────────┐   ┌───────┴────────────┐   ┌───┴──────────────────────┐
- │ verichar.net          │──▶│ api.verichar.net   │   │ Independent oracles A, B │
- │ static site (Render)  │   │ Node.js API        │   │ - each holds 1 key share │
- │ - waitlist form       │   │ (Render)           │   │ - 2-of-2 signer list on  │
- │   + Turnstile         │   │ - unsigned tx      │   │   release account        │
- │ - public directory    │   │   builders only    │   │ - recover fulfillment    │
- │ - enterprise portal   │   │ - reviewer API     │   │   only together          │
+ │ verichar.net          │──▶│ api.verichar.net   │   │ Plan v8 key halves       │
+ │ static site (Render)  │   │ Node.js API        │   │ - vendor: 1 encrypted    │
+ │ - waitlist form       │   │ (Render)           │   │   half                   │
+ │   + Turnstile         │   │ - unsigned tx      │   │ - charity device: 1 half │
+ │ - public directory    │   │   builders only    │   │ - open only together,    │
+ │ - enterprise portal   │   │ - reviewer API     │   │   then auto EscrowFinish │
  └───────────────────────┘   │ - never signs,     │   └──────────────────────────┘
                              │   never submits    │
                              └───────┬────────────┘
@@ -82,7 +85,7 @@ Steps 2, 4, and 5 are implemented and exercised against live XRPL Testnet in CI.
 | API | Node.js `node:http` (no framework), CommonJS | `backend/src/server.js`, `backend/src/api.js` |
 | Ledger access | `xrpl` (xrpl.js), Testnet host allowlist | `backend/src/config.js`, `backend/src/client.js` |
 | Escrow and conditions | PREIMAGE-SHA-256 conditional escrow | `backend/src/escrow.js`, `backend/src/condition.js`, `backend/src/escrowAutoCancel.js` |
-| Release custody | 2-of-2 multisig release account; AES-256-GCM sealed fulfillment with threshold-split key | `backend/src/multisig.js`, `backend/src/fulfillmentCustody.js` |
+| Release sealing (Testnet) | Donor-device release kit (envelope v3, 2-of-2 shares to the vendor key and the charity's device-bound key); vendor auto-release engine; 2-of-2 multisig release account helper | `backend/src/releaseKit.js`, `releaseEngine.js`, `partyKeys.js`, `oracleKeys.js`, `multisig.js`, `fulfillmentCustody.js` |
 | Verification | Public-registry screening, XLS-70 credentials, wallet-ownership proof, vendor release gate | `backend/src/publicRegistryCheck.js`, `credentialLifecycle.js`, `walletProof.js`, `vendorVerification.js`, `vendorRegistryCheck.js` |
 | Storage | PostgreSQL, parameterized SQL, idempotent migrations | `backend/src/applicationStore.js`, `backend/migrations/` |
 | Hosting | Render Blueprint (static site and web service) | `render.yaml` |
@@ -94,10 +97,11 @@ Steps 2, 4, and 5 are implemented and exercised against live XRPL Testnet in CI.
 |---|---|---|
 | Donor funds | Donor's wallet, then the XRPL escrow object | None. VeriChar builds an unsigned `EscrowCreate` only. |
 | Donor and oracle private keys / seeds | Their owners | None. No API route accepts, stores, or returns a seed or private key. Secret-named fields are rejected. |
-| Escrow fulfillment (the release secret) | Generated by the party creating the condition; sealed; key split between oracles | None. VeriChar never needs the key, the shares, or the fulfillment. |
-| Release authorization | Both independent oracles (`SignerQuorum` 2, master key disabled) | Not a signer. The signer-list builder refuses any address passed in `excludedAccounts`, which is meant for VeriChar's own addresses. |
+| Escrow fulfillment (the release secret) | Plan v8: generated in the donor's browser and sealed into the vault; one encrypted key half held by the vendor, the other bound to the charity's verified device | None. VeriChar never generates, receives, or stores the fulfillment, the sealing key, or a readable key half. |
+| Release authorization | Plan v8: the vendor's verified delivery proof plus the charity's confirmation and re-locked half; the vendor's engine then submits `EscrowFinish` from the vendor's wallet (Testnet helper: a 2-of-2 multisig release account, `SignerQuorum` 2, master key disabled) | Not a signer. The signer-list builder refuses any address passed in `excludedAccounts`, which is meant for VeriChar's own addresses. |
 | Refund | XRPL protocol (`CancelAfter`) | None needed. Anyone can trigger the cancel after `CancelAfter`, and funds can only go back to the donor. |
-| Applicant PII (contact details, EIN) | VeriChar database | Custodian. Encrypted with AES-256-GCM before storage; decrypted only for `applications:review` tokens. |
+| Network fees | XRPL protocol | None. Each transaction's cost is destroyed by the ledger and paid to no one, including VeriChar. |
+| Applicant PII (contact details, EIN) | VeriChar database | Stores it. Encrypted with AES-256-GCM before storage; decrypted only for `applications:review` tokens. |
 | Credentials (XLS-70) | VeriChar as issuer | An attestation about a dated public-records snapshot, not an IRS determination. |
 
 On XRPL, anyone who holds the fulfillment can submit `EscrowFinish`; the signer list on the release account is an additional, auditable control, not a substitute for keeping the fulfillment secret. Escrows are XRP-only: XRPL token escrow (amendment enabled 2026-02-12) is not implemented.
@@ -201,7 +205,7 @@ The last step of a listed need. Open in the charity portal's **Deliveries** tab 
 
 Every step is written to the need's audit trail and shown on a timeline with Testnet explorer links. Confirmations need the deployed commit hash (`RENDER_GIT_COMMIT`, set by Render); without it the API returns `503 release_preparation_unavailable` before using the signature. Migration `007_delivery_confirmation.sql` adds the tables and runs at boot (or `npm run db:migrate`).
 
-**Release a confirmed gift** (automatic, on the vendor's own machine; nothing is sent to VeriChar):
+**Release a confirmed gift** (automatic, on the vendor's own machine; no seed, key, share, or fulfillment is sent to VeriChar):
 
 ```sh
 VENDOR_SEED=<testnet seed> VENDOR_RELEASE_KEY_FILE=./my-release-key/private-key.jwk.json \
@@ -245,7 +249,7 @@ Who can see what:
 **Release keys (one per need and role).** The vault key is split 2-of-2: one half is encrypted to the vendor's key, the other to the verified charity's **device-bound** key.
 
 - **Charity (no crypto handling).** When the charity publishes a need in the Charity Portal, its browser turns on "release unlock" once per device: a platform WebAuthn credential (passcode, fingerprint or Face ID; user verification required) and a non-extractable Web Crypto P-256 key kept in that browser's IndexedDB. The portal registers only the public key for each open need, under the charity's wallet sign-in (`attestation: charity_wallet_session`, `keyProtection: device_webauthn`). The charity never sees, copies or pastes a key.
-- **Vendor.** The vendor makes its key with `npm run oracle:keys -- keygen --out ./my-release-key` and registers the public key with a statement signed by the need's vendor address (`PARTY_SEED=… npm run oracle:keys -- register --need <id> --role vendor --public-key ./my-release-key/public-key.json --api …`).
+- **Vendor.** On the vendor page (`/vendor`) the vendor's browser makes a device-bound key the same way (IndexedDB `verichar-vendor-device`, WebAuthn unlock) and sends only the public key. The vendor confirms it once in Xaman as an off-ledger `SignIn` memo: nothing is submitted and no fee is paid (`attestation: xaman_signin_memo`). Command-line fallback: `npm run oracle:keys -- keygen --out ./my-release-key`, then register the public key with a statement signed by the need's vendor address (`PARTY_SEED=… npm run oracle:keys -- register --need <id> --role vendor --public-key ./my-release-key/public-key.json --api …`).
 
 Registration is write-once and the two keys must differ (R16). Until both keys of a need are registered, giving to that need is paused (`givingPausedReason: "release_keys_not_registered"`; a start returns `409 release_keys_not_registered`). `GET /v1/custody/needs/{id}/release-keys` shows both public keys, fingerprints and how each is protected.
 
@@ -258,7 +262,7 @@ VENDOR_SEED=<testnet seed> VENDOR_RELEASE_KEY_FILE=./my-release-key/private-key.
   VERICHAR_API=https://api.verichar.net npm run oracle:auto-release   # add -- --once for a single pass
 ```
 
-VeriChar's server never runs this step: it stores only ciphertext and could not submit `EscrowFinish` without seeing the fulfillment, which would break zero custody. `npm run escrow:release` remains as a manual fallback.
+A vendor with a device-bound key can instead tap "Release now" on the vendor page: its browser recovers the fulfillment locally and shows an unsigned `EscrowFinish` that the vendor signs and submits with its own wallet (the page submits nothing). VeriChar's server never runs this step: it stores only ciphertext and could not submit `EscrowFinish` without seeing the fulfillment, which would break zero custody. `npm run escrow:release` remains as a manual fallback.
 
 **Another wallet.** The lock is made in this browser for this path too. The page shows the unsigned `EscrowCreate` with the `Condition` already in it and tells the donor to sign it exactly as shown. If a wallet changes the `Condition`, the escrow is not linked to the need and nobody holds its fulfillment: it can only go back to the donor after `CancelAfter`.
 
@@ -285,7 +289,9 @@ All settings are environment variables. See [`backend/.env.example`](./backend/.
 
 | Variable | Purpose | Secret |
 |---|---|---|
-| `XRPL_WS_URL` | XRPL WebSocket endpoint. Must be `wss:` and an allowlisted **Testnet** host, or the API refuses to start. | No |
+| `NETWORK` | `testnet` (default when unset) or `mainnet`; any other value refuses to start. | No |
+| `MAINNET_ENABLED` | Must be `true` for `NETWORK=mainnet` to start; otherwise Mainnet is refused. Leave unset. | No |
+| `XRPL_WS_URL` | XRPL WebSocket endpoint. Must be `wss:` and on the active network's allowlist (`assertNetworkUrl`; Testnet by default), or the API refuses to start. For Mainnet, use a dedicated or paid RPC node: Ripple's public servers are "not for sustained or business use" ([public servers](https://xrpl.org/docs/tutorials/public-servers)), and public clusters such as `xrplcluster.com` are rate-limited (a Mainnet read on December 11, 2026 returned `rate limit: units quota (10000 per 60s) exhausted`). The Mainnet allowlist in `config.js` currently lists only public hosts, so using a dedicated node needs a reviewed source change. | No |
 | `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. Set in the dashboard (`sync: false`); generate reviewer entries with `npm run reviewer:token -- <id>`. | Hashes only |
 | `API_CORS_ORIGINS` | Exact HTTPS origins allowed to call the API from a browser. | No |
 | `DATABASE_URL`, `DATABASE_SSL` | PostgreSQL connection (TLS with certificate verification by default). | Yes |
@@ -308,7 +314,7 @@ Please report suspected vulnerabilities privately to **VeriChar@proton.me**, or 
 |---|---|
 | [SECURITY.md](./SECURITY.md) | Security policy, disclosure, threat model, reviewer checklist |
 | [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md) | Audit and penetration-test scope packet |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | Escrow, multisig release, fulfillment custody, credentials, deposit gating |
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | Plan v8 control model, escrow, multisig release helper, fulfillment sealing, credentials, deposit gating |
 | [API-DESIGN.md](./API-DESIGN.md) | HTTP API design |
 | [MAINNET_READINESS.md](./MAINNET_READINESS.md) | Gate checklist (`ready_for_mainnet: false`) |
 | [KEY_CEREMONY_PROTOCOL.md](./KEY_CEREMONY_PROTOCOL.md) | Oracle and release-account key ceremony |
