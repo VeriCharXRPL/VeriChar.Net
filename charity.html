@@ -207,36 +207,176 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
 .slide-knob{position:absolute;top:4px;left:4px;width:44px;height:44px;border-radius:50%;background:#3ecf8e;color:#06281b;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.3);pointer-events:none}
 .slide.done{cursor:default}.slide.done .slide-fill{width:100%!important}
 @media (prefers-reduced-motion:no-preference){.slide:not(.dragging) .slide-fill,.slide:not(.dragging) .slide-knob{transition:width .2s,left .2s}}
+/* ---------- Hub shell (same design system as enterprise.html): 244px sidepanel + centered single-view workspace, one view at a time ---------- */
+:root{--exec-line:rgba(227,193,111,.16)}
+.skip{position:absolute;left:12px;top:-60px;z-index:100;background:var(--champ);color:#14110a;padding:8px 12px;border-radius:8px;font-weight:600}.skip:focus{top:12px;text-decoration:none}
+.app{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:16px;padding:20px 14px 14px;border-right:1px solid var(--exec-line);background:linear-gradient(180deg,#0a0d13,#07090d);scrollbar-width:thin}
+.sidetop{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px}
+.side .brand img{height:28px}.side .brand b{font-size:19px}
+.snav{display:grid;gap:2px}
+.snav [role=tab]{position:relative;display:flex;align-items:center;gap:11px;width:100%;min-height:38px;padding:7px 10px;border:0;border-radius:10px;background:none;color:var(--soft);font:500 13.5px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:left;cursor:pointer;transition:background .15s,color .15s}
+.snav [role=tab] svg,.iconbtn svg,.more svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.snav [role=tab] svg{opacity:.75}
+.snav [role=tab]:hover{background:rgba(255,255,255,.035);color:var(--ink)}
+.snav [role=tab][aria-selected="true"]{background:rgba(227,193,111,.09);color:var(--gold2)}
+.snav [role=tab][aria-selected="true"] svg{opacity:1}
+.snav [role=tab][aria-selected="true"]::before{content:"";position:absolute;left:-14px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--champ2)}
+.nb{margin-left:auto;min-width:22px;text-align:center;font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:1px 7px;font-variant-numeric:tabular-nums}.nb:empty{display:none}
+.snav [role=tab][aria-selected="true"] .nb{color:var(--champ);border-color:rgba(227,193,111,.4)}
+.snote{margin:4px 10px 0;font-size:11.5px;color:var(--muted)}
+body.hub-out .snav [role=tab]:not([aria-selected="true"]){opacity:.55}
+.sidefoot{margin-top:auto;display:grid;gap:7px;padding:12px 4px 0;border-top:1px solid var(--exec-line)}
+.slabel{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.schips{display:flex;flex-wrap:wrap;gap:6px}
+.health{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--soft);border:1px solid rgba(212,175,55,.32);padding:7px 12px;border-radius:999px;text-decoration:none}
+a.health:hover{text-decoration:none;border-color:var(--champ);color:var(--ink)}
+.back{color:var(--soft);font-size:13px;border:1px solid rgba(212,175,55,.32);padding:7px 12px;border-radius:999px}
+.back:hover{border-color:var(--champ);text-decoration:none;color:var(--ink)}
+.side .health,.side .back,.side .sbtn{width:100%;border-radius:10px;padding:6px 10px;font-size:12px;color:var(--soft);min-height:34px}
+.side .health>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .back{display:block;text-align:center}
+.side .sbtn{background:none;border:1px solid rgba(212,175,55,.32);font-family:inherit;cursor:pointer}
+.side .sbtn:hover{border-color:var(--champ);color:var(--ink)}
+.iconbtn{display:inline-grid;place-items:center;width:44px;height:44px;flex:none;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--ink);cursor:pointer}
+.iconbtn:hover{border-color:rgba(227,193,111,.45)}
+#navClose{display:none}
+.mhead,.mtabsbar,.navscrim{display:none}
+.main{min-width:0;width:100%;max-width:1100px;margin:0 auto;padding:30px 40px 36px}
+.main:focus{outline:none}
+.main>.banner{margin:0 0 22px;padding:9px 14px;font-size:12.5px;gap:4px 10px;line-height:1.5}
+.main>.banner>span{flex:1 1 420px;min-width:0}
+.vhead{display:flex;gap:18px 28px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 22px;padding-bottom:18px;border-bottom:1px solid var(--exec-line)}
+.vhead>div:first-child{min-width:0;flex:1 1 420px}
+.vhead h1{font-size:28px}.vhead .eyebrow{margin-bottom:6px}
+.lede{color:var(--soft);max-width:68ch;margin-top:8px;font-size:14.5px}
+.vhead .guard{flex:0 1 360px}
+section.tab{padding:0 0 8px}
+section.tab:focus{outline:none}
+.main section.view{padding:0 0 16px}
+.ogrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:16px;align-items:start}
+.ogrid>*,.grid>*,.split>*{min-width:0}
+.stack16{display:grid;gap:16px;align-content:start}
+.callout{border:1px solid rgba(86,200,232,.35);background:linear-gradient(90deg,rgba(86,200,232,.09),rgba(86,200,232,.02));border-radius:14px;padding:12px 16px;font-size:13.5px;color:var(--soft);margin:0 0 16px}
+.callout b{color:#a6e3f4}
+.minis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.minis div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.015)}
+.minis span{display:block;font-size:11px;color:var(--muted)}.minis b{display:block;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
+.shiplist{display:grid;gap:12px}
+.shipcard{border:1px solid var(--line2);border-radius:14px;padding:14px 16px;background:linear-gradient(180deg,var(--panel2),var(--panel));display:grid;gap:8px}
+.shipcard .rowh{margin:0;align-items:flex-start}
+.shipcard dl.kv{font-size:12.5px}
+.st.delivered,.st.on{color:#9fe9c6;border-color:rgba(62,207,142,.35)}.st.in_transit,.st.out_for_delivery{color:#a6e3f4;border-color:rgba(86,200,232,.35)}.st.pending{color:var(--soft)}.st.exception,.st.need{color:#f2b3bd;border-color:rgba(231,123,138,.35)}.st.queued{color:var(--champ);border-color:rgba(227,193,111,.45)}.st.seen{color:var(--muted)}
+.radios{display:grid;gap:8px}
+.radios label{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line2);border-radius:12px;padding:10px 12px;cursor:pointer;font-size:13px;color:var(--soft);min-height:44px}
+.radios label:has(input:checked){border-color:rgba(227,193,111,.55);background:rgba(227,193,111,.07);color:var(--ink)}
+.radios input{width:auto;margin-top:3px;accent-color:var(--champ)}
+.radios b{color:var(--ink);font-weight:600}
+.catrow{display:grid;grid-template-columns:minmax(0,1.3fr) 110px 96px minmax(0,1.5fr) auto;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid var(--line)}
+input[aria-invalid="true"],textarea[aria-invalid="true"],select[aria-invalid="true"]{border-color:rgba(231,123,138,.7)}
+details.drawer{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.015);margin:16px 0 0}
+details.drawer>summary{cursor:pointer;list-style:none;padding:12px 16px;font-size:13px;color:var(--soft);display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;min-height:44px}
+details.drawer>summary b{color:var(--ink);font-weight:500}
+details.drawer>summary::after{content:"\FF0B";color:var(--champ);margin-left:auto}details.drawer[open]>summary::after{content:"\FF0D"}
+details.drawer>summary::-webkit-details-marker{display:none}
+details.drawer>.in{padding:4px 16px 16px}
+.qrbox svg{display:block;width:180px;height:180px}
+.main footer.foot{border-top:1px solid var(--exec-line);margin-top:28px;padding:20px 0 8px;font-size:12px;line-height:1.7}
+aside#drawer{z-index:80}#scrim{z-index:75}
+/* mobile: compact header, horizontal tab switcher, slide-over sidepanel drawer, centered single column */
+@media (max-width:960px){
+ .app{display:block}
+ .mhead{display:flex;position:sticky;top:0;z-index:40;align-items:center;gap:10px;min-height:60px;padding:8px 12px;background:rgba(7,9,13,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line)}
+ .mhead .brand{flex:1;min-width:0;min-height:44px}.mhead .brand img{height:26px}.mhead .brand b{font-size:18px}
+ .mpill{flex:none;font-size:11.5px;color:var(--champ);border:1px solid rgba(227,193,111,.4);border-radius:999px;padding:5px 10px;white-space:nowrap}
+ .mtabsbar{display:flex;align-items:center;position:sticky;top:60px;z-index:39;background:rgba(7,9,13,.96);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line)}
+ body.hub-out .mtabsbar{display:none}
+ .mtabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 6px 8px 12px;flex:1;min-width:0;scroll-padding:0 12px}
+ .mtabs::-webkit-scrollbar{display:none}
+ .mtabs [role=tab]{flex:none;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 13.5px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;white-space:nowrap;cursor:pointer}
+ .mtabs [role=tab][aria-selected="true"]{background:rgba(227,193,111,.13);border-color:rgba(227,193,111,.6);color:var(--gold2)}
+ .more{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0 10px 0 4px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--soft);cursor:pointer}
+ .side{position:fixed;top:0;left:0;bottom:0;z-index:60;width:min(304px,86vw);height:auto;transform:translateX(-105%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s;box-shadow:30px 0 60px rgba(0,0,0,.55);padding-top:16px;overscroll-behavior:contain}
+ .side.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+ #navClose{display:inline-grid}
+ .snav [role=tab]{min-height:46px}
+ .side .health,.side .back,.side .sbtn{min-height:44px}
+ .side .brand{min-height:44px}
+ .navscrim{display:block;position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.55);opacity:0;transition:opacity .2s}.navscrim.open{opacity:1}.navscrim[hidden]{display:none}
+ body.navlock{overflow:hidden}
+ .main{max-width:680px;padding:18px 16px 28px}
+ .main>.banner{margin-bottom:16px;font-size:12px;padding:9px 12px;display:block}.main>.banner b{display:block;margin-bottom:2px}
+ .vhead{margin-bottom:16px;padding-bottom:14px;text-align:center;justify-content:center}
+ .vhead>div:first-child{flex-basis:100%}
+ .vhead .lede{margin-left:auto;margin-right:auto;font-size:13.5px}
+ .vhead .guard{flex-basis:100%;justify-content:center}
+ .vhead h1{font-size:24px}
+ .ogrid{grid-template-columns:minmax(0,1fr)}
+ .catrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.catrow .wide{grid-column:1/-1}
+ button.btn,a.btn,button.btn.sm,a.btn.sm,.pill{min-height:44px}
+ button.btn.sm,a.btn.sm{min-width:44px;justify-content:center}
+ #deliveriesList details.audit>summary,details.audit>summary{min-height:44px;display:flex;align-items:center}
+ input,select,textarea{font-size:16px;min-height:44px}
+ input[type=checkbox],input[type=radio]{min-height:0}
+ .main footer.foot{text-align:center}
+}
+@media (max-width:560px){.minis{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
 </style>
 </head>
 <body>
-<header class="top">
- <div class="wrap topin">
-  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Charity Portal</small></span></a>
-  <span class="spacer"></span>
-  <span class="pill" id="health" title="Checking api.verichar.net"><i class="dot" id="hdot"></i><span id="htext">Checking API…</span></span>
-  <button class="pill" type="button" id="signOut" hidden>Sign out</button>
-  <a class="pill home" href="/index.html">← verichar.net</a>
- </div>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mhead" id="mhead">
+ <button class="iconbtn" type="button" id="navOpen" aria-label="Open navigation" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+ <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Charity Portal</small></span></a>
+ <span class="mpill" id="mMode">Charity · Testnet</span>
 </header>
+<div class="mtabsbar" id="mtabsbar">
+ <div class="mtabs" role="tablist" aria-label="Charity hub views" id="mtabs">
+  <button role="tab" type="button" id="mt-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0">Overview</button>
+  <button role="tab" type="button" id="mt-deliveries" data-tab="deliveries" aria-controls="tab-deliveries" aria-selected="false" tabindex="-1">Deliveries</button>
+  <button role="tab" type="button" id="mt-shipments" data-tab="shipments" aria-controls="tab-shipments" aria-selected="false" tabindex="-1">Shipments</button>
+  <button role="tab" type="button" id="mt-profile" data-tab="profile" aria-controls="tab-profile" aria-selected="false" tabindex="-1">Profile</button>
+  <button role="tab" type="button" id="mt-security" data-tab="security" aria-controls="tab-security" aria-selected="false" tabindex="-1">Security</button>
+ </div>
+ <button class="more" type="button" id="navMore" aria-label="All views, status and settings" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
+</div>
+<div class="navscrim" id="navScrim" hidden></div>
+<div class="app">
+<aside class="side" id="side" aria-label="Charity Portal navigation">
+ <div class="sidetop">
+  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Charity Portal</small></span></a>
+  <button class="iconbtn" type="button" id="navClose" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+ </div>
+ <div class="snav" role="tablist" aria-orientation="vertical" aria-label="Charity hub views" id="snav">
+   <button role="tab" type="button" id="t-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/></svg><span class="tl">Overview &amp; Needs</span><span class="nb" id="nb-overview" aria-hidden="true"></span></button>
+   <button role="tab" type="button" id="t-deliveries" data-tab="deliveries" aria-controls="tab-deliveries" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></svg><span class="tl">Deliveries &amp; Release</span><span class="nb" id="delBadge" aria-hidden="true" hidden></span></button>
+   <button role="tab" type="button" id="t-shipments" data-tab="shipments" aria-controls="tab-shipments" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 6h11v10h-11zM13.5 9.5h4l3 3.2V16h-7"/><circle cx="6.5" cy="17.5" r="1.7"/><circle cx="17" cy="17.5" r="1.7"/></svg><span class="tl">Incoming Shipments</span><span class="nb" id="nb-shipments" aria-hidden="true"></span></button>
+   <button role="tab" type="button" id="t-profile" data-tab="profile" aria-controls="tab-profile" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20.5c1.4-3.8 4.3-5.7 7.5-5.7s6.1 1.9 7.5 5.7"/></svg><span class="tl">Profile &amp; Verification</span></button>
+   <button role="tab" type="button" id="t-security" data-tab="security" aria-controls="tab-security" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.6-3.4 7.9-8 9-4.6-1.1-8-4.4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="tl">Security</span></button>
+ </div>
+ <p class="snote" id="hubNote">Sign in to open your charity hub.</p>
+ <div class="sidefoot">
+  <div class="schips"><span class="chip cy">XRPL Testnet</span><span class="chip ro">Mainnet off</span></div>
+  <span class="health" id="health" title="Checking api.verichar.net"><i class="dot" id="hdot"></i><span id="htext">Checking API…</span></span>
+  <a class="health" id="sess" href="/account" title="Passcode and 2-step verification are required for this account. Opens Account &amp; Privacy Settings."><i class="dot" id="sdot"></i><span id="stext">Session · checking…</span></a>
+  <a class="health" id="vchip" href="#security" data-goto-tab="security" title="Release unlock (your encrypted key vault) for this tab"><i class="dot" id="vdot"></i><span id="vtext">Release unlock · off</span></a>
+  <button class="sbtn" type="button" id="signOut" hidden>Sign out</button>
+  <a class="back" href="/index.html">← verichar.net</a>
+ </div>
+</aside>
 
-<main class="wrap">
+<main class="main" id="main" tabindex="-1">
  <div class="banner" role="note"><span><b>XRPL Testnet only.</b> Mainnet is disabled. VeriChar never holds funds or keys: every gift is a donor’s own conditional escrow, payable only to the vendor you name, released on verified delivery.</span></div>
+ <div class="msg warn authbar" style="margin:0 0 16px" id="emailBar" role="status" hidden><span><b>Signed in with email.</b> You can view your dashboard, save drafts, and withdraw a listing. To publish a need, sign in with your wallet.</span><button class="btn sm" type="button" id="useWallet">Sign in with wallet</button></div>
 
- <div class="hero">
-  <div>
-   <p class="eyebrow">Charity Portal · Testnet</p>
-   <h1>List exactly what you need. Donors pay the vendor, on proof of delivery.</h1>
-   <p>Sign in with your charity’s wallet, then list exactly what you need: the item, how many, the price, and the vendor who will supply it. Gifts can only ever go to that vendor, and only after delivery is confirmed. Your wallet is just your sign-in key: it never holds donations, and it can stay empty.</p>
-  </div>
-  <div class="guard">
+ <div class="vhead" id="outHead"><div><p class="eyebrow">Charity Portal · Testnet</p><h1>List exactly what you need. Donors pay the vendor, on proof of delivery.</h1><p class="lede">Sign in with your charity’s wallet, then list exactly what you need: the item, how many, the price, and the vendor who will supply it. Gifts can only ever go to that vendor, and only after delivery is confirmed. Your wallet is just your sign-in key: it never holds donations, and it can stay empty.</p></div><div class="guard">
    <span class="chip cy">Network · XRPL Testnet</span>
    <span class="chip ro">Mainnet disabled</span>
    <span class="chip em">VeriChar custody · none</span>
    <span class="chip ch">0% fee for charities</span>
    <span class="chip">Sign in with Xaman · no password</span>
-  </div>
- </div>
+  </div></div>
 
  <!-- Sign-in -->
  <section class="view" id="signinView" aria-labelledby="signinTitle">
@@ -393,25 +533,61 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   </div>
  </section>
 
- <div class="msg warn authbar" id="emailBar" role="status" hidden><span><b>Signed in with email.</b> You can view your dashboard, save drafts, and withdraw a listing. To publish a need, sign in with your wallet.</span><button class="btn sm" type="button" id="useWallet">Sign in with wallet</button></div>
-
- <!-- Dashboard -->
+ <!-- Dashboard: one view at a time -->
  <section id="dashView" hidden>
-  <nav class="tabs" role="tablist" aria-label="Portal sections">
-   <button role="tab" type="button" data-tab="overview" aria-selected="true">Overview</button>
-   <button role="tab" type="button" data-tab="needs" aria-selected="false">Needs</button>
-   <button role="tab" type="button" data-tab="deliveries" aria-selected="false">Deliveries<span class="badge" id="delBadge" hidden></span></button>
-   <button role="tab" type="button" data-tab="preview" aria-selected="false">Donor preview</button>
-  </nav>
-  <div id="vaultBar" aria-live="polite"></div>
-
-  <section class="view" data-panel="overview">
+  <!-- VIEW 1: Overview & needs -->
+  <section class="tab" id="tab-overview" data-hub role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
+   <div class="vhead"><div><p class="eyebrow">Overview &amp; needs</p><h1>Your needs, paid straight to the vendor.</h1><p class="lede">Each gift is a donor’s own escrow on the XRP Ledger, payable only to the vendor you name and released only after you confirm delivery. VeriChar never holds funds or keys.</p></div><div class="guard">
+   <span class="chip cy">Network · XRPL Testnet</span>
+   <span class="chip ro">Mainnet disabled</span>
+   <span class="chip em">VeriChar custody · none</span>
+   <span class="chip ch">0% fee for charities</span>
+   <span class="chip">Sign in with Xaman · no password</span>
+  </div></div>
    <div class="kpis">
     <div class="kpi em"><span>Verification</span><b id="kStatus">—</b><small>Testnet reviewer attestation</small></div>
     <div class="kpi ch"><span>Open needs</span><b id="kOpen">0</b><small id="kOpenSub">of 50 allowed</small></div>
     <div class="kpi"><span>Open total</span><b id="kTotal">0 XRP</b><small>Sum of open listings</small></div>
     <div class="kpi cy"><span>Public directory</span><b id="kPublic">—</b><small id="kPublicSub"></small></div>
    </div>
+   <div class="card">
+   <div class="rowh">
+    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item and one vendor. Drafts are private until you publish them. Gifts pay the vendor directly.</p></div>
+    <div class="btns"><button class="btn gold" type="button" id="newNeed">New need</button></div>
+   </div>
+   <div id="deviceKeyMsg" aria-live="polite"></div>
+   <div id="needsMsg"></div>
+   <div id="needsTable"></div>
+   </div>
+   <details class="drawer" id="previewBox"><summary><b>What donors see</b> <span class="note" id="previewSub">Live from the public needs endpoint.</span></summary><div class="in">
+    <div class="btns" style="margin-bottom:12px"><a class="btn sm" href="/donate" target="_blank" rel="noopener">Open the donor page<span class="sr"> (opens in a new tab)</span></a><button class="btn sm" type="button" id="refreshPreview">Refresh</button></div>
+    <div id="previewCards"></div>
+   </div></details>
+  </section>
+
+  <!-- VIEW 2: Deliveries & release -->
+  <section class="tab" id="tab-deliveries" data-hub role="tabpanel" aria-labelledby="t-deliveries" tabindex="-1" hidden>
+   <div class="vhead"><div><p class="eyebrow">Deliveries &amp; release</p><h1>Check what arrived. Slide to confirm.</h1><p class="lede">Review the vendor’s proof, agree to share your live location and a photo of what arrived, slide the green bar, then confirm it’s you with Face ID, fingerprint or your passcode. That hands your sealed half of the release key to the vendor, whose system releases the gift automatically.</p></div></div>
+   <div class="rowh">
+    <div><h3>Deliveries</h3><p class="sub" style="margin:0">When a vendor delivers, check what arrived, then confirm it or report a problem. Confirming lets the gift be paid to the vendor. Nothing here moves money by itself.</p></div>
+    <button class="btn sm" type="button" id="refreshDeliveries">Refresh</button>
+   </div>
+   <div id="deliveriesMsg" aria-live="polite"></div>
+   <div id="deliveriesList"></div>
+  </section>
+
+  <!-- VIEW 3: Incoming shipments / carrier notices -->
+  <section class="tab" id="tab-shipments" data-hub role="tabpanel" aria-labelledby="t-shipments" tabindex="-1" hidden>
+   <div class="vhead"><div><p class="eyebrow">Incoming shipments</p><h1>Carrier notices, not payouts.</h1><p class="lede">When a vendor ships by UPS, USPS or FedEx and the carrier scans it delivered, you get a notice here so you can check what arrived.</p></div></div>
+   <div class="callout" role="note"><b>A carrier drop-off is only a notice.</b> The funds stay locked on the XRP Ledger until you confirm receipt on the <a href="#deliveries" data-goto-tab="deliveries">Deliveries &amp; Release</a> tab with the green slider and your Face ID, fingerprint or passcode.</div>
+   <div class="rowh"><div><h3>Carrier notices</h3><p class="sub" style="margin:0">Tracking numbers show only their last 4 characters.</p></div><button class="btn sm" type="button" id="refreshNotices">Refresh</button></div>
+   <div id="noticeMsg" aria-live="polite"></div>
+   <div id="noticeList" class="shiplist"></div>
+  </section>
+
+  <!-- VIEW 4: Profile & verification -->
+  <section class="tab" id="tab-profile" data-hub role="tabpanel" aria-labelledby="t-profile" tabindex="-1" hidden>
+   <div class="vhead"><div><p class="eyebrow">Profile &amp; verification</p><h1>Your public page and verification.</h1><p class="lede">What donors see about your charity, and what public records said when we checked. Shelters and other safe locations can show only their area.</p></div></div>
    <div class="grid g2">
     <div class="card">
      <h3>Organization profile</h3>
@@ -425,7 +601,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
      <p class="msg warn">Not an IRS determination. VeriChar records what dated public datasets said on the day they were checked.</p>
     </div>
    </div>
-   <div class="card" style="margin-top:14px">
+   <div class="ogrid">
+   <div class="card">
     <h3 id="bioTitle">Your charity’s page</h3>
     <p class="sub">Donors see this on your page, with a QR code to share and a Google Maps link. Plain text only.</p>
     <form id="bioForm" class="fg" novalidate aria-labelledby="bioTitle">
@@ -439,33 +616,35 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     </form>
     <div id="bioMsg" aria-live="polite"></div>
    </div>
-  </section>
-
-  <section class="view" data-panel="needs" hidden>
-   <div class="rowh">
-    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item and one vendor. Drafts are private until you publish them. Gifts pay the vendor directly.</p></div>
-    <div class="btns"><button class="btn gold" type="button" id="newNeed">New need</button></div>
+    <div class="card"><h3>Share &amp; map preview</h3><p class="sub">A QR code for your page and the Google Maps link donors see.</p><div id="bioShare"></div></div>
    </div>
-   <div id="deviceKeyMsg" aria-live="polite"></div>
-   <div id="needsMsg"></div>
-   <div id="needsTable"></div>
   </section>
 
-  <section class="view" data-panel="deliveries" hidden>
-   <div class="rowh">
-    <div><h3>Deliveries</h3><p class="sub" style="margin:0">When a vendor delivers, check what arrived, then confirm it or report a problem. Confirming lets the gift be paid to the vendor. Nothing here moves money by itself.</p></div>
-    <button class="btn sm" type="button" id="refreshDeliveries">Refresh</button>
+  <!-- VIEW 5: Security -->
+  <section class="tab" id="tab-security" data-hub role="tabpanel" aria-labelledby="t-security" tabindex="-1" hidden>
+   <div class="vhead"><div><p class="eyebrow">Security</p><h1>Passcode, 2-step check and your key vault.</h1><p class="lede">Charity accounts need a passcode and 2-step verification. Release unlock opens your encrypted vault in this tab only, for 30 minutes at most.</p></div></div>
+   <div id="vaultBar" aria-live="polite"></div>
+  <div class="ogrid">
+   <div class="card"><h3>Account security</h3><p class="sub">A passcode and 2-step verification are required for every charity account. Your session lasts 30 minutes in this tab only.</p>
+    <dl class="kv" id="secRows"></dl>
+    <div class="btns" style="margin-top:14px"><a class="btn gold" href="/account">Open Account &amp; Privacy Settings</a><button class="btn" type="button" id="secRecheck">Check again</button></div>
    </div>
-   <div id="deliveriesMsg" aria-live="polite"></div>
-   <div id="deliveriesList"></div>
-  </section>
-
-  <section class="view" data-panel="preview" hidden>
-   <div class="rowh"><div><h3>What donors see</h3><p class="sub" style="margin:0" id="previewSub">Live from the public needs endpoint.</p></div><div class="btns"><a class="btn sm" href="/donate" target="_blank" rel="noopener">Open the donor page<span class="sr"> (opens in a new tab)</span></a><button class="btn sm" type="button" id="refreshPreview">Refresh</button></div></div>
-   <div id="previewCards"></div>
+   <div class="card"><h3>Zero-knowledge key vault</h3><p class="sub">Your release key lives in your account’s encrypted vault, never on VeriChar’s side.</p>
+    <ul class="plain">
+     <li>Encrypted on your device before it is saved. VeriChar stores only the locked copy and can never open it.</li>
+     <li>Opens only with your passcode or a passkey (Face ID, fingerprint or device PIN), in this tab only.</li>
+     <li>Locks by itself when your 30-minute session ends, when you tap <b>Lock now</b>, or when you close the tab.</li>
+     <li>Post-quantum protected release key (hybrid, quantum-resistant). Only its public part is registered with your charity; raw keys are never shown.</li>
+     <li>Zero custody: no one, including VeriChar, ever holds the funds. Each gift stays locked on the XRP Ledger until it is paid to the vendor or returned to the donor.</li>
+    </ul>
+   </div>
+  </div>
   </section>
  </section>
+
+ <footer class="foot"><div>VeriChar · Verifiable charity on chain · Charity Portal on XRPL Testnet only — Mainnet is disabled until every readiness gate is signed off. VeriChar verification is not an IRS determination. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Charity%20Portal">VeriChar@proton.me</a></div></footer>
 </main>
+</div>
 
 <div id="scrim"></div>
 <aside id="drawer" aria-hidden="true" aria-labelledby="drawerTitle">
@@ -509,8 +688,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · Charity Portal on XRPL Testnet only — Mainnet is disabled until every readiness gate is signed off. VeriChar verification is not an IRS determination. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Charity%20Portal">VeriChar@proton.me</a></div></footer>
 
+<!-- QR codes for your charity page are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
+<script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-69EWXOb0jCBGQxSyM+WaoYOM82Xe/Nnvifyot1R3+ouNAjz1ex0rF9YrEJk5atl8"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
@@ -974,7 +1154,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (!r.ok) showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
     } else needs = [];
     render();
-    if (charity.canListNeeds) { loadDeliveries(); resumeDecision(); }
+    if (charity.canListNeeds) { loadDeliveries(); loadNotices(); resumeDecision(); if (hubTab === 'security') renderSecurity(); }
   }
 
   function render() {
@@ -985,6 +1165,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#dashView').hidden = !(signedIn && charity.canListNeeds);
     $('#emailBar').hidden = !(signedIn && isEmailSession());
     $('#walletGuide').hidden = signedIn;
+    hubState(signedIn && charity.canListNeeds, signedIn);
     if (!signedIn) return;
     if (!charity.canListNeeds) return renderPending();
     renderOverview(); renderNeeds();
@@ -1064,6 +1245,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     bioStreetToggle();
     $('#bioOpen').href = charity.bioPagePath || '/donate';
     $('#bioOpen').hidden = !(charity.publicDirectory && charity.bio);
+    renderBioShare();
   }
   $('#bioAreaOnly').addEventListener('change', bioStreetToggle);
   $('#bioForm').addEventListener('submit', async (ev) => {
@@ -1096,7 +1278,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (open.length) await registerDeviceKey(open);
       return undefined;
     }
-    return showMsg(box, 'warn', 'Turn on release unlock before donors can give to your needs: follow the steps above in Account & Privacy Settings (passcode, 2-step verification and your encrypted vault).');
+    return showMsg(box, 'warn', 'Turn on release unlock before donors can give to your needs: follow the steps on the Security tab in Account & Privacy Settings (passcode, 2-step verification and your encrypted vault).');
   }
 
   function renderNeeds() {
@@ -1244,12 +1426,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   });
 
   // ---------- tabs & preview ----------
-  $$('nav.tabs button').forEach((b) => b.addEventListener('click', () => {
-    $$('nav.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
-    $$('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== b.dataset.tab; });
-    if (b.dataset.tab === 'preview') loadPreview();
-    if (b.dataset.tab === 'deliveries') loadDeliveries();
-  }));
+  $('#previewBox').addEventListener('toggle', () => { if ($('#previewBox').open) loadPreview(); });
   $('#refreshPreview').addEventListener('click', loadPreview);
   async function loadPreview() {
     if (!charity) return;
@@ -1546,7 +1723,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       box.innerHTML = '<div class="msg warn"><form data-reform novalidate><b>' + esc(why || 'Confirm it’s you again.') + '</b>'
         + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" data-repass autocomplete="current-password"></label>'
         + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Continue with passcode</button><button class="btn sm" type="button" data-recancel>Cancel</button></div>'
-        + '<details style="margin-top:8px"><summary class="note" style="cursor:pointer;min-height:32px">Use a 2-step code instead</summary>'
+        + '<details style="margin-top:8px"><summary class="note" style="cursor:pointer;min-height:44px;display:inline-flex;align-items:center">Use a 2-step code instead</summary>'
         + '<label class="f">How<select data-remethod>' + methods.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('') + '</select></label>'
         + '<label class="f">Code<input data-recode inputmode="numeric" autocomplete="one-time-code" maxlength="20"></label>'
         + '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-resend>Send me a code</button><button class="btn sm gold" type="button" data-recodego>Continue with code</button></div></details>'
@@ -1694,7 +1871,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     box.innerHTML = `${d.xaman ? `<p><b>Sign in Xaman to ${verb}.</b> It shows a sign request, not a payment.</p>
       <div class="qrbox only-desktop"><img src="${esc(d.xaman.qrUrl)}" alt="QR code: scan with Xaman to sign"></div>
       <div class="btns"><a class="btn gold big" href="${esc(d.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" data-finish="1">I’ve signed, continue</button></div>` : ''}
-      <details${d.xaman ? '' : ' open'}><summary class="note" style="cursor:pointer;min-height:32px">Advanced: sign without Xaman</summary>
+      <details${d.xaman ? '' : ' open'}><summary class="note" style="cursor:pointer;min-height:44px;display:inline-flex;align-items:center">Advanced: sign without Xaman</summary>
        <p class="note">On your own computer: <code>WALLET_SEED=… npm run statement:sign -- "statement"</code>, then paste the output. Never paste a seed here.</p>
        <div class="hash" tabindex="0" aria-label="Statement to sign">${esc(d.statement)}</div>
        <label class="f" style="margin-top:8px">Signature output (JSON)<textarea class="mono" data-manual="1" spellcheck="false" autocomplete="off"></textarea></label>
@@ -1817,7 +1994,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     mismatch: 'Your Account & Privacy Settings session is for a different wallet or role. Sign in there with ' + VAULT_WHO + ', then come back to this tab.',
     novault: 'Create your encrypted key vault in Account & Privacy Settings (one step after your passcode and 2-step verification), then come back to this tab.',
   };
-  async function renderVault() {
+  async function renderVaultBar() {
     const st = await vaultState();
     const el = $('#vaultBar');
     if (!el) return st;
@@ -1895,6 +2072,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     return pk ? { keyId: pk.keyId, publicKeyJwk: pk.p256, mlKemPublicKey: pk.mlKem768 } : null;
   }
   function focusVault() {
+    selectTab('security', { scroll: false });
     const p = $('#vaultPass') || $('#vaultBar');
     if (!p) return;
     p.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2022,9 +2200,200 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (!d) return;
     // A request signed in Xaman but not yet recorded (for example, the sign-in itself went
     // through Xaman in another tab). Recording only succeeds if the wallet really signed it.
-    if (returned) $$('nav.tabs button').find((x) => x.dataset.tab === 'deliveries').click();
+    if (returned) selectTab('deliveries');
     finishDecision(null, false, { auto: true, attempts: returned ? 4 : 1, quiet: !returned });
   }
+
+
+  // ---------- hub shell: 244px sidepanel + centered single-view tabs (same design system as enterprise.html) ----------
+  // Both tablists (sidepanel + mobile switcher) drive the same panels; only one panel shows at a time and the
+  // URL hash stays in sync (#overview, #deliveries, ...). On phones the sidepanel is a slide-over drawer.
+  const $all = (s, r = document) => Array.from(r.querySelectorAll(s));
+  let hubTab = null;
+  function selectTab(name, opts) {
+    const o = opts || {};
+    const key = HUB_ALIAS[name] || name;
+    const panel = key ? document.getElementById('tab-' + key) : null;
+    if (!panel || !panel.hasAttribute('data-hub')) return false;
+    $all('[role="tab"][data-tab]').forEach((x) => { const on = x.dataset.tab === key; x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1; });
+    $all('section[data-hub]').forEach((s) => { s.hidden = s !== panel; });
+    hubTab = key;
+    if (o.hash !== false && location.hash !== '#' + key) { try { history.replaceState(null, '', location.pathname + location.search + '#' + key); } catch (e) { /* ignore */ } }
+    if (o.scroll !== false) window.scrollTo(0, 0);
+    const mt = document.getElementById('mt-' + key); const bar = $('#mtabs');
+    if (mt && bar && bar.offsetParent) bar.scrollLeft = Math.max(0, mt.offsetLeft - (bar.clientWidth - mt.offsetWidth) / 2);
+    if (o.focus) panel.focus({ preventScroll: true });
+    try { onHubTab(key); } catch (e) { /* a view loader never breaks navigation */ }
+    return true;
+  }
+  let navReturn = null;
+  const navIsDrawer = () => window.matchMedia('(max-width: 960px)').matches;
+  function openNav(from) {
+    const sd = $('#side'); if (sd.classList.contains('open')) return;
+    navReturn = from || document.activeElement;
+    sd.classList.add('open'); const sc = $('#navScrim'); sc.hidden = false; requestAnimationFrame(() => sc.classList.add('open'));
+    $all('[aria-controls="side"]').forEach((b) => b.setAttribute('aria-expanded', 'true'));
+    sd.setAttribute('role', 'dialog'); sd.setAttribute('aria-modal', 'true');
+    document.body.classList.add('navlock');
+    setTimeout(() => { const f = $('#snav [aria-selected="true"]') || $('#navClose'); if (f) f.focus(); }, 30);
+  }
+  function closeNav(restore) {
+    const sd = $('#side'); if (!sd.classList.contains('open')) return;
+    sd.classList.remove('open'); const sc = $('#navScrim'); sc.classList.remove('open'); sc.hidden = true;
+    $all('[aria-controls="side"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    sd.removeAttribute('role'); sd.removeAttribute('aria-modal');
+    document.body.classList.remove('navlock');
+    if (restore !== false && navReturn && typeof navReturn.focus === 'function' && document.contains(navReturn)) navReturn.focus();
+    navReturn = null;
+  }
+  function initHub() {
+    $all('[role="tab"][data-tab]').forEach((b) => b.addEventListener('click', () => {
+      const inDrawer = !!b.closest('#side') && $('#side').classList.contains('open');
+      selectTab(b.dataset.tab);
+      if (inDrawer) { closeNav(false); $('#main').focus({ preventScroll: true }); }
+    }));
+    ['#snav', '#mtabs'].forEach((sel) => $(sel).addEventListener('keydown', (e) => {
+      const tl = e.currentTarget;
+      const tabs = $all('[role="tab"]', tl); const i = tabs.indexOf(document.activeElement); if (i < 0) return;
+      const vertical = tl.getAttribute('aria-orientation') === 'vertical';
+      const next = vertical ? ['ArrowDown', 'ArrowRight'] : ['ArrowRight', 'ArrowDown']; const prev = vertical ? ['ArrowUp', 'ArrowLeft'] : ['ArrowLeft', 'ArrowUp'];
+      let j = -1;
+      if (next.includes(e.key)) j = (i + 1) % tabs.length; else if (prev.includes(e.key)) j = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') j = 0; else if (e.key === 'End') j = tabs.length - 1;
+      if (j < 0) return;
+      e.preventDefault(); tabs[j].focus(); selectTab(tabs[j].dataset.tab, { scroll: false });
+    }));
+    document.addEventListener('click', (e) => {
+      const g = e.target.closest('[data-goto-tab]'); if (!g) return;
+      e.preventDefault();
+      const wasOpen = $('#side').classList.contains('open');
+      selectTab(g.dataset.gotoTab);
+      if (wasOpen) closeNav(false);
+      $('#main').focus({ preventScroll: true });
+    });
+    window.addEventListener('hashchange', () => { const k = location.hash.slice(1); if (k && k !== hubTab) selectTab(k); });
+    $('#navOpen').addEventListener('click', (e) => openNav(e.currentTarget));
+    $('#navMore').addEventListener('click', (e) => openNav(e.currentTarget));
+    $('#navClose').addEventListener('click', () => closeNav());
+    $('#navScrim').addEventListener('click', () => closeNav());
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#side').classList.contains('open')) closeNav(); });
+    window.matchMedia('(max-width: 960px)').addEventListener('change', (e) => { if (!e.matches) closeNav(false); });
+    $('#side').addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || !$('#side').classList.contains('open') || !navIsDrawer()) return;
+      const f = $all('a[href],button:not([disabled]),[tabindex="0"]', $('#side')).filter((x) => x.offsetParent !== null); if (!f.length) return;
+      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    });
+    const start = location.hash.slice(1);
+    if (!selectTab(start, { scroll: false })) selectTab('overview', { scroll: false, hash: false });
+  }
+
+  // Sidepanel status: the 30-minute account session (passcode + 2-step) and release unlock for this tab.
+  let lastVaultState = null;
+  function updateChips(vstate) {
+    if (vstate !== undefined) lastVaultState = vstate;
+    const s = accountSessionInfo();
+    $('#sdot').className = 'dot ' + (s ? 'ok' : 'warn');
+    $('#stext').textContent = s ? 'Session · ' + minutesLeft(s.expiresAt) + ' min left' : 'Session · sign in at /account';
+    const open = isVaultOpen();
+    $('#vdot').className = 'dot' + (open ? ' ok' : lastVaultState === 'locked' ? ' warn' : '');
+    $('#vtext').textContent = open ? 'Release unlock · on until ' + clockTime(vaultOpen.until) : lastVaultState === 'locked' ? 'Release unlock · locked' : 'Release unlock · off';
+  }
+  setInterval(() => { if (!document.hidden) updateChips(); }, 30000);
+  async function renderVault() { const st = await renderVaultBar(); updateChips(st); return st; }
+
+  // Security view: public status only (no keys, no secrets) from /v1/account/security.
+  async function renderSecurity() {
+    const rows = $('#secRows'); if (!rows) return;
+    const s = accountSessionInfo();
+    const row = (k, v, on) => '<dt>' + esc(k) + '</dt><dd>' + (on === true ? '<span class="st on">Done</span> ' : on === false ? '<span class="st need">Needed</span> ' : '') + esc(v) + '</dd>';
+    updateChips();
+    if (!s) {
+      rows.innerHTML = row('Account session', 'Not signed in in this tab', false) + row('Passcode', 'Required for every charity account', false) + row('2-step verification', 'Required for every charity account', false) + row('Key vault', 'Created in Account & Privacy Settings', null);
+      return;
+    }
+    const r = await acctGet('/v1/account/security');
+    if (!r.ok || !r.body || !r.body.account) { rows.innerHTML = row('Account session', errorText(r.body, r.status), false); return; }
+    const b = r.body;
+    const sess = b.session || {};
+    rows.innerHTML = [
+      row('Signed in as', (b.account.role === 'charity' ? 'Charity account' : 'A ' + b.account.role + ' account (switch to your charity account)') + ' · ' + short(b.account.address), b.account.role === 'charity'),
+      row('Passcode', b.passcode && b.passcode.set ? (sess.passcodeOk ? 'Set, and entered this session' : 'Set. Enter it in Account & Privacy Settings') : 'Not set yet', Boolean(b.passcode && b.passcode.set && sess.passcodeOk)),
+      row('2-step verification', b.secondFactor && b.secondFactor.enabled ? (sess.secondFactorOk ? 'On, and verified this session' : 'On. Finish it in Account & Privacy Settings') : 'Not turned on yet', Boolean(b.secondFactor && b.secondFactor.enabled && sess.secondFactorOk)),
+      row('Key vault', b.vault && b.vault.present ? 'Created · ' + b.vault.passkeys + ' passkey' + (b.vault.passkeys === 1 ? '' : 's') + ' (Face ID / fingerprint)' : 'Not created yet', Boolean(b.vault && b.vault.present)),
+      row('Release unlock in this tab', isVaultOpen() ? 'On until ' + clockTime(vaultOpen.until) : 'Locked', null),
+      row('Session ends', clockTime(s.expiresAt) + ' (' + minutesLeft(s.expiresAt) + ' min left)', null),
+    ].join('');
+  }
+
+  const HUB_ALIAS = { needs: 'overview', home: 'overview', preview: 'overview', release: 'deliveries', notices: 'shipments', shipping: 'shipments', bio: 'profile', verification: 'profile', vault: 'security', account: 'security' };
+  // Signed out (or still in review): the sign-in / status view shows instead of the hub views.
+  function hubState(dash, signedIn) {
+    document.body.classList.toggle('hub-out', !dash);
+    $('#hubNote').hidden = dash;
+    $('#outHead').hidden = signedIn;
+  }
+  function onHubTab(key) {
+    if (key === 'deliveries') loadDeliveries();
+    if (key === 'shipments') loadNotices();
+    if (key === 'security') { renderSecurity(); if (vaultApplies()) renderVault(); }
+  }
+
+  // Incoming shipments: carrier "delivered" notices (GET /v1/charity/delivery-notifications). Notices never release anything.
+  let notices = null;
+  async function loadNotices() {
+    const list = $('#noticeList');
+    if (!session || !charity || !charity.canListNeeds) { list.innerHTML = ''; return undefined; }
+    const r = await api('/v1/charity/delivery-notifications', { auth: true });
+    if (!r.ok || !r.body) { notices = null; list.innerHTML = ''; return showMsg($('#noticeMsg'), 'err', errorText(r.body, r.status)); }
+    showMsg($('#noticeMsg'), '', '');
+    notices = Array.isArray(r.body.notifications) ? r.body.notifications : [];
+    const unseen = notices.filter((n) => n.state === 'queued').length;
+    $('#nb-shipments').textContent = unseen ? String(unseen) : '';
+    if (!notices.length) { list.innerHTML = '<div class="empty"><b>No carrier notices yet</b>When a vendor ships by UPS, USPS or FedEx and the carrier scans it delivered, a notice appears here so you can check what arrived.</div>'; return undefined; }
+    list.innerHTML = notices.map((n, i) => {
+      const sh = n.shipment || {};
+      return '<article class="shipcard"><div class="rowh"><div><b>' + esc(n.item || 'A gift for one of your needs') + '</b><br><small class="note">' + esc(sh.carrierLabel || 'Carrier') + ' · tracking ending ' + esc(sh.trackingNumberLast4 || '····') + '</small></div>'
+        + '<span class="st ' + (n.state === 'queued' ? 'queued">New' : 'seen">Seen') + '</span></div>'
+        + '<dl class="kv"><dt>Carrier status</dt><dd><span class="st ' + esc(sh.status || '') + '">' + esc(sh.statusLabel || sh.status || '—') + '</span></dd>'
+        + '<dt>Delivered (carrier scan)</dt><dd>' + esc(fmtDateTime(n.carrierDeliveredAt)) + '</dd><dt>Notice received</dt><dd>' + esc(fmtDateTime(n.queuedAt)) + '</dd></dl>'
+        + '<p class="note">' + esc(n.nextStep || 'Check the delivery, then slide to confirm it (or report a problem) in Deliveries.') + ' Funds stay locked until you confirm.</p>'
+        + '<div class="btns"><button class="btn gold sm" type="button" data-goto-tab="deliveries">Check &amp; confirm in Deliveries</button>' + (n.state === 'queued' ? '<button class="btn sm" type="button" data-seen="' + i + '">Mark as seen</button>' : '') + '</div></article>';
+    }).join('');
+    return undefined;
+  }
+  $('#refreshNotices').addEventListener('click', () => loadNotices());
+  $('#noticeList').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-seen]'); if (!b) return undefined;
+    const n = notices && notices[Number(b.dataset.seen)]; if (!n) return undefined;
+    b.disabled = true;
+    const r = await api('/v1/charity/delivery-notifications/' + encodeURIComponent(n.id) + '/seen', { method: 'POST', auth: true });
+    if (!r.ok) { b.disabled = false; return showMsg($('#noticeMsg'), 'err', errorText(r.body, r.status)); }
+    toast('Marked as seen');
+    return loadNotices();
+  });
+
+  // Profile: QR code (drawn on this device) and the Google Maps link donors see. Area-only shows city and state only.
+  function qrSvg(text) {
+    if (typeof window.qrcode !== 'function') return '';
+    try { const q = window.qrcode(0, 'M'); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true, alt: { text: 'QR code that opens your charity page' } }); } catch (e) { return ''; }
+  }
+  function renderBioShare() {
+    const box = $('#bioShare'); if (!box || !charity) return;
+    const b = charity.bio;
+    if (!b) { box.innerHTML = '<p class="note">Save your page to get a QR code and a Google Maps link.</p>'; return; }
+    const parts = (b.areaOnly ? [b.city, b.region] : [b.street, b.city, b.region, b.postalCode]).filter((x) => typeof x === 'string' && x.trim());
+    const maps = parts.length ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(parts.join(', ')) : null;
+    let pageUrl = null;
+    try { pageUrl = charity.bioPagePath ? new URL(charity.bioPagePath, location.origin).href : null; } catch (e) { pageUrl = null; }
+    const svg = pageUrl && charity.publicDirectory ? qrSvg(pageUrl) : '';
+    box.innerHTML = (svg ? '<figure style="margin:0"><div class="qrbox">' + svg + '</div><figcaption class="note">Scan to open your page. Print it or share it.</figcaption></figure>' : '<p class="note">Your QR code appears once your charity is in the public directory.</p>')
+      + (maps ? '<div class="btns" style="margin-top:12px"><a class="btn sm" href="' + esc(maps) + '" target="_blank" rel="noopener noreferrer">' + (b.areaOnly ? 'See your area on Google Maps' : 'Open in Google Maps') + '<span class="sr"> (opens in a new tab)</span></a></div>' : '')
+      + '<p class="note" style="margin-top:8px">' + (b.areaOnly ? 'Area only: your street address and ZIP are not saved and never shown.' : 'Donors see this map link on your page.') + '</p>';
+  }
+  $('#secRecheck').addEventListener('click', () => { renderSecurity(); if (vaultApplies()) renderDeviceKey(); });
+  updateChips();
+  initHub();
 
   // ---------- boot ----------
   health();
