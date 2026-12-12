@@ -258,6 +258,6 @@ describe('organization application API', () => {
     });
     assert.equal(response.status, 204);
     assert.equal(response.headers.get('access-control-allow-origin'), 'https://verichar.net');
-    assert.equal(response.headers.get('access-control-allow-methods'), 'GET, POST, OPTIONS');
+    assert.equal(response.headers.get('access-control-allow-methods'), 'GET, POST, PUT, PATCH, OPTIONS');
   });
 });
