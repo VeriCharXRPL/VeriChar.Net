@@ -108,7 +108,7 @@ describe('release kit: sealed on the donor device, locked to the need\'s vendor 
     assert.equal(await kitLib.checkCharityHalfShape(half, kit.condition, keys.vendor), null);
     assert.equal(await kitLib.checkCharityHalfShape(null, kit.condition, keys.vendor), 'charity_half_missing');
     assert.equal(await kitLib.checkCharityHalfShape(half, kit.condition, keys.charity), 'charity_half_wrong_key');
-    assert.equal(await kitLib.checkCharityHalfShape({ ...half, condition: kit.condition.replace(/^A0258020./, 'A0258020F') }, kit.condition, keys.vendor), 'charity_half_wrong_gift');
+    assert.equal(await kitLib.checkCharityHalfShape({ ...half, condition: kit.condition.replace(/^(A0258020)(.)/, (all, head, ch) => head + (ch === 'F' ? '0' : 'F')) }, kit.condition, keys.vendor), 'charity_half_wrong_gift');
     assert.equal(await kitLib.checkCharityHalfShape(kit.oracleShares[1], kit.condition, keys.vendor), 'charity_half_invalid', 'the un-relocked share is not a half');
     const fulfillment = await kitLib.recoverFulfillmentAsVendor({ kit, charityHalf: half, vendorPrivateKeyJwk: vendor.privateKeyJwk, expectedBinding: terms(kit.condition) });
     assert.ok(validateFulfillment(fulfillment, kit.condition));

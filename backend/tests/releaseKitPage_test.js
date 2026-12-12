@@ -47,7 +47,10 @@ describe('donate page and the release kit it runs', () => {
 
   it('sends only the condition, the sealed envelope, and the shares locked to the need\'s vendor and charity keys', () => {
     const script = html.slice(html.indexOf('<script id="vc-donate">'));
-    assert.match(script, /window\.VeriCharReleaseKit\.createReleaseKit/);
+    // H2: the donor's device verifies both wallet signatures before it makes the lock.
+    assert.match(script, /window\.VeriCharReleaseKit\.createVerifiedReleaseKit/);
+    assert.match(script, /network,\n\s+requirePostQuantum: Boolean\(giving\.postQuantumRequired\)/);
+    assert.match(script, /release_key_unverified/);
     assert.match(script, /const body = \{ method, condition: kit\.condition, sealedEnvelope: kit\.sealedEnvelope, oracleShares: kit\.oracleShares \};/);
     assert.doesNotMatch(script, /fulfillment|preimage|sealingKey|privateKeyJwk/i, 'the page never handles a secret by name');
     assert.doesNotMatch(script, /no_release_conditions|release_condition_pool|oracles_not_configured/, 'the removed pool and global oracles are gone from the page');
@@ -61,8 +64,8 @@ describe('donate page and the release kit it runs', () => {
     const m = html.match(/<script src="\/assets\/verichar-release-kit\.js" integrity="(sha384-[A-Za-z0-9+/=]+)"><\/script>/);
     assert.ok(m, 'charity.html pins the kit with Subresource Integrity');
     assert.equal(m[1], `sha384-${createHash('sha384').update(fs.readFileSync(path.join(__dirname, '..', 'src', 'releaseKit.js'))).digest('base64')}`);
-    assert.match(html, /charityDevice\.unlock\(\)/, 'the device is unlocked (passcode, fingerprint or Face ID) before re-locking');
-    assert.match(html, /keyProtection: 'device_webauthn'/);
-    assert.doesNotMatch(html, /privateKeyJwk|private-key\.jwk|PARTY_SEED|oracle:keys/, 'charities never handle a raw key or a command-line tool');
+    assert.match(html, /Vault\.unlockWithPasscode\(/, 'the account key vault is unlocked (passcode, Face ID or fingerprint) before re-locking');
+    assert.match(html, /keyProtection: 'zk_vault'/);
+    assert.doesNotMatch(html, /private-key\.jwk|PARTY_SEED|oracle:keys/, 'charities never handle a raw key or a command-line tool');
   });
 });
