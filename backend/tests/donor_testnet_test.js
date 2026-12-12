@@ -126,7 +126,7 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const need = r.body.need;
     // Each party registers its own public release key for this need, signed by its wallet.
     for (const [role, wallet] of [['vendor', vendor], ['charity', charity]]) {
-      const { body } = registrationBody({ needId: need.id, role, publicKeyJwk: parties[role].publicKeyJwk, wallet });
+      const { body } = registrationBody({ needId: need.id, role, publicKeyJwk: parties[role].publicKeyJwk, mlKemPublicKey: parties[role].mlKemPublicKey, wallet });
       const k = await call('POST', `/v1/custody/needs/${need.id}/release-keys`, { body });
       assert.equal(k.status, 201, JSON.stringify(k.body));
     }
@@ -277,7 +277,7 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     assert.deepEqual(published.body.sealedEnvelope, kit.sealedEnvelope);
     assert.equal(published.body.release.state, 'waiting_for_charity_half');
     const half = await charityHalfBody({
-      kit: published.body, vendorKey: { publicKeyJwk: parties.vendor.publicKeyJwk }, charityPrivateKeyJwk: parties.charity.privateKeyJwk, wallet: charity,
+      kit: published.body, vendorKey: { publicKeyJwk: parties.vendor.publicKeyJwk, mlKemPublicKey: parties.vendor.mlKemPublicKey }, charityPrivateKeyJwk: parties.charity.privateKeyJwk, wallet: charity,
     });
     const relocked = await call('POST', `${kitUrl}/charity-half`, { body: half.body });
     assert.equal(relocked.status, 201, JSON.stringify(relocked.body));

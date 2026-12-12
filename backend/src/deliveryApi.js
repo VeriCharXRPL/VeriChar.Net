@@ -340,6 +340,8 @@ function createDeliveryRoutes({
       cancelAfter: facts.cancelAfter,
       finishAfter: facts.finishAfter,
       createTxHash: facts.createTxHash,
+      createLedgerIndex: Number.isInteger(facts.createLedgerIndex) ? facts.createLedgerIndex : null,
+      createdOnLedgerAt: typeof facts.createdAt === 'string' && Number.isFinite(Date.parse(facts.createdAt)) ? facts.createdAt : null,
     }, now());
     if (result.conflict) return { status: 409, body: { error: result.conflict } };
     return { status: 201, body: { network: NETWORK, escrow: delivery.presentEscrow(result) }, escrow: result };
@@ -369,6 +371,7 @@ function createDeliveryRoutes({
         closedAt: outcome.closedAt ? Date.parse(outcome.closedAt) : undefined,
         closedBy: xrpl.isValidClassicAddress(outcome.account || '') ? outcome.account : 'ledger',
         releasedWithConfirmedProof: proofs.some((p) => p.status === 'confirmed'),
+        closeLedgerIndex: Number.isInteger(outcome.ledgerIndex) ? outcome.ledgerIndex : null,
       }, now());
       const current = closed || (await deliveryStore.getEscrow(escrow.id));
       return sendJson(response, 200, { network: NETWORK, escrow: delivery.presentEscrow(current), changed: Boolean(closed) });
