@@ -8,6 +8,9 @@
  * CPA substantiation note), the live enterprise trail API with in-browser fallback, OFAC / IRS /
  * SAM stamps, the printable board summary, the company profile editor (https-only website), the
  * mandatory enterprise passcode + 2-step gate, and the strict per-page CSP / zero external scripts.
+ * Layout (feature/enterprise-sidepanel-tabs): a sidepanel + centered single-view workspace with five
+ * primary views (Overview, Analytics, Audit Trail, Uploads, Profile), a mobile header with a slide-over
+ * sidepanel drawer and a horizontal tab switcher, ARIA tablist / tabpanel semantics and URL hash sync.
  *
  * The page's pure helpers live in <script id="vc-suite"> and run here in a VM, exactly as in the browser.
  */
@@ -404,5 +407,103 @@ describe('enterprise suite: mandatory gate, Plan v8 wording, CSP and zero CDNs',
     assert.match(m[1], /connect-src 'self' https:\/\/api\.verichar\.net/);
     const pp = /- path: \/enterprise\n\s+name: Permissions-Policy\n\s+value: "([^"]+)"/.exec(yaml)[1];
     assert.match(pp, /camera=\(\), geolocation=\(\)/);
+  });
+});
+
+describe('enterprise suite: sidepanel + centered single-view layout (no long scrolling)', () => {
+  const PRIMARY = ['overview', 'analytics', 'audit', 'uploads', 'profile'];
+  const TOOLS = ['rules', 'chooser', 'irs', 'method'];
+  const tag = (re) => { const m = re.exec(PAGE); assert.ok(m, String(re)); return m[0]; };
+  const sideList = tag(/<div class="snav" role="tablist" aria-orientation="vertical" aria-label="Portal views" id="snav">[\s\S]*?\n <\/div>/);
+  const mobileList = tag(/<div class="mtabs" role="tablist" aria-label="Portal views" id="mtabs">[\s\S]*?\n <\/div>/);
+  const tabsIn = (html) => [...html.matchAll(/<button role="tab" type="button" id="([a-z-]+)" data-tab="([a-z]+)" aria-controls="tab-([a-z]+)" aria-selected="(true|false)" tabindex="(0|-1)">/g)];
+
+  it('sidepanel has the five primary views in order, then the program and compliance tools', () => {
+    const t = tabsIn(sideList);
+    deq(t.map((m) => m[2]), PRIMARY.concat(TOOLS));
+    for (const m of t) { assert.equal(m[1], 't-' + m[2]); assert.equal(m[3], m[2]); }
+    deq(t.map((m) => m[4]), ['true'].concat(Array(8).fill('false')));
+    deq(t.map((m) => m[5]), ['0'].concat(Array(8).fill('-1')), 'roving tabindex');
+    for (const l of ['Overview', 'Analytics', 'Audit Trail', 'Uploads', 'Profile']) assert.match(sideList, new RegExp('<span class="tl">' + l + '</span>'));
+    assert.match(sideList, /<div class="snavsep" role="presentation" aria-hidden="true">Programs &amp; compliance<\/div>/);
+    assert.match(sideList, /id="nbAudit" aria-hidden="true"/);
+    assert.match(sideList, /id="nbUploads" aria-hidden="true"/);
+  });
+  it('mobile header has a menu button, a mode pill and a horizontal switcher for the five primary views', () => {
+    assert.match(PAGE, /<header class="mhead" id="mhead">\n <button class="iconbtn" type="button" id="navOpen" aria-label="Open navigation" aria-controls="side" aria-expanded="false">/);
+    assert.match(PAGE, /<span class="mpill" id="mMode">/);
+    deq(tabsIn(mobileList).map((m) => m[2]), PRIMARY);
+    for (const m of tabsIn(mobileList)) assert.equal(m[1], 'mt-' + m[2]);
+    assert.match(PAGE, /<button class="more" type="button" id="navMore" aria-label="All views and settings" aria-controls="side" aria-expanded="false">/);
+    assert.match(PAGE, /<div class="navscrim" id="navScrim" hidden><\/div>/);
+    assert.match(PAGE, /<button class="iconbtn" type="button" id="navClose" aria-label="Close navigation">/);
+  });
+  it('every view is a labelled tabpanel and only Overview is visible on load', () => {
+    for (const k of PRIMARY.concat(TOOLS)) {
+      const m = new RegExp('<section class="tab" id="tab-' + k + '" role="tabpanel" aria-labelledby="t-' + k + '" tabindex="-1"( hidden)?>').exec(PAGE);
+      assert.ok(m, k);
+      assert.equal(Boolean(m[1]), k !== 'overview', k + ' hidden state');
+    }
+    assert.equal([...PAGE.matchAll(/<section class="tab" /g)].length, 9);
+    assert.doesNotMatch(PAGE, /id="tab-explorer" role="tabpanel"/, 'the explorer is folded into the Audit Trail view');
+    assert.doesNotMatch(PAGE, /<nav class="tabs"|<header class="top"|class="hero"/, 'no stacked hero + top-tab layout');
+  });
+  it('mode, network, health and session status sit in the sidepanel footer', () => {
+    const foot = tag(/<div class="sidefoot">[\s\S]*?<\/aside>/);
+    for (const s of ['data-mode="live"', 'data-mode="sandbox"', 'data-mode="import"', 'XRPL Testnet', 'Mainnet off', 'id="health"', 'id="sess" href="/account"', 'href="/index.html"']) assert.ok(foot.includes(s), s);
+  });
+  it('places each Wave 2 feature in its view', () => {
+    const view = (k) => { const a = PAGE.indexOf('<section class="tab" id="tab-' + k + '"'); const next = PAGE.indexOf('<section class="tab" ', a + 10); return PAGE.slice(a, next < 0 ? PAGE.indexOf('</main>') : next); };
+    const ov = view('overview'); const an = view('analytics'); const au = view('audit'); const up = view('uploads'); const pr = view('profile');
+    for (const id of ['kpis', 'compSnap', 'irsCsv', 'auditCsv', 'auditJson', 'boardPrint', 'cpaNote', 'oBanner', 'guards']) assert.match(ov, new RegExp('id="' + id + '"'), 'overview ' + id);
+    for (const id of ['kpis2', 'aBanner', 'chVolume', 'chAlloc', 'chLife', 'chScreen', 'chBatch', 'chMoney', 'chTime', 'chDist', 'assump']) assert.match(an, new RegExp('id="' + id + '"'), 'analytics ' + id);
+    for (const id of ['gq', 'gqHint', 'presets', 'gFrom', 'gTo', 'gUpFrom', 'gUpTo', 'gStage', 'gPills', 'gResults', 'xWrap', 'xBody', 'xCols']) assert.match(au, new RegExp('id="' + id + '"'), 'audit ' + id);
+    for (const id of ['upFile', 'upDrop', 'upRows', 'upTemplate', 'importPanel']) assert.match(up, new RegExp('id="' + id + '"'), 'uploads ' + id);
+    for (const n of ['company_name', 'tagline', 'website', 'contact_email', 'headquarters', 'giving_focus', 'bio', 'visibility']) assert.match(pr, new RegExp('name="' + n + '"'), 'profile ' + n);
+    assert.match(pr, /id="bioCount"/);
+    for (const k of ['status:', 'stage:', 'charity:', 'vendor:', 'ein:', 'tx:', 'proof:', 'uploaded:']) assert.ok(au.includes('<code>' + k), k);
+  });
+  it('switches views with ARIA state, roving focus, arrow / Home / End keys and URL hash sync', () => {
+    assert.match(APP, /\$\$\('\[role="tab"\]\[data-tab\]'\)\.forEach\(\(x\) => \{ const on = x\.dataset\.tab === key; x\.setAttribute\('aria-selected', String\(on\)\); x\.tabIndex = on \? 0 : -1; \}\);/);
+    assert.match(APP, /\$\$\('section\.tab'\)\.forEach\(\(s\) => \{ const on = s === panel; s\.hidden = !on; s\.setAttribute\('aria-hidden', String\(!on\)\); \}\);/);
+    assert.match(APP, /history\.replaceState\(null, '', `#\$\{key\}`\)/);
+    assert.match(APP, /window\.addEventListener\('hashchange'/);
+    for (const k of ["'ArrowDown'", "'ArrowUp'", "'ArrowLeft'", "'ArrowRight'", "e.key === 'Home'", "e.key === 'End'"]) assert.ok(APP.includes(k), k);
+    assert.match(APP, /const TAB_ALIAS = \{ explorer: 'audit'/);
+    assert.match(APP, /selectTab\(location\.hash\.slice\(1\) \|\| 'overview'/);
+  });
+  it('mobile drawer opens and closes cleanly: backdrop, Escape, close button, focus trap and focus return', () => {
+    for (const s of ['function openNav(', 'function closeNav(', "$('#navOpen').addEventListener('click'", "$('#navMore').addEventListener('click'", "$('#navClose').addEventListener('click', () => closeNav())", "$('#navScrim').addEventListener('click', () => closeNav())", "sd.setAttribute('aria-modal', 'true')", "document.body.classList.add('navlock')", "if ($('#drawer').classList.contains('open')) closeDrawer(); else closeNav();", 'navReturn.focus()']) assert.ok(APP.includes(s), s);
+    assert.match(PAGE, /\.side\{position:fixed;top:0;left:0;bottom:0;z-index:60;[^}]*transform:translateX\(-105%\);visibility:hidden;/);
+    assert.match(PAGE, /\.side\.open\{transform:none;visibility:visible;/);
+  });
+  it('mobile CSS keeps one centered column, 44px touch targets and a card ledger that never overflows', () => {
+    const mob = tag(/@media \(max-width:960px\)\{[\s\S]*?\n\}/);
+    for (const s of ['.app{display:block}', '.mhead{display:flex;position:sticky', '.mtabs{display:flex;gap:6px;overflow-x:auto', '.mtabs [role=tab]{flex:none;min-height:44px', 'button.btn,a.btn,label.btn,button.btn.sm{min-height:44px}', '.ledger thead{display:none}', '.ledger td::before{content:attr(data-label)', '.vhead{margin-bottom:16px;padding-bottom:14px;text-align:center', '.main{max-width:680px']) assert.ok(mob.includes(s), s);
+    assert.match(PAGE, /\.main\{min-width:0;width:100%;max-width:1100px;margin:0 auto;/);
+    assert.match(PAGE, /\.app\{display:grid;grid-template-columns:244px minmax\(0,1fr\)/);
+    assert.match(APP, /data-label="Compliance">\$\{badges\(r\)\}/);
+  });
+  it('Analytics and Overview show the active drill-down filter with reset and a jump to the Audit Trail', () => {
+    assert.ok(APP.includes('data-goto-tab="audit">View matching records in Audit Trail →</button>'));
+    assert.ok(APP.includes("['#oBanner', '#aBanner'].forEach"));
+    assert.ok(APP.includes('<button class="btn sm" type="button" data-unfilter="all">Reset filters</button>'));
+    assert.match(APP, /selectTab\(gt\.dataset\.gotoTab, \{ focus: true \}\)/);
+  });
+  it('the audit ledger pages through every record in view and exports from the same view', () => {
+    assert.match(APP, /function renderResults\(\) \{\n    const box = \$\('#gResults'\); const v = V\(\); const per = 12;/);
+    assert.ok(APP.includes('data-lpage="-1"') && APP.includes('data-lpage="1"'));
+    assert.ok(APP.includes("if (ex.dataset.export === 'irs') irsExport(); else auditExport(ex.dataset.export);"));
+  });
+  it('the compliance health snapshot summarises OFAC / IRS / SAM for the records in view', () => {
+    assert.match(APP, /function renderCompSnap\(\) \{/);
+    assert.match(APP, /function renderOverview\(\) \{ renderLiveNet\(\); renderKpis\(\); renderCompSnap\(\);/);
+    assert.ok(APP.includes('All three checks passed'));
+  });
+  it('print still renders only the board summary whichever view is active', () => {
+    assert.match(PAGE, /<\/main>\n<\/div>\n\n<div id="scrim"><\/div>/);
+    assert.match(PAGE, /<section id="boardSummary" aria-label="Board summary \(print\)"><\/section>/);
+    const body = PAGE.slice(PAGE.indexOf('<body>'));
+    assert.ok(body.indexOf('<section id="boardSummary"') > body.indexOf('</main>'), 'board summary is a direct child of body');
   });
 });

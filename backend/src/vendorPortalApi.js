@@ -13,8 +13,14 @@
  *   GET   /v1/vendor/shipments                     this vendor's carrier shipments
  *   POST  /v1/vendor/shipments/:escrowId           attach { carrier: ups|usps|fedex, trackingNumber }
  *   POST  /v1/vendor/shipments/:escrowId/verify    ask the carrier (injected carrier verifier)
- * Carrier adapter (HMAC-SHA256 over the canonical JSON body, CARRIER_WEBHOOK_SECRET):
+ * Carrier adapter (CARRIER_WEBHOOK_SECRET; fail closed without it):
  *   POST  /v1/shipping/carrier-events              { carrier, trackingNumber, status, deliveredAt?, events? }
+ *     Headers: X-VeriChar-Timestamp (Unix seconds or ISO-8601 with zone, within +/-300 s of the server
+ *     clock) and X-VeriChar-Carrier-Signature = sha256=HMAC-SHA256(secret, "<timestamp>.<canonical JSON body>").
+ *     503 carrier_webhook_closed (no secret) | 401 invalid_signature (missing/bad signature or timestamp
+ *     header; tampering with the timestamp or body breaks the signature) | 401 timestamp_expired (older than
+ *     300 s) | 401 timestamp_in_future (more than 300 s ahead) | 409 webhook_replay (this exact signed
+ *     request was already accepted; send a new timestamp + signature to retry) | 503 webhook_replay_guard_full.
  * Charity session:
  *   GET   /v1/charity/delivery-notifications       carrier-delivered notices for the charity's gifts
  *   POST  /v1/charity/delivery-notifications/:id/seen
@@ -170,6 +176,9 @@ function createVendorPortalRoutes({
     if (!escrow) return undefined;
     if (escrow.status !== 'funded') return sendJson(response, 409, { error: 'gift_closed', status: escrow.status });
     const result = await vendorStore.attachShipment({ escrowId: escrow.id, needId: escrow.needId, vendorAddress: address, ...tracking }, now());
+    if (result.conflict === 'tracking_number_in_use') {
+      return sendJson(response, 409, { error: 'tracking_number_in_use', message: 'That carrier tracking number is already attached to another gift.' });
+    }
     if (result.conflict) return sendJson(response, 409, { error: result.conflict });
     return sendJson(response, 201, { network: NETWORK, shipment: shipping.presentShipmentForVendor(result.shipment), labels: LABELS });
   }
@@ -227,9 +236,15 @@ function createVendorPortalRoutes({
     }
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
-    if (!shipping.verifyWebhookSignature(carrierWebhookSecret, body, request.headers['x-verichar-carrier-signature'])) {
+    const signature = request.headers['x-verichar-carrier-signature'];
+    const timestamp = request.headers['x-verichar-timestamp'];
+    if (!shipping.verifyWebhookSignature(carrierWebhookSecret, body, signature, timestamp)) {
       return sendJson(response, 401, { error: 'invalid_signature' });
     }
+    // Signature is valid, so the timestamp is exactly what the carrier adapter signed.
+    const freshness = shipping.webhookTimestampStatus(timestamp, now());
+    if (freshness === 'stale') return sendJson(response, 401, { error: 'timestamp_expired' });
+    if (freshness !== 'ok') return sendJson(response, 401, { error: freshness === 'future' ? 'timestamp_in_future' : 'invalid_signature' });
     const unknown = Object.keys(body).find((k) => !['carrier', 'trackingNumber', 'status', 'deliveredAt', 'events'].includes(k));
     if (unknown) return sendJson(response, 400, { error: 'unknown_field', field: unknown });
     let tracking;
@@ -240,6 +255,10 @@ function createVendorPortalRoutes({
     } catch (error) {
       return shippingError(response, error);
     }
+    // Accept each signed request once inside its window (fail closed if the guard cannot hold it).
+    const claim = await vendorStore.claimWebhookReplay(shipping.webhookReplayKey(signature), { nowMs: now(), ttlMs: shipping.WEBHOOK_REPLAY_TTL_MS });
+    if (claim === 'replay') return sendJson(response, 409, { error: 'webhook_replay' });
+    if (claim !== 'claimed') return sendJson(response, 503, { error: 'webhook_replay_guard_full' });
     const matches = await vendorStore.findShipmentsByTracking(tracking.carrier, tracking.trackingNumber);
     let updated = 0;
     let queued = 0;
