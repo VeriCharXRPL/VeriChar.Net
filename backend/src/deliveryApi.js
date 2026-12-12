@@ -9,11 +9,11 @@
  *   GET  /v1/deliveries/needs/:needId/vendor-account   vendor account settings (RequireDest)
  *   POST /v1/deliveries/needs/:needId/escrows      link a donor escrow { owner, sequence }
  *   POST /v1/deliveries/escrows/:escrowId/check    re-read the ledger (released / refunded)
- *   POST /v1/deliveries/escrows/:escrowId/proofs   vendor starts a proof { evidence, deliveredAt }
+ *   POST /v1/deliveries/escrows/:escrowId/proofs   vendor starts a proof { evidence, deliveredAt, location }
  *   POST /v1/deliveries/signatures/:id/finish      vendor signature (Xaman or manual)
  * Charity session:
  *   GET  /v1/charity/deliveries                    the charity's gifts, timelines, audit trail
- *   POST /v1/charity/deliveries/:proofId/decision  start a confirm or dispute { decision, reason? }
+ *   POST /v1/charity/deliveries/:proofId/decision  start a confirm or dispute { decision, reason?, location (confirm) }
  *   POST /v1/charity/deliveries/signatures/:id/finish   charity signature (Xaman or manual)
  *
  * Rules: an email session can view but never confirm or dispute (403
@@ -21,7 +21,17 @@
  * bound to the need, the escrow, its condition, the bundle hash, and the Tier 2
  * countersignature hash. A confirmation passes the existing fail-closed release gate
  * (vendorVerification.evaluateVendorReleaseGate) against the validated ledger before it
- * is recorded, and the result is an UNSIGNED EscrowFinish. Nothing here signs, submits,
+ * is recorded, and the result is an UNSIGNED EscrowFinish.
+ *
+ * Location consent (deliveryLocation.js): the vendor's proof and the charity's confirmation
+ * each need explicit GPS / photo-metadata consent plus the device's GPS fix and the photo
+ * metadata fingerprint (400 location_consent_required / gps_required /
+ * photo_metadata_required). They are sealed (AES-256-GCM) into a private table in the same
+ * step and never appear in any response, proof bundle, statement, memo, or the ledger.
+ * Step-up: when account security is enforced (ACCOUNT_SECURITY_ENFORCED / Mainnet), starting
+ * and finishing a CONFIRMATION also need a full account session that re-checked the passcode
+ * or second factor within the last 5 minutes (403 step_up_required). Reporting a problem is
+ * never blocked by step-up. Nothing here signs, submits,
  * or receives a seed, key, preimage, or fulfillment. The compliance_closed doors in
  * compliance.js are not touched: VeriChar accepts no donation and submits no transaction.
  */
@@ -36,6 +46,7 @@ const { createSlidingWindow } = require('./securityHeaders');
 const vv = require('./vendorVerification');
 const statements = require('./deliveryStatements');
 const delivery = require('./deliveryConfirmation');
+const location = require('./deliveryLocation');
 const xaman = require('./xamanSignIn');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -65,7 +76,8 @@ const LABELS = Object.freeze({
   decision: 'Confirming or reporting a problem needs your charity wallet. It signs a short statement: no XRP is sent and there is no fee.',
   emailSession: 'Signed in with email: you can follow deliveries, but confirming or reporting a problem needs a wallet sign-in.',
   dispute: 'Reporting a problem pauses this gift. VeriChar does not decide disputes. If the gift is not paid out, the donor can be refunded once the refund window opens.',
-  release: 'Paying out is done by the people who hold the release key, on their own computer. VeriChar prepares the unsigned transaction only.',
+  release: 'Paying out is automatic once the charity confirms: the vendor\'s own release engine, on the vendor\'s computer, submits the release. VeriChar prepares the unsigned transaction only and never holds the release secret.',
+  location: 'Your GPS location and the photo\'s details are required with your consent. They are encrypted and kept private: they are never shown to donors, the public, or on shelter pages.',
 });
 
 function sameSecret(secret, hash) {
@@ -88,6 +100,7 @@ function createDeliveryRoutes({
   vendorTrust = { trustedReceivers: new Set() },
   vendorPortalUrl = 'https://verichar.net/vendor',
   charityPortalUrl = 'https://verichar.net/charity',
+  accountGate = null,
 }) {
   const ledgerReads = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
@@ -110,6 +123,33 @@ function createDeliveryRoutes({
       return null;
     }
     return body;
+  }
+
+  /** Parse and seal the mandatory location block; sends the 400 / 503 itself and returns null. */
+  function sealedLocation(response, body, { role, proofId, signatureRequestId = null, nowMs }) {
+    let parsed;
+    try {
+      parsed = location.parseLocationEvidence(body.location, { nowMs });
+    } catch (error) {
+      if (error instanceof location.LocationEvidenceError) {
+        sendJson(response, 400, { error: error.code, message: error.message, consentVersion: location.CONSENT_VERSION });
+        return null;
+      }
+      throw error;
+    }
+    try {
+      return location.sealLocationEvidence(parsed, { role, proofId, signatureRequestId, dataKey: applicationDataKey, nowMs });
+    } catch {
+      // Fail closed: never store coordinates without encryption.
+      sendJson(response, 503, { error: 'location_privacy_unavailable' });
+      return null;
+    }
+  }
+
+  /** Fresh (stepped-up) charity account session for a release confirmation. */
+  async function charityStepUp(request, response, address) {
+    if (!accountGate || !accountGate.enforced) return true;
+    return Boolean(await accountGate.requireFullSession(request, response, { role: 'charity', address, fresh: true }));
   }
 
   function ledgerAllowed(response) {
@@ -360,6 +400,9 @@ function createDeliveryRoutes({
     if (loaded.charity.flagged_at) return sendJson(response, 409, { error: 'charity_under_review' });
     const policy = delivery.evidencePolicyReason(body.evidence);
     if (policy) return sendJson(response, 400, { error: policy });
+    const proofId = randomUUID();
+    const locationEvidence = sealedLocation(response, body, { role: 'vendor', proofId, nowMs });
+    if (!locationEvidence) return undefined;
     await deliveryStore.expireProofs(nowMs);
     const live = (await deliveryStore.listProofsForEscrows([escrowId])).find((p) => ['pending', 'confirmed', 'disputed'].includes(p.status));
     if (live) return sendJson(response, 409, { error: live.status === 'disputed' ? 'gift_disputed' : 'gift_has_live_proof' });
@@ -403,7 +446,6 @@ function createDeliveryRoutes({
       issued_at: issuedAt,
       nonce: randomBytes(32).toString('hex'),
     });
-    const proofId = randomUUID();
     const requestId = randomUUID();
     const requestSecret = randomBytes(32).toString('hex');
     const expiresAt = new Date(nowMs + delivery.SIGNATURE_REQUEST_TTL_SECONDS * 1000).toISOString();
@@ -411,7 +453,7 @@ function createDeliveryRoutes({
     try {
       await deliveryStore.createProof({
         id: proofId, escrowId, needId: escrow.needId, bundle, bundleHash, receiverAddress,
-        vendorStatement: statement, expiresAt: bundle.expires_at,
+        vendorStatement: statement, expiresAt: bundle.expires_at, locationEvidence,
       }, nowMs);
       created = await startXaman(statement, {
         instruction: 'Sign your VeriChar proof of delivery. This sends no XRP and costs nothing.',
@@ -587,6 +629,13 @@ function createDeliveryRoutes({
     if (!escrow || escrow.status !== 'funded') return sendJson(response, 409, { error: 'gift_closed' });
 
     const nowMs = ctx.nowMs;
+    const requestId = randomUUID();
+    let locationEvidence = null;
+    if (decision === 'confirm') {
+      if (!(await charityStepUp(request, response, proof.receiverAddress))) return undefined;
+      locationEvidence = sealedLocation(response, body, { role: 'charity', proofId, signatureRequestId: requestId, nowMs });
+      if (!locationEvidence) return undefined;
+    }
     const statement = statements.buildDecisionStatement({
       decision,
       need_id: proof.needId,
@@ -600,7 +649,6 @@ function createDeliveryRoutes({
       issued_at: new Date(Math.floor(nowMs / 1000) * 1000).toISOString(),
       nonce: randomBytes(32).toString('hex'),
     });
-    const requestId = randomUUID();
     const requestSecret = randomBytes(32).toString('hex');
     const expiresAt = new Date(nowMs + delivery.SIGNATURE_REQUEST_TTL_SECONDS * 1000).toISOString();
     let created = null;
@@ -615,7 +663,7 @@ function createDeliveryRoutes({
       await deliveryStore.createSignatureRequest({
         id: requestId, purpose: decision === 'confirm' ? 'charity_confirm' : 'charity_dispute', proofId,
         applicationId: ctx.application.id, signerAddress: proof.receiverAddress, secretHash: sha256(requestSecret),
-        statement, disputeReason: reason || null, payloadUuid: created ? created.uuid : null, expiresAt,
+        statement, disputeReason: reason || null, payloadUuid: created ? created.uuid : null, expiresAt, locationEvidence,
       });
     } catch (error) {
       if (created && created.uuid && xamanClient.cancelPayload) await xamanClient.cancelPayload(created.uuid);
@@ -673,6 +721,7 @@ function createDeliveryRoutes({
     }
     const decision = record && record.purpose === 'charity_confirm' ? 'confirm' : 'dispute';
     if (record && !charityAuth.requireVerified(ctx, response, { allowFlagged: decision === 'dispute' })) return undefined;
+    if (record && decision === 'confirm' && !(await charityStepUp(request, response, record.signerAddress))) return undefined;
     const signature = await resolveSignature(response, record, body);
     if (!signature) return undefined;
     const loaded = await loadCharityProof(ctx, response, record.proofId);

@@ -73,6 +73,10 @@ const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
 const { createDonorRoutes } = require('./donorApi');
 const { createDefaultDonorStore } = require('./donorStore');
+const { createAccountSecurityRoutes } = require('./accountSecurityApi');
+const { createDefaultAccountSecurityStore } = require('./accountSecurityStore');
+const { createSmsSender } = require('./accountSecurity');
+const { createDefaultScreeningGate } = require('./screeningGate');
 const { createDeliveryLedger } = require('./deliveryLedger');
 const { createXamanClient, readXamanConfig } = require('./xamanSignIn');
 const { createEmailSender, deriveEmailKey, emailHash } = require('./emailLogin');
@@ -359,7 +363,25 @@ function createApiServer({
   deliveryStore = createDefaultDeliveryStore(process.env),
   deliveryLedger = createDeliveryLedger({ openClient: openTestnetClient }),
   donorStore = createDefaultDonorStore(process.env),
+  accountSecurityStore = createDefaultAccountSecurityStore(process.env),
+  smsSender = createSmsSender(process.env),
+  // Mandatory passcode + 2FA on browser key / release steps: on when ACCOUNT_SECURITY_ENFORCED=true
+  // (render.yaml pins it) and always on Mainnet.
+  accountSecurityEnforced = process.env.ACCOUNT_SECURITY_ENFORCED === 'true' || NETWORK === 'mainnet',
+  screeningGate = createDefaultScreeningGate({
+    env: process.env, network: NETWORK, getPool: typeof reviewStore.getPool === 'function' ? () => reviewStore.getPool() : null,
+    getRegistryStatus, createRegistryLookup,
+  }),
 } = {}) {
+  let accountDataKey = null;
+  try {
+    accountDataKey = Buffer.isBuffer(applicationDataKey) ? applicationDataKey
+      : getApplicationDataKey(applicationDataKey === undefined ? process.env.APPLICATION_DATA_KEY : applicationDataKey);
+  } catch { accountDataKey = null; }
+  const handleAccount = createAccountSecurityRoutes({
+    sendJson, readBody, store: accountSecurityStore, applicationDataKey: accountDataKey, emailSender, smsSender, xamanClient, now,
+    production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+  });
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
   const handleCharityPortal = createCharityPortalRoutes({
@@ -393,6 +415,7 @@ function createApiServer({
     vendorTrust,
     vendorPortalUrl: siblingPortalUrl(portalUrl, 'vendor'),
     charityPortalUrl: portalUrl,
+    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession },
   });
   const handleDonor = createDonorRoutes({
     sendJson,
@@ -407,6 +430,8 @@ function createApiServer({
     now,
     donorPortalUrl: siblingPortalUrl(portalUrl, 'donate'),
     charityAuth: handleCharityPortal,
+    screeningGate,
+    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession },
   });
   const handleReviewer = createReviewerRoutes({
     sendJson,
@@ -458,7 +483,7 @@ function createApiServer({
     if (origin && corsOrigins.includes(origin)) {
       response.setHeader('access-control-allow-origin', origin);
       response.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
-      response.setHeader('access-control-allow-headers', 'authorization, content-type');
+      response.setHeader('access-control-allow-headers', 'authorization, content-type, x-verichar-account-session');
       response.setHeader('access-control-max-age', '600');
       response.setHeader('vary', 'Origin');
     }
@@ -512,6 +537,12 @@ function createApiServer({
     // re-locked half, and the vendor's release queue (donorApi.js, own-oracle model).
     if (url.pathname.startsWith('/v1/donor/') || url.pathname.startsWith('/v1/custody/')) {
       if (await handleDonor(request, response, url)) return undefined;
+    }
+
+    // Account & Privacy Settings: passcode, 2FA (mandatory for charity, vendor and enterprise;
+    // optional for donors), zero-knowledge key vault.
+    if (url.pathname.startsWith('/v1/account/')) {
+      if (await handleAccount(request, response, url)) return undefined;
     }
 
     // Charity Portal (Testnet): wallet sign-in, sessions, and itemized needs (charityPortalApi.js).
@@ -570,6 +601,9 @@ function createApiServer({
 
     // Enterprise portal: stateless policy validation and the auditable random charity
     // chooser. Nothing is stored, signed, submitted, or moved; secrets are refused.
+    // With ACCOUNT_SECURITY_ENFORCED=true (always on Mainnet) these enterprise actions need a
+    // FULL enterprise account session (passcode + 2-step) in X-VeriChar-Account-Session. The
+    // read-only GET specs above stay public, and donor giving routes are never gated.
     const enterpriseActions = {
       '/v1/enterprise/policy/validate': (body) => {
         const result = validatePolicy(body);
@@ -582,6 +616,7 @@ function createApiServer({
         response.setHeader('allow', 'POST');
         return sendJson(response, 405, { error: 'method_not_allowed' });
       }
+      if (accountSecurityEnforced && !(await handleAccount.requireRoleSession(request, response, { role: 'enterprise' }))) return undefined;
       const body = await readBody(request);
       if (body === null || typeof body !== 'object' || Array.isArray(body)) {
         return sendJson(response, 400, { error: 'invalid_json_or_body_too_large' });
