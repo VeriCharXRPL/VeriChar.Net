@@ -8,7 +8,7 @@
 
 VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XRPL). A donor's gift is locked in a native XRPL conditional escrow that pays a vendor for a specific listed need. Funds release only after the invoice and proof of delivery check out, and they are refundable to the donor if that never happens. The charity never freely controls the cash, and VeriChar never holds funds, keys, or fulfillments.
 
-> **Status: XRPL Testnet prototype.** No real donations, no Mainnet funds. Mainnet is disabled in source (`backend/src/config.js` refuses any non-Testnet endpoint, and the product "doors" in `backend/src/compliance.js` are closed). The public site's giving flow is a simulation. **No independent security audit has been completed yet.** Scope packet: [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md).
+> **Status: XRPL Testnet prototype.** No real donations, no Mainnet funds. Mainnet is disabled in source (the fail-closed `NETWORK` switch in `backend/src/config.js` defaults to `testnet`, rejects any unknown value, and refuses `NETWORK=mainnet` unless `MAINNET_ENABLED=true` is also set; `XRPL_WS_URL` must be on the active network's allowlist, and the product "doors" in `backend/src/compliance.js` are closed). The public site's giving flow is a simulation. **No independent security audit has been completed yet.** Scope packet: [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md).
 
 ---
 
@@ -197,21 +197,18 @@ The last step of a listed need. Open in the charity portal's **Deliveries** tab 
 1. **Funded.** A donor locks the gift with their own conditional `EscrowCreate` (vendor as `Destination`, the need's **gift tag** as `DestinationTag`, the need's exact amount, a `Condition`, and `CancelAfter`). Donors can do this from the donor page (below) or with any wallet. Anyone can link it to the need; the API reads it from the validated ledger and accepts it only if every term matches, including the gift tag and that the escrow was created after the need was published (60 seconds of clock skew allowed; unknown creation time fails closed).
 2. **Delivered.** The vendor picks the itemized invoice and delivery records (receipt, photo, carrier tracking, or signed delivery note). The files are hashed in the browser and never uploaded; only their SHA-256 fingerprints are shared. The vendor signs a statement naming that bundle with the escrow `Destination`'s key: one tap in Xaman, or `WALLET_SEED=<testnet seed> npm run statement:sign -- '<statement>'` and paste the JSON. A proof is valid for 24 hours and is refused within 15 minutes of `CancelAfter`.
 3. **Confirmed or disputed.** The charity reviews the fingerprints (and can check a file it received against them on its own device), then confirms or reports a problem with its linked wallet. An email session can follow deliveries but cannot decide. A confirmation runs the Tier 2 proof-of-delivery gate against validated-ledger facts and returns a **release package**: an unsigned `EscrowFinish` with a hash-only `verichar/vendor-pod-verified` memo and no fulfillment. A dispute pauses the gift: no release is prepared and no new proof is accepted. VeriChar does not decide disputes; if the gift is not paid out, the donor can be refunded once `CancelAfter` passes.
-4. **Released or refunded.** The fulfillment custodians release on their own computers (below). Anyone can then record the payout or the refund with **Check the ledger**; the API reads the result from the validated ledger.
+4. **Released or refunded.** After the charity confirms and unlocks its device, its browser re-locks the charity half to the vendor key, and the vendor's own auto-release engine releases the gift automatically (below). Anyone can then record the payout or the refund with **Check the ledger**; the API reads the result from the validated ledger.
 
 Every step is written to the need's audit trail and shown on a timeline with Testnet explorer links. Confirmations need the deployed commit hash (`RENDER_GIT_COMMIT`, set by Render); without it the API returns `503 release_preparation_unavailable` before using the signature. Migration `007_delivery_confirmation.sql` adds the tables and runs at boot (or `npm run db:migrate`).
 
-**Release a confirmed gift** (on a custodian's own computer; nothing is sent to VeriChar):
+**Release a confirmed gift** (automatic, on the vendor's own machine; nothing is sent to VeriChar):
 
 ```sh
-FINISHER_SEED=<testnet seed> FULFILLMENT=<hex> npm run escrow:release -- release-package.json
-# or recover the fulfillment from the sealed envelope and the custodians' key shares:
-FINISHER_SEED=<testnet seed> ESCROW_ENVELOPE_FILE=envelope.json \
-  ESCROW_KEY_SHARE_FILES=custodian-a-share.json,custodian-b-share.json \
-  npm run escrow:release -- release-package.json
+VENDOR_SEED=<testnet seed> VENDOR_RELEASE_KEY_FILE=./my-release-key/private-key.jwk.json \
+  VERICHAR_API=https://api.verichar.net npm run oracle:auto-release   # add -- --once for a single pass
 ```
 
-The tool checks the package (Testnet `EscrowFinish`, one VeriChar memo, no fulfillment), checks the fulfillment against the escrow's `Condition`, re-reads the escrow from the validated ledger, refuses after `CancelAfter`, signs locally, submits, and prints the transaction hash and explorer link. Handing key shares between custodians happens outside VeriChar.
+After the vendor proves delivery and the charity confirms, the charity unlocks its device (passcode, fingerprint or Face ID) and its browser re-locks the charity half to the vendor key (R35). The gift is then `ready` in `GET /v1/custody/release-queue?vendor=r…`. The vendor's engine (`backend/src/releaseEngine.js`) recovers the fulfillment from its own share and the charity half, checks that it derives the escrow's `Condition` (R36), re-reads the escrow from the validated ledger, refuses within 5 minutes of `CancelAfter`, signs `EscrowFinish` locally with the fulfillment fee (R37), submits, and asks the API to record the result. It never submits the same escrow twice. `npm run escrow:release` remains a manual fallback for a fulfillment the vendor already has. VeriChar's server stores only ciphertext and never sees a share or the fulfillment.
 
 ### Gift tags and giving from the donor's wallet (Testnet)
 
@@ -268,7 +265,7 @@ VeriChar's server never runs this step: it stores only ciphertext and could not 
 **No release condition pool.** The stage 5 server-side pool and its replacement batches are permanently removed (migration `009_donor_side_release_conditions.sql` drops the table; the `/v1/custody/conditions` routes, the `custody:conditions` scope, and `ORACLE_PUBLIC_KEYS_JSON` are gone). Gift requests made before migration 009 are labeled `legacy_stage5`; they have no donor-device kit and can only go back to the donor after `CancelAfter`.
 
 **Not built yet, stated plainly.**
-- The charity re-lock and the vendor auto-release engine are command-line tools; browser buttons for them are not built yet. The live Testnet test makes both parties' keys in a temporary folder and runs the engine.
+- The vendor auto-release engine is a command-line daemon; the charity re-lock runs in the Charity Portal. A command-line fallback exists for a software charity key. The live Testnet test makes both parties' keys in a temporary folder and runs the engine.
 - A lost release key cannot be replaced (keys are write-once per need); that gift can only be refunded after `CancelAfter`.
 - Automatic delivery checking in `backend/src/oracle.js` is still a stub that refuses every release. Each oracle decides by reviewing the confirmed proof itself.
 - Shares and the charity half go through VeriChar's server, encrypted to the vendor and charity keys.

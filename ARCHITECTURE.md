@@ -66,7 +66,7 @@ This follows official XRPL patterns for shared custody and conditional release.
 
 ## Double-oracle release and fulfillment custody (whitepaper v0.9)
 
-Testnet helpers in `backend/src/multisig.js` and `backend/src/fulfillmentCustody.js`. Nothing here opens a product door in `backend/src/compliance.js`; `config.js` still refuses any non-Testnet endpoint.
+Testnet helpers in `backend/src/multisig.js` and `backend/src/fulfillmentCustody.js`. Nothing here opens a product door in `backend/src/compliance.js`; `config.js` uses the fail-closed `NETWORK` switch: `testnet` by default, unknown values refused, and Mainnet only with `NETWORK=mainnet` plus `MAINNET_ENABLED=true`.
 
 **Flow (as exercised by `backend/tests/multisig_custody_testnet_test.js`)**
 
@@ -98,7 +98,7 @@ References: [CredentialCreate](https://xrpl.org/docs/references/protocol/transac
 
 ## Deposit gating, automatic donor refund, and wallet-ownership proof (whitepaper v0.9, Testnet)
 
-Three small helpers that use only native XRPL features. Nothing here opens a product door in `backend/src/compliance.js`; every submitting helper calls `assertTestnetUrl`, and `config.js` still refuses any non-Testnet endpoint.
+Three small helpers that use only native XRPL features. Nothing here opens a product door in `backend/src/compliance.js`; every submitting helper calls `assertNetworkUrl` (the active network's allowlist), and `config.js` uses the fail-closed `NETWORK` switch: `testnet` by default, unknown values refused, and Mainnet only with `NETWORK=mainnet` plus `MAINNET_ENABLED=true`.
 
 **Wallet-ownership proof (`backend/src/walletProof.js`, off-ledger, no fee).** VeriChar issues a challenge bound to one classic address, one normalized EIN, the relying domain, a random 32-byte nonce, and a 30 s to 1 h lifetime. The wallet signs the exact UTF-8 bytes (header line `VeriChar wallet-ownership proof v1`, then one `field: value` line each). The verifier derives the classic address from the public key (RIPEMD160 of SHA-256, per [Addresses](https://xrpl.org/docs/concepts/accounts/addresses)), requires an exact match, checks the Ed25519 or secp256k1 signature with xrpl.js `verifyKeypairSignature`, and checks expiry. It returns `{ valid, address, publicKeyHash, challengeHash, reason }`; `ownershipProofAuditData` keeps only the two hashes for a `verichar/proof` memo. **Limits:** it proves control of the master key pair, so an account that signs only with a regular key or a signer list cannot use it. The verifier itself is stateless; the API makes each proof single use (`walletProofNonces.js`: `/challenge` records the nonce, `/verify` consumes it once), and any other caller must accept each nonce once.
 
@@ -114,7 +114,7 @@ References: [Deposit Authorization](https://xrpl.org/docs/concepts/accounts/depo
 
 ## Delivery confirmation (Testnet)
 
-The last step of a listed need closes the loop between the donor's escrow and the Tier 2 proof-of-delivery gate: listed → funded (a donor's own matching escrow, read from the validated ledger and created after the need was published) → delivered (the vendor signs SHA-256 fingerprints of an itemized invoice and delivery records) → confirmed (the charity's linked wallet signs) → released (the two oracles each open their key share on their own machines, and the fulfillment is added to the unsigned `EscrowFinish` off VeriChar's servers) or refunded after `CancelAfter`. A charity can instead report a problem, which pauses the gift in VeriChar; there is no arbitration, and the refund window is the backstop. Each step is an audit-trail entry with Testnet explorer links. See [API-DESIGN.md](./API-DESIGN.md#delivery-confirmation-testnet).
+The last step of a listed need closes the loop between the donor's escrow and the Tier 2 proof-of-delivery gate: listed → funded (a donor's own matching escrow, read from the validated ledger and created after the need was published) → delivered (the vendor signs SHA-256 fingerprints of an itemized invoice and delivery records) → confirmed (the charity's linked wallet signs) → released (the charity unlocks its device and its browser re-locks the charity half to the vendor key; the vendor's engine on the vendor's machine rebuilds the sealing key from its own share and the charity half and adds the fulfillment to the unsigned `EscrowFinish`, off VeriChar's servers) or refunded after `CancelAfter`. A charity can instead report a problem, which pauses the gift in VeriChar; there is no arbitration, and the refund window is the backstop. Each step is an audit-trail entry with Testnet explorer links. See [API-DESIGN.md](./API-DESIGN.md#delivery-confirmation-testnet).
 
 ## Gift tags and donor giving (Testnet)
 
