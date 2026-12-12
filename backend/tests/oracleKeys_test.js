@@ -51,7 +51,8 @@ describe('own-oracle party tool and the manual release fallback', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-party-'));
     vendor = await keygen({ out: path.join(dir, 'vendor') });
     charity = await keygen({ out: path.join(dir, 'charity') });
-    keys = { vendor: { publicKeyJwk: vendor.publicKeyJwk }, charity: { publicKeyJwk: charity.publicKeyJwk } };
+    // M1: keygen makes hybrid (P-256 + ML-KEM-768) keys, so the kit wraps shares post-quantum.
+    keys = { vendor: { publicKeyJwk: vendor.publicKeyJwk, mlKemPublicKey: vendor.mlKemPublicKey }, charity: { publicKeyJwk: charity.publicKeyJwk, mlKemPublicKey: charity.mlKemPublicKey } };
     kit = await kitLib.createReleaseKit({ need: NEED, keys });
   });
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -63,14 +64,18 @@ describe('own-oracle party tool and the manual release fallback', () => {
     const pub = JSON.parse(fs.readFileSync(path.join(dir, 'vendor', 'public-key.json'), 'utf8'));
     assert.equal(pub.publicKeyJwk.d, undefined);
     assert.equal(pub.keyId, vendor.keyId);
+    assert.equal(typeof pub.mlKemPublicKey, 'string', 'hybrid: the ML-KEM-768 public key is published');
+    assert.doesNotMatch(JSON.stringify(pub), /mlkem768Seed|"d":/, 'no secret in the public file');
+    assert.ok(read('vendor').mlkem768Seed, 'the ML-KEM seed stays in the private file (mode 600)');
+    assert.equal(kit.oracleShares[0].v, kitLib.HYBRID_SHARE_VERSION);
     assert.ok(read('vendor').d);
     await assert.rejects(keygen({ out: path.join(dir, 'vendor') }), /already exists/);
   });
 
   it('register: a key statement signed by the party\'s XRPL account, verifiable by anyone', () => {
     const wallet = xrpl.Wallet.generate();
-    const { statement, body } = registrationBody({ needId: NEED.id, role: 'vendor', publicKeyJwk: vendor.publicKeyJwk, wallet });
-    assert.deepEqual(Object.keys(body).sort(), ['publicKey', 'publicKeyJwk', 'role', 'signature']);
+    const { statement, body } = registrationBody({ needId: NEED.id, role: 'vendor', publicKeyJwk: vendor.publicKeyJwk, mlKemPublicKey: vendor.mlKemPublicKey, wallet });
+    assert.deepEqual(Object.keys(body).sort(), ['mlKemPublicKey', 'publicKey', 'publicKeyJwk', 'role', 'signature']);
     assert.equal(body.publicKeyJwk.d, undefined);
     assert.equal(statement.keyId, vendor.keyId);
     assert.equal(partyKeys.verifyStatement(statement, body), null);

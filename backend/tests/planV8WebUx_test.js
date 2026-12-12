@@ -46,6 +46,9 @@ describe('/whitepaper clean URL', () => {
     }
     fs.mkdirSync(path.join(repo, 'backend', 'src'), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'backend', 'src', 'releaseKit.js'), path.join(repo, 'backend', 'src', 'releaseKit.js'));
+    fs.copyFileSync(path.join(ROOT, 'backend', 'src', 'keyVault.js'), path.join(repo, 'backend', 'src', 'keyVault.js'));
+    fs.mkdirSync(path.join(repo, 'backend', 'src', 'vendor'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'backend', 'src', 'vendor', 'verichar-pq.js'), path.join(repo, 'backend', 'src', 'vendor', 'verichar-pq.js'));
     execFileSync('sh', [path.join(repo, 'scripts', 'publish-static-site.sh')]);
     const out = path.join(repo, 'site-publish');
     const stub = fs.readFileSync(path.join(out, 'whitepaper', 'index.html'), 'utf8');
@@ -129,9 +132,11 @@ describe('charity portal (charity.html): page bio with area-only privacy', () =>
     assert.match(script, /api\('\/v1\/charity\/bio', \{ method: 'POST', auth: true, body: \{ bio \} \}\)/);
     assert.match(script, /if \(!areaOnly\) \{ bio\.street = f\.street\.value; bio\.postalCode = f\.postalCode\.value; \}/);
   });
-  it('still unlocks the charity half with the device (passcode, fingerprint or Face ID), never a pasted key', () => {
-    assert.match(script, /Kit\.charityDevice\.unlock\(\)/);
-    assert.doesNotMatch(script, /privateKeyJwk|seed:/i);
+  it('unlocks the charity half from the account key vault (passcode or Face ID / fingerprint), never a pasted key', () => {
+    assert.match(script, /Vault\.unlockWithPasscode\(/);
+    assert.match(script, /Kit\.relockCharityHalf\(\{ kit, charityPrivateKeyJwk: key\.privateKeyJwk, vendorKey \}\)/);
+    assert.match(script, /Kit\.charityDevice\.unlock\(\)/, 'older device-bound gifts stay releasable');
+    assert.doesNotMatch(script, /seed:|<textarea[^>]*key/i);
   });
 });
 
@@ -144,10 +149,10 @@ describe('vendor page (vendor.html): release key, delivery details, payouts', ()
     assert.equal(m[1], sri('backend/src/releaseKit.js'));
     assert.ok(html.indexOf('verichar-release-kit.js') < html.indexOf('<script id="vc-vendor">'));
   });
-  it('registers the vendor key from the browser with Xaman (no command line) and keeps it on the device', () => {
+  it('registers the vendor key from the browser with Xaman (no command line) from the account key vault', () => {
     assert.match(html, /<section id="keyView"/);
-    assert.match(script, /Kit\.vendorDevice\.setup\(/);
-    assert.match(script, /body: \{ role: 'vendor', publicKeyJwk: info\.publicKeyJwk, keyProtection: 'device_webauthn', via: 'xaman' \}/);
+    assert.match(script, /await vaultPublicKey\(\)/);
+    assert.match(script, /body: \{ role: 'vendor', publicKeyJwk: pub\.publicKeyJwk, mlKemPublicKey: pub\.mlKemPublicKey, keyProtection: 'zk_vault', via: 'xaman' \}/);
     assert.match(script, /\/v1\/custody\/release-key-requests\/\$\{k\.requestId\}\/finish/);
   });
   it('adds where and notes to the proof as a fingerprinted record (kept on the device)', () => {
