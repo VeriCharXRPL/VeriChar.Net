@@ -1,0 +1,169 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * H3 (December 2026 hardening): per-page Content-Security-Policy with SHA-256 hashes of every
+ * inline <script>, written into render.yaml, plus Subresource Integrity (sha384) for the
+ * first-party scripts the pages load. No page gets 'unsafe-inline' for scripts any more.
+ *
+ *   node scripts/update-page-security.js          rewrite render.yaml CSP block + SRI attributes
+ *   node scripts/update-page-security.js --check  exit 1 if anything is stale (CI / tests)
+ *
+ * Render's static-site header docs do not say what happens when two rules for the same header
+ * match one path, so the CSP rules never overlap: each page gets its own exact paths
+ * (/page, /page.html, /page/*), and there is no /* CSP rule. Other headers stay on /*.
+ *
+ * Permissions-Policy is generated per page the same way (no /* rule, so never two values for
+ * one path): every page is locked down (camera=(), geolocation=() ...) except the signed-in
+ * vendor and charity pages (sensors: true), which may ask for the camera and the live location
+ * for delivery verification: camera=(self), geolocation=(self). Public pages (donate, charity
+ * bio pages on /donate, index, ...) never get them.
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+
+const ROOT = path.join(__dirname, '..', '..');
+const BEGIN = '      # BEGIN generated per-page CSP (backend/scripts/update-page-security.js; do not edit by hand)';
+const END = '      # END generated per-page CSP';
+
+const API = 'https://api.verichar.net';
+const TURNSTILE = 'https://challenges.cloudflare.com';
+const XUMM_IMG = 'https://xumm.app';
+const XUMM_WS = 'wss://xumm.app';
+const TAILWIND = 'https://cdn.tailwindcss.com';
+const YT = ['https://www.youtube.com', 'https://www.youtube-nocookie.com'];
+
+/** Every public HTML page, its URL paths, and the third parties it really uses. */
+const PAGES = [
+  { file: 'index.html', paths: ['/', '/index.html'], api: true, turnstile: true, youtube: true },
+  { file: 'enterprise.html', paths: ['/enterprise', '/enterprise.html', '/enterprise/*'], api: true },
+  { file: 'demo.html', paths: ['/demo', '/demo.html', '/demo/*'], tailwind: true },
+  { file: 'charity.html', paths: ['/charity', '/charity.html', '/charity/*'], api: true, turnstile: true, xaman: true, sensors: true },
+  { file: 'vendor.html', paths: ['/vendor', '/vendor.html', '/vendor/*'], api: true, xaman: true, sensors: true },
+  { file: 'donate.html', paths: ['/donate', '/donate.html', '/donate/*'], api: true, xaman: true },
+  { file: 'account.html', paths: ['/account', '/account.html', '/account/*'], api: true, xaman: true },
+  { file: 'review.html', paths: ['/review', '/review.html', '/review/*'], api: true },
+  { file: 'privacy.html', paths: ['/privacy', '/privacy.html', '/privacy/*'] },
+  { file: 'terms.html', paths: ['/terms', '/terms.html', '/terms/*'] },
+  { file: 'hurdles.html', paths: ['/hurdles', '/hurdles.html', '/hurdles/*'] },
+  { file: 'verichar-whitepaper.html', paths: ['/verichar-whitepaper.html', '/whitepaper/*'] },
+  { file: '404.html', paths: ['/404.html'] },
+];
+
+/** First-party scripts pinned with SRI: page src -> source file. */
+const SRI_SOURCES = {
+  '/assets/verichar-release-kit.js': 'backend/src/releaseKit.js',
+  '/assets/verichar-pq.js': 'backend/src/vendor/verichar-pq.js',
+  '/assets/verichar-key-vault.js': 'backend/src/keyVault.js',
+  '/assets/verichar-account.js': 'assets/verichar-account.js',
+  '/assets/qrcode-generator-1.4.4.js': 'assets/qrcode-generator-1.4.4.js',
+};
+
+const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const sri = (f) => 'sha384-' + createHash('sha384').update(fs.readFileSync(path.join(ROOT, f))).digest('base64');
+
+/** Inline executable scripts (not src=, not JSON data blocks) and their CSP hashes. */
+function inlineScriptHashes(html) {
+  const out = [];
+  const re = /<script(\s[^>]*)?>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const attrs = m[1] || '';
+    if (/\ssrc\s*=/.test(attrs)) continue;
+    const type = /\stype\s*=\s*"([^"]*)"/i.exec(attrs);
+    if (type && !/^(text\/javascript|module|application\/javascript)$/i.test(type[1])) continue; // e.g. application/ld+json: data, never executed
+    out.push("'sha256-" + createHash('sha256').update(m[2], 'utf8').digest('base64') + "'");
+  }
+  return out;
+}
+
+function cspFor(page, html) {
+  const script = ["'self'", ...inlineScriptHashes(html)];
+  if (page.turnstile) script.push(TURNSTILE);
+  if (page.tailwind) script.push(TAILWIND);
+  const connect = ["'self'"];
+  if (page.api) connect.push(API);
+  if (page.turnstile) connect.push(TURNSTILE);
+  if (page.xaman) connect.push(XUMM_WS);
+  const img = ["'self'", 'data:'];
+  if (page.xaman) img.push(XUMM_IMG);
+  const frame = [];
+  if (page.turnstile) frame.push(TURNSTILE);
+  if (page.youtube) frame.push(...YT);
+  return [
+    "default-src 'self'",
+    'script-src ' + script.join(' '),
+    "script-src-attr 'none'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    'img-src ' + img.join(' '),
+    "media-src 'self'",
+    'connect-src ' + connect.join(' '),
+    'frame-src ' + (frame.length ? frame.join(' ') : "'none'"),
+    "worker-src 'none'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    'upgrade-insecure-requests',
+  ].join('; ');
+}
+
+const LOCKED_FEATURES = 'microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()';
+/** Permissions-Policy for one page: sensors only where delivery verification needs them. */
+function permissionsFor(page) {
+  return (page.sensors ? 'camera=(self), geolocation=(self), ' : 'camera=(), geolocation=(), ') + LOCKED_FEATURES;
+}
+
+function cspBlock() {
+  const lines = [BEGIN];
+  for (const page of PAGES) {
+    const value = cspFor(page, read(page.file));
+    for (const p of page.paths) {
+      lines.push('      - path: ' + p, '        name: Content-Security-Policy', '        value: "' + value + '"');
+      lines.push('      - path: ' + p, '        name: Permissions-Policy', '        value: "' + permissionsFor(page) + '"');
+    }
+  }
+  lines.push(END);
+  return lines.join('\n');
+}
+
+function updatedRenderYaml(yaml) {
+  const i = yaml.indexOf(BEGIN);
+  const j = yaml.indexOf(END);
+  if (i < 0 || j < 0) throw new Error('render.yaml is missing the generated CSP markers');
+  return yaml.slice(0, i) + cspBlock() + yaml.slice(j + END.length);
+}
+
+function updatedPage(html) {
+  return html.replace(/<script src="(\/assets\/[^"]+)" integrity="([^"]*)"><\/script>/g, (all, src) => {
+    if (!SRI_SOURCES[src]) return all;
+    return '<script src="' + src + '" integrity="' + sri(SRI_SOURCES[src]) + '"><\/script>';
+  });
+}
+
+function run({ check = false } = {}) {
+  const stale = [];
+  // SRI first: it changes the pages, and so the inline-hash inputs never change from it
+  // (SRI attributes sit on src= scripts, which are not hashed), but keep the order explicit.
+  for (const page of PAGES) {
+    const before = read(page.file);
+    const after = updatedPage(before);
+    if (after !== before) { stale.push(page.file + ' (SRI)'); if (!check) fs.writeFileSync(path.join(ROOT, page.file), after); }
+  }
+  const yaml = read('render.yaml');
+  const nextYaml = updatedRenderYaml(yaml);
+  if (nextYaml !== yaml) { stale.push('render.yaml (CSP)'); if (!check) fs.writeFileSync(path.join(ROOT, 'render.yaml'), nextYaml); }
+  return stale;
+}
+
+if (require.main === module) {
+  const check = process.argv.includes('--check');
+  const stale = run({ check });
+  if (check && stale.length) { console.error('Stale page security: ' + stale.join(', ') + '. Run: node backend/scripts/update-page-security.js'); process.exit(1); }
+  console.log(stale.length ? (check ? '' : 'Updated: ' + stale.join(', ')) : 'Page security (CSP hashes + SRI) is up to date.');
+}
+
+module.exports = { PAGES, SRI_SOURCES, inlineScriptHashes, cspFor, permissionsFor, cspBlock, run, BEGIN, END };
