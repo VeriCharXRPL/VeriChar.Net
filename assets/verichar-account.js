@@ -1,0 +1,362 @@
+/*
+ * VeriChar Account & Privacy Settings (/account). Runs only from this file (no inline script),
+ * so the page's Content-Security-Policy allows script-src 'self' and nothing else.
+ *
+ * Each role (donor, charity, vendor, enterprise) signs in with its own XRPL wallet, sets a
+ * passcode, turns on 2-step verification (authenticator app, email or SMS code, plus one-time
+ * recovery codes), and keeps its release keys in a ZERO-KNOWLEDGE vault: encrypted on this
+ * device (verichar-key-vault.js) before upload. VeriChar receives only ciphertext, a
+ * passcode-derived verifier (stored as a scrypt hash), and public keys. Never the passcode,
+ * a private key, the vault key, the passkey PRF output, or any biometric data.
+ */
+(function () {
+  'use strict';
+  const Vault = window.VeriCharKeyVault;
+  // One passkey for apex and www: pin the WebAuthn RP ID to verichar.net on every verichar.net
+  // host; use the page's own host in development (localhost).
+  const h = location.hostname;
+  const RP_ID = (h === 'verichar.net' || h.endsWith('.verichar.net')) ? 'verichar.net' : h;
+  const metaApi = document.querySelector('meta[name="verichar-api-base-url"]');
+  let API = (metaApi && metaApi.content) || 'https://api.verichar.net';
+  if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+    const override = new URLSearchParams(location.search).get('api');
+    if (override && /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(override)) API = override;
+  }
+  const SESSION_KEY = 'verichar.accountSession.v1';
+  const CLASSIC_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
+  const $ = (s) => document.querySelector(s);
+  const ERRORS = {
+    forbidden_field: 'Blocked: this page tried to send a secret field. Nothing was sent.',
+    signin_statement_invalid: 'That signature does not match the wallet address. Sign the exact message shown with the same wallet.',
+    challenge_expired: 'The sign-in request expired. Start again.',
+    passcode_incorrect: 'That passcode is not right.',
+    passcode_locked: 'Too many wrong passcodes. Try again in 15 minutes.',
+    passcode_too_short: 'Use at least 8 characters.',
+    passcode_too_simple: 'Choose a passcode that is not a simple run or a repeated character.',
+    invalid_code: 'That code is not right.',
+    code_expired: 'That code expired. Send a new one.',
+    replayed_code: 'That code was already used. Wait for the next one.',
+    too_many_codes: 'Too many codes sent. Wait 10 minutes.',
+    too_many_attempts: 'Too many tries for that code. Send a new one.',
+    sms_unavailable: 'SMS codes are not available here. Use an authenticator app or email.',
+    email_unavailable: 'Email codes are not available here. Use an authenticator app.',
+    second_factor_required: 'Finish 2-step verification first.',
+    passcode_verification_required: 'Unlock with your passcode first.',
+    account_session_required: 'Your session ended. Sign in again.',
+    vault_rewrap_required: 'Your passcode and your key vault must change together. Reload this page and try again.',
+    vault_version_conflict: 'Your vault changed on another device. Reload and try again.',
+    vault_kdf_mismatch: 'Set your passcode before saving a vault.',
+    rate_limited: 'Too many tries. Wait a minute.',
+    prf_not_supported: 'This passkey or browser cannot unlock a vault (no WebAuthn PRF). Use your passcode, or a current browser with a synced passkey.',
+    passkey_not_supported: 'This browser does not support passkeys.',
+    vault_unlock_failed: 'Could not unlock the vault with that passcode or passkey.',
+  };
+  const errText = (body, status) => (body && ERRORS[body.error]) || (body && body.error ? 'Request failed (' + body.error + ').' : status ? 'Request failed (' + status + ').' : 'Could not reach the VeriChar API.');
+
+  let session = null; // { token, expiresAt } — this tab only
+  let status = null;
+  let unlocked = null; // { payload, dek } in memory while unlocked
+  try { const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); if (s && Date.parse(s.expiresAt) > Date.now()) session = s; } catch (e) { session = null; }
+  const saveSession = (s) => { session = s; if (s) sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: s.token, expiresAt: s.expiresAt })); else sessionStorage.removeItem(SESSION_KEY); };
+
+  async function api(path, { method = 'GET', body } = {}) {
+    const headers = { accept: 'application/json' };
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+      Vault.assertServerSafe(body); // defense in depth: the server rejects these too
+    }
+    if (session) headers.authorization = 'Bearer ' + session.token;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'omit' });
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (res.status === 401) { saveSession(null); status = null; render(); }
+      return { ok: res.ok, status: res.status, body: data };
+    } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(timer); }
+  }
+  function say(id, kind, text) {
+    const el = $(id); if (!el) return;
+    el.textContent = '';
+    if (!text) return;
+    const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text; el.appendChild(d);
+  }
+  function show(id, on) { const el = $(id); if (el) el.hidden = !on; }
+
+  async function refresh() {
+    if (!session) { status = null; return render(); }
+    const r = await api('/v1/account/security');
+    status = r.ok ? r.body : null;
+    return render();
+  }
+  function render() {
+    show('#signinCard', !status);
+    show('#securityCards', Boolean(status));
+    if (!status) return;
+    const s = status;
+    $('#who').textContent = s.account.role + ' · ' + s.account.address;
+    $('#stPass').textContent = s.passcode.set ? (s.session.passcodeOk ? 'Set · unlocked' : 'Set · locked') : 'Not set';
+    $('#stTwo').textContent = s.secondFactor.enabled ? (s.session.secondFactorOk ? 'On · verified' : 'On · verify to continue') : (s.secondFactor.required ? 'Not set (required for ' + s.account.role + ' accounts)' : 'Not set (optional for donors)');
+    $('#stVault').textContent = s.vault.present ? ('v' + s.vault.vaultVersion + ' · key ' + s.vault.keyVersion + ' · ' + s.vault.passkeys + ' passkey(s)') : 'None yet';
+    show('#passSet', !s.passcode.set);
+    show('#passUnlock', s.passcode.set && !s.session.passcodeOk);
+    show('#twoEnroll', s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk));
+    show('#twoVerify', s.session.passcodeOk && s.secondFactor.enabled && !s.session.secondFactorOk);
+    show('#vaultCard', s.session.passcodeOk && s.session.secondFactorOk);
+    $('#smsOpt').hidden = !s.secondFactor.smsAvailable;
+    $('#emailOpt').hidden = !s.secondFactor.emailAvailable;
+    $('#recoLeft').textContent = String(s.secondFactor.recoveryCodesLeft);
+    show('#recoRegenRow', s.secondFactor.enabled && s.session.secondFactorOk);
+    show('#vaultCreate', !s.vault.present);
+    show('#vaultHave', s.vault.present);
+    $('#vaultState').textContent = unlocked ? 'Unlocked on this device (keys in memory only). Lock when done.' : 'Locked.';
+    show('#vaultUnlocked', Boolean(unlocked));
+    show('#passkeyAdd', Boolean(unlocked) && Vault.passkeySupported());
+    $('#done').hidden = !(s.passcode.set && s.secondFactor.enabled && s.session.secondFactorOk);
+  }
+
+  // ---------- wallet sign-in ----------
+  let challenge = null;
+  let mode = 'signin'; // or 'reset': wallet-signed recovery that erases vault, passcode and 2FA
+  $('#signinStart').addEventListener('click', () => startChallenge('signin'));
+  $('#resetStart').addEventListener('click', () => {
+    if (!$('#resetConfirm').checked) return say('#signinMsg', 'err', 'Tick the box to confirm the reset erases your vault.');
+    return startChallenge('reset');
+  });
+  async function startChallenge(which) {
+    mode = which;
+    const role = $('#role').value; const address = $('#address').value.trim();
+    if (!CLASSIC_RE.test(address)) return say('#signinMsg', 'err', 'Enter your XRPL wallet address (starts with r).');
+    const via = $('#viaXaman').checked ? 'xaman' : undefined;
+    const r = await api('/v1/account/' + which + '/challenge', { method: 'POST', body: via ? { role, address, via } : { role, address } });
+    if (!r.ok) return say('#signinMsg', 'err', errText(r.body, r.status));
+    challenge = r.body;
+    show('#signinManual', !via); show('#signinXaman', Boolean(via));
+    if (via) { $('#xamanLink').href = r.body.xaman.signUrl; $('#xamanQr').src = r.body.xaman.qrUrl; }
+    else $('#signMessage').textContent = r.body.messageHex;
+    return say('#signinMsg', 'ok', (which === 'reset' ? 'Reset: ' : '') + (via ? 'Confirm in Xaman (a sign request, not a payment), then tap “I’ve signed”.' : 'Sign the hex message below with this wallet, then paste the public key and signature.'));
+  }
+  async function finishSignin(body) {
+    const extra = mode === 'reset' ? { confirm: 'ERASE' } : {};
+    const r = await api('/v1/account/' + mode + '/finish', { method: 'POST', body: Object.assign({ challengeId: challenge && challenge.challengeId }, extra, body) });
+    if (r.status === 202) return say('#signinMsg', 'warn', 'Not signed yet. Finish in Xaman, then try again.');
+    if (!r.ok) return say('#signinMsg', 'err', errText(r.body, r.status));
+    saveSession({ token: r.body.token, expiresAt: r.body.expiresAt });
+    if (mode === 'reset') { lockVault(); $('#resetConfirm').checked = false; }
+    challenge = null; mode = 'signin';
+    say('#signinMsg', '', '');
+    return refresh();
+  }
+  $('#signinManualDone').addEventListener('click', () => finishSignin({ publicKey: $('#pubKey').value.trim(), signature: $('#sig').value.trim() }));
+  $('#signinXamanDone').addEventListener('click', () => finishSignin({ requestSecret: challenge && challenge.requestSecret }));
+  $('#logout').addEventListener('click', async () => { await api('/v1/account/session/logout', { method: 'POST', body: {} }); lockVault(); saveSession(null); status = null; render(); });
+
+  // ---------- passcode ----------
+  $('#passSetBtn').addEventListener('click', async () => {
+    const p1 = $('#pass1').value; const p2 = $('#pass2').value;
+    if (p1 !== p2) return say('#passMsg', 'err', 'The two passcodes do not match.');
+    try { Vault.checkPasscode(p1); } catch (e) { return say('#passMsg', 'err', ERRORS[e.message] || e.message); }
+    say('#passMsg', 'warn', 'Deriving keys on this device…');
+    const kdf = Vault.newKdf();
+    const { authVerifier } = await Vault.deriveSecrets(p1, kdf);
+    $('#pass1').value = ''; $('#pass2').value = '';
+    const r = await api('/v1/account/passcode', { method: 'POST', body: { authVerifier, kdf } });
+    if (!r.ok) return say('#passMsg', 'err', errText(r.body, r.status));
+    pendingPasscode = p1; // kept in memory only until the vault is created in this visit
+    setTimeout(() => { pendingPasscode = null; }, 10 * 60_000);
+    say('#passMsg', 'ok', 'Passcode set. Now turn on 2-step verification.');
+    return refresh();
+  });
+  let pendingPasscode = null;
+  $('#passUnlockBtn').addEventListener('click', async () => {
+    const p = $('#passU').value;
+    const k = await api('/v1/account/passcode/kdf');
+    if (!k.ok) return say('#passMsg', 'err', errText(k.body, k.status));
+    let authVerifier;
+    try { ({ authVerifier } = await Vault.deriveSecrets(p, k.body.kdf)); } catch (e) { return say('#passMsg', 'err', ERRORS[e.message] || 'That passcode is not right.'); }
+    const r = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
+    if (!r.ok) return say('#passMsg', 'err', errText(r.body, r.status));
+    pendingPasscode = p; setTimeout(() => { pendingPasscode = null; }, 10 * 60_000);
+    $('#passU').value = '';
+    say('#passMsg', '', '');
+    return refresh();
+  });
+
+  // ---------- 2-step verification ----------
+  $('#recoRegen').addEventListener('click', async () => {
+    const r = await api('/v1/account/2fa/recovery-codes', { method: 'POST', body: {} });
+    if (!r.ok) return say('#twoMsg', 'err', errText(r.body, r.status));
+    showRecovery(r.body.recoveryCodes);
+    say('#twoMsg', 'ok', 'New recovery codes made. Your old ones no longer work.');
+    return refresh();
+  });
+  function showRecovery(codes) {
+    if (!codes) return;
+    const ul = $('#recoList'); ul.textContent = '';
+    for (const c of codes) { const li = document.createElement('li'); li.className = 'mono'; li.textContent = c; ul.appendChild(li); }
+    show('#recoBox', true);
+  }
+  $('#totpStart').addEventListener('click', async () => {
+    const r = await api('/v1/account/2fa/totp/enroll', { method: 'POST', body: {} });
+    if (!r.ok) return say('#twoMsg', 'err', errText(r.body, r.status));
+    $('#totpSecret').textContent = r.body.secret.replace(/(.{4})/g, '$1 ').trim();
+    $('#totpLink').href = r.body.otpauthUri;
+    if (window.qrcode) {
+      const q = window.qrcode(0, 'M'); q.addData(r.body.otpauthUri); q.make();
+      $('#totpQr').src = q.createDataURL(4, 8);
+    }
+    show('#totpBox', true);
+    return undefined;
+  });
+  $('#totpConfirm').addEventListener('click', async () => {
+    const r = await api('/v1/account/2fa/totp/confirm', { method: 'POST', body: { code: $('#totpCode').value.trim() } });
+    if (!r.ok) return say('#twoMsg', 'err', errText(r.body, r.status));
+    show('#totpBox', false); showRecovery(r.body.recoveryCodes);
+    say('#twoMsg', 'ok', 'Authenticator app is on.');
+    return refresh();
+  });
+  let otpChallenge = null;
+  async function otpEnroll(method) {
+    const body = method === 'email' ? { email: $('#emailAddr').value.trim() } : { phone: $('#phoneNum').value.trim() };
+    const r = await api('/v1/account/2fa/' + method + '/enroll', { method: 'POST', body });
+    if (!r.ok) return say('#twoMsg', 'err', errText(r.body, r.status));
+    otpChallenge = r.body.challengeId;
+    show('#otpConfirmBox', true);
+    return say('#twoMsg', 'ok', 'Code sent to ' + r.body.sentTo + '. It expires in 10 minutes.');
+  }
+  $('#emailStart').addEventListener('click', () => otpEnroll('email'));
+  $('#smsStart').addEventListener('click', () => otpEnroll('sms'));
+  $('#otpConfirm').addEventListener('click', async () => {
+    const r = await api('/v1/account/2fa/confirm', { method: 'POST', body: { challengeId: otpChallenge, code: $('#otpCode').value.trim() } });
+    if (!r.ok) return say('#twoMsg', 'err', errText(r.body, r.status));
+    show('#otpConfirmBox', false); showRecovery(r.body.recoveryCodes);
+    say('#twoMsg', 'ok', (r.body.enabled === 'email' ? 'Email' : 'SMS') + ' codes are on.');
+    return refresh();
+  });
+  let verifyChallenge = null;
+  $('#verifySend').addEventListener('click', async () => {
+    const method = $('#verifyMethod').value;
+    if (method !== 'email' && method !== 'sms') return say('#verifyMsg', 'warn', 'Open your authenticator app, or use a recovery code.');
+    const r = await api('/v1/account/2fa/send', { method: 'POST', body: { method } });
+    if (!r.ok) return say('#verifyMsg', 'err', errText(r.body, r.status));
+    verifyChallenge = r.body.challengeId;
+    return say('#verifyMsg', 'ok', 'Code sent to ' + r.body.sentTo + '.');
+  });
+  $('#verifyBtn').addEventListener('click', async () => {
+    const method = $('#verifyMethod').value;
+    const body = { method, code: $('#verifyCode').value.trim() };
+    if (method === 'email' || method === 'sms') body.challengeId = verifyChallenge;
+    const r = await api('/v1/account/2fa/verify', { method: 'POST', body });
+    if (!r.ok) return say('#verifyMsg', 'err', errText(r.body, r.status));
+    $('#verifyCode').value = '';
+    say('#verifyMsg', '', '');
+    return refresh();
+  });
+
+  // ---------- zero-knowledge key vault ----------
+  function lockVault() { if (unlocked) { Vault.wipe(unlocked.dek); unlocked = null; } }
+  const accountId = () => status.account.id;
+  async function fetchVault() {
+    const r = await api('/v1/account/vault');
+    if (!r.ok) { say('#vaultMsg', 'err', errText(r.body, r.status)); return null; }
+    return r.body;
+  }
+  async function putVault(record, expectedVersion, rotate) {
+    const r = await api(rotate ? '/v1/account/vault/rotate' : '/v1/account/vault', { method: 'POST', body: expectedVersion === null ? { record } : { record, expectedVersion } });
+    if (!r.ok) { say('#vaultMsg', 'err', errText(r.body, r.status)); return false; }
+    return true;
+  }
+  $('#vaultLock').addEventListener('click', () => { lockVault(); say('#vaultMsg', '', ''); render(); });
+  $('#vaultCreateBtn').addEventListener('click', async () => {
+    const passcode = pendingPasscode || $('#vaultPass').value;
+    if (!passcode) return say('#vaultMsg', 'err', 'Enter your passcode.');
+    say('#vaultMsg', 'warn', 'Making your release key and encrypting it on this device…');
+    const k = await api('/v1/account/passcode/kdf');
+    if (!k.ok) return say('#vaultMsg', 'err', errText(k.body, k.status));
+    let made;
+    try { made = await Vault.createVault({ passcode, accountId: accountId(), kdf: k.body.kdf }); } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'Could not create the vault on this device.'); }
+    $('#vaultPass').value = '';
+    if (!(await putVault(made.record, null, false))) { Vault.wipe(made.dek); return undefined; }
+    unlocked = { payload: made.payload, dek: made.dek, record: made.record };
+    say('#vaultMsg', 'ok', 'Vault saved. Only ciphertext and your public key were uploaded. Add a passkey so Face ID, fingerprint or your device PIN can open it on all your devices.');
+    return refresh();
+  });
+  $('#vaultUnlockPass').addEventListener('click', async () => {
+    const v = await fetchVault(); if (!v) return undefined;
+    try {
+      const u = await Vault.unlockWithPasscode(v.vault, pendingPasscode || $('#vaultPass2').value, { accountId: accountId() });
+      unlocked = { payload: u.payload, dek: u.dek, record: v.vault };
+    } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || ERRORS.vault_unlock_failed); }
+    $('#vaultPass2').value = '';
+    say('#vaultMsg', 'ok', 'Unlocked on this device.');
+    return render();
+  });
+  $('#vaultUnlockPasskey').addEventListener('click', async () => {
+    const v = await fetchVault(); if (!v) return undefined;
+    try {
+      const u = await Vault.unlockWithPasskey(v.vault, { rpId: RP_ID, accountId: accountId() });
+      unlocked = { payload: u.payload, dek: u.dek, record: v.vault };
+    } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed)); }
+    say('#vaultMsg', 'ok', 'Unlocked with your passkey.');
+    return render();
+  });
+  $('#passkeyAddBtn').addEventListener('click', async () => {
+    if (!unlocked) return undefined;
+    let pk;
+    try { pk = await Vault.registerPasskey({ rpId: RP_ID, userName: 'VeriChar ' + status.account.role + ' ' + status.account.address.slice(0, 8) }); } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || 'Could not add a passkey on this device.')); }
+    try {
+      const next = await Vault.addPrfSlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, prfOutput: pk.prfOutput, credentialId: pk.credentialId, prfSalt: pk.prfSalt, rpId: pk.rpId, label: $('#passkeyLabel').value, accountId: accountId() });
+      if (!(await putVault(next, unlocked.record.vaultVersion, false))) return undefined;
+      unlocked.record = next;
+    } finally { Vault.wipe(pk.prfOutput); }
+    say('#vaultMsg', 'ok', 'Passkey added. Only its credential ID and a random salt were uploaded; the biometric check stays on your device.');
+    return refresh();
+  });
+  $('#vaultRotate').addEventListener('click', async () => {
+    if (!unlocked) return undefined;
+    say('#vaultMsg', 'warn', 'Making a new release key on this device…');
+    const out = await Vault.rotateReleaseKey(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId() });
+    if (!(await putVault(out.record, unlocked.record.vaultVersion, true))) return undefined;
+    unlocked.record = out.record; unlocked.payload = out.payload;
+    say('#vaultMsg', 'ok', 'New release key ' + out.record.publicKeys.keyId.slice(0, 16) + '… is current. Older keys stay in the vault to open gifts already locked to them.');
+    return refresh();
+  });
+  $('#passChangeBtn').addEventListener('click', async () => {
+    const oldP = $('#passOld').value; const newP = $('#passNew').value;
+    try { Vault.checkPasscode(newP); } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || e.message); }
+    const v = status.vault.present ? await fetchVault() : null;
+    if (status.vault.present && !v) return undefined;
+    let next = null; let authVerifier; let currentAuthVerifier; let kdf;
+    try {
+      if (v) ({ record: next, authVerifier, currentAuthVerifier, kdf } = await Vault.changePasscode(v.vault, { oldPasscode: oldP, newPasscode: newP, accountId: accountId() }));
+      else {
+        const k = await api('/v1/account/passcode/kdf');
+        currentAuthVerifier = (await Vault.deriveSecrets(oldP, k.body.kdf)).authVerifier;
+        kdf = Vault.newKdf(); authVerifier = (await Vault.deriveSecrets(newP, kdf)).authVerifier;
+      }
+    } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'That passcode is not right.'); }
+    if (next) {
+      // With a vault, the passcode and the re-wrapped vault change together in ONE step
+      // (POST /v1/account/passcode/rotate), so they can never disagree.
+      const rot = await api('/v1/account/passcode/rotate', { method: 'POST', body: { currentAuthVerifier, authVerifier, kdf, record: next, expectedVersion: v.vaultVersion } });
+      if (rot.status === 404 && rot.body && (rot.body.error === 'not_found' || rot.body.error === 'route_not_found')) {
+        // Older API without the atomic route: change the passcode, then store the re-wrapped vault.
+        const r = await api('/v1/account/passcode', { method: 'POST', body: { authVerifier, kdf, currentAuthVerifier } });
+        if (!r.ok) return say('#vaultMsg', 'err', errText(r.body, r.status));
+        if (!(await putVault(next, v.vaultVersion, false))) return undefined;
+      } else if (!rot.ok) {
+        return say('#vaultMsg', 'err', errText(rot.body, rot.status));
+      }
+    } else {
+      const r = await api('/v1/account/passcode', { method: 'POST', body: { authVerifier, kdf, currentAuthVerifier } });
+      if (!r.ok) return say('#vaultMsg', 'err', errText(r.body, r.status));
+    }
+    $('#passOld').value = ''; $('#passNew').value = '';
+    lockVault();
+    say('#vaultMsg', 'ok', 'Passcode changed. Your passkeys still work.');
+    return refresh();
+  });
+
+  refresh();
+})();
