@@ -2,7 +2,9 @@
 
 **Status on 30 November 2026: no key ceremony has been performed. No production oracle operator has been engaged, and no production signer key exists.** This is the protocol each independent signer would follow. The `key_ceremony_signer_custody` gate in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) stays **Pending sign-off** until a ceremony like this one is actually carried out, witnessed, and logged for every signer.
 
-VeriChar is a solo-founder project by Brianne Salato. Grounded in [`verichar-whitepaper-v0.9.md`](verichar-whitepaper-v0.9.md): two independent oracles, neither operated by VeriChar, must both approve a release.
+VeriChar is a solo-founder project by Brianne Salato. Grounded in [`verichar-whitepaper-v0.9.md`](archive/whitepapers/verichar-whitepaper-v0.9.md): two independent oracles, neither operated by VeriChar, must both approve a release.
+
+> **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, the two oracles are now the need's vendor and its verified charity. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper.
 
 ## 0. Non-negotiable rules
 
