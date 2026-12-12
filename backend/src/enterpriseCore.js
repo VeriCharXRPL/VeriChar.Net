@@ -722,7 +722,7 @@
         dim('cancel_tx', 'EscrowCancel hash', 'hex64', 'Transaction hash (returned).', 'tx'),
         dim('condition_hash', 'Condition', 'hex', 'PREIMAGE-SHA-256 crypto-condition.', 'Escrow.Condition'),
         dim('memo_hash', 'Audit memo data hash', 'hex64', 'Hash-only verichar/* memo.', 'Memos'),
-        dim('verification_tier', 'Verification tier', 'enum', 'tier1 (two registered delivery oracles) | tier2 (vendor-signed, charity-countersigned PoD).', 'verichar/vendor-* memo'),
+        dim('verification_tier', 'Verification tier', 'enum', 'tier1 (own oracle, Plan v8: registered vendor key + verified charity device/vault key, 2-of-2 release) | tier2 (vendor-signed, charity-countersigned PoD).', 'verichar/vendor-* memo'),
       ],
     },
     enums: {

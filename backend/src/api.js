@@ -72,6 +72,9 @@ const { publicBioView } = require('./charityBio');
 const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
 const { createDonorRoutes } = require('./donorApi');
+const { createVendorPortalRoutes } = require('./vendorPortalApi');
+const { createDefaultVendorStore } = require('./vendorStore');
+const enterpriseTrail = require('./enterpriseTrail');
 const { createDefaultDonorStore } = require('./donorStore');
 const { createAccountSecurityRoutes } = require('./accountSecurityApi');
 const { createDefaultAccountSecurityStore } = require('./accountSecurityStore');
@@ -114,6 +117,18 @@ function authenticate(request, tokenRecords) {
     }
   }
   return principal;
+}
+
+/** RFC 4180 CSV download (enterpriseTrail.js builds the escaped body). */
+function sendCsv(response, body, filename) {
+  response.writeHead(200, {
+    'content-type': 'text/csv; charset=utf-8',
+    'content-disposition': `attachment; filename="${filename}"`,
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  response.end(body);
 }
 
 function sendJson(response, statusCode, body, headers = {}) {
@@ -372,6 +387,14 @@ function createApiServer({
     env: process.env, network: NETWORK, getPool: typeof reviewStore.getPool === 'function' ? () => reviewStore.getPool() : null,
     getRegistryStatus, createRegistryLookup,
   }),
+  // Vendor Portal v2 (profiles, carrier shipments, charity delivery notifications).
+  vendorStore = createDefaultVendorStore(process.env),
+  // Injected carrier lookup { track({ carrier, trackingNumber }) }; none by default (503, fail closed).
+  carrierVerifier = null,
+  carrierWebhookSecret = process.env.CARRIER_WEBHOOK_SECRET || null,
+  // Screening dataset freshness for enterprise audit stamps (registry_sync_runs on Postgres).
+  getScreeningDatasets = (process.env.DATABASE_URL && typeof reviewStore.getPool === 'function')
+    ? (nowMs) => getRegistryStatus(reviewStore.getPool(), nowMs) : null,
 } = {}) {
   let accountDataKey = null;
   try {
@@ -433,6 +456,29 @@ function createApiServer({
     screeningGate,
     accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession },
   });
+  const handleVendorPortal = createVendorPortalRoutes({
+    sendJson,
+    readBody,
+    deliveryStore,
+    vendorStore,
+    portalStore: charityPortalStore,
+    charityAuth: handleCharityPortal,
+    requireRoleSession: handleAccount.requireRoleSession,
+    carrierVerifier,
+    carrierWebhookSecret,
+    now,
+  });
+  const trailLoader = enterpriseTrail.createTrailLoader({
+    deliveryStore,
+    portalStore: charityPortalStore,
+    vendorStore,
+    resolveCharity,
+    applicationDataKey,
+    reviewStore,
+    screeningGate,
+    getScreeningDatasets,
+    now,
+  });
   const handleReviewer = createReviewerRoutes({
     sendJson,
     readBody,
@@ -482,7 +528,7 @@ function createApiServer({
     const origin = request.headers.origin;
     if (origin && corsOrigins.includes(origin)) {
       response.setHeader('access-control-allow-origin', origin);
-      response.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+      response.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, OPTIONS');
       response.setHeader('access-control-allow-headers', 'authorization, content-type, x-verichar-account-session');
       response.setHeader('access-control-max-age', '600');
       response.setHeader('vary', 'Origin');
@@ -525,6 +571,13 @@ function createApiServer({
         console.error('Public charity bio request failed.');
         return sendJson(response, 503, { error: 'application_service_unavailable' });
       }
+    }
+
+    // Vendor Portal v2 (Testnet): profile, plain-English analytics, UPS / USPS / FedEx tracking,
+    // the carrier adapter hook, and the charity's carrier-delivered notices (vendorPortalApi.js).
+    if (url.pathname.startsWith('/v1/vendor/') || url.pathname === '/v1/shipping/carrier-events'
+      || url.pathname === '/v1/charity/delivery-notifications' || url.pathname.startsWith('/v1/charity/delivery-notifications/')) {
+      if (await handleVendorPortal(request, response, url)) return undefined;
     }
 
     // Delivery confirmation (Testnet): gifts, vendor proof, charity decision (deliveryApi.js).
@@ -582,6 +635,47 @@ function createApiServer({
         codeHash,
       });
       return sendJson(response, httpStatus, body);
+    }
+
+    // Enterprise audit trail (enterpriseTrail.js): universal search and JSON / CSV / IRS-ready
+    // CSV exports over the company's OWN gifts (escrows its enterprise account owns). Always
+    // needs a FULL enterprise account session (passcode + 2-step), whatever the enforcement
+    // flag: this is private data. Read-only; nothing is signed, submitted, or moved.
+    if (url.pathname === '/v1/enterprise/trail/search' || url.pathname === '/v1/enterprise/trail/export') {
+      if (request.method !== 'GET') {
+        response.setHeader('allow', 'GET');
+        return sendJson(response, 405, { error: 'method_not_allowed' });
+      }
+      const ctx = await handleAccount.requireRoleSession(request, response, { role: 'enterprise' });
+      if (!ctx) return undefined;
+      const isExport = url.pathname.endsWith('/export');
+      let query;
+      try {
+        query = enterpriseTrail.parseTrailQuery(url.searchParams, { allowFormat: isExport });
+      } catch (error) {
+        if (error instanceof enterpriseTrail.TrailQueryError) return sendJson(response, 400, { error: error.code, param: error.param });
+        throw error;
+      }
+      const owner = ctx.account.address;
+      const { records, nowMs, truncated } = await trailLoader.load(owner);
+      if (!isExport) {
+        const { total, results } = enterpriseTrail.searchTrail(records, query);
+        return sendJson(response, 200, {
+          network: NETWORK,
+          organizationAccount: owner,
+          filters: enterpriseTrail.echoQuery(query),
+          total,
+          limit: query.limit,
+          offset: query.offset,
+          truncated,
+          results,
+        });
+      }
+      const stamp = new Date(nowMs).toISOString().slice(0, 10).replace(/-/g, '');
+      const sorted = enterpriseTrail.sortTrail(enterpriseTrail.filterTrail(records, query), query.sort);
+      if (query.format === 'csv') return sendCsv(response, enterpriseTrail.toCsv(sorted), `verichar-audit-trail-${NETWORK}-${stamp}.csv`);
+      if (query.format === 'irs_csv') return sendCsv(response, enterpriseTrail.toIrsCsv(sorted), `verichar-irs-substantiation-${NETWORK}-${stamp}.csv`);
+      return sendJson(response, 200, { ...enterpriseTrail.buildExport(records, query, { owner, nowMs }), truncated });
     }
 
     // Public, read-only specs: exactly what VeriChar checks, and the enterprise report schema.
