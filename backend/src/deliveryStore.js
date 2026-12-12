@@ -6,7 +6,11 @@
  * (migrations/007_delivery_confirmation.sql). Same interface, same rules:
  * - one live gift per need, one live proof per gift (a dispute keeps the gift frozen);
  * - status changes are conditional updates, so a race cannot confirm twice;
- * - every step appends an audit event with hash-only details.
+ * - every step appends an audit event with hash-only details;
+ * - location evidence (deliveryLocation.js: GPS + photo-metadata hash, sealed ciphertext) is
+ *   written in the SAME step as the proof (vendor) or the charity's confirmation request, kept
+ *   apart from the proof, and never returned by any proof / gift / need read
+ *   (listLocationEvidence is for internal review only).
  */
 
 const { Pool } = require('pg');
@@ -93,6 +97,7 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
   const escrows = new Map();
   const proofs = new Map();
   const requests = new Map();
+  const locations = [];
   const events = [];
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const log = (needId, action, actor, method, details, nowMs) => events.push({ needId, action, actor, method, details: details || null, at: iso(nowMs) });
@@ -138,8 +143,9 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       log(e.needId, status, closedBy || 'ledger', 'ledger', { escrowId: id, txHash: closeTxHash }, nowMs);
       return clone(e);
     },
-    async createProof(record, nowMs = now()) {
+    async createProof({ locationEvidence = null, ...record }, nowMs = now()) {
       for (const p of proofs.values()) if (p.bundleHash === record.bundleHash) throw new Error('duplicate bundle');
+      if (locationEvidence) locations.push(clone(locationEvidence));
       const stored = {
         ...record, status: 'awaiting_vendor', vendorSignature: null, submittedAt: null, decisionStatement: null,
         decisionSignature: null, decidedAt: null, decidedBy: null, disputeReason: null, releasePackage: null,
@@ -198,14 +204,19 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       }, nowMs);
       return clone(p);
     },
-    async createSignatureRequest(record) {
+    async createSignatureRequest({ locationEvidence = null, ...record }) {
       const nowMs = now();
+      if (locationEvidence) locations.push(clone(locationEvidence));
       for (const [key, r] of requests) if (Date.parse(r.expiresAt) < nowMs - 86_400_000) requests.delete(key);
       requests.set(record.id, { ...record, expiresAt: iso(record.expiresAt), consumedAt: null, outcome: null });
     },
     async getSignatureRequest(id) {
       const r = requests.get(id);
       return r ? clone(r) : null;
+    },
+    /** Internal review only (sealed records). Never wired to a public or charity route. */
+    async listLocationEvidence(proofId) {
+      return locations.filter((l) => l.proofId === proofId).map(clone);
     },
     async finishSignatureRequest(id, outcome, nowMs = now()) {
       const r = requests.get(id);
@@ -263,6 +274,13 @@ function createPgDeliveryStore({ pool } = {}) {
     [needId, action, actor, method, details ? JSON.stringify(details) : null, iso(nowMs)]
   );
   const uniqueViolation = (error) => error && error.code === '23505';
+  const insertLocation = (client, l) => client.query(
+    `INSERT INTO delivery_location_evidence (id, proof_id, signature_request_id, role, consent_version, consent_accepted_at,
+       sealed_data, sealed_nonce, sealed_auth_tag, recorded_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [l.id, l.proofId, l.signatureRequestId || null, l.role, l.consentVersion, l.consentAcceptedAt,
+      Buffer.from(l.sealed.data, 'base64'), Buffer.from(l.sealed.nonce, 'base64'), Buffer.from(l.sealed.authTag, 'base64'), l.recordedAt]
+  );
 
   return {
     kind: 'postgres',
@@ -323,15 +341,18 @@ function createPgDeliveryStore({ pool } = {}) {
         return escrowFromRow(rows[0]);
       });
     },
-    async createProof(record, nowMs = Date.now()) {
-      const { rows } = await getPool().query(
-        `INSERT INTO charity_delivery_proofs (id, escrow_id, need_id, status, bundle, bundle_hash, receiver_address,
-           vendor_statement, expires_at, created_at)
-         VALUES ($1, $2, $3, 'awaiting_vendor', $4, $5, $6, $7, $8, $9) RETURNING *`,
-        [record.id, record.escrowId, record.needId, JSON.stringify(record.bundle), record.bundleHash,
-          record.receiverAddress, record.vendorStatement, iso(record.expiresAt), iso(nowMs)]
-      );
-      return proofFromRow(rows[0]);
+    async createProof({ locationEvidence = null, ...record }, nowMs = Date.now()) {
+      return inTransaction(async (client) => {
+        const { rows } = await client.query(
+          `INSERT INTO charity_delivery_proofs (id, escrow_id, need_id, status, bundle, bundle_hash, receiver_address,
+             vendor_statement, expires_at, created_at)
+           VALUES ($1, $2, $3, 'awaiting_vendor', $4, $5, $6, $7, $8, $9) RETURNING *`,
+          [record.id, record.escrowId, record.needId, JSON.stringify(record.bundle), record.bundleHash,
+            record.receiverAddress, record.vendorStatement, iso(record.expiresAt), iso(nowMs)]
+        );
+        if (locationEvidence) await insertLocation(client, locationEvidence);
+        return proofFromRow(rows[0]);
+      });
     },
     async getProof(id) {
       const { rows } = await getPool().query('SELECT * FROM charity_delivery_proofs WHERE id = $1', [id]);
@@ -399,14 +420,27 @@ function createPgDeliveryStore({ pool } = {}) {
         return p;
       });
     },
-    async createSignatureRequest(r) {
-      await getPool().query(
-        `INSERT INTO charity_signature_requests (id, purpose, proof_id, application_id, signer_address, secret_hash,
-           statement, dispute_reason, payload_uuid, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [r.id, r.purpose, r.proofId, r.applicationId || null, r.signerAddress, r.secretHash, r.statement,
-          r.disputeReason || null, r.payloadUuid || null, iso(r.expiresAt)]
-      );
+    async createSignatureRequest({ locationEvidence = null, ...r }) {
+      await inTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO charity_signature_requests (id, purpose, proof_id, application_id, signer_address, secret_hash,
+             statement, dispute_reason, payload_uuid, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [r.id, r.purpose, r.proofId, r.applicationId || null, r.signerAddress, r.secretHash, r.statement,
+            r.disputeReason || null, r.payloadUuid || null, iso(r.expiresAt)]
+        );
+        if (locationEvidence) await insertLocation(client, locationEvidence);
+      });
+    },
+    /** Internal review only (sealed records). Never wired to a public or charity route. */
+    async listLocationEvidence(proofId) {
+      const { rows } = await getPool().query('SELECT * FROM delivery_location_evidence WHERE proof_id = $1 ORDER BY recorded_at', [proofId]);
+      return rows.map((x) => ({
+        id: x.id, proofId: x.proof_id, signatureRequestId: x.signature_request_id, role: x.role,
+        consentVersion: x.consent_version, consentAcceptedAt: iso(x.consent_accepted_at),
+        sealed: { data: x.sealed_data.toString('base64'), nonce: x.sealed_nonce.toString('base64'), authTag: x.sealed_auth_tag.toString('base64') },
+        recordedAt: iso(x.recorded_at),
+      }));
     },
     async getSignatureRequest(id) {
       const { rows } = await getPool().query('SELECT * FROM charity_signature_requests WHERE id = $1', [id]);
