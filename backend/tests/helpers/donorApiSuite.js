@@ -535,6 +535,125 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal(xaman.last().body.custom_meta.blob.verichar.kind, 'donor_escrow_cancel');
   });
 
+  it('vendor web page: the vendor key is made in the browser and confirmed in Xaman (no command line), and the payout opens on that device', async () => {
+    walletToken = await newWalletSession();
+    const need = await publishNeed({}, { keys: false });
+    const keysUrl = `/v1/custody/needs/${need.id}/release-keys`;
+    const vendorDevice = await kitLib.generateDeviceKeyPair(); // what vendorDevice.setup() makes in vendor.html
+    await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', vendorDevice.privateKey), 'the vendor device key cannot be exported');
+    const xBody = { role: 'vendor', publicKeyJwk: vendorDevice.publicKeyJwk, keyProtection: 'device_webauthn', via: 'xaman' };
+    assert.equal((await call('POST', keysUrl, { body: { ...xBody, role: 'charity' } })).body.error, 'invalid_role', 'the charity key never comes from the vendor page');
+    assert.equal((await call('POST', keysUrl, { body: { ...xBody, signature: 'AB' } })).body.error, 'unknown_field');
+    assert.equal((await call('POST', keysUrl, { body: { ...xBody, keyProtection: 'cloud' } })).body.error, 'invalid_key_protection');
+    assert.equal((await call('POST', keysUrl, { body: { ...xBody, publicKeyJwk: vendorKey.privateKeyJwk } })).body.error, 'public_key_only');
+    const start = await call('POST', keysUrl, { body: xBody });
+    assert.equal(start.status, 201, JSON.stringify(start.body));
+    assert.match(start.body.xaman.websocketUrl, /^wss:\/\/xumm\.app\//);
+    const statement = partyKeys.keyStatement({ needId: need.id, role: 'vendor', address: vendor.classicAddress, publicKeyJwk: vendorDevice.publicKeyJwk });
+    assert.deepEqual(start.body.statement, statement);
+    const created = xaman.last();
+    assert.equal(Buffer.from(created.body.txjson.Memos[0].Memo.MemoData, 'hex').toString('utf8'), kitLib.canonicalize(statement), 'Xaman signs exactly the key statement');
+    assert.equal(created.body.options.submit, false, 'an off-ledger SignIn: nothing is submitted');
+    const finishUrl = `/v1/custody/release-key-requests/${start.body.requestId}/finish`;
+    assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).status, 202, 'not signed yet');
+    assert.equal((await call('POST', finishUrl, { body: { requestSecret: 'f'.repeat(64) } })).status, 403);
+    xaman.sign(created.uuid, stranger);
+    assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).body.error, 'wrong_wallet', 'only the wallet this order pays');
+    xaman.sign(created.uuid, vendor);
+    const done = await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } });
+    assert.equal(done.status, 201, JSON.stringify(done.body));
+    assert.deepEqual([done.body.key.attestation, done.body.key.keyProtection, done.body.key.signerAddress, done.body.key.keyId],
+      ['xaman_signin_memo', 'device_webauthn', vendor.classicAddress, statement.keyId]);
+    const { verifySignedMemoBlob } = require('../../src/xamanSignIn');
+    assert.equal(verifySignedMemoBlob(done.body.key.signedBlob, { message: kitLib.canonicalize(statement), address: vendor.classicAddress }).valid, true, 'anyone can re-check the registration');
+    assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).status, 410, 'one use');
+    assert.equal((await call('POST', keysUrl, { body: xBody })).body.alreadyRegistered, true);
+    const other = await kitLib.generateDeviceKeyPair();
+    assert.equal((await call('POST', keysUrl, { body: { ...xBody, publicKeyJwk: other.publicKeyJwk } })).body.error, 'release_key_already_registered');
+
+    // Charity: device-bound key from the portal. Donor gives; vendor proves; charity confirms and hands its half.
+    const charityDevice = await kitLib.generateDeviceKeyPair();
+    const c = await call('POST', keysUrl, { token: walletToken, body: { role: 'charity', publicKeyJwk: charityDevice.publicKeyJwk, keyProtection: 'device_webauthn' } });
+    assert.equal(c.status, 201, JSON.stringify(c.body));
+    const given = await give(need, { method: 'manual', account: donor.classicAddress },
+      await kitFor(need, { vendor: { publicKeyJwk: vendorDevice.publicKeyJwk }, charity: { publicKeyJwk: charityDevice.publicKeyJwk } }));
+    assert.equal(given.status, 201, JSON.stringify(given.body));
+    const landed = landOnLedger(given.body.unsignedTx);
+    const linked = await call('POST', `/v1/donor/gifts/${given.body.gift.id}/finish`, { body: { txHash: landed.hash } });
+    assert.equal(linked.status, 201, JSON.stringify(linked.body));
+    const condition = given.kit.condition;
+    const kitUrl = `/v1/custody/release-kits/${condition}`;
+    clock += 2 * 3600_000;
+    walletToken = await newWalletSession();
+    // Delivery details (where, when, notes) travel only as a fingerprint ("other" record).
+    const evidence = [{ kind: 'invoice', sha256: sha(`invoice-v-${condition}`) }, { kind: 'photo', sha256: sha(`photo-v-${condition}`) }, { kind: 'other', sha256: sha(`details-v-${condition}`) }];
+    const p = await call('POST', `/v1/deliveries/escrows/${linked.body.gift.escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(clock - 3600_000).toISOString() } });
+    assert.equal(p.status, 201, JSON.stringify(p.body));
+    const vf = await call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { body: { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) } });
+    assert.equal(vf.status, 200, JSON.stringify(vf.body));
+    const d = await call('POST', `/v1/charity/deliveries/${vf.body.proof.id}/decision`, { token: walletToken, body: { decision: 'confirm' } });
+    const cf = await call('POST', `/v1/charity/deliveries/signatures/${d.body.requestId}/finish`, { token: walletToken, body: { requestSecret: d.body.requestSecret, signature: signStatement(d.body.statement, charity.seed) } });
+    assert.equal(cf.status, 200, JSON.stringify(cf.body));
+    const kit = (await call('GET', kitUrl)).body;
+    const half = await kitLib.relockCharityHalf({ kit, charityDeviceKey: { privateKey: charityDevice.privateKey, publicKeyJwk: charityDevice.publicKeyJwk }, vendorKey: { publicKeyJwk: vendorDevice.publicKeyJwk } });
+    assert.equal((await call('POST', `${kitUrl}/charity-half`, { token: walletToken, body: { half } })).status, 201);
+
+    // vendor.html "Your payouts": the queue shows it ready; the vendor's device opens it locally.
+    const queue = await call('GET', `/v1/custody/release-queue?vendor=${vendor.classicAddress}`);
+    const g = queue.body.gifts.find((x) => x.condition === condition);
+    assert.equal(g.release.state, 'ready');
+    const fulfillment = await kitLib.recoverFulfillmentAsVendor({ kit: g, charityHalf: g.charityHalf,
+      vendorPrivateKeyJwk: { privateKey: vendorDevice.privateKey, publicKeyJwk: vendorDevice.publicKeyJwk },
+      expectedBinding: { condition, needId: g.gift.needId, destination: g.gift.destination, destinationTag: g.gift.destinationTag, amountDrops: g.gift.amountDrops } });
+    assert.ok(validateFulfillment(fulfillment, condition));
+    const base = g.release.releasePackage.unsigned_escrow_finish;
+    const minFee = 10 * (33 + Math.floor(fulfillment.length / 2 / 16)); // same formula as vendor.html
+    assert.equal(String(minFee), escrowFinishFeeDrops(fulfillment, '10'));
+    const tx = { ...base, Fulfillment: fulfillment.toUpperCase(), Fee: String(Math.max(minFee, Number(base.Fee) || 0)) };
+    assert.deepEqual([tx.TransactionType, tx.Condition, tx.Owner], ['EscrowFinish', condition, donor.classicAddress]);
+    xrpl.validate(tx);
+    assert.doesNotMatch(JSON.stringify(queue.body), new RegExp(fulfillment, 'i'), 'VeriChar never serves the fulfillment');
+  });
+
+  it('charity page: the bio, QR page link, and Google Maps link, with area-only that never stores or shows a street address', async () => {
+    walletToken = await newWalletSession();
+    const me = await call('GET', '/v1/charity/session', { token: walletToken });
+    const id = me.body.charity.id;
+    assert.equal(me.body.charity.bioPagePath, `/donate?charity=${id}`);
+    const save = (bio, token = walletToken) => call('POST', '/v1/charity/bio', { token, body: { bio } });
+    assert.equal((await save({ city: 'Waukegan', region: 'IL' }, 'nope')).status, 401);
+    assert.equal((await save({ city: '', region: 'IL' })).body.error, 'bio_city_required');
+    assert.equal((await save({ city: 'Waukegan', region: 'IL', website: 'http://example.org' })).body.error, 'invalid_bio_website');
+    assert.equal((await save({ city: 'Waukegan', region: 'IL', phone: '1' })).body.error, 'invalid_bio_field');
+    assert.equal((await save({ city: '<b>x</b>', region: 'IL' })).body.error, 'invalid_bio_city');
+    assert.equal((await call('GET', '/v1/charity/bio', { token: walletToken })).status, 405);
+
+    // Full address: shown, and the map link points at it.
+    let r = await save({ about: 'Meals and beds for families.', street: '100 Harbor Rd', city: 'Waukegan', region: 'IL', postalCode: '60085', website: 'https://example.org' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    let pub = await call('GET', `/v1/public/charities/${id}`);
+    assert.equal(pub.status, 200, JSON.stringify(pub.body));
+    assert.equal(pub.body.charity.location.place, '100 Harbor Rd, Waukegan, IL 60085');
+    assert.equal(pub.body.charity.mapsUrl, 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('100 Harbor Rd, Waukegan, IL 60085'));
+    assert.equal(pub.body.charity.pagePath, `/donate?charity=${id}`);
+
+    // Area only (for example a domestic violence shelter): the street is dropped before saving.
+    r = await save({ about: 'Safe housing.', street: '100 Harbor Rd', city: 'Waukegan', region: 'IL', postalCode: '60085', areaOnly: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual([r.body.bio.street, r.body.bio.postalCode, r.body.bio.areaOnly], ['', '', true]);
+    pub = await call('GET', `/v1/public/charities/${id}`);
+    assert.equal(pub.body.charity.location.place, 'Waukegan, IL');
+    assert.equal(pub.body.charity.location.areaOnly, true);
+    assert.equal(pub.body.charity.mapsUrl, 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('Waukegan, IL'));
+    assert.doesNotMatch(JSON.stringify(pub.body), /Harbor Rd|60085/, 'no street address or ZIP anywhere in the public answer');
+    const again = await call('GET', '/v1/charity/session', { token: walletToken });
+    assert.doesNotMatch(JSON.stringify(again.body.charity.bio), /Harbor Rd|60085/, 'and none stored');
+    assert.doesNotMatch(JSON.stringify(pub.body), /"account"|rippl|seed|secret/i, 'a bio page carries no wallet or key details');
+
+    assert.equal((await call('GET', '/v1/public/charities/00000000-0000-4000-8000-000000000000')).status, 404);
+    assert.equal((await call('POST', `/v1/public/charities/${id}`, { body: {} })).status, 405);
+  });
+
   it('answers only the methods each route supports', async () => {
     assert.equal((await call('POST', '/v1/donor/needs', { body: {} })).status, 405);
     assert.equal((await call('GET', `/v1/donor/gifts/${manualGift.id}/finish`)).status, 405);

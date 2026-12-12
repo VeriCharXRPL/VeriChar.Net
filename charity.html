@@ -415,6 +415,20 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
      <p class="msg warn">Not an IRS determination. VeriChar records what dated public datasets said on the day they were checked.</p>
     </div>
    </div>
+   <div class="card" style="margin-top:14px">
+    <h3 id="bioTitle">Your charity’s page</h3>
+    <p class="sub">Donors see this on your page, with a QR code to share and a Google Maps link. Plain text only.</p>
+    <form id="bioForm" class="fg" novalidate aria-labelledby="bioTitle">
+     <label class="f span2">About your charity <small>Who you help, in your own words (up to 1,000 characters).</small><textarea name="about" maxlength="1000"></textarea></label>
+     <label class="f span2 chk" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="areaOnly" id="bioAreaOnly" style="width:auto;margin-top:3px"><span><b>Show only our area, never our street address</b><br><small class="note">For domestic violence shelters and other safe locations. Your page and map link show only the city and state. The street address and ZIP are not saved at all.</small></span></label>
+     <label class="f span2" data-street>Street address<input name="street" maxlength="160" autocomplete="street-address"></label>
+     <label class="f">City or area<input name="city" maxlength="80" required autocomplete="address-level2"></label>
+     <label class="f">State<input name="region" maxlength="40" required autocomplete="address-level1" placeholder="IL"></label>
+     <label class="f" data-street>ZIP code<input name="postalCode" maxlength="12" inputmode="numeric" autocomplete="postal-code"></label>
+     <div class="btns span2"><button class="btn gold" type="submit" id="bioSave">Save page</button><a class="btn" id="bioOpen" href="/donate" target="_blank" rel="noopener">Open my page<span class="sr"> (opens in a new tab)</span></a></div>
+    </form>
+    <div id="bioMsg" aria-live="polite"></div>
+   </div>
   </section>
 
   <section class="view" data-panel="needs" hidden>
@@ -487,7 +501,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
 <footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · Charity Portal on XRPL Testnet only — Mainnet is disabled until every readiness gate is signed off. VeriChar verification is not an IRS determination. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Charity%20Portal">VeriChar@proton.me</a></div></footer>
 
-<script src="/assets/verichar-release-kit.js" integrity="sha384-mCYCCk3eH74gJc5nxGrWTyQC9yIQTM4okOF8oU+x6uAPlyrAMAbO7nlDT1Lg5AMf"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-GZgebk71z0E6N01G65/hTPnNroESCv/3E6e5wBucoMV9MjF0rQ5cHLSJEI2Noo4N"></script>
 <script id="vc-charity">
 (function () {
   'use strict';
@@ -976,6 +990,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#kPublic').textContent = charity.publicDirectory ? 'Listed' : 'Not listed';
     $('#kPublicSub').textContent = charity.publicDirectory ? 'Needs are visible to donors' : 'Needs stay private until listed';
     $('#profile').innerHTML = profileRows();
+    renderBio();
     $('#vNote').textContent = charity.statusNote;
     const reg = registry && registry.record
       ? `${esc(registry.record.name)} · subsection ${esc(registry.record.subsectionCode)} (${registry.status === 'candidate_501c3' ? '501(c)(3) listing' : 'other subsection'})`
@@ -988,6 +1003,46 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       ['Network', 'XRPL Testnet'],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
   }
+
+  // ---------- charity page (bio, QR code, map link) ----------
+  // Area-only hides the street address and ZIP everywhere: the server drops them before saving.
+  const BIO_ERRORS = {
+    bio_city_required: 'Enter your city or area.', bio_region_required: 'Enter your state.',
+    invalid_bio_website: 'Use a website address that starts with https://.',
+    wallet_signature_required: 'To change your public page, sign in with your wallet.',
+  };
+  function bioStreetToggle() {
+    const areaOnly = $('#bioAreaOnly').checked;
+    $$('#bioForm [data-street]').forEach((el) => { el.hidden = areaOnly; const i = el.querySelector('input'); if (areaOnly) i.value = ''; });
+  }
+  function renderBio() {
+    const f = $('#bioForm');
+    if (!f || !charity) return;
+    const b = charity.bio || {};
+    f.about.value = b.about || ''; f.street.value = b.street || ''; f.city.value = b.city || '';
+    f.region.value = b.region || ''; f.postalCode.value = b.postalCode || ''; f.areaOnly.checked = b.areaOnly === true;
+    bioStreetToggle();
+    $('#bioOpen').href = charity.bioPagePath || '/donate';
+    $('#bioOpen').hidden = !(charity.publicDirectory && charity.bio);
+  }
+  $('#bioAreaOnly').addEventListener('change', bioStreetToggle);
+  $('#bioForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const areaOnly = f.areaOnly.checked;
+    const bio = { about: f.about.value, city: f.city.value, region: f.region.value, areaOnly };
+    if (!areaOnly) { bio.street = f.street.value; bio.postalCode = f.postalCode.value; }
+    if (!bio.city.trim()) return showMsg($('#bioMsg'), 'err', BIO_ERRORS.bio_city_required);
+    if (!bio.region.trim()) return showMsg($('#bioMsg'), 'err', BIO_ERRORS.bio_region_required);
+    $('#bioSave').disabled = true;
+    const r = await api('/v1/charity/bio', { method: 'POST', auth: true, body: { bio } });
+    $('#bioSave').disabled = false;
+    if (!r.ok) return showMsg($('#bioMsg'), 'err', BIO_ERRORS[r.body && r.body.error] || errorText(r.body, r.status));
+    charity.bio = r.body.bio;
+    renderBio();
+    toast('Page saved');
+    return showMsg($('#bioMsg'), 'ok', r.body.listed ? (areaOnly ? 'Saved. Your page shows only your area; no street address is stored.' : 'Saved. Your page is live for donors.') : 'Saved. Your page goes live once your charity is in the public directory.');
+  });
 
   async function renderDeviceKey() {
     const box = $('#deviceKeyMsg');

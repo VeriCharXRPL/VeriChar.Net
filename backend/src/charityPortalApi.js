@@ -18,6 +18,7 @@
  *   POST /v1/charity/needs/:id/withdraw withdraw an open need or discard a draft
  *   GET  /v1/public/needs[?charity=id]  open needs of verified, publicly listed charities
  *   GET  /v1/charity/portal-config      currencies, limits, and XRPL time constants
+ *   POST /v1/charity/bio                public bio { bio } (wallet session; areaOnly drops the street)
  *
  * Two kinds of session. A wallet session (manual signature or Xaman) can do everything
  * below. An email session can view the dashboard, save and edit drafts, and withdraw;
@@ -29,6 +30,7 @@
  */
 
 const { NETWORK } = require('./config');
+const { CharityBioError, normalizeBio, publicBioView } = require('./charityBio');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const {
   CharityPortalError,
@@ -186,6 +188,9 @@ function createCharityPortalRoutes({
       underReview: Boolean(application.flagged_at),
       submittedAt: application.created_at ? new Date(application.created_at).toISOString() : null,
       updatedAt: application.updated_at ? new Date(application.updated_at).toISOString() : null,
+      // Public bio (charityBio.js): shown on /donate?charity=<id> once the charity is listed.
+      bio: application.public_bio || null,
+      bioPagePath: '/donate?charity=' + application.id,
       network: NETWORK,
     };
   }
@@ -781,6 +786,44 @@ function createCharityPortalRoutes({
       } catch {
         console.error('Charity session revoke failed.');
         sendJson(response, 503, { error: 'charity_portal_unavailable' });
+      }
+      return true;
+    }
+
+    // Public bio for the charity's page (/donate?charity=<id>): about text, website, and the
+    // location. With areaOnly (for example a domestic violence shelter) the street address and
+    // postal code are dropped before saving, so they are never stored or shown. Putting text
+    // in public needs the wallet sign-in, like publishing a need.
+    if (path === '/v1/charity/bio') {
+      if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+      try {
+        const ctx = await requireSession(request, response);
+        if (!ctx) return true;
+        if (ctx.session.authMethod === 'email') {
+          sendJson(response, 403, { error: 'wallet_signature_required' });
+          return true;
+        }
+        if (typeof applicationStore.setPublicBio !== 'function') {
+          sendJson(response, 503, { error: 'charity_portal_unavailable' });
+          return true;
+        }
+        const body = await readObjectBody(request, response);
+        if (!body) return true;
+        let bio;
+        try {
+          bio = normalizeBio(body.bio, { nowMs: ctx.nowMs });
+        } catch (error) {
+          if (!(error instanceof CharityBioError)) throw error;
+          sendJson(response, 400, { error: error.code });
+          return true;
+        }
+        await applicationStore.setPublicBio(ctx.application.id, bio);
+        const view = publicBioView({ id: ctx.application.id, name: ctx.privateData.organizationName, summary: ctx.privateData.publicSummary, bio });
+        sendJson(response, 200, { network: NETWORK, bio, preview: view, listed: ctx.application.status === 'verified' && ctx.application.public_listing === true && !ctx.application.flagged_at });
+      } catch (error) {
+        if (error && error.name === 'JsonDepthError') throw error;
+        console.error('Charity bio request failed.');
+        if (!response.headersSent) sendJson(response, 503, { error: 'charity_portal_unavailable' });
       }
       return true;
     }

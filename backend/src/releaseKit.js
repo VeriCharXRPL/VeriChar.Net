@@ -555,11 +555,10 @@
    * If the browser data is cleared, the key is gone: gifts already locked to it can then only
    * be refunded after CancelAfter (keys are write-once per need).
    */
-  const DEVICE_DB = 'verichar-charity-device';
   const DEVICE_STORE = 'release-key';
-  function idb(mode, fn) {
+  function idb(dbName, mode, fn) {
     return new Promise((resolve, reject) => {
-      const open = globalThis.indexedDB.open(DEVICE_DB, 1);
+      const open = globalThis.indexedDB.open(dbName, 1);
       open.onupgradeneeded = () => open.result.createObjectStore(DEVICE_STORE);
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
@@ -584,42 +583,51 @@
     const flags = new Uint8Array(cred.response.authenticatorData)[32];
     if (!(flags & 0x04)) throw new Error('device_unlock_not_verified');
   }
-  const charityDevice = {
-    supported: deviceSupported,
-    /** The stored device key's public part, or null (no unlock prompt). */
-    async info() {
-      const rec = await idb('readonly', (st) => st.get('key'));
-      return rec ? { publicKeyJwk: rec.publicKeyJwk, keyId: rec.keyId } : null;
-    },
-    /**
-     * Set up this device once: a platform WebAuthn credential (user verification required)
-     * and a non-extractable release key. Returns the public key to register.
-     */
-    async setup({ rpId, rpName = 'VeriChar', userLabel = 'Charity release key' } = {}) {
-      const existing = await charityDevice.info();
-      if (existing) return existing;
-      const userId = webCrypto().getRandomValues(new Uint8Array(16));
-      const cred = await globalThis.navigator.credentials.create({ publicKey: {
-        challenge: webCrypto().getRandomValues(new Uint8Array(32)),
-        rp: rpId ? { id: rpId, name: rpName } : { name: rpName },
-        user: { id: userId, name: userLabel, displayName: userLabel },
-        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
-        timeout: 120000, attestation: 'none',
-      } });
-      const pair = await generateDeviceKeyPair();
-      const rec = { credentialId: toHex(new Uint8Array(cred.rawId)), privateKey: pair.privateKey, publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId };
-      await idb('readwrite', (st) => st.put(rec, 'key'));
-      return { publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId };
-    },
-    /** Unlock (passcode / fingerprint / Face ID) and return the device key for relockCharityHalf. */
-    async unlock() {
-      const rec = await idb('readonly', (st) => st.get('key'));
-      if (!rec) throw new Error('device_not_set_up');
-      await verifyUser(rec.credentialId);
-      return { privateKey: rec.privateKey, publicKeyJwk: rec.publicKeyJwk };
-    },
-  };
+  /*
+   * The same vault, one per party and browser: the charity's (charityDevice) and, on the vendor
+   * page, the vendor's (vendorDevice). Separate IndexedDB databases, so the two never mix.
+   */
+  function deviceVault(dbName, defaultLabel) {
+    const vault = {
+      supported: deviceSupported,
+      /** The stored device key's public part, or null (no unlock prompt). */
+      async info() {
+        const rec = await idb(dbName, 'readonly', (st) => st.get('key'));
+        return rec ? { publicKeyJwk: rec.publicKeyJwk, keyId: rec.keyId } : null;
+      },
+      /**
+       * Set up this device once: a platform WebAuthn credential (user verification required)
+       * and a non-extractable release key. Returns the public key to register.
+       */
+      async setup({ rpId, rpName = 'VeriChar', userLabel = defaultLabel } = {}) {
+        const existing = await vault.info();
+        if (existing) return existing;
+        const userId = webCrypto().getRandomValues(new Uint8Array(16));
+        const cred = await globalThis.navigator.credentials.create({ publicKey: {
+          challenge: webCrypto().getRandomValues(new Uint8Array(32)),
+          rp: rpId ? { id: rpId, name: rpName } : { name: rpName },
+          user: { id: userId, name: userLabel, displayName: userLabel },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+          timeout: 120000, attestation: 'none',
+        } });
+        const pair = await generateDeviceKeyPair();
+        const rec = { credentialId: toHex(new Uint8Array(cred.rawId)), privateKey: pair.privateKey, publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId };
+        await idb(dbName, 'readwrite', (st) => st.put(rec, 'key'));
+        return { publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId };
+      },
+      /** Unlock (passcode / fingerprint / Face ID) and return the device key for relockCharityHalf. */
+      async unlock() {
+        const rec = await idb(dbName, 'readonly', (st) => st.get('key'));
+        if (!rec) throw new Error('device_not_set_up');
+        await verifyUser(rec.credentialId);
+        return { privateKey: rec.privateKey, publicKeyJwk: rec.publicKeyJwk };
+      },
+    };
+    return vault;
+  }
+  const charityDevice = deviceVault('verichar-charity-device', 'Charity release key');
+  const vendorDevice = deviceVault('verichar-vendor-device', 'Vendor release key');
 
   return {
     KIT_VERSION,
@@ -647,6 +655,7 @@
     generatePartyKeyPair,
     generateDeviceKeyPair,
     charityDevice,
+    vendorDevice,
     openShare,
     relockCharityHalf,
     recoverFulfillmentAsVendor,
