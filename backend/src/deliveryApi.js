@@ -646,6 +646,7 @@ function createDeliveryRoutes({
         condition: escrow.condition,
         destination: escrow.destination,
         destination_tag: escrow.destinationTag,
+        amount_drops: String(escrow.amountDrops),
         match_method: escrow.matchMethod || 'destination_tag',
         cancel_after: escrow.cancelAfter,
         refund_window_opens_at: new Date(xrpl.rippleTimeToUnixTime(escrow.cancelAfter)).toISOString(),
@@ -655,7 +656,7 @@ function createDeliveryRoutes({
       audit_data: gate.audit_data,
       fulfillment_required: true,
       signing: 'not_signed_by_verichar',
-      how_to_release: 'On a custodian\'s own computer: npm run escrow:release -- release-package.json (see README, "Release a confirmed gift"). Any account may submit it; the fulfillment is the control.',
+      how_to_release: 'Automatic: the charity re-locks its half of the release key to the vendor key (POST /v1/custody/release-kits/<condition>/charity-half), and the vendor\'s own auto-release engine (npm run oracle:auto-release) recovers the fulfillment on the vendor\'s machine and submits EscrowFinish. VeriChar never holds the fulfillment and submits nothing.',
     };
   }
 
@@ -788,7 +789,7 @@ function createDeliveryRoutes({
     return false;
   }
   // Helpers the donor routes reuse, so gifts are linked and shown exactly one way.
-  handleDeliveries.shared = { loadNeed, linkFromLedger, giftsFor, ledgerAllowed, readObjectBody, methodNotAllowed };
+  handleDeliveries.shared = { loadNeed, linkFromLedger, giftsFor, ledgerAllowed, readObjectBody, methodNotAllowed, charityWallet };
   return handleDeliveries;
 }
 

@@ -25,6 +25,10 @@ cp "$root/index.html" \
   "$root/INCIDENT_RESPONSE_RUNBOOK.md" \
   "$dest/"
 cp -R "$root/assets" "$root/.well-known" "$dest/"
+# The donor release kit runs in the donor's browser (donate.html). One source file serves the
+# browser and the backend tests, so what donors run is exactly what CI tests. donate.html pins
+# it with Subresource Integrity (sha384); backend/tests/releaseKitPage_test.js checks the hash.
+cp "$root/backend/src/releaseKit.js" "$dest/assets/verichar-release-kit.js"
 # Social card is stored as base64 text (GitHub MCP file tools accept UTF-8 only)
 # and decoded to a binary 1200x630 PNG at publish time.
 base64 -d "$root/og-card-v2.png.b64" > "$dest/og-card-v2.png"

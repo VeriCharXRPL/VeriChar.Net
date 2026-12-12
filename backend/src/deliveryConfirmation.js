@@ -18,9 +18,12 @@
  *              need, the escrow, the condition, the bundle hash, and the exact Tier 2
  *              countersignature hash. The release gate then prepares an UNSIGNED
  *              EscrowFinish with a hash-only verichar/vendor-pod-verified memo.
- * - released:  the fulfillment custodians add the fulfillment and submit on their own
- *              machines (fulfillmentCustody.js; `npm run escrow:release`). VeriChar
- *              never holds the fulfillment, keys, or funds, and submits nothing.
+ * - released:  own-oracle release (Q1): the charity re-locks its half of the donor-made
+ *              release key to the need's vendor key (releaseKit.relockCharityHalf, R35);
+ *              the vendor's own auto-release engine (releaseEngine.js) then recovers the
+ *              fulfillment on the vendor's machine, checks it against the Condition (R36),
+ *              and submits EscrowFinish automatically. VeriChar never holds the
+ *              fulfillment, keys, or funds, and submits nothing.
  * - disputed:  the charity signs a dispute instead. VeriChar prepares no release and
  *              accepts no new proof for that gift; the donor's CancelAfter refund
  *              window is the backstop. No arbitration is offered or implied.

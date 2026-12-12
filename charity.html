@@ -1309,7 +1309,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     showMsg($('#deliveriesMsg'), '', '');
     toast(r.body.decision === 'confirm' ? 'Delivery confirmed' : 'Problem reported');
     await loadDeliveries();
-    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. The payout to the vendor is prepared; the release key holders submit it.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
+    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. The payout to the vendor is prepared. It is released automatically once your charity re-locks its half of the release key to the vendor (npm run oracle:keys -- relock) and the vendor’s auto-release runs. VeriChar never holds the release secret.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
     return undefined;
   }
 

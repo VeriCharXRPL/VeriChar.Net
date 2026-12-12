@@ -56,8 +56,6 @@ const API_SCOPES = new Set([
   'tenant:read',
   'ledger:read',
   'applications:review',
-  // Release key holders upload public release conditions (never fulfillments).
-  'custody:conditions',
 ]);
 
 function readApiTokens(value = process.env.API_TOKENS_JSON || '[]') {
