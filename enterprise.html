@@ -20,9 +20,6 @@ a{color:var(--cy);text-decoration:none}a:hover{text-decoration:underline}
 h1,h2,h3{font-family:"Newsreader","Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:500;letter-spacing:.005em}
 h1{font-size:30px;line-height:1.15}h2{font-size:22px}h3{font-size:17px}
 code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
-.wrap{max-width:1240px;margin:0 auto;padding:0 22px}
-header.top{position:sticky;top:0;z-index:20;background:rgba(7,9,13,.86);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(212,175,55,.32);box-shadow:0 1px 0 rgba(227,193,111,.08)}
-.topin{display:flex;align-items:center;gap:16px;min-height:64px;flex-wrap:wrap;padding:8px 0}
 .brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none}
 .brand img{height:30px;width:auto;filter:drop-shadow(0 0 10px rgba(227,193,111,.28))}
 .brand b{font:500 20px/1 "Newsreader",Georgia,serif;letter-spacing:.02em}
@@ -40,17 +37,10 @@ header.top{position:sticky;top:0;z-index:20;background:rgba(7,9,13,.86);backdrop
 .banner b{color:var(--champ);letter-spacing:.02em}
 .banner.live{border-color:rgba(86,200,232,.35);background:linear-gradient(90deg,rgba(86,200,232,.10),rgba(86,200,232,.02))}.banner.live b{color:var(--cy)}
 .banner.import{border-color:rgba(167,139,250,.35);background:linear-gradient(90deg,rgba(167,139,250,.10),rgba(167,139,250,.02))}.banner.import b{color:var(--violet)}
-.hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:end;padding:30px 0 8px}
-.hero p{color:var(--soft);max-width:62ch;margin-top:10px}
 .eyebrow{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--champ);margin-bottom:10px}
 .guard{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;font-size:11.5px;color:var(--soft);background:rgba(255,255,255,.02)}
 .chip.em{border-color:rgba(62,207,142,.35);color:#9fe9c6}.chip.ch{border-color:rgba(227,193,111,.35);color:var(--champ)}.chip.cy{border-color:rgba(86,200,232,.35);color:#a6e3f4}.chip.ro{border-color:rgba(231,123,138,.4);color:#f2b3bd}
-nav.tabs{display:flex;gap:4px;border-bottom:1px solid rgba(212,175,55,.32);margin:22px 0 0;overflow-x:auto;scrollbar-width:none}
-nav.tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:500 14px inherit;font-family:inherit;padding:12px 14px;cursor:pointer;white-space:nowrap}
-nav.tabs button[aria-selected="true"]{color:var(--gold2);border-bottom-color:var(--champ2);text-shadow:0 0 12px rgba(227,193,111,.28)}
-nav.tabs button:hover{color:var(--ink)}
-section.tab{padding:24px 0 60px}
 section.tab[hidden]{display:none}
 .grid{display:grid;gap:16px}
 .g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -85,10 +75,11 @@ legend{padding:0 8px;font:500 13px "Newsreader",Georgia,serif;color:var(--champ)
 .chips label{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:5px 10px;font-size:12px;color:var(--soft);cursor:pointer;user-select:none}
 .chips label:has(input:checked){border-color:rgba(227,193,111,.55);background:rgba(227,193,111,.08);color:var(--ink)}
 .chips input{display:none}
-button.btn,a.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:500 13px inherit;font-family:inherit;padding:9px 14px;border-radius:10px;cursor:pointer;text-decoration:none}
-button.btn:hover,a.btn:hover{border-color:rgba(227,193,111,.45);text-decoration:none}
-button.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
+button.btn,a.btn,label.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:500 13px inherit;font-family:inherit;padding:9px 14px;border-radius:10px;cursor:pointer;text-decoration:none}
+button.btn:hover,a.btn:hover,label.btn:hover{border-color:rgba(227,193,111,.45);text-decoration:none}
+button.btn.gold,label.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
 button.btn.sm{padding:6px 10px;font-size:12px}
+button.btn:disabled{opacity:.45;cursor:default}
 .btns{display:flex;flex-wrap:wrap;gap:8px}
 details.drawer{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.015);margin:12px 0}
 details.drawer>summary{cursor:pointer;list-style:none;padding:12px 16px;font-size:13px;color:var(--soft);display:flex;gap:8px;align-items:baseline}
@@ -112,9 +103,9 @@ td.n{text-align:right}
 .st{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line2)}
 .st.released{color:#9fe9c6;border-color:rgba(62,207,142,.35)}.st.locked{color:#a6e3f4;border-color:rgba(86,200,232,.35)}.st.canceled{color:#f0d6a4;border-color:rgba(232,180,90,.35)}.st.expired{color:#f2b3bd;border-color:rgba(231,123,138,.35)}
 .pager{display:flex;align-items:center;gap:10px;justify-content:flex-end;margin-top:10px;font-size:12.5px;color:var(--muted)}
-aside#drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:#0b0f15;border-left:1px solid var(--line2);z-index:40;transform:translateX(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);overflow:auto;padding:22px;box-shadow:-30px 0 60px rgba(0,0,0,.5)}
-aside#drawer.open{transform:none}
-#scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:35;display:none}#scrim.open{display:block}
+aside#drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:#0b0f15;border-left:1px solid var(--line2);z-index:80;transform:translateX(105%);visibility:hidden;transition:transform .28s cubic-bezier(.2,.8,.2,1),visibility 0s linear .28s;overflow:auto;overscroll-behavior:contain;padding:22px;box-shadow:-30px 0 60px rgba(0,0,0,.5)}
+aside#drawer.open{transform:none;visibility:visible;transition:transform .28s cubic-bezier(.2,.8,.2,1)}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:75;display:none}#scrim.open{display:block}
 .dsec{border-top:1px solid var(--line);padding:14px 0}
 .dsec h4{font:500 12px ui-sans-serif,system-ui;letter-spacing:.18em;text-transform:uppercase;color:var(--champ);margin-bottom:8px}
 .match{display:grid;gap:10px}
@@ -129,17 +120,17 @@ aside#drawer.open{transform:none}
 .minis div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.015)}
 .minis span{display:block;font-size:11px;color:var(--muted)}.minis b{display:block;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
 .rowh>*{min-width:0}
+.grid>*,.split>*,.ogrid>*{min-width:0}
 .links{display:grid;gap:8px}
 .links a{display:flex;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:12px;padding:11px 14px;color:var(--ink);font-size:13.5px}
 .links a:hover{border-color:rgba(86,200,232,.4);text-decoration:none}
 .links a small{color:var(--muted)}
-footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:var(--muted);font-size:12.5px}
+footer.foot{border-top:1px solid var(--exec-line);margin-top:28px;padding:20px 0 8px;color:var(--muted);font-size:12px;line-height:1.7}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;background:#151b25;border:1px solid var(--line2);padding:10px 16px;border-radius:12px;font-size:13px;z-index:60;transition:all .25s}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;background:#151b25;border:1px solid var(--line2);padding:10px 16px;border-radius:12px;font-size:13px;z-index:95;max-width:calc(100vw - 32px);pointer-events:none;transition:all .25s}
 .toast.show{opacity:1;transform:translateX(-50%)}
 /* ---------- Executive suite (Fortune 500 refinement: restrained, legible, print-ready) ---------- */
 :root{--exec-line:rgba(227,193,111,.16);--exec-ink2:#d7dde7;--pass:#8fd3b2;--review:#e2c48a;--fail:#e6a3ad}
-nav.tabs button[aria-selected="true"]{text-shadow:none}
 .kpi.ch b{text-shadow:none}
 .card{box-shadow:0 1px 0 rgba(227,193,111,.05),0 10px 28px rgba(0,0,0,.28)}
 :focus-visible{outline:2px solid var(--champ);outline-offset:2px;border-radius:6px}
@@ -147,7 +138,7 @@ nav.tabs button[aria-selected="true"]{text-shadow:none}
 .cmd .q{display:flex;gap:10px;align-items:center}
 .cmd .q input{font-size:15px;padding:12px 14px 12px 40px;background:#090c11 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238592a6' stroke-width='2'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='M11 11l4 4'/%3E%3C/svg%3E") no-repeat 14px center}
 .cmd .row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
-.cmd label.f{min-width:140px}
+.cmd label.f{min-width:0;flex:1 1 128px}.cmd label.f:has(#gStage){flex:1.4 1 190px}
 .cmd .grp{display:grid;gap:6px}.cmd .grp>span{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
 .cmd .hint{font-size:11.5px;color:var(--muted)}.cmd .hint code{font-size:11px;color:var(--soft)}
 .pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:26px}
@@ -157,7 +148,7 @@ nav.tabs button[aria-selected="true"]{text-shadow:none}
 .cpa{font-size:11.5px;color:var(--muted);max-width:78ch;border-left:2px solid var(--exec-line);padding-left:10px}
 .kpis2{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}
 .kpis2 .kpi{border:1px solid var(--exec-line);border-radius:14px}
-.vtip{position:fixed;z-index:70;pointer-events:none;background:#f4efe2;color:#14110a;border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.4;box-shadow:0 8px 24px rgba(0,0,0,.45);max-width:300px;opacity:0;transition:opacity .12s}
+.vtip{position:fixed;z-index:90;pointer-events:none;background:#f4efe2;color:#14110a;border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.4;box-shadow:0 8px 24px rgba(0,0,0,.45);max-width:300px;opacity:0;transition:opacity .12s}
 .vtip.show{opacity:1}
 .chart [data-drill]{cursor:pointer}
 .chart [data-drill]:focus-visible{outline:none;stroke:var(--champ);stroke-width:2}
@@ -180,6 +171,125 @@ nav.tabs button[aria-selected="true"]{text-shadow:none}
 input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,123,138,.7)}
 .ferr{color:#f2b3bd;font-size:11.5px}
 #boardSummary{display:none}
+/* ---------- App shell: sidepanel + centered single-view workspace (one view at a time, no long scroll) ---------- */
+.skip{position:absolute;left:12px;top:-60px;z-index:100;background:var(--champ);color:#14110a;padding:8px 12px;border-radius:8px;font-weight:600}.skip:focus{top:12px;text-decoration:none}
+.app{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:16px;padding:20px 14px 14px;border-right:1px solid var(--exec-line);background:linear-gradient(180deg,#0a0d13,#07090d);scrollbar-width:thin}
+.sidetop{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px}
+.side .brand img{height:28px}.side .brand b{font-size:19px}
+.snav{display:grid;gap:2px}
+.snav [role=tab]{position:relative;display:flex;align-items:center;gap:11px;width:100%;min-height:38px;padding:7px 10px;border:0;border-radius:10px;background:none;color:var(--soft);font:500 13.5px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:left;cursor:pointer;transition:background .15s,color .15s}
+.snav [role=tab] svg,.iconbtn svg,.more svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.snav [role=tab] svg{opacity:.75}
+.snav [role=tab]:hover{background:rgba(255,255,255,.035);color:var(--ink)}
+.snav [role=tab][aria-selected="true"]{background:rgba(227,193,111,.09);color:var(--gold2)}
+.snav [role=tab][aria-selected="true"] svg{opacity:1}
+.snav [role=tab][aria-selected="true"]::before{content:"";position:absolute;left:-14px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--champ2)}
+.nb{margin-left:auto;min-width:22px;text-align:center;font-size:11px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:1px 7px;font-variant-numeric:tabular-nums}.nb:empty{display:none}
+.snav [role=tab][aria-selected="true"] .nb{color:var(--champ);border-color:rgba(227,193,111,.4)}
+.snavsep{margin:12px 10px 4px;font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.sidefoot{margin-top:auto;display:grid;gap:7px;padding:12px 4px 0;border-top:1px solid var(--exec-line)}
+.slabel{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.vseg{display:grid;grid-template-columns:1fr;width:100%;border-radius:11px}.vseg button{text-align:left;width:100%;padding:6px 10px}
+.schips{display:flex;flex-wrap:wrap;gap:6px}
+.side .health,.side .back{width:100%;border-radius:10px;padding:6px 10px;font-size:12px;color:var(--soft)}
+.side .health>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .back{display:block;text-align:center}
+.iconbtn{display:inline-grid;place-items:center;width:44px;height:44px;flex:none;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--ink);cursor:pointer}
+.iconbtn:hover{border-color:rgba(227,193,111,.45)}
+#navClose{display:none}
+.mhead,.mtabsbar,.navscrim{display:none}
+.main{min-width:0;width:100%;max-width:1100px;margin:0 auto;padding:30px 40px 36px}
+.main:focus{outline:none}
+.main>.banner{margin:0 0 22px;padding:9px 14px;font-size:12.5px;gap:4px 10px;line-height:1.5}
+.main>.banner>span{flex:1 1 420px;min-width:0}
+.vhead{display:flex;gap:18px 28px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 22px;padding-bottom:18px;border-bottom:1px solid var(--exec-line)}
+.vhead>div:first-child{min-width:0;flex:1 1 420px}
+.vhead h1{font-size:28px}.vhead .eyebrow{margin-bottom:6px}
+.lede{color:var(--soft);max-width:68ch;margin-top:8px;font-size:14.5px}
+.vhead .guard{flex:0 1 360px}
+section.tab{padding:0 0 8px}
+section.tab:focus{outline:none}
+.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}.kpis .kpi:last-child{grid-column:span 2}
+.kpis2{margin-top:0;margin-bottom:16px}
+.ogrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:16px;align-items:stretch}
+.excard .exports{margin:4px 0 10px}.excard .cpa{margin-top:10px}
+.fbanner{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 16px;padding:12px 14px;border:1px solid rgba(227,193,111,.38);border-radius:14px;background:linear-gradient(90deg,rgba(227,193,111,.09),rgba(227,193,111,.02))}
+.fbanner[hidden]{display:none}
+.fbanner .fbt{font-size:13px;color:var(--soft)}.fbanner .fbt b{color:var(--champ);font-weight:600}
+.fbanner .pills{flex:1 1 260px}
+.fbanner .btns{margin-left:auto}
+.snap{display:grid;gap:12px}
+.snaprow{display:grid;grid-template-columns:56px minmax(0,1fr) 56px;gap:4px 12px;align-items:center}
+.snaprow .ag{font-size:12px;letter-spacing:.12em;color:var(--soft)}
+.snaprow .t{height:8px;border-radius:999px;background:rgba(255,255,255,.06);overflow:hidden}.snaprow .t i{display:block;height:100%;background:linear-gradient(90deg,#5fb894,var(--pass))}
+.snaprow b{font:500 16px "Newsreader",Georgia,serif;text-align:right;font-variant-numeric:tabular-nums}
+.snaprow small{grid-column:2/-1;color:var(--muted);font-size:11.5px}
+.snapall{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:12.5px;color:var(--soft);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.snapall b{color:var(--ink);font-weight:600}
+#gResults{margin-top:16px}
+.xwrap{margin-top:16px}.xwrap>summary b{color:var(--ink);font-weight:500}
+.ledger{max-height:none}
+.lpager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;font-size:12.5px;color:var(--muted)}
+/* mobile: compact header, horizontal tab switcher, slide-over sidepanel drawer, centered single column */
+@media (max-width:960px){
+ .app{display:block}
+ .mhead{display:flex;position:sticky;top:0;z-index:40;align-items:center;gap:10px;min-height:60px;padding:8px 12px;background:rgba(7,9,13,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line)}
+ .mhead .brand{flex:1;min-width:0}.mhead .brand img{height:26px}.mhead .brand b{font-size:18px}
+ .mpill{flex:none;font-size:11.5px;color:var(--champ);border:1px solid rgba(227,193,111,.4);border-radius:999px;padding:5px 10px;white-space:nowrap}
+ .mtabsbar{display:flex;align-items:center;position:sticky;top:60px;z-index:39;background:rgba(7,9,13,.96);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line)}
+ .mtabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 6px 8px 12px;flex:1;min-width:0;scroll-padding:0 12px}
+ .mtabs::-webkit-scrollbar{display:none}
+ .mtabs [role=tab]{flex:none;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 13.5px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;white-space:nowrap;cursor:pointer}
+ .mtabs [role=tab][aria-selected="true"]{background:rgba(227,193,111,.13);border-color:rgba(227,193,111,.6);color:var(--gold2)}
+ .more{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0 10px 0 4px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--soft);cursor:pointer}
+ .side{position:fixed;top:0;left:0;bottom:0;z-index:60;width:min(304px,86vw);height:auto;transform:translateX(-105%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s;box-shadow:30px 0 60px rgba(0,0,0,.55);padding-top:16px;overscroll-behavior:contain}
+ .side.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+ #navClose{display:inline-grid}
+ .snav [role=tab]{min-height:46px}
+ .vseg button,.side .health,.side .back{min-height:44px}
+ .navscrim{display:block;position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.55);opacity:0;transition:opacity .2s}.navscrim.open{opacity:1}.navscrim[hidden]{display:none}
+ body.navlock{overflow:hidden}
+ .main{max-width:680px;padding:18px 16px 28px}
+ .main>.banner{margin-bottom:16px;font-size:12px;padding:9px 12px;display:block}.main>.banner>b{display:block;margin-bottom:2px}
+ .vhead{margin-bottom:16px;padding-bottom:14px;text-align:center;justify-content:center}
+ .vhead>div:first-child{flex-basis:100%}
+ .vhead .lede{margin-left:auto;margin-right:auto;font-size:13.5px}
+ .vhead .guard{flex-basis:100%;justify-content:center}
+ .vhead h1{font-size:24px}
+ .ogrid{grid-template-columns:minmax(0,1fr)}
+ .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .kpis2{grid-template-columns:repeat(2,minmax(0,1fr))}
+ button.btn,a.btn,label.btn,button.btn.sm{min-height:44px}
+ .seg button{min-height:40px}
+ /* mobile touch targets >= 44x44 (QA wave 3) */
+ .seg button,.vseg button,#side .vseg button[data-mode]{min-height:44px}
+ #allocSeg button,#dimSeg button,#presets button[data-preset]{min-height:44px;min-width:44px}
+ #dClose{min-width:44px;min-height:44px;justify-content:center;padding-left:0;padding-right:0}
+ #gResults button.btn.sm{min-width:44px;min-height:44px;justify-content:center}
+ .alloc tr[role=button]>td,#upRows tr[role=button]>td{height:44px;padding-top:10px;padding-bottom:10px}
+ .mhead .brand,.side .brand{min-height:44px}
+ .snaprow[tabindex]{min-height:44px}
+ #xBody tr[tabindex]>td,#memoRows tr[tabindex]>td{height:44px}
+ .chartscroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+ .exports{display:grid;grid-template-columns:1fr 1fr}.exports .btn{justify-content:center;text-align:center}.exports .btn.gold{grid-column:1/-1}
+ .fbanner .btns{margin-left:0;width:100%;display:grid;grid-template-columns:1fr}.fbanner .btn{justify-content:center}
+ .cmd{padding:14px}.cmd .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}.cmd input[type=date]{min-width:0;max-width:100%}.cmd .row .grp{grid-column:1/-1}.cmd label.f{min-width:0}.cmd .row label.f:last-child{grid-column:1/-1}
+ #presets{display:grid;grid-template-columns:repeat(4,1fr);width:100%}
+ .cmd .hint{display:none}
+ input,select,textarea{font-size:16px;min-height:44px}
+ .ledger{border:0;overflow:visible}
+ .ledger table,.ledger tbody,.ledger tr,.ledger td{display:block;width:100%}
+ .ledger thead{display:none}
+ .ledger tr{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;padding:14px;margin-bottom:10px;border:1px solid var(--line2);border-radius:14px;background:rgba(255,255,255,.015)}
+ .ledger td{border:0;padding:0;white-space:normal;max-width:none;overflow:visible;word-break:break-word}
+ .ledger td::before{content:attr(data-label);display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+ .ledger td.wide{grid-column:1/-1}.ledger td.n{text-align:left}
+ .ledger td.lead{grid-column:1/-1;font-size:14px}.ledger td.lead .note{white-space:nowrap}.ledger td.lead::before{display:none}
+ .lpager .btn{flex:1;justify-content:center}
+ .tablewrap{max-width:100%}
+ footer.foot{text-align:center}
+}
 @media print{
  @page{margin:14mm}
  html,body{background:#fff!important;color:#111!important}
@@ -198,92 +308,107 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
  #boardSummary .legend{color:#333}
  #boardSummary .note{color:#444;font-size:8.5pt}
 }
-@media (max-width:1100px){.kpis2{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis .kpi:last-child{grid-column:span 2}.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}.spacer{display:none}.brand{flex:1 1 100%;justify-content:center;text-align:center}.health,.back{order:2}header .seg{order:3;flex:1 1 100%;width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible}header .seg button{white-space:normal;text-align:center;line-height:1.3;padding:8px 8px;min-width:0;width:100%}}
-@media (max-width:900px){.donutwrap{grid-template-columns:1fr}.lstats{grid-template-columns:repeat(2,minmax(0,1fr))}.hero,.split,.g2,.g3{grid-template-columns:1fr}.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.guard{justify-content:flex-start}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fg3{grid-template-columns:1fr 1fr}}
-@media (max-width:560px){.minis{grid-template-columns:1fr}.topin{gap:10px}.bars div{grid-template-columns:110px minmax(0,1fr) 34px}.mc{grid-template-columns:auto minmax(0,1fr)}.mc>div:last-child{grid-column:1/-1;text-align:left!important}.wrap{padding:0 14px}.fg,.fg3{grid-template-columns:1fr}.g4{grid-template-columns:1fr}header .seg button{padding:8px 5px;font-size:11.5px}h1{font-size:25px}}
+@media (max-width:1180px) and (min-width:961px){.kpis2{grid-template-columns:repeat(2,minmax(0,1fr))}.main{padding:26px 28px 32px}}
+@media (max-width:900px){.donutwrap{grid-template-columns:1fr}.lstats{grid-template-columns:repeat(2,minmax(0,1fr))}.split,.g2,.g3{grid-template-columns:minmax(0,1fr)}.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.fg3{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.minis{grid-template-columns:1fr}.bars div{grid-template-columns:110px minmax(0,1fr) 34px}.mc{grid-template-columns:auto minmax(0,1fr)}.mc>div:last-child{grid-column:1/-1;text-align:left!important}.fg,.fg3{grid-template-columns:1fr}.g4{grid-template-columns:1fr}h1{font-size:25px}}
+/* small phones: escrow detail stacks label over value, paired date inputs get full width */
+.ts{display:inline-flex;flex-wrap:wrap;gap:0 .5em}.ts>span{white-space:nowrap}
+@media (max-width:390px){
+ aside#drawer{padding:18px 16px}
+ aside#drawer dl.kv{grid-template-columns:minmax(0,1fr);gap:1px 0}
+ aside#drawer dl.kv dt{margin-top:9px;font-size:11px;letter-spacing:.12em;text-transform:uppercase}
+ aside#drawer dl.kv dd{margin-inline-start:0}
+ .cmd .row{grid-template-columns:minmax(0,1fr)}
+ .cmd .row label.f{width:100%}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
-<header class="top">
- <div class="wrap topin">
+<a class="skip" href="#main">Skip to content</a>
+<header class="mhead" id="mhead">
+ <button class="iconbtn" type="button" id="navOpen" aria-label="Open navigation" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+ <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Enterprise</small></span></a>
+ <span class="mpill" id="mMode">Sandbox · Testnet</span>
+</header>
+<div class="mtabsbar" id="mtabsbar">
+ <div class="mtabs" role="tablist" aria-label="Portal views" id="mtabs">
+  <button role="tab" type="button" id="mt-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0">Overview</button>
+  <button role="tab" type="button" id="mt-analytics" data-tab="analytics" aria-controls="tab-analytics" aria-selected="false" tabindex="-1">Analytics</button>
+  <button role="tab" type="button" id="mt-audit" data-tab="audit" aria-controls="tab-audit" aria-selected="false" tabindex="-1">Audit Trail</button>
+  <button role="tab" type="button" id="mt-uploads" data-tab="uploads" aria-controls="tab-uploads" aria-selected="false" tabindex="-1">Uploads</button>
+  <button role="tab" type="button" id="mt-profile" data-tab="profile" aria-controls="tab-profile" aria-selected="false" tabindex="-1">Profile</button>
+ </div>
+ <button class="more" type="button" id="navMore" aria-label="All views and settings" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
+</div>
+<div class="navscrim" id="navScrim" hidden></div>
+<div class="app">
+<aside class="side" id="side" aria-label="Portal navigation">
+ <div class="sidetop">
   <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Enterprise</small></span></a>
-  <span class="spacer"></span>
-  <div class="seg" role="group" aria-label="Data mode">
+  <button class="iconbtn" type="button" id="navClose" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+ </div>
+ <div class="snav" role="tablist" aria-orientation="vertical" aria-label="Portal views" id="snav">
+   <button role="tab" type="button" id="t-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/></svg><span class="tl">Overview</span></button>
+   <button role="tab" type="button" id="t-analytics" data-tab="analytics" aria-controls="tab-analytics" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 20V11M11 20V5M17 20v-6M3 20h18"/></svg><span class="tl">Analytics</span></button>
+   <button role="tab" type="button" id="t-audit" data-tab="audit" aria-controls="tab-audit" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><span class="tl">Audit Trail</span><span class="nb" id="nbAudit" aria-hidden="true"></span></button>
+   <button role="tab" type="button" id="t-uploads" data-tab="uploads" aria-controls="tab-uploads" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 20h16"/></svg><span class="tl">Uploads</span><span class="nb" id="nbUploads" aria-hidden="true"></span></button>
+   <button role="tab" type="button" id="t-profile" data-tab="profile" aria-controls="tab-profile" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21V8l8-5 8 5v13M9.5 21v-5.5h5V21"/></svg><span class="tl">Profile</span></button>
+   <div class="snavsep" role="presentation" aria-hidden="true">Programs &amp; compliance</div>
+   <button role="tab" type="button" id="t-rules" data-tab="rules" aria-controls="tab-rules" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span class="tl">Giving rules</span></button>
+   <button role="tab" type="button" id="t-chooser" data-tab="chooser" aria-controls="tab-chooser" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l2.5 5.3 5.8.7-4.3 4 1.1 5.7L12 16.4l-5.1 2.8 1.1-5.7-4.3-4 5.8-.7z"/></svg><span class="tl">Charity chooser</span></button>
+   <button role="tab" type="button" id="t-irs" data-tab="irs" aria-controls="tab-irs" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.6-3.4 7.9-8 9-4.6-1.1-8-4.4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="tl">IRS &amp; compliance</span></button>
+   <button role="tab" type="button" id="t-method" data-tab="method" aria-controls="tab-method" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3.5h8.5L19 8v12.5H6z"/><path d="M9.5 13h6M9.5 17h6"/></svg><span class="tl">Sources &amp; method</span></button>
+ </div>
+ <div class="sidefoot">
+  <p class="slabel">Data mode</p>
+  <div class="seg vseg" role="group" aria-label="Data mode">
    <button type="button" data-mode="live" aria-pressed="false">Live Testnet API</button>
    <button type="button" data-mode="sandbox" aria-pressed="true">Interactive Sandbox</button>
    <button type="button" data-mode="import" aria-pressed="false">Import JSON / CSV</button>
   </div>
+  <div class="schips"><span class="chip cy">XRPL Testnet</span><span class="chip ro">Mainnet off</span></div>
   <span class="health" id="health" title="Checking api.verichar.net"><i class="dot" id="hdot"></i><span id="htext">Checking API…</span></span>
   <a class="health" id="sess" href="/account" title="Enterprise accounts need a passcode and 2-step verification for live API actions"><i class="dot" id="sdot"></i><span id="stext">Session · checking…</span></a>
   <a class="back" href="/index.html">← verichar.net</a>
  </div>
-</header>
+</aside>
 
-<main class="wrap">
+<main class="main" id="main" tabindex="-1">
  <div class="banner" id="banner" role="status" aria-live="polite"></div>
 
- <div class="hero">
-  <div>
-   <p class="eyebrow">Corporate &amp; Enterprise Portal</p>
-   <h1>Every grant, accounted for — from commitment to delivery.</h1>
-   <p>Set giving limits once, let rules and an auditable chooser pick eligible charities, and read every dollar back by who, what, where, when, and why. Each grant is your company’s own conditional escrow on the XRP Ledger, payable only to the vendor on verified delivery. VeriChar never holds funds or keys.</p>
-  </div>
-  <div class="guard" id="guards">
+ <!-- VIEW 1: Overview -->
+ <section class="tab" id="tab-overview" role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
+ <div class="vhead"><div><p class="eyebrow">Corporate &amp; Enterprise Portal</p><h1>Every grant, accounted for.</h1><p class="lede">Each grant is your company’s own conditional escrow on the XRP Ledger, payable only to the vendor on verified delivery. VeriChar never holds funds or keys.</p></div><div class="guard" id="guards">
    <span class="chip cy">Network · XRPL Testnet</span>
    <span class="chip ro">Mainnet grants disabled</span>
    <span class="chip em">VeriChar custody · none</span>
    <span class="chip ch">0% fee on giving</span>
    <span class="chip">Zero PII on-chain</span>
+  </div></div>
+  <div class="fbanner" id="oBanner" role="region" aria-label="Active filters" hidden></div>
+  <div id="liveNet" class="card" hidden></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="ogrid">
+   <div class="card"><div class="rowh"><div><h3>Compliance health</h3><p class="sub" style="margin:0">OFAC sanctions · IRS 501(c)(3) · SAM exclusions, for the records in view.</p></div><button class="btn sm" type="button" data-goto-tab="analytics">Analytics →</button></div><div id="compSnap"></div></div>
+   <div class="card excard"><h3>Exports &amp; board pack</h3><p class="sub">One click, for exactly the records in view.</p>
+    <div class="exports" role="group" aria-label="Exports and board summary">
+     <button class="btn gold" type="button" id="irsCsv">Export IRS-Ready CSV</button>
+     <button class="btn" type="button" id="auditCsv">Export audit trail (CSV)</button>
+     <button class="btn" type="button" id="auditJson">Export audit trail (JSON)</button>
+     <button class="btn" type="button" id="boardPrint">Print board summary</button>
+    </div>
+    <p class="note" id="gCount" aria-live="polite"></p>
+    <p class="cpa" id="cpaNote"><b>For your CPA or tax advisor.</b> The IRS-ready CSV lists charity legal name, verified EIN, 501(c)(3) status, escrow, release and upload dates, OFAC / IRS / SAM stamps, XRPL transaction hashes, amount, currency and purpose for the records in view. It supports professional review; it is not tax advice or a tax receipt, and VeriChar does not determine deductibility.</p>
+   </div>
   </div>
- </div>
-
- <div id="importPanel" class="card" hidden style="margin-top:18px">
-  <div class="rowh"><div><h3>Import your own ledger dataset</h3><p class="sub" style="margin:0">Analyzed entirely in your browser. Nothing is uploaded to VeriChar.</p></div>
-   <div class="btns"><label class="btn" for="importFile">Choose file…</label><input class="sr" type="file" id="importFile" accept=".json,.csv,application/json,text/csv"><button class="btn" type="button" id="importTemplate">Download CSV template</button></div></div>
-  <textarea id="importText" placeholder='Paste JSON (an array of grant records, or {"records":[…],"charities":[…]}) or CSV with a header row: id,created,charity,ein,vendor,need,category,state,country,amount_usd,rail,status,tier,irs_status,create_tx,finish_tx,cancel_tx …'></textarea>
-  <div class="btns" style="margin-top:10px"><button class="btn gold" type="button" id="importGo">Analyze dataset</button><button class="btn" type="button" id="importClear">Clear</button><span class="note" id="importMsg"></span></div>
- </div>
-
- <section class="cmd" id="cmd" aria-label="Search and filter the portfolio">
-  <div class="q"><label class="sr" for="gq">Search anything</label><input id="gq" type="search" role="searchbox" aria-describedby="gqHint" autocomplete="off" spellcheck="false" placeholder="Search anything — charity, EIN, vendor, escrow ID, tx hash, proof status, upload date, amount…"></div>
-  <p class="hint" id="gqHint">Facets combine: <code>status:released</code> <code>stage:pending</code> <code>charity:"food bank"</code> <code>ein:00-0000012</code> <code>vendor:medline</code> <code>tx:A1B2</code> <code>proof:submitted</code> <code>uploaded:2026-11</code> <code>amount&gt;5000</code></p>
-  <div class="row">
-   <div class="grp"><span>Escrow date</span><div class="seg" role="group" aria-label="Date range preset" id="presets"><button type="button" data-preset="30d" aria-pressed="false">30D</button><button type="button" data-preset="90d" aria-pressed="false">90D</button><button type="button" data-preset="ytd" aria-pressed="false">YTD</button><button type="button" data-preset="all" aria-pressed="true">All</button></div></div>
-   <label class="f">From<input type="date" id="gFrom"></label>
-   <label class="f">To<input type="date" id="gTo"></label>
-   <label class="f">Uploaded from<input type="date" id="gUpFrom"></label>
-   <label class="f">Uploaded to<input type="date" id="gUpTo"></label>
-   <label class="f">Lifecycle<select id="gStage"><option value="">All stages</option><option value="settled">Settled · released</option><option value="active">Active · in escrow</option><option value="pending">Pending delivery confirmation</option><option value="refunded">Expired · refunded</option></select></label>
-  </div>
-  <div class="pills" id="gPills" aria-live="polite"></div>
-  <div class="exports" role="group" aria-label="Exports and board summary">
-   <button class="btn" type="button" id="auditCsv">Export audit trail (CSV)</button>
-   <button class="btn" type="button" id="auditJson">Export audit trail (JSON)</button>
-   <button class="btn gold" type="button" id="irsCsv">Export IRS-Ready CSV</button>
-   <button class="btn" type="button" id="boardPrint">Print board summary</button>
-   <span class="note" id="gCount" aria-live="polite"></span>
-  </div>
-  <p class="cpa" id="cpaNote"><b>For your CPA or tax advisor.</b> The IRS-ready CSV lists charity legal name, verified EIN, 501(c)(3) status, escrow, release and upload dates, OFAC / IRS / SAM stamps, XRPL transaction hashes, amount, currency and purpose for the records in view. It supports professional review; it is not tax advice or a tax receipt, and VeriChar does not determine deductibility.</p>
  </section>
 
- <nav class="tabs" role="tablist" aria-label="Portal sections">
-  <button role="tab" type="button" data-tab="overview" aria-selected="true">Executive Overview</button>
-  <button role="tab" type="button" data-tab="rules" aria-selected="false">Giving Rules</button>
-  <button role="tab" type="button" data-tab="chooser" aria-selected="false">Charity Chooser</button>
-  <button role="tab" type="button" data-tab="irs" aria-selected="false">IRS &amp; Compliance</button>
-  <button role="tab" type="button" data-tab="explorer" aria-selected="false">Data Explorer</button>
-  <button role="tab" type="button" data-tab="uploads" aria-selected="false">Batch Uploads</button>
-  <button role="tab" type="button" data-tab="profile" aria-selected="false">Company Profile</button>
-  <button role="tab" type="button" data-tab="method" aria-selected="false">Sources &amp; Method</button>
- </nav>
-
- <!-- TAB 1: Executive overview -->
- <section class="tab" id="tab-overview" role="tabpanel">
-  <div id="liveNet" class="card" hidden style="margin-bottom:16px"></div>
-  <div class="kpis" id="kpis"></div>
+ <!-- VIEW 2: Analytics -->
+ <section class="tab" id="tab-analytics" role="tabpanel" aria-labelledby="t-analytics" tabindex="-1" hidden>
+ <div class="vhead"><div><p class="eyebrow">Analytics</p><h1>Giving performance</h1><p class="lede">Velocity, allocation, lifecycle, screening and upload batches for the records in view. Hover or focus a mark for detail; click it to filter every view.</p></div></div>
+  <div class="fbanner" id="aBanner" role="region" aria-label="Active filters" hidden></div>
   <div class="kpis2" id="kpis2"></div>
-  <div class="card" id="gResults" hidden style="margin-top:16px"></div>
   <div class="grid g2" style="margin-top:16px">
    <div class="card"><div class="rowh"><div><h3>Giving velocity</h3><p class="sub" style="margin:0">Committed and released capital over time. Click a period to drill in.</p></div><span class="chip" id="volUnit">—</span></div><div id="chVolume"></div></div>
    <div class="card"><div class="rowh"><div><h3>Allocation</h3><p class="sub" style="margin:0">Share of committed capital. Click a segment to filter.</p></div>
@@ -308,8 +433,55 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
   </div>
  </section>
 
+ <!-- VIEW 3: Audit trail -->
+ <section class="tab" id="tab-audit" role="tabpanel" aria-labelledby="t-audit" tabindex="-1" hidden>
+ <div class="vhead"><div><p class="eyebrow">Audit trail</p><h1>Search anything, find anything</h1><p class="lede">Every escrow with its gift tag, refund date, delivery proof, OFAC / IRS / SAM stamps and XRPL ledger proof. Select a record for full detail.</p></div></div>
+  <section class="cmd" id="cmd" aria-label="Search and filter the portfolio">
+  <div class="q"><label class="sr" for="gq">Search anything</label><input id="gq" type="search" role="searchbox" aria-describedby="gqHint" autocomplete="off" spellcheck="false" placeholder="Search anything — charity, EIN, vendor, escrow ID, tx hash, proof status, upload date, amount…"></div>
+  <p class="hint" id="gqHint">Facets combine: <code>status:released</code> <code>stage:pending</code> <code>charity:"food bank"</code> <code>ein:00-0000012</code> <code>vendor:medline</code> <code>tx:A1B2</code> <code>proof:submitted</code> <code>uploaded:2026-11</code> <code>amount&gt;5000</code></p>
+  <div class="row">
+   <div class="grp"><span>Escrow date</span><div class="seg" role="group" aria-label="Date range preset" id="presets"><button type="button" data-preset="30d" aria-pressed="false">30D</button><button type="button" data-preset="90d" aria-pressed="false">90D</button><button type="button" data-preset="ytd" aria-pressed="false">YTD</button><button type="button" data-preset="all" aria-pressed="true">All</button></div></div>
+   <label class="f">From<input type="date" id="gFrom"></label>
+   <label class="f">To<input type="date" id="gTo"></label>
+   <label class="f">Uploaded from<input type="date" id="gUpFrom"></label>
+   <label class="f">Uploaded to<input type="date" id="gUpTo"></label>
+   <label class="f">Lifecycle<select id="gStage"><option value="">All stages</option><option value="settled">Settled · released</option><option value="active">Active · in escrow</option><option value="pending">Pending delivery confirmation</option><option value="refunded">Expired · refunded</option></select></label>
+  </div>
+  <div class="pills" id="gPills" aria-live="polite"></div>
+  </section>
+  <div class="card" id="gResults"></div>
+  <details class="drawer xwrap" id="xWrap"><summary><span><b>Advanced explorer</b> — custom columns, numeric filters, sortable full table, filtered exports</span></summary><div class="in" id="tab-explorer-body">
+  <div class="rowh">
+   <input id="xq" type="search" placeholder="Search charity, vendor, EIN, tx hash, need, memo…" style="max-width:520px">
+   <div class="btns"><button class="btn" type="button" id="xCsv">Export filtered CSV</button><button class="btn" type="button" id="xJson">Export filtered JSON</button></div>
+  </div>
+  <details class="drawer" id="xFilters"><summary>Filters <span class="note" id="xFilterCount"></span></summary><div class="in">
+   <div class="fg3">
+    <label class="f">When · from<input type="date" data-xf="from"></label>
+    <label class="f">When · to<input type="date" data-xf="to"></label>
+    <label class="f">Money · min USD<input type="number" min="0" data-xf="min"></label>
+    <label class="f">Money · max USD<input type="number" min="0" data-xf="max"></label>
+    <label class="f">Time · max settlement (s)<input type="number" min="0" step="any" data-xf="maxsec"></label>
+    <label class="f">Time · max delivery (days)<input type="number" min="0" step="any" data-xf="maxdays"></label>
+    <label class="f">Rail / currency<select data-xf="rail"><option value="">All</option></select></label>
+    <label class="f">Escrow status<select data-xf="status"><option value="">All</option></select></label>
+    <label class="f">Verification tier<select data-xf="tier"><option value="">All</option><option value="tier1">Tier 1</option><option value="tier2">Tier 2</option></select></label>
+    <label class="f">Why · cause<select data-xf="category"><option value="">All</option></select></label>
+    <label class="f">Where · state<select data-xf="state"><option value="">All</option></select></label>
+    <label class="f">IRS status<select data-xf="irs_status"><option value="">All</option></select></label>
+   </div>
+   <div class="btns" style="margin-top:12px"><button class="btn sm" type="button" id="xReset">Reset filters</button></div>
+  </div></details>
+  <details class="drawer"><summary>Columns</summary><div class="in"><div class="chips" id="xCols"></div></div></details>
+  <p class="note" id="xCount" style="margin:8px 0"></p>
+  <div class="tablewrap"><table><thead id="xHead"></thead><tbody id="xBody"></tbody></table></div>
+  <div class="pager"><button class="btn sm" type="button" id="xPrev">← Prev</button><span id="xPage"></span><button class="btn sm" type="button" id="xNext">Next →</button></div>
+  </div></details>
+ </section>
+
  <!-- TAB 2: Giving rules -->
- <section class="tab" id="tab-rules" role="tabpanel" hidden>
+ <section class="tab" id="tab-rules" role="tabpanel" aria-labelledby="t-rules" tabindex="-1" hidden>
+ <div class="vhead"><div><p class="eyebrow">Programs</p><h1>Giving rules</h1><p class="lede">Set giving limits once. Every grant is checked against your normalized policy and its SHA-256 policy hash.</p></div></div>
   <div class="split">
    <form class="card" id="policyForm" autocomplete="off" novalidate>
     <h3>Automated giving policy</h3><p class="sub">Limits, cadence, and eligibility. Validated live; nothing executes and no funds move.</p>
@@ -367,7 +539,8 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
  </section>
 
  <!-- TAB 3: Chooser -->
- <section class="tab" id="tab-chooser" role="tabpanel" hidden>
+ <section class="tab" id="tab-chooser" role="tabpanel" aria-labelledby="t-chooser" tabindex="-1" hidden>
+ <div class="vhead"><div><p class="eyebrow">Programs</p><h1>Charity chooser</h1><p class="lede">A seeded, reproducible draw over eligible charities, with a selection proof anyone can re-check.</p></div></div>
   <div class="split">
    <form class="card" id="matchForm" autocomplete="off" novalidate>
     <h3>Auditable random charity chooser</h3><p class="sub">Filter the eligible pool, then draw with a published seed. Anyone can recompute the result.</p>
@@ -400,7 +573,8 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
  </section>
 
  <!-- TAB 4: IRS -->
- <section class="tab" id="tab-irs" role="tabpanel" hidden>
+ <section class="tab" id="tab-irs" role="tabpanel" aria-labelledby="t-irs" tabindex="-1" hidden>
+ <div class="vhead"><div><p class="eyebrow">Compliance</p><h1>IRS &amp; compliance</h1><p class="lede">EIN checks, deductibility status, Form 990 recency, the hash-only audit memo trail and the IRS / board audit packet.</p></div></div>
   <div class="grid g3">
    <div class="card"><h3>EIN format check</h3><p class="sub">Format and IRS-issued prefix. Status must then be confirmed in IRS records.</p>
     <label class="f">EIN<input id="einIn" placeholder="NN-NNNNNNN" inputmode="numeric"></label><div id="einOut" style="margin-top:8px"></div>
@@ -425,37 +599,10 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
   </div>
  </section>
 
- <!-- TAB 5: Explorer -->
- <section class="tab" id="tab-explorer" role="tabpanel" hidden>
-  <div class="rowh">
-   <input id="xq" type="search" placeholder="Search charity, vendor, EIN, tx hash, need, memo…" style="max-width:520px">
-   <div class="btns"><button class="btn" type="button" id="xCsv">Export filtered CSV</button><button class="btn" type="button" id="xJson">Export filtered JSON</button></div>
-  </div>
-  <details class="drawer" id="xFilters"><summary>Filters <span class="note" id="xFilterCount"></span></summary><div class="in">
-   <div class="fg3">
-    <label class="f">When · from<input type="date" data-xf="from"></label>
-    <label class="f">When · to<input type="date" data-xf="to"></label>
-    <label class="f">Money · min USD<input type="number" min="0" data-xf="min"></label>
-    <label class="f">Money · max USD<input type="number" min="0" data-xf="max"></label>
-    <label class="f">Time · max settlement (s)<input type="number" min="0" step="any" data-xf="maxsec"></label>
-    <label class="f">Time · max delivery (days)<input type="number" min="0" step="any" data-xf="maxdays"></label>
-    <label class="f">Rail / currency<select data-xf="rail"><option value="">All</option></select></label>
-    <label class="f">Escrow status<select data-xf="status"><option value="">All</option></select></label>
-    <label class="f">Verification tier<select data-xf="tier"><option value="">All</option><option value="tier1">Tier 1</option><option value="tier2">Tier 2</option></select></label>
-    <label class="f">Why · cause<select data-xf="category"><option value="">All</option></select></label>
-    <label class="f">Where · state<select data-xf="state"><option value="">All</option></select></label>
-    <label class="f">IRS status<select data-xf="irs_status"><option value="">All</option></select></label>
-   </div>
-   <div class="btns" style="margin-top:12px"><button class="btn sm" type="button" id="xReset">Reset filters</button></div>
-  </div></details>
-  <details class="drawer"><summary>Columns</summary><div class="in"><div class="chips" id="xCols"></div></div></details>
-  <p class="note" id="xCount" style="margin:8px 0"></p>
-  <div class="tablewrap"><table><thead id="xHead"></thead><tbody id="xBody"></tbody></table></div>
-  <div class="pager"><button class="btn sm" type="button" id="xPrev">← Prev</button><span id="xPage"></span><button class="btn sm" type="button" id="xNext">Next →</button></div>
- </section>
 
  <!-- TAB 6: Method -->
- <section class="tab" id="tab-method" role="tabpanel" hidden>
+ <section class="tab" id="tab-method" role="tabpanel" aria-labelledby="t-method" tabindex="-1" hidden>
+ <div class="vhead"><div><p class="eyebrow">Reference</p><h1>Sources &amp; method</h1><p class="lede">How every number is computed, with primary sources and the read-only API endpoints.</p></div></div>
   <div class="grid g2">
    <div class="card"><h3>How the numbers are made</h3>
     <dl class="kv" style="margin-top:12px">
@@ -484,21 +631,29 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
  </section>
 
  <!-- TAB 7: Batch uploads -->
- <section class="tab" id="tab-uploads" role="tabpanel" hidden>
+ <section class="tab" id="tab-uploads" role="tabpanel" aria-labelledby="t-uploads" tabindex="-1" hidden>
+ <div class="vhead"><div><p class="eyebrow">Uploads</p><h1>Batch &amp; policy uploads</h1><p class="lede">Validate corporate grant batches and giving policies in this browser, stamped with exact ISO (UTC) and local upload times.</p></div></div>
+  <div id="importPanel" class="card" hidden style="margin-bottom:16px">
+  <div class="rowh"><div><h3>Import your own ledger dataset</h3><p class="sub" style="margin:0">Analyzed entirely in your browser. Nothing is uploaded to VeriChar.</p></div>
+   <div class="btns"><label class="btn" for="importFile">Choose file…</label><input class="sr" type="file" id="importFile" accept=".json,.csv,application/json,text/csv"><button class="btn" type="button" id="importTemplate">Download CSV template</button></div></div>
+  <textarea id="importText" placeholder='Paste JSON (an array of grant records, or {"records":[…],"charities":[…]}) or CSV with a header row: id,created,charity,ein,vendor,need,category,state,country,amount_usd,rail,status,tier,irs_status,create_tx,finish_tx,cancel_tx …'></textarea>
+  <div class="btns" style="margin-top:10px"><button class="btn gold" type="button" id="importGo">Analyze dataset</button><button class="btn" type="button" id="importClear">Clear</button><span class="note" id="importMsg"></span></div>
+ </div>
   <div class="split">
    <div class="card"><h3>Upload a corporate batch or giving policy</h3><p class="sub">CSV or JSON grant batches, or a JSON giving policy. Files are parsed and validated in this browser and stamped with the exact upload time; nothing is uploaded to VeriChar.</p>
     <div class="drop" id="upDrop"><p>Drop a file here, or</p><div class="btns" style="justify-content:center;margin-top:10px"><label class="btn gold" for="upFile">Choose file…</label><input class="sr" type="file" id="upFile" accept=".json,.csv,application/json,text/csv"><button class="btn" type="button" id="upTemplate">Download batch template</button></div></div>
     <div id="upResult" aria-live="polite" style="margin-top:12px"></div>
     <p class="note" style="margin-top:12px">Upload history keeps file metadata only (name, size, SHA-256, row counts, ISO and local upload times) on this device. Accepted rows join <b>Your dataset</b> for this session. Policies are checked with the same validator as <code>POST /v1/enterprise/policy/validate</code>.</p>
    </div>
-   <div class="card"><div class="rowh"><div><h3>Upload history</h3><p class="sub" style="margin:0">Filtered by the upload-date range above.</p></div><button class="btn sm" type="button" id="upClear">Clear history</button></div>
+   <div class="card"><div class="rowh"><div><h3>Upload history</h3><p class="sub" style="margin:0">Respects the upload-date range set in Audit Trail.</p></div><button class="btn sm" type="button" id="upClear">Clear history</button></div>
     <div class="tablewrap" style="max-height:460px"><table><thead><tr><th scope="col">Uploaded (local)</th><th scope="col">Uploaded (ISO, UTC)</th><th scope="col">File / batch</th><th scope="col">Kind</th><th scope="col">Rows</th><th scope="col">SHA-256</th><th scope="col">Result</th></tr></thead><tbody id="upRows"></tbody></table></div>
    </div>
   </div>
  </section>
 
  <!-- TAB 8: Company profile -->
- <section class="tab" id="tab-profile" role="tabpanel" hidden>
+ <section class="tab" id="tab-profile" role="tabpanel" aria-labelledby="t-profile" tabindex="-1" hidden>
+ <div class="vhead"><div><p class="eyebrow">Profile</p><h1>Company profile</h1><p class="lede">Your company bio, website and partner details, edited inline with a live preview.</p></div></div>
   <div class="split">
    <form class="card" id="profileForm" autocomplete="off" novalidate>
     <h3>Company profile</h3><p class="sub">Your bio, website, and partner details as charities and partners will see them. Website links must use https://.</p>
@@ -518,9 +673,9 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
    <div class="card"><h3>Preview</h3><p class="sub">How your profile reads to partners.</p><div class="preview" id="profilePreview"></div></div>
   </div>
  </section>
+<footer class="foot"><div>VeriChar · Verifiable charity on chain · XRPL Testnet only — Mainnet grants are disabled until every readiness gate is signed off. Sandbox data is fictional and labeled. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Enterprise">VeriChar@proton.me</a></div></footer>
 </main>
-
-<footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · XRPL Testnet only — Mainnet grants are disabled until every readiness gate is signed off. Sandbox data is fictional and labeled. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Enterprise">VeriChar@proton.me</a></div></footer>
+</div>
 
 <div id="scrim"></div>
 <aside id="drawer" role="dialog" aria-modal="true" aria-label="Escrow detail" aria-hidden="true" tabindex="-1"></aside>
@@ -1912,6 +2067,7 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
     renderAll();
   }
   function renderBanner() {
+    const mp = $('#mMode'); if (mp) mp.textContent = S.mode === 'live' ? 'Live · Testnet' : S.mode === 'import' ? 'Import · local' : 'Sandbox · Testnet';
     const b = $('#banner');
     b.className = `banner ${S.mode === 'live' ? 'live' : S.mode === 'import' ? 'import' : ''}`;
     if (S.mode === 'sandbox') b.innerHTML = `<b>${esc(SANDBOX_LABEL)}</b><span>Fictional charities, vendors, and transactions generated in your browser to demonstrate every view. Sandbox hashes are not on any ledger. EINs use the never-issued 00- prefix.</span>`;
@@ -2027,6 +2183,11 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
   // ---------- SVG charts (inline, no libraries) ----------
   // Charts render at the container's real pixel width so type stays crisp and constant.
   const widthOf = (sel) => { const el = $(sel); const w = el ? el.clientWidth : 0; return w > 120 ? Math.round(w) : 640; };
+  // Touch layouts (<= 960px): chart drill targets get a >= 44px hit area. Column charts widen to >= 44px per
+  // column and scroll sideways inside their card; horizontal-bar rows get a full-width 44px hit strip.
+  const touchLayout = () => window.matchMedia('(max-width: 960px)').matches;
+  const colChartWidth = (Wd, pl, pr, n) => (touchLayout() ? Math.max(Wd, pl + pr + n * 44) : Wd);
+  const chartScroll = (svg, Wd, base) => (Wd > base ? `<div class="chartscroll" tabindex="0" role="region" aria-label="Chart, scroll sideways to see every column">${svg.replace('<svg ', `<svg style="width:${Wd}px;max-width:none" `)}</div>` : svg);
   function barChart({ labels, series, stacked = true, height = 240, fmt = cUsd, W = 640 }) {
     const H = height; const pl = 52; const pr = 10; const pt = 14; const pb = 34;
     const totals = labels.map((_, i) => (stacked ? sum(series, (s) => s.values[i]) : Math.max(...series.map((s) => s.values[i] || 0))));
@@ -2052,13 +2213,13 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
   }
   function hBars(rows, { color = 'var(--champ)', fmt = usd, max = null, W = 640 } = {}) {
     if (!rows.length) return '<p class="note">No data.</p>';
-    const rh = 26; const H = rows.length * rh + 8; const lw = Math.min(210, Math.round(W * 0.36)); const vw = W < 420 ? 76 : 92;
+    const rh = touchLayout() ? 44 : 26; const H = rows.length * rh + 8; const lw = Math.min(210, Math.round(W * 0.36)); const vw = W < 420 ? 76 : 92;
     const maxChars = Math.max(10, Math.floor((lw - 14) / 6.2));
     const m = max || Math.max(1, ...rows.map((r) => r.value));
     let g = '';
     rows.forEach((r, i) => {
       const y0 = 4 + i * rh; const w = ((W - lw - vw) * r.value) / m;
-      g += `<text x="${lw - 10}" y="${y0 + 16}" text-anchor="end">${esc(String(r.label).length > maxChars ? `${String(r.label).slice(0, maxChars - 1)}…` : String(r.label))}</text><rect x="${lw}" y="${y0 + 5}" width="${W - lw - vw}" height="14" rx="4" fill="rgba(255,255,255,.04)"/><rect class="bar" x="${lw}" y="${y0 + 5}" width="${Math.max(1, w).toFixed(1)}" height="14" rx="4" fill="${r.color || color}" data-tip="${esc(r.label)}: ${esc(fmt(r.value))}${r.extra ? ` · ${esc(r.extra)}` : ''}"${r.drill ? drillAttrs(r.drill, r.drillValue, r.label) : ''}/><text class="val" x="${W - vw + 8}" y="${y0 + 16}">${esc(fmt(r.value))}</text>`;
+      g += `<text x="${lw - 10}" y="${y0 + 16}" text-anchor="end">${esc(String(r.label).length > maxChars ? `${String(r.label).slice(0, maxChars - 1)}…` : String(r.label))}</text><rect x="${lw}" y="${y0 + 5}" width="${W - lw - vw}" height="14" rx="4" fill="rgba(255,255,255,.04)"/><rect class="bar" x="${lw}" y="${y0 + 5}" width="${Math.max(1, w).toFixed(1)}" height="14" rx="4" fill="${r.color || color}" data-tip="${esc(r.label)}: ${esc(fmt(r.value))}${r.extra ? ` · ${esc(r.extra)}` : ''} "${touchLayout() ? '' : (r.drill ? drillAttrs(r.drill, r.drillValue, r.label) : '')}/>${touchLayout() && r.drill ? `<rect class="hit" x="0" y="${y0}" width="${W}" height="${rh}" data-tip="${esc(r.label)}: ${esc(fmt(r.value))}"${drillAttrs(r.drill, r.drillValue, r.label)}/>` : ''}<text class="val" x="${W - vw + 8}" y="${y0 + 16}">${esc(fmt(r.value))}</text>`;
     });
     return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Horizontal bar chart">${g}</svg>`;
   }
@@ -2161,7 +2322,17 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
     rows.forEach((r, i) => { r.color = palette[i % palette.length]; if (['category', 'charity', 'vendor', 'state', 'rail'].includes(key)) { r.drill = key; r.drillValue = key === 'category' ? (rev[r.label] || r.label) : r.label; } });
     $('#chDist').innerHTML = hBars(rows, { W: widthOf('#chDist') });
   }
-  function renderOverview() { renderLiveNet(); renderKpis(); renderExecKpis(); renderResults(); renderVolume(); renderAlloc(); renderLife(); renderScreen(); renderBatches(); renderMoney(); renderTime(); renderDist(); }
+  function renderCompSnap() {
+    const box = $('#compSnap'); if (!box) return;
+    const v = V();
+    if (!v.length) { box.innerHTML = `<p class="note">${S.mode === 'live' ? 'No live grants in view yet — nothing to screen, and nothing is invented.' : 'No records in view.'}</p>`; return; }
+    const sc = X.screeningRates(v);
+    const all = v.filter((r) => X.compliance(r).every((c) => c.state === 'pass')).length;
+    const flagged = v.length - all;
+    box.innerHTML = `<div class="snap">${sc.map((s) => `<div class="snaprow" data-tip="${esc(`${s.agency}: ${num(s.pass)} pass · ${num(s.review)} review · ${num(s.fail)} fail`)}" tabindex="0"><span class="ag">${esc(s.agency)}</span><span class="t"><i style="width:${fin(s.pct) ? Math.max(0, Math.min(100, s.pct)).toFixed(1) : 0}%"></i></span><b>${pct(s.pct)}</b><small>${num(s.pass)} pass · ${num(s.review)} review · ${num(s.fail)} fail</small></div>`).join('')}</div>
+      <div class="snapall"><span>All three checks passed: <b>${num(all)} of ${num(v.length)}</b> (${pct((all / v.length) * 100)})</span>${flagged ? `<button class="btn sm" type="button" data-goto-tab="analytics">${num(flagged)} need review → Analytics</button>` : '<span>Nothing flagged</span>'}</div>`;
+  }
+  function renderOverview() { renderLiveNet(); renderKpis(); renderCompSnap(); renderExecKpis(); renderResults(); renderVolume(); renderAlloc(); renderLife(); renderScreen(); renderBatches(); renderMoney(); renderTime(); renderDist(); }
 
   // ---------- Tab 2: giving rules ----------
   function readPolicy() {
@@ -2460,13 +2631,20 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
       const u = X.explorerTxUrl(net, hx);
       return u ? `<a class="mono" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(hx)} ↗</a>` : `<span class="mono">${esc(hx)}</span>`;
     };
+    // Refund date shown as a clean UTC date + time, each kept on one line so it never breaks mid-date on phones.
+    const refundWhen = (v) => {
+      if (!v) return '—';
+      const t = new Date(v); if (Number.isNaN(t.getTime())) return esc(v);
+      const iso = t.toISOString();
+      return `<span class="ts"><span>${esc(iso.slice(0, 10))}</span><span>${esc(iso.slice(11, 19))} UTC</span></span>`;
+    };
     const kv = (pairs) => `<dl class="kv">${pairs.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
     const ein = r.ein ? C.validateEin(String(r.ein)) : null;
     const einNote = !ein ? '' : ein.valid_irs_prefix ? 'valid format · IRS-issued prefix' : ein.reason === 'sandbox_prefix_00_never_issued_by_irs' ? 'sandbox EIN (never issued)' : ein.valid_format ? 'prefix not issued by IRS' : 'invalid format';
     $('#drawer').innerHTML = `<div class="rowh"><div><p class="eyebrow" style="margin:0">Escrow · ${esc(r.id)}</p><h2 id="dTitle">${esc(r.need || r.id)}</h2></div><button class="btn sm" type="button" id="dClose" aria-label="Close escrow detail">✕</button></div>
       ${r.sandbox ? `<div class="msg warn">${esc(SANDBOX_LABEL)}</div>` : ''}
       <div class="dsec"><h4>Status</h4>${kv([['Lifecycle', esc(stageLabel(X.lifecycle(r)))], ['Escrow status', `<span class="st ${esc(r.status)}">${esc(r.status)}</span>`], ['Delivery proof', esc(X.PROOF_LABELS[X.proofStatus(r)])], ['Verification', esc(tierLabel(r.tier))]])}</div>
-      <div class="dsec"><h4>Escrow terms</h4>${kv([['Amount', `${usd(r.amount_usd, 2)}${fin(r.amount_xrp) ? ` · ${num(r.amount_xrp, 2)} XRP` : ''}`], ['Rail', esc(r.rail)], ['Destination (vendor)', esc(r.vendor || '—')], ['Gift tag (DestinationTag)', esc(r.destination_tag != null ? r.destination_tag : '—')], ['Condition (PREIMAGE-SHA-256)', `<span class="mono">${esc(r.condition_hash || '—')}</span>`], ['Refund date (CancelAfter)', esc(r.cancel_after || '—')], ['Funds held by', 'The giver’s own escrow on the XRP Ledger — never VeriChar']])}</div>
+      <div class="dsec"><h4>Escrow terms</h4>${kv([['Amount', `${usd(r.amount_usd, 2)}${fin(r.amount_xrp) ? ` · ${num(r.amount_xrp, 2)} XRP` : ''}`], ['Rail', esc(r.rail)], ['Destination (vendor)', esc(r.vendor || '—')], ['Gift tag (DestinationTag)', esc(r.destination_tag != null ? r.destination_tag : '—')], ['Condition (PREIMAGE-SHA-256)', `<span class="mono">${esc(r.condition_hash || '—')}</span>`], ['Refund date (CancelAfter)', refundWhen(r.cancel_after)], ['Funds held by', 'The giver’s own escrow on the XRP Ledger — never VeriChar']])}</div>
       <div class="dsec"><h4>Charity &amp; vendor verification</h4>${kv([['Charity', esc(r.charity_legal_name || r.charity || '—')], ['EIN', `${esc(r.ein || '—')}${einNote ? ` <span class="note">${esc(einNote)}</span>` : ''}`], ['501(c)(3)', esc(X.IRS_501C3[r.irs_status] || 'Not verified — confirm with IRS')], ['Latest Form 990', esc(r.form990_year || '—')], ['Vendor', esc(r.vendor || '—')], ['Compliance', badges(r)]])}</div>
       <div class="dsec"><h4>Timeline</h4>${kv([['Uploaded', r.uploaded_at ? `${esc(new Date(r.uploaded_at).toLocaleString())} <span class="note mono">${esc(r.uploaded_at)}</span>` : '—'], ['Upload batch', esc(r.upload_batch || '—')], ['Escrow created', esc(r.created || '—')], ['Delivery verified', esc(r.verified || '—')], ['Settled', esc(r.settled || '—')], ['Delivery cycle', fin(r.delivery_days) ? `${r.delivery_days.toFixed(1)} days` : '—'], ['Settlement after proof', fin(r.settlement_seconds) ? `${r.settlement_seconds.toFixed(1)} s` : '—']])}</div>
       <div class="dsec"><h4>XRPL ledger proof · ${esc(net)}</h4>${kv([['EscrowCreate', link(r.create_tx)], ['EscrowFinish', link(r.finish_tx)], ['EscrowCancel', link(r.cancel_tx)], ['Audit memo data hash', `<span class="mono">${esc(r.memo_hash || '—')}</span>`], ['Network fees', fin(r.network_fee_drops) ? `${num(r.network_fee_drops)} drops · destroyed by the protocol, paid to no one` : '—']])}</div>
@@ -2524,7 +2702,7 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
     vCache = rows;
     return rows;
   }
-  function refresh() { vCache = null; renderAll(); }
+  function refresh() { vCache = null; S.gPage = 0; renderAll(); }
   function activeFilters() {
     const g = S.g; const out = [];
     if (g.q) out.push({ id: 'q', text: `Search: ${g.q}` });
@@ -2541,6 +2719,10 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
       : '<span class="note">No filters — showing the full portfolio.</span>';
     const v = V();
     $('#gCount').textContent = `${num(v.length)} of ${num(S.records.length)} records in view · ${usd(sum(v, (r) => r.amount_usd))}`;
+    const fb = f.length ? `<div class="fbt"><b>Filtered view</b> · ${num(v.length)} of ${num(S.records.length)} records · ${usd(sum(v, (r) => r.amount_usd))}</div><div class="pills">${f.map((p) => `<span class="pill">${esc(p.text)}<button type="button" data-unfilter="${p.id}" aria-label="Remove filter: ${esc(p.text)}">✕</button></span>`).join('')}</div><div class="btns"><button class="btn sm" type="button" data-unfilter="all">Reset filters</button><button class="btn sm gold" type="button" data-goto-tab="audit">View matching records in Audit Trail →</button></div>` : '';
+    ['#oBanner', '#aBanner'].forEach((sel) => { const el = $(sel); if (!el) return; el.hidden = !f.length; el.innerHTML = fb; });
+    const nb = $('#nbAudit'); if (nb) nb.textContent = S.records.length ? num(v.length) : '';
+    const nu = $('#nbUploads'); if (nu) { const n = uploadHistory().length; nu.textContent = n ? num(n) : ''; }
   }
   function syncControls() {
     $('#gq').value = S.g.q; $('#gFrom').value = S.g.from; $('#gTo').value = S.g.to; $('#gUpFrom').value = S.g.upFrom; $('#gUpTo').value = S.g.upTo; $('#gStage').value = S.g.stage;
@@ -2585,9 +2767,9 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
     if (!v.length) { box.innerHTML = noData('giving volume'); $('#volUnit').textContent = '—'; return; }
     const { unit, buckets } = X.volumeSeries(v);
     $('#volUnit').textContent = unit === 'week' ? 'Weekly' : 'Monthly';
-    const Wd = widthOf('#chVolume'); const H = 240; const pl = 56; const pr = 12; const pt = 14; const pb = 34;
+    const base = widthOf('#chVolume'); const H = 240; const pl = 56; const pr = 12; const pt = 14; const pb = 34;
     const max = Math.max(1, ...buckets.map((b) => b.committed)) * 1.1;
-    const n = buckets.length; const bw = (Wd - pl - pr) / Math.max(1, n);
+    const n = buckets.length; const Wd = colChartWidth(base, pl, pr, n); const bw = (Wd - pl - pr) / Math.max(1, n);
     const x = (i) => pl + i * bw + bw / 2; const y = (val) => H - pb - ((H - pt - pb) * val) / max;
     let g = ''; let hits = '';
     for (let k2 = 0; k2 <= 4; k2 += 1) { const val = (max / 4) * k2; g += `<line x1="${pl}" x2="${Wd - pr}" y1="${y(val).toFixed(1)}" y2="${y(val).toFixed(1)}" stroke="rgba(255,255,255,.06)"/><text x="${pl - 8}" y="${(y(val) + 4).toFixed(1)}" text-anchor="end">${esc(cUsd(val))}</text>`; }
@@ -2602,7 +2784,7 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
       hits += `<rect class="hit" x="${(pl + i * bw).toFixed(1)}" y="${pt}" width="${bw.toFixed(1)}" height="${H - pt - pb}" data-tip="${esc(tip)}" aria-label="${esc(tip)}. Activate to filter."${drillAttrs('period', b.key, lab, ` data-unit="${unit}"`)}/>`;
       if (i % every === 0) g += `<text x="${x(i).toFixed(1)}" y="${H - pb + 16}" text-anchor="middle">${esc(unit === 'week' ? b.key.slice(5) : new Date(`${b.key}-01T00:00:00Z`).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }))}</text>`;
     });
-    box.innerHTML = `<svg class="chart" viewBox="0 0 ${Wd} ${H}" role="group" aria-label="Giving velocity, ${unit === 'week' ? 'weekly' : 'monthly'}: committed and released capital">${g}${hits}</svg><div class="legend"><span><i style="background:#d9c48f"></i>Committed</span><span><i style="background:#4fb88a"></i>Released to vendors</span></div>`;
+    box.innerHTML = chartScroll(`<svg class="chart" viewBox="0 0 ${Wd} ${H}" role="group" aria-label="Giving velocity, ${unit === 'week' ? 'weekly' : 'monthly'}: committed and released capital">${g}${hits}</svg>`, Wd, base) + `<div class="legend"><span><i style="background:#d9c48f"></i>Committed</span><span><i style="background:#4fb88a"></i>Released to vendors</span></div>`;
   }
   const PALETTE = ['#d9c48f', '#4fb88a', '#6aa9c9', '#9b8fd6', '#c9a65b', '#b9848c', '#7f8b9c'];
   function renderAlloc() {
@@ -2627,7 +2809,8 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
     const v = V(); const box = $('#chLife');
     if (!v.length) { box.innerHTML = noData('lifecycle data'); return; }
     const L = X.lifecycleSummary(v);
-    const bar = L.map((s) => (s.usd > 0 ? `<button type="button" style="width:${s.pct.toFixed(3)}%;background:${s.color}" data-tip="${esc(`${s.label} · ${usd(s.usd)} · ${pct(s.pct)}`)}" aria-label="Filter: ${esc(s.label)}, ${esc(pct(s.pct))}" data-drill="stage" data-value="${s.key}" data-label="${esc(s.label)}"></button>` : '')).join('');
+    const seg = (s) => `style="width:${s.pct.toFixed(3)}%;background:${s.color}" data-tip="${esc(`${s.label} · ${usd(s.usd)} · ${pct(s.pct)}`)}"`;
+    const bar = L.map((s) => (s.usd > 0 ? (touchLayout() ? `<span aria-hidden="true" ${seg(s)}></span>` : `<button type="button" ${seg(s)} aria-label="Filter: ${esc(s.label)}, ${esc(pct(s.pct))}" data-drill="stage" data-value="${s.key}" data-label="${esc(s.label)}"></button>`) : '')).join('');
     const tiles = L.map((s) => `<button type="button" data-drill="stage" data-value="${s.key}" data-label="${esc(s.label)}" aria-pressed="${S.g.stage === s.key}"><span><i class="legend-dot" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;background:${s.color}"></i>${esc(s.label)}</span><b>${esc(cUsd(s.usd))}</b><small>${num(s.count)} escrows · ${pct(s.pct)}</small></button>`).join('');
     box.innerHTML = `<div class="life" role="group" aria-label="Lifecycle share of committed capital">${bar}</div><div class="lstats">${tiles}</div><p class="note" style="margin-top:10px">Unconfirmed escrows refund directly to the giver after their own refund date (<code>CancelAfter</code>). VeriChar never holds funds.</p>`;
   }
@@ -2635,21 +2818,23 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
     const v = V(); const box = $('#chScreen');
     if (!v.length) { box.innerHTML = noData('screening results'); return; }
     const Wd = widthOf('#chScreen'); const rows = X.screeningRates(v); const lw = 64; const vw = 92; const bw = Math.max(60, Wd - lw - vw); let g = '';
+    const srh = touchLayout() ? 46 : 40;
     rows.forEach((s, i) => {
-      const y0 = 6 + i * 40; const f = (c) => (s.total ? (bw * c) / s.total : 0); const wp = f(s.pass); const wr = f(s.review); const wf = f(s.fail);
+      const y0 = 6 + i * srh; const f = (c) => (s.total ? (bw * c) / s.total : 0); const wp = f(s.pass); const wr = f(s.review); const wf = f(s.fail);
       const tip = `${s.agency}: ${num(s.pass)} pass · ${num(s.review)} needs review · ${num(s.fail)} fail, of ${num(s.total)}`;
       g += `<text x="${lw - 10}" y="${y0 + 18}" text-anchor="end">${s.agency}</text><rect x="${lw}" y="${y0 + 6}" width="${bw}" height="16" rx="4" fill="rgba(255,255,255,.04)"/>`
         + `<rect x="${lw}" y="${y0 + 6}" width="${wp.toFixed(1)}" height="16" fill="#4fb88a"/><rect x="${(lw + wp).toFixed(1)}" y="${y0 + 6}" width="${wr.toFixed(1)}" height="16" fill="#c9a65b"/><rect x="${(lw + wp + wr).toFixed(1)}" y="${y0 + 6}" width="${wf.toFixed(1)}" height="16" fill="#b9848c"/>`
-        + `<rect class="hit" x="${lw}" y="${y0 + 2}" width="${bw}" height="24" data-tip="${esc(tip)}" aria-label="${esc(tip)}. Activate to show records needing review."${drillAttrs('screen', s.agency, `${s.agency} review or fail`)}/>`
+        + `<rect class="hit" x="${lw}" y="${touchLayout() ? y0 : y0 + 2}" width="${bw}" height="${touchLayout() ? 44 : 24}" data-tip="${esc(tip)}" aria-label="${esc(tip)}. Activate to show records needing review."${drillAttrs('screen', s.agency, `${s.agency} review or fail`)}/>`
         + `<text class="val" x="${lw + bw + 10}" y="${y0 + 18}">${pct(s.pct)} pass</text>`;
     });
-    box.innerHTML = `<svg class="chart" viewBox="0 0 ${Wd} 128" role="group" aria-label="Screening pass rates">${g}</svg><div class="legend"><span><i style="background:#4fb88a"></i>Pass</span><span><i style="background:#c9a65b"></i>Needs review</span><span><i style="background:#b9848c"></i>Fail · blocked</span></div><p class="note" style="margin-top:8px">OFAC screening is mandatory and cannot be disabled. ${S.mode === 'sandbox' ? 'Sandbox screening results are fictional.' : 'Imported records without a screening field show as not screened.'}</p>`;
+    box.innerHTML = `<svg class="chart" viewBox="0 0 ${Wd} ${touchLayout() ? 6 + rows.length * 46 + 2 : 128}" role="group" aria-label="Screening pass rates">${g}</svg><div class="legend"><span><i style="background:#4fb88a"></i>Pass</span><span><i style="background:#c9a65b"></i>Needs review</span><span><i style="background:#b9848c"></i>Fail · blocked</span></div><p class="note" style="margin-top:8px">OFAC screening is mandatory and cannot be disabled. ${S.mode === 'sandbox' ? 'Sandbox screening results are fictional.' : 'Imported records without a screening field show as not screened.'}</p>`;
   }
   function renderBatches() {
     const v = V(); const box = $('#chBatch');
     if (!v.length) { box.innerHTML = noData('upload batches'); return; }
     const rows = X.batchComparison(v).slice(-12);
-    const Wd = widthOf('#chBatch'); const H = 230; const pl = 56; const pb = 40; const pt = 12; const pr = 40;
+    const base = widthOf('#chBatch'); const H = 230; const pl = 56; const pb = 40; const pt = 12; const pr = 40;
+    const Wd = colChartWidth(base, pl, pr, rows.length);
     const max = Math.max(1, ...rows.map((r) => r.usd)) * 1.1; const bw = (Wd - pl - pr) / rows.length;
     const y = (val) => H - pb - ((H - pt - pb) * val) / max; const yp = (p) => H - pb - ((H - pt - pb) * p) / 100;
     let g = ''; let hits = ''; let pts = '';
@@ -2664,15 +2849,17 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
       if (fin(b.verification_pct)) pts += `${pts ? 'L' : 'M'}${(x0 + bw / 2).toFixed(1)} ${yp(b.verification_pct).toFixed(1)}`;
     });
     if (pts) g += `<path d="${pts}" fill="none" stroke="#d9c48f" stroke-width="2"/>`;
-    box.innerHTML = `<svg class="chart" viewBox="0 0 ${Wd} ${H}" role="group" aria-label="Upload batch comparison">${g}${hits}</svg><div class="legend"><span><i style="background:#6aa9c9"></i>Committed (left axis)</span><span><i style="background:#d9c48f"></i>Verification rate (right axis)</span></div>`;
+    box.innerHTML = chartScroll(`<svg class="chart" viewBox="0 0 ${Wd} ${H}" role="group" aria-label="Upload batch comparison">${g}${hits}</svg>`, Wd, base) + `<div class="legend"><span><i style="background:#6aa9c9"></i>Committed (left axis)</span><span><i style="background:#d9c48f"></i>Verification rate (right axis)</span></div>`;
   }
   function renderResults() {
-    const box = $('#gResults');
-    if (!S.g.q) { box.hidden = true; box.innerHTML = ''; return; }
-    const v = V(); box.hidden = false;
-    const top = v.slice(0, 8);
-    box.innerHTML = `<div class="rowh"><div><h3>Search results</h3><p class="sub" style="margin:0">${num(v.length)} records match “${esc(S.g.q)}”. Select a row for full escrow detail.${S.mode === 'live' && S.live.searchMsg ? ` <span class="chip cy">${esc(S.live.searchMsg)}</span>` : ''}</p></div><button class="btn sm" type="button" data-goto-tab="explorer">Open all in Data Explorer →</button></div>
-      <div class="tablewrap" style="max-height:400px"><table><thead><tr><th scope="col">Escrow</th><th scope="col">Charity · EIN</th><th scope="col">Vendor</th><th scope="col">Amount</th><th scope="col">Stage</th><th scope="col">Delivery proof</th><th scope="col">Uploaded</th><th scope="col">Compliance</th></tr></thead><tbody>${top.length ? top.map((r) => `<tr data-rec="${esc(r.id)}" tabindex="0" aria-label="Open escrow ${esc(r.id)}"><td class="mono">${esc(r.id)}</td><td>${esc(r.charity || '—')} <span class="note">${esc(r.ein || '')}</span></td><td>${esc(r.vendor || '—')}</td><td class="n">${usd(r.amount_usd)}</td><td>${esc(stageLabel(X.lifecycle(r)))}</td><td>${esc(X.PROOF_LABELS[X.proofStatus(r)])}</td><td>${esc(dateOnly(r.uploaded_at) || '—')}</td><td>${badges(r)}</td></tr>`).join('') : '<tr><td colspan="8" class="note">No records match. Try fewer words, or a facet such as status:released.</td></tr>'}</tbody></table></div>`;
+    const box = $('#gResults'); const v = V(); const per = 12;
+    const pages = Math.max(1, Math.ceil(v.length / per)); S.gPage = Math.max(0, Math.min(S.gPage || 0, pages - 1));
+    const top = v.slice(S.gPage * per, S.gPage * per + per);
+    box.hidden = false;
+    const emptyMsg = S.mode === 'live' && !S.records.length ? 'No live grants in view yet — Mainnet grants are disabled. Switch to Sandbox or import a dataset.' : 'No records match. Try fewer words, or a facet such as status:released.';
+    box.innerHTML = `<div class="rowh"><div><h3>${S.g.q ? 'Search results' : 'Audit ledger'}</h3><p class="sub" style="margin:0">${num(v.length)} of ${num(S.records.length)} records${S.g.q ? ` match “${esc(S.g.q)}”` : ' in view'} · ${usd(sum(v, (r) => r.amount_usd))}. Select a row for full escrow detail.${S.mode === 'live' && S.live.searchMsg ? ` <span class="chip cy">${esc(S.live.searchMsg)}</span>` : ''}</p></div><div class="btns" role="group" aria-label="Export the records in view"><button class="btn sm gold" type="button" data-export="irs">IRS-Ready CSV</button><button class="btn sm" type="button" data-export="csv">CSV</button><button class="btn sm" type="button" data-export="json">JSON</button></div></div>
+      <div class="tablewrap ledger"><table><thead><tr><th scope="col">Escrow</th><th scope="col">Charity · EIN</th><th scope="col">Vendor</th><th scope="col">Amount</th><th scope="col">Stage</th><th scope="col">Delivery proof</th><th scope="col">Uploaded</th><th scope="col">Compliance</th></tr></thead><tbody>${top.length ? top.map((r) => `<tr data-rec="${esc(r.id)}" tabindex="0" aria-label="Open escrow ${esc(r.id)}"><td class="mono" data-label="Escrow">${esc(r.id)}</td><td class="lead" data-label="Charity · EIN">${esc(r.charity || '—')} <span class="note">${esc(r.ein || '')}</span></td><td data-label="Vendor">${esc(r.vendor || '—')}</td><td class="n" data-label="Amount">${usd(r.amount_usd)}</td><td data-label="Stage">${esc(stageLabel(X.lifecycle(r)))}</td><td data-label="Delivery proof">${esc(X.PROOF_LABELS[X.proofStatus(r)])}</td><td data-label="Uploaded">${esc(dateOnly(r.uploaded_at) || '—')}</td><td class="wide" data-label="Compliance">${badges(r)}</td></tr>`).join('') : `<tr><td colspan="8" class="note wide" style="padding:20px">${esc(emptyMsg)}</td></tr>`}</tbody></table></div>
+      ${pages > 1 ? `<div class="lpager"><button class="btn sm" type="button" data-lpage="-1"${S.gPage === 0 ? ' disabled' : ''}>← Prev</button><span aria-live="polite">Page ${num(S.gPage + 1)} of ${num(pages)}</span><button class="btn sm" type="button" data-lpage="1"${S.gPage >= pages - 1 ? ' disabled' : ''}>Next →</button></div>` : ''}`;
   }
 
   // Audit-ready trail (CSV / JSON) and IRS-ready substantiation CSV, both for the records in view
@@ -2823,12 +3010,44 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
       setMode('import');
     } catch (e) { $('#importMsg').textContent = `Could not import: ${e.message}`; }
   }
-  function selectTab(name) {
-    const b = $(`nav.tabs [data-tab="${name}"]`); if (!b) return;
-    $$('nav.tabs [data-tab]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
-    $$('section.tab').forEach((s) => { s.hidden = s.id !== `tab-${name}`; });
-    if (name === 'overview') renderOverview();
-    if (name === 'irs') renderIrs();
+  // One view at a time: both tablists (sidepanel + mobile switcher) drive the same tabpanels; the URL hash stays in sync.
+  const TAB_ALIAS = { explorer: 'audit', trail: 'audit', 'audit-trail': 'audit', search: 'audit', 'batch-uploads': 'uploads', company: 'profile' };
+  function selectTab(name, opts) {
+    const o = opts || {};
+    const key = TAB_ALIAS[name] || name;
+    const panel = $(`#tab-${key}`); if (!panel || !panel.matches('section.tab')) return false;
+    $$('[role="tab"][data-tab]').forEach((x) => { const on = x.dataset.tab === key; x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1; });
+    $$('section.tab').forEach((s) => { const on = s === panel; s.hidden = !on; s.setAttribute('aria-hidden', String(!on)); });
+    S.tab = key;
+    if (key === 'overview' || key === 'analytics' || key === 'audit') renderOverview();
+    if (key === 'irs') renderIrs();
+    if (key === 'audit') renderExplorer();
+    if (o.hash !== false && location.hash !== `#${key}`) { try { history.replaceState(null, '', `#${key}`); } catch (err) { /* ignore */ } }
+    if (o.scroll !== false) window.scrollTo(0, 0);
+    const mt = $(`#mtabs [data-tab="${key}"]`); const bar = $('#mtabs');
+    if (mt && bar && bar.offsetParent) bar.scrollLeft = Math.max(0, mt.offsetLeft - (bar.clientWidth - mt.offsetWidth) / 2);
+    if (o.focus) panel.focus({ preventScroll: true });
+    return true;
+  }
+  let navReturn = null;
+  const navIsDrawer = () => window.matchMedia('(max-width: 960px)').matches;
+  function openNav(from) {
+    const sd = $('#side'); if (sd.classList.contains('open')) return;
+    navReturn = from || document.activeElement;
+    sd.classList.add('open'); const sc = $('#navScrim'); sc.hidden = false; requestAnimationFrame(() => sc.classList.add('open'));
+    $$('[aria-controls="side"]').forEach((b) => b.setAttribute('aria-expanded', 'true'));
+    sd.setAttribute('role', 'dialog'); sd.setAttribute('aria-modal', 'true');
+    document.body.classList.add('navlock');
+    setTimeout(() => { const f = $('#snav [aria-selected="true"]') || $('#navClose'); if (f) f.focus(); }, 30);
+  }
+  function closeNav(restore) {
+    const sd = $('#side'); if (!sd.classList.contains('open')) return;
+    sd.classList.remove('open'); const sc = $('#navScrim'); sc.classList.remove('open'); sc.hidden = true;
+    $$('[aria-controls="side"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    sd.removeAttribute('role'); sd.removeAttribute('aria-modal');
+    document.body.classList.remove('navlock');
+    if (restore !== false && navReturn && typeof navReturn.focus === 'function' && document.contains(navReturn)) navReturn.focus();
+    navReturn = null;
   }
   function exportMatch(kind) {
     const m = S.lastMatch; if (!m) return;
@@ -2847,7 +3066,7 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
     $('#algoDesc').textContent = C.matchCharities({ audit_seed: 'method', picks: 1 }).algorithm_description;
     $('#srcLinks').innerHTML = Object.entries(CFG.sources).map(([k, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer"><span>${esc(k.replace(/_/g, ' '))}</span><small>${esc(new URL(u).hostname)} ↗</small></a>`).join('');
     renderAssumptions();
-    $$('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+    $$('[data-mode]').forEach((b) => b.addEventListener('click', () => { setMode(b.dataset.mode); if (b.dataset.mode === 'import') selectTab('uploads'); closeNav(false); }));
     document.addEventListener('click', (e) => {
       const t = e.target;
       const g = t.closest('[data-goto-mode]'); if (g) { e.preventDefault(); setMode(g.dataset.gotoMode); return; }
@@ -2859,12 +3078,34 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
       else if (t.id === 'mJson') exportMatch('json');
       else if (t.id === 'mCsv') exportMatch('csv');
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
-    $$('nav.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => {
+    document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if ($('#drawer').classList.contains('open')) closeDrawer(); else closeNav(); });
+    $$('[role="tab"][data-tab]').forEach((b) => b.addEventListener('click', () => {
+      const inDrawer = !!b.closest('#side') && $('#side').classList.contains('open');
       selectTab(b.dataset.tab);
-      try { history.replaceState(null, '', `#${b.dataset.tab}`); } catch (err) { /* ignore */ }
+      if (inDrawer) { closeNav(false); $('#main').focus({ preventScroll: true }); }
     }));
-    if (location.hash) selectTab(location.hash.slice(1));
+    $$('[role="tablist"]').forEach((tl) => tl.addEventListener('keydown', (e) => {
+      const tabs = $$('[role="tab"]', tl); const i = tabs.indexOf(document.activeElement); if (i < 0) return;
+      const vertical = tl.getAttribute('aria-orientation') === 'vertical';
+      const next = vertical ? ['ArrowDown', 'ArrowRight'] : ['ArrowRight', 'ArrowDown']; const prev = vertical ? ['ArrowUp', 'ArrowLeft'] : ['ArrowLeft', 'ArrowUp'];
+      let j = -1;
+      if (next.includes(e.key)) j = (i + 1) % tabs.length; else if (prev.includes(e.key)) j = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') j = 0; else if (e.key === 'End') j = tabs.length - 1;
+      if (j < 0) return;
+      e.preventDefault(); tabs[j].focus(); selectTab(tabs[j].dataset.tab, { scroll: false });
+    }));
+    window.addEventListener('hashchange', () => { const k = location.hash.slice(1); if (k && k !== S.tab) selectTab(k); });
+    $('#navOpen').addEventListener('click', (e) => openNav(e.currentTarget));
+    $('#navMore').addEventListener('click', (e) => openNav(e.currentTarget));
+    $('#navClose').addEventListener('click', () => closeNav());
+    $('#navScrim').addEventListener('click', () => closeNav());
+    window.matchMedia('(max-width: 960px)').addEventListener('change', (e) => { if (!e.matches) closeNav(false); });
+    $('#side').addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || !$('#side').classList.contains('open') || !navIsDrawer()) return;
+      const f = $$('a[href],button:not([disabled]),[tabindex="0"]', $('#side')).filter((x) => x.offsetParent !== null); if (!f.length) return;
+      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    });
     $('#assump').addEventListener('input', (e) => { const k = e.target.dataset.as; if (!k) return; const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) { S.assumptions[k] = v; renderOverview(); } });
     $$('#dimSeg [data-dim]').forEach((b) => b.addEventListener('click', () => { S.dim = b.dataset.dim; $$('#dimSeg [data-dim]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); renderDist(); }));
     let pt; $('#policyForm').addEventListener('input', () => { clearTimeout(pt); pt = setTimeout(() => { renderPolicy(); renderIrs(); }, 120); });
@@ -2920,7 +3161,9 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
       const t = e.target; if (!t.closest) return;
       const un = t.closest('[data-unfilter]'); if (un) { clearFilter(un.dataset.unfilter); return; }
       const dr = t.closest('[data-drill]'); if (dr) { addDrill(dr); return; }
-      const gt = t.closest('[data-goto-tab]'); if (gt) { selectTab(gt.dataset.gotoTab); return; }
+      const gt = t.closest('[data-goto-tab]'); if (gt) { selectTab(gt.dataset.gotoTab, { focus: true }); return; }
+      const ex = t.closest('[data-export]'); if (ex) { if (ex.dataset.export === 'irs') irsExport(); else auditExport(ex.dataset.export); return; }
+      const lp = t.closest('[data-lpage]'); if (lp) { S.gPage = (S.gPage || 0) + Number(lp.dataset.lpage); renderResults(); const g = $('#gResults'); if (g && g.getBoundingClientRect().top < 0) g.scrollIntoView({ block: 'start' }); return; }
       if (t.id === 'upPolApi') confirmUploadedPolicy();
     });
     document.addEventListener('keydown', (e) => {
@@ -2956,6 +3199,7 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
     syncControls();
     let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { renderOverview(); renderIrs(); }, 150); });
     setMode(S.mode);
+    selectTab(location.hash.slice(1) || 'overview', { hash: !!location.hash, scroll: false });
     checkHealth();
     setInterval(checkHealth, 60000);
   }
