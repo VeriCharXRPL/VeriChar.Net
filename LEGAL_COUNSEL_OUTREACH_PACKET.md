@@ -19,7 +19,7 @@
 | Fact | Current state |
 | --- | --- |
 | Network | **XRPL Testnet only** (`config.js` refuses any non-Testnet host) |
-| Mainnet readiness | **`ready_for_mainnet: false`** — 8 of 19 gates verified, **11 pending sign-off** ([`MAINNET_READINESS.md`](MAINNET_READINESS.md); live at `GET https://api.verichar.net/v1/mainnet/readiness`) |
+| Mainnet readiness | **`ready_for_mainnet: false`** — 8 of 29 gates verified, **21 pending sign-off** ([`MAINNET_READINESS.md`](MAINNET_READINESS.md); live at `GET https://api.verichar.net/v1/mainnet/readiness`) |
 | Product doors | All four remain closed in source (`accept donation`, `issue tax receipt`, `mark charity verified`, `submit ledger transaction`) and answer **`403 compliance_closed`** |
 | Mainnet API paths | **`404 network_unavailable`** |
 | Signing seeds | No endpoint accepts or returns a seed. `POST /v1/networks/testnet/credentials` answers `405` |
@@ -152,7 +152,7 @@ All paths are in this repository on `main` (`468bf6b`) unless noted. Please read
 | [`ARCHITECTURAL_STATEMENT.md`](ARCHITECTURAL_STATEMENT.md) | One-page public statement of protocol-enforced, non-custodial settlement. |
 | [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md) | Every Postgres table, encryption, sub-processors, hash-only memo proof, proposed retention, data-subject procedure, and open items for counsel. **Not a privacy opinion.** |
 | [`OPS_DRILL_EVIDENCE_2026-12-01.md`](OPS_DRILL_EVIDENCE_2026-12-01.md) | Live OFAC SDN sync, monitoring probe, and Testnet DepositAuth / wallet-proof / permissionless `EscrowCancel` evidence (transaction hashes above). **Not a legal or audit sign-off.** |
-| [`MAINNET_READINESS.md`](MAINNET_READINESS.md) | The 19-gate checklist. 8 verified / 11 pending; `ready_for_mainnet: false`. |
+| [`MAINNET_READINESS.md`](MAINNET_READINESS.md) | The 29-gate checklist (19 core plus ten Phase 2 care-voucher counsel gates). 8 verified / 21 pending; `ready_for_mainnet: false`. |
 | [`SECURITY.md`](SECURITY.md) | Operational and Illinois-gate checklist, including charitable solicitation references. |
 | [`PUBLIC-IDENTITY.md`](PUBLIC-IDENTITY.md) | What is published (founder name, VeriChar@proton.me, site, X, GitHub) and what is not (EIN). |
 | [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md) / [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md) | Draft runbook and unsigned key-ceremony protocol. Tabled on 1 December 2026; neither ceremony nor independent review has occurred. |
@@ -172,7 +172,7 @@ Dear `[ATTORNEY_NAME]`,
 
 I am Brianne Salato, the solo founder and architect of VeriChar.Net, an open-source project that uses native XRP Ledger conditional escrow so donors can fund a charity's itemized need by paying the vendor directly. VeriChar never holds donor funds or signing keys. The public site is [verichar.net](https://verichar.net); the code is [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net).
 
-I am writing to inquire whether `[FIRM_NAME]` would be available to provide a written legal review of this design **before** any Mainnet use or any claim of deductibility. No counsel is currently engaged. The project is Testnet-only. The live readiness endpoint still reports `ready_for_mainnet: false` (8 of 19 gates verified, 11 pending). All four product doors are closed in source (`403 compliance_closed`). I am not asking you to bless a launch; I am asking whether you can scope, quote, and then answer the questions in the outreach packet.
+I am writing to inquire whether `[FIRM_NAME]` would be available to provide a written legal review of this design **before** any Mainnet use or any claim of deductibility. No counsel is currently engaged. The project is Testnet-only. The live readiness endpoint still reports `ready_for_mainnet: false` (8 of 29 gates verified, 21 pending). All four product doors are closed in source (`403 compliance_closed`). I am not asking you to bless a launch; I am asking whether you can scope, quote, and then answer the questions in the outreach packet.
 
 The packet, and the underlying briefing, privacy data map, architectural statement, whitepaper v0.9.1, and 1 December 2026 Testnet drill record (including a third-party `EscrowCancel` that returned 5 XRP to the donor), are in the public repository:
 
