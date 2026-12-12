@@ -385,7 +385,7 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
  </section>
 </main>
 
-<footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · XRPL Testnet only — Mainnet grants are disabled until every readiness gate is signed off. Sandbox data is fictional and labeled. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Enterprise">VeriChar@proton.me</a></div></footer>
+<footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · XRPL Testnet only — Mainnet grants are disabled until every readiness gate is signed off. Sandbox data is fictional and labeled. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Enterprise">VeriChar@proton.me</a></div></footer>
 
 <div id="scrim"></div>
 <aside id="drawer" aria-label="Transaction detail" aria-hidden="true"></aside>
@@ -1403,10 +1403,20 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
   }
 
   // ---------- API ----------
+  // Enterprise accounts need a passcode + 2-step session (Account & Privacy Settings) for the live
+  // API actions once enforcement is on. Only the opaque 30-minute token is read (sessionStorage).
+  function accountSession() {
+    try { const s = JSON.parse(sessionStorage.getItem('verichar.accountSession.v1') || 'null'); if (s && typeof s.token === 'string' && Date.parse(s.expiresAt) > Date.now()) return s.token; } catch (e) { /* none */ }
+    return null;
+  }
+  const ACCOUNT_GATE = { account_security_required: 1, second_factor_required: 1, account_mismatch: 1 };
   async function fetchJson(path, opts) {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
     try {
-      const res = await fetch(API + path, Object.assign({ signal: ctl.signal, headers: { accept: 'application/json' } }, opts || {}));
+      const o = Object.assign({ signal: ctl.signal, headers: { accept: 'application/json' } }, opts || {});
+      const acct = accountSession();
+      if (acct && o.method === 'POST') o.headers = Object.assign({}, o.headers, { 'x-verichar-account-session': acct });
+      const res = await fetch(API + path, o);
       const body = await res.json().catch(() => null);
       return { ok: res.ok, status: res.status, body };
     } finally { clearTimeout(t); }
@@ -1653,6 +1663,7 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
     try {
       const res = await fetchJson('/v1/enterprise/policy/validate', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(S.policy) });
       if (!res.body) throw new Error(`HTTP ${res.status}`);
+      if (ACCOUNT_GATE[res.body.error]) { out.innerHTML = '<div class="msg warn">The live API needs an enterprise account with a passcode and 2-step verification: <a href="/account">Account &amp; Privacy Settings</a>. The in-browser result uses the identical validator.</div>'; return; }
       if (res.body.error) { out.innerHTML = `<div class="msg err">API: ${esc(res.body.error)}</div>`; return; }
       const same = res.body.policy_hash === (S.policyResult && S.policyResult.policy_hash);
       out.innerHTML = res.body.valid
@@ -1699,6 +1710,7 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
       src.textContent = 'Running at api.verichar.net…';
       try {
         const res = await fetchJson('/v1/enterprise/charity-matcher', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(Object.assign({}, body, { audit_seed: local.audit_seed, as_of: local.criteria.as_of })) });
+        if (res.body && ACCOUNT_GATE[res.body.error]) { toast('Live API needs an enterprise account with passcode + 2-step (Account & Privacy Settings); computed in your browser'); res.body = null; }
         if (res.body && res.body.error) { out.innerHTML = `<div class="msg err">API: ${esc(res.body.error)}</div>`; src.textContent = ''; return; }
         if (res.body && res.body.selection_hash) api = res.body;
       } catch (e) { api = null; }
