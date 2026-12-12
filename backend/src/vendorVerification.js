@@ -27,8 +27,9 @@
  *
  * The gate returns an UNSIGNED EscrowFinish plus a hash-only audit memo. It never signs,
  * never accepts or stores a seed, and never holds the fulfillment: the fulfillment stays
- * sealed under fulfillmentCustody.js until the custodians recover it on their own
- * machines and add it locally before signing.
+ * sealed (fulfillmentCustody.js v3 envelope, made on the donor's device) until the vendor's
+ * own release engine opens it with the vendor share and the charity's re-locked half
+ * (Plan v8, releaseEngine.js) and adds it locally before signing.
  *
  * Checked against xrpl.org:
  * - Key pairs (secp256k1 and Ed25519, 0xED prefix) and address derivation:
@@ -726,7 +727,7 @@ function checkEscrowTiming(escrow, nowMs) {
  * @param {{ oracleRegistry?: any, trustedReceivers?: any, requiredOracleRoles?: string[] }} [input.trust]
  * @param {number} [input.nowMs]
  * @param {Set|Function} [input.seen] - previously consumed attestation / bundle hashes
- * @param {string} [input.fulfillment] - only on the custodians' own machine; never sent to the API
+ * @param {string} [input.fulfillment] - only on the vendor's own machine (release engine); never sent to the API
  * @param {string} [input.referenceFeeDrops='10']
  */
 function evaluateVendorReleaseGate({
