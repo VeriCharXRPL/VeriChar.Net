@@ -4,7 +4,7 @@
 
 **Status: XRPL Testnet only. Adapter ready, partner keys pending. Live giving is closed** (`POST /v1/donations` returns `403 compliance_closed`).
 
-VeriChar is a solo-founder project by Brianne Salato. This document explains, in plain English, how a donor could fund a verified need starting from almost any currency without VeriChar ever holding money or keys. It follows [whitepaper v0.9](verichar-whitepaper-v0.9.md) and the XRP Ledger documentation at [xrpl.org](https://xrpl.org). Code: `backend/src/donationRails.js`. Tests: `backend/tests/donationRails_test.js`.
+VeriChar is a solo-founder project by Brianne Salato. This document explains, in plain English, how a donor could fund a verified need starting from almost any currency without VeriChar ever holding money or keys. It follows [whitepaper v0.9](archive/whitepapers/verichar-whitepaper-v0.9.md) and the XRP Ledger documentation at [xrpl.org](https://xrpl.org). Code: `backend/src/donationRails.js`. Tests: `backend/tests/donationRails_test.js`.
 
 ## The flow
 

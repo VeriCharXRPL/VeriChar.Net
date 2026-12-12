@@ -2,7 +2,7 @@
 
 # VeriChar Architecture Direction
 
-**Status:** Draft design direction (October 2026)  
+**Status:** Draft design direction (October 2026; updated December 2026 for Plan v8)  
 **Goal:** Become the gold standard verification layer for charitable giving (the BBB of giving) while remaining pure, compliant, cheap, and easy to integrate.
 
 ## Core Intent (non-negotiable)
@@ -10,46 +10,52 @@
 - Proof comes **before** payment.
 - Dual verification required: itemized merchant invoice **and** proof of delivery.
 - Funds release directly to the vendor.
-- Charity does not freely control or spend the funds.
+- Charities never receive, hold, or spend the funds, and VeriChar never touches them.
 - Full transparency on the XRP Ledger.
 
-> **Whitepaper v0.9 supersedes the dedicated-account model below.** In v0.9 the donor creates the conditional escrow from their own wallet, two independent oracles (neither operated by VeriChar) must both confirm, and VeriChar never holds funds, keys, or fulfillments and never co-signs. The section [Double-oracle release and fulfillment custody](#double-oracle-release-and-fulfillment-custody-whitepaper-v09) describes the code that implements that model on Testnet. The v0.8 text is kept for history.
+> **Plan v8 is the current release model.** The donor creates the conditional escrow from their own wallet, and nobody holds the funds. Charities never receive or hold funds. VeriChar never touches funds and never holds a preimage, fulfillment, sealing key, or readable key share. The dedicated charity-account model from whitepaper v0.8 is withdrawn and kept only as history in [archive/whitepapers/verichar-whitepaper-v0.8.md](archive/whitepapers/verichar-whitepaper-v0.8.md).
 
-## Recommended Structure: Dedicated Account per Verified 501(c)(3)
+## Plan v8 control model
 
-Each verified charity receives its own dedicated XRPL account. This account is the legal and on-ledger home for funds intended for that organization’s verified needs.
+1. **One need, one escrow.** Each listed need keeps its own conditional escrow, its own unique, non-zero `DestinationTag` (1 to 4,294,967,295), and its own `CancelAfter`. Gifts are never pooled across needs.
+2. **The donor's side makes the condition.** When the donor prepares a gift, the donor's own browser creates a random 32-byte preimage and its PREIMAGE-SHA-256 `Condition`, and seals the fulfillment automatically into the vault. VeriChar never generates, receives, or stores a preimage, fulfillment, sealing key, or readable key share.
+3. **What the vault is.** The vault is an off-ledger cryptographic fulfillment vault, made of data, not money: the sealed AES-256-GCM fulfillment envelope plus the two encrypted halves of its sealing key (a 2-of-2 split). It is never a wallet and never holds funds, and it opens only when both halves are combined. Its public, encrypted parts are published as the gift's **release kit** (`GET /v1/custody/release-kits/{condition}`): the condition, the sealed envelope, the two encrypted shares, and later the re-locked charity half. It is not an XRP Ledger vault: it has nothing to do with the `SingleAssetVault` amendment (XLS-65), which is not enabled on Mainnet. The account-bound zero-knowledge key vault in Account & Privacy Settings is a separate thing: it protects a party's own release key on its device. Neither is a ledger object.
+4. **2-of-2 key split.** One share is encrypted to the vendor's registered release key (made in the vendor's browser as a device-bound key and confirmed in Xaman, or with `npm run oracle:keys`). The other is encrypted to the charity's device-bound key: a non-extractable P-256 Web Crypto key in the charity's browser (IndexedDB), opened only after a platform WebAuthn prompt (passcode, fingerprint, or Face ID), so charity staff never handle crypto or raw keys. The WebAuthn check is a browser-local unlock gate, not a server-verified assertion (SECURITY.md, known limitation 13(b)). Since the December 2026 hardening pass both keys must be signed by the party's XRPL wallet (a wallet signature or a Xaman `SignIn` memo), and the donor's browser re-verifies those signatures before encrypting (H2). When a key also carries an ML-KEM-768 public key (`mlKemPublicKey`), its share is wrapped with hybrid ML-KEM-768 + P-256 ECDH; Mainnet requires hybrid keys for both parties.
+5. **The donor locks the gift.** The donor signs `EscrowCreate` from their own wallet: `Destination` is the need's vendor, with the need's `DestinationTag`, the exact amount, the vault's `Condition`, and `CancelAfter`.
+6. **Vendor delivers, charity confirms.** The vendor submits signed delivery proof and metadata (SHA-256 fingerprints of the itemized invoice and delivery records; the files never leave the vendor). The charity confirms receipt on its verified device.
+7. **Automatic release on the vendor's machine.** After the charity confirms delivery, it unlocks its device and its browser re-locks the charity share to the vendor's key (rule book R35), posting only ciphertext (`POST /v1/custody/release-kits/{condition}/charity-half`). The vendor's auto-release engine (`backend/src/releaseEngine.js`, `npm run oracle:auto-release`) runs on the vendor's own machine: it polls `GET /v1/custody/release-queue`, recovers the fulfillment from its own share plus the charity half, checks it against the on-ledger `Condition` and the gift's terms (R36), and submits `EscrowFinish` signed by the vendor's own wallet, which pays the network fee (floored at the fulfillment minimum, R37). The ledger settles the XRP directly to the vendor. A vendor with a device-bound key can instead use "Release now" on the vendor page: its browser recovers the fulfillment locally and shows an unsigned `EscrowFinish` that the vendor signs and submits with its own wallet. VeriChar's API server never sees the fulfillment and has no code path that signs or submits `EscrowFinish` (it does not load `releaseEngine.js` or `releaseEscrow.js`). On the XRP Ledger an escrow does not finish by itself: some account must submit `EscrowFinish` with the correct fulfillment. "Automatic" means no person has to take a manual release step; it does not give VeriChar any ability to release or redirect funds.
+8. **Refund backstop.** If delivery is not confirmed before `CancelAfter`, anyone (the donor, a sweeper, or VeriChar) can submit `EscrowCancel`, and the XRP can only return to the donor.
+9. **No release-condition pool, ever.** Conditions are never made in advance, stocked, or handed out by VeriChar or anyone else.
 
-### Why this structure
+**Status.** Plan v8 is implemented on XRPL Testnet in this code: the donor-device release kit (`backend/src/releaseKit.js`), per-need release keys (`partyKeys.js`, `oracleKeys.js`), the charity re-lock in the Charity Portal, and the vendor's auto-release engine (`releaseEngine.js`). Migration `009_donor_side_release_conditions.sql` permanently drops the Stage 5 condition pool table, and its routes and `custody:conditions` scope are gone. It is not a live product: the draft rule book (`oracle-rules/1.0.0.md`) is not anchored or in force, automatic delivery checking in `oracle.js` is a fail-closed stub, and Mainnet stays closed behind the fail-closed `NETWORK` switch (`NETWORK=mainnet` also needs `MAINNET_ENABLED=true`). Counsel should still confirm the FinCEN and digital-asset (DACPA) posture of this model, including that VeriChar serves the SRI-pinned release-kit script and the registered public keys.
 
-- Improves the path toward treating contributions as completed gifts to a qualified 501(c)(3).
-- Still allows strict on-ledger controls so the charity cannot simply withdraw funds at will.
-- Keeps every settlement step public and auditable.
-- Aligns with native XRPL features documented at xrpl.org.
+### December 2026 security hardening (Testnet)
 
-### Control model (aligned with xrpl.org)
+Commit `c904805` adds, on Testnet: Account & Privacy Settings (`/v1/account/*`, `account.html`) with a passcode and a second factor (TOTP, email, or SMS), mandatory for charity, vendor, and enterprise accounts, while donor giving stays frictionless with no mandatory 2FA (the code enforces a full session on charity and vendor key registration and the portal charity half when `ACCOUNT_SECURITY_ENFORCED=true`, always on for Mainnet; enterprise routes are not gated yet); an account-bound zero-knowledge key vault (PBKDF2-SHA-256 600,000 iterations + HKDF, AES-256-GCM, WebAuthn PRF passkey slots; no passcode, private key, PRF output, or biometric data reaches the server); hybrid ML-KEM-768 + P-256 ECDH share wrapping for keys with `mlKemPublicKey`; wallet-signed release keys verified in the donor's browser (H2); per-page CSP with script hashes and SRI (H3); the M2 Mainnet startup gate in `server.js`; and the fail-closed screening gate (M4). Schema: migration `012_pq_zk_vault_2fa.sql`. Details and honest limits: README "Account & Privacy Settings and the December 2026 security hardening" and SECURITY.md known limitations 14 and 15.
 
-We use **multi-signing** (see [Multi-Signing](https://xrpl.org/docs/concepts/accounts/multi-signing)) combined with **conditional escrow** (see [Escrow](https://xrpl.org/docs/concepts/payment-types/escrow)).
+**Locked delivery-to-release flow (Plan v8, Brianne, December 2026) and what this release candidate (Plan v8 post-quantum branches merged) implements on Testnet.**
 
-Typical configuration:
+| Step | Locked design | Implemented in this release candidate (Testnet) |
+|---|---|---|
+| Consent | Vendors and charities explicitly consent to capture of GPS / location and photo metadata for delivery verification. That data stays strictly private and is never exposed publicly, to protect sensitive locations such as domestic violence shelters. | **Built (Testnet).** The vendor page (`/vendor`) and the charity page (`/charity`) each show a required consent checkbox (consent version `verichar/location-photo-consent/v1`) before any location is read. The API refuses a proof or confirmation without consent, a GPS fix, and the photo-metadata fingerprint (`400 location_consent_required`, `gps_required`, `photo_metadata_required`). The GPS fix and photo-metadata fingerprint are sealed with AES-256-GCM in a private table (migration 014), never placed in the proof bundle, a statement, a memo, or the ledger, and never shown on public, donor, or shelter pages. |
+| Vendor drop-off | The vendor drops off the goods, takes a photo, and captures the photo with GPS, timestamp, and metadata. | **Built (Testnet).** At drop-off the vendor takes a live photo with the device camera (`capture="environment"`) and the page reads the live browser location (coordinates, accuracy, time). The photo and files stay on the vendor's device: the signed proof carries SHA-256 fingerprints, and the API receives the consent, the GPS fix, and a SHA-256 fingerprint of the photo's metadata (file fingerprint, type, size, last-modified time, image size), sealed in the private record. Only `/vendor` and `/charity` are allowed camera and geolocation by `Permissions-Policy`, and only while the page is in use. |
+| Charity notification and review | The charity receives a notification and reviews the delivery. | **Partly built.** The charity reviews pending proofs in the Charity Portal (`GET /v1/charity/deliveries`). No push, email, or SMS notification is sent. |
+| Confirm and authenticate | The charity slides a green confirmation bar, then authenticates with fingerprint / Face ID or its account passcode right before signing. | **Built (Testnet), offline-tested.** After consent, its own live location check, and a live photo of what arrived (only its metadata fingerprint is sent), the charity drags a green confirmation slider on the charity page (`role="slider"`, usable by touch, mouse, or keyboard). Reaching the end always asks for Face ID / fingerprint (passkey) or the account passcode right before signing. The API refuses the confirmation and the charity-half hand-off with `403 step_up_required` unless the passcode or a 2-step code was checked within the last 5 minutes (when `ACCOUNT_SECURITY_ENFORCED=true`, always on Mainnet). The charity still signs with its linked wallet in Xaman. A live browser pass still needs to confirm real passkeys and wallets. |
+| Unlock share and release | Confirming unlocks the charity's zero-knowledge vault share and triggers the automatic `EscrowFinish` release. | **Built (Testnet), offline-tested.** The charity and vendor pages register hybrid ML-KEM-768 + P-256 keys held in the account-bound zero-knowledge vault (`mlKemPublicKey`, `keyProtection: 'zk_vault'`, wallet-signed through Xaman). After the step-up, the charity's browser opens its vault share and re-locks the charity half to the vendor's key (R35), and the vendor's own engine (`npm run oracle:auto-release`) or the vendor page submits `EscrowFinish` from the vendor's wallet. Gifts locked earlier to a legacy device key can still be released on that device. VeriChar never submits `EscrowFinish`. |
 
-1. A dedicated XRPL account is created and linked to the verified 501(c)(3).
-2. A SignerList is set on that account (SignerListSet transaction).
-3. Quorum and weights are designed so that:
-   - The charity cannot unilaterally finish or cancel escrows in a way that bypasses proof requirements.
-   - VeriChar (or an oracle process) participates in the release path only after dual proofs are verified.
-4. Funds for a specific need are locked with EscrowCreate using a crypto-condition (PREIMAGE-SHA-256) and appropriate CancelAfter.
-5. EscrowFinish is only possible when the correct fulfillment is supplied after invoice + proof of delivery have been checked.
+Settled for storage and consent: the GPS fix and photo-metadata fingerprint live only in a private AES-256-GCM record on VeriChar's server, and the consent version and time are kept as the consent record. Still open: how long the private location records are kept (no retention or deletion period is set yet), and counsel review of the consent, privacy, and terms wording, which is still a draft.
 
-This follows official XRPL patterns for shared custody and conditional release.
+### Key XRPL references
 
-### Key XRPL references used
-
-- Multi-Signing: https://xrpl.org/docs/concepts/accounts/multi-signing
-- Set Up Multi-Signing tutorial: https://xrpl.org/docs/tutorials/best-practices/key-management/set-up-multi-signing
 - Escrow concepts: https://xrpl.org/docs/concepts/payment-types/escrow
 - Conditional Escrow tutorial: https://xrpl.org/docs/tutorials/payments/send-a-conditional-escrow
-- EscrowCreate reference: https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate
-- Smart Escrows (future programmability): XLS-0100
+- EscrowCreate (field rules, including when `CancelAfter` is required): https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate
+- EscrowFinish: https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish
+- EscrowCancel: https://xrpl.org/docs/references/protocol/transactions/types/escrowcancel
+- Transaction Cost (`EscrowFinish` with a fulfillment: 10 drops × (33 + fulfillment bytes ÷ 16), fulfillment bytes only, condition bytes not counted; `escrow.js` rounds the division down: `10 × (33 + floor(bytes / 16))`; "The transaction cost is not paid to any party: the XRP is irrevocably destroyed"): https://xrpl.org/docs/concepts/transactions/transaction-cost
+- Reserves (Mainnet: 1 XRP base, 0.2 XRP per owned object; each open escrow counts toward the donor's owner reserve): https://xrpl.org/docs/concepts/accounts/reserves
+- Smart Escrows (future programmability; `SmartEscrow` is not enabled on Mainnet): XLS-0100
+- Mainnet RPC: use a dedicated or paid node. Ripple's public servers are not for sustained or business use (https://xrpl.org/docs/tutorials/public-servers), and public clusters such as `xrplcluster.com` are rate-limited (10,000 units per 60 seconds, per the error returned on December 11, 2026).
 
 ### What stays the same
 
@@ -58,21 +64,15 @@ This follows official XRPL patterns for shared custody and conditional release.
 - Free for donors, charities, and vendors on core giving flows.
 - Enterprise layer for CSR/audit tooling remains separate.
 
-### What changes
+## Double-oracle release helper and fulfillment sealing (Testnet helper from whitepaper v0.9)
 
-- Move from purely open/anonymous escrow toward per-charity dedicated accounts under controlled multi-signature rules.
-- Clearer ownership path for tax and compliance discussions.
-- Slightly higher operational complexity (key management, signer lists, account lifecycle).
-
-## Double-oracle release and fulfillment custody (whitepaper v0.9)
-
-Testnet helpers in `backend/src/multisig.js` and `backend/src/fulfillmentCustody.js`. Nothing here opens a product door in `backend/src/compliance.js`; `config.js` uses the fail-closed `NETWORK` switch: `testnet` by default, unknown values refused, and Mainnet only with `NETWORK=mainnet` plus `MAINNET_ENABLED=true`.
+Testnet helpers in `backend/src/multisig.js` and `backend/src/fulfillmentCustody.js`. Under Plan v8 the two key shares go to the vendor and to the charity's device-bound key rather than to two oracles; these helpers remain Testnet building blocks. Nothing here opens a product door in `backend/src/compliance.js`; `config.js` uses the fail-closed `NETWORK` switch: `testnet` by default, unknown values refused, and Mainnet only with `NETWORK=mainnet` plus `MAINNET_ENABLED=true`.
 
 **Flow (as exercised by `backend/tests/multisig_custody_testnet_test.js`)**
 
 1. **Release account.** A release account sets a `SignerListSet` naming the two oracle keys (weight 1 each, `SignerQuorum` 2 = both required), then disables its master key (`AccountSet` `asfDisableMaster`). After that, only both oracles together can authorize a transaction from it. VeriChar addresses can be passed as `excludedAccounts` so the builder refuses to list them.
 2. **Donor escrow.** The donor's own wallet submits `EscrowCreate` to the vendor with a PREIMAGE-SHA-256 `Condition` and a mandatory `CancelAfter`.
-3. **Fulfillment custody.** Whoever generates the condition seals the fulfillment with AES-256-GCM (random 12-byte IV; AAD binds `owner`, `offerSequence`, `condition`, `v: 1`) and splits the 32-byte sealing key into threshold shares over GF(256), one per oracle (default 2-of-2). The sealed envelope can be stored anywhere. One share reveals nothing; a tampered share, envelope, or an envelope moved to another escrow fails authentication; every recovered fulfillment is checked against the on-chain `Condition`.
+3. **Fulfillment sealing.** The party that generates the condition seals the fulfillment with AES-256-GCM (random 12-byte IV; AAD binds `owner`, `offerSequence`, `condition`, `v: 1`; Plan v8 donor gifts instead use envelope v3 from `releaseKit.js`, bound to the gift's terms before the escrow exists) and splits the 32-byte sealing key into threshold shares over GF(256), one per oracle (default 2-of-2). The sealed envelope can be stored anywhere. One share reveals nothing; a tampered share, envelope, or an envelope moved to another escrow fails authentication; every recovered fulfillment is checked against the on-chain `Condition`.
 4. **Release.** When both oracles confirm, they recover the fulfillment, build `EscrowFinish` (`Owner`, `OfferSequence`, `Condition`, `Fulfillment`, `verichar/escrow-finish` memo), fix every field with `client.autofill(tx, signerCount)`, sign individually (`wallet.sign(tx, true)`), and combine with `xrpl.multisign`. The ledger records both oracle signatures in `Signers`. A single-oracle signature is rejected by the ledger (`tefBAD_QUORUM`, asserted live).
 5. **Expiry.** If the oracles never both confirm, `CancelAfter` returns the funds to the donor.
 
@@ -80,7 +80,7 @@ Testnet helpers in `backend/src/multisig.js` and `backend/src/fulfillmentCustody
 
 **Fees and reserves (xrpl.org).** Multi-signed: reference fee x (1 + N). Multi-signed `EscrowFinish` with fulfillment: reference fee x (N + 33 + floor(fulfillment bytes / 16)), for example 370 drops for 2 signers and a 36-byte fulfillment at a 10-drop reference fee. A signer list counts as one owner-reserve item. `calculateMultisigFeeDrops` implements this; `prepareMultisigTx` never sets a lower fee.
 
-**Audit memos.** New events `signer-list-set` and `account-set`. `custodyAuditData` returns only hashes and metadata (envelope hash, share commitments, threshold, custodian count) and never the preimage, fulfillment, key, or share values.
+**Audit memos.** New events `signer-list-set` and `account-set`. `custodyAuditData` returns only hashes and metadata (envelope hash, share commitments, threshold, and the share count, in a field still named `custodians`) and never the preimage, fulfillment, key, or share values.
 
 References: [SignerListSet](https://xrpl.org/docs/references/protocol/transactions/types/signerlistset), [SignerList](https://xrpl.org/docs/references/protocol/ledger-data/ledger-entry-types/signerlist), [Multi-Signing](https://xrpl.org/docs/concepts/accounts/multi-signing), [Send a Multi-Signed Transaction](https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/send-a-multi-signed-transaction), [Transaction Cost](https://xrpl.org/docs/concepts/transactions/transaction-cost), [Escrow](https://xrpl.org/docs/concepts/payment-types/escrow), [EscrowFinish](https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish), [Disable Master Key Pair](https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/disable-master-key-pair).
 
@@ -122,7 +122,7 @@ Every need has its own permanent gift tag (an XRPL `DestinationTag`). A gift cou
 
 Donors give from their own wallet on the donor page. VeriChar prepares the unsigned `EscrowCreate`, and the donor signs it in Xaman (Xaman submits it from the donor's app) or in any other wallet. The API links the gift only after the validated ledger shows a matching escrow with the condition the request was given.
 
-The release lock is made on the donor's own device (whitepaper v0.9.3). The donor page's script (`backend/src/releaseKit.js`, served as `/assets/verichar-release-kit.js` under Subresource Integrity) makes the PREIMAGE-SHA-256 condition and fulfillment with Web Crypto. It seals the fulfillment with AES-256-GCM, bound to the gift's terms (envelope v3), splits the key 2-of-2, and encrypts one share to the need's registered vendor release key and one to its registered charity release key (rule book R10). The charity's key is device-bound: non-extractable in the charity's browser and unlocked with passcode, fingerprint or Face ID (WebAuthn), registered under the charity's wallet sign-in, so charities never handle crypto keys. The vendor registers its key with a statement signed by its wallet. Keys are write-once per need. The server receives and stores only the public condition, the sealed envelope, and the encrypted shares, and publishes them at `GET /v1/custody/release-kits/{condition}`. It cannot open any of them. On the validated ledger it checks that the escrow's `Condition` is exactly the registered one. Each condition locks one gift, ever. Release is automatic: the vendor proves delivery, the charity confirms and unlocks its device, whose browser re-locks the charity share to the vendor key (R35), and the vendor's auto-release engine (`backend/src/releaseEngine.js`, on the vendor's machine) recovers the fulfillment, checks it (R36), and submits `EscrowFinish` (R37). There is no release condition pool and no replacement batch (migration 009 drops the stage 5 pool). VeriChar holds no funds, keys, or fulfillments at any point.
+The release lock is made on the donor's own device (whitepaper v0.9.3). The donor page's script (`backend/src/releaseKit.js`, served as `/assets/verichar-release-kit.js` under Subresource Integrity) makes the PREIMAGE-SHA-256 condition and fulfillment with Web Crypto. It seals the fulfillment with AES-256-GCM, bound to the gift's terms (envelope v3), splits the key 2-of-2, and encrypts one share to the need's registered vendor release key and one to its registered charity release key (rule book R10). The charity's key is device-bound: non-extractable in the charity's browser and unlocked with passcode, fingerprint or Face ID (WebAuthn), registered with a statement signed by the charity's wallet (H2), so charities never handle crypto keys. The vendor registers its key with a statement signed by its wallet. Keys are write-once per need. The server receives and stores only the public condition, the sealed envelope, and the encrypted shares, and publishes them at `GET /v1/custody/release-kits/{condition}`. It cannot open any of them. On the validated ledger it checks that the escrow's `Condition` is exactly the registered one. Each condition locks one gift, ever. Release is automatic: the vendor proves delivery, the charity confirms and unlocks its device, whose browser re-locks the charity share to the vendor key (R35), and the vendor's auto-release engine (`backend/src/releaseEngine.js`, on the vendor's machine) recovers the fulfillment, checks it (R36), and submits `EscrowFinish` (R37). There is no release condition pool and no replacement batch (migration 009 drops the stage 5 pool). VeriChar holds no funds, keys, or fulfillments at any point.
 
 Not built yet: a browser UI for the vendor engine (it is a command-line daemon), and automatic delivery checking in `oracle.js` (a stub that refuses every release).
 
@@ -146,14 +146,18 @@ Events currently used by helpers: `page`, `verification`, `escrow-create`, `escr
 
 ## Implementation Status
 
-- Current repo: Testnet escrow helpers, optional audit memos, double-oracle multisig release and sealed fulfillment custody, public-registry checks with automatic credential issue and revoke, credential-gated deposits (`DepositAuth` / `DepositPreauth`) with a Permissioned Domain check, a permissionless expired-escrow refund sweep, and wallet-ownership proof (all Testnet), and simulation only.
-- This document describes the target architecture direction.
-- White paper should be updated to v0.8 once this direction is accepted and detailed control flows are finalized.
+- Current code (XRPL Testnet only; the public giving flow is a simulation): escrow helpers, optional audit memos, the double-oracle multisig and fulfillment-sealing helpers, public-registry checks with automatic credential issue and revoke, credential-gated deposits (`DepositAuth` / `DepositPreauth`) with a Permissioned Domain check, a permissionless expired-escrow refund sweep, wallet-ownership proof, the Charity Portal, delivery confirmation, gift tags, and the donor page.
+- Plan v8 on Testnet: the donor-device release kit, per-need vendor and charity-device release keys, the charity re-lock in the portal, and the vendor's auto-release engine. No release condition pool (migration 009).
+- December 2026 hardening (`c904805`, Testnet): Account & Privacy Settings with passcode + 2FA (mandatory for charity, vendor, and enterprise accounts; not required for donors to give), the zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, wallet-signed release keys, per-page CSP and SRI, the Mainnet startup gate, and the fail-closed screening gate.
+- Release candidate (Testnet), built: explicit consent and private GPS / photo-metadata capture at drop-off (sealed in the private table `delivery_location_evidence`, migration 014), the green confirmation slide with a biometric or passcode step-up right before signing (`account_sessions.stepped_up_at`, 5 minutes), vault-held hybrid charity and vendor keys, and automated SAM.gov exclusions screening (`sam_exclusion_keys`, migration 013). Still not built: push, email, or SMS charity notification (the charity reviews pending proofs in the portal). See the locked-flow table above.
+- The whitepaper (v0.9.3) describes Plan v8.
 
 ## Next engineering steps
 
-1. Prototype dedicated account creation + SignerListSet on Testnet.
-2. Define exact quorum/weight policy and recovery procedures.
-3. Map oracle / proof-verification service into the multi-sign release path.
+1. Independent review of the release kit (`releaseKit.js`, the Shamir split), the charity re-lock, and the vendor's auto-release engine.
+2. Decide how a charity recovers from a lost or cleared device key (keys are write-once, so affected gifts are refund-only after `CancelAfter`).
+3. Build automatic delivery checking (`oracle.js` is a fail-closed stub) or state plainly that review is manual, and anchor a final rule book.
 4. Generate exportable audit packages (on-chain IDs + invoice + delivery proof) suitable for substantiation.
 5. Legal review of the completed design.
+6. Done in this release candidate: vault-held hybrid keys (`keyProtection: zk_vault`, `mlKemPublicKey`) are wired into the Charity Portal and vendor page, and enterprise routes require a full enterprise account session when `ACCOUNT_SECURITY_ENFORCED=true` (always on Mainnet).
+7. Mostly done in this release candidate: the locked delivery-to-release steps (consent, private GPS / photo metadata, green confirmation slide with step-up) are built on Testnet, and location data is never public. Remaining: charity notification (push, email, or SMS), a retention and access decision for the private location records, counsel review of the consent wording, and a live browser pass with real passkeys and wallets.
