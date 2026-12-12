@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VeriChar — Account &amp; Privacy Settings</title>
+<meta name="description" content="VeriChar Account and Privacy Settings: wallet sign-in, passcode, 2-step verification (mandatory for charity, vendor and enterprise accounts; optional for donors), and a zero-knowledge encrypted key vault. VeriChar never holds funds, keys, passcodes or biometric data.">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#07090d">
+<meta name="verichar-api-base-url" content="https://api.verichar.net">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07090d;--bg2:#0b0e14;--panel:#0f131a;--panel2:#141a23;--line:rgba(227,193,111,.10);--line2:rgba(227,193,111,.22);--ink:#e9edf3;--soft:#c3cbd8;--muted:#8592a6;--champ:#e3c16f;--champ2:#d4af37;--gold2:#e3c16f;--em:#3ecf8e;--cy:#56c8e8;--rose:#e77b8a;--amber:#e8b45a;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html{background:var(--bg)}
+body{min-height:100vh;background:radial-gradient(1200px 600px at 85% -10%,rgba(212,175,55,.11),transparent 58%),radial-gradient(900px 500px at -10% 10%,rgba(86,200,232,.04),transparent 60%),var(--bg);color:var(--ink);font:400 15px/1.55 "Instrument Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-font-smoothing:antialiased}
+a{color:var(--cy);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3{font-family:"Newsreader","Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:500;letter-spacing:.005em}
+h1{font-size:32px;line-height:1.15}h2{font-size:22px}h3{font-size:17px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 22px}
+header.top{position:sticky;top:0;z-index:20;background:rgba(7,9,13,.86);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(212,175,55,.32);box-shadow:0 1px 0 rgba(227,193,111,.08)}
+.topin{display:flex;align-items:center;gap:14px;min-height:64px;flex-wrap:wrap;padding:8px 0}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none}
+.brand:hover{text-decoration:none}
+.brand img{height:30px;width:auto;filter:drop-shadow(0 0 10px rgba(227,193,111,.28))}
+.brand b{font:500 20px/1 "Newsreader",Georgia,serif;letter-spacing:.02em}
+.brand small{display:block;font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--champ)}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:8px;color:var(--soft);font-size:12.5px;border:1px solid rgba(212,175,55,.32);padding:7px 12px;border-radius:999px;background:none;font-family:inherit;cursor:pointer}
+.pill:hover{border-color:var(--champ);text-decoration:none;color:var(--ink)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px rgba(133,146,166,.15)}
+.dot.ok{background:var(--em);box-shadow:0 0 0 3px rgba(62,207,142,.18)}.dot.warn{background:var(--amber);box-shadow:0 0 0 3px rgba(232,180,90,.18)}.dot.bad{background:var(--rose);box-shadow:0 0 0 3px rgba(231,123,138,.18)}
+.banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:18px 0 0;padding:11px 16px;border-radius:12px;border:1px solid rgba(227,193,111,.35);background:linear-gradient(90deg,rgba(227,193,111,.10),rgba(227,193,111,.03));font-size:13.5px;color:var(--soft)}
+.banner b{color:var(--champ);letter-spacing:.02em}
+.hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:end;padding:30px 0 8px}
+.hero p{color:var(--soft);max-width:64ch;margin-top:10px}
+.eyebrow{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--champ);margin-bottom:10px}
+.guard{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;font-size:11.5px;color:var(--soft);background:rgba(255,255,255,.02)}
+.chip.em{border-color:rgba(62,207,142,.35);color:#9fe9c6}.chip.ch{border-color:rgba(227,193,111,.35);color:var(--champ)}.chip.cy{border-color:rgba(86,200,232,.35);color:#a6e3f4}.chip.ro{border-color:rgba(231,123,138,.4);color:#f2b3bd}.chip.am{border-color:rgba(232,180,90,.4);color:#f0d6a4}
+nav.tabs{display:flex;gap:4px;border-bottom:1px solid rgba(212,175,55,.32);margin:22px 0 0;overflow-x:auto;scrollbar-width:none}
+nav.tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font:500 14px inherit;font-family:inherit;padding:12px 14px;cursor:pointer;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{color:var(--gold2);border-bottom-color:var(--champ2);text-shadow:0 0 12px rgba(227,193,111,.28)}
+nav.tabs button:hover{color:var(--ink)}
+section.view{padding:24px 0 60px}
+[hidden]{display:none!important}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.split{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px;align-items:start}
+.card{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid rgba(212,175,55,.24);border-radius:16px;padding:20px;box-shadow:0 0 0 1px rgba(227,193,111,.04),0 12px 32px rgba(0,0,0,.32),inset 0 1px 0 rgba(227,193,111,.12)}
+.card h3{margin-bottom:4px}.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:14px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:rgba(212,175,55,.22);border:1px solid rgba(212,175,55,.32);border-radius:16px;overflow:hidden;margin-bottom:16px}
+.kpi{background:var(--panel);padding:16px 16px 14px}
+.kpi span{display:block;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.kpi b{display:block;font:500 24px/1.2 "Newsreader",Georgia,serif;margin-top:8px;color:var(--ink);font-variant-numeric:tabular-nums}
+.kpi small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.kpi.em b{color:#9fe9c6}.kpi.ch b{color:var(--champ)}.kpi.cy b{color:#a6e3f4}
+.rowh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}
+.empty{padding:28px;border:1px dashed var(--line2);border-radius:14px;color:var(--soft);text-align:center}
+.empty b{display:block;color:var(--ink);font:500 18px "Newsreader",Georgia,serif;margin-bottom:6px}
+label.f{display:grid;gap:6px;font-size:12px;color:var(--muted);letter-spacing:.02em}
+label.f small{color:var(--muted);font-size:11.5px;letter-spacing:0}
+input,select,textarea{width:100%;background:#0a0d13;border:1px solid var(--line2);color:var(--ink);border-radius:10px;padding:9px 11px;font:400 14px inherit;font-family:inherit;outline:none;transition:border-color .15s}
+input:focus,select:focus,textarea:focus{border-color:rgba(227,193,111,.6)}
+textarea{min-height:90px;resize:vertical}
+textarea.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;min-height:70px}
+.fg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fg3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.span2{grid-column:1/-1}
+fieldset{border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;margin:0 0 14px}
+legend{padding:0 8px;font:500 13px "Newsreader",Georgia,serif;color:var(--champ);letter-spacing:.04em}
+button.btn,a.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:500 13px inherit;font-family:inherit;padding:9px 14px;border-radius:10px;cursor:pointer;text-decoration:none}
+button.btn:hover,a.btn:hover{border-color:rgba(227,193,111,.45);text-decoration:none}
+button.btn:disabled{opacity:.5;cursor:not-allowed}
+button.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
+button.btn.sm{padding:5px 9px;font-size:12px}
+button.btn.danger{border-color:rgba(231,123,138,.35);color:#f2b3bd}
+.btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.steps{display:grid;gap:14px}
+.step{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:rgba(255,255,255,.015)}
+.step .h4{font:500 13px ui-sans-serif,system-ui;letter-spacing:.14em;text-transform:uppercase;color:var(--champ);margin-bottom:10px;display:flex;gap:10px;align-items:center}
+.step .h4 i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid rgba(227,193,111,.5);font-size:11.5px;letter-spacing:0}
+.step.off{opacity:.45}
+.hash{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all;color:var(--champ);background:rgba(227,193,111,.06);border:1px solid rgba(227,193,111,.2);border-radius:10px;padding:10px 12px;white-space:pre-wrap}
+.msg{font-size:12.5px;padding:8px 11px;border-radius:9px;margin-top:10px}
+.msg.err{background:rgba(231,123,138,.1);border:1px solid rgba(231,123,138,.3);color:#f6c4cc}
+.msg.warn{background:rgba(232,180,90,.08);border:1px solid rgba(232,180,90,.3);color:#f0d6a4}
+.msg.ok{background:rgba(62,207,142,.08);border:1px solid rgba(62,207,142,.3);color:#b4efd2}
+.note{font-size:12px;color:var(--muted)}
+.warn-note{color:var(--amber)}
+ul.plain{padding-left:18px;color:var(--soft);font-size:13.5px;display:grid;gap:6px}
+dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 16px;font-size:13.5px}
+dl.kv dt{color:var(--muted)}dl.kv dd{color:var(--ink);word-break:break-word;margin:0}
+.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:14px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th{background:#10151d;color:var(--muted);text-align:left;font-weight:500;padding:10px 12px;border-bottom:1px solid var(--line2);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n,th.n{text-align:right;white-space:nowrap}
+td small{display:block;color:var(--muted);font-size:11.5px}
+.st{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;border:1px solid var(--line2);white-space:nowrap}
+.st.draft{color:var(--soft);border-color:rgba(195,203,216,.35);border-style:dashed}
+.st.open,.st.verified{color:#9fe9c6;border-color:rgba(62,207,142,.35)}.st.withdrawn,.st.rejected{color:#f2b3bd;border-color:rgba(231,123,138,.35)}.st.expired{color:#f0d6a4;border-color:rgba(232,180,90,.35)}.st.submitted,.st.in_review{color:#a6e3f4;border-color:rgba(86,200,232,.35)}
+.timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+.timeline div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--muted)}
+.timeline div b{display:block;color:var(--soft);font-weight:500;margin-bottom:2px}
+.timeline div.done{border-color:rgba(62,207,142,.35)}.timeline div.done b{color:#9fe9c6}
+.timeline div.now{border-color:rgba(227,193,111,.5);box-shadow:inset 0 0 0 1px rgba(227,193,111,.2)}.timeline div.now b{color:var(--champ)}
+aside#drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:#0b0f15;border-left:1px solid var(--line2);z-index:40;transform:translateX(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);overflow:auto;padding:22px;box-shadow:-30px 0 60px rgba(0,0,0,.5)}
+aside#drawer.open{transform:none}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:35;display:none}#scrim.open{display:block}
+.terms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:6px}
+.terms div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(255,255,255,.015)}
+.terms span{display:block;font-size:11px;color:var(--muted)}.terms b{display:block;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums;word-break:break-all}
+.needcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.needcard{border:1px solid var(--line2);border-radius:16px;padding:16px 18px;background:linear-gradient(180deg,var(--panel2),var(--panel))}
+.needcard h4{font:500 18px "Newsreader",Georgia,serif;margin:6px 0 4px}
+.needcard p{color:var(--soft);font-size:13.5px}
+.needcard .amt{font:500 22px "Newsreader",Georgia,serif;color:var(--champ);margin-top:10px}
+.needcard .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:var(--muted);font-size:12.5px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;background:#151b25;border:1px solid var(--line2);padding:10px 16px;border-radius:12px;font-size:13px;z-index:60;transition:all .25s;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%)}
+/* Sign-in choices, guide, and accessibility helpers */
+.choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:4px 0 16px}
+.choice{display:grid;gap:2px;text-align:left;background:rgba(255,255,255,.02);border:1px solid var(--line2);border-radius:12px;padding:10px 12px;color:var(--soft);font-family:inherit;cursor:pointer;min-height:44px}
+.choice b{font:600 14px inherit;font-family:inherit;color:var(--ink)}
+.choice span{font-size:11.5px;color:var(--muted)}
+.choice[aria-selected="true"]{border-color:var(--champ);background:rgba(227,193,111,.08);box-shadow:inset 0 0 0 1px rgba(227,193,111,.25)}
+.choice[aria-selected="true"] b{color:var(--champ)}
+.panel{display:grid;gap:4px}
+.linkbtn{background:none;border:0;padding:0;color:var(--cy);font:inherit;cursor:pointer;text-decoration:underline}
+button.btn.big,a.btn.big{padding:12px 18px;font-size:15px;min-height:46px}
+a.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
+ol.nums,ol.guide{padding-left:22px;display:grid;gap:10px;color:var(--soft);font-size:14px}
+ol.nums{margin:4px 0 12px}
+ol.guide li::marker,ol.nums li::marker{color:var(--champ);font-weight:600}
+ol.guide b{color:var(--ink)}
+.qrbox{display:grid;place-items:center;padding:12px;background:#fff;border-radius:14px;width:max-content;margin:4px 0}
+.qrbox img{display:block;width:220px;height:220px}
+.qrbox svg{display:block;width:200px;height:200px}
+.turnstile{margin-top:12px;min-height:65px}
+.only-mobile{display:none}
+@media (hover:none) and (pointer:coarse){.only-desktop{display:none!important}.only-mobile{display:list-item}}
+#xamanWait,#signinCard,#walletGuide{scroll-margin-top:84px}
+.authbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 0}
+:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+button.btn,a.btn,.pill{min-height:40px}
+button.btn.sm{min-height:34px}
+/* Deliveries */
+ol.tl{list-style:none;padding:0;margin:12px 0;display:grid;gap:0}
+ol.tl li{position:relative;padding:0 0 14px 28px;font-size:13.5px;color:var(--soft)}
+ol.tl li::before{content:"";position:absolute;left:6px;top:4px;width:12px;height:12px;border-radius:50%;border:2px solid var(--line2);background:var(--bg)}
+ol.tl li::after{content:"";position:absolute;left:12px;top:18px;bottom:0;width:1px;background:var(--line2)}
+ol.tl li:last-child::after{display:none}
+ol.tl li b{display:block;color:var(--ink);font-weight:600}
+ol.tl li.done::before{background:var(--em);border-color:var(--em)}
+ol.tl li.current::before{border-color:var(--champ);box-shadow:0 0 0 3px rgba(227,193,111,.2)}
+ol.tl li.current b{color:var(--champ)}
+ol.tl li.blocked::before{background:var(--rose);border-color:var(--rose)}
+ol.tl li.blocked b{color:#f2b3bd}
+ol.tl li.skipped,ol.tl li.upcoming{color:var(--muted)}
+ol.tl li.upcoming b,ol.tl li.skipped b{color:var(--muted);font-weight:500}
+ol.tl small{display:block;color:var(--muted);font-size:12px}
+.gift{border:1px solid var(--line2);border-radius:16px;padding:16px 18px;background:linear-gradient(180deg,var(--panel2),var(--panel));margin-bottom:14px}
+.gift h4{font:500 18px "Newsreader",Georgia,serif;margin:4px 0}
+.ev{display:grid;gap:6px;margin:8px 0;padding:0;list-style:none}
+.ev li{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:13px}
+.ev li code{color:var(--champ);word-break:break-all}
+.decide{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;display:grid;gap:10px}
+.badge{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--champ2);color:#1a1407;font-size:11px;font-weight:700;margin-left:6px}
+details.audit summary{cursor:pointer;color:var(--soft);font-size:13px;min-height:32px;display:flex;align-items:center}
+details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:grid;gap:4px;margin-top:6px}
+@media (max-width:640px){
+ h1{font-size:24px}
+ .wrap{padding:0 14px}
+ .hero{padding:18px 0 0;gap:12px}
+ .hero p{font-size:14px}
+ .guard{display:none}
+ a.pill.home{display:none}
+ .banner{font-size:12.5px;padding:9px 12px}
+ .card{padding:16px}
+ .choices{grid-template-columns:1fr}
+ .tablewrap{border:0;overflow:visible}
+ table.stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+ table.stack,table.stack tbody,table.stack tr,table.stack td{display:block;width:100%}
+ table.stack tr{border:1px solid var(--line2);border-radius:14px;margin-bottom:12px;padding:6px 4px;background:var(--panel)}
+ table.stack td{border:0;padding:6px 10px;text-align:left}
+ table.stack td.n{text-align:left}
+ table.stack td[data-label]::before{content:attr(data-label);display:block;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+ .kpis{grid-template-columns:1fr 1fr}
+ aside#drawer{padding:16px}
+ .topin{gap:8px}
+}
+@media (max-width:900px){.hero,.split,.g2,.g3,.needcards{grid-template-columns:1fr}.guard{justify-content:flex-start}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fg,.fg3,.terms{grid-template-columns:1fr}.timeline{grid-template-columns:1fr}.spacer{display:none}}
+/* Donor page */
+.needcard .give{margin-top:14px}
+.needcard .who{font-size:12.5px;color:var(--muted)}
+.tag{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--champ)}
+.status-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:16px}
+.how div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--soft);background:rgba(255,255,255,.015)}
+.how b{display:block;color:var(--ink);margin-bottom:2px}
+@media (max-width:640px){.how{grid-template-columns:1fr}}
+#giveView .choice[aria-checked="true"]{border-color:var(--champ);background:rgba(227,193,111,.08);box-shadow:inset 0 0 0 1px rgba(227,193,111,.25)}
+#giveView .choice[aria-checked="true"] b{color:var(--champ)}
+.choice:disabled{opacity:.5;cursor:not-allowed}
+a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-index:80;background:var(--panel2);color:var(--ink);padding:10px 14px;border-radius:10px;border:1px solid var(--champ)}
+
+.card{margin:18px 0;padding:20px 22px;border:1px solid var(--line2);border-radius:16px;background:var(--panel)}
+.card h2{margin-bottom:8px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0}@media(max-width:640px){.grid2{grid-template-columns:1fr}}
+label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--soft);margin:8px 0}label.check{flex-direction:row;align-items:center}
+input,select{background:var(--bg2);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:10px 12px;font:inherit}
+.row{display:flex;align-items:center;gap:10px}.box{white-space:pre-wrap;word-break:break-all;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg2)}
+dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-top:10px}dl.stat dt{color:var(--muted)}
+</style>
+</head>
+<body>
+
+<header class="top">
+ <div class="wrap topin">
+  <a class="brand" href="/index.html"><img src="/assets/logo-mark.png" alt="" width="30" height="30"><span><b>VeriChar</b><small>Account &amp; Privacy</small></span></a>
+  <span class="spacer"></span>
+  <a class="pill" href="/donate">Give</a><a class="pill" href="/charity">Charity Portal</a><a class="pill" href="/vendor">Vendor</a>
+ </div>
+</header>
+<main class="wrap" id="main" style="max-width:860px">
+ <div class="banner" role="note"><span><b>XRPL Testnet only.</b> Mainnet is disabled. VeriChar is non-custodial: it never holds your XRP, your keys, your passcode, or any biometric data.</span></div>
+ <section class="hero" style="grid-template-columns:1fr"><div>
+  <h1>Account &amp; Privacy Settings</h1>
+  <p><b>Required for charity, vendor and enterprise accounts.</b> Donors never need an account to give; donors who sign in here can add a passcode and 2-step verification if they want. Sign in with your own XRPL wallet, set a passcode, turn on 2-step verification, and keep your release keys (Hybrid ML-KEM-768 + P-256, post-quantum) in a <b>zero-knowledge vault</b>: encrypted on this device before anything is uploaded. VeriChar stores only ciphertext and public keys, so it cannot read or use your keys.</p>
+ </div></section>
+
+ <section class="card" id="signinCard">
+  <h2>1. Sign in with your wallet</h2>
+  <p class="note">Your account is bound to your XRPL wallet. Signing proves you control it; nothing is sent to the ledger and there is no fee.</p>
+  <div class="grid2">
+   <label>Role<select id="role"><option value="donor">Donor</option><option value="charity">Charity</option><option value="vendor">Vendor</option><option value="enterprise">Enterprise</option></select></label>
+   <label>Wallet address<input id="address" autocomplete="off" spellcheck="false" placeholder="r…"></label>
+  </div>
+  <label class="check"><input type="checkbox" id="viaXaman" checked> Sign with Xaman</label>
+  <div class="btns"><button class="btn gold" type="button" id="signinStart">Start sign-in</button></div>
+  <details class="drawer" id="resetBox"><summary>Lost your passcode and your 2-step verification?</summary>
+   <p class="note">Reset with your wallet. Signing a reset statement with this wallet <b>erases</b> this account’s encrypted key vault, passcode, 2-step verification and recovery codes, and signs out every session. You can then set everything up again. Keys in the erased vault are gone for good (VeriChar never had them): gifts locked to them can only be refunded to the donor after their refund window.</p>
+   <label class="check"><input type="checkbox" id="resetConfirm"> I understand this erases my vault and cannot be undone</label>
+   <div class="btns"><button class="btn" type="button" id="resetStart">Reset with my wallet</button></div>
+  </details>
+  <div id="signinManual" hidden>
+   <p class="note">Sign this message (hex) with your wallet:</p><pre class="mono box" id="signMessage"></pre>
+   <div class="grid2"><label>Public key<input id="pubKey" autocomplete="off" spellcheck="false"></label><label>Signature<input id="sig" autocomplete="off" spellcheck="false"></label></div>
+   <div class="btns"><button class="btn gold" type="button" id="signinManualDone">Sign in</button></div>
+  </div>
+  <div id="signinXaman" hidden>
+   <div class="qrbox only-desktop"><img id="xamanQr" alt="QR code: scan with Xaman to sign in" width="180" height="180"></div>
+   <div class="btns"><a class="btn gold" id="xamanLink" rel="noopener noreferrer" href="#">Open Xaman</a><button class="btn" type="button" id="signinXamanDone">I’ve signed</button></div>
+  </div>
+  <div id="signinMsg" aria-live="polite"></div>
+ </section>
+
+ <div id="securityCards" hidden>
+  <section class="card">
+   <div class="row"><h2>Your account</h2><span class="spacer"></span><button class="btn sm" type="button" id="logout">Sign out</button></div>
+   <p class="mono" id="who"></p>
+   <dl class="stat"><dt>Passcode</dt><dd id="stPass"></dd><dt>2-step verification</dt><dd id="stTwo"></dd><dt>Key vault</dt><dd id="stVault"></dd></dl>
+   <div class="msg ok" id="done" hidden>Account security is complete for this tab. Sensitive actions on the Charity Portal, vendor page and enterprise portal will work in this tab for 30 minutes.</div>
+  </section>
+
+  <section class="card">
+   <h2>2. Passcode</h2>
+   <div id="passSet" hidden>
+    <p class="note">At least 8 characters. Your passcode never leaves this device: it is stretched with PBKDF2-SHA-256 (600,000 rounds) here, and VeriChar receives only a one-way verifier.</p>
+    <div class="grid2"><label>New passcode<input type="password" id="pass1" autocomplete="new-password"></label><label>Repeat<input type="password" id="pass2" autocomplete="new-password"></label></div>
+    <div class="btns"><button class="btn gold" type="button" id="passSetBtn">Set passcode</button></div>
+   </div>
+   <div id="passUnlock" hidden>
+    <label>Passcode<input type="password" id="passU" autocomplete="current-password"></label>
+    <div class="btns"><button class="btn gold" type="button" id="passUnlockBtn">Unlock</button></div>
+   </div>
+   <div id="passMsg" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+   <h2>3. 2-step verification (required for charity, vendor and enterprise accounts)</h2>
+   <div id="twoVerify" hidden>
+    <div class="grid2"><label>Method<select id="verifyMethod"><option value="totp">Authenticator app</option><option value="email">Email code</option><option value="sms">SMS code</option><option value="recovery">Recovery code</option></select></label>
+    <label>Code<input id="verifyCode" inputmode="numeric" autocomplete="one-time-code"></label></div>
+    <div class="btns"><button class="btn" type="button" id="verifySend">Send code</button><button class="btn gold" type="button" id="verifyBtn">Verify</button></div>
+    <div id="verifyMsg" aria-live="polite"></div>
+   </div>
+   <div id="twoEnroll" hidden>
+    <p class="note">Add at least one. An authenticator app (6-digit codes every 30 seconds) is the strongest; email and SMS codes expire in 10 minutes.</p>
+    <div class="btns"><button class="btn gold" type="button" id="totpStart">Set up an authenticator app</button></div>
+    <div id="totpBox" hidden>
+     <div class="qrbox"><img id="totpQr" alt="QR code for your authenticator app" width="180" height="180"></div>
+     <p class="note">Or enter this key: <span class="mono" id="totpSecret"></span> · <a id="totpLink" href="#">open in an authenticator app</a></p>
+     <label>6-digit code<input id="totpCode" inputmode="numeric" autocomplete="one-time-code"></label>
+     <div class="btns"><button class="btn gold" type="button" id="totpConfirm">Turn on</button></div>
+    </div>
+    <div id="emailOpt"><label>Email<input id="emailAddr" type="email" autocomplete="email"></label><div class="btns"><button class="btn" type="button" id="emailStart">Send email code</button></div></div>
+    <div id="smsOpt"><label>Mobile number (with country code, e.g. +1…)<input id="phoneNum" type="tel" autocomplete="tel"></label><div class="btns"><button class="btn" type="button" id="smsStart">Send SMS code</button></div></div>
+    <div id="otpConfirmBox" hidden><label>Code<input id="otpCode" inputmode="numeric" autocomplete="one-time-code"></label><div class="btns"><button class="btn gold" type="button" id="otpConfirm">Confirm</button></div></div>
+    <div id="recoBox" class="msg warn" hidden><b>Save these recovery codes now.</b> Each works once if you lose your second factor. They will not be shown again.<ul id="recoList" class="nums"></ul></div>
+    <p class="note">Recovery codes left: <span id="recoLeft">0</span></p>
+    <div class="btns" id="recoRegenRow" hidden><button class="btn sm" type="button" id="recoRegen">Get 10 new recovery codes</button></div>
+    <div id="twoMsg" aria-live="polite"></div>
+   </div>
+  </section>
+
+  <section class="card" id="vaultCard" hidden>
+   <h2>4. Zero-knowledge key vault</h2>
+   <p class="note">Your release key (P-256 + ML-KEM-768 post-quantum hybrid) is made and encrypted on this device with AES-256-GCM. The vault key comes from your passcode and never leaves this device. A passkey (Face ID, fingerprint or device PIN) can also open it on every device where the passkey syncs: the biometric check happens only inside your device.</p>
+   <div id="vaultCreate" hidden>
+    <label>Passcode<input type="password" id="vaultPass" autocomplete="current-password"></label>
+    <div class="btns"><button class="btn gold" type="button" id="vaultCreateBtn">Create my vault</button></div>
+   </div>
+   <div id="vaultHave" hidden>
+    <p id="vaultState" class="note"></p>
+    <div class="grid2"><label>Passcode<input type="password" id="vaultPass2" autocomplete="current-password"></label><span></span></div>
+    <div class="btns"><button class="btn" type="button" id="vaultUnlockPass">Unlock with passcode</button><button class="btn" type="button" id="vaultUnlockPasskey">Unlock with passkey</button></div>
+    <div id="vaultUnlocked" hidden>
+     <div id="passkeyAdd"><label>Passkey name (optional)<input id="passkeyLabel" maxlength="64"></label><div class="btns"><button class="btn gold" type="button" id="passkeyAddBtn">Add a passkey</button></div></div>
+     <div class="btns"><button class="btn" type="button" id="vaultRotate">Rotate my release key</button><button class="btn" type="button" id="vaultLock">Lock</button></div>
+    </div>
+    <details><summary>Change passcode</summary>
+     <div class="grid2"><label>Current passcode<input type="password" id="passOld" autocomplete="current-password"></label><label>New passcode<input type="password" id="passNew" autocomplete="new-password"></label></div>
+     <div class="btns"><button class="btn" type="button" id="passChangeBtn">Change passcode</button></div>
+    </details>
+   </div>
+   <div id="vaultMsg" aria-live="polite"></div>
+  </section>
+ </div>
+
+ <section class="card">
+  <h2>Privacy</h2>
+  <ul class="nums">
+   <li>VeriChar never receives your passcode, private keys, vault key, passkey secret, or any fingerprint or face data (Illinois BIPA: biometrics are checked only by your own device and are never collected, stored, or shared by VeriChar).</li>
+   <li>Stored on VeriChar’s servers: your wallet address and role, a scrypt hash of a passcode-derived verifier, your encrypted 2-step secrets and contact details (AES-256-GCM), one-way hashes of codes, and your vault ciphertext with its public keys.</li>
+   <li>If you forget your passcode and lose every passkey, VeriChar cannot recover your vault. Gifts locked to a lost key can only be refunded to the donor after the refund window opens.</li>
+  </ul>
+  <p class="note"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a></p>
+ </section>
+</main>
+<footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20account">VeriChar@proton.me</a></div></footer>
+
+<!-- No inline script on this page: CSP script-src 'self'. All crypto runs on this device. -->
+<script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
+<script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-69EWXOb0jCBGQxSyM+WaoYOM82Xe/Nnvifyot1R3+ouNAjz1ex0rF9YrEJk5atl8"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-N+efZU6F5Ip3vAdSQnZqWrnH6DtWX1JmKeCV81sswwyGD/+VHMvV4PpfXcuLkuUQ"></script>
+</body>
+</html>

@@ -142,6 +142,7 @@ ol.guide li::marker,ol.nums li::marker{color:var(--champ);font-weight:600}
 ol.guide b{color:var(--ink)}
 .qrbox{display:grid;place-items:center;padding:12px;background:#fff;border-radius:14px;width:max-content;margin:4px 0}
 .qrbox img{display:block;width:220px;height:220px}
+.qrbox svg{display:block;width:200px;height:200px}
 .turnstile{margin-top:12px;min-height:65px}
 .only-mobile{display:none}
 @media (hover:none) and (pointer:coarse){.only-desktop{display:none!important}.only-mobile{display:list-item}}
@@ -259,11 +260,23 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
    </div>
    <label class="f" id="acctWrap">Your XRPL Testnet address <small id="acctHint">Optional with Xaman. Saved on this device so you can follow your gift.</small>
     <input id="acct" autocomplete="off" spellcheck="false" placeholder="r…" inputmode="text"></label>
+   <div class="msg" role="note" id="reserveNote" style="margin-top:14px"><b>Have a little extra XRP ready.</b> While your gift is locked, the XRP Ledger sets aside <b>0.2 XRP</b> of your own wallet as the owner reserve for this escrow (0.2 XRP for each gift that is still locked). It never leaves your wallet and is freed when the gift is paid to the vendor or returned to you. Each transaction also burns a tiny network fee (about 0.00001 XRP): the ledger destroys it, so no one, including VeriChar, receives it. VeriChar charges a 0% platform fee. So your wallet needs the gift amount, plus 0.2 XRP, plus the fee, on top of its base reserve. <a href="https://xrpl.org/docs/concepts/accounts/reserves" target="_blank" rel="noopener noreferrer">About reserves on xrpl.org<span class="sr"> (opens in a new tab)</span></a> · <a href="https://xrpl.org/docs/concepts/transactions/transaction-cost" target="_blank" rel="noopener noreferrer">About network fees<span class="sr"> (opens in a new tab)</span></a></div>
    <div class="btns" style="margin-top:14px"><button class="btn gold big" type="button" id="prepare">Prepare my gift</button></div>
    <p class="note" style="margin-top:10px">The gift is held for you for a few minutes while you sign, so no one else can give the same item at the same time.</p>
    <div id="giveMsg" aria-live="polite"></div>
    <div id="signArea"></div>
   </div>
+ </section>
+
+ <section class="view" id="bioView" hidden aria-labelledby="bioName">
+  <div class="card">
+   <button class="linkbtn" type="button" id="bioBack">← All needs</button>
+   <p class="eyebrow" style="margin-top:10px">Verified charity · Testnet</p>
+   <h2 id="bioName" tabindex="-1">Charity</h2>
+   <div id="bioMsg" aria-live="polite"></div>
+   <div id="bioBody"></div>
+  </div>
+  <div class="needcards" id="bioNeeds" style="margin-top:16px"></div>
  </section>
 
  <section class="view" id="mineView" role="tabpanel" aria-labelledby="tabMine" hidden>
@@ -283,8 +296,13 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
 </main>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20donor">VeriChar@proton.me</a></div></footer>
+<footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20donor">VeriChar@proton.me</a></div></footer>
 
+<!-- The release kit runs on your device: it makes this gift's release lock and seals its secret for this need's vendor and charity (own-oracle model). Source: backend/src/releaseKit.js. -->
+<!-- QR codes for charity pages are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
+<script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
+<script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-69EWXOb0jCBGQxSyM+WaoYOM82Xe/Nnvifyot1R3+ouNAjz1ex0rF9YrEJk5atl8"></script>
 <script id="vc-donate">
 (function () {
   'use strict';
@@ -294,6 +312,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     const override = new URLSearchParams(location.search).get('api');
     if (override && /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(override)) API = override;
   }
+  const DEFAULT_TITLE = document.title;
   const PENDING_KEY = 'verichar.donorGift.v1';
   const ACCOUNT_KEY = 'verichar.donorAccount.v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -308,11 +327,28 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
   const short = (a) => (a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-5) : a || '—');
   const xrpFmt = (s) => { const n = Number(s); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '—'; };
   const ERRORS = {
+    charity_wallet_mismatch: 'Giving to this need is paused: the charity’s release key was not signed by the charity’s current wallet. Nothing was sent. Please choose another need or try again later.',
+    charity_wallet_unavailable: 'Giving to this need is paused until the charity’s wallet is confirmed. Nothing was sent.',
     need_not_found: 'That need was not found. It may have been removed.',
     need_not_open: 'This need is no longer open for gifts.',
     need_already_funded: 'Someone already gave this item. Thank you for looking!',
     need_reserved: 'Another donor is giving this item right now. Please try again in about 15 minutes, or pick another need.',
-    no_release_conditions: 'Giving is paused for a moment while the release keys are refilled. Please try again later.',
+    release_keys_not_registered: 'Giving to this need is paused until its vendor and its charity have both registered their release keys. Nobody could release a gift without them.',
+    invalid_condition: 'Your device could not make the release lock. Please reload the page and try again.',
+    release_kit_wrong_gift: 'The release lock did not match this need. Please reload the page and try again.',
+    release_kit_wrong_key: 'This need\'s release keys changed while you were giving. Please reload the page and try again.',
+    release_kit_envelope_invalid: 'Your device could not seal the release lock. Please reload the page and try again.',
+    release_kit_shares_invalid: 'Your device could not seal the release lock. Please reload the page and try again.',
+    condition_already_used: 'That release lock was already used. Please prepare the gift again (a new lock is made each time).',
+    kit_failed: 'This browser could not make the release lock on your device. Please try a current version of Chrome, Safari, Firefox, or Edge.',
+    tx_mismatch: 'The prepared gift did not match what your device locked, so it was not shown. Please reload the page and try again.',
+    release_key_unverified: 'Giving is paused: this device could not verify that the vendor’s and the charity’s own wallets signed this need’s release keys. Nothing was sent. Please try again later.',
+    release_key_unsigned: 'Giving is paused until the vendor and the charity sign their release keys with their wallets.',
+    release_key_not_post_quantum: 'Giving is paused until the vendor and the charity register post-quantum release keys.',
+    screening_unavailable: 'Giving is paused while sanctions and charity-status screening data is unavailable. Please try again later.',
+    screening_stale: 'Giving is paused while sanctions and charity-status screening data is being refreshed. Please try again later.',
+    donor_screening_hit: 'This wallet cannot give through VeriChar.',
+    vendor_screening_hit: 'Giving to this need is paused for a compliance review.',
     xaman_not_configured: 'Xaman is not available right now. Choose “Another wallet”.',
     xaman_unavailable: 'Xaman did not answer. Please try again, or choose “Another wallet”.',
     invalid_account: 'That does not look like an XRPL address (it starts with r).',
@@ -361,7 +397,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     const needs = which === 'needs';
     $('#tabNeeds').setAttribute('aria-selected', String(needs)); $('#tabNeeds').tabIndex = needs ? 0 : -1;
     $('#tabMine').setAttribute('aria-selected', String(!needs)); $('#tabMine').tabIndex = needs ? -1 : 0;
-    $('#needsView').hidden = !needs; $('#mineView').hidden = needs; $('#giveView').hidden = true;
+    $('#needsView').hidden = !needs; $('#mineView').hidden = needs; $('#giveView').hidden = true; $('#bioView').hidden = true;
   }
   $('#tabNeeds').addEventListener('click', () => selectTab('needs'));
   $('#tabMine').addEventListener('click', () => { selectTab('mine'); const a = store.get(ACCOUNT_KEY); if (a && !$('#mineAcct').value) { $('#mineAcct').value = a; loadMine(a); } });
@@ -374,15 +410,16 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
   // ---------------------------------------------------------------- needs
   let needs = [];
   let giving = { xaman: false, manual: true, available: false };
+  let network = 'testnet';
   let current = null;
   let method = 'xaman';
 
   function needCard(n) {
-    const why = n.funded ? 'Already given — thank you!' : (!giving.available ? 'Giving is paused for a moment.' : '');
+    const why = n.funded ? 'Already given — thank you!' : (!giving.available || n.givingPausedReason ? (ERRORS[n.givingPausedReason] && /^charity_wallet_/.test(n.givingPausedReason) ? ERRORS[n.givingPausedReason] : 'Giving is paused until this need\'s vendor and charity have both registered their release keys.') : '');
     return `<article class="needcard" aria-labelledby="n-${esc(n.id)}">
       <span class="chip cy">Testnet</span> <span class="chip ch">Gift tag <span class="tag">${esc(n.destinationTag)}</span></span>
       <h4 id="n-${esc(n.id)}">${esc(n.quantity)} × ${esc(n.item)}</h4>
-      <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · delivered by ${esc(n.vendor.name)}</p>
+      <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · delivered by ${esc(n.vendor.name)}${n.charity && n.charity.id ? ` · <a href="/donate?charity=${esc(n.charity.id)}" data-bio="${esc(n.charity.id)}">About this charity<span class="sr">: ${esc(n.charity.name || '')}</span></a>` : ''}</p>
       ${n.description ? `<p>${esc(n.description)}</p>` : ''}
       <div class="amt">${xrpFmt(n.totalXrp)}</div>
       <div class="meta"><span class="chip">Refund window: ${esc(n.cancelAfterDays)} days</span><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span></div>
@@ -395,11 +432,14 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     if (!r.ok) { $('#needList').innerHTML = ''; return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status)); }
     needs = r.body.needs || [];
     giving = r.body.giving || giving;
+    if (r.body.network === 'testnet' || r.body.network === 'mainnet') network = r.body.network;
     showMsg($('#needsMsg'), '', '');
     $('#needList').innerHTML = needs.length ? needs.map(needCard).join('') : '<div class="empty"><b>No open needs right now</b>Please check back soon.</div>';
     return undefined;
   }
   $('#needList').addEventListener('click', (e) => {
+    const bio = e.target.closest('[data-bio]');
+    if (bio) { e.preventDefault(); history.pushState(null, '', '/donate?charity=' + bio.getAttribute('data-bio')); openBio(bio.getAttribute('data-bio')); return; }
     const b = e.target.closest('[data-give]');
     if (b) openGive(b.getAttribute('data-give'));
   });
@@ -421,7 +461,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
   function openGive(id) {
     current = needs.find((n) => n.id === id);
     if (!current) return;
-    $('#needsView').hidden = true; $('#mineView').hidden = true; $('#giveView').hidden = false;
+    $('#needsView').hidden = true; $('#mineView').hidden = true; $('#bioView').hidden = true; $('#giveView').hidden = false;
     $('#giveNeed').innerHTML = `<p class="note">For ${esc(current.charity && current.charity.name ? current.charity.name : 'a verified charity')}</p>
       <h3 style="margin-top:4px">${esc(current.quantity)} × ${esc(current.item)} · ${xrpFmt(current.totalXrp)}</h3>
       <div class="terms"><div><span>Paid only to</span><b>${esc(current.vendor.name)}</b><small class="note mono">${esc(short(current.vendor.address))}</small></div>
@@ -441,30 +481,81 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     const account = $('#acct').value.trim();
     if (account && !CLASSIC_RE.test(account)) return showMsg($('#giveMsg'), 'err', ERRORS.invalid_account);
     if (method === 'manual' && !account) return showMsg($('#giveMsg'), 'err', 'Enter the address of the wallet that will sign.');
+    const keys = current.releaseKeys || {};
+    if (!giving.available || !keys.vendor || !keys.charity) return showMsg($('#giveMsg'), 'err', ERRORS.release_keys_not_registered);
+    // H2 follow-up: newer APIs list the charity's linked wallet (charity.walletAddress). When it is
+    // there, the charity's release key must be signed by exactly that wallet; older APIs leave it
+    // out, and the signature check below still runs.
+    const charityWallet = current.charity && typeof current.charity.walletAddress === 'string' && CLASSIC_RE.test(current.charity.walletAddress) ? current.charity.walletAddress : null;
+    if (current.charity && 'walletAddress' in current.charity && !charityWallet) return showMsg($('#giveMsg'), 'err', ERRORS.charity_wallet_unavailable);
+    if (charityWallet && keys.charity.signerAddress !== charityWallet) return showMsg($('#giveMsg'), 'err', ERRORS.charity_wallet_mismatch);
     $('#prepare').disabled = true;
-    const r = await api(`/v1/donor/needs/${current.id}/gifts`, { method: 'POST', body: account ? { method, account } : { method } });
+    showMsg($('#giveMsg'), 'warn', 'Making your gift’s release lock on this device…');
+    // The release lock is made HERE, on the donor's device. Only the condition, the sealed
+    // envelope, and the two shares (one locked to the vendor's key, one to the charity's) are sent.
+    let kit;
+    try {
+      // H2: this device checks that the vendor's wallet and the charity's wallet really signed
+      // these release keys (XRPL signature or Xaman SignIn), so no one in the middle, including
+      // a compromised VeriChar server, can swap in a key of its own. M1: when both keys are
+      // hybrid, each share is wrapped with ML-KEM-768 + P-256 (post-quantum hybrid).
+      kit = await window.VeriCharReleaseKit.createVerifiedReleaseKit({
+        need: { id: current.id, vendorAddress: current.vendor.address, destinationTag: current.destinationTag, totalDrops: current.totalDrops },
+        keys: { vendor: keys.vendor, charity: keys.charity },
+        network,
+        requirePostQuantum: Boolean(giving.postQuantumRequired),
+      });
+    } catch (e) {
+      $('#prepare').disabled = false;
+      return showMsg($('#giveMsg'), 'err', e && /release_key_unverified/.test(String(e.message)) ? ERRORS.release_key_unverified : ERRORS.kit_failed);
+    }
+    // The verified signer of the charity key must be the listed charity wallet (when listed).
+    if (charityWallet && (!kit.verifiedKeys || !kit.verifiedKeys.charity || kit.verifiedKeys.charity.address !== charityWallet)) {
+      $('#prepare').disabled = false;
+      return showMsg($('#giveMsg'), 'err', ERRORS.charity_wallet_mismatch);
+    }
+    const body = { method, condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares };
+    if (account) body.account = account;
+    const r = await api(`/v1/donor/needs/${current.id}/gifts`, { method: 'POST', body });
     $('#prepare').disabled = false;
     if (!r.ok) return showMsg($('#giveMsg'), 'err', errorText(r.body, r.status));
+    // Check what came back before showing it: it must lock exactly this need, with this device's condition.
+    const t = r.body.unsignedTx || {};
+    if (t.TransactionType !== 'EscrowCreate' || t.Condition !== kit.condition || t.Destination !== current.vendor.address
+      || t.DestinationTag !== current.destinationTag || t.Amount !== String(current.totalDrops)) return showMsg($('#giveMsg'), 'err', ERRORS.tx_mismatch);
     if (account) store.set(ACCOUNT_KEY, account);
-    const pending = { giftId: r.body.gift.id, needId: current.id, method, heldUntil: r.body.gift.heldUntil, account: account || null, xaman: r.body.xaman || null, unsignedTx: r.body.unsignedTx, title: `${current.quantity} × ${current.item}` };
+    const lock = { condition: kit.condition, parties: [{ name: `Vendor: ${current.vendor.name}`, keyId: keys.vendor.keyId }, { name: `Charity: ${current.charity && current.charity.name ? current.charity.name : 'the charity'}`, keyId: keys.charity.keyId }], kitUrl: r.body.releaseKit && r.body.releaseKit.url };
+    const pending = { giftId: r.body.gift.id, needId: current.id, method, heldUntil: r.body.gift.heldUntil, account: account || null, xaman: r.body.xaman || null, unsignedTx: r.body.unsignedTx, title: `${current.quantity} × ${current.item}`, lock };
     store.set(PENDING_KEY, pending);
     showMsg($('#giveMsg'), '', '');
     renderSign(pending);
     return undefined;
   });
 
+  function lockHtml(p) {
+    if (!p.lock) return '';
+    const who = (p.lock.parties || []).map((o) => `<li><b>${esc(o.name)}</b> <span class="note mono">key ${esc(String(o.keyId).slice(0, 16))}…</span></li>`).join('');
+    return `<div class="step lockbox" style="margin-top:14px"><div class="h4"><i>✓</i>Release lock made on this device</div>
+      <p class="note">This device just made your gift’s release lock. Its secret was sealed and split between this need’s vendor and charity (each piece locked with post-quantum Hybrid ML-KEM-768 + P-256 encryption) before anything was sent. VeriChar received only the lock and sealed pieces it cannot open. The vendor must prove delivery and the charity must confirm it before the vendor is paid; if that does not happen, you can take your gift back when the refund window opens.</p>
+      <ul class="nums">${who}</ul>
+      <p class="note mono" style="word-break:break-all">Lock: ${esc(p.lock.condition)}</p>
+      ${p.lock.kitUrl ? `<p class="note"><a href="${esc(API + p.lock.kitUrl)}" target="_blank" rel="noopener noreferrer">See the sealed release kit (public)<span class="sr"> (opens in a new tab)</span></a></p>` : ''}</div>`;
+  }
+
   function renderSign(p) {
     const held = `<p class="note">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {
-      $('#signArea').innerHTML = `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
+      $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
         <ol class="nums"><li class="only-desktop">Scan this code with the Xaman app on your phone.</li><li class="only-mobile">Tap “Open Xaman”.</li><li>Check the amount, the vendor, and the gift tag, then slide to sign. Xaman sends it to the ledger from your phone.</li></ol>
         <div class="qrbox only-desktop"><img src="${esc(p.xaman.qrUrl)}" alt="QR code: scan with Xaman to sign your gift"></div>
-        <div class="btns"><a class="btn gold big" href="${esc(p.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="finishBtn">I’ve signed, continue</button></div>${held}</div>
+        <div class="btns"><a class="btn gold big" href="${esc(p.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="finishBtn">I’ve signed, continue</button></div>${held}
+        <p class="note">This page moves on by itself as soon as you sign. Xaman is set to the XRPL Testnet for this gift.</p></div>
         <div id="finishMsg" aria-live="polite"></div>`;
+      watchXaman(p);
     } else {
       const json = JSON.stringify(p.unsignedTx, null, 2);
-      $('#signArea').innerHTML = `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in your wallet</div>
-        <p class="note">Load these details into your wallet, check them, then sign and submit. Your wallet fills in the fee and sequence. Please submit before ledger ${esc(p.unsignedTx.LastLedgerSequence)} (about 15 minutes).</p>
+      $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in your wallet</div>
+        <p class="note">Load these details into your wallet, check them, then sign and submit. Your wallet fills in the fee and sequence. Please submit before ledger ${esc(p.unsignedTx.LastLedgerSequence)} (about 15 minutes). Keep the Condition exactly as shown: it is the lock this device made, and the gift only counts with it.</p>
         <pre class="hash" id="txJson" tabindex="0" aria-label="Unsigned gift transaction">${esc(json)}</pre>
         <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="copyTx">Copy</button><button class="btn sm" type="button" id="dlTx">Download file</button></div>${held}</div>
         <div class="step"><div class="h4"><i>2</i>Paste the transaction ID</div>
@@ -476,6 +567,66 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     }
     $('#finishBtn').addEventListener('click', () => finish(p, {}));
   }
+
+  // Xaman's read-only status socket (wss://xumm.app, allowed by the site CSP) tells this page
+  // when the gift was signed, so the donor does not have to come back and tap anything. The
+  // ledger is still the only source of truth: finish() asks VeriChar to read it.
+  let xamanWs = null;
+  function watchXaman(p) {
+    if (xamanWs) { try { xamanWs.close(); } catch (e) { /* closed */ } xamanWs = null; }
+    const url = p.xaman && p.xaman.websocketUrl;
+    if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') return;
+    let ws;
+    try { ws = new WebSocket(url); } catch (e) { return; }
+    xamanWs = ws;
+    ws.onmessage = (ev) => {
+      let m = null;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m || typeof m !== 'object') return;
+      if (m.opened === true) showMsg($('#finishMsg') || $('#giveMsg'), 'warn', 'Opened in Xaman. Check the amount, the vendor, and the gift tag, then slide to sign.');
+      if (m.expired === true) { ws.close(); showMsg($('#finishMsg') || $('#giveMsg'), 'err', STATE_TEXT.expired); }
+      if (typeof m.signed === 'boolean') { ws.close(); if (document.body.contains($('#finishBtn'))) finish(p, { attempts: 6 }); }
+    };
+    ws.onclose = () => { if (xamanWs === ws) xamanWs = null; };
+  }
+
+  // ---------------------------------------------------------------- charity page
+  // /donate?charity=<id>: who the charity is, where it works (area only when it asked for that,
+  // for example a domestic violence shelter), a Google Maps link, a QR code to share this page
+  // (drawn on this device), and its open needs.
+  function qrSvg(text) {
+    if (typeof window.qrcode !== 'function') return '';
+    try {
+      const q = window.qrcode(0, 'M'); q.addData(text); q.make();
+      return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true, alt: { text: 'QR code that opens this charity page' } });
+    } catch (e) { return ''; }
+  }
+  async function openBio(id) {
+    $('#needsView').hidden = true; $('#mineView').hidden = true; $('#giveView').hidden = true; $('#bioView').hidden = false;
+    $('#bioBody').innerHTML = '<div class="empty"><b>Loading…</b></div>'; $('#bioNeeds').innerHTML = ''; showMsg($('#bioMsg'), '', '');
+    const r = await api('/v1/public/charities/' + encodeURIComponent(id));
+    if (!r.ok) { $('#bioBody').innerHTML = ''; $('#bioName').textContent = 'Charity'; return showMsg($('#bioMsg'), 'err', r.status === 404 ? 'This charity page was not found. The charity may not be listed right now.' : errorText(r.body, r.status)); }
+    const c = r.body.charity;
+    const pageUrl = location.origin + c.pagePath;
+    $('#bioName').textContent = c.name || 'Verified charity';
+    document.title = (c.name || 'Charity') + ' · VeriChar';
+    const loc = c.location;
+    const where = loc ? `<p class="note"><b>Where</b> ${esc(loc.place)}${loc.areaOnly ? ' <span class="chip">Area only</span><br><small>This charity keeps its exact address private for the safety of the people it serves.</small>' : ''}</p>` : '';
+    const map = c.mapsUrl ? `<a class="btn" href="${esc(c.mapsUrl)}" target="_blank" rel="noopener noreferrer">${loc && loc.areaOnly ? 'See the area on Google Maps' : 'Open in Google Maps'}<span class="sr"> (opens in a new tab)</span></a>` : '';
+    const svg = qrSvg(pageUrl);
+    $('#bioBody').innerHTML = `${c.summary ? `<p>${esc(c.summary)}</p>` : ''}${c.about ? `<p>${esc(c.about)}</p>` : ''}${where}
+      ${c.website ? `<p class="note"><a href="${esc(c.website)}" target="_blank" rel="noopener noreferrer">${esc(c.website)}<span class="sr"> (opens in a new tab)</span></a></p>` : ''}
+      <div class="btns" style="margin-top:10px">${map}<button class="btn" type="button" id="bioCopy">Copy page link</button></div>
+      ${svg ? `<figure style="margin:16px 0 0"><div class="qrbox">${svg}</div><figcaption class="note">Scan to open this page. Print it or share it.</figcaption></figure>` : ''}`;
+    $('#bioCopy').addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(pageUrl).then(() => toast('Link copied'), () => toast('Copy failed: ' + pageUrl)); });
+    if (!needs.length) await loadNeeds();
+    const mineNeeds = needs.filter((n) => n.charity && n.charity.id === c.id);
+    $('#bioNeeds').innerHTML = mineNeeds.length ? mineNeeds.map(needCard).join('') : '<div class="empty"><b>No open needs right now</b>Please check back soon.</div>';
+    $('#bioName').focus();
+    return undefined;
+  }
+  $('#bioBack').addEventListener('click', () => { history.pushState(null, '', location.pathname); document.title = DEFAULT_TITLE; selectTab('needs'); });
+  $('#bioNeeds').addEventListener('click', (e) => { const b = e.target.closest('[data-give]'); if (b) openGive(b.getAttribute('data-give')); });
 
   function download(name, text) {
     const a = document.createElement('a');
@@ -588,7 +739,13 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
   const params = new URLSearchParams(location.search);
   const back = params.get('gift');
   const acctParam = params.get('account');
+  const charityParam = params.get('charity');
+  window.addEventListener('popstate', () => {
+    const c = new URLSearchParams(location.search).get('charity');
+    if (c && UUID_RE.test(c)) openBio(c.toLowerCase()); else { document.title = DEFAULT_TITLE; selectTab('needs'); }
+  });
   loadNeeds().then(() => {
+    if (charityParam && UUID_RE.test(charityParam)) { openBio(charityParam.toLowerCase()); return; }
     const p = store.get(PENDING_KEY);
     if (back && UUID_RE.test(back)) {
       history.replaceState(null, '', location.pathname);

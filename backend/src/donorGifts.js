@@ -12,8 +12,10 @@
  *   Destination    the need's vendor (funds can only go there, or back to the donor)
  *   DestinationTag the need's own tag: the required link between a gift and one need
  *   Amount         the need's total, in drops (XRP only)
- *   Condition      a PREIMAGE-SHA-256 condition from the release condition pool; the
- *                  fulfillment stays sealed with the release key holders
+ *   Condition      the PREIMAGE-SHA-256 condition the donor's own device made for this
+ *                  gift (releaseKit.js); the fulfillment was sealed on that device and its
+ *                  key split 2-of-2 between the need's vendor key and charity key
+ *                  (own-oracle model) before anything was sent
  *   CancelAfter    now + the need's refund window; after it anyone may return the gift to
  *                  the donor with EscrowCancel
  *   Memos          one verichar/need memo with the need's public id (needMemo.js)
@@ -25,19 +27,18 @@
  *   https://docs.xaman.dev/concepts/payloads-sign-requests/networks
  */
 
+const { NETWORK, NETWORK_CONFIG } = require('./config');
 const xrpl = require('xrpl');
 const { isPreimageSha256Condition } = require('./condition');
 const { buildNeedMemo } = require('./needMemo');
 
-const EXPLORER_TX = 'https://testnet.xrpl.org/transactions/';
+const EXPLORER_TX = `${NETWORK_CONFIG.explorer}transactions/`;
 const RESERVATION_SECONDS = 15 * 60;
 // About 15 minutes of ledgers (validated ledgers close every 3-5 seconds) for a manual
 // transaction: after LastLedgerSequence it can never be included.
 // https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission
 const MANUAL_LEDGER_WINDOW = 250;
 const XAMAN_EXPIRE_MINUTES = 10;
-const MAX_UPLOAD_CONDITIONS = 500;
-const BATCH_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 
 /**
  * Unsigned EscrowCreate for one need. `account` is optional: Xaman fills in the signer.
@@ -74,10 +75,10 @@ function buildDonorEscrowCreate({ need, condition, account = null, nowMs = Date.
 function xamanTxPayloadBody(txjson, { returnUrl, instruction, kind }) {
   const body = {
     txjson,
-    options: { submit: true, expire: XAMAN_EXPIRE_MINUTES, force_network: 'TESTNET' },
+    options: { submit: true, expire: XAMAN_EXPIRE_MINUTES, force_network: NETWORK_CONFIG.xamanNetwork },
     custom_meta: {
       instruction,
-      blob: { verichar: { network: 'testnet', kind, signed_by_verichar: false, custody: 'none' } },
+      blob: { verichar: { network: NETWORK, kind, signed_by_verichar: false, custody: 'none' } },
     },
   };
   if (returnUrl) body.options.return_url = { app: returnUrl, web: returnUrl };
@@ -91,7 +92,7 @@ function xamanTxPayloadBody(txjson, { returnUrl, instruction, kind }) {
 function refundPackage(escrow, nowMs = Date.now()) {
   const opensAt = new Date(xrpl.rippleTimeToUnixTime(escrow.cancelAfter)).toISOString();
   const open = xrpl.unixTimeToRippleTime(nowMs) > escrow.cancelAfter;
-  const base = { network: 'testnet', refund_window_opens_at: opensAt, available: open && escrow.status === 'funded' };
+  const base = { network: NETWORK, refund_window_opens_at: opensAt, available: open && escrow.status === 'funded' };
   if (!base.available) return base;
   const tx = { TransactionType: 'EscrowCancel', Account: escrow.owner, Owner: escrow.owner, OfferSequence: escrow.sequence };
   xrpl.validate({ ...tx });
@@ -104,32 +105,14 @@ function refundPackage(escrow, nowMs = Date.now()) {
   };
 }
 
-/** Validate an upload of public release conditions (never fulfillments). */
-function validateConditionUpload(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'invalid_body' };
-  const keys = Object.keys(body);
-  if (keys.some((k) => !['batchId', 'conditions'].includes(k))) return { error: 'unknown_field' };
-  if (typeof body.batchId !== 'string' || !BATCH_ID_RE.test(body.batchId)) return { error: 'invalid_batch_id' };
-  if (!Array.isArray(body.conditions) || body.conditions.length < 1 || body.conditions.length > MAX_UPLOAD_CONDITIONS) return { error: 'invalid_conditions' };
-  const conditions = [];
-  for (const c of body.conditions) {
-    if (typeof c !== 'string' || !isPreimageSha256Condition(c)) return { error: 'invalid_condition' };
-    conditions.push(c.toUpperCase());
-  }
-  if (new Set(conditions).size !== conditions.length) return { error: 'duplicate_condition' };
-  return { batchId: body.batchId, conditions };
-}
-
 const explorerTx = (hash) => (hash ? `${EXPLORER_TX}${hash}` : null);
 
 module.exports = {
   RESERVATION_SECONDS,
   MANUAL_LEDGER_WINDOW,
   XAMAN_EXPIRE_MINUTES,
-  MAX_UPLOAD_CONDITIONS,
   buildDonorEscrowCreate,
   xamanTxPayloadBody,
   refundPackage,
-  validateConditionUpload,
   explorerTx,
 };

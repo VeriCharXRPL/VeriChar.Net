@@ -1,0 +1,606 @@
+'use strict';
+
+/**
+ * Account & Privacy Settings API (every role: vendor, charity, enterprise, donor), December
+ * 2026 hardening pass. Mounted by api.js under /v1/account/. Zero custody, zero knowledge:
+ * see accountSecurity.js. Every body is checked for forbidden fields (passcode, private keys,
+ * seeds, vault keys, PRF outputs, biometric / attestation data) and refused with
+ * 400 forbidden_field before anything else happens.
+ *
+ *   POST /v1/account/signin/challenge  { role, address, via? }   statement to sign with the account's XRPL wallet
+ *   POST /v1/account/signin/finish     { challengeId, publicKey, signature } | { challengeId, requestSecret } (Xaman)
+ *   GET  /v1/account/security          enrollment status (passcode, 2FA methods, vault metadata)
+ *   GET  /v1/account/passcode/kdf      the PUBLIC KDF parameters (salt, iterations) to derive locally
+ *   POST /v1/account/passcode          { authVerifier, kdf, currentAuthVerifier? } set, or change while no vault exists
+ *   POST /v1/account/passcode/rotate   { currentAuthVerifier, authVerifier, kdf, record, expectedVersion }
+ *        change the passcode AND store the vault re-wrapped under it in ONE atomic step
+ *        (keyVault.changePasscode output); required once a vault exists, so the verifier and
+ *        the vault's passcode slot can never disagree. Signs out the account's other sessions.
+ *   POST /v1/account/passcode/verify   { authVerifier }
+ *   POST /v1/account/2fa/totp/enroll   -> { secret, otpauthUri }
+ *   POST /v1/account/2fa/totp/confirm  { code } -> { recoveryCodes? }
+ *   POST /v1/account/2fa/email/enroll  { email } -> { challengeId }
+ *   POST /v1/account/2fa/sms/enroll    { phone } -> { challengeId }
+ *   POST /v1/account/2fa/confirm       { challengeId, code } -> { recoveryCodes? }
+ *   POST /v1/account/2fa/send          { method: 'email' | 'sms' } -> { challengeId }
+ *   POST /v1/account/2fa/verify        { method: 'totp' | 'email' | 'sms' | 'recovery', code, challengeId? }
+ *   GET  /v1/account/vault             the client-encrypted vault record (passcode + 2FA verified)
+ *   POST /v1/account/vault             { record, expectedVersion } create / update
+ *   POST /v1/account/vault/rotate      { record, expectedVersion } keyVersion must go up by exactly 1
+ *   POST /v1/account/2fa/recovery-codes  (full session) replace all recovery codes with 10 fresh ones
+ *   POST /v1/account/reset/challenge   { role, address, via? }   wallet-signed recovery statement
+ *   POST /v1/account/reset/finish      { challengeId, confirm: 'ERASE', publicKey, signature } | { ..., requestSecret }
+ *        erases the vault, passcode, 2FA and recovery codes and revokes every session, so losing
+ *        both the passcode and the second factor never locks a wallet out of its account. The
+ *        wallet stays the root of trust; keys in the erased vault are gone (VeriChar never had
+ *        them), so gifts locked to them can only be refunded after their refund window.
+ *   POST /v1/account/session/logout
+ *
+ * Session levels: wallet (signed the sign-in statement) -> passcode verified -> second factor
+ * verified ("full"). The vault and every sensitive key / release step need a full session.
+ * Step-up ("fresh"): the charity's release confirmation (delivery confirm and the charity-half
+ * step) also needs the session to have proved the passcode or a second factor within the last
+ * STEP_UP_TTL_MS (the page asks for slide-to-confirm, then a device unlock and a passcode /
+ * code re-check: POST /v1/account/passcode/verify or /v1/account/2fa/verify on a full
+ * session). Anything older is refused with 403 step_up_required.
+ * Sessions are Bearer tokens the browser keeps in sessionStorage (this tab only, cleared when
+ * the tab closes; never localStorage), with a 30-minute lifetime; only
+ * their SHA-256 is stored. Other routes (charity portal key registration and charity half,
+ * Xaman key registration) take the same token in the X-VeriChar-Account-Session header when
+ * ACCOUNT_SECURITY_ENFORCED=true (requireFullSession below).
+ */
+
+const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
+const { NETWORK } = require('./config');
+const sec = require('./accountSecurity');
+const partyKeys = require('./partyKeys');
+const { canonicalize } = require('./releaseKit');
+const { createSlidingWindow } = require('./securityHeaders');
+const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
+
+const SESSION_TTL_MS = 30 * 60_000;
+const STEP_UP_TTL_MS = 5 * 60_000;
+const CHALLENGE_TTL_MS = 5 * 60_000;
+const OTP_SENDS_PER_WINDOW = 3;
+const OTP_WINDOW_MS = 10 * 60_000;
+const SIGNIN_MEMO_TYPE = 'verichar/account-signin';
+const RESET_MEMO_TYPE = 'verichar/account-reset';
+const RESET_EFFECT = 'Erase this VeriChar account security: encrypted key vault, passcode, 2-step verification and recovery codes; sign out every session.';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const sha256 = (v) => createHash('sha256').update(v).digest('hex');
+
+function createAccountSecurityRoutes({
+  sendJson,
+  readBody,
+  store,
+  applicationDataKey = null,
+  emailSender = null,
+  smsSender = null,
+  xamanClient = null,
+  now = Date.now,
+  domain = 'verichar.net',
+  production = false,
+}) {
+  const limiter = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
+  const challenges = new Map();
+  const secretKey = () => sec.deriveAccountSecurityKey(applicationDataKey);
+  const err = (response, code, status = 400, extra = {}) => sendJson(response, status, { error: code, ...extra });
+
+  function prune(nowMs) {
+    for (const [id, c] of challenges) if (c.expiresAtMs <= nowMs) challenges.delete(id);
+    while (challenges.size > 2000) challenges.delete(challenges.keys().next().value);
+  }
+
+  async function readSafeBody(request, response) {
+    const body = await readBody(request);
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) { err(response, 'invalid_json'); return null; }
+    try { sec.assertZeroKnowledgeBody(body); } catch (e) { err(response, 'forbidden_field', 400, { fields: e.fields, note: 'VeriChar never receives passcodes, private keys, seeds, vault keys or biometric data.' }); return null; }
+    return body;
+  }
+  const onlyFields = (body, allowed) => Object.keys(body).every((k) => allowed.includes(k));
+
+  // ---------- sessions ----------
+  function bearer(request, header = 'authorization') {
+    const raw = String(request.headers[header] || '');
+    const m = header === 'authorization' ? /^Bearer\s+(vcas_[0-9a-f]{64})$/.exec(raw) : /^(vcas_[0-9a-f]{64})$/.exec(raw.trim());
+    return m ? m[1] : null;
+  }
+  async function loadSession(token) {
+    if (!token) return null;
+    const s = await store.getSession(sha256(token));
+    if (!s || s.revokedAt || Date.parse(s.expiresAt) <= now()) return null;
+    const account = await store.getAccountById(s.accountId);
+    return account ? { session: s, account, tokenHash: sha256(token) } : null;
+  }
+  async function requireSession(request, response, level = 'wallet') {
+    const ctx = await loadSession(bearer(request));
+    if (!ctx) { err(response, 'account_session_required', 401); return null; }
+    if ((level === 'passcode' || level === 'full') && !ctx.session.passcodeOk) { err(response, 'passcode_verification_required', 403); return null; }
+    if (level === 'full' && !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
+    return ctx;
+  }
+  /**
+   * For other route modules: a FULL session (passcode + second factor) for exactly this role
+   * and address, from the X-VeriChar-Account-Session header. Returns ctx, or null after answering.
+   */
+  async function requireFullSession(request, response, { role, address, fresh = false }) {
+    const ctx = await loadSession(bearer(request, 'x-verichar-account-session'));
+    if (!ctx) { err(response, 'account_security_required', 403, { note: 'Open Account & Privacy Settings: set your passcode, turn on 2-step verification, and unlock.' }); return null; }
+    if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
+    if (ctx.account.role !== role || ctx.account.address !== address) { err(response, 'account_mismatch', 403, { expectedRole: role }); return null; }
+    if (fresh && !stepUpFresh(ctx.session)) {
+      err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Slide to confirm, unlock this device, and re-check your passcode or 2-step code, then try again.' });
+      return null;
+    }
+    return ctx;
+  }
+  /**
+   * Same gate where the route has no wallet of its own to match (enterprise portal actions):
+   * a FULL session for this role, whichever wallet signed in.
+   */
+  async function requireRoleSession(request, response, { role }) {
+    const ctx = await loadSession(bearer(request, 'x-verichar-account-session'));
+    if (!ctx) { err(response, 'account_security_required', 403, { note: 'Open Account & Privacy Settings: set your passcode, turn on 2-step verification, and unlock.' }); return null; }
+    if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
+    if (ctx.account.role !== role) { err(response, 'account_mismatch', 403, { expectedRole: role }); return null; }
+    return ctx;
+  }
+  /** A full session that proved the passcode or a second factor within STEP_UP_TTL_MS. */
+  function stepUpFresh(session) {
+    const at = session && session.steppedUpAt ? Date.parse(session.steppedUpAt) : NaN;
+    const nowMs = now();
+    return Boolean(session && session.passcodeOk && session.secondFactorOk) && Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= STEP_UP_TTL_MS;
+  }
+
+  const secondFactorEnabled = (a) => Boolean(a.totpEnabledAt || a.emailVerifiedAt || a.phoneVerifiedAt);
+  async function statusView(account) {
+    const vault = await store.getVault(account.id);
+    const k = applicationDataKey ? secretKey() : null;
+    let email = null; let phone = null;
+    try { if (k && account.emailEnc) email = sec.maskEmail(sec.openSecret(k, account.emailEnc, account.id + ':email')); } catch { email = null; }
+    try { if (k && account.phoneEnc) phone = sec.maskPhone(sec.openSecret(k, account.phoneEnc, account.id + ':phone')); } catch { phone = null; }
+    return {
+      network: NETWORK,
+      account: { id: account.id, role: account.role, address: account.address },
+      passcode: { set: Boolean(account.passcodeVerifier), setAt: account.passcodeSetAt, lockedUntil: account.lockedUntil },
+      secondFactor: {
+        required: sec.secondFactorRequired(account.role),
+        enabled: secondFactorEnabled(account),
+        totp: Boolean(account.totpEnabledAt),
+        email: account.emailVerifiedAt ? email || true : false,
+        sms: account.phoneVerifiedAt ? phone || true : false,
+        smsAvailable: Boolean(smsSender),
+        emailAvailable: Boolean(emailSender),
+        recoveryCodesLeft: (account.recoveryCodeHashes || []).length,
+      },
+      vault: vault ? { present: true, vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt,
+        keyId: vault.record.publicKeys.keyId, passkeys: vault.record.slots.filter((s) => s.kind === 'webauthn_prf').length } : { present: false },
+      zeroKnowledge: 'VeriChar stores only ciphertext, a scrypt hash of a passcode-derived verifier, and public key metadata. It never receives your passcode, your keys, or biometric data.',
+    };
+  }
+
+  // ---------- sign-in with the account's XRPL wallet ----------
+  async function handleChallenge(request, response, purpose = 'signin') {
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['role', 'address', 'via'])) return err(response, 'unknown_field');
+    let role; let address;
+    try { role = sec.normalizeRole(body.role); address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); }
+    if (!limiter.hit(purpose + ':' + address, purpose === 'reset' ? 5 : 10).allowed) return err(response, 'rate_limited', 429);
+    const nowMs = now();
+    prune(nowMs);
+    const statement = {
+      address, domain, expiresAt: new Date(nowMs + CHALLENGE_TTL_MS).toISOString(), issuedAt: new Date(nowMs).toISOString(),
+      kind: purpose === 'reset' ? RESET_MEMO_TYPE : SIGNIN_MEMO_TYPE, network: NETWORK, nonce: randomBytes(16).toString('hex'), role, v: 1,
+      ...(purpose === 'reset' ? { effect: RESET_EFFECT } : {}),
+    };
+    const id = randomUUID();
+    const rec = { purpose, statement, message: canonicalize(statement), expiresAtMs: nowMs + CHALLENGE_TTL_MS };
+    const out = { network: NETWORK, challengeId: id, statement, message: rec.message, messageHex: partyKeys.messageHex(statement), expiresAt: statement.expiresAt };
+    if (body.via === 'xaman') {
+      if (!xamanClient) return err(response, 'xaman_not_configured', 503);
+      let created;
+      try {
+        created = await xamanClient.createSignIn({
+          message: rec.message, memoType: statement.kind, returnUrl: 'https://' + domain + '/account',
+          instruction: purpose === 'reset' ? 'Erase your VeriChar account security (vault, passcode, 2-step verification). This sends nothing and costs nothing.' : 'Sign in to VeriChar Account & Privacy Settings. This sends nothing and costs nothing.',
+        });
+      } catch { return err(response, 'xaman_unavailable', 503); }
+      const secret = randomBytes(32).toString('hex');
+      rec.payloadUuid = String(created.uuid || '').toLowerCase();
+      rec.secretHash = createHash('sha256').update(secret).digest();
+      Object.assign(out, { requestSecret: secret, xaman: { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl } });
+    } else if (body.via !== undefined) return err(response, 'invalid_via');
+    challenges.set(id, rec);
+    return sendJson(response, 201, out);
+  }
+
+  /** Check the wallet signature over a challenge. Returns true, or false after answering. */
+  async function walletSigned(body, rec, response) {
+    if (body.requestSecret !== undefined) {
+      if (!rec.payloadUuid || !xamanClient) { err(response, 'invalid_request'); return false; }
+      const given = typeof body.requestSecret === 'string' && /^[0-9a-f]{64}$/.test(body.requestSecret) ? createHash('sha256').update(body.requestSecret).digest() : null;
+      if (!given || !timingSafeEqual(given, rec.secretHash)) { err(response, 'invalid_request_secret', 403); return false; }
+      let payload;
+      try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { err(response, 'xaman_unavailable', 503); return false; }
+      const result = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
+      if (result.state === 'pending') { sendJson(response, 202, { state: 'waiting_for_signature' }); return false; }
+      if (result.state !== 'signed') { err(response, 'signature_declined', 409); return false; }
+      const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
+      if (!blob.valid) { err(response, 'signin_statement_invalid', 400, { reason: blob.reason }); return false; }
+      return true;
+    }
+    const bad = partyKeys.verifyStatement(rec.statement, { publicKey: body.publicKey, signature: body.signature });
+    if (bad) { err(response, 'signin_statement_invalid', 400, { reason: bad }); return false; }
+    return true;
+  }
+  async function newSession(account, nowMs) {
+    const token = 'vcas_' + randomBytes(32).toString('hex');
+    await store.createSession({ tokenHash: sha256(token), accountId: account.id, passcodeOk: false, secondFactorOk: false, expiresAt: nowMs + SESSION_TTL_MS });
+    return { token, expiresAt: new Date(nowMs + SESSION_TTL_MS).toISOString() };
+  }
+
+  async function handleFinish(request, response) {
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['challengeId', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
+    prune(now());
+    const rec = typeof body.challengeId === 'string' ? challenges.get(body.challengeId) : null;
+    if (!rec || rec.purpose !== 'signin') return err(response, 'challenge_expired', 410);
+    if (!(await walletSigned(body, rec, response))) return;
+    if (!challenges.delete(body.challengeId)) return err(response, 'challenge_expired', 410); // single use, even under concurrency
+    const nowMs = now();
+    const account = await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
+    return sendJson(response, 201, { ...(await newSession(account, nowMs)), ...(await statusView(account)) });
+  }
+
+  // ---------- wallet-signed recovery reset (lost passcode AND second factor) ----------
+  async function handleResetFinish(request, response) {
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['challengeId', 'confirm', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
+    if (body.confirm !== 'ERASE') return err(response, 'confirmation_required', 400, { note: 'Send confirm: "ERASE". This erases your encrypted key vault, passcode and 2-step verification.' });
+    prune(now());
+    const rec = typeof body.challengeId === 'string' ? challenges.get(body.challengeId) : null;
+    if (!rec || rec.purpose !== 'reset') return err(response, 'challenge_expired', 410);
+    if (!(await walletSigned(body, rec, response))) return;
+    if (!challenges.delete(body.challengeId)) return err(response, 'challenge_expired', 410);
+    const nowMs = now();
+    const existing = await store.getAccount(rec.statement.role, rec.statement.address);
+    const account = existing
+      ? await store.resetAccount(existing.id, nowMs)
+      : await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
+    return sendJson(response, 200, { reset: true, ...(await newSession(account, nowMs)), ...(await statusView(account)) });
+  }
+
+  // ---------- passcode (only the HKDF authVerifier ever arrives) ----------
+  async function handlePasscodeSet(request, response) {
+    const ctx = await requireSession(request, response); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['authVerifier', 'kdf', 'currentAuthVerifier'])) return err(response, 'unknown_field');
+    let kdf;
+    try { sec.validateAuthVerifier(body.authVerifier); kdf = sec.validateKdf(body.kdf); } catch (e) { return err(response, e.code); }
+    const a = ctx.account;
+    const changing = Boolean(a.passcodeVerifier);
+    if (changing) {
+      // Changing it: a full session AND the current passcode (as its verifier).
+      if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) return err(response, 'second_factor_required', 403);
+      // With a vault, the passcode slot must be re-wrapped in the same step (no split-brain).
+      if (await store.getVault(a.id)) return err(response, 'vault_rewrap_required', 409, { note: 'Change the passcode with POST /v1/account/passcode/rotate, together with the re-wrapped vault.' });
+      if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) return err(response, 'passcode_incorrect', 403);
+    } else if (body.currentAuthVerifier !== undefined) return err(response, 'unknown_field');
+    const nowMs = now();
+    await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier), passcodeKdf: kdf, passcodeSetAt: nowMs, failedPasscodeAttempts: 0, lockedUntil: null }, nowMs);
+    await store.updateSession(ctx.tokenHash, { passcodeOk: true, ...(ctx.session.secondFactorOk ? { steppedUpAt: nowMs } : {}) });
+    // A changed passcode signs out every other session of this account.
+    const revokedSessions = changing ? await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs) : 0;
+    return sendJson(response, 200, { ...(await statusView(await store.getAccountById(a.id))), revokedSessions });
+  }
+  /**
+   * Atomic passcode + vault rotation. The browser runs keyVault.changePasscode (the SAME vault
+   * key and release keys, the DEK re-wrapped under the new passcode, a fresh KDF salt) and sends
+   * the new verifier, the new public KDF parameters, the re-wrapped vault and the version it
+   * read. Nothing is written unless everything checks out, and then both are written together.
+   */
+  async function handlePasscodeRotate(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['currentAuthVerifier', 'authVerifier', 'kdf', 'record', 'expectedVersion'])) return err(response, 'unknown_field');
+    let kdf; let record;
+    try {
+      sec.validateAuthVerifier(body.currentAuthVerifier);
+      sec.validateAuthVerifier(body.authVerifier);
+      kdf = sec.validateKdf(body.kdf);
+    } catch (e) { return err(response, e.code); }
+    try { record = sec.validateVaultRecord(body.record); } catch (e) { return err(response, e.code === 'forbidden_field' ? 'forbidden_field' : e.code); }
+    if (!Number.isInteger(body.expectedVersion)) return err(response, 'invalid_expected_version');
+    if (canonicalize(record.kdf) !== canonicalize(kdf)) return err(response, 'vault_kdf_mismatch', 409, { note: 'The vault must be re-wrapped with the new passcode parameters.' });
+    const a = ctx.account;
+    if (!a.passcodeVerifier || !a.passcodeKdf) return err(response, 'passcode_not_set', 409);
+    if (kdf.salt === a.passcodeKdf.salt) return err(response, 'kdf_salt_must_change');
+    const nowMs = now();
+    if (!limiter.hit('rotate:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
+    // Same rule as /passcode/verify: the attempt is counted atomically BEFORE the slow scrypt check.
+    const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
+    if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
+    if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) {
+      return slot.lockedUntil ? err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }) : err(response, 'passcode_incorrect', 403);
+    }
+    await store.clearPasscodeFailures(a.id, nowMs);
+    if (body.authVerifier === body.currentAuthVerifier) return err(response, 'passcode_unchanged');
+    const out = await store.rotatePasscodeAndVault(a.id, {
+      expectedPasscodeVerifier: a.passcodeVerifier,
+      passcodeVerifier: await sec.hashVerifier(body.authVerifier),
+      passcodeKdf: kdf,
+      record,
+      expectedVersion: body.expectedVersion,
+      keepSessionTokenHash: ctx.tokenHash,
+    }, nowMs);
+    if (!out.conflict) await store.updateSession(ctx.tokenHash, { steppedUpAt: nowMs });
+    if (out.conflict) {
+      const status = out.conflict === 'vault_not_found' || out.conflict === 'account_not_found' ? 404 : 409;
+      return err(response, out.conflict, status, out.currentVersion !== undefined ? { currentVersion: out.currentVersion } : {});
+    }
+    return sendJson(response, 200, {
+      passcodeRotated: true, vaultVersion: out.vault.vaultVersion, keyVersion: out.vault.keyVersion, updatedAt: out.vault.updatedAt,
+      keyId: out.vault.record.publicKeys.keyId, otherSessionsSignedOut: out.revokedSessions,
+    });
+  }
+  async function handleKdf(request, response) {
+    const ctx = await requireSession(request, response); if (!ctx) return;
+    if (!ctx.account.passcodeKdf) return err(response, 'passcode_not_set', 404);
+    return sendJson(response, 200, { kdf: ctx.account.passcodeKdf });
+  }
+  async function handlePasscodeVerify(request, response) {
+    const ctx = await requireSession(request, response); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['authVerifier'])) return err(response, 'unknown_field');
+    const a = ctx.account;
+    if (!a.passcodeVerifier) return err(response, 'passcode_not_set', 409);
+    const nowMs = now();
+    // Count the attempt atomically BEFORE the slow scrypt check: parallel guesses share one cap.
+    const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
+    if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
+    if (!(await sec.verifierMatches(body.authVerifier, a.passcodeVerifier))) {
+      return slot.lockedUntil ? err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }) : err(response, 'passcode_incorrect', 403);
+    }
+    await store.clearPasscodeFailures(a.id, nowMs);
+    // On a full session, re-checking the passcode is a step-up.
+    await store.updateSession(ctx.tokenHash, { passcodeOk: true, ...(ctx.session.secondFactorOk ? { steppedUpAt: nowMs } : {}) });
+    return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk) });
+  }
+
+  // ---------- second factor ----------
+  async function issueRecoveryCodesIfFirst(account, nowMs) {
+    if (secondFactorEnabled(account)) return null;
+    const codes = sec.generateRecoveryCodes();
+    const k = secretKey();
+    await store.updateAccount(account.id, { recoveryCodeHashes: codes.map((c) => sec.keyedHash(k, 'recovery:' + account.id, sec.normalizeRecoveryCode(c))) }, nowMs);
+    return codes;
+  }
+  async function enrollmentAllowed(ctx, response) {
+    // First factor: a passcode-verified session. Adding more later: a full session.
+    if (secondFactorEnabled(ctx.account) && !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return false; }
+    return true;
+  }
+  async function handleTotpEnroll(request, response) {
+    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (Object.keys(body).length) return err(response, 'unknown_field');
+    if (!(await enrollmentAllowed(ctx, response))) return;
+    let k; try { k = secretKey(); } catch (e) { return err(response, e.code, e.status); }
+    const secret = sec.generateTotpSecret();
+    await store.updateAccount(ctx.account.id, { totpPendingEnc: sec.sealSecret(k, secret, ctx.account.id + ':totp') }, now());
+    return sendJson(response, 201, { secret, otpauthUri: sec.otpauthUri({ secret, role: ctx.account.role, address: ctx.account.address }), digits: 6, period: 30, algorithm: 'SHA1' });
+  }
+  async function handleTotpConfirm(request, response) {
+    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['code'])) return err(response, 'unknown_field');
+    const a = ctx.account;
+    if (!a.totpPendingEnc) return err(response, 'totp_not_started', 409);
+    if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
+    const k = secretKey();
+    const secret = sec.openSecret(k, a.totpPendingEnc, a.id + ':totp');
+    const check = sec.verifyTotp(secret, body.code, { nowMs: now(), lastStep: null });
+    if (!check.ok) return err(response, check.reason, 403);
+    const nowMs = now();
+    const recoveryCodes = await issueRecoveryCodesIfFirst(a, nowMs);
+    await store.updateAccount(a.id, { totpSecretEnc: a.totpPendingEnc, totpPendingEnc: null, totpLastStep: check.step, totpEnabledAt: nowMs }, nowMs);
+    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs });
+    return sendJson(response, 200, { enabled: 'totp', ...(recoveryCodes ? { recoveryCodes } : {}) });
+  }
+
+  async function sendOtp(response, account, method, purpose, destination) {
+    const nowMs = now();
+    const sender = method === 'email' ? emailSender : smsSender;
+    if (!sender) return err(response, method + '_unavailable', 503, { note: method === 'sms' ? 'SMS codes are not configured on this deployment; use an authenticator app or email.' : 'Email codes are not configured on this deployment; use an authenticator app.' });
+    if ((await store.countOtpsSince(account.id, method, nowMs - OTP_WINDOW_MS)) >= OTP_SENDS_PER_WINDOW) return err(response, 'too_many_codes', 429);
+    let k; try { k = secretKey(); } catch (e) { return err(response, e.code, e.status); }
+    const id = randomUUID();
+    const code = sec.generateOtp();
+    const text = 'Your VeriChar verification code is ' + code + '. It expires in 10 minutes. VeriChar will never ask you for this code.';
+    try {
+      if (method === 'email') await sender.send({ to: destination, subject: 'VeriChar verification code: ' + code, text });
+      else await sender.send({ to: destination, text });
+    } catch { return err(response, method + '_send_failed', 503); }
+    await store.createOtp({
+      id, accountId: account.id, method, purpose, codeHash: sec.keyedHash(k, 'otp:' + id, code), createdAt: nowMs, expiresAt: nowMs + sec.OTP_TTL_MS,
+      destinationEnc: purpose === 'enroll' ? sec.sealSecret(k, destination, account.id + ':' + (method === 'email' ? 'email' : 'phone')) : null,
+      destinationHash: sec.keyedHash(k, method, destination),
+    });
+    return sendJson(response, 201, { challengeId: id, method, sentTo: method === 'email' ? sec.maskEmail(destination) : sec.maskPhone(destination), expiresAt: new Date(nowMs + sec.OTP_TTL_MS).toISOString() });
+  }
+  async function checkOtp(response, account, challengeId, code, purpose) {
+    if (typeof challengeId !== 'string' || !UUID_RE.test(challengeId)) { err(response, 'code_not_found', 404); return null; }
+    // Atomic: the attempt is counted only while unconsumed, unexpired and under the cap.
+    const otp = await store.reserveOtpAttempt(challengeId, { accountId: account.id, purpose, maxAttempts: sec.OTP_MAX_ATTEMPTS }, now());
+    if (!otp) {
+      const cur = await store.getOtp(challengeId);
+      if (!cur || cur.accountId !== account.id || cur.purpose !== purpose) err(response, 'code_not_found', 404);
+      else if (cur.consumedAt) err(response, 'code_already_used', 409);
+      else if (Date.parse(cur.expiresAt) <= now()) err(response, 'code_expired', 410);
+      else err(response, 'too_many_attempts', 429);
+      return null;
+    }
+    const k = secretKey();
+    const ok = typeof code === 'string' && /^\d{6}$/.test(code) && sec.safeEqualHex(sec.keyedHash(k, 'otp:' + otp.id, code), otp.codeHash);
+    if (!ok) { err(response, 'invalid_code', 403); return null; }
+    const used = await store.consumeOtp(otp.id, now()); // only the first of two parallel correct submissions wins
+    if (!used) { err(response, 'code_already_used', 409); return null; }
+    return used;
+  }
+  async function handleOtpEnroll(request, response, method) {
+    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    const field = method === 'email' ? 'email' : 'phone';
+    if (!onlyFields(body, [field])) return err(response, 'unknown_field');
+    if (!(await enrollmentAllowed(ctx, response))) return;
+    let destination;
+    try { destination = method === 'email' ? sec.normalizeEmailAddress(body.email) : sec.normalizePhone(body.phone); } catch (e) { return err(response, e.code); }
+    return sendOtp(response, ctx.account, method, 'enroll', destination);
+  }
+  async function handleOtpConfirm(request, response) {
+    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['challengeId', 'code'])) return err(response, 'unknown_field');
+    const otp = await checkOtp(response, ctx.account, body.challengeId, body.code, 'enroll'); if (!otp) return;
+    const nowMs = now();
+    const recoveryCodes = await issueRecoveryCodesIfFirst(ctx.account, nowMs);
+    const patch = otp.method === 'email'
+      ? { emailEnc: otp.destinationEnc, emailHash: otp.destinationHash, emailVerifiedAt: nowMs }
+      : { phoneEnc: otp.destinationEnc, phoneHash: otp.destinationHash, phoneVerifiedAt: nowMs };
+    await store.updateAccount(ctx.account.id, patch, nowMs);
+    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs });
+    return sendJson(response, 200, { enabled: otp.method, ...(recoveryCodes ? { recoveryCodes } : {}) });
+  }
+  async function handleSend(request, response) {
+    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['method']) || !['email', 'sms'].includes(body.method)) return err(response, 'invalid_method');
+    const a = ctx.account;
+    const enc = body.method === 'email' ? a.emailEnc : a.phoneEnc;
+    if (!(body.method === 'email' ? a.emailVerifiedAt : a.phoneVerifiedAt) || !enc) return err(response, 'method_not_enrolled', 409);
+    let destination; try { destination = sec.openSecret(secretKey(), enc, a.id + ':' + (body.method === 'email' ? 'email' : 'phone')); } catch (e) { return err(response, 'account_security_key_missing', 503); }
+    return sendOtp(response, a, body.method, 'signin', destination);
+  }
+  async function handleVerify(request, response) {
+    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['method', 'code', 'challengeId'])) return err(response, 'unknown_field');
+    const a = ctx.account;
+    if (!secondFactorEnabled(a)) return err(response, 'second_factor_not_enrolled', 409);
+    if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
+    const nowMs = now();
+    if (body.method === 'totp') {
+      if (!a.totpSecretEnc) return err(response, 'method_not_enrolled', 409);
+      const check = sec.verifyTotp(sec.openSecret(secretKey(), a.totpSecretEnc, a.id + ':totp'), body.code, { nowMs, lastStep: a.totpLastStep });
+      if (!check.ok) return err(response, check.reason, 403);
+      // Atomic replay guard: only one request can claim this 30-second step.
+      if (!(await store.advanceTotpStep(a.id, check.step, nowMs))) return err(response, 'code_already_used', 403);
+    } else if (body.method === 'email' || body.method === 'sms') {
+      const otp = await checkOtp(response, a, body.challengeId, body.code, 'signin'); if (!otp) return;
+      if (otp.method !== body.method) return err(response, 'code_not_found', 404);
+    } else if (body.method === 'recovery') {
+      const k = secretKey();
+      let h;
+      try { h = sec.keyedHash(k, 'recovery:' + a.id, sec.normalizeRecoveryCode(body.code)); } catch { return err(response, 'invalid_code', 403); }
+      // Atomic single use: the hash is removed only if still present (HMAC, so no timing oracle).
+      if (!(await store.consumeRecoveryCode(a.id, h, nowMs))) return err(response, 'invalid_code', 403);
+    } else return err(response, 'invalid_method');
+    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs });
+    return sendJson(response, 200, { verified: true, method: body.method });
+  }
+
+  async function handleRecoveryRegenerate(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (Object.keys(body).length) return err(response, 'unknown_field');
+    if (!secondFactorEnabled(ctx.account)) return err(response, 'second_factor_not_enrolled', 409);
+    let k; try { k = secretKey(); } catch (e) { return err(response, e.code, e.status); }
+    const codes = sec.generateRecoveryCodes();
+    await store.updateAccount(ctx.account.id, { recoveryCodeHashes: codes.map((c) => sec.keyedHash(k, 'recovery:' + ctx.account.id, sec.normalizeRecoveryCode(c))) }, now());
+    return sendJson(response, 200, { recoveryCodes: codes, note: 'Your old recovery codes no longer work.' });
+  }
+
+  // ---------- zero-knowledge vault ----------
+  async function handleVaultGet(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const vault = await store.getVault(ctx.account.id);
+    if (!vault) return err(response, 'vault_not_found', 404);
+    return sendJson(response, 200, { vault: vault.record, vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt });
+  }
+  async function handleVaultPut(request, response, { rotate = false } = {}) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['record', 'expectedVersion'])) return err(response, 'unknown_field');
+    let record;
+    try { record = sec.validateVaultRecord(body.record); } catch (e) { return err(response, e.code === 'forbidden_field' ? 'forbidden_field' : e.code); }
+    if (!ctx.account.passcodeKdf || canonicalize(record.kdf) !== canonicalize(ctx.account.passcodeKdf)) return err(response, 'vault_kdf_mismatch', 409, { note: 'Set or change the passcode first; the vault must use the same passcode parameters.' });
+    const expectedVersion = body.expectedVersion === undefined ? null : body.expectedVersion;
+    if (expectedVersion !== null && !Number.isInteger(expectedVersion)) return err(response, 'invalid_expected_version');
+    const current = await store.getVault(ctx.account.id);
+    if (rotate) {
+      if (!current) return err(response, 'vault_not_found', 404);
+      if (record.keyVersion !== current.keyVersion + 1 || record.publicKeys.keyId === current.record.publicKeys.keyId) return err(response, 'rotation_requires_new_key', 409);
+    } else if (current && record.keyVersion !== current.keyVersion) return err(response, 'use_rotate_for_new_key', 409);
+    if (!current && record.vaultVersion !== 1) return err(response, 'vault_version_must_start_at_1', 409);
+    const out = await store.putVault(ctx.account.id, record, { expectedVersion }, now());
+    if (out.conflict) return err(response, out.conflict, 409, { currentVersion: out.currentVersion });
+    return sendJson(response, current ? 200 : 201, { vaultVersion: out.vault.vaultVersion, keyVersion: out.vault.keyVersion, updatedAt: out.vault.updatedAt, keyId: record.publicKeys.keyId });
+  }
+
+  async function handleLogout(request, response) {
+    const token = bearer(request);
+    if (token) await store.revokeSession(sha256(token), now());
+    return sendJson(response, 200, { signedOut: true });
+  }
+
+  const ROUTES = {
+    'POST /v1/account/signin/challenge': (q, r) => handleChallenge(q, r, 'signin'),
+    'POST /v1/account/signin/finish': handleFinish,
+    'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (ctx) sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: stepUpFresh(ctx.session) }, ...(await statusView(ctx.account)) }); },
+    'GET /v1/account/passcode/kdf': handleKdf,
+    'POST /v1/account/passcode': handlePasscodeSet,
+    'POST /v1/account/passcode/rotate': handlePasscodeRotate,
+    'POST /v1/account/passcode/verify': handlePasscodeVerify,
+    'POST /v1/account/2fa/totp/enroll': handleTotpEnroll,
+    'POST /v1/account/2fa/totp/confirm': handleTotpConfirm,
+    'POST /v1/account/2fa/email/enroll': (q, r) => handleOtpEnroll(q, r, 'email'),
+    'POST /v1/account/2fa/sms/enroll': (q, r) => handleOtpEnroll(q, r, 'sms'),
+    'POST /v1/account/2fa/confirm': handleOtpConfirm,
+    'POST /v1/account/2fa/send': handleSend,
+    'POST /v1/account/2fa/verify': handleVerify,
+    'GET /v1/account/vault': handleVaultGet,
+    'POST /v1/account/vault': (q, r) => handleVaultPut(q, r),
+    'POST /v1/account/vault/rotate': (q, r) => handleVaultPut(q, r, { rotate: true }),
+    'POST /v1/account/2fa/recovery-codes': handleRecoveryRegenerate,
+    'POST /v1/account/reset/challenge': (q, r) => handleChallenge(q, r, 'reset'),
+    'POST /v1/account/reset/finish': handleResetFinish,
+    'POST /v1/account/session/logout': handleLogout,
+  };
+  const PATHS = new Set(Object.keys(ROUTES).map((k) => k.split(' ')[1]));
+
+  async function handleAccount(request, response, url) {
+    if (!url.pathname.startsWith('/v1/account/')) return false;
+    if (!PATHS.has(url.pathname)) return false;
+    const handler = ROUTES[request.method + ' ' + url.pathname];
+    if (!handler) {
+      const allow = Object.keys(ROUTES).filter((k) => k.endsWith(' ' + url.pathname)).map((k) => k.split(' ')[0]).join(', ');
+      sendJson(response, 405, { error: 'method_not_allowed' }, { allow });
+      return true;
+    }
+    try {
+      await handler(request, response);
+    } catch (error) {
+      if (error && error.name === 'JsonDepthError') throw error;
+      if (error instanceof sec.AccountSecurityError) { if (!response.headersSent) err(response, error.code, error.status); return true; }
+      console.error('Account security request failed.');
+      if (!response.headersSent) err(response, 'account_security_unavailable', 503);
+    }
+    return true;
+  }
+  handleAccount.requireFullSession = requireFullSession;
+  handleAccount.requireRoleSession = requireRoleSession;
+  handleAccount.production = production;
+  return handleAccount;
+}
+
+module.exports = { createAccountSecurityRoutes, SESSION_TTL_MS, STEP_UP_TTL_MS };

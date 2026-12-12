@@ -83,9 +83,15 @@ describe('privacy, terms, 404 and favicon', () => {
       if (['.git', 'backend', 'scripts', 'node_modules', 'site-publish'].includes(f)) continue;
       fs.cpSync(src, path.join(repo, f), { recursive: true });
     }
+    // The donor release kit is published from backend/src (the one file CI tests).
+    fs.mkdirSync(path.join(repo, 'backend', 'src'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'backend', 'src', 'releaseKit.js'), path.join(repo, 'backend', 'src', 'releaseKit.js'));
+    fs.copyFileSync(path.join(ROOT, 'backend', 'src', 'keyVault.js'), path.join(repo, 'backend', 'src', 'keyVault.js'));
+    fs.mkdirSync(path.join(repo, 'backend', 'src', 'vendor'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'backend', 'src', 'vendor', 'verichar-pq.js'), path.join(repo, 'backend', 'src', 'vendor', 'verichar-pq.js'));
     execFileSync('sh', [path.join(repo, 'scripts', 'publish-static-site.sh')]);
     const out = path.join(repo, 'site-publish');
-    for (const f of ['privacy/index.html', 'terms/index.html', 'privacy.html', 'terms.html', '404.html']) {
+    for (const f of ['privacy/index.html', 'terms/index.html', 'privacy.html', 'terms.html', '404.html', 'assets/verichar-release-kit.js']) {
       assert.ok(fs.existsSync(path.join(out, f)), f);
     }
     const ico = fs.readFileSync(path.join(out, 'favicon.ico'));

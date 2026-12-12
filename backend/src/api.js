@@ -3,7 +3,7 @@
 const { createHash, randomUUID, timingSafeEqual } = require('node:crypto');
 const http = require('node:http');
 const xrpl = require('xrpl');
-const { API_TOKENS, API_CORS_ORIGINS } = require('./config');
+const { API_TOKENS, API_CORS_ORIGINS, NETWORK } = require('./config');
 const { connectClient } = require('./client');
 const { createApplicationStore } = require('./applicationStore');
 const {
@@ -68,10 +68,15 @@ const {
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
+const { publicBioView } = require('./charityBio');
 const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
 const { createDonorRoutes } = require('./donorApi');
 const { createDefaultDonorStore } = require('./donorStore');
+const { createAccountSecurityRoutes } = require('./accountSecurityApi');
+const { createDefaultAccountSecurityStore } = require('./accountSecurityStore');
+const { createSmsSender } = require('./accountSecurity');
+const { createDefaultScreeningGate } = require('./screeningGate');
 const { createDeliveryLedger } = require('./deliveryLedger');
 const { createXamanClient, readXamanConfig } = require('./xamanSignIn');
 const { createEmailSender, deriveEmailKey, emailHash } = require('./emailLogin');
@@ -358,7 +363,25 @@ function createApiServer({
   deliveryStore = createDefaultDeliveryStore(process.env),
   deliveryLedger = createDeliveryLedger({ openClient: openTestnetClient }),
   donorStore = createDefaultDonorStore(process.env),
+  accountSecurityStore = createDefaultAccountSecurityStore(process.env),
+  smsSender = createSmsSender(process.env),
+  // Mandatory passcode + 2FA on browser key / release steps: on when ACCOUNT_SECURITY_ENFORCED=true
+  // (render.yaml pins it) and always on Mainnet.
+  accountSecurityEnforced = process.env.ACCOUNT_SECURITY_ENFORCED === 'true' || NETWORK === 'mainnet',
+  screeningGate = createDefaultScreeningGate({
+    env: process.env, network: NETWORK, getPool: typeof reviewStore.getPool === 'function' ? () => reviewStore.getPool() : null,
+    getRegistryStatus, createRegistryLookup,
+  }),
 } = {}) {
+  let accountDataKey = null;
+  try {
+    accountDataKey = Buffer.isBuffer(applicationDataKey) ? applicationDataKey
+      : getApplicationDataKey(applicationDataKey === undefined ? process.env.APPLICATION_DATA_KEY : applicationDataKey);
+  } catch { accountDataKey = null; }
+  const handleAccount = createAccountSecurityRoutes({
+    sendJson, readBody, store: accountSecurityStore, applicationDataKey: accountDataKey, emailSender, smsSender, xamanClient, now,
+    production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+  });
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
   const handleCharityPortal = createCharityPortalRoutes({
@@ -392,11 +415,11 @@ function createApiServer({
     vendorTrust,
     vendorPortalUrl: siblingPortalUrl(portalUrl, 'vendor'),
     charityPortalUrl: portalUrl,
+    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession },
   });
   const handleDonor = createDonorRoutes({
     sendJson,
     readBody,
-    authenticate: (request) => authenticate(request, tokenRecords),
     portalStore: charityPortalStore,
     deliveryStore,
     donorStore,
@@ -406,6 +429,9 @@ function createApiServer({
     xamanClient,
     now,
     donorPortalUrl: siblingPortalUrl(portalUrl, 'donate'),
+    charityAuth: handleCharityPortal,
+    screeningGate,
+    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession },
   });
   const handleReviewer = createReviewerRoutes({
     sendJson,
@@ -457,7 +483,7 @@ function createApiServer({
     if (origin && corsOrigins.includes(origin)) {
       response.setHeader('access-control-allow-origin', origin);
       response.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
-      response.setHeader('access-control-allow-headers', 'authorization, content-type');
+      response.setHeader('access-control-allow-headers', 'authorization, content-type, x-verichar-account-session');
       response.setHeader('access-control-max-age', '600');
       response.setHeader('vary', 'Origin');
     }
@@ -485,14 +511,38 @@ function createApiServer({
       }
     }
 
+    // Charity bio page data (donate.html?charity=<id>): public text, an area-only location for
+    // charities that chose it (never a street address then), and a Google Maps link (charityBio.js).
+    const bioMatch = /^\/v1\/public\/charities\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(url.pathname);
+    if (bioMatch) {
+      if (request.method !== 'GET') return sendJson(response, 405, { error: 'method_not_allowed' }, { allow: 'GET' });
+      try {
+        const row = typeof applicationStore.getPublicCharity === 'function'
+          ? await applicationStore.getPublicCharity(bioMatch[1].toLowerCase()) : null;
+        if (!row) return sendJson(response, 404, { error: 'charity_not_found' });
+        return sendJson(response, 200, { network: NETWORK, charity: publicBioView(row) });
+      } catch {
+        console.error('Public charity bio request failed.');
+        return sendJson(response, 503, { error: 'application_service_unavailable' });
+      }
+    }
+
     // Delivery confirmation (Testnet): gifts, vendor proof, charity decision (deliveryApi.js).
     if (url.pathname.startsWith('/v1/deliveries/') || url.pathname.startsWith('/v1/charity/deliveries')) {
       if (await handleDeliveries(request, response, url)) return undefined;
     }
 
-    // Donors (Testnet): give from your own wallet, track gifts; release condition pool (donorApi.js).
-    if (url.pathname.startsWith('/v1/donor/') || url.pathname === '/v1/custody/conditions') {
+    // Donors (Testnet): give from your own wallet with a release lock made on your device, track
+    // gifts; each need's vendor and charity release keys, sealed release kits, the charity's
+    // re-locked half, and the vendor's release queue (donorApi.js, own-oracle model).
+    if (url.pathname.startsWith('/v1/donor/') || url.pathname.startsWith('/v1/custody/')) {
       if (await handleDonor(request, response, url)) return undefined;
+    }
+
+    // Account & Privacy Settings: passcode, 2FA (mandatory for charity, vendor and enterprise;
+    // optional for donors), zero-knowledge key vault.
+    if (url.pathname.startsWith('/v1/account/')) {
+      if (await handleAccount(request, response, url)) return undefined;
     }
 
     // Charity Portal (Testnet): wallet sign-in, sessions, and itemized needs (charityPortalApi.js).
@@ -551,6 +601,9 @@ function createApiServer({
 
     // Enterprise portal: stateless policy validation and the auditable random charity
     // chooser. Nothing is stored, signed, submitted, or moved; secrets are refused.
+    // With ACCOUNT_SECURITY_ENFORCED=true (always on Mainnet) these enterprise actions need a
+    // FULL enterprise account session (passcode + 2-step) in X-VeriChar-Account-Session. The
+    // read-only GET specs above stay public, and donor giving routes are never gated.
     const enterpriseActions = {
       '/v1/enterprise/policy/validate': (body) => {
         const result = validatePolicy(body);
@@ -563,6 +616,7 @@ function createApiServer({
         response.setHeader('allow', 'POST');
         return sendJson(response, 405, { error: 'method_not_allowed' });
       }
+      if (accountSecurityEnforced && !(await handleAccount.requireRoleSession(request, response, { role: 'enterprise' }))) return undefined;
       const body = await readBody(request);
       if (body === null || typeof body !== 'object' || Array.isArray(body)) {
         return sendJson(response, 400, { error: 'invalid_json_or_body_too_large' });
@@ -584,7 +638,7 @@ function createApiServer({
     // VeriChar never signs, submits, stores, or calls Xaman here.
     const xamanEscrow = XAMAN_ESCROW_ROUTE.exec(url.pathname);
     if (xamanEscrow) {
-      if (xamanEscrow[1] !== 'testnet') {
+      if (xamanEscrow[1] !== NETWORK) {
         return sendJson(response, 404, { error: 'network_unavailable' });
       }
       if (request.method !== 'POST') {
@@ -617,11 +671,12 @@ function createApiServer({
         }
         params.nowMs = now();
         params.controlledAddresses = controlledAddresses;
-        // Validate everything offline first; the optional ledger read happens only for a
-        // well-formed request.
+        // Validate everything offline first; then always read the destination's on-ledger
+        // flags (lsfRequireDestTag, lsfDepositAuth) for a well-formed request. check_destination
+        // is still accepted for older clients but no longer turns the ledger check off.
         let payload = buildXamanEscrowPayload(params);
         let destinationChecks = { checked_on_ledger: false };
-        if (body.check_destination === true) {
+        {
           const lookup = await withTestnetClient(openTestnetClient, (client) => (
             readDestinationRequirements(client, params.destination)
           ));
@@ -639,7 +694,7 @@ function createApiServer({
           };
         }
         return sendJson(response, 200, {
-          network: 'testnet',
+          network: NETWORK,
           destination_checks: destinationChecks,
           xaman_payload: payload,
           xaman_endpoint: XAMAN_PAYLOAD_ENDPOINT,
@@ -662,7 +717,7 @@ function createApiServer({
 
     const vendorVerify = VENDOR_VERIFY_ROUTE.exec(url.pathname);
     if (vendorVerify) {
-      if (vendorVerify[1] !== 'testnet') {
+      if (vendorVerify[1] !== NETWORK) {
         return sendJson(response, 404, { error: 'network_unavailable' });
       }
       if (request.method !== 'POST') {
@@ -729,7 +784,7 @@ function createApiServer({
         nowMs: now(),
       });
       const result = {
-        network: 'testnet',
+        network: NETWORK,
         tier: gate.tier,
         release_authorized: gate.release_authorized,
         reason: gate.reason,
@@ -1053,7 +1108,7 @@ function createApiServer({
     if (!networkPath) {
       return sendJson(response, 404, { error: 'not_found' });
     }
-    if (networkPath.network !== 'testnet') {
+    if (networkPath.network !== NETWORK) {
       return sendJson(response, 404, { error: 'network_unavailable' });
     }
     if (!principal.scopes.includes('ledger:read')) {
@@ -1080,7 +1135,7 @@ function createApiServer({
       ));
       if (lookup.error) return sendJson(response, 502, { error: lookup.error });
       return sendJson(response, 200, {
-        network: 'testnet',
+        network: NETWORK,
         issuer,
         subject,
         credentialType: credentialType.toUpperCase(),
@@ -1126,7 +1181,7 @@ function createApiServer({
       });
       if (lookup.error) return sendJson(response, 502, { error: lookup.error });
       return sendJson(response, 200, {
-        network: 'testnet',
+        network: NETWORK,
         account: address,
         ...lookup.value,
       });
@@ -1155,7 +1210,7 @@ function createApiServer({
       });
       if (lookup.error) return sendJson(response, 502, { error: lookup.error });
       return sendJson(response, 200, {
-        network: 'testnet',
+        network: NETWORK,
         submitter,
         ...lookup.value,
       });
@@ -1171,7 +1226,7 @@ function createApiServer({
     ));
     if (lookup.error) return sendJson(response, 502, { error: lookup.error });
     return sendJson(response, 200, {
-      network: 'testnet',
+      network: NETWORK,
       account: lookup.value.result.account_data,
       validatedLedger: lookup.value.result.ledger_index,
     });

@@ -1,18 +1,29 @@
 'use strict';
 
+const { canonicalize } = require('./releaseKit');
+
 /**
- * Storage for the donor side (Testnet): the release condition pool and donor gift
- * requests. Memory (tests, local) and Postgres (migration 008) with one interface.
+ * Storage for the donor side (Testnet): donor gift requests, each with the release lock the
+ * donor's own device made, and each need's two registered release keys (migrations 008 and
+ * 009). Memory (tests, local) and Postgres with one interface.
  *
- * Holds public data only: PREIMAGE-SHA-256 conditions (never fulfillments), public XRPL
- * addresses, amounts, tags, and ledger hashes.
+ * Own-oracle model (Q1): a need's two oracles are its vendor and its charity. Holds public
+ * data only: PREIMAGE-SHA-256 conditions, public XRPL addresses, amounts, tags, ledger
+ * hashes, P-256 public release keys with their signed key statements, and each gift's
+ * release kit as the donor's device sent it: a sealed envelope (AES-256-GCM; useless without
+ * the sealing key) and two key shares, one encrypted to the need's vendor key and one to its
+ * charity key; plus, after the charity confirms delivery, the charity's half re-locked to the
+ * vendor key. Never a preimage, fulfillment, sealing key, private key, or readable share.
  *
  * Rules both stores enforce:
- * - a release condition is handed to at most one gift request, ever (once a fulfillment
- *   is revealed by an EscrowFinish, any other escrow with that condition could be
- *   finished by anyone), so a condition from an expired request is never reused;
+ * - a condition is used by at most one gift request, ever, and never one an already linked
+ *   escrow carries (once a fulfillment is revealed by an EscrowFinish, any other escrow
+ *   with that condition could be finished by anyone);
  * - while a request for a need is started and not expired, no second request for that
- *   need can start (two donors must not lock gifts for the same need at once).
+ *   need can start (two donors must not lock gifts for the same need at once);
+ * - a need's vendor key and charity key are each registered once and never changed, and
+ *   are different keys; a gift's kit and its charity half are each written once.
+ * There is no release condition pool: conditions come only from the donor's device.
  */
 
 const { Pool } = require('pg');
@@ -39,58 +50,126 @@ function requestFromRow(r) {
     createdAt: iso(r.created_at),
     expiresAt: iso(r.expires_at),
     linkedAt: iso(r.linked_at),
+    conditionSource: r.condition_source,
   };
 }
 
-function createMemoryDonorStore({ now = Date.now } = {}) {
-  const conditions = new Map(); // condition -> { batchId, uploadedBy, uploadedAt, assignedGiftId, assignedAt }
-  const requests = new Map();
+function kitFromRow(r) {
   return {
-    async addConditions(batchId, list, uploadedBy, nowMs = now()) {
-      let added = 0;
-      for (const c of list) {
-        if (conditions.has(c)) continue;
-        conditions.set(c, { batchId, uploadedBy, uploadedAt: iso(nowMs), assignedGiftId: null, assignedAt: null });
-        added += 1;
-      }
-      return { added, duplicates: list.length - added };
+    giftId: r.id,
+    needId: r.need_id,
+    condition: r.condition,
+    conditionSource: r.condition_source,
+    destination: r.destination,
+    destinationTag: Number(r.destination_tag),
+    amountDrops: String(r.amount_drops),
+    cancelAfter: Number(r.cancel_after),
+    status: r.status,
+    escrowId: r.escrow_id || null,
+    createTxHash: r.create_tx_hash || null,
+    createdAt: iso(r.created_at),
+    sealedEnvelope: r.sealed_envelope || null,
+    oracleShares: r.oracle_shares || null,
+    charityHalf: r.charity_half || null,
+    charityHalfStatement: r.charity_half_statement || null,
+    charityHalfAt: iso(r.charity_half_at),
+  };
+}
+
+function keyFromRow(r) {
+  return {
+    needId: r.need_id,
+    role: r.role,
+    keyId: r.key_id,
+    publicKeyJwk: r.public_key_jwk,
+    signerAddress: r.signer_address,
+    signerPublicKey: r.signer_public_key,
+    signature: r.signature,
+    attestation: r.attestation,
+    keyProtection: r.key_protection,
+    signedBlob: r.signed_blob || null,
+    ...(r.ml_kem_public_key ? { mlKemPublicKey: r.ml_kem_public_key } : {}),
+    registeredAt: iso(r.registered_at),
+  };
+}
+
+const sameKey = (a, b) => a.keyId === b.keyId && a.signerAddress === b.signerAddress;
+
+function createMemoryDonorStore({ now = Date.now, linkedConditions = async () => [] } = {}) {
+  const requests = new Map();
+  const keys = new Map(); // `${needId}:${role}` -> key
+  const strip = ({ sealedEnvelope, oracleShares, charityHalf, charityHalfStatement, charityHalfAt, ...out }) => clone(out);
+  const kitOf = (r) => clone({
+    giftId: r.id, needId: r.needId, condition: r.condition, conditionSource: r.conditionSource, destination: r.destination,
+    destinationTag: r.destinationTag, amountDrops: String(r.amountDrops), cancelAfter: r.cancelAfter, status: r.status, escrowId: r.escrowId,
+    createTxHash: r.createTxHash, createdAt: r.createdAt, sealedEnvelope: r.sealedEnvelope, oracleShares: r.oracleShares,
+    charityHalf: r.charityHalf || null, charityHalfStatement: r.charityHalfStatement || null, charityHalfAt: r.charityHalfAt || null,
+  });
+  const keysFor = (needId) => ({ vendor: clone(keys.get(`${needId}:vendor`) || null), charity: clone(keys.get(`${needId}:charity`) || null) });
+  return {
+    async registerReleaseKey(record, nowMs = now()) {
+      const existing = keys.get(`${record.needId}:${record.role}`);
+      if (existing) return sameKey(existing, record) ? { key: clone(existing), existing: true } : { conflict: 'release_key_already_registered' };
+      const other = keys.get(`${record.needId}:${record.role === 'vendor' ? 'charity' : 'vendor'}`);
+      if (other && other.keyId === record.keyId) return { conflict: 'release_key_reused' };
+      const stored = { attestation: 'wallet_signature', keyProtection: 'software', signerPublicKey: null, signature: null, ...clone(record), registeredAt: iso(nowMs) };
+      keys.set(`${record.needId}:${record.role}`, stored);
+      return { key: clone(stored), existing: false };
     },
-    async conditionPoolStatus() {
-      const all = [...conditions.values()];
-      const assigned = all.filter((c) => c.assignedGiftId).length;
-      return { total: all.length, assigned, available: all.length - assigned };
+    async getReleaseKeys(needId) {
+      return keysFor(needId);
+    },
+    async listReleaseKeys(needIds) {
+      return new Map(needIds.map((id) => [id, keysFor(id)]));
     },
     async startRequest(record, nowMs = now()) {
       for (const r of requests.values()) {
         if (r.needId === record.needId && r.status === 'started' && Date.parse(r.expiresAt) > nowMs) return { conflict: 'need_reserved' };
       }
-      const free = [...conditions.entries()].find(([, c]) => !c.assignedGiftId);
-      if (!free) return { conflict: 'no_release_conditions' };
-      const [condition, entry] = free;
-      Object.assign(entry, { assignedGiftId: record.id, assignedAt: iso(nowMs) });
+      const used = [...requests.values()].some((r) => r.condition === record.condition) || (await linkedConditions()).includes(record.condition);
+      if (used) return { conflict: 'condition_already_used' };
       const stored = {
-        ...record, condition, status: 'started', payloadUuid: null, createTxHash: null, escrowId: null,
-        createdAt: iso(nowMs), expiresAt: iso(record.expiresAt), linkedAt: null,
+        ...clone(record), conditionSource: 'donor_device', status: 'started', payloadUuid: null, createTxHash: null, escrowId: null,
+        createdAt: iso(nowMs), expiresAt: iso(record.expiresAt), linkedAt: null, charityHalf: null, charityHalfStatement: null, charityHalfAt: null,
       };
       requests.set(record.id, stored);
-      return clone(stored);
+      return strip(stored);
     },
     async setPayload(id, payloadUuid) {
       const r = requests.get(id);
       if (r) r.payloadUuid = payloadUuid;
     },
     async getRequest(id) {
-      return clone(requests.get(id) || null);
+      const r = requests.get(id);
+      return r ? strip(r) : null;
+    },
+    async getReleaseKit(condition) {
+      const r = [...requests.values()].find((x) => x.condition === condition);
+      return r && r.conditionSource === 'donor_device' ? kitOf(r) : null;
+    },
+    async listLinkedKitsForDestination(destination) {
+      return [...requests.values()].filter((r) => r.destination === destination && r.status === 'linked' && r.conditionSource === 'donor_device')
+        .sort((a, b) => Date.parse(a.linkedAt) - Date.parse(b.linkedAt)).slice(0, 100).map(kitOf);
+    },
+    async setCharityHalf(condition, { half, statement }, nowMs = now()) {
+      const r = [...requests.values()].find((x) => x.condition === condition);
+      if (!r || r.conditionSource !== 'donor_device') return { conflict: 'release_kit_not_found' };
+      if (r.status !== 'linked') return { conflict: 'gift_not_linked' };
+      if (r.charityHalf) {
+        return JSON.stringify(r.charityHalf) === JSON.stringify(half) ? { kit: kitOf(r), existing: true } : { conflict: 'charity_half_already_set' };
+      }
+      Object.assign(r, { charityHalf: clone(half), charityHalfStatement: clone(statement), charityHalfAt: iso(nowMs) });
+      return { kit: kitOf(r), existing: false };
     },
     async markLinked(id, { escrowId, createTxHash, donorAccount }, nowMs = now()) {
       const r = requests.get(id);
       if (!r || r.status !== 'started') return null;
       Object.assign(r, { status: 'linked', escrowId, createTxHash, donorAccount: donorAccount || r.donorAccount, linkedAt: iso(nowMs) });
-      return clone(r);
+      return strip(r);
     },
     async listRequestsByAccount(account) {
       return [...requests.values()].filter((r) => r.donorAccount === account)
-        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 100).map(clone);
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 100).map(strip);
     },
   };
 }
@@ -123,49 +202,101 @@ function createPgDonorStore({ pool } = {}) {
       client.release();
     }
   }
+  async function keysFor(needIds) {
+    const out = new Map(needIds.map((id) => [id, { vendor: null, charity: null }]));
+    if (needIds.length === 0) return out;
+    const { rows } = await getPool().query('SELECT * FROM need_release_keys WHERE need_id = ANY($1::uuid[])', [needIds]);
+    for (const row of rows) out.get(row.need_id)[row.role] = keyFromRow(row);
+    return out;
+  }
   return {
-    async addConditions(batchId, list, uploadedBy, nowMs = Date.now()) {
-      const { rowCount } = await getPool().query(
-        `INSERT INTO release_conditions (condition, batch_id, uploaded_by, uploaded_at)
-         SELECT c, $2, $3, $4 FROM unnest($1::text[]) AS c
-         ON CONFLICT (condition) DO NOTHING`,
-        [list, batchId, uploadedBy, iso(nowMs)]
-      );
-      return { added: rowCount, duplicates: list.length - rowCount };
+    async registerReleaseKey(record, nowMs = Date.now()) {
+      return inTransaction(async (client) => {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`release_keys:${record.needId}`]);
+        const { rows } = await client.query('SELECT * FROM need_release_keys WHERE need_id = $1', [record.needId]);
+        const existing = rows.find((r) => r.role === record.role);
+        if (existing) {
+          const key = keyFromRow(existing);
+          return sameKey(key, record) ? { key, existing: true } : { conflict: 'release_key_already_registered' };
+        }
+        if (rows.some((r) => r.key_id === record.keyId)) return { conflict: 'release_key_reused' };
+        const inserted = await client.query(
+          `INSERT INTO need_release_keys (need_id, role, key_id, public_key_jwk, signer_address, signer_public_key, signature,
+             attestation, key_protection, registered_at, signed_blob, ml_kem_public_key)
+           VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+          [record.needId, record.role, record.keyId, JSON.stringify(record.publicKeyJwk), record.signerAddress,
+            record.signerPublicKey || null, record.signature || null, record.attestation || 'wallet_signature',
+            record.keyProtection || 'software', iso(nowMs), record.signedBlob || null, record.mlKemPublicKey || null]
+        );
+        return { key: keyFromRow(inserted.rows[0]), existing: false };
+      });
     },
-    async conditionPoolStatus() {
-      const { rows } = await getPool().query(
-        `SELECT count(*)::int AS total, count(assigned_gift_id)::int AS assigned FROM release_conditions`
-      );
-      return { total: rows[0].total, assigned: rows[0].assigned, available: rows[0].total - rows[0].assigned };
+    async getReleaseKeys(needId) {
+      return (await keysFor([needId])).get(needId);
+    },
+    async listReleaseKeys(needIds) {
+      return keysFor(needIds);
     },
     async startRequest(record, nowMs = Date.now()) {
+      try {
+        return await inTransaction(async (client) => {
+          // Serialize starts per need, then check the reservation.
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`donor_gift:${record.needId}`]);
+          const held = await client.query(
+            `SELECT 1 FROM donor_gift_requests WHERE need_id = $1 AND status = 'started' AND expires_at > $2 LIMIT 1`,
+            [record.needId, iso(nowMs)]
+          );
+          if (held.rows[0]) return { conflict: 'need_reserved' };
+          const { rows } = await client.query(
+            `INSERT INTO donor_gift_requests (id, need_id, condition, condition_source, sealed_envelope, oracle_shares,
+               destination, destination_tag, amount_drops, cancel_after, method, donor_account, status, created_at, expires_at,
+               last_ledger_sequence)
+             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14)
+             RETURNING *`,
+            [record.id, record.needId, record.condition, JSON.stringify(record.sealedEnvelope), JSON.stringify(record.oracleShares),
+              record.destination, record.destinationTag, record.amountDrops, record.cancelAfter,
+              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null]
+          );
+          return requestFromRow(rows[0]);
+        });
+      } catch (error) {
+        // UNIQUE (condition), or the condition-once trigger (migration 009).
+        if (error && error.code === '23505') return { conflict: 'condition_already_used' };
+        throw error;
+      }
+    },
+    async getReleaseKit(condition) {
+      const { rows } = await getPool().query(
+        "SELECT * FROM donor_gift_requests WHERE condition = $1 AND condition_source = 'donor_device'", [condition]
+      );
+      return rows[0] ? kitFromRow(rows[0]) : null;
+    },
+    async listLinkedKitsForDestination(destination) {
+      const { rows } = await getPool().query(
+        `SELECT * FROM donor_gift_requests WHERE destination = $1 AND status = 'linked' AND condition_source = 'donor_device'
+         ORDER BY linked_at ASC LIMIT 100`, [destination]
+      );
+      return rows.map(kitFromRow);
+    },
+    async setCharityHalf(condition, { half, statement }, nowMs = Date.now()) {
       return inTransaction(async (client) => {
-        // Serialize starts per need, then check the reservation.
-        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`donor_gift:${record.needId}`]);
-        const held = await client.query(
-          `SELECT 1 FROM donor_gift_requests WHERE need_id = $1 AND status = 'started' AND expires_at > $2 LIMIT 1`,
-          [record.needId, iso(nowMs)]
-        );
-        if (held.rows[0]) return { conflict: 'need_reserved' };
-        const free = await client.query(
-          `SELECT condition FROM release_conditions WHERE assigned_gift_id IS NULL
-           ORDER BY uploaded_at, condition LIMIT 1 FOR UPDATE SKIP LOCKED`
-        );
-        if (!free.rows[0]) return { conflict: 'no_release_conditions' };
-        const { condition } = free.rows[0];
-        await client.query(
-          'UPDATE release_conditions SET assigned_gift_id = $2, assigned_at = $3 WHERE condition = $1 AND assigned_gift_id IS NULL',
-          [condition, record.id, iso(nowMs)]
-        );
         const { rows } = await client.query(
-          `INSERT INTO donor_gift_requests (id, need_id, condition, destination, destination_tag, amount_drops, cancel_after,
-             method, donor_account, status, created_at, expires_at, last_ledger_sequence)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'started', $10, $11, $12) RETURNING *`,
-          [record.id, record.needId, condition, record.destination, record.destinationTag, record.amountDrops, record.cancelAfter,
-            record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null]
+          "SELECT * FROM donor_gift_requests WHERE condition = $1 AND condition_source = 'donor_device' FOR UPDATE", [condition]
         );
-        return requestFromRow(rows[0]);
+        const row = rows[0];
+        if (!row) return { conflict: 'release_kit_not_found' };
+        if (row.status !== 'linked') return { conflict: 'gift_not_linked' };
+        if (row.charity_half) {
+          // jsonb reorders keys, so compare canonical forms.
+          const same = canonicalize(row.charity_half) === canonicalize(half);
+          return same ? { kit: kitFromRow(row), existing: true } : { conflict: 'charity_half_already_set' };
+        }
+        const updated = await client.query(
+          `UPDATE donor_gift_requests SET charity_half = $2::jsonb, charity_half_statement = $3::jsonb, charity_half_at = $4
+           WHERE id = $1 RETURNING *`,
+          [row.id, JSON.stringify(half), JSON.stringify(statement), iso(nowMs)]
+        );
+        return { kit: kitFromRow(updated.rows[0]), existing: false };
       });
     },
     async setPayload(id, payloadUuid) {

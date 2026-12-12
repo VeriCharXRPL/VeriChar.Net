@@ -25,6 +25,15 @@ cp "$root/index.html" \
   "$root/INCIDENT_RESPONSE_RUNBOOK.md" \
   "$dest/"
 cp -R "$root/assets" "$root/.well-known" "$dest/"
+# The donor release kit runs in the donor's browser (donate.html). One source file serves the
+# browser and the backend tests, so what donors run is exactly what CI tests. donate.html pins
+# it with Subresource Integrity (sha384); backend/tests/releaseKitPage_test.js checks the hash.
+cp "$root/backend/src/releaseKit.js" "$dest/assets/verichar-release-kit.js"
+# Post-quantum + XRPL signature primitives (ML-KEM-768, secp256k1, Ed25519; built from pinned
+# @noble packages by backend/scripts/build-pq-vendor.js) and the zero-knowledge key vault.
+# Pages pin both with SRI; backend/scripts/update-page-security.js keeps the hashes current.
+cp "$root/backend/src/vendor/verichar-pq.js" "$dest/assets/verichar-pq.js"
+cp "$root/backend/src/keyVault.js" "$dest/assets/verichar-key-vault.js"
 # Social card is stored as base64 text (GitHub MCP file tools accept UTF-8 only)
 # and decoded to a binary 1200x630 PNG at publish time.
 base64 -d "$root/og-card-v2.png.b64" > "$dest/og-card-v2.png"
@@ -53,6 +62,16 @@ for page in privacy terms; do
   mkdir -p "$dest/$page"
   cp "$root/$page.html" "$dest/$page/index.html"
 done
+# White paper clean URL: /whitepaper (render.yaml redirects it) plus this fallback page at
+# /whitepaper/ that sends readers to the canonical /verichar-whitepaper.html.
+mkdir -p "$dest/whitepaper"
+cat > "$dest/whitepaper/index.html" <<'WPEOF'
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>VeriChar white paper</title>
+<meta name="robots" content="noindex"><link rel="canonical" href="https://verichar.net/verichar-whitepaper.html">
+<meta http-equiv="refresh" content="0; url=/verichar-whitepaper.html"></head>
+<body><p>The VeriChar white paper is at <a href="/verichar-whitepaper.html">/verichar-whitepaper.html</a>.</p></body></html>
+WPEOF
 # Hard Questions, Straight Answers: clean URL /hurdles (directory index) plus /hurdles.html.
 cp "$root/hurdles.html" "$dest/hurdles.html"
 mkdir -p "$dest/hurdles"
@@ -78,6 +97,10 @@ cp "$root/vendor.html" "$dest/vendor/index.html"
 cp "$root/donate.html" "$dest/donate.html"
 mkdir -p "$dest/donate"
 cp "$root/donate.html" "$dest/donate/index.html"
+# Account & Privacy Settings (noindex): /account.html and /account (directory index).
+cp "$root/account.html" "$dest/account.html"
+mkdir -p "$dest/account"
+cp "$root/account.html" "$dest/account/index.html"
 # Reviewer workspace (noindex, not in the sitemap): /review.html and /review.
 cp "$root/review.html" "$dest/review.html"
 mkdir -p "$dest/review"

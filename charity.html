@@ -198,6 +198,15 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
  .topin{gap:8px}
 }
 @media (max-width:900px){.hero,.split,.g2,.g3,.needcards{grid-template-columns:1fr}.guard{justify-content:flex-start}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fg,.fg3,.terms{grid-template-columns:1fr}.timeline{grid-template-columns:1fr}.spacer{display:none}}
+/* Slide to confirm (charity): pointer, touch and keyboard (role="slider") */
+.slide{position:relative;height:52px;border-radius:26px;background:rgba(62,207,142,.12);border:1px solid rgba(62,207,142,.45);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;margin-top:6px}
+.slide:focus-visible{outline:3px solid #3ecf8e;outline-offset:3px}
+.slide[aria-disabled="true"]{opacity:.5;cursor:not-allowed;filter:grayscale(.4)}
+.slide-fill{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,rgba(62,207,142,.35),rgba(62,207,142,.65));pointer-events:none}
+.slide-text{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 60px;font-weight:600;font-size:14px;color:#b4efd2;text-align:center;pointer-events:none}
+.slide-knob{position:absolute;top:4px;left:4px;width:44px;height:44px;border-radius:50%;background:#3ecf8e;color:#06281b;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.3);pointer-events:none}
+.slide.done{cursor:default}.slide.done .slide-fill{width:100%!important}
+@media (prefers-reduced-motion:no-preference){.slide:not(.dragging) .slide-fill,.slide:not(.dragging) .slide-knob{transition:width .2s,left .2s}}
 </style>
 </head>
 <body>
@@ -394,6 +403,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    <button role="tab" type="button" data-tab="deliveries" aria-selected="false">Deliveries<span class="badge" id="delBadge" hidden></span></button>
    <button role="tab" type="button" data-tab="preview" aria-selected="false">Donor preview</button>
   </nav>
+  <div id="vaultBar" aria-live="polite"></div>
 
   <section class="view" data-panel="overview">
    <div class="kpis">
@@ -415,6 +425,20 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
      <p class="msg warn">Not an IRS determination. VeriChar records what dated public datasets said on the day they were checked.</p>
     </div>
    </div>
+   <div class="card" style="margin-top:14px">
+    <h3 id="bioTitle">Your charity’s page</h3>
+    <p class="sub">Donors see this on your page, with a QR code to share and a Google Maps link. Plain text only.</p>
+    <form id="bioForm" class="fg" novalidate aria-labelledby="bioTitle">
+     <label class="f span2">About your charity <small>Who you help, in your own words (up to 1,000 characters).</small><textarea name="about" maxlength="1000"></textarea></label>
+     <label class="f span2 chk" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="areaOnly" id="bioAreaOnly" style="width:auto;margin-top:3px"><span><b>Show only our area, never our street address</b><br><small class="note">For domestic violence shelters and other safe locations. Your page and map link show only the city and state. The street address and ZIP are not saved at all.</small></span></label>
+     <label class="f span2" data-street>Street address<input name="street" maxlength="160" autocomplete="street-address"></label>
+     <label class="f">City or area<input name="city" maxlength="80" required autocomplete="address-level2"></label>
+     <label class="f">State<input name="region" maxlength="40" required autocomplete="address-level1" placeholder="IL"></label>
+     <label class="f" data-street>ZIP code<input name="postalCode" maxlength="12" inputmode="numeric" autocomplete="postal-code"></label>
+     <div class="btns span2"><button class="btn gold" type="submit" id="bioSave">Save page</button><a class="btn" id="bioOpen" href="/donate" target="_blank" rel="noopener">Open my page<span class="sr"> (opens in a new tab)</span></a></div>
+    </form>
+    <div id="bioMsg" aria-live="polite"></div>
+   </div>
   </section>
 
   <section class="view" data-panel="needs" hidden>
@@ -422,6 +446,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item and one vendor. Drafts are private until you publish them. Gifts pay the vendor directly.</p></div>
     <div class="btns"><button class="btn gold" type="button" id="newNeed">New need</button></div>
    </div>
+   <div id="deviceKeyMsg" aria-live="polite"></div>
    <div id="needsMsg"></div>
    <div id="needsTable"></div>
   </section>
@@ -484,8 +509,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · Charity Portal on XRPL Testnet only — Mainnet is disabled until every readiness gate is signed off. VeriChar verification is not an IRS determination. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Charity%20Portal">VeriChar@proton.me</a></div></footer>
+<footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · Charity Portal on XRPL Testnet only — Mainnet is disabled until every readiness gate is signed off. VeriChar verification is not an IRS determination. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Charity%20Portal">VeriChar@proton.me</a></div></footer>
 
+<script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-69EWXOb0jCBGQxSyM+WaoYOM82Xe/Nnvifyot1R3+ouNAjz1ex0rF9YrEJk5atl8"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
 <script id="vc-charity">
 (function () {
   'use strict';
@@ -521,6 +549,21 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   const STATUS_LABEL = { submitted: 'Submitted', in_review: 'In review', verified: 'Verified', rejected: 'Not verified', draft: 'Draft (private)', open: 'Open', withdrawn: 'Withdrawn', expired: 'Expired' };
 
   const ERRORS = {
+    location_consent_required: 'Please tick “I agree” to share your location and photo details. Confirming a delivery needs it.',
+    gps_required: 'We need your live location. Allow location for this site, then slide again.',
+    photo_metadata_required: 'Take the photo of what arrived again, then slide again.',
+    location_invalid: 'The location details did not come through right. Reload this page and try again.',
+    location_privacy_unavailable: 'Location privacy protection is unavailable right now, so nothing was saved. Please try again later.',
+    step_up_required: 'For your safety, confirm it’s you again with your passcode or 2-step code, then try again.',
+    passcode_incorrect: 'That passcode is not right. Check it and try again.',
+    passcode_locked: 'Too many wrong passcodes. Wait a few minutes, then try again.',
+    invalid_code: 'That code is not right. Check it and try again.',
+    account_security_required: 'Set up your account security first: open Account & Privacy Settings (/account), set your passcode, turn on 2-step verification, and unlock. Then try again in this tab.',
+    second_factor_required: 'Finish 2-step verification in Account & Privacy Settings (/account), then try again.',
+    account_mismatch: 'Your Account & Privacy Settings session is for a different wallet or role. Sign in there with this wallet.',
+    key_statement_invalid: 'The release key must be signed by your wallet. Confirm the request in Xaman.',
+    screening_unavailable: 'Paused while sanctions screening data is unavailable. Please try again later.',
+    screening_stale: 'Paused while sanctions screening data is being refreshed. Please try again later.',
     wallet_not_linked: 'That EIN and XRPL account do not match a VeriChar charity application. Use the exact EIN and account from your application, or join the waitlist first.',
     wallet_proof_failed: 'The signature did not verify for this challenge.',
     invalid_domain: 'This challenge is not for verichar.net.',
@@ -530,6 +573,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     charity_under_review: 'Need listing is paused while a reviewer re-checks public records.',
     session_expired_or_invalid: 'Your session has ended. Please sign in again.',
     unauthorized: 'Please sign in.',
+    vault_not_found: 'No encrypted vault yet. Create it in Account & Privacy Settings (/account).',
+    account_session_required: 'Your account session ended. Sign in again at Account & Privacy Settings (/account).',
+    passcode_verification_required: 'Enter your passcode in Account & Privacy Settings (/account) first.',
     currency_unavailable: 'RLUSD is unavailable until its issuer enables trust line locking.',
     invalid_amount: 'Enter a positive XRP price with at most 6 decimal places. The total cannot exceed 100,000,000,000 XRP.',
     invalid_quantity: 'Quantity must be a whole number from 1 to 1,000,000.',
@@ -611,8 +657,18 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   }
   function saveSession(s) { session = s; if (s) sessionStorage.setItem(STORE_KEY, JSON.stringify(s)); else sessionStorage.removeItem(STORE_KEY); }
 
+  // Account & Privacy Settings (/account): passcode + 2-step verification session for this tab.
+  // Mandatory for sensitive actions when the API enforces it (ACCOUNT_SECURITY_ENFORCED).
+  // Only an opaque, 30-minute session token is kept (sessionStorage, this tab only).
+  function accountSessionInfo() {
+    try { const s = JSON.parse(sessionStorage.getItem('verichar.accountSession.v1') || 'null'); if (s && typeof s.token === 'string' && Date.parse(s.expiresAt) > Date.now()) return s; } catch (e) { /* none */ }
+    return null;
+  }
+  const accountSessionToken = () => { const s = accountSessionInfo(); return s ? s.token : null; };
   async function api(path, { method = 'GET', body, auth = false } = {}) {
     const headers = { accept: 'application/json' };
+    const acct = auth ? accountSessionToken() : null;
+    if (acct) headers['x-verichar-account-session'] = acct;
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (auth && session) headers.authorization = 'Bearer ' + session.token;
     const ctl = new AbortController();
@@ -894,13 +950,13 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   $('#signOut').addEventListener('click', async () => {
     await api('/v1/charity/session/logout', { method: 'POST', auth: true });
-    saveSession(null); charity = null; needs = [];
+    lockVault(null, { quiet: true }); saveSession(null); charity = null; needs = [];
     toast('Signed out');
     render();
   });
   $('#useWallet').addEventListener('click', async () => {
     await api('/v1/charity/session/logout', { method: 'POST', auth: true });
-    saveSession(null); charity = null; needs = [];
+    lockVault(null, { quiet: true }); saveSession(null); charity = null; needs = [];
     render();
     selectMethod(options.xaman ? 'xaman' : 'manual', true);
     showMsg($('#xamanMsg'), 'ok', 'Your drafts are saved. Sign in with your wallet to publish them.');
@@ -974,6 +1030,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#kPublic').textContent = charity.publicDirectory ? 'Listed' : 'Not listed';
     $('#kPublicSub').textContent = charity.publicDirectory ? 'Needs are visible to donors' : 'Needs stay private until listed';
     $('#profile').innerHTML = profileRows();
+    renderBio();
     $('#vNote').textContent = charity.statusNote;
     const reg = registry && registry.record
       ? `${esc(registry.record.name)} · subsection ${esc(registry.record.subsectionCode)} (${registry.status === 'candidate_501c3' ? '501(c)(3) listing' : 'other subsection'})`
@@ -987,7 +1044,63 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
   }
 
+  // ---------- charity page (bio, QR code, map link) ----------
+  // Area-only hides the street address and ZIP everywhere: the server drops them before saving.
+  const BIO_ERRORS = {
+    bio_city_required: 'Enter your city or area.', bio_region_required: 'Enter your state.',
+    invalid_bio_website: 'Use a website address that starts with https://.',
+    wallet_signature_required: 'To change your public page, sign in with your wallet.',
+  };
+  function bioStreetToggle() {
+    const areaOnly = $('#bioAreaOnly').checked;
+    $$('#bioForm [data-street]').forEach((el) => { el.hidden = areaOnly; const i = el.querySelector('input'); if (areaOnly) i.value = ''; });
+  }
+  function renderBio() {
+    const f = $('#bioForm');
+    if (!f || !charity) return;
+    const b = charity.bio || {};
+    f.about.value = b.about || ''; f.street.value = b.street || ''; f.city.value = b.city || '';
+    f.region.value = b.region || ''; f.postalCode.value = b.postalCode || ''; f.areaOnly.checked = b.areaOnly === true;
+    bioStreetToggle();
+    $('#bioOpen').href = charity.bioPagePath || '/donate';
+    $('#bioOpen').hidden = !(charity.publicDirectory && charity.bio);
+  }
+  $('#bioAreaOnly').addEventListener('change', bioStreetToggle);
+  $('#bioForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const areaOnly = f.areaOnly.checked;
+    const bio = { about: f.about.value, city: f.city.value, region: f.region.value, areaOnly };
+    if (!areaOnly) { bio.street = f.street.value; bio.postalCode = f.postalCode.value; }
+    if (!bio.city.trim()) return showMsg($('#bioMsg'), 'err', BIO_ERRORS.bio_city_required);
+    if (!bio.region.trim()) return showMsg($('#bioMsg'), 'err', BIO_ERRORS.bio_region_required);
+    $('#bioSave').disabled = true;
+    const r = await api('/v1/charity/bio', { method: 'POST', auth: true, body: { bio } });
+    $('#bioSave').disabled = false;
+    if (!r.ok) return showMsg($('#bioMsg'), 'err', BIO_ERRORS[r.body && r.body.error] || errorText(r.body, r.status));
+    charity.bio = r.body.bio;
+    renderBio();
+    toast('Page saved');
+    return showMsg($('#bioMsg'), 'ok', r.body.listed ? (areaOnly ? 'Saved. Your page shows only your area; no street address is stored.' : 'Saved. Your page is live for donors.') : 'Saved. Your page goes live once your charity is in the public directory.');
+  });
+
+  async function renderDeviceKey() {
+    const box = $('#deviceKeyMsg');
+    if (!box) return undefined;
+    box.className = '';
+    const st = await renderVault();
+    if (isEmailSession()) return showMsg(box, '', '');
+    if (st === 'locked' || st === 'open') {
+      showMsg(box, 'ok', 'Release unlock is on. Your charity’s part of every gift is sealed in your encrypted vault, which opens only with your passcode or Face ID / fingerprint. No one, including VeriChar, can open it.');
+      const open = needs.filter((n) => n.status === 'open').map((n) => n.id);
+      if (open.length) await registerDeviceKey(open);
+      return undefined;
+    }
+    return showMsg(box, 'warn', 'Turn on release unlock before donors can give to your needs: follow the steps above in Account & Privacy Settings (passcode, 2-step verification and your encrypted vault).');
+  }
+
   function renderNeeds() {
+    renderDeviceKey();
     if (!charity.publicDirectory) showMsg($('#needsMsg'), 'warn', 'Your charity is verified but not in the public directory, so donors cannot see these needs yet. Ask VeriChar to approve a public listing.');
     else showMsg($('#needsMsg'), '', '');
     if (!needs.length) {
@@ -1112,6 +1225,10 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (!CLASSIC_RE.test(body.vendorAddress)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_vendor_address);
     if (session && body.vendorAddress === session.address) return showMsg($('#needFormMsg'), 'err', ERRORS.vendor_is_charity);
     if (!editingId && intent === 'draft') body.draft = true;
+    if (intent === 'publish' && !isEmailSession()) {
+      const vs = await vaultState();
+      if (vs !== 'locked' && vs !== 'open') return showMsg($('#needFormMsg'), 'err', 'Turn on release unlock to publish: set your passcode, 2-step verification and encrypted vault in Account & Privacy Settings (/account). Donors’ gifts are locked to it.');
+    }
     $('#saveNeed').disabled = true; $('#saveDraft').disabled = true;
     let r = await api(editingId ? `/v1/charity/needs/${encodeURIComponent(editingId)}` : '/v1/charity/needs', { method: 'POST', body, auth: true });
     let message = editingId ? (editingStatus === 'draft' ? 'Draft saved' : 'Need updated') : (intent === 'draft' ? 'Draft saved (private)' : 'Need published on Testnet');
@@ -1180,16 +1297,27 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
        <ul class="ev">${p.evidence.map((e) => `<li><span>${esc(e.label)}</span><code title="${esc(e.sha256)}">${esc(shortHash(e.sha256))}</code></li>`).join('')}</ul>
        <label class="f">Check a file you received<input type="file" data-check="${id}" aria-describedby="${id}-check"></label>
        <div id="${id}-check" aria-live="polite"></div>
-       <p class="note">Delivered ${fmtDateTime(p.deliveredAt)} · vendor <span class="mono">${esc(short(p.vendorAddress))}</span></p>`;
+       <p class="note">Delivered ${fmtDateTime(p.deliveredAt)} · vendor <span class="mono">${esc(short(p.vendorAddress))}</span></p>
+       <p class="note">${p.evidence.some((e) => e.kind === 'photo') ? 'Includes a live delivery photo and the vendor’s location-stamped delivery record. ' : ''}The exact drop-off location is encrypted and kept private. It is never shown on your public page, to donors, or on shelter pages.</p>`;
       if (p.status === 'confirmed' && p.releasePackage && g.escrow.status === 'funded') {
-        body += `<div class="msg ok">Confirmed. The payout is prepared but not signed. The people who hold the release key submit it. VeriChar cannot move the funds.</div>
-         <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-download="${id}">Download the release package</button></div>`;
+        body += `<div class="msg ok">Confirmed. To release the gift, unlock with your passcode or Face ID / fingerprint. Your charity’s sealed part is then handed to the vendor, and the vendor’s system releases the gift automatically. VeriChar cannot move the funds and never sees the release secret.</div>
+         <div id="${id}-release" aria-live="polite"></div>
+         <div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-release="${id}">Unlock and release</button>
+         <button class="btn sm" type="button" data-download="${id}">Download the release package</button></div>`;
       }
       if (g.canConfirm || g.canDispute) {
         body += `<div class="decide" id="${id}-decide">
           <p class="note">Only confirm if everything on the invoice arrived as described. Confirming or reporting a problem uses your charity wallet: it signs a short statement, sends no XRP, and costs nothing.</p>
-          <div class="btns">${g.canConfirm ? `<button class="btn gold" type="button" data-decide="confirm" data-gift="${id}">Confirm delivery</button>` : ''}
-          <button class="btn danger" type="button" data-decide="dispute" data-gift="${id}">Report a problem</button></div>
+          ${g.canConfirm ? `<div class="confirmbox" id="${id}-confirm">
+           <label class="chk" style="display:flex;gap:10px;align-items:flex-start;font-size:13px"><input type="checkbox" data-consent="${id}" style="width:auto;margin-top:3px"><span><b>I agree to share my location and photo details to check this delivery.</b><br><small class="note">Required. They are encrypted and kept private: never shown on your public page, to donors, or on shelter pages.</small></span></label>
+           <div id="${id}-geo" aria-live="polite"></div>
+           <label class="f" style="margin-top:8px">Photo of what arrived <small>Take it now with your camera. Only the photo’s details are checked; the photo stays on this device.</small><input type="file" accept="image/*" capture="environment" data-receiptphoto="${id}"></label>
+           <div id="${id}-photo" aria-live="polite"></div>
+           <div class="slide" role="slider" tabindex="0" data-slide="${id}" aria-label="Slide to confirm delivery and unlock release" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Not confirmed yet" aria-disabled="true" aria-describedby="${id}-slidehelp"><span class="slide-fill"></span><span class="slide-text">Slide to confirm delivery &amp; unlock release</span><span class="slide-knob" aria-hidden="true">→</span></div>
+           <p class="note" id="${id}-slidehelp">When you’ve agreed, shared your location and taken the photo, drag the green bar all the way to the right. On a keyboard, focus it and press the Right arrow, End, Enter or Space. Then confirm it’s you with Face ID, fingerprint or your passcode.</p>
+           <div id="${id}-stepup" aria-live="polite"></div>
+          </div>` : ''}
+          <div class="btns"><button class="btn danger" type="button" data-decide="dispute" data-gift="${id}">Report a problem</button></div>
           <div id="${id}-dispute" hidden><label class="f">What went wrong?<select id="${id}-reason">${deliveries.disputeReasons.map((r) => `<option value="${esc(r.code)}">${esc(r.label)}</option>`).join('')}</select></label>
            <p class="note">${esc(deliveries.labels.dispute)}</p>
            <div class="btns" style="margin-top:8px"><button class="btn danger" type="button" data-decide="dispute-go" data-gift="${id}">Sign and report the problem</button></div></div>
@@ -1232,6 +1360,28 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   function giftFor(id) { const gifts = $('#deliveriesList').__gifts || []; return gifts[Number(id.slice(1))]; }
 
   $('#deliveriesList').addEventListener('change', async (ev) => {
+    const rp = ev.target.closest('input[data-receiptphoto]');
+    if (rp) {
+      const id = rp.dataset.receiptphoto;
+      const out = $('#' + id + '-photo');
+      const file = rp.files && rp.files[0];
+      delete receiptPhotos[id]; enableSlide(id, false);
+      if (!file) return showMsg(out, '', '');
+      if (!consentAt[id]) { rp.value = ''; return showMsg(out, 'err', 'First tick “I agree” above.'); }
+      if (!/^image\//.test(file.type || '')) { rp.value = ''; return showMsg(out, 'err', 'Take a photo with your camera.'); }
+      showMsg(out, '', 'Checking the photo on this device…');
+      receiptPhotos[id] = await photoMetadataSha256(file);
+      enableSlide(id, slideReady(id));
+      return showMsg(out, 'ok', 'Photo ready. Only its details’ fingerprint is sent; the photo stays on this device.' + (geoChecks[id] ? ' Now slide the green bar to confirm.' : ''));
+    }
+    const consent = ev.target.closest('input[data-consent]');
+    if (consent) {
+      const id = consent.dataset.consent;
+      if (consent.checked) { consentAt[id] = new Date().toISOString(); return checkLocation(id); }
+      delete geoChecks[id]; delete receiptPhotos[id]; delete consentAt[id]; enableSlide(id, false);
+      const ph = $('[data-receiptphoto="' + id + '"]'); if (ph) ph.value = ''; showMsg($('#' + id + '-photo'), '', '');
+      return showMsg($('#' + id + '-geo'), 'warn', 'Consent withdrawn. Confirming this delivery needs it.');
+    }
     const input = ev.target.closest('input[data-check]');
     if (!input || !input.files || !input.files[0]) return;
     const [, g] = giftFor(input.dataset.check);
@@ -1243,6 +1393,14 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   });
 
   $('#deliveriesList').addEventListener('click', async (ev) => {
+    const rel = ev.target.closest('[data-release]');
+    if (rel) {
+      const [, g] = giftFor(rel.dataset.release);
+      rel.disabled = true;
+      await releaseFromDevice(g, $('#' + rel.dataset.release + '-release'));
+      rel.disabled = false;
+      return;
+    }
     const dl = ev.target.closest('[data-download]');
     if (dl) {
       const [, g] = giftFor(dl.dataset.download);
@@ -1256,18 +1414,279 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (!b) return;
     const id = b.dataset.gift;
     if (b.dataset.decide === 'dispute') { const box = $('#' + id + '-dispute'); box.hidden = !box.hidden; if (!box.hidden) $('#' + id + '-reason').focus(); return; }
+    return startDecision(id, b.dataset.decide === 'confirm' ? 'confirm' : 'dispute', b);
+  });
+
+  // Confirm (only after the slide + fresh unlock above) or dispute: the wallet signs a statement.
+  async function startDecision(id, decision, b, { retried = false } = {}) {
     const [, g] = giftFor(id);
-    const decision = b.dataset.decide === 'confirm' ? 'confirm' : 'dispute';
     const body = { decision };
-    if (decision === 'dispute') body.reason = $('#' + id + '-reason').value;
-    b.disabled = true;
-    const r = await api(`/v1/charity/deliveries/${g.proof.id}/decision`, { method: 'POST', auth: true, body });
-    b.disabled = false;
     const box = $('#' + id + '-sign');
-    if (!r.ok) return showMsg(box, 'err', r.body && r.body.error === 'wallet_signature_required' ? ERRORS.wallet_signature_required_delivery : errorText(r.body, r.status));
+    if (decision === 'dispute') body.reason = $('#' + id + '-reason').value;
+    if (decision === 'confirm') {
+      body.location = locationBlock(id);
+      if (!body.location) { const el = slideEl(id); if (el) resetSlide(el); return showMsg(box, 'err', ERRORS.location_consent_required); }
+    }
+    if (b) b.disabled = true;
+    const r = await api(`/v1/charity/deliveries/${g.proof.id}/decision`, { method: 'POST', auth: true, body });
+    if (b) b.disabled = false;
+    if (!r.ok && r.body && r.body.error === 'step_up_required' && !retried) {
+      if (await reCheck(box, ERRORS.step_up_required)) return startDecision(id, decision, b, { retried: true });
+    }
+    if (!r.ok) {
+      if (decision === 'confirm') { const el = slideEl(id); if (el) resetSlide(el); }
+      return showMsg(box, 'err', r.body && r.body.error === 'wallet_signature_required' ? ERRORS.wallet_signature_required_delivery : errorText(r.body, r.status));
+    }
     const d = { requestId: r.body.requestId, requestSecret: r.body.requestSecret, decision, statement: r.body.statement, xaman: r.body.xaman, expiresAt: r.body.expiresAt, gift: id };
     localStorage.setItem(DECISION_KEY, JSON.stringify(d));
     showSignBox(box, d);
+    return d;
+  }
+
+  // ---------- slide to confirm: consent, live location, fresh unlock, then sign ----------
+  // Confirming a delivery needs the charity's explicit consent and the browser's live location
+  // (encrypted by the API, never shown on a public page, to donors, or on shelter pages). Reaching the end of
+  // the green bar asks right away for Face ID / fingerprint or the passcode (a fresh unlock,
+  // even if release unlock was already on), then the wallet signs, and the charity's sealed part
+  // is handed to the vendor automatically.
+  const GEO_CONSENT = 'verichar/location-photo-consent/v1'; // must match the API exactly
+  const receiptPhotos = {}; // gift id -> { metaSha256 } (this page's memory only)
+  const consentAt = {}; // gift id -> when "I agree" was ticked (ISO)
+  const hex = (buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  async function photoMetadataSha256(file) {
+    let width = null; let height = null;
+    try { if (typeof createImageBitmap === 'function') { const bmp = await createImageBitmap(file); width = bmp.width; height = bmp.height; if (bmp.close) bmp.close(); } } catch (e) { /* not decodable here */ }
+    const fileSha256 = hex(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
+    // The photo's metadata block, hashed here: only this fingerprint is sent.
+    const meta = JSON.stringify({ v: 1, fileSha256, type: file.type || '', size: file.size, lastModified: new Date(file.lastModified || Date.now()).toISOString(), width, height });
+    return { metaSha256: hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(meta))), width, height };
+  }
+  /** The API's location block (consent, live GPS, photo-metadata fingerprint) for one gift. */
+  function locationBlock(id) {
+    const gps = geoChecks[id]; const photo = receiptPhotos[id];
+    if (!gps || !photo || !consentAt[id]) return null;
+    return {
+      consent: { granted: true, version: GEO_CONSENT, acceptedAt: consentAt[id] },
+      gps: { latitude: gps.latitude, longitude: gps.longitude, accuracyMeters: gps.accuracyMeters, capturedAt: gps.capturedAt },
+      photoMetadataSha256: photo.metaSha256,
+    };
+  }
+  const slideReady = (id) => Boolean(consentAt[id] && geoChecks[id] && receiptPhotos[id]);
+  const geoChecks = {}; // gift id -> live location, this page's memory only
+  const GEO_ERRORS = {
+    geo_unavailable: 'This browser cannot share a location. Open this page in a current browser on your phone.',
+    geo_denied: 'Location is blocked for this site. Allow location for this site in your browser settings, then try again. Confirming a delivery needs it.',
+    geo_failed: 'Could not get your location. Move near a window or outside, then try again.',
+  };
+  async function geoPermission() {
+    try { if (navigator.permissions && navigator.permissions.query) return (await navigator.permissions.query({ name: 'geolocation' })).state; } catch (e) { /* not supported: ask */ }
+    return 'prompt';
+  }
+  function livePosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) { reject(new Error('geo_unavailable')); return; }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => (pos.coords.accuracy > 0 && pos.coords.accuracy <= 10000 ? resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracyMeters: pos.coords.accuracy, capturedAt: new Date(pos.timestamp || Date.now()).toISOString() }) : reject(new Error('geo_failed'))),
+        (err) => reject(new Error(err && err.code === 1 ? 'geo_denied' : 'geo_failed')),
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    });
+  }
+  const slideEl = (id) => $('[data-slide="' + id + '"]');
+  function setSlide(el, pct) {
+    const v = Math.max(0, Math.min(100, Math.round(pct)));
+    el.setAttribute('aria-valuenow', String(v));
+    if (v < 100) el.setAttribute('aria-valuetext', v ? v + '% of the way' : 'Not confirmed yet');
+    el.querySelector('.slide-fill').style.width = v + '%';
+    el.querySelector('.slide-knob').style.left = 'calc((100% - 52px) * ' + (v / 100) + ' + 4px)';
+  }
+  function resetSlide(el) { el.classList.remove('done', 'dragging'); delete el.dataset.busy; setSlide(el, 0); }
+  function enableSlide(id, on) { const el = slideEl(id); if (!el) return; el.setAttribute('aria-disabled', on ? 'false' : 'true'); if (!on) resetSlide(el); }
+  function slideBlocked(id) { showMsg($('#' + id + '-geo'), 'warn', 'First tick “I agree”, allow your location, and take a photo of what arrived. Then slide to confirm.'); }
+  async function checkLocation(id) {
+    const out = $('#' + id + '-geo');
+    if ((await geoPermission()) === 'denied') { delete geoChecks[id]; enableSlide(id, false); return showMsg(out, 'err', GEO_ERRORS.geo_denied); }
+    showMsg(out, '', 'Checking your location…');
+    try { geoChecks[id] = await livePosition(); } catch (e) { delete geoChecks[id]; enableSlide(id, false); return showMsg(out, 'err', GEO_ERRORS[e.message] || GEO_ERRORS.geo_failed); }
+    enableSlide(id, slideReady(id));
+    return showMsg(out, 'ok', 'Location checked. It is encrypted and kept private, never shown on your public page or to donors. ' + (receiptPhotos[id] ? 'Now slide the green bar to confirm.' : 'Now take a photo of what arrived.'));
+  }
+  /** POST to the account API with this tab's account session. */
+  async function acctPost(path, body) {
+    const s = accountSessionInfo();
+    if (!s) return { ok: false, status: 401, body: { error: 'account_session_required' } };
+    try {
+      const res = await fetch(API + path, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + s.token }, body: JSON.stringify(body), credentials: 'omit' });
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      return { ok: res.ok, status: res.status, body: data };
+    } catch (e) { return { ok: false, status: 0, body: null }; }
+  }
+  /** Server-side re-check of the passcode (the step-up VeriChar records for 5 minutes). Returns null or a message. */
+  async function passcodeRecheck(passcode) {
+    const k = await acctGet('/v1/account/passcode/kdf');
+    if (!k.ok || !k.body || !k.body.kdf) return errorText(k.body, k.status);
+    let authVerifier;
+    try { ({ authVerifier } = await Vault.deriveSecrets(passcode, k.body.kdf)); } catch (e) { return ERRORS.passcode_incorrect; }
+    const r = await acctPost('/v1/account/passcode/verify', { authVerifier });
+    return r.ok ? null : errorText(r.body, r.status);
+  }
+  /** Is this session's step-up still fresh? (Older APIs don't report it: treat as fresh.) */
+  async function stepUpFresh() {
+    const r = await acctGet('/v1/account/security');
+    return !(r.ok && r.body && r.body.session && r.body.session.stepUpFresh === false);
+  }
+  /**
+   * Re-check it's you on the server: passcode, or a 2-step code. Shown when the API answers
+   * step_up_required (the last check is more than 5 minutes old). Resolves true when done.
+   */
+  function reCheck(box, why) {
+    return new Promise((resolve) => {
+      const sf = (vaultInfo && vaultInfo.secondFactor) || {};
+      const methods = [sf.totp && ['totp', 'Authenticator app'], sf.email && ['email', 'Email code'], sf.sms && ['sms', 'Text message code'], ['recovery', 'Recovery code']].filter(Boolean);
+      box.innerHTML = '<div class="msg warn"><form data-reform novalidate><b>' + esc(why || 'Confirm it’s you again.') + '</b>'
+        + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" data-repass autocomplete="current-password"></label>'
+        + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Continue with passcode</button><button class="btn sm" type="button" data-recancel>Cancel</button></div>'
+        + '<details style="margin-top:8px"><summary class="note" style="cursor:pointer;min-height:32px">Use a 2-step code instead</summary>'
+        + '<label class="f">How<select data-remethod>' + methods.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('') + '</select></label>'
+        + '<label class="f">Code<input data-recode inputmode="numeric" autocomplete="one-time-code" maxlength="20"></label>'
+        + '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-resend>Send me a code</button><button class="btn sm gold" type="button" data-recodego>Continue with code</button></div></details>'
+        + '<div data-remsg aria-live="polite"></div></form></div>';
+      const q = (sel) => box.querySelector(sel);
+      const msg = q('[data-remsg]');
+      let challengeId = null; let done = false;
+      const finish = (ok) => { if (done) return; done = true; box.innerHTML = ''; resolve(ok); };
+      q('[data-reform]').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const p = q('[data-repass]').value;
+        if (!p) return showMsg(msg, 'err', 'Enter your passcode.');
+        showMsg(msg, 'warn', 'Checking…');
+        const problem = await passcodeRecheck(p);
+        q('[data-repass]').value = '';
+        return problem ? showMsg(msg, 'err', problem) : finish(true);
+      });
+      q('[data-recancel]').addEventListener('click', () => finish(false));
+      q('[data-resend]').addEventListener('click', async () => {
+        const method = q('[data-remethod]').value;
+        if (method !== 'email' && method !== 'sms') return showMsg(msg, 'warn', 'Open your authenticator app, or use a recovery code.');
+        const r = await acctPost('/v1/account/2fa/send', { method });
+        if (!r.ok) return showMsg(msg, 'err', errorText(r.body, r.status));
+        challengeId = r.body.challengeId;
+        return showMsg(msg, 'ok', 'Code sent to ' + r.body.sentTo + '.');
+      });
+      q('[data-recodego]').addEventListener('click', async () => {
+        const method = q('[data-remethod]').value;
+        const body = { method, code: q('[data-recode]').value.trim() };
+        if (!body.code) return showMsg(msg, 'err', 'Enter the code.');
+        if (method === 'email' || method === 'sms') body.challengeId = challengeId;
+        const r = await acctPost('/v1/account/2fa/verify', body);
+        if (!r.ok) return showMsg(msg, 'err', errorText(r.body, r.status));
+        return finish(true);
+      });
+      q('[data-repass]').focus();
+    });
+  }
+  /**
+   * Fresh step-up right now: Face ID / fingerprint (passkey) or the passcode opens the vault on
+   * this device, and VeriChar records a fresh passcode or 2-step check (valid 5 minutes).
+   */
+  function stepUp(id) {
+    return new Promise((resolve) => {
+      (async () => {
+        const box = $('#' + id + '-stepup');
+        const st = await vaultState();
+        if (st !== 'locked' && st !== 'open') { showMsg(box, 'warn', 'Turn on release unlock first (see the top of this page), then slide again.'); focusVault(); resolve(false); return; }
+        lockVault(null, { quiet: true }); // always a fresh check here, even if it was already unlocked
+        renderVault();
+        const passkey = Boolean(vaultInfo && vaultInfo.vault.passkeys > 0 && Vault.passkeySupported());
+        box.innerHTML = '<div class="msg ok"><form data-stepform novalidate><b>Confirm it’s you.</b> ' + (passkey ? 'Use Face ID or fingerprint, or enter your VeriChar passcode.' : 'Enter your VeriChar passcode.')
+          + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" data-steppass autocomplete="current-password"></label>'
+          + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Confirm with passcode</button>' + (passkey ? '<button class="btn sm" type="button" data-steppasskey>Use Face ID or fingerprint</button>' : '') + '<button class="btn sm" type="button" data-stepcancel>Cancel</button></div>'
+          + '<div data-stepmsg aria-live="polite"></div></form></div>';
+        const pass = box.querySelector('[data-steppass]');
+        const msg = box.querySelector('[data-stepmsg]');
+        let done = false;
+        const finish = (ok) => { if (done) return; done = true; pass.value = ''; box.innerHTML = ''; renderVault(); resolve(ok); };
+        const attempt = async (how) => {
+          if (done) return undefined;
+          const passcode = pass.value;
+          if (how === 'passcode' && !passcode) return showMsg(msg, 'err', 'Enter your passcode.');
+          showMsg(msg, 'warn', how === 'passkey' ? 'Waiting for Face ID or fingerprint…' : 'Checking…');
+          const problem = await openVault(how, passcode);
+          pass.value = '';
+          if (problem) return showMsg(msg, 'err', problem);
+          if (how === 'passcode') {
+            const again = await passcodeRecheck(passcode);
+            if (again) return showMsg(msg, 'err', again);
+          } else if (!(await stepUpFresh())) {
+            // Face ID / fingerprint opened the vault on this device; VeriChar also needs a fresh check.
+            done = true;
+            const ok = await reCheck(box, 'Face ID / fingerprint worked. One more step: your passcode or a 2-step code.');
+            box.innerHTML = ''; renderVault(); resolve(ok);
+            return undefined;
+          }
+          toast('Thank you, it’s you');
+          return finish(true);
+        };
+        box.querySelector('[data-stepform]').addEventListener('submit', (ev) => { ev.preventDefault(); attempt('passcode'); });
+        if (passkey) box.querySelector('[data-steppasskey]').addEventListener('click', () => attempt('passkey'));
+        box.querySelector('[data-stepcancel]').addEventListener('click', () => finish(false));
+        if (passkey) attempt('passkey'); else pass.focus();
+      })();
+    });
+  }
+  async function slideComplete(el) {
+    if (el.dataset.busy) return undefined;
+    const id = el.dataset.slide;
+    el.dataset.busy = '1';
+    el.classList.add('done'); setSlide(el, 100);
+    el.setAttribute('aria-valuetext', 'Checking it’s you');
+    const out = $('#' + id + '-geo');
+    const fail = (text) => { resetSlide(el); if (text) showMsg(out, 'err', text); return undefined; };
+    const consent = $('[data-consent="' + id + '"]');
+    if (!consent || !consent.checked || !consentAt[id]) return fail('Tick “I agree” first. Confirming a delivery needs your location and photo details.');
+    if (!receiptPhotos[id]) return fail('Take a photo of what arrived first.');
+    if ((await geoPermission()) === 'denied') { enableSlide(id, false); return fail(GEO_ERRORS.geo_denied); }
+    if (!(await stepUp(id))) return fail(null);
+    let where;
+    try { where = await livePosition(); } catch (e) { enableSlide(id, false); return fail(GEO_ERRORS[e.message] || GEO_ERRORS.geo_failed); }
+    geoChecks[id] = where;
+    el.setAttribute('aria-valuetext', 'Confirmed. Sign in Xaman to finish.');
+    delete el.dataset.busy;
+    showMsg(out, 'ok', 'Thank you. It’s you, and your location was checked. It is encrypted and kept private.');
+    return startDecision(id, 'confirm', null);
+  }
+  let drag = null;
+  const pctAt = (ev) => ((ev.clientX - drag.rect.left - 26) / Math.max(1, drag.rect.width - 52)) * 100;
+  $('#deliveriesList').addEventListener('pointerdown', (ev) => {
+    const el = ev.target.closest('[data-slide]');
+    if (!el || el.classList.contains('done')) return;
+    if (el.getAttribute('aria-disabled') === 'true') { slideBlocked(el.dataset.slide); return; }
+    ev.preventDefault();
+    drag = { el, rect: el.getBoundingClientRect() };
+    el.classList.add('dragging');
+    try { el.setPointerCapture(ev.pointerId); } catch (e) { /* older browsers */ }
+    setSlide(el, pctAt(ev));
+  });
+  document.addEventListener('pointermove', (ev) => { if (drag) setSlide(drag.el, pctAt(ev)); });
+  document.addEventListener('pointerup', (ev) => {
+    if (!drag) return;
+    const { el } = drag; const pct = pctAt(ev);
+    drag = null; el.classList.remove('dragging');
+    if (pct >= 95) slideComplete(el); else resetSlide(el);
+  });
+  document.addEventListener('pointercancel', () => { if (drag) { resetSlide(drag.el); drag = null; } });
+  $('#deliveriesList').addEventListener('keydown', (ev) => {
+    const el = ev.target.closest('[data-slide]');
+    if (!el || el.classList.contains('done')) return undefined;
+    const step = { ArrowRight: 25, ArrowUp: 25, PageUp: 50, ArrowLeft: -25, ArrowDown: -25, PageDown: -50 };
+    if (!(ev.key in step) && !['Home', 'End', 'Enter', ' '].includes(ev.key)) return undefined;
+    ev.preventDefault();
+    if (el.getAttribute('aria-disabled') === 'true') return slideBlocked(el.dataset.slide);
+    if (ev.key === 'Home') return resetSlide(el);
+    if (ev.key === 'End' || ev.key === 'Enter' || ev.key === ' ') { setSlide(el, 100); return slideComplete(el); }
+    const next = (Number(el.getAttribute('aria-valuenow')) || 0) + step[ev.key];
+    setSlide(el, next);
+    return next >= 100 ? slideComplete(el) : undefined;
   });
 
   function showSignBox(box, d) {
@@ -1298,7 +1717,10 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (!sig || typeof sig !== 'object') return say('err', ERRORS.invalid_signature);
       body.signature = { format: sig.format, statement: sig.statement, public_key: sig.public_key, signature: sig.signature };
     }
-    const r = await api(`/v1/charity/deliveries/signatures/${d.requestId}/finish`, { method: 'POST', auth: true, body });
+    let r = await api(`/v1/charity/deliveries/signatures/${d.requestId}/finish`, { method: 'POST', auth: true, body });
+    if (!r.ok && r.body && r.body.error === 'step_up_required' && !quiet && await reCheck(msg || $('#deliveriesMsg'), ERRORS.step_up_required)) {
+      r = await api(`/v1/charity/deliveries/signatures/${d.requestId}/finish`, { method: 'POST', auth: true, body });
+    }
     if (r.status === 202) {
       if (attempts > 1) return setTimeout(() => finishDecision(box, false, { auto, attempts: attempts - 1, quiet }), 2500);
       if (!auto) say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
@@ -1309,8 +1731,276 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     showMsg($('#deliveriesMsg'), '', '');
     toast(r.body.decision === 'confirm' ? 'Delivery confirmed' : 'Problem reported');
     await loadDeliveries();
-    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. The payout to the vendor is prepared; the release key holders submit it.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
+    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. If release unlock is on in this tab, your charity’s sealed part goes to the vendor right away; otherwise unlock at the top of this page and tap “Unlock and release”. The vendor’s system then releases the gift automatically. VeriChar never holds the release secret.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
+    if (r.body.decision === 'confirm') {
+      const pair = ($('#deliveriesList').__gifts || []).find((x) => x && x[1] && x[1].proof && r.body.proof && x[1].proof.id === r.body.proof.id);
+      const g = pair ? pair[1] : null;
+      if (g) await releaseFromDevice(g, $('#deliveriesMsg'), { quiet: true });
+    }
     return undefined;
+  }
+
+  // ---------- release unlock (own oracle: vendor delivers, charity confirms) ----------
+  // The charity's part of each gift is sealed to a release key kept in the charity account's
+  // encrypted vault (Account & Privacy Settings), opened only with the passcode or a passkey
+  // (Face ID, fingerprint or device PIN). The key is post-quantum hybrid (ML-KEM-768 + P-256).
+  // The charity never sees, copies or pastes a key. Only the public key is registered.
+  const Kit = window.VeriCharReleaseKit;
+  const VAULT_ROLE = 'charity';
+  const VAULT_WHO = 'your charity’s wallet';
+  const VAULT_PURPOSE = 'confirm deliveries and release gifts';
+  const vaultApplies = () => Boolean(session && charity && charity.canListNeeds && !isEmailSession());
+  const vaultAddress = () => (session && session.address) || null;
+  const onVaultChange = () => renderDeviceKey();
+  // Older gifts (set up before the account vault) stay locked to the device that set them up;
+  // that device can still release them. New release keys always come from the vault.
+  const deviceReady = () => Boolean(Kit && Kit.charityDevice && Kit.charityDevice.supported());
+
+  // ---------- account-bound key vault (Account & Privacy Settings, /account) ----------
+  // The release key lives in this account's zero-knowledge key vault (verichar-key-vault.js):
+  // encrypted on the device before it is saved, opened here only with the account passcode or a
+  // passkey (Face ID, fingerprint or device PIN). The opened vault stays in this page's memory
+  // only (never sessionStorage or localStorage) and locks itself when the 30-minute account
+  // session ends, when "Lock now" is tapped, or when the page closes. VeriChar never receives
+  // the passcode or a key.
+  const Vault = window.VeriCharKeyVault;
+  // Same passkey RP ID as assets/verichar-account.js, where passkeys are registered: verichar.net
+  // on every verichar.net host (apex and www), and the page's own host in development.
+  const passkeyHost = location.hostname;
+  const PASSKEY_RP_ID = (passkeyHost === 'verichar.net' || passkeyHost.endsWith('.verichar.net')) ? 'verichar.net' : passkeyHost;
+  let vaultOpen = null; // { payload, keyId, until } in this page's memory only
+  let vaultInfo = null; // public status from /v1/account/security (no secrets)
+  let vaultLockTimer = null;
+  let vaultTickTimer = null;
+  let vaultNote = null; // one-line notice, e.g. after an automatic lock
+  async function acctGet(path) {
+    const s = accountSessionInfo();
+    if (!s) return { ok: false, status: 401, body: { error: 'account_session_required' } };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const res = await fetch(API + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + s.token }, signal: ctl.signal, credentials: 'omit' });
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      return { ok: res.ok, status: res.status, body: data };
+    } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(timer); }
+  }
+  const minutesLeft = (iso) => Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 60000));
+  const clockTime = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const isVaultOpen = () => Boolean(vaultOpen && Date.parse(vaultOpen.until) > Date.now());
+  const VAULT_ENDED = 'Your 30-minute account session ended, so release unlock turned off. Sign in again at Account & Privacy Settings to continue.';
+  function lockVault(note, { quiet = false } = {}) {
+    vaultOpen = null; // drop the only reference to the opened vault
+    clearTimeout(vaultLockTimer); clearInterval(vaultTickTimer);
+    vaultLockTimer = null; vaultTickTimer = null;
+    vaultNote = note || null;
+    if (!quiet) renderVault();
+  }
+  window.addEventListener('pagehide', () => lockVault(null, { quiet: true }));
+  /** Where this account stands: 'off' | 'signin' | 'verify' | 'mismatch' | 'novault' | 'locked' | 'open'. */
+  async function vaultState() {
+    if (!vaultApplies()) return 'off';
+    if (isVaultOpen()) return 'open';
+    if (vaultOpen) lockVault(VAULT_ENDED, { quiet: true });
+    if (!accountSessionInfo()) { vaultInfo = null; return 'signin'; }
+    const r = await acctGet('/v1/account/security');
+    if (!r.ok || !r.body) { vaultInfo = null; return 'signin'; }
+    vaultInfo = r.body;
+    const want = vaultAddress();
+    if (r.body.account.role !== VAULT_ROLE || (want && r.body.account.address !== want)) return 'mismatch';
+    if (!r.body.session.passcodeOk || !r.body.session.secondFactorOk) return 'verify';
+    return r.body.vault.present ? 'locked' : 'novault';
+  }
+  const VAULT_STEPS = {
+    signin: 'Sign in at Account & Privacy Settings with ' + VAULT_WHO + ', enter your passcode and finish 2-step verification, then come back to this tab.',
+    verify: 'Enter your passcode and finish 2-step verification in Account & Privacy Settings, then come back to this tab.',
+    mismatch: 'Your Account & Privacy Settings session is for a different wallet or role. Sign in there with ' + VAULT_WHO + ', then come back to this tab.',
+    novault: 'Create your encrypted key vault in Account & Privacy Settings (one step after your passcode and 2-step verification), then come back to this tab.',
+  };
+  async function renderVault() {
+    const st = await vaultState();
+    const el = $('#vaultBar');
+    if (!el) return st;
+    clearInterval(vaultTickTimer); vaultTickTimer = null;
+    if (st === 'off') { el.innerHTML = ''; return st; }
+    const note = vaultNote ? '<div class="msg warn">' + esc(vaultNote) + '</div>' : '';
+    if (st === 'open') {
+      el.innerHTML = '<div class="msg ok"><b>Release unlock is on in this tab.</b> <span id="vaultLeft"></span> <button class="btn sm" type="button" id="vaultLockNow">Lock now</button></div>';
+      const tick = () => { const left = $('#vaultLeft'); if (left && vaultOpen) left.textContent = 'It locks by itself at ' + clockTime(vaultOpen.until) + ' (' + minutesLeft(vaultOpen.until) + ' min left) or when you close this tab.'; };
+      tick(); vaultTickTimer = setInterval(tick, 30000);
+      $('#vaultLockNow').addEventListener('click', () => { lockVault('Locked. Unlock again with your passcode or Face ID / fingerprint when you need it.'); toast('Locked'); });
+      return st;
+    }
+    if (st === 'locked') {
+      const s = accountSessionInfo();
+      const passkey = Boolean(vaultInfo && vaultInfo.vault.passkeys > 0 && Vault.passkeySupported());
+      el.innerHTML = note + '<div class="msg warn"><form id="vaultForm" novalidate><b>Unlock to ' + VAULT_PURPOSE + '.</b>'
+        + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" id="vaultPass" autocomplete="current-password" required></label>'
+        + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Unlock</button>' + (passkey ? '<button class="btn sm" type="button" id="vaultPasskey">Use Face ID or fingerprint</button>' : '') + '</div>'
+        + '<p class="note" style="margin-top:6px">Stays unlocked in this tab only, until your account session ends at ' + esc(clockTime(s.expiresAt)) + ' (' + minutesLeft(s.expiresAt) + ' min). Your passcode never leaves this device, and VeriChar cannot open your vault.</p>'
+        + '<div id="vaultMsg" aria-live="polite"></div></form></div>';
+      $('#vaultForm').addEventListener('submit', (ev) => { ev.preventDefault(); unlockVault('passcode'); });
+      if ($('#vaultPasskey')) $('#vaultPasskey').addEventListener('click', () => unlockVault('passkey'));
+      clearTimeout(vaultLockTimer);
+      vaultLockTimer = setTimeout(() => { vaultNote = VAULT_ENDED; renderVault(); }, Math.max(0, Date.parse(s.expiresAt) - Date.now()));
+      return st;
+    }
+    el.innerHTML = note + '<div class="msg warn"><b>Release unlock needs your account security.</b> ' + esc(VAULT_STEPS[st])
+      + '<div class="btns" style="margin-top:8px"><a class="btn sm gold" href="/account">Open Account &amp; Privacy Settings</a><button class="btn sm" type="button" id="vaultRecheck">I’m back, check again</button></div></div>';
+    $('#vaultRecheck').addEventListener('click', () => { vaultNote = null; onVaultChange(); });
+    return st;
+  }
+  /** Open the vault right now (passcode or passkey). Returns null on success, or a plain message. */
+  async function openVault(how, passcode) {
+    const s = accountSessionInfo();
+    if (!s || !vaultInfo) return VAULT_ENDED;
+    const v = await acctGet('/v1/account/vault');
+    if (!v.ok || !v.body || !v.body.vault) return v.status === 401 ? VAULT_ENDED : errorText(v.body, v.status);
+    let opened;
+    try {
+      opened = how === 'passkey'
+        ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
+        : await Vault.unlockWithPasscode(v.body.vault, passcode, { accountId: vaultInfo.account.id });
+    } catch (e) {
+      return e && e.name === 'NotAllowedError' ? 'Face ID / fingerprint was cancelled. Try again, or use your passcode.' : how === 'passkey' ? 'That passkey could not unlock your vault. Use your passcode instead.' : 'That passcode did not unlock your vault. Check it and try again.';
+    }
+    Vault.wipe(opened.dek);
+    vaultOpen = { payload: opened.payload, keyId: v.body.vault.publicKeys.keyId, until: s.expiresAt };
+    vaultNote = null;
+    clearTimeout(vaultLockTimer);
+    vaultLockTimer = setTimeout(() => lockVault(VAULT_ENDED), Math.max(0, Date.parse(s.expiresAt) - Date.now()));
+    return null;
+  }
+  async function unlockVault(how) {
+    const say = (kind, t) => showMsg($('#vaultMsg') || $('#vaultBar'), kind, t);
+    if (!accountSessionInfo() || !vaultInfo) return renderVault();
+    const passcode = how === 'passcode' && $('#vaultPass') ? $('#vaultPass').value : '';
+    if (how === 'passcode' && !passcode) return say('err', 'Enter your passcode.');
+    say('warn', how === 'passkey' ? 'Waiting for Face ID or fingerprint…' : 'Unlocking on this device…');
+    const problem = await openVault(how, passcode);
+    if ($('#vaultPass')) $('#vaultPass').value = '';
+    if (problem) return say('err', problem);
+    toast('Unlocked');
+    return onVaultChange();
+  }
+  /** The opened vault's key for one registered keyId (any rotated version), or null. */
+  function vaultReleaseKey(keyId) {
+    if (!isVaultOpen()) return null;
+    try { return Vault.releaseKeyFor(vaultOpen.payload, keyId); } catch (e) { return null; }
+  }
+  /** The vault's current PUBLIC release key, to register (no unlock needed; nothing secret). */
+  async function vaultPublicKey() {
+    const v = await acctGet('/v1/account/vault');
+    const pk = v.ok && v.body && v.body.vault && v.body.vault.publicKeys;
+    return pk ? { keyId: pk.keyId, publicKeyJwk: pk.p256, mlKemPublicKey: pk.mlKem768 } : null;
+  }
+  function focusVault() {
+    const p = $('#vaultPass') || $('#vaultBar');
+    if (!p) return;
+    p.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (p.focus) p.focus();
+  }
+
+  // H2: the release key's registration statement must be signed by the charity's own wallet
+  // (Xaman SignIn: off-ledger, sends nothing, no fee). Donors' browsers check that signature
+  // before locking any gift to the key, so no one in the middle can swap in a key of its own.
+  const CKEY_SIGN = 'verichar.charityKeySign.v1';
+  const readCharityKeySign = () => { try { const k = JSON.parse(localStorage.getItem(CKEY_SIGN) || 'null'); if (k && Date.parse(k.expiresAt) > Date.now()) return k; } catch (e) { /* ignore */ } localStorage.removeItem(CKEY_SIGN); return null; };
+  async function registerDeviceKey(needIds) {
+    if (isEmailSession()) return { registered: 0 };
+    const pending = readCharityKeySign();
+    if (pending && needIds.includes(pending.needId)) { showCharityKeySign(pending); return { registered: 0, pending: true }; }
+    let pub = null;
+    let registered = 0;
+    for (const needId of needIds) {
+      const cur = await api(`/v1/custody/needs/${encodeURIComponent(needId)}/release-keys`);
+      if (!cur.ok || cur.body.charity) continue;
+      if (!pub) pub = await vaultPublicKey();
+      if (!pub) return { registered, missing: true };
+      // Hybrid post-quantum public key (P-256 + ML-KEM-768) from the account vault.
+      const r = await api(`/v1/custody/needs/${encodeURIComponent(needId)}/release-keys`, {
+        method: 'POST', auth: true, body: { role: 'charity', publicKeyJwk: pub.publicKeyJwk, mlKemPublicKey: pub.mlKemPublicKey, keyProtection: 'zk_vault', via: 'xaman' },
+      });
+      if (!r.ok) { showCharityKeyMsg(r.body && r.body.error === 'xaman_not_configured' ? 'warn' : 'err', r.body && r.body.error === 'xaman_not_configured' ? 'Your release unlock must be confirmed by your charity’s wallet in Xaman, and Xaman is not available right now. Please try again later.' : errorText(r.body, r.status)); return { registered }; }
+      if (r.body.alreadyRegistered) { registered += 1; continue; }
+      const k = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, xaman: r.body.xaman, expiresAt: r.body.expiresAt };
+      localStorage.setItem(CKEY_SIGN, JSON.stringify(k));
+      showCharityKeySign(k);
+      return { registered, pending: true };
+    }
+    return { registered };
+  }
+  function charityKeyBox() {
+    let el = $('#charityKeySign');
+    if (!el) { el = document.createElement('div'); el.id = 'charityKeySign'; const box = $('#deviceKeyMsg'); if (box) box.appendChild(el); }
+    return el;
+  }
+  function showCharityKeyMsg(kind, text) { showMsg(charityKeyBox(), kind, text); }
+  function showCharityKeySign(k) {
+    const el = charityKeyBox();
+    el.innerHTML = `<div class="decide" style="margin-top:10px"><p><b>Confirm your release key in Xaman with your charity’s wallet.</b> It is a sign request, not a payment: nothing is sent and there is no fee. Donors’ devices check this signature before they give. You do this once per need.</p>
+      <div class="qrbox only-desktop"><img src="${esc(k.xaman.qrUrl)}" alt="QR code: scan with Xaman to confirm your charity release key"></div>
+      <div class="btns"><a class="btn gold" href="${esc(k.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="charityKeyDone">I’ve signed, continue</button></div>
+      <div id="charityKeyMsg" aria-live="polite"></div></div>`;
+    $('#charityKeyDone').addEventListener('click', () => finishCharityKey(k, { attempts: 3 }));
+  }
+  async function finishCharityKey(k, { attempts = 1 } = {}) {
+    const say = (kind, t) => showMsg($('#charityKeyMsg') || charityKeyBox(), kind, t);
+    const r = await api(`/v1/custody/release-key-requests/${encodeURIComponent(k.requestId)}/finish`, { method: 'POST', body: { requestSecret: k.requestSecret } });
+    if (r.status === 202) {
+      if (attempts > 1) return setTimeout(() => finishCharityKey(k, { attempts: attempts - 1 }), 2500);
+      return say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
+    }
+    if (!r.ok) { if ([403, 409, 410].includes(r.status)) localStorage.removeItem(CKEY_SIGN); return say('err', errorText(r.body, r.status)); }
+    localStorage.removeItem(CKEY_SIGN);
+    toast('Release key registered');
+    charityKeyBox().innerHTML = '';
+    return renderDeviceKey();
+  }
+  async function releaseFromDevice(g, out, { quiet = false } = {}) {
+    const p = g.proof || {};
+    const condition = (g.escrow && g.escrow.condition) || (p.releasePackage && p.releasePackage.escrow && p.releasePackage.escrow.condition);
+    if (!condition) return undefined;
+    try {
+      const kitRes = await api(`/v1/custody/release-kits/${encodeURIComponent(condition)}`);
+      if (!kitRes.ok) return quiet ? undefined : showMsg(out, 'err', errorText(kitRes.body, kitRes.status));
+      const kit = kitRes.body;
+      if (kit.release.state !== 'waiting_for_charity_half') {
+        return quiet ? undefined : showMsg(out, kit.release.state === 'ready' || kit.release.state === 'released' ? 'ok' : 'warn', kit.release.state === 'ready' ? 'Already handed to the vendor. The vendor’s system releases it automatically.' : kit.release.state === 'released' ? 'Released to the vendor.' : 'Not ready yet (' + kit.release.state + ').');
+      }
+      const keys = await api(`/v1/custody/needs/${encodeURIComponent(kit.gift.needId)}/release-keys`);
+      if (!keys.ok || !keys.body.vendor || !keys.body.charity) return quiet ? undefined : showMsg(out, 'err', 'This need has no registered release unlock.');
+      const reg = keys.body.charity;
+      // The vendor key as registered, including its ML-KEM-768 part, so the hand-off stays post-quantum.
+      const vendorKey = { publicKeyJwk: keys.body.vendor.publicKeyJwk, mlKemPublicKey: keys.body.vendor.mlKemPublicKey };
+      let half;
+      if (reg.keyProtection === 'zk_vault') {
+        if (!isVaultOpen()) {
+          if (quiet) return undefined;
+          focusVault();
+          return showMsg(out, 'warn', 'Unlock first: enter your passcode (or use Face ID / fingerprint) at the top of this page, then tap “Unlock and release” again.');
+        }
+        const key = vaultReleaseKey(reg.keyId);
+        if (!key) return showMsg(out, 'err', 'This gift was set up with a different VeriChar account. Sign in at Account & Privacy Settings with the charity wallet that listed this need.');
+        half = await Kit.relockCharityHalf({ kit, charityPrivateKeyJwk: key.privateKeyJwk, vendorKey });
+      } else {
+        const info = deviceReady() ? await Kit.charityDevice.info() : null;
+        if (!info || info.keyId !== reg.keyId) return showMsg(out, 'err', 'This older gift is locked to the device that set it up. Open the Charity Portal on that device to release it.');
+        const deviceKey = await Kit.charityDevice.unlock(); // passcode, fingerprint or Face ID
+        half = await Kit.relockCharityHalf({ kit, charityDeviceKey: deviceKey, vendorKey });
+      }
+      let r = await api(`/v1/custody/release-kits/${encodeURIComponent(condition)}/charity-half`, { method: 'POST', auth: true, body: { half } });
+      if (!r.ok && r.body && r.body.error === 'step_up_required') {
+        if (quiet) return showMsg(out, 'warn', 'One more step to hand your part to the vendor: tap “Unlock and release” and confirm it’s you again.');
+        if (await reCheck(out, ERRORS.step_up_required)) r = await api(`/v1/custody/release-kits/${encodeURIComponent(condition)}/charity-half`, { method: 'POST', auth: true, body: { half } });
+      }
+      if (!r.ok) return showMsg(out, 'err', errorText(r.body, r.status));
+      toast('Handed to the vendor');
+      return showMsg(out, 'ok', 'Done. Your charity’s part is now sealed to the vendor. The vendor’s system releases the gift automatically; you can close this page.');
+    } catch (e) {
+      if (quiet) return undefined;
+      return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The unlock was cancelled. Tap “Unlock and release” to try again.' : 'Could not finish the release here. Unlock again and try once more.');
+    }
   }
 
   // Back from Xaman: /charity?decision=<request id>. Phones often return in a new tab, where

@@ -4,7 +4,9 @@ const xrpl = require('xrpl');
 const { XRPL_WS_URL } = require('./config');
 
 /**
- * Create and connect an XRPL client to the configured testnet.
+ * Create and connect an XRPL client to the active network's endpoint (config.js
+ * XRPL_WS_URL: Testnet by default; Mainnet only after config.js, compliance.js and the
+ * server.js readiness gate all allow it).
  * Caller must disconnect when done.
  * @returns {Promise<xrpl.Client>}
  */

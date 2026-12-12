@@ -1,0 +1,780 @@
+{
+  "schema": "verichar-oracle-rule-book/1",
+  "version": "1.0.0",
+  "status": "draft",
+  "statusNote": "Draft for review. Not anchored by VeriChar on any network and not in force for any gift. A version is in force only after VeriChar's published log account anchors its SHA-256 on the named network with a verichar/oracle-rules memo. Anchors from any other account are tests and carry no weight.",
+  "network": "testnet",
+  "effectiveFrom": null,
+  "supersedes": null,
+  "failClosed": "A gift passes a stage only if every rule for that stage passes or does not apply. Missing data, an unknown version, or a rule that is not built yet is a fail.",
+  "parameters": {
+    "statementLifetimeSeconds": 86400,
+    "publishSkewSeconds": 60,
+    "invoiceTotalPolicy": "equal",
+    "invoiceTotalPolicyOptions": [
+      "equal",
+      "at_most"
+    ],
+    "allowDisputeWithdrawal": false,
+    "listingCurrencies": [
+      "XRP"
+    ],
+    "invoiceKinds": [
+      "invoice"
+    ],
+    "deliveryKinds": [
+      "receipt",
+      "photo",
+      "carrier_tracking",
+      "signed_delivery_note"
+    ],
+    "otherKinds": [
+      "other"
+    ],
+    "fileHashes": [
+      "sha256",
+      "sha3-256"
+    ],
+    "disputeReasons": [
+      "not_delivered",
+      "incomplete",
+      "wrong_items",
+      "damaged",
+      "not_as_invoiced",
+      "other"
+    ],
+    "confirmAttestation": "We received these goods as invoiced."
+  },
+  "openDecisions": [
+    {
+      "id": "Q1",
+      "topic": "Release model",
+      "affects": [
+        "R10",
+        "R35",
+        "R36",
+        "R37"
+      ]
+    },
+    {
+      "id": "Q3",
+      "topic": "Payout signing in Xaman",
+      "affects": [
+        "R36",
+        "R37"
+      ]
+    },
+    {
+      "id": "Q4",
+      "topic": "Withdrawing a dispute before the refund date",
+      "affects": [
+        "R34"
+      ],
+      "draftValue": "allowDisputeWithdrawal: false"
+    },
+    {
+      "id": "Q6",
+      "topic": "Encrypted file hand-off to the charity",
+      "affects": [
+        "R33"
+      ]
+    },
+    {
+      "id": "Q8",
+      "topic": "Invoice amount rule",
+      "affects": [
+        "R26"
+      ],
+      "draftValue": "invoiceTotalPolicy: equal"
+    },
+    {
+      "id": "Q9",
+      "topic": "Post-quantum implementation",
+      "affects": [
+        "R10",
+        "R14"
+      ]
+    },
+    {
+      "id": "Q10",
+      "topic": "ML-DSA level",
+      "affects": [
+        "R14"
+      ]
+    },
+    {
+      "id": "Q13",
+      "topic": "Refund window length per need",
+      "affects": [
+        "R7"
+      ],
+      "draftValue": "the need's own refund terms"
+    }
+  ],
+  "limits": [
+    "A fingerprint proves a file was not changed. It does not prove the file tells the truth.",
+    "A signature proves who signed. It does not prove they were honest.",
+    "Automatic invoice reading (OCR) and photo metadata checks are not part of this version.",
+    "If a vendor and a charity both lie, these rules cannot stop a release. Both signatures stay on the public record."
+  ],
+  "rules": [
+    {
+      "id": "R1",
+      "group": "gift",
+      "title": "The escrow exists on a validated ledger at owner:sequence.",
+      "failCodes": [
+        "escrow_not_found"
+      ],
+      "where": [
+        "ledger"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/concepts/transactions/finality-of-results",
+        "https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/ledger-methods/ledger_entry"
+      ]
+    },
+    {
+      "id": "R2",
+      "group": "gift",
+      "title": "The escrow Amount is XRP in drops. Tokens are not supported yet.",
+      "failCodes": [
+        "escrow_not_xrp"
+      ],
+      "where": [
+        "ledger"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate"
+      ]
+    },
+    {
+      "id": "R3",
+      "group": "gift",
+      "title": "The escrow Destination equals the need's vendor address.",
+      "failCodes": [
+        "escrow_wrong_vendor"
+      ],
+      "where": [
+        "ledger"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate"
+      ]
+    },
+    {
+      "id": "R4",
+      "group": "gift",
+      "title": "The escrow DestinationTag equals the need's gift tag. Gifts locked before gift tags existed follow the existing legacy_pre_tag rule and are labeled as such.",
+      "failCodes": [
+        "escrow_wrong_destination_tag",
+        "escrow_missing_destination_tag",
+        "legacy_escrow_ambiguous"
+      ],
+      "where": [
+        "ledger"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate",
+        "https://xrpl.org/docs/concepts/transactions/source-and-destination-tags"
+      ],
+      "note": "A gift tag is the search key for the record, not a security control. xrpl.org: tags have no direct on-ledger functionality."
+    },
+    {
+      "id": "R5",
+      "group": "gift",
+      "title": "The escrow Amount equals the need's total exactly, in drops.",
+      "failCodes": [
+        "escrow_amount_mismatch"
+      ],
+      "where": [
+        "ledger"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate"
+      ]
+    },
+    {
+      "id": "R6",
+      "group": "gift",
+      "title": "The escrow Condition is a canonical PREIMAGE-SHA-256 condition and equals the condition recorded for this gift.",
+      "failCodes": [
+        "escrow_condition_mismatch"
+      ],
+      "where": [
+        "ledger",
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/concepts/payment-types/escrow",
+        "https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate"
+      ]
+    },
+    {
+      "id": "R7",
+      "group": "gift",
+      "title": "CancelAfter is present and within the need's refund terms, and there is no FinishAfter.",
+      "failCodes": [
+        "escrow_missing_cancel_after",
+        "escrow_cancel_after_beyond_terms",
+        "escrow_has_finish_after"
+      ],
+      "where": [
+        "ledger"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/concepts/payment-types/escrow",
+        "https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate"
+      ]
+    },
+    {
+      "id": "R8",
+      "group": "gift",
+      "title": "The escrow was created after the need was published.",
+      "failCodes": [
+        "escrow_created_time_unknown",
+        "escrow_predates_need"
+      ],
+      "where": [
+        "ledger"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/concepts/transactions/finality-of-results"
+      ]
+    },
+    {
+      "id": "R9",
+      "group": "gift",
+      "title": "The escrow owner is not the vendor and not the charity's linked wallet.",
+      "failCodes": [
+        "escrow_owner_is_party"
+      ],
+      "where": [
+        "ledger"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R10",
+      "group": "gift",
+      "title": "The release kit's envelope binding (condition, need, vendor, gift tag, amount) matches the ledger escrow, and both locked halves name the registered vendor and charity keys.",
+      "failCodes": [
+        "release_kit_mismatch"
+      ],
+      "where": [
+        "server",
+        "device"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "pending",
+      "pendingOn": [
+        "Q1",
+        "Q9"
+      ],
+      "note": "Depends on the release model and the key-locking library. Until it is built this rule fails closed."
+    },
+    {
+      "id": "R11",
+      "group": "gift",
+      "title": "The refund date (CancelAfter) has not passed at the time of each step.",
+      "failCodes": [
+        "refund_window_open"
+      ],
+      "where": [
+        "ledger"
+      ],
+      "stages": [
+        "proof",
+        "decision",
+        "release"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish",
+        "https://xrpl.org/docs/concepts/payment-types/escrow"
+      ],
+      "note": "xrpl.org: you cannot execute an escrow after it has expired."
+    },
+    {
+      "id": "R12",
+      "group": "signers",
+      "title": "The vendor statement is signed by the key of the escrow's Destination (the signing key derives to that address).",
+      "failCodes": [
+        "vendor_signature_invalid"
+      ],
+      "where": [
+        "server",
+        "device"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/concepts/accounts/cryptographic-keys",
+        "https://xrpl.org/docs/concepts/accounts/addresses"
+      ]
+    },
+    {
+      "id": "R13",
+      "group": "signers",
+      "title": "The decision statement is signed by the charity's linked wallet for this need.",
+      "failCodes": [
+        "charity_signature_invalid"
+      ],
+      "where": [
+        "server",
+        "device"
+      ],
+      "stages": [
+        "decision"
+      ],
+      "status": "active",
+      "sources": [
+        "https://xrpl.org/docs/concepts/accounts/cryptographic-keys",
+        "https://xrpl.org/docs/concepts/accounts/addresses"
+      ]
+    },
+    {
+      "id": "R14",
+      "group": "signers",
+      "title": "Both parties have a registered oracle key with a signed key statement and a ledger anchor, and the key has not been revoked.",
+      "failCodes": [
+        "party_key_unregistered"
+      ],
+      "where": [
+        "server",
+        "ledger"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "pending",
+      "pendingOn": [
+        "Q9",
+        "Q10"
+      ],
+      "note": "Party oracle keys are not built yet. Until they are, this rule fails closed."
+    },
+    {
+      "id": "R15",
+      "group": "signers",
+      "title": "Every statement is bound to this one gift (need, escrow owner and sequence, bundle hash), carries a nonce never used before, and is no older than its lifetime.",
+      "failCodes": [
+        "statement_not_bound",
+        "statement_replayed",
+        "statement_expired"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof",
+        "decision"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R16",
+      "group": "signers",
+      "title": "The vendor wallet and the charity wallet are different addresses.",
+      "failCodes": [
+        "same_party"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R17",
+      "group": "signers",
+      "title": "The vendor and charity wallets pass the existing OFAC screen on the current snapshot.",
+      "failCodes": [
+        "sanctions_hit",
+        "sanctions_unknown"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R18",
+      "group": "evidence",
+      "title": "The bundle has at least one file of kind invoice.",
+      "failCodes": [
+        "invoice_required"
+      ],
+      "where": [
+        "device",
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R19",
+      "group": "evidence",
+      "title": "The bundle has at least one delivery record: receipt, photo, carrier_tracking, or signed_delivery_note.",
+      "failCodes": [
+        "delivery_evidence_required"
+      ],
+      "where": [
+        "device",
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R20",
+      "group": "evidence",
+      "title": "Every file has a 64-hex SHA-256 and a 64-hex SHA3-256 fingerprint, and no fingerprint repeats within the bundle.",
+      "failCodes": [
+        "fingerprint_invalid",
+        "duplicate_file"
+      ],
+      "where": [
+        "device",
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R21",
+      "group": "evidence",
+      "title": "No file fingerprint has been used in any other gift's bundle.",
+      "failCodes": [
+        "file_reused"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R22",
+      "group": "evidence",
+      "title": "The bundle hash recomputes exactly from the canonical bundle.",
+      "failCodes": [
+        "bundle_hash_mismatch"
+      ],
+      "where": [
+        "server",
+        "device"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R23",
+      "group": "evidence",
+      "title": "The bundle names the rule book version in force when it was submitted.",
+      "failCodes": [
+        "rules_version_mismatch"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R24",
+      "group": "invoice",
+      "title": "The invoice item matches the need's listed item exactly, or one of the need's listed accepted substitutes (letter case and spacing ignored).",
+      "failCodes": [
+        "item_mismatch"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R25",
+      "group": "invoice",
+      "title": "The invoice quantity is at least the need's quantity.",
+      "failCodes": [
+        "quantity_short"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R26",
+      "group": "invoice",
+      "title": "The invoice total, in the need's listing currency, follows the rule book's invoiceTotalPolicy against the need's listed total.",
+      "failCodes": [
+        "invoice_over_need",
+        "invoice_total_mismatch",
+        "invoice_currency_mismatch"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active",
+      "note": "The policy is an open decision (Q8). The draft uses the strictest setting, equal."
+    },
+    {
+      "id": "R27",
+      "group": "invoice",
+      "title": "The invoice date is on or after the need's publish date and on or before submission.",
+      "failCodes": [
+        "invoice_date_out_of_range"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R28",
+      "group": "invoice",
+      "title": "The invoice number has not been used for any other gift. It is stored only as a keyed hash.",
+      "failCodes": [
+        "invoice_number_missing",
+        "invoice_reused"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R29",
+      "group": "invoice",
+      "title": "The delivery time is after the escrow was created and before submission.",
+      "failCodes": [
+        "delivery_time_out_of_range"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "proof"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R30",
+      "group": "decision",
+      "title": "A confirm is offered and accepted only when the rules report for this exact bundle is pass.",
+      "failCodes": [
+        "rules_not_passed"
+      ],
+      "where": [
+        "server",
+        "device"
+      ],
+      "stages": [
+        "decision"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R31",
+      "group": "decision",
+      "title": "The decision names the exact bundle hash and rules report hash.",
+      "failCodes": [
+        "decision_mismatch"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "decision"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "R32",
+      "group": "decision",
+      "title": "Confirm means the charity attests: \"We received these goods as invoiced.\"",
+      "failCodes": [
+        "attestation_missing"
+      ],
+      "where": [
+        "charity"
+      ],
+      "stages": [
+        "decision"
+      ],
+      "status": "attestation",
+      "note": "A human judgment the charity signs. Software only checks that the signed confirm carries this exact wording."
+    },
+    {
+      "id": "R33",
+      "group": "decision",
+      "title": "If the vendor sent encrypted files, each opened file's fingerprints recompute to the bundle's values on the charity's device.",
+      "failCodes": [
+        "file_fingerprint_mismatch"
+      ],
+      "where": [
+        "device"
+      ],
+      "stages": [
+        "decision"
+      ],
+      "status": "active",
+      "note": "The encrypted file hand-off itself is an open decision (Q6). With no opened files this rule does not apply."
+    },
+    {
+      "id": "R34",
+      "group": "decision",
+      "title": "One decision per bundle. A dispute stops new proof for that gift unless the rule book allows withdrawing a dispute.",
+      "failCodes": [
+        "already_decided"
+      ],
+      "where": [
+        "server"
+      ],
+      "stages": [
+        "decision"
+      ],
+      "status": "active",
+      "note": "Withdrawing a dispute is an open decision (Q4). The draft does not allow it."
+    },
+    {
+      "id": "R35",
+      "group": "release",
+      "title": "The re-locked charity half exists and names this gift.",
+      "failCodes": [
+        "charity_half_missing"
+      ],
+      "where": [
+        "server",
+        "device"
+      ],
+      "stages": [
+        "release"
+      ],
+      "status": "pending",
+      "pendingOn": [
+        "Q1"
+      ],
+      "note": "Release path not built."
+    },
+    {
+      "id": "R36",
+      "group": "release",
+      "title": "The recovered fulfillment derives exactly the on-ledger condition before signing.",
+      "failCodes": [
+        "fulfillment_mismatch"
+      ],
+      "where": [
+        "device"
+      ],
+      "stages": [
+        "release"
+      ],
+      "status": "pending",
+      "pendingOn": [
+        "Q1",
+        "Q3"
+      ],
+      "sources": [
+        "https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish"
+      ],
+      "note": "Release path not built."
+    },
+    {
+      "id": "R37",
+      "group": "release",
+      "title": "The EscrowFinish fee is at least the xrpl.org fulfillment minimum.",
+      "failCodes": [
+        "fee_too_low"
+      ],
+      "where": [
+        "device"
+      ],
+      "stages": [
+        "release"
+      ],
+      "status": "pending",
+      "pendingOn": [
+        "Q1",
+        "Q3"
+      ],
+      "sources": [
+        "https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish",
+        "https://xrpl.org/docs/concepts/transactions/transaction-cost"
+      ],
+      "note": "Release path not built."
+    }
+  ]
+}

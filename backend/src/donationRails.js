@@ -43,6 +43,7 @@
  * - Ripple Payments (formerly ODL): https://docs.ripple.com/products/payments-odl/introduction/concepts/using-on-demand-liquidity
  */
 
+const { NETWORK, NETWORK_CONFIG } = require('./config');
 const xrpl = require('xrpl');
 const { isPreimageSha256Condition } = require('./condition');
 const { assertNoSecretKeys, attachAuditMemo } = require('./auditMemo');
@@ -268,8 +269,11 @@ function buildXamanEscrowPayload(p = {}) {
   if (finishAfter !== undefined && (!Number.isInteger(finishAfter) || finishAfter >= cancelAfter || finishAfter <= nowRipple)) {
     fail('invalid_finish_after', 'finishAfter must be an integer in the future and before cancelAfter');
   }
-  if (destinationTag !== undefined && (!Number.isInteger(destinationTag) || destinationTag < 0 || destinationTag > 0xFFFFFFFF)) {
-    fail('invalid_destination_tag');
+  // Every gift carries a DestinationTag (UInt32, 1..4294967295): it names the need the gift
+  // is for. Tag 0 is refused because many wallets treat 0 as "no tag".
+  // https://xrpl.org/docs/concepts/transactions/source-and-destination-tags
+  if (!Number.isInteger(destinationTag) || destinationTag < 1 || destinationTag > 0xFFFFFFFF) {
+    fail('invalid_destination_tag', 'destinationTag is mandatory: an integer from 1 to 4294967295');
   }
   // X-4: when the destination's on-ledger flags are known (depositGating.readDestinationRequirements),
   // refuse an EscrowCreate that would fail with tecDST_TAG_NEEDED.
@@ -302,7 +306,7 @@ function buildXamanEscrowPayload(p = {}) {
     CancelAfter: cancelAfter,
   };
   if (finishAfter !== undefined) txjson.FinishAfter = finishAfter;
-  if (destinationTag !== undefined) txjson.DestinationTag = destinationTag;
+  txjson.DestinationTag = destinationTag;
   if (memo !== undefined) {
     if (!memo || typeof memo !== 'object') fail('invalid_memo');
     try {
@@ -327,7 +331,7 @@ function buildXamanEscrowPayload(p = {}) {
     options: {
       submit: true,
       expire: expireMinutes,
-      force_network: 'TESTNET',
+      force_network: NETWORK_CONFIG.xamanNetwork,
       ...(returnUrl ? { return_url: { app: returnUrl, web: returnUrl } } : {}),
     },
     custom_meta: {
@@ -336,7 +340,7 @@ function buildXamanEscrowPayload(p = {}) {
         + 'Funds go to the named vendor only when delivery is verified, or return to you after CancelAfter.',
       blob: {
         verichar: {
-          network: 'testnet',
+          network: NETWORK,
           kind: 'conditional_escrow_create',
           signed_by_verichar: false,
           custody: 'none',
@@ -469,7 +473,7 @@ function summarizeBridgeQuote(pathFindResult, { slippageBps = DEFAULT_SLIPPAGE_B
   });
 
   return {
-    network: 'testnet',
+    network: NETWORK,
     destination_amount: destinationAmount,
     slippage_bps: Number(bps),
     alternatives,
@@ -548,7 +552,7 @@ function buildOnRampIntent(p = {}, env = process.env) {
     return {
       ...base,
       wallet_setup: 'The donor installs Xaman from xaman.app and creates or imports a wallet on their own device. Keys never leave the device.',
-      connect_payload: { txjson: { TransactionType: 'SignIn' }, options: { force_network: 'TESTNET', expire: 10 } },
+      connect_payload: { txjson: { TransactionType: 'SignIn' }, options: { force_network: NETWORK_CONFIG.xamanNetwork, expire: 10 } },
       api_endpoint: XAMAN_PAYLOAD_ENDPOINT,
       requires_server_side: ['XAMAN_API_KEY', 'XAMAN_API_SECRET (app credential, never a wallet secret)'],
     };
@@ -587,7 +591,7 @@ function buildOnRampIntent(p = {}, env = process.env) {
 function getDonationRailsCatalog(env = process.env) {
   const status = (name) => (envPresent(env, name) ? 'adapter_configured_pending_launch' : 'adapter_ready_unconfigured');
   return {
-    network: 'testnet',
+    network: NETWORK,
     live_donations: false,
     verichar_custody: 'none',
     verichar_fee: '0%',

@@ -7,6 +7,9 @@
 **Code base:** `github.com/VeriCharXRPL/VeriChar.Net`, branch `main` at `468bf6b` (merge of PR #23)  
 **Contact:** [VeriChar@proton.me](mailto:VeriChar@proton.me) · [verichar.net](https://verichar.net) · [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net)
 
+> **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, the two oracles are now the need's vendor and its verified charity. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper.
+
+
 **No firm, attorney, or engagement is named or implied in this packet.** Bracketed `[PLACEHOLDER]` fields in the email template are to be filled only when the founder actually selects a recipient. Nothing here has been sent.
 
 ---
@@ -91,7 +94,7 @@ Please treat these as the core of a written opinion or memorandum. Additional fi
 **Questions:**
 
 1. **Federal (FinCEN / BSA).** Given those facts, is VeriChar a money transmitter under 31 C.F.R. § 1010.100(ff) as interpreted in FIN-2019-G001? Does that change because VeriChar runs the public API that prepares unsigned payloads, operates official OFAC SDN sync and a report-only re-screening runner, or will register oracle public keys in `VENDOR_ORACLE_REGISTRY_JSON`?
-2. **The oracles and fulfillment custodians.** Does their role create money-transmitter or custodial exposure for them, or for VeriChar, once they exist? (They do not exist today; no partner is engaged.)
+2. **The oracles and fulfillment key-share holders.** Does their role create money-transmitter or custodial exposure for them, or for VeriChar, once they exist? (They do not exist today; no partner is engaged.)
 3. **State money transmission, starting with Illinois.** Under 205 ILCS 731 and Illinois money-transmission law, and then in other states where donors, charities, or vendors will be located, does this model need a license, qualify for an exemption, or need a no-action position? Which states should be analyzed first?
 4. **Control edge cases.** Are any of these "control" for licensing purposes: (a) the 2-of-2 release account with `asfDisableMaster`; (b) VeriChar's ability to deny a release through the fail-closed gate; (c) credential revocation that gates deposits; (d) a permissionless `EscrowCancel` sweeper that can only return funds to the donor?
 

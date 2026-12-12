@@ -8,10 +8,12 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "pretest": "node src/oracleRuleBook.js check && node src/oracleMemo.js",
     "test": "node --test tests/*.js",
     "db:migrate": "node src/migrate.js",
     "irs:sync": "node src/syncIrsRegistry.js",
     "registry:sync": "node src/runRegistrySync.js",
+    "sam:sync": "node src/runRegistrySync.js --datasets sam_exclusions --no-rescreen",
     "screening:run": "node src/runScreeningCron.js",
     "monitor:watch": "node src/runMonitoringWatch.js",
     "ops:cadence": "node src/runOpsCadence.js",
@@ -19,12 +21,19 @@
     "reviewer:token": "node src/createReviewerToken.js",
     "statement:sign": "node src/signStatement.js",
     "escrow:release": "node src/releaseEscrow.js",
-    "custody:conditions": "node src/custodyConditions.js"
+    "oracle:rules": "node src/oracleRuleBook.js",
+    "oracle:memo-sizes": "node src/oracleMemo.js",
+    "oracle:keys": "node src/oracleKeys.js",
+    "oracle:auto-release": "node src/releaseEngine.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
     "five-bells-condition": "^5.0.0",
     "pg": "^8.23.1",
     "xrpl": "^4.2.3"
+  },
+  "devDependencies": {
+    "@noble/post-quantum": "0.8.0",
+    "esbuild": "0.28.2"
   }
 }

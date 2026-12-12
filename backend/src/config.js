@@ -2,28 +2,78 @@
 
 /**
  * VeriChar backend config.
- * Testnet only. Never point at mainnet.
+ *
+ * ONE fail-closed network switch. NETWORK is "testnet" (the default) or "mainnet".
+ *   - An unset NETWORK is testnet. Any other value (typos, "devnet", "main") refuses to start.
+ *   - "mainnet" refuses to start unless MAINNET_ENABLED=true is also set. That flag is the
+ *     explicit sign-off switch and must stay unset until every gate in mainnetReadiness.js
+ *     is signed off. Mainnet is closed by default.
+ *   - XRPL_WS_URL must be wss: and on the allowlist of the ACTIVE network only. A Testnet
+ *     process never accepts a Mainnet host and the reverse.
+ * The explorer URL, Xaman force_network and the network label all come from NETWORK_CONFIG,
+ * so they cannot disagree with the host allowlist.
+ * Hosts: https://xrpl.org/docs/tutorials/public-servers
+ * Xaman force_network: https://docs.xaman.dev/concepts/payloads-sign-requests
  */
 require('dotenv').config();
 
-/**
- * Hosts listed as Testnet WebSocket endpoints on
- * https://xrpl.org/docs/tutorials/public-servers
- * Only Testnet hosts (not Mainnet, not Devnet).
- */
-const ALLOWED_TESTNET_HOSTS = new Set([
-  's.altnet.rippletest.net',
-  'clio.altnet.rippletest.net',
-  'testnet.honeycluster.io',
-  'testnet.xrpl-labs.com',
-]);
+const NETWORKS = Object.freeze({
+  testnet: Object.freeze({
+    name: 'testnet',
+    label: 'XRPL Testnet',
+    xamanNetwork: 'TESTNET',
+    networkId: 1,
+    explorer: 'https://testnet.xrpl.org/',
+    defaultWsUrl: 'wss://s.altnet.rippletest.net:51233',
+    hosts: Object.freeze([
+      's.altnet.rippletest.net',
+      'clio.altnet.rippletest.net',
+      'testnet.honeycluster.io',
+      'testnet.xrpl-labs.com',
+    ]),
+  }),
+  mainnet: Object.freeze({
+    name: 'mainnet',
+    label: 'XRPL Mainnet',
+    xamanNetwork: 'MAINNET',
+    networkId: 0,
+    explorer: 'https://livenet.xrpl.org/',
+    defaultWsUrl: 'wss://xrplcluster.com',
+    hosts: Object.freeze(['xrplcluster.com', 's1.ripple.com', 's2.ripple.com']),
+  }),
+});
 
 /**
- * Require wss: and hostname exactly on the Testnet allowlist.
+ * Resolve the active network from an environment. Pure (tests pass their own env).
+ * @param {Record<string, string | undefined>} env
+ * @returns {typeof NETWORKS.testnet}
+ */
+function resolveNetwork(env = process.env) {
+  const raw = env.NETWORK === undefined || env.NETWORK === '' ? 'testnet' : env.NETWORK;
+  if (!Object.hasOwn(NETWORKS, raw)) {
+    throw new Error(`SECURITY: NETWORK must be "testnet" or "mainnet" (got ${JSON.stringify(raw)}). Refusing to start.`);
+  }
+  if (raw === 'mainnet' && env.MAINNET_ENABLED !== 'true') {
+    throw new Error('SECURITY: Mainnet is closed. NETWORK=mainnet needs MAINNET_ENABLED=true after every readiness gate is signed off. Refusing to start.');
+  }
+  return NETWORKS[raw];
+}
+
+const NETWORK_CONFIG = resolveNetwork();
+const NETWORK = NETWORK_CONFIG.name;
+
+/** Hostnames of the Testnet allowlist (kept for older callers). */
+const ALLOWED_TESTNET_HOSTS = new Set(NETWORKS.testnet.hosts);
+
+/**
+ * Require wss: and a hostname exactly on the allowlist of one network.
  * @param {string} urlString
+ * @param {'testnet' | 'mainnet'} [network] defaults to the active network
  * @returns {string} the validated URL
  */
-function assertTestnetUrl(urlString) {
+function assertNetworkUrl(urlString, network = NETWORK) {
+  const spec = Object.hasOwn(NETWORKS, network) ? NETWORKS[network] : null;
+  if (!spec) throw new Error('SECURITY: unknown network. Refusing to start.');
   let parsed;
   try {
     parsed = new URL(urlString);
@@ -39,25 +89,28 @@ function assertTestnetUrl(urlString) {
     );
   }
 
-  if (!ALLOWED_TESTNET_HOSTS.has(parsed.hostname)) {
+  if (!spec.hosts.includes(parsed.hostname)) {
     throw new Error(
-      'SECURITY: XRPL_WS_URL hostname is not an allowed Testnet host. Refusing to start.'
+      `SECURITY: XRPL_WS_URL hostname is not an allowed ${spec.name === 'testnet' ? 'Testnet' : 'Mainnet'} host. Refusing to start.`
     );
   }
 
   return urlString;
 }
 
-const XRPL_WS_URL = assertTestnetUrl(
-  process.env.XRPL_WS_URL || 'wss://s.altnet.rippletest.net:51233'
+/** Testnet-only check (the allowlist of the Testnet network, whatever NETWORK says). */
+function assertTestnetUrl(urlString) {
+  return assertNetworkUrl(urlString, 'testnet');
+}
+
+const XRPL_WS_URL = assertNetworkUrl(
+  process.env.XRPL_WS_URL || NETWORK_CONFIG.defaultWsUrl
 );
 
 const API_SCOPES = new Set([
   'tenant:read',
   'ledger:read',
   'applications:review',
-  // Release key holders upload public release conditions (never fulfillments).
-  'custody:conditions',
 ]);
 
 function readApiTokens(value = process.env.API_TOKENS_JSON || '[]') {
@@ -152,7 +205,12 @@ const API_TOKENS = readApiTokens();
 const API_CORS_ORIGINS = readApiCorsOrigins();
 
 module.exports = {
+  NETWORK,
+  NETWORK_CONFIG,
+  NETWORKS,
+  resolveNetwork,
   XRPL_WS_URL,
+  assertNetworkUrl,
   assertTestnetUrl,
   ALLOWED_TESTNET_HOSTS,
   API_TOKENS,

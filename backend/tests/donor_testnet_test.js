@@ -9,29 +9,38 @@
  * The donor's wallet is simulated by signing locally with a Testnet key held only by this
  * test; the API never sees it. The API prepares unsigned transactions only.
  *
- * 0. Pool: the release key holders generate a batch with the custody:conditions tool
- *    (sealed v2 envelopes, 2-of-2 key shares) and upload only the public conditions.
+ * 0. Own oracle (Q1, rule book R10/R35): for each need, the vendor and the charity each make
+ *    their own release key pair with the party tool (npm run oracle:keys -- keygen) in their
+ *    own folder and register only the public key, signed by their XRPL wallet. There is no
+ *    release condition pool and no global oracle list.
  * 1. Gift tag enforcement: the vendor turns on "require destination tag" with the
  *    unsigned AccountSet from the vendor-account route; an untagged EscrowCreate to the
  *    vendor then fails on the ledger with tecDST_TAG_NEEDED.
- * 2. Release: a donor starts a gift (manual), signs the unsigned EscrowCreate (gift tag,
- *    need memo, pooled condition, LastLedgerSequence), the API links it from the ledger,
- *    the vendor proves delivery, the charity confirms, and a custodian recovers the
- *    fulfillment from the pooled envelope and both shares and submits the release.
+ * 2. Release: the donor's device makes the release kit exactly as the donate page does
+ *    (releaseKit.createReleaseKit: condition, fulfillment sealed, key split 2-of-2, one share
+ *    encrypted to the need's vendor key and one to its charity key), starts a gift (manual),
+ *    signs the unsigned EscrowCreate (gift tag, need memo, the device's own condition,
+ *    LastLedgerSequence), and the API links it from the validated ledger only because its
+ *    Condition is the one registered. The vendor proves delivery, the charity confirms and
+ *    re-locks its half to the vendor key on its own machine (R35), and the vendor's
+ *    auto-release engine (releaseEngine.js, on the vendor's machine) recovers the fulfillment
+ *    and submits EscrowFinish with no manual step (R36, R37).
  * 3. Refund: a donor gift whose refund window has passed is returned with the refund
  *    package from "my gifts", signed by the donor; the API records it from the ledger.
  */
 
+const { locationBody } = require('./helpers/locationFixture');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createHash, randomBytes } = require('node:crypto');
+const { createHash } = require('node:crypto');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { connectClient, xrpl } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
-const { generateBatch, uploadBatch } = require('../src/custodyConditions');
-const { fulfillmentFromEnv, releaseFromPackage } = require('../src/releaseEscrow');
+const kitLib = require('../src/releaseKit');
+const { keygen, registrationBody, charityHalfBody } = require('../src/oracleKeys');
+const { createReleaseEngine, createHttpApi } = require('../src/releaseEngine');
 const { readNeedMemo } = require('../src/needMemo');
 const { signStatement } = require('../src/signStatement');
 const { signOwnershipChallenge } = require('../src/walletProof');
@@ -46,7 +55,6 @@ const LIVE = process.env.RUN_LIVE_TESTNET === '1';
 const DATA_KEY = Buffer.alloc(32, 5).toString('hex');
 const CODE_HASH = 'f'.repeat(40);
 const DAY = 86400 * 1000;
-const CUSTODY_TOKEN = randomBytes(32).toString('hex');
 const sha = (t) => createHash('sha256').update(t).digest('hex');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -78,13 +86,24 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
   let donor;
   let charity;
   let vendor;
-  let custodian;
   let server;
   let base;
   let token;
   let tmp;
-  let batchDir;
+  let parties;
   const hashes = {};
+  const kits = {};
+
+  /** What the donate page does in the donor's browser: make the release kit on the device. */
+  async function deviceKit(need) {
+    const listed = (await call('GET', '/v1/donor/needs')).body;
+    const row = listed.needs.find((n) => n.id === need.id);
+    return kitLib.createReleaseKit({
+      need: { id: row.id, vendorAddress: row.vendor.address, destinationTag: row.destinationTag, totalDrops: row.totalDrops },
+      keys: { vendor: row.releaseKeys.vendor, charity: row.releaseKeys.charity },
+    });
+  }
+  const kitBody = (kit) => ({ condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares });
 
   const call = async (method, p, { body, auth } = {}) => {
     const response = await fetch(base + p, {
@@ -104,7 +123,14 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
       },
     });
     assert.equal(r.status, 201, JSON.stringify(r.body));
-    return r.body.need;
+    const need = r.body.need;
+    // Each party registers its own public release key for this need, signed by its wallet.
+    for (const [role, wallet] of [['vendor', vendor], ['charity', charity]]) {
+      const { body } = registrationBody({ needId: need.id, role, publicKeyJwk: parties[role].publicKeyJwk, wallet });
+      const k = await call('POST', `/v1/custody/needs/${need.id}/release-keys`, { body });
+      assert.equal(k.status, 201, JSON.stringify(k.body));
+    }
+    return need;
   }
 
   async function finishGift(giftId, txHash) {
@@ -118,10 +144,19 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
 
   before(async () => {
     client = await connectClient();
-    [donor, charity, vendor, custodian] = await fundTestWallets(client, 4);
+    [donor, charity, vendor] = await fundTestWallets(client, 3);
+    // 0. The vendor and the charity each make their own release key pair in their own folder.
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-donor-live-'));
+    parties = {
+      vendor: await keygen({ out: path.join(tmp, 'vendor') }),
+      charity: await keygen({ out: path.join(tmp, 'charity') }),
+    };
+    const privateKey = (role) => JSON.parse(fs.readFileSync(path.join(tmp, role, 'private-key.jwk.json'), 'utf8'));
+    parties.vendor.privateKeyJwk = privateKey('vendor');
+    parties.charity.privateKeyJwk = privateKey('charity');
     const apps = createFakeApplicationStore();
     server = createApiServer({
-      tokenRecords: [{ keyHash: sha(CUSTODY_TOKEN), tenantId: 'release-keys', scopes: ['custody:conditions'] }],
+      tokenRecords: [],
       applicationStore: apps,
       applicationDataKey: DATA_KEY,
       verifyApplication: async () => true,
@@ -150,12 +185,6 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     assert.equal(session.status, 201);
     token = session.body.session.token;
 
-    // 0. The release key holders' batch: public conditions uploaded, secrets stay in files.
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-donor-live-'));
-    batchDir = path.join(tmp, 'batch');
-    generateBatch({ count: 3, out: batchDir, batchId: 'live-testnet' });
-    const up = await uploadBatch({ dir: batchDir, apiUrl: base, token: CUSTODY_TOKEN });
-    assert.equal(up.added, 3);
   });
 
   after(async () => {
@@ -163,8 +192,8 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     if (client?.isConnected()) await client.disconnect();
     if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
     const report = { network: 'testnet', explorer: 'https://testnet.xrpl.org/transactions/', accounts: {
-      donor: donor?.classicAddress, charity: charity?.classicAddress, vendor: vendor?.classicAddress, custodian: custodian?.classicAddress,
-    }, transactions: hashes };
+      donor: donor?.classicAddress, charity: charity?.classicAddress, vendor: vendor?.classicAddress,
+    }, conditions: kits, transactions: hashes };
     console.log(`donor e2e: ${JSON.stringify(report)}`);
     if (process.env.DONOR_E2E_REPORT) fs.writeFileSync(process.env.DONOR_E2E_REPORT, `${JSON.stringify(report, null, 2)}\n`);
   });
@@ -186,21 +215,25 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const untagged = await walletSignAndSubmit(client, donor, {
       TransactionType: 'EscrowCreate', Destination: vendor.classicAddress, Amount: String(need.totalDrops),
       CancelAfter: xrpl.unixTimeToRippleTime(Date.now()) + 3600,
-      Condition: JSON.parse(fs.readFileSync(path.join(batchDir, 'conditions.json'), 'utf8')).conditions[2],
+      Condition: (await deviceKit(need)).condition,
     });
     assert.equal(untagged.result, 'tecDST_TAG_NEEDED');
     hashes.untagged_escrow_create_refused = untagged.hash;
   });
 
-  it('release: a donor gives from their own wallet, the gift is linked by its tag, and the pooled fulfillment releases it', async () => {
+  it('release: the donor device makes the lock, the gift is linked by its tag and condition, and the vendor engine releases it automatically once the charity half arrives', async () => {
     const need = await publishNeed('Testnet need: blankets');
     const listed = await call('GET', '/v1/donor/needs');
     assert.equal(listed.body.giving.available, true);
+    assert.equal(listed.body.giving.releaseLock, 'made_on_donor_device');
     assert.equal(listed.body.needs.find((n) => n.id === need.id).destinationTag, need.destinationTag);
 
-    const start = await call('POST', `/v1/donor/needs/${need.id}/gifts`, { body: { method: 'manual', account: donor.classicAddress } });
+    const kit = await deviceKit(need);
+    kits.release = kit.condition;
+    const start = await call('POST', `/v1/donor/needs/${need.id}/gifts`, { body: { method: 'manual', account: donor.classicAddress, ...kitBody(kit) } });
     assert.equal(start.status, 201, JSON.stringify(start.body));
     const tx = start.body.unsignedTx;
+    assert.equal(tx.Condition, kit.condition, 'the donor device condition');
     assert.equal(tx.DestinationTag, need.destinationTag);
     assert.ok(Number.isInteger(tx.LastLedgerSequence));
     const sent = await walletSignAndSubmit(client, donor, tx);
@@ -212,6 +245,7 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const created = onLedger.result.tx_json || onLedger.result;
     assert.equal(created.DestinationTag, need.destinationTag);
     assert.deepEqual(readNeedMemo(created.Memos), { needId: need.id });
+    assert.equal(created.Condition, kit.condition, 'the validated EscrowCreate carries the device condition');
 
     const linked = await finishGift(start.body.gift.id, sent.hash);
     assert.equal(linked.status, 201, JSON.stringify(linked.body));
@@ -220,12 +254,12 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const sequence = linked.body.escrow.sequence;
 
     const p = await call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, {
-      body: { evidence: [{ kind: 'invoice', sha256: sha('Invoice 2001: 2 blankets') }, { kind: 'photo', sha256: sha('blankets photo') }], deliveredAt: new Date(Date.now() - 3600_000).toISOString() },
+      body: { evidence: [{ kind: 'invoice', sha256: sha('Invoice 2001: 2 blankets') }, { kind: 'photo', sha256: sha('blankets photo') }], deliveredAt: new Date(Date.now() - 3600_000).toISOString(), location: locationBody() },
     });
     assert.equal(p.status, 201, JSON.stringify(p.body));
     const pf = await call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { body: { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) } });
     assert.equal(pf.status, 200, JSON.stringify(pf.body));
-    const s = await call('POST', `/v1/charity/deliveries/${pf.body.proof.id}/decision`, { auth: token, body: { decision: 'confirm' } });
+    const s = await call('POST', `/v1/charity/deliveries/${pf.body.proof.id}/decision`, { auth: token, body: { decision: 'confirm', location: locationBody() } });
     assert.equal(s.status, 201, JSON.stringify(s.body));
     const confirmed = await call('POST', `/v1/charity/deliveries/signatures/${s.body.requestId}/finish`, {
       auth: token, body: { requestSecret: s.body.requestSecret, signature: signStatement(s.body.statement, charity.seed) },
@@ -234,31 +268,52 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const pkg = confirmed.body.proof.releasePackage;
     assert.equal(pkg.escrow.destination_tag, need.destinationTag);
 
-    // The two custodians bring their shares; the pooled envelope is recovered locally.
-    const cond = tx.Condition;
-    const fulfillment = fulfillmentFromEnv({
-      ESCROW_ENVELOPE_FILE: path.join(batchDir, 'envelopes', `${cond}.json`),
-      ESCROW_KEY_SHARE_FILES: `${path.join(batchDir, 'custodian-1', `${cond}.json`)},${path.join(batchDir, 'custodian-2', `${cond}.json`)}`,
-    }, pkg.unsigned_escrow_finish);
-    const vendorBefore = await balance(client, vendor.classicAddress);
-    const released = await releaseFromPackage({ client, wallet: custodian, releasePackage: JSON.parse(JSON.stringify(pkg)), fulfillment });
-    assert.equal(released.result, 'tesSUCCESS');
-    hashes.release_escrow_finish = released.hash;
-    assert.equal(await escrowOnLedger(client, donor.classicAddress, sequence), false);
-    assert.equal(await balance(client, vendor.classicAddress) - vendorBefore, BigInt(need.totalDrops), 'vendor paid exactly the listed drops');
+    assert.equal(pkg.escrow.amount_drops, String(need.totalDrops));
 
-    const check = await call('POST', `/v1/deliveries/escrows/${escrowId}/check`, { body: { txHash: released.hash } });
+    // The charity re-locks its half to the vendor key on its own machine and signs it (R35).
+    const kitUrl = `/v1/custody/release-kits/${tx.Condition}`;
+    const published = await call('GET', kitUrl);
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    assert.deepEqual(published.body.sealedEnvelope, kit.sealedEnvelope);
+    assert.equal(published.body.release.state, 'waiting_for_charity_half');
+    const half = await charityHalfBody({
+      kit: published.body, vendorKey: { publicKeyJwk: parties.vendor.publicKeyJwk }, charityPrivateKeyJwk: parties.charity.privateKeyJwk, wallet: charity,
+    });
+    const relocked = await call('POST', `${kitUrl}/charity-half`, { body: half.body });
+    assert.equal(relocked.status, 201, JSON.stringify(relocked.body));
+
+    // The vendor's auto-release engine (its own machine, its own wallet and release key)
+    // sees the gift ready and releases it: no manual step, VeriChar never sees the fulfillment.
+    const vendorBefore = await balance(client, vendor.classicAddress);
+    const engine = createReleaseEngine({ api: createHttpApi(base), client, wallet: vendor, vendorPrivateKeyJwk: parties.vendor.privateKeyJwk, log: () => {} });
+    const results = await engine.runOnce();
+    const released = results.find((r) => r.condition === tx.Condition);
+    assert.equal(released?.outcome, 'released', JSON.stringify(results));
+    hashes.release_escrow_finish = released.txHash;
+    assert.equal(await escrowOnLedger(client, donor.classicAddress, sequence), false);
+    const finishTx = await client.request({ command: 'tx', transaction: released.txHash });
+    const finishJson = finishTx.result.tx_json || finishTx.result;
+    assert.equal(finishJson.TransactionType, 'EscrowFinish');
+    assert.equal(finishJson.Condition, kit.condition);
+    const fee = BigInt(finishJson.Fee);
+    assert.equal(await balance(client, vendor.classicAddress) - vendorBefore, BigInt(need.totalDrops) - fee, 'vendor paid exactly the listed drops, less its own finish fee');
+    assert.equal((await call('GET', kitUrl)).body.release.state, 'released');
+    assert.deepEqual((await engine.runOnce()).filter((r) => r.condition === tx.Condition && r.outcome === 'released'), [], 'idempotent: never submitted twice');
+
+    const check = await call('POST', `/v1/deliveries/escrows/${escrowId}/check`, { body: { txHash: released.txHash } });
     assert.equal(check.body.escrow.status, 'released', JSON.stringify(check.body));
     const mine = await call('GET', `/v1/donor/gifts?account=${donor.classicAddress}`);
     const gift = mine.body.gifts.find((g) => g.escrow.id === escrowId);
     assert.equal(gift.escrow.status, 'released');
-    assert.equal(gift.timeline.find((t) => t.key === 'released').explorerUrl, `https://testnet.xrpl.org/transactions/${released.hash}`);
+    assert.equal(gift.timeline.find((t) => t.key === 'released').explorerUrl, `https://testnet.xrpl.org/transactions/${released.txHash}`);
     assert.equal(gift.refund.available, false);
   });
 
   it('refund: after the refund window, the donor signs the refund package from "my gifts"', async () => {
     const need = await publishNeed('Testnet need: lanterns');
-    const start = await call('POST', `/v1/donor/needs/${need.id}/gifts`, { body: { method: 'manual', account: donor.classicAddress } });
+    const kit = await deviceKit(need);
+    kits.refund = kit.condition;
+    const start = await call('POST', `/v1/donor/needs/${need.id}/gifts`, { body: { method: 'manual', account: donor.classicAddress, ...kitBody(kit) } });
     assert.equal(start.status, 201, JSON.stringify(start.body));
     // The donor's wallet may choose a shorter refund window than the need allows (never a
     // longer one); here 20 seconds so the test can watch it open.

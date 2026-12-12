@@ -1,7 +1,7 @@
 -- Charity Portal stage 5: one destination tag per need, and the donor side (Testnet).
 -- Idempotent: every statement can run again on each boot.
--- Stores public ledger facts and public release conditions only. No names, contact
--- details, keys, preimages, or fulfillments.
+-- Stores public ledger facts and public PREIMAGE-SHA-256 conditions only. No names,
+-- contact details, keys, preimages, or fulfillments.
 
 -- 1. Each need gets its own unique, stable DestinationTag (UInt32, 1..4294967295). Donor
 --    escrows must carry it; matching a gift to a need requires it.
@@ -75,41 +75,9 @@ BEGIN
   END IF;
 END $$;
 
--- 2. Release conditions. The release key holders generate condition/fulfillment pairs on
---    their own machines (npm run custody:conditions) and upload only the public
---    conditions. Each condition is handed to at most one gift, ever: once a fulfillment
---    is revealed by an EscrowFinish, any other escrow with the same condition could be
---    finished by anyone.
-CREATE TABLE IF NOT EXISTS release_conditions (
-  condition TEXT PRIMARY KEY CHECK (condition ~ '^A0258020[0-9A-F]{64}810120$'),
-  batch_id TEXT NOT NULL CHECK (batch_id ~ '^[A-Za-z0-9._:-]{1,64}$'),
-  uploaded_by TEXT NOT NULL CHECK (char_length(uploaded_by) BETWEEN 1 AND 64),
-  uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  assigned_gift_id UUID,
-  assigned_at TIMESTAMPTZ,
-  CHECK ((assigned_gift_id IS NULL) = (assigned_at IS NULL))
-);
-CREATE INDEX IF NOT EXISTS release_conditions_available_idx
-  ON release_conditions (uploaded_at) WHERE assigned_gift_id IS NULL;
--- A condition is handed out once, ever: once assigned it cannot be unassigned, reassigned,
--- or deleted (after one escrow is finished, its fulfillment is public).
-CREATE OR REPLACE FUNCTION release_conditions_assign_once() RETURNS trigger AS $$
-BEGIN
-  IF TG_OP = 'DELETE' THEN
-    IF OLD.assigned_gift_id IS NOT NULL THEN
-      RAISE EXCEPTION 'release condition already assigned' USING ERRCODE = 'check_violation';
-    END IF;
-    RETURN OLD;
-  END IF;
-  IF OLD.assigned_gift_id IS NOT NULL AND (NEW.assigned_gift_id IS DISTINCT FROM OLD.assigned_gift_id
-      OR NEW.assigned_at IS DISTINCT FROM OLD.assigned_at OR NEW.condition IS DISTINCT FROM OLD.condition) THEN
-    RAISE EXCEPTION 'release condition already assigned' USING ERRCODE = 'check_violation';
-  END IF;
-  RETURN NEW;
-END $$ LANGUAGE plpgsql;
-DROP TRIGGER IF EXISTS release_conditions_assign_once ON release_conditions;
-CREATE TRIGGER release_conditions_assign_once BEFORE UPDATE OR DELETE ON release_conditions
-  FOR EACH ROW EXECUTE FUNCTION release_conditions_assign_once();
+-- 2. (Removed.) Stage 5 briefly had a server-side pool of pre-made release conditions.
+--    It is permanently removed: release conditions are made only on the donor's own device
+--    (releaseKit.js; migration 009 drops the pool table from databases that had it).
 
 -- 3. Donor gift requests: the terms VeriChar prepared for a donor's own EscrowCreate.
 --    VeriChar never signs or submits; the donor's wallet does. A request becomes a linked
@@ -117,7 +85,7 @@ CREATE TRIGGER release_conditions_assign_once BEFORE UPDATE OR DELETE ON release
 CREATE TABLE IF NOT EXISTS donor_gift_requests (
   id UUID PRIMARY KEY,
   need_id UUID NOT NULL REFERENCES charity_needs(id),
-  condition TEXT NOT NULL UNIQUE REFERENCES release_conditions(condition),
+  condition TEXT NOT NULL UNIQUE CHECK (condition ~ '^A0258020[0-9A-F]{64}810120$'),
   destination TEXT NOT NULL CHECK (destination ~ '^r[1-9A-HJ-NP-Za-km-z]{24,34}$'),
   destination_tag BIGINT NOT NULL CHECK (destination_tag BETWEEN 1 AND 4294967295),
   amount_drops NUMERIC(18, 0) NOT NULL CHECK (amount_drops > 0),

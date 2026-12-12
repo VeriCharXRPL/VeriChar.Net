@@ -7,6 +7,12 @@
  * stores (deliveryApi_test.js) and on Postgres (deliveryStore_pg_test.js).
  */
 
+const { locationBody, assertNoLocationLeak, SENTINEL } = require('./locationFixture');
+const { CONSENT_VERSION, openLocationEvidence } = require('../../src/deliveryLocation');
+const { createMemoryAccountSecurityStore } = require('../../src/accountSecurityStore');
+const partyKeys = require('../../src/partyKeys');
+const sec = require('../../src/accountSecurity');
+const Vault = require('../../src/keyVault');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
@@ -130,7 +136,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     return r.body.need;
   }
 
-  async function startProof(escrowId, body = { evidence, deliveredAt: new Date(clock - 3600_000).toISOString() }) {
+  async function startProof(escrowId, body = { evidence, deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }) {
     return call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { body });
   }
 
@@ -348,7 +354,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.deepEqual([gift.canConfirm, gift.canDispute], [true, true]);
 
     assert.equal((await call('POST', `/v1/charity/deliveries/${need.proofId}/decision`, { token: walletToken, body: { decision: 'approve' } })).body.error, 'invalid_decision');
-    const s = await call('POST', `/v1/charity/deliveries/${need.proofId}/decision`, { token: walletToken, body: { decision: 'confirm' } });
+    const s = await call('POST', `/v1/charity/deliveries/${need.proofId}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
     assert.equal(s.status, 201);
     assert.match(s.body.statement, /^VeriChar charity delivery decision v1\ndecision: confirm\n/);
     assert.equal(xaman.last().body.options.return_url.app, `https://verichar.net/charity?decision=${s.body.requestId}`);
@@ -427,7 +433,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
   it('a stale signature request, an expired proof, and a closing refund window are refused', async () => {
     const { escrow } = await fundedGift(31);
     const proof = await provenProof(escrow.id);
-    const s = await call('POST', `/v1/charity/deliveries/${proof.id}/decision`, { token: walletToken, body: { decision: 'confirm' } });
+    const s = await call('POST', `/v1/charity/deliveries/${proof.id}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
     clock += 11 * 60 * 1000;
     const late = await call('POST', `/v1/charity/deliveries/signatures/${s.body.requestId}/finish`, { token: walletToken, body: { requestSecret: s.body.requestSecret, signature: signStatement(s.body.statement, charity.seed) } });
     assert.equal(late.status, 410);
@@ -472,14 +478,167 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       const n = (await c2('POST', '/v1/charity/needs', { item: 'Cots', quantity: 10, unitPriceXrp: '4.2', vendorName: 'Lakeside Medical Supply', vendorAddress: vendor.classicAddress, description: 'Cots.', listingExpiresAt: new Date(clock + 20 * DAY).toISOString(), cancelAfterDays: 21 }, token)).body.need;
       l2.add(escrowFacts(51, {}, n));
       const e = (await c2('POST', `/v1/deliveries/needs/${n.id}/escrows`, { owner: donor.classicAddress, sequence: 51 })).body.escrow;
-      const p = await c2('POST', `/v1/deliveries/escrows/${e.id}/proofs`, { evidence, deliveredAt: new Date(clock - 60_000).toISOString() });
+      const p = await c2('POST', `/v1/deliveries/escrows/${e.id}/proofs`, { evidence, deliveredAt: new Date(clock - 60_000).toISOString(), location: locationBody(clock) });
       await c2('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) });
-      const s = await c2('POST', `/v1/charity/deliveries/${p.body.proof.id}/decision`, { decision: 'confirm' }, token);
+      const s = await c2('POST', `/v1/charity/deliveries/${p.body.proof.id}/decision`, { decision: 'confirm', location: locationBody(clock) }, token);
       const sig = signStatement(s.body.statement, charity.seed);
       const r = await c2('POST', `/v1/charity/deliveries/signatures/${s.body.requestId}/finish`, { requestSecret: s.body.requestSecret, signature: sig }, token);
       assert.deepEqual([r.status, r.body.error], [503, 'release_preparation_unavailable']);
     } finally {
       await new Promise((resolve) => s2.close(resolve));
+    }
+  });
+
+  it('t56u: a proof and a confirmation need GPS + photo-metadata consent; the evidence is sealed and never served', async () => {
+    const { need: n5, escrow } = await fundedGift(51);
+    const base5 = { evidence, deliveredAt: new Date(clock - 3600_000).toISOString() };
+    const refused = async (location, code) => {
+      const r = await startProof(escrow.id, { ...base5, ...(location === undefined ? {} : { location }) });
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.equal(r.body.error, code);
+      assert.equal(r.body.consentVersion, CONSENT_VERSION);
+    };
+    const good = locationBody(clock);
+    await refused(undefined, 'location_consent_required');
+    await refused(null, 'location_consent_required');
+    await refused({ ...good, consent: { ...good.consent, granted: false } }, 'location_consent_required');
+    await refused({ ...good, consent: { ...good.consent, granted: 'yes' } }, 'location_consent_required');
+    await refused({ ...good, consent: { ...good.consent, version: 'v0' } }, 'location_consent_required');
+    await refused({ ...good, consent: { granted: true, version: CONSENT_VERSION } }, 'location_consent_required');
+    await refused({ consent: good.consent, photoMetadataSha256: good.photoMetadataSha256 }, 'gps_required');
+    await refused({ ...good, gps: { ...good.gps, latitude: 91 } }, 'gps_required');
+    await refused({ ...good, gps: { ...good.gps, longitude: '-87.6' } }, 'gps_required');
+    await refused({ ...good, gps: { ...good.gps, accuracyMeters: 0 } }, 'gps_required');
+    await refused({ ...good, gps: { latitude: 1, longitude: 2, accuracyMeters: 5 } }, 'gps_required');
+    await refused({ ...good, gps: { ...good.gps, capturedAt: new Date(clock + DAY).toISOString() } }, 'gps_required');
+    await refused({ ...good, photoMetadataSha256: undefined }, 'photo_metadata_required');
+    await refused({ ...good, photoMetadataSha256: 'zz' }, 'photo_metadata_required');
+    await refused({ ...good, street: '100 Harbor Rd' }, 'location_invalid');
+    assert.equal((await backend.deliveryStore.listProofsForEscrows([escrow.id])).length, 0, 'a refused proof stores nothing');
+
+    const proof = await provenProof(escrow.id);
+    const vendorEvidence = await backend.deliveryStore.listLocationEvidence(proof.id);
+    assert.equal(vendorEvidence.length, 1);
+    assert.equal(vendorEvidence[0].role, 'vendor');
+    assert.equal(vendorEvidence[0].consentVersion, CONSENT_VERSION);
+    assertNoLocationLeak(assert, vendorEvidence, 'the stored record (sealed only)');
+    const opened = openLocationEvidence(vendorEvidence[0], DATA_KEY);
+    assert.deepEqual([opened.latitude, opened.longitude, opened.accuracyMeters, opened.photoMetadataSha256, opened.role],
+      [SENTINEL.latitude, SENTINEL.longitude, SENTINEL.accuracyMeters, SENTINEL.photoMetadataSha256, 'vendor']);
+
+    // The charity's confirmation: the same consent rules (a dispute never needs a location).
+    const decide = (body) => call('POST', `/v1/charity/deliveries/${proof.id}/decision`, { token: walletToken, body });
+    assert.equal((await decide({ decision: 'confirm' })).body.error, 'location_consent_required');
+    assert.equal((await decide({ decision: 'confirm', location: { ...good, consent: { ...good.consent, granted: false } } })).body.error, 'location_consent_required');
+    assert.equal((await decide({ decision: 'confirm', location: { consent: good.consent, photoMetadataSha256: good.photoMetadataSha256 } })).body.error, 'gps_required');
+    assert.equal((await decide({ decision: 'confirm', location: { ...good, photoMetadataSha256: undefined } })).body.error, 'photo_metadata_required');
+    assert.equal((await backend.deliveryStore.listLocationEvidence(proof.id)).length, 1, 'a refused confirmation stores nothing');
+    const s = await decide({ decision: 'confirm', location: locationBody(clock) });
+    assert.equal(s.status, 201, JSON.stringify(s.body));
+    assertNoLocationLeak(assert, s.body, 'decision start');
+    assert.doesNotMatch(s.body.statement, /41\.87|87\.62|abab/, 'the signed statement carries no location');
+    const all = await backend.deliveryStore.listLocationEvidence(proof.id);
+    assert.deepEqual(all.map((x) => x.role).sort(), ['charity', 'vendor']);
+    assert.equal(all.find((x) => x.role === 'charity').signatureRequestId, s.body.requestId);
+    const done = await call('POST', `/v1/charity/deliveries/signatures/${s.body.requestId}/finish`, { token: walletToken, body: { requestSecret: s.body.requestSecret, signature: signStatement(s.body.statement, charity.seed) } });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assertNoLocationLeak(assert, done.body, 'charity finish (release package)');
+
+    // No public, need, or charity read serves it.
+    for (const [where, r] of [
+      ['need view', await call('GET', `/v1/deliveries/needs/${n5.id}`)],
+      ['charity deliveries', await call('GET', '/v1/charity/deliveries', { token: walletToken })],
+      ['public needs', await call('GET', '/v1/public/needs')],
+      ['public charities', await call('GET', '/v1/public/charities')],
+      ['public charity page', await call('GET', `/v1/public/charities/${applicationId}`)],
+    ]) {
+      assert.ok([200, 404].includes(r.status), where + ' ' + r.status);
+      assertNoLocationLeak(assert, r.body, where);
+    }
+    assert.match(done.body.labels ? JSON.stringify(done.body.labels) : (await call('GET', `/v1/deliveries/needs/${n5.id}`)).body.labels.location, /encrypted and kept private/);
+  });
+
+  it('t56u: the charity confirmation needs a fresh step-up when account security is enforced', async () => {
+    const { escrow } = await fundedGift(52);
+    const proof = await provenProof(escrow.id);
+    const accounts = createMemoryAccountSecurityStore();
+    const enforced = createApiServer({
+      tokenRecords: [], corsOrigins: ['https://verichar.net'], applicationStore: backend.applicationStore, applicationDataKey: DATA_KEY,
+      verifyApplication: async () => true, walletProofNonces: backend.walletProofNonces, charityPortalStore: backend.charityPortalStore,
+      rateLimiter: null, railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: '[]' }, resolveCharity: (id) => backend.applicationStore.getForReview(id),
+      xamanClient: xaman, emailSender: { name: 'test', send: async (m) => { sentMail.push(m); } }, verifyEmailChallenge: async (t) => t === 'human',
+      portalUrl: 'https://verichar.net/charity', now: () => clock, codeHash: CODE_HASH, vendorTrust: { trustedReceivers: new Set() },
+      deliveryStore: backend.deliveryStore, deliveryLedger: ledger, accountSecurityStore: accounts, accountSecurityEnforced: true, screeningGate: null,
+    });
+    await new Promise((resolve) => enforced.listen(0, '127.0.0.1', resolve));
+    const base2 = `http://127.0.0.1:${enforced.address().port}`;
+    let acct = null;
+    const call2 = async (method, path, { body, token } = {}) => {
+      const response = await fetch(base2 + path, {
+        method,
+        headers: {
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(acct ? { 'x-verichar-account-session': acct } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const asAccount = (method, path, body) => fetch(base2 + path, {
+      method, headers: { authorization: `Bearer ${acct}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    try {
+      const decide = () => call2('POST', `/v1/charity/deliveries/${proof.id}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
+      assert.equal((await decide()).body.error, 'account_security_required');
+
+      // Account session for the charity wallet: passcode, then TOTP (a full session).
+      const ch = await asAccount('POST', '/v1/account/signin/challenge', { role: 'charity', address: charity.classicAddress });
+      acct = null;
+      const fin = await fetch(base2 + '/v1/account/signin/finish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, charity) }) }).then((r) => r.json());
+      acct = fin.token;
+      const kdf = Vault.newKdf();
+      const { authVerifier } = await Vault.deriveSecrets('correct horse 42', kdf);
+      assert.equal((await asAccount('POST', '/v1/account/passcode', { authVerifier, kdf })).status, 200);
+      assert.equal((await decide()).body.error, 'second_factor_required', 'a passcode alone is not enough');
+      const en = await asAccount('POST', '/v1/account/2fa/totp/enroll', {});
+      assert.equal((await asAccount('POST', '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) })).status, 200);
+      let security = await asAccount('GET', '/v1/account/security');
+      assert.equal(security.body.session.stepUpFresh, true);
+
+      // Stale: more than 5 minutes since the last passcode / second-factor check.
+      clock += 6 * 60_000;
+      security = await asAccount('GET', '/v1/account/security');
+      assert.equal(security.body.session.stepUpFresh, false);
+      const stale = await decide();
+      assert.equal(stale.status, 403);
+      assert.equal(stale.body.error, 'step_up_required');
+      assert.equal(stale.body.maxAgeSeconds, 300);
+      // A dispute is never blocked by step-up (it only pauses the gift) - checked without sending one.
+
+      // Fresh: re-check the passcode on the full session, then confirm.
+      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier })).body.steppedUp, true);
+      const s = await decide();
+      assert.equal(s.status, 201, JSON.stringify(s.body));
+
+      // The finish is gated too: stale again within the signature window, refused; fresh, accepted.
+      clock += 6 * 60_000;
+      const finish = () => call2('POST', `/v1/charity/deliveries/signatures/${s.body.requestId}/finish`, { token: walletToken, body: { requestSecret: s.body.requestSecret, signature: signStatement(s.body.statement, charity.seed) } });
+      assert.equal((await finish()).body.error, 'step_up_required');
+      clock += 30_000;
+      assert.equal((await asAccount('POST', '/v1/account/2fa/verify', { method: 'totp', code: sec.totpCode(en.body.secret, clock) })).status, 200);
+      const done = await finish();
+      assert.equal(done.status, 200, JSON.stringify(done.body));
+      assert.equal(done.body.proof.status, 'confirmed');
+
+      // Another wallet's full session cannot step up for this charity.
+      const other = xrpl.Wallet.generate();
+      const ch2 = await asAccount('POST', '/v1/account/signin/challenge', { role: 'charity', address: other.classicAddress });
+      acct = (await fetch(base2 + '/v1/account/signin/finish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challengeId: ch2.body.challengeId, ...partyKeys.signStatement(ch2.body.statement, other) }) }).then((r) => r.json())).token;
+      assert.equal((await finish()).body.error, 'second_factor_required');
+    } finally {
+      await new Promise((resolve) => enforced.close(resolve));
     }
   });
 

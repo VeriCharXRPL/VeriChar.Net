@@ -37,6 +37,7 @@ function escrowParams(overrides = {}) {
     amountDrops: '25000000',
     condition,
     cancelAfter: NOW_RIPPLE + 7 * 86400,
+    destinationTag: 4242,
     nowMs: NOW,
     ...overrides,
   };
@@ -66,6 +67,7 @@ describe('buildXamanEscrowPayload', () => {
       Condition: condition,
       CancelAfter: NOW_RIPPLE + 7 * 86400,
       FinishAfter: NOW_RIPPLE + 60,
+      DestinationTag: 4242,
     });
     assert.equal(payload.options.submit, true);
     assert.equal(payload.options.force_network, 'TESTNET');
@@ -309,7 +311,18 @@ describe('donation rails API routes', () => {
   before(async () => {
     server = createApiServer({
       tokenRecords: [],
-      openTestnetClient: async () => { ledgerCalls += 1; throw new Error('no ledger in unit tests'); },
+      // A stand-in validated ledger: the destination exists with no RequireDest/DepositAuth flags.
+      openTestnetClient: async () => {
+        ledgerCalls += 1;
+        return {
+          request: async (req) => {
+            if (req.command === 'account_info') return { result: { validated: true, account_data: { Account: req.account, Flags: 0 } } };
+            throw new Error(`unexpected ${req.command}`);
+          },
+          disconnect: async () => {},
+          isConnected: () => true,
+        };
+      },
       applicationStore: { listPublicCharities: async () => [] },
       codeHash: CODE_HASH,
       now: () => NOW,
@@ -333,6 +346,7 @@ describe('donation rails API routes', () => {
     amount_drops: '25000000',
     condition,
     cancel_after: NOW_RIPPLE + 86400,
+    destination_tag: 4242,
     ...overrides,
   });
 
@@ -360,7 +374,22 @@ describe('donation rails API routes', () => {
     assert.equal(json.submitted_by_verichar, false);
     assert.equal(json.posted_to_xaman, false);
     assert.equal(json.stored, false);
-    assert.equal(ledgerCalls, 0);
+    assert.equal(json.destination_checks.checked_on_ledger, true, 'the RequireDest check always runs');
+    assert.equal(json.xaman_payload.txjson.DestinationTag, 4242);
+    assert.ok(ledgerCalls >= 1);
+  });
+
+  it('requires DestinationTag >= 1 and reads the destination flags even with check_destination: false', async () => {
+    for (const tag of [undefined, 0, -1, 1.5, 4294967296]) {
+      const res = await post('/v1/networks/testnet/xaman/escrow-payload', body({ destination_tag: tag }));
+      assert.equal(res.status, 400, String(tag));
+      assert.equal((await res.json()).error, 'invalid_destination_tag');
+    }
+    const before = ledgerCalls;
+    const res = await post('/v1/networks/testnet/xaman/escrow-payload', body({ check_destination: false, destination_tag: 1 }));
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).destination_checks.checked_on_ledger, true);
+    assert.equal(ledgerCalls, before + 1);
   });
 
   it('rejects secrets with 400 secret_fields_not_accepted', async () => {

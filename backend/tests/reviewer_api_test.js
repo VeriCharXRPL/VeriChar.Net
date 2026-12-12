@@ -169,7 +169,7 @@ describe('reviewer workflow API (in-memory stores)', () => {
     assert.equal((await rv('POST', '/v1/reviewer/registry/sync', { datasets: ['sam'] })).status, 400);
     const first = await rv('POST', '/v1/reviewer/registry/sync', {});
     assert.equal(first.status, 202);
-    assert.deepEqual(first.body.datasets, ['ofac_sdn', 'pub78', 'auto_revocation', 'eo_bmf']);
+    assert.deepEqual(first.body.datasets, ['ofac_sdn', 'pub78', 'auto_revocation', 'eo_bmf', 'sam_exclusions']);
     assert.equal((await rv('POST', '/v1/reviewer/registry/sync', { datasets: ['pub78'] })).status, 409);
     const status = await rv('GET', '/v1/reviewer/registry/status');
     assert.equal(status.status, 200);
