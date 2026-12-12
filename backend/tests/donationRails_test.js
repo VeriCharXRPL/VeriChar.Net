@@ -528,6 +528,7 @@ describe('donation rails on live XRPL Testnet', { skip: !LIVE && 'set RUN_LIVE_T
       amountDrops: '5000000',
       condition: pair.condition,
       cancelAfter: ledgerTime + 3600,
+      destinationTag: 4242, // every gift names its need by a DestinationTag (1..4294967295)
       memo: { codeHash: CODE_HASH },
       nowMs: xrpl.rippleTimeToUnixTime(ledgerTime),
     });
@@ -537,6 +538,7 @@ describe('donation rails on live XRPL Testnet', { skip: !LIVE && 'set RUN_LIVE_T
     assert.equal(entry.result.node.Amount, '5000000');
     assert.equal(entry.result.node.Destination, liveVendor.address);
     assert.equal(entry.result.node.Condition, pair.condition);
+    assert.equal(entry.result.node.DestinationTag, 4242);
 
     assert.equal(validateFulfillment(pair.fulfillment, pair.condition), true);
     const finishFee = String(10 * (33 + Math.ceil(Buffer.from(pair.fulfillment, 'hex').length / 16)));
