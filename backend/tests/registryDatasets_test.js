@@ -77,17 +77,19 @@ describe('registry datasets in Postgres: parsing and screening equivalence', () 
     assert.ok(badHash.problems.includes('dataset_invalid:pub78'));
   });
 
-  it('accepts only the four known datasets and official https sources', () => {
-    assert.deepEqual(normalizeDatasetList(null), ['ofac_sdn', 'pub78', 'auto_revocation', 'eo_bmf']);
+  it('accepts only the five known datasets and official https sources', () => {
+    assert.deepEqual(normalizeDatasetList(null), ['ofac_sdn', 'pub78', 'auto_revocation', 'eo_bmf', 'sam_exclusions']);
     assert.deepEqual(normalizeDatasetList(['eo_bmf', 'ofac_sdn']), ['ofac_sdn', 'eo_bmf']);
-    for (const bad of [[], ['sam'], 'pub78', ['pub78', 'pub78', 'eo_bmf', 'ofac_sdn', 'auto_revocation']]) {
+    for (const bad of [[], ['sam'], 'pub78', ['pub78', 'pub78', 'eo_bmf', 'ofac_sdn', 'auto_revocation', 'sam_exclusions']]) {
       assert.throws(() => normalizeDatasetList(bad), (e) => e.code === 'invalid_datasets');
     }
     for (const source of Object.values(SOURCES)) {
-      for (const url of source.urls) assert.match(new URL(url).hostname, /(^|\.)irs\.gov$|ofac\.treas\.gov$/);
+      for (const url of source.urls) assert.match(new URL(url).hostname, /(^|\.)irs\.gov$|ofac\.treas\.gov$|^api\.sam\.gov$/);
     }
     assert.equal(einFromInt(3154), '000003154');
-    assert.deepEqual(parseArgs(['--datasets', 'pub78,ofac_sdn', '--no-rescreen']), { rescreen: false, datasets: ['ofac_sdn', 'pub78'] });
+    assert.deepEqual(parseArgs(['--datasets', 'pub78,ofac_sdn', '--no-rescreen']), { rescreen: false, datasets: ['ofac_sdn', 'pub78'], samFile: null });
+    assert.deepEqual(parseArgs(['--datasets', 'sam_exclusions', '--sam-file', '/tmp/sam.zip']), { rescreen: true, datasets: ['sam_exclusions'], samFile: '/tmp/sam.zip' });
+    assert.throws(() => parseArgs(['--sam-file']), /--sam-file needs a value/);
     assert.throws(() => parseArgs(['--datasets', 'sam']));
   });
 
