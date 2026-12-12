@@ -32,7 +32,7 @@
 
 const xrpl = require('xrpl');
 const { readNeedMemo } = require('./needMemo');
-const { assertTestnetUrl } = require('./config');
+const { assertNetworkUrl } = require('./config');
 const { attachAuditMemo } = require('./auditMemo');
 
 const MAX_UINT32 = 0xFFFFFFFF;
@@ -173,7 +173,7 @@ function buildEscrowCancelTx({ account, owner, offerSequence, audit } = {}) {
 
 /** Submit one EscrowCancel signed by submitterWallet. Returns { hash, result, response }. */
 async function cancelExpiredEscrow(client, submitterWallet, { owner, offerSequence, audit } = {}) {
-  assertTestnetUrl(client.url);
+  assertNetworkUrl(client.url);
   const tx = buildEscrowCancelTx({ account: submitterWallet.address, owner, offerSequence, audit });
   const response = await client.submitAndWait(tx, { wallet: submitterWallet, autofill: true });
   return {
@@ -190,7 +190,7 @@ async function cancelExpiredEscrow(client, submitterWallet, { owner, offerSequen
  * @param {{ audit?: { codeHash: string } }} [opts] - one hash-only memo per cancel
  */
 async function sweepExpiredEscrows(client, ownerAddress, submitterWallet, { audit } = {}) {
-  assertTestnetUrl(client.url);
+  assertNetworkUrl(client.url);
   const found = await findExpiredEscrows(client, ownerAddress);
   const cancelled = [];
   const failed = [];

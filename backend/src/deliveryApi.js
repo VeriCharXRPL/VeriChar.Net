@@ -26,6 +26,7 @@
  * compliance.js are not touched: VeriChar accepts no donation and submits no transaction.
  */
 
+const { NETWORK } = require('./config');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const { presentNeed, toClassicAddress } = require('./charityPortal');
@@ -180,7 +181,7 @@ function createDeliveryRoutes({
     const nowMs = now();
     const gifts = (await giftsFor([loaded.need], nowMs)).get(needId);
     return sendJson(response, 200, {
-      network: 'testnet',
+      network: NETWORK,
       need: presentNeed(loaded.need, { nowMs }),
       charity: { id: loaded.charity.id, name: loaded.charity.public_name || '' },
       stage: delivery.needDeliveryStage(loaded.need, gifts, nowMs),
@@ -228,7 +229,7 @@ function createDeliveryRoutes({
         createTxUrl: delivery.explorerTx(facts.createTxHash),
       });
     }
-    return sendJson(response, 200, { network: 'testnet', destinationTag: loaded.need.destinationTag, candidates, refused: refused.slice(0, 10) });
+    return sendJson(response, 200, { network: NETWORK, destinationTag: loaded.need.destinationTag, candidates, refused: refused.slice(0, 10) });
   }
 
   async function handleVendorAccount(response, needId) {
@@ -242,7 +243,7 @@ function createDeliveryRoutes({
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
     return sendJson(response, 200, {
-      network: 'testnet',
+      network: NETWORK,
       address: loaded.need.vendorAddress,
       destinationTag: loaded.need.destinationTag,
       ...settings,
@@ -301,7 +302,7 @@ function createDeliveryRoutes({
       createTxHash: facts.createTxHash,
     }, now());
     if (result.conflict) return { status: 409, body: { error: result.conflict } };
-    return { status: 201, body: { network: 'testnet', escrow: delivery.presentEscrow(result) }, escrow: result };
+    return { status: 201, body: { network: NETWORK, escrow: delivery.presentEscrow(result) }, escrow: result };
   }
 
   async function handleCheck(request, response, escrowId) {
@@ -312,7 +313,7 @@ function createDeliveryRoutes({
     }
     const escrow = await deliveryStore.getEscrow(escrowId);
     if (!escrow) return sendJson(response, 404, { error: 'escrow_not_found' });
-    if (escrow.status !== 'funded') return sendJson(response, 200, { network: 'testnet', escrow: delivery.presentEscrow(escrow), changed: false });
+    if (escrow.status !== 'funded') return sendJson(response, 200, { network: NETWORK, escrow: delivery.presentEscrow(escrow), changed: false });
     if (!ledgerAllowed(response)) return undefined;
     let outcome;
     try {
@@ -330,10 +331,10 @@ function createDeliveryRoutes({
         releasedWithConfirmedProof: proofs.some((p) => p.status === 'confirmed'),
       }, now());
       const current = closed || (await deliveryStore.getEscrow(escrow.id));
-      return sendJson(response, 200, { network: 'testnet', escrow: delivery.presentEscrow(current), changed: Boolean(closed) });
+      return sendJson(response, 200, { network: NETWORK, escrow: delivery.presentEscrow(current), changed: Boolean(closed) });
     }
     return sendJson(response, 200, {
-      network: 'testnet',
+      network: NETWORK,
       escrow: delivery.presentEscrow(escrow),
       changed: false,
       ledger: outcome.state === 'open' ? 'still_locked' : 'closed_not_found_in_recent_history',
@@ -428,7 +429,7 @@ function createDeliveryRoutes({
     }
     const proof = await deliveryStore.getProof(proofId);
     return sendJson(response, 201, {
-      network: 'testnet',
+      network: NETWORK,
       proof: delivery.presentProof(proof, { nowMs }),
       requestId,
       requestSecret,
@@ -514,7 +515,7 @@ function createDeliveryRoutes({
     if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) return sendJson(response, 409, { error: 'signature_request_used' });
     const result = await deliveryStore.activateProof(record.proofId, signature, nowMs);
     if (result.conflict) return sendJson(response, 409, { error: result.conflict });
-    return sendJson(response, 200, { network: 'testnet', proof: delivery.presentProof(result, { nowMs }) });
+    return sendJson(response, 200, { network: NETWORK, proof: delivery.presentProof(result, { nowMs }) });
   }
 
   // ------------------------------------------------------------- charity
@@ -531,7 +532,7 @@ function createDeliveryRoutes({
     const events = await deliveryStore.listEvents(funded.map((n) => n.id));
     const canDecide = ctx.session.authMethod !== 'email';
     return sendJson(response, 200, {
-      network: 'testnet',
+      network: NETWORK,
       canDecide,
       wallet: ctx.session.address,
       needs: funded.map((need) => ({
@@ -622,7 +623,7 @@ function createDeliveryRoutes({
       return sendJson(response, 503, { error: 'delivery_unavailable' });
     }
     return sendJson(response, 201, {
-      network: 'testnet',
+      network: NETWORK,
       requestId,
       requestSecret,
       decision,
@@ -636,7 +637,7 @@ function createDeliveryRoutes({
   function releasePackage(gate, escrow, proof, nowMs) {
     return {
       version: 1,
-      network: 'testnet',
+      network: NETWORK,
       prepared_at: new Date(nowMs).toISOString(),
       need_id: proof.needId,
       bundle_hash: proof.bundleHash,
@@ -729,7 +730,7 @@ function createDeliveryRoutes({
     if (result.conflict) return sendJson(response, 409, { error: result.conflict });
     const need = await portalStore.getNeed(proof.needId);
     return sendJson(response, 200, {
-      network: 'testnet',
+      network: NETWORK,
       decision,
       proof: delivery.presentProof(result, { nowMs }),
       timeline: delivery.giftTimeline({ need, escrow, proof: result, nowMs }),

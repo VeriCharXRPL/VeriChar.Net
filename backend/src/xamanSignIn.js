@@ -32,6 +32,7 @@
  * accounts that sign only with a regular key or a signer list cannot sign in this way.
  */
 
+const { NETWORK_CONFIG } = require('./config');
 const { createHash } = require('node:crypto');
 const xrpl = require('xrpl');
 
@@ -107,7 +108,7 @@ function signInPayloadBody({ message, returnUrl, instruction = DEFAULT_INSTRUCTI
       Memos: [{ Memo: { MemoType: hex(memoType), MemoFormat: hex('text/plain'), MemoData: hex(message) } }],
     },
     // Pinned to the configured network (Testnet), like donorGifts.js and donationRails.js.
-    options: { submit: false, expire: PAYLOAD_EXPIRE_MINUTES, force_network: 'TESTNET' },
+    options: { submit: false, expire: PAYLOAD_EXPIRE_MINUTES, force_network: NETWORK_CONFIG.xamanNetwork },
     custom_meta: { instruction },
   };
   if (returnUrl) body.options.return_url = { app: returnUrl, web: returnUrl };
