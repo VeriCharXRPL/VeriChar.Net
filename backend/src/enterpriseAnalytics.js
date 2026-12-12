@@ -28,7 +28,9 @@ const { CREDENTIAL_TYPE } = require('./organizationCredential');
 const VERSION = 1;
 const POLICY = 'verichar/enterprise-proof-bundle/v1';
 const STATES = Object.freeze(['locked', 'released', 'returned']);
-const EXPLORER = 'https://testnet.xrpl.org/transactions/';
+const { NETWORK, NETWORK_CONFIG } = require('./config');
+// Proof links follow the deployment's fail-closed NETWORK switch (config.js), never a hardcoded network.
+const EXPLORER = NETWORK_CONFIG.explorer + 'transactions/';
 const TX_HASH_RE = /^[A-F0-9]{64}$/;
 const HASH_RE = /^[a-f0-9]{64}$/;
 const REF_RE = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -57,7 +59,7 @@ const field = (type, description, verify) => ({ type, description, verify_on_xrp
 const ANALYTICS_SCHEMA = deepFreeze({
   version: VERSION,
   policy: POLICY,
-  network: 'testnet',
+  network: NETWORK,
   giving_live: false,
   pricing_note: 'Giving is free for donors, charities, and vendors (0% VeriChar fee). Enterprise analytics is the paid, transparent revenue model.',
   live_metrics: null,
@@ -277,7 +279,7 @@ function buildProofBundle(input) {
   const body = {
     policy: POLICY,
     v: VERSION,
-    network: 'testnet',
+    network: NETWORK,
     organization_ref: input.organization_ref,
     period: { from, to },
     lines,
