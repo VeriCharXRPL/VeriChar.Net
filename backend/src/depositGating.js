@@ -37,7 +37,7 @@
  */
 
 const xrpl = require('xrpl');
-const { assertTestnetUrl } = require('./config');
+const { assertNetworkUrl } = require('./config');
 const { attachAuditMemo } = require('./auditMemo');
 const { CREDENTIAL_TYPE, LSF_ACCEPTED } = require('./organizationCredential');
 
@@ -128,7 +128,7 @@ function buildDepositPreauthByCredentialTx({ account, credentials, unauthorize =
 }
 
 async function submitSigned(client, wallet, tx) {
-  assertTestnetUrl(client.url);
+  assertNetworkUrl(client.url);
   if (wallet.address !== tx.Account) throw new Error('signing wallet must be the transaction Account');
   const response = await client.submitAndWait(tx, { wallet, autofill: true });
   const result = resultOf(response);

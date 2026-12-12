@@ -27,11 +27,12 @@
  *   https://docs.xaman.dev/concepts/payloads-sign-requests/networks
  */
 
+const { NETWORK, NETWORK_CONFIG } = require('./config');
 const xrpl = require('xrpl');
 const { isPreimageSha256Condition } = require('./condition');
 const { buildNeedMemo } = require('./needMemo');
 
-const EXPLORER_TX = 'https://testnet.xrpl.org/transactions/';
+const EXPLORER_TX = `${NETWORK_CONFIG.explorer}transactions/`;
 const RESERVATION_SECONDS = 15 * 60;
 // About 15 minutes of ledgers (validated ledgers close every 3-5 seconds) for a manual
 // transaction: after LastLedgerSequence it can never be included.
@@ -74,10 +75,10 @@ function buildDonorEscrowCreate({ need, condition, account = null, nowMs = Date.
 function xamanTxPayloadBody(txjson, { returnUrl, instruction, kind }) {
   const body = {
     txjson,
-    options: { submit: true, expire: XAMAN_EXPIRE_MINUTES, force_network: 'TESTNET' },
+    options: { submit: true, expire: XAMAN_EXPIRE_MINUTES, force_network: NETWORK_CONFIG.xamanNetwork },
     custom_meta: {
       instruction,
-      blob: { verichar: { network: 'testnet', kind, signed_by_verichar: false, custody: 'none' } },
+      blob: { verichar: { network: NETWORK, kind, signed_by_verichar: false, custody: 'none' } },
     },
   };
   if (returnUrl) body.options.return_url = { app: returnUrl, web: returnUrl };
@@ -91,7 +92,7 @@ function xamanTxPayloadBody(txjson, { returnUrl, instruction, kind }) {
 function refundPackage(escrow, nowMs = Date.now()) {
   const opensAt = new Date(xrpl.rippleTimeToUnixTime(escrow.cancelAfter)).toISOString();
   const open = xrpl.unixTimeToRippleTime(nowMs) > escrow.cancelAfter;
-  const base = { network: 'testnet', refund_window_opens_at: opensAt, available: open && escrow.status === 'funded' };
+  const base = { network: NETWORK, refund_window_opens_at: opensAt, available: open && escrow.status === 'funded' };
   if (!base.available) return base;
   const tx = { TransactionType: 'EscrowCancel', Account: escrow.owner, Owner: escrow.owner, OfferSequence: escrow.sequence };
   xrpl.validate({ ...tx });

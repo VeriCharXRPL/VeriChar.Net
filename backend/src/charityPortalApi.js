@@ -28,6 +28,7 @@
  * are refused. The 403 compliance_closed product doors in api.js are untouched.
  */
 
+const { NETWORK } = require('./config');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const {
   CharityPortalError,
@@ -83,7 +84,7 @@ const LABELS = Object.freeze({
 
 function portalConfig() {
   return {
-    network: 'testnet',
+    network: NETWORK,
     currencies: portalCurrencies(),
     limits: {
       maxQuantity: MAX_QUANTITY,
@@ -185,7 +186,7 @@ function createCharityPortalRoutes({
       underReview: Boolean(application.flagged_at),
       submittedAt: application.created_at ? new Date(application.created_at).toISOString() : null,
       updatedAt: application.updated_at ? new Date(application.updated_at).toISOString() : null,
-      network: 'testnet',
+      network: NETWORK,
     };
   }
 
@@ -265,7 +266,7 @@ function createCharityPortalRoutes({
       }
     }
     return sendJson(response, 201, {
-      session: { token, expiresAt, address, network: 'testnet', authMethod },
+      session: { token, expiresAt, address, network: NETWORK, authMethod },
       charity: charityProfile(application, privateData, { address, authMethod }),
       labels: LABELS,
     });
@@ -637,7 +638,7 @@ function createCharityPortalRoutes({
       session: {
         expiresAt: ctx.session.expiresAt,
         address: ctx.session.address,
-        network: 'testnet',
+        network: NETWORK,
         authMethod: ctx.session.authMethod === 'email' ? 'email' : 'wallet',
       },
       charity: charityProfile(ctx.application, ctx.privateData, ctx.session),
@@ -743,7 +744,7 @@ function createCharityPortalRoutes({
       try {
         const rows = await portalStore.listPublicNeeds({ nowMs, charityId: charityId ? charityId.toLowerCase() : null });
         sendJson(response, 200, {
-          network: 'testnet',
+          network: NETWORK,
           needs: rows.map((row) => ({ ...presentNeed(row, { nowMs }), charity: row.charity })),
           labels: LABELS,
         });
@@ -799,7 +800,7 @@ function createCharityPortalRoutes({
         if (isCollection && request.method === 'GET') {
           const rows = await portalStore.listNeedsForCharity(ctx.application.id);
           sendJson(response, 200, {
-            network: 'testnet',
+            network: NETWORK,
             needs: rows.map((row) => presentNeed(row, { nowMs: ctx.nowMs })),
             publicDirectory: ctx.application.public_listing === true,
             labels: LABELS,

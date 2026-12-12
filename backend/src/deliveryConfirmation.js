@@ -29,11 +29,12 @@
  *              window is the backstop. No arbitration is offered or implied.
  */
 
+const { NETWORK_CONFIG } = require('./config');
 const xrpl = require('xrpl');
 const { dropsToXrpString } = require('./charityPortal');
 
-const EXPLORER_TX = 'https://testnet.xrpl.org/transactions/';
-const EXPLORER_ACCOUNT = 'https://testnet.xrpl.org/accounts/';
+const EXPLORER_TX = `${NETWORK_CONFIG.explorer}transactions/`;
+const EXPLORER_ACCOUNT = `${NETWORK_CONFIG.explorer}accounts/`;
 const INVOICE_KINDS = Object.freeze(['invoice']);
 const DELIVERY_KINDS = Object.freeze(['receipt', 'photo', 'carrier_tracking', 'signed_delivery_note']);
 const PROOF_TTL_SECONDS = 24 * 60 * 60; // the Tier 2 maximum (vendorVerification.MAX_TTL_SECONDS)

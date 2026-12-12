@@ -37,6 +37,7 @@
  * donor's device registered. Nothing a browser or Xaman reports is trusted on its own.
  */
 
+const { NETWORK } = require('./config');
 const { randomUUID } = require('node:crypto');
 const xrpl = require('xrpl');
 const { presentNeed } = require('./charityPortal');
@@ -151,7 +152,7 @@ function createDonorRoutes({
     const funded = new Set(escrows.filter((e) => e.status === 'funded' || e.status === 'released').map((e) => e.needId));
     const keys = await donorStore.listReleaseKeys(rows.map((r) => r.id));
     return sendJson(response, 200, {
-      network: 'testnet',
+      network: NETWORK,
       giving: {
         xaman: Boolean(xamanClient),
         manual: true,
@@ -241,7 +242,7 @@ function createDonorRoutes({
     await deliveryStore.logNeedEvent(needId, 'gift_requested', account || 'donor', 'donor',
       { requestId: started.id, method, destinationTag: need.destinationTag }, nowMs);
     const out = {
-      network: 'testnet',
+      network: NETWORK,
       gift: { id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt, condition: started.condition },
       releaseKit: { url: `/v1/custody/release-kits/${started.condition}`, keys: { vendor: keys.vendor.keyId, charity: keys.charity.keyId } },
       unsignedTx: tx,
@@ -293,11 +294,11 @@ function createDonorRoutes({
     const reqRecord = await donorStore.getRequest(requestId);
     if (!reqRecord) return sendJson(response, 404, { error: 'gift_not_found' });
     if (reqRecord.status === 'linked') {
-      return sendJson(response, 200, { network: 'testnet', state: 'linked', gift: { id: reqRecord.id, escrowId: reqRecord.escrowId, createTxHash: reqRecord.createTxHash, createTxUrl: gifts.explorerTx(reqRecord.createTxHash) } });
+      return sendJson(response, 200, { network: NETWORK, state: 'linked', gift: { id: reqRecord.id, escrowId: reqRecord.escrowId, createTxHash: reqRecord.createTxHash, createTxUrl: gifts.explorerTx(reqRecord.createTxHash) } });
     }
     const found = await txHashFor(reqRecord, body);
     if (found.error) return sendJson(response, found.status, { error: found.error });
-    if (found.state) return sendJson(response, 202, { network: 'testnet', state: found.state, heldUntil: reqRecord.expiresAt });
+    if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
     if (!ledgerAllowed(response)) return undefined;
     let created;
     try {
@@ -306,7 +307,7 @@ function createDonorRoutes({
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
     // Not validated yet (or not a successful EscrowCreate): the browser asks again shortly.
-    if (!created) return sendJson(response, 202, { network: 'testnet', state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
+    if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const linked = await linkFromLedger(loaded, created.owner, created.sequence, { condition: reqRecord.condition });
@@ -316,7 +317,7 @@ function createDonorRoutes({
     }
     await donorStore.markLinked(reqRecord.id, { escrowId: linked.escrow.id, createTxHash: linked.escrow.createTxHash, donorAccount: created.owner }, now());
     return sendJson(response, 201, {
-      network: 'testnet',
+      network: NETWORK,
       state: 'linked',
       gift: { id: reqRecord.id, escrowId: linked.escrow.id, createTxHash: linked.escrow.createTxHash, createTxUrl: gifts.explorerTx(linked.escrow.createTxHash) },
       escrow: linked.body.escrow,
@@ -348,7 +349,7 @@ function createDonorRoutes({
     const pending = (await donorStore.listRequestsByAccount(account))
       .filter((r) => r.status === 'started' && Date.parse(r.expiresAt) > nowMs)
       .map((r) => ({ id: r.id, needId: r.needId, method: r.method, heldUntil: r.expiresAt }));
-    return sendJson(response, 200, { network: 'testnet', account, gifts: out, pending, labels: LABELS });
+    return sendJson(response, 200, { network: NETWORK, account, gifts: out, pending, labels: LABELS });
   }
 
   async function handleRefundXaman(request, response, escrowId) {
@@ -369,7 +370,7 @@ function createDonorRoutes({
         instruction: 'Return this gift to your own wallet (XRPL Testnet). The refund window is open.',
         kind: 'donor_escrow_cancel',
       }));
-      return sendJson(response, 201, { network: 'testnet', xaman: { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl } });
+      return sendJson(response, 201, { network: NETWORK, xaman: { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl } });
     } catch {
       return sendJson(response, 503, { error: 'xaman_unavailable' });
     }
@@ -395,7 +396,7 @@ function createDonorRoutes({
 
   function kitView(kit, release) {
     return {
-      network: 'testnet',
+      network: NETWORK,
       version: 2,
       made_on: 'donor_device',
       oracle_model: 'vendor_and_charity_keys',
@@ -432,7 +433,7 @@ function createDonorRoutes({
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const keys = await donorStore.getReleaseKeys(needId);
     return sendJson(response, 200, {
-      network: 'testnet', needId, ready: keysReady(keys),
+      network: NETWORK, needId, ready: keysReady(keys),
       vendor: publicKeyView(keys.vendor), charity: publicKeyView(keys.charity),
     });
   }
@@ -475,7 +476,7 @@ function createDonorRoutes({
     }, now());
     if (out.conflict) return sendJson(response, 409, { error: out.conflict });
     if (!out.existing) await deliveryStore.logNeedEvent(needId, 'release_key_registered', address, 'wallet', { role: body.role, keyId: statement.keyId }, now());
-    return sendJson(response, out.existing ? 200 : 201, { network: 'testnet', key: publicKeyView(out.key), statement });
+    return sendJson(response, out.existing ? 200 : 201, { network: NETWORK, key: publicKeyView(out.key), statement });
   }
 
   /**
@@ -507,7 +508,7 @@ function createDonorRoutes({
     }, now());
     if (out.conflict) return sendJson(response, 409, { error: out.conflict });
     if (!out.existing) await deliveryStore.logNeedEvent(needId, 'release_key_registered', address, 'wallet', { role: 'charity', keyId: statement.keyId, keyProtection: 'device_webauthn' }, now());
-    return sendJson(response, out.existing ? 200 : 201, { network: 'testnet', key: publicKeyView(out.key), statement });
+    return sendJson(response, out.existing ? 200 : 201, { network: NETWORK, key: publicKeyView(out.key), statement });
   }
 
   /**
@@ -526,7 +527,7 @@ function createDonorRoutes({
     const release = await releaseStateFor(kit);
     if (release.state === 'ready' || release.state === 'released') {
       if (kit.charityHalf && canonicalize(kit.charityHalf) === canonicalize(body.half)) {
-        return sendJson(response, 200, { network: 'testnet', release: { state: release.state } });
+        return sendJson(response, 200, { network: NETWORK, release: { state: release.state } });
       }
       return sendJson(response, 409, { error: 'charity_half_already_set' });
     }
@@ -560,7 +561,7 @@ function createDonorRoutes({
     if (!saved.existing) {
       await deliveryStore.logNeedEvent(kit.needId, 'charity_half_relocked', address, 'wallet', { escrowId: kit.escrowId, halfHash: statement.halfHash }, now());
     }
-    return sendJson(response, saved.existing ? 200 : 201, { network: 'testnet', release: { state: 'ready' }, releaseKit: `/v1/custody/release-kits/${kit.condition}` });
+    return sendJson(response, saved.existing ? 200 : 201, { network: NETWORK, release: { state: 'ready' }, releaseKit: `/v1/custody/release-kits/${kit.condition}` });
   }
 
   /** The vendor's linked gifts and where each stands; what the auto-release engine polls. */
@@ -569,7 +570,7 @@ function createDonorRoutes({
     const kits = await donorStore.listLinkedKitsForDestination(vendor);
     const gifts = [];
     for (const kit of kits) gifts.push(kitView(kit, await releaseStateFor(kit)));
-    return sendJson(response, 200, { network: 'testnet', vendor, gifts });
+    return sendJson(response, 200, { network: NETWORK, vendor, gifts });
   }
 
   return async function handleDonor(request, response, url) {

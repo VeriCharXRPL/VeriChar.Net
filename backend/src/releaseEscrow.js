@@ -25,6 +25,7 @@
  * Seeds, shares, and the fulfillment stay in this process. Nothing is sent to VeriChar.
  */
 
+const { NETWORK, NETWORK_CONFIG } = require('./config');
 const fs = require('node:fs');
 const xrpl = require('xrpl');
 const { validateFulfillment } = require('./condition');
@@ -34,14 +35,14 @@ const { fetchEscrowFacts } = require('./vendorVerification');
 const { decodeAuditMemo } = require('./auditMemo');
 const { walletFromSeed } = require('./seedWallet');
 
-const EXPLORER_TX = 'https://testnet.xrpl.org/transactions/';
+const EXPLORER_TX = `${NETWORK_CONFIG.explorer}transactions/`;
 // EscrowFinish fails with tecNO_PERMISSION once the ledger close time passes CancelAfter
 // (https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish), and the fee is
 // still charged. Stop submitting 5 minutes before CancelAfter so a finish never races expiry.
 const CANCEL_AFTER_SAFETY_SECONDS = 300;
 
 function checkPackage(pkg) {
-  if (!pkg || typeof pkg !== 'object' || pkg.version !== 1 || pkg.network !== 'testnet') throw new Error('not a VeriChar Testnet release package');
+  if (!pkg || typeof pkg !== 'object' || pkg.version !== 1 || pkg.network !== NETWORK) throw new Error('not a VeriChar Testnet release package');
   const tx = pkg.unsigned_escrow_finish;
   if (!tx || tx.TransactionType !== 'EscrowFinish') throw new Error('package has no EscrowFinish');
   if (tx.Fulfillment !== undefined || tx.TxnSignature !== undefined || tx.Signers !== undefined) throw new Error('package must be unsigned and carry no fulfillment');

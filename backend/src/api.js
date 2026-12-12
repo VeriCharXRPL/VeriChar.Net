@@ -3,7 +3,7 @@
 const { createHash, randomUUID, timingSafeEqual } = require('node:crypto');
 const http = require('node:http');
 const xrpl = require('xrpl');
-const { API_TOKENS, API_CORS_ORIGINS } = require('./config');
+const { API_TOKENS, API_CORS_ORIGINS, NETWORK } = require('./config');
 const { connectClient } = require('./client');
 const { createApplicationStore } = require('./applicationStore');
 const {
@@ -586,7 +586,7 @@ function createApiServer({
     // VeriChar never signs, submits, stores, or calls Xaman here.
     const xamanEscrow = XAMAN_ESCROW_ROUTE.exec(url.pathname);
     if (xamanEscrow) {
-      if (xamanEscrow[1] !== 'testnet') {
+      if (xamanEscrow[1] !== NETWORK) {
         return sendJson(response, 404, { error: 'network_unavailable' });
       }
       if (request.method !== 'POST') {
@@ -642,7 +642,7 @@ function createApiServer({
           };
         }
         return sendJson(response, 200, {
-          network: 'testnet',
+          network: NETWORK,
           destination_checks: destinationChecks,
           xaman_payload: payload,
           xaman_endpoint: XAMAN_PAYLOAD_ENDPOINT,
@@ -665,7 +665,7 @@ function createApiServer({
 
     const vendorVerify = VENDOR_VERIFY_ROUTE.exec(url.pathname);
     if (vendorVerify) {
-      if (vendorVerify[1] !== 'testnet') {
+      if (vendorVerify[1] !== NETWORK) {
         return sendJson(response, 404, { error: 'network_unavailable' });
       }
       if (request.method !== 'POST') {
@@ -732,7 +732,7 @@ function createApiServer({
         nowMs: now(),
       });
       const result = {
-        network: 'testnet',
+        network: NETWORK,
         tier: gate.tier,
         release_authorized: gate.release_authorized,
         reason: gate.reason,
@@ -1056,7 +1056,7 @@ function createApiServer({
     if (!networkPath) {
       return sendJson(response, 404, { error: 'not_found' });
     }
-    if (networkPath.network !== 'testnet') {
+    if (networkPath.network !== NETWORK) {
       return sendJson(response, 404, { error: 'network_unavailable' });
     }
     if (!principal.scopes.includes('ledger:read')) {
@@ -1083,7 +1083,7 @@ function createApiServer({
       ));
       if (lookup.error) return sendJson(response, 502, { error: lookup.error });
       return sendJson(response, 200, {
-        network: 'testnet',
+        network: NETWORK,
         issuer,
         subject,
         credentialType: credentialType.toUpperCase(),
@@ -1129,7 +1129,7 @@ function createApiServer({
       });
       if (lookup.error) return sendJson(response, 502, { error: lookup.error });
       return sendJson(response, 200, {
-        network: 'testnet',
+        network: NETWORK,
         account: address,
         ...lookup.value,
       });
@@ -1158,7 +1158,7 @@ function createApiServer({
       });
       if (lookup.error) return sendJson(response, 502, { error: lookup.error });
       return sendJson(response, 200, {
-        network: 'testnet',
+        network: NETWORK,
         submitter,
         ...lookup.value,
       });
@@ -1174,7 +1174,7 @@ function createApiServer({
     ));
     if (lookup.error) return sendJson(response, 502, { error: lookup.error });
     return sendJson(response, 200, {
-      network: 'testnet',
+      network: NETWORK,
       account: lookup.value.result.account_data,
       validatedLedger: lookup.value.result.ledger_index,
     });

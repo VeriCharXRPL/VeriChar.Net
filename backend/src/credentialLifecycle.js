@@ -28,7 +28,7 @@
  */
 
 const xrpl = require('xrpl');
-const { assertTestnetUrl } = require('./config');
+const { assertNetworkUrl } = require('./config');
 const { attachAuditMemo } = require('./auditMemo');
 const { CREDENTIAL_TYPE, LSF_ACCEPTED } = require('./organizationCredential');
 
@@ -153,7 +153,7 @@ async function submitSigned(client, wallet, tx) {
 
 /** Revoke (delete) a credential with a directly signing wallet. */
 async function revokeCredential(client, wallet, { issuer, subject, credentialType, audit } = {}) {
-  assertTestnetUrl(client.url);
+  assertNetworkUrl(client.url);
   return submitSigned(client, wallet, buildCredentialDeleteTx({
     account: wallet.address, issuer, subject, credentialType, audit,
   }));
@@ -202,7 +202,7 @@ async function reconcileOrganizationCredential(client, {
   uri,
   codeHash,
 } = {}) {
-  assertTestnetUrl(client.url);
+  assertNetworkUrl(client.url);
   assertReport(report);
   if (!Number.isInteger(expirationSeconds) || expirationSeconds < 1 || expirationSeconds > MAX_EXPIRATION_SECONDS) {
     throw new Error(`expirationSeconds must be 1-${MAX_EXPIRATION_SECONDS}`);

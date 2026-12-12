@@ -26,6 +26,7 @@
  * these statements (same limit as walletProof.js).
  */
 
+const { NETWORK } = require('./config');
 const { createHash } = require('node:crypto');
 const xrpl = require('xrpl');
 const { canonicalize, publicJwk, ROLES, CONDITION_RE } = require('./releaseKit');
@@ -48,7 +49,7 @@ function keyStatement({ needId, role, address, publicKeyJwk }) {
   if (!UUID_RE.test(n)) throw new Error('needId must be a UUID');
   if (!ROLES.includes(role)) throw new Error('role must be vendor or charity');
   if (typeof address !== 'string' || !xrpl.isValidClassicAddress(address)) throw new Error('address must be a classic XRPL address');
-  return { address, keyId: keyIdFor(publicKeyJwk), kind: 'verichar/release-key', needId: n, network: 'testnet', role, v: 1 };
+  return { address, keyId: keyIdFor(publicKeyJwk), kind: 'verichar/release-key', needId: n, network: NETWORK, role, v: 1 };
 }
 
 /** Hash of a re-locked charity half, as the charity signs it. */
@@ -60,7 +61,7 @@ function charityHalfStatement({ condition, address, half }) {
   const c = typeof condition === 'string' ? condition.toUpperCase() : '';
   if (!CONDITION_RE.test(c)) throw new Error('condition must be a PREIMAGE-SHA-256 condition');
   if (typeof address !== 'string' || !xrpl.isValidClassicAddress(address)) throw new Error('address must be a classic XRPL address');
-  return { address, condition: c, halfHash: halfHash(half), kind: 'verichar/charity-half', network: 'testnet', v: 1 };
+  return { address, condition: c, halfHash: halfHash(half), kind: 'verichar/charity-half', network: NETWORK, v: 1 };
 }
 
 const messageHex = (statement) => Buffer.from(canonicalize(statement), 'utf8').toString('hex').toUpperCase();
