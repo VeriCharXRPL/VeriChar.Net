@@ -154,6 +154,9 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
       if (['.git', 'backend', 'scripts', 'node_modules', 'site-publish'].includes(f)) continue;
       fs.cpSync(path.join(ROOT, f), path.join(repo, f), { recursive: true });
     }
+    // The donor release kit is published from backend/src (the one file CI tests).
+    fs.mkdirSync(path.join(repo, 'backend', 'src'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'backend', 'src', 'releaseKit.js'), path.join(repo, 'backend', 'src', 'releaseKit.js'));
     execFileSync('sh', [path.join(repo, 'scripts', 'publish-static-site.sh')]);
     const out = path.join(repo, 'site-publish');
     for (const f of ['hurdles/index.html', 'hurdles.html', 'HURDLES_AND_ANSWERS.md', 'verichar-whitepaper-v0.9.3.md']) {

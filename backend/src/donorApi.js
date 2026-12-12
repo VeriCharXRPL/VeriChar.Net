@@ -1,24 +1,40 @@
 'use strict';
 
 /**
- * Donor side of the Charity Portal (Testnet). Non-custodial: VeriChar prepares unsigned
- * transactions; the donor's own wallet signs them. VeriChar never signs, never submits,
- * and never holds funds, keys, or the release secret. The compliance_closed doors in
- * compliance.js are unchanged: VeriChar accepts no donation and submits no transaction.
+ * Donor side of the Charity Portal (Testnet), own-oracle model (Q1). Non-custodial: VeriChar
+ * prepares unsigned transactions; the donor's own wallet signs them. VeriChar never signs,
+ * never submits, and never holds funds, keys, or the release secret. The compliance_closed
+ * doors in compliance.js are unchanged: VeriChar accepts no donation and submits no transaction.
+ *
+ * Each need has two oracles: its VENDOR and its CHARITY. Each registers a P-256 public
+ * release key for the need with a statement signed by its XRPL account (partyKeys.js).
+ * The release lock is made on the donor's own device (releaseKit.js): the donor's browser
+ * makes the PREIMAGE-SHA-256 condition and fulfillment, seals the fulfillment, splits the
+ * sealing key 2-of-2, and encrypts share 1 to the need's vendor key and share 2 to its
+ * charity key (oracle-rules R10). This API receives only the condition and those sealed,
+ * encrypted parts; it checks their public shape and stores them. It never receives a
+ * preimage, a fulfillment, a sealing key, or a readable share, and it cannot open the kit.
+ *
+ * Release (vendor delivers, charity confirms): after the charity's confirmation is recorded
+ * (deliveryApi.js), the charity's device re-locks its half to the vendor key and posts it
+ * with its wallet's signature (R35). That makes the gift "ready" in the vendor's release
+ * queue, and the vendor's own auto-release engine (releaseEngine.js) submits EscrowFinish.
  *
  * Public:
- *   GET  /v1/donor/needs                       open needs donors can give to, with tags
- *   POST /v1/donor/needs/:needId/gifts         start a gift { method: 'xaman'|'manual', account? }
+ *   GET  /v1/donor/needs                       open needs, gift tags, and each need's two release keys
+ *   POST /v1/donor/needs/:needId/gifts         start a gift { method, account?, condition, sealedEnvelope, oracleShares }
  *   POST /v1/donor/gifts/:requestId/finish     link it once the ledger shows it { txHash? }
  *   GET  /v1/donor/gifts?account=r...          "my gifts": timelines and refund packages
  *   POST /v1/donor/escrows/:escrowId/refund-xaman   Xaman sign request for an EscrowCancel
- * Release key holders (bearer token with the custody:conditions scope):
- *   GET  /v1/custody/conditions                pool status (counts only)
- *   POST /v1/custody/conditions                upload public conditions { batchId, conditions }
+ *   GET  /v1/custody/needs/:needId/release-keys     the need's vendor and charity release keys
+ *   POST /v1/custody/needs/:needId/release-keys     register one { role, publicKeyJwk, publicKey, signature }
+ *   GET  /v1/custody/release-kits/:condition   a gift's sealed release kit and release state
+ *   POST /v1/custody/release-kits/:condition/charity-half   { half, publicKey, signature } (charity wallet)
+ *   GET  /v1/custody/release-queue?vendor=r... the vendor's linked gifts and their release state
  *
  * A gift becomes a linked gift only when the validated ledger shows an EscrowCreate that
- * matches the need (its tag, vendor, amount, refund terms) and carries the condition this
- * request was given. Nothing a browser or Xaman reports is trusted on its own.
+ * matches the need (its tag, vendor, amount, refund terms) and carries the condition the
+ * donor's device registered. Nothing a browser or Xaman reports is trusted on its own.
  */
 
 const { randomUUID } = require('node:crypto');
@@ -26,13 +42,21 @@ const xrpl = require('xrpl');
 const { presentNeed } = require('./charityPortal');
 const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
+const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, ROLES, CONDITION_RE } = require('./releaseKit');
+const partyKeys = require('./partyKeys');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
   start: new RegExp(`^/v1/donor/needs/(${UUID})/gifts$`, 'i'),
   finish: new RegExp(`^/v1/donor/gifts/(${UUID})/finish$`, 'i'),
   refundXaman: new RegExp(`^/v1/donor/escrows/(${UUID})/refund-xaman$`, 'i'),
+  releaseKit: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})$/,
+  charityHalf: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})\/charity-half$/,
+  releaseKeys: new RegExp(`^/v1/custody/needs/(${UUID})/release-keys$`, 'i'),
 };
+const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares'];
+const KEY_FIELDS = ['role', 'publicKeyJwk', 'publicKey', 'signature'];
+const HALF_FIELDS = ['half', 'publicKey', 'signature'];
 const TX_HASH_RE = /^[0-9A-Fa-f]{64}$/;
 const STARTS_PER_MINUTE = 20;
 // A manual transaction can be included until LastLedgerSequence; at 3-5 seconds per
@@ -42,6 +66,7 @@ const MANUAL_RESERVATION_SECONDS = 25 * 60;
 const LABELS = Object.freeze({
   network: 'XRPL Testnet only. Mainnet is disabled. Testnet XRP has no value.',
   custody: 'You give from your own wallet. VeriChar never holds your XRP, your keys, or the release secret.',
+  lock: 'Your device makes this gift\'s release lock. Its secret is sealed and split between the vendor and the charity before anything is sent. VeriChar never sees it.',
   how: 'Your gift is locked on the XRP Ledger, payable only to the named vendor. It is paid out only after the vendor proves delivery and the charity confirms it. If not, you can take it back once the refund window opens.',
   tag: 'Every need has its own gift tag (an XRPL destination tag). Your gift carries it, so it can match only this need.',
   tax: 'VeriChar issues no tax receipts. This is not an IRS determination.',
@@ -50,7 +75,6 @@ const LABELS = Object.freeze({
 function createDonorRoutes({
   sendJson,
   readBody,
-  authenticate,
   portalStore,
   deliveryStore,
   donorStore,
@@ -62,7 +86,14 @@ function createDonorRoutes({
   donorPortalUrl = 'https://verichar.net/donate',
 }) {
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
-  const { loadNeed, linkFromLedger, giftsFor, ledgerAllowed, readObjectBody, methodNotAllowed } = shared;
+  const { loadNeed, linkFromLedger, giftsFor, ledgerAllowed, readObjectBody, methodNotAllowed, charityWallet } = shared;
+
+  /** A registered key as anyone may see it (public key, fingerprint, signed statement). */
+  const publicKeyView = (k) => (k ? {
+    role: k.role, keyId: k.keyId, publicKeyJwk: k.publicKeyJwk, signerAddress: k.signerAddress,
+    signerPublicKey: k.signerPublicKey, signature: k.signature, registeredAt: k.registeredAt,
+  } : null);
+  const keysReady = (keys) => Boolean(keys && keys.vendor && keys.charity);
 
   const returnUrl = (params) => {
     const url = new URL(donorPortalUrl);
@@ -94,11 +125,25 @@ function createDonorRoutes({
     const rows = await portalStore.listPublicNeeds({ nowMs });
     const escrows = await deliveryStore.listEscrowsForNeeds(rows.map((r) => r.id));
     const funded = new Set(escrows.filter((e) => e.status === 'funded' || e.status === 'released').map((e) => e.needId));
-    const pool = await donorStore.conditionPoolStatus();
+    const keys = await donorStore.listReleaseKeys(rows.map((r) => r.id));
     return sendJson(response, 200, {
       network: 'testnet',
-      giving: { xaman: Boolean(xamanClient), manual: true, available: pool.available > 0 },
-      needs: rows.map((row) => ({ ...donorNeedView(row, { id: row.charity.id, name: row.charity.name }, nowMs), funded: funded.has(row.id) })),
+      giving: {
+        xaman: Boolean(xamanClient),
+        manual: true,
+        available: true,
+        releaseLock: 'made_on_donor_device',
+        oracleModel: 'vendor_and_charity_keys',
+      },
+      needs: rows.map((row) => {
+        const k = keys.get(row.id);
+        return {
+          ...donorNeedView(row, { id: row.charity.id, name: row.charity.name }, nowMs),
+          funded: funded.has(row.id),
+          releaseKeys: { vendor: publicKeyView(k && k.vendor), charity: publicKeyView(k && k.charity) },
+          givingPausedReason: keysReady(k) ? null : 'release_keys_not_registered',
+        };
+      }),
       labels: LABELS,
     });
   }
@@ -106,15 +151,31 @@ function createDonorRoutes({
   async function handleStart(request, response, needId) {
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
-    if (Object.keys(body).some((k) => !['method', 'account'].includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    if (Object.keys(body).some((k) => !START_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     const { method } = body;
     const account = body.account === undefined || body.account === '' ? null : body.account;
     if (!['xaman', 'manual'].includes(method)) return sendJson(response, 400, { error: 'invalid_method' });
     if (account !== null && (typeof account !== 'string' || !xrpl.isValidClassicAddress(account))) return sendJson(response, 400, { error: 'invalid_account' });
     if (method === 'xaman' && !xamanClient) return sendJson(response, 503, { error: 'xaman_not_configured' });
+    const condition = typeof body.condition === 'string' ? body.condition.toUpperCase() : '';
+    if (!CONDITION_RE.test(condition)) return sendJson(response, 400, { error: 'invalid_condition' });
     const nowMs = now();
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    const keys = await donorStore.getReleaseKeys(needId);
+    if (!keysReady(keys)) return sendJson(response, 409, { error: 'release_keys_not_registered' });
+    // R10: the kit's public shape must name this gift and the need's registered vendor key
+    // and charity key. Its secrets cannot be checked here (only those parties can open them),
+    // and do not need to be: an escrow whose kit is bad can never be finished, only refunded.
+    let kitError;
+    try {
+      kitError = await checkReleaseKitShape({ sealedEnvelope: body.sealedEnvelope, oracleShares: body.oracleShares }, {
+        condition, needId, destination: loaded.need.vendorAddress, destinationTag: loaded.need.destinationTag, amountDrops: String(loaded.need.totalDrops),
+      }, keys);
+    } catch {
+      kitError = 'release_kit_wrong_gift';
+    }
+    if (kitError) return sendJson(response, 400, { error: kitError });
     const publicRow = (await portalStore.listPublicNeeds({ nowMs, charityId: loaded.need.applicationId })).find((n) => n.id === needId);
     if (!publicRow) return sendJson(response, 409, { error: 'need_not_open' });
     if (account === loaded.need.vendorAddress) return sendJson(response, 400, { error: 'donor_is_vendor' });
@@ -139,6 +200,9 @@ function createDonorRoutes({
     const started = await donorStore.startRequest({
       id: randomUUID(),
       needId,
+      condition,
+      sealedEnvelope: body.sealedEnvelope,
+      oracleShares: body.oracleShares,
       destination: need.vendorAddress,
       destinationTag: need.destinationTag,
       amountDrops: String(need.totalDrops),
@@ -148,13 +212,14 @@ function createDonorRoutes({
       lastLedgerSequence,
       expiresAt: nowMs + holdSeconds * 1000,
     }, nowMs);
-    if (started.conflict) return sendJson(response, started.conflict === 'need_reserved' ? 409 : 503, { error: started.conflict });
+    if (started.conflict) return sendJson(response, 409, { error: started.conflict });
     const tx = gifts.buildDonorEscrowCreate({ need, condition: started.condition, account, nowMs, lastLedgerSequence });
     await deliveryStore.logNeedEvent(needId, 'gift_requested', account || 'donor', 'donor',
       { requestId: started.id, method, destinationTag: need.destinationTag }, nowMs);
     const out = {
       network: 'testnet',
-      gift: { id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt },
+      gift: { id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt, condition: started.condition },
+      releaseKit: { url: `/v1/custody/release-kits/${started.condition}`, keys: { vendor: keys.vendor.keyId, charity: keys.charity.keyId } },
       unsignedTx: tx,
       labels: LABELS,
     };
@@ -286,24 +351,182 @@ function createDonorRoutes({
     }
   }
 
-  async function handleConditions(request, response) {
-    const principal = authenticate(request);
-    if (!principal) return sendJson(response, 401, { error: 'unauthorized' });
-    if (!principal.scopes.includes('custody:conditions')) return sendJson(response, 403, { error: 'forbidden' });
-    if (request.method === 'GET') return sendJson(response, 200, { network: 'testnet', pool: await donorStore.conditionPoolStatus() });
-    if (request.method !== 'POST') return methodNotAllowed(response, 'GET, POST');
+  /**
+   * Where a gift stands on its way to release. Derived from stored public facts; the ledger
+   * stays the source of truth (POST /v1/deliveries/escrows/:id/check records the outcome).
+   */
+  async function releaseStateFor(kit) {
+    if (kit.status !== 'linked' || !kit.escrowId) return { state: 'not_linked', escrow: null, proof: null };
+    const escrow = await deliveryStore.getEscrow(kit.escrowId);
+    if (!escrow) return { state: 'not_linked', escrow: null, proof: null };
+    if (escrow.status === 'released') return { state: 'released', escrow, proof: null };
+    if (escrow.status !== 'funded') return { state: escrow.status, escrow, proof: null };
+    const proofs = (await deliveryStore.listProofsForEscrows([escrow.id])).filter((p) => p.escrowId === escrow.id);
+    const confirmed = proofs.find((p) => p.status === 'confirmed');
+    if (confirmed) return { state: kit.charityHalf ? 'ready' : 'waiting_for_charity_half', escrow, proof: confirmed };
+    if (proofs.some((p) => p.status === 'disputed')) return { state: 'disputed', escrow, proof: null };
+    if (proofs.some((p) => p.status === 'pending')) return { state: 'waiting_for_charity_confirmation', escrow, proof: null };
+    return { state: 'waiting_for_delivery_proof', escrow, proof: null };
+  }
+
+  function kitView(kit, release) {
+    return {
+      network: 'testnet',
+      version: 2,
+      made_on: 'donor_device',
+      oracle_model: 'vendor_and_charity_keys',
+      gift: {
+        id: kit.giftId, needId: kit.needId, status: kit.status, escrowId: kit.escrowId, createTxHash: kit.createTxHash,
+        destination: kit.destination, destinationTag: kit.destinationTag, amountDrops: kit.amountDrops, cancelAfter: kit.cancelAfter, createdAt: kit.createdAt,
+      },
+      condition: kit.condition,
+      sealedEnvelope: kit.sealedEnvelope,
+      oracleShares: kit.oracleShares,
+      charityHalf: kit.charityHalf,
+      charityHalfStatement: kit.charityHalfStatement,
+      release: {
+        state: release.state,
+        escrow: release.escrow ? { id: release.escrow.id, owner: release.escrow.owner, sequence: release.escrow.sequence, status: release.escrow.status, closeTxHash: release.escrow.closeTxHash } : null,
+        releasePackage: release.state === 'ready' && release.proof ? release.proof.releasePackage : null,
+      },
+      note: 'Sealed on the donor\'s device. Share 1 opens only with the need\'s vendor key, share 2 only with its charity key; the charity half is share 2 re-locked to the vendor key after the charity confirmed delivery. VeriChar cannot open any of them.',
+    };
+  }
+
+  /**
+   * A gift's sealed release kit. Public on purpose: the envelope opens only with the sealing
+   * key, and each share only with its own party's private key.
+   */
+  async function handleReleaseKit(response, condition) {
+    const kit = await donorStore.getReleaseKit(condition.toUpperCase());
+    if (!kit) return sendJson(response, 404, { error: 'release_kit_not_found' });
+    return sendJson(response, 200, kitView(kit, await releaseStateFor(kit)));
+  }
+
+  async function handleReleaseKeysRead(response, needId) {
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    const keys = await donorStore.getReleaseKeys(needId);
+    return sendJson(response, 200, {
+      network: 'testnet', needId, ready: keysReady(keys),
+      vendor: publicKeyView(keys.vendor), charity: publicKeyView(keys.charity),
+    });
+  }
+
+  /**
+   * Register the need's vendor key or charity key. The statement must be signed by the
+   * need's vendor address (role vendor) or the charity's linked wallet (role charity).
+   * Public keys only: a JWK with a private part is refused.
+   */
+  async function handleReleaseKeyRegister(request, response, needId) {
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
-    const checked = gifts.validateConditionUpload(body);
-    if (checked.error) return sendJson(response, 400, { error: checked.error });
-    const result = await donorStore.addConditions(checked.batchId, checked.conditions, principal.tenantId, now());
-    return sendJson(response, 201, { network: 'testnet', ...result, pool: await donorStore.conditionPoolStatus() });
+    if (Object.keys(body).some((k) => !KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    if (!ROLES.includes(body.role)) return sendJson(response, 400, { error: 'invalid_role' });
+    if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
+    let jwk;
+    try {
+      jwk = publicJwk(body.publicKeyJwk);
+    } catch {
+      return sendJson(response, 400, { error: 'invalid_release_key' });
+    }
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    let charityAddress;
+    try {
+      charityAddress = charityWallet(loaded.charity);
+    } catch {
+      return sendJson(response, 409, { error: 'charity_wallet_unavailable' });
+    }
+    // R16: the vendor and the charity are different parties.
+    if (charityAddress === loaded.need.vendorAddress) return sendJson(response, 409, { error: 'same_party' });
+    const address = body.role === 'vendor' ? loaded.need.vendorAddress : charityAddress;
+    const statement = partyKeys.keyStatement({ needId, role: body.role, address, publicKeyJwk: jwk });
+    const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
+    if (bad) return sendJson(response, 400, { error: 'key_statement_invalid', reason: bad, statement });
+    const out = await donorStore.registerReleaseKey({
+      needId, role: body.role, keyId: statement.keyId, publicKeyJwk: jwk, signerAddress: address,
+      signerPublicKey: body.publicKey.toUpperCase(), signature: body.signature.toUpperCase(),
+    }, now());
+    if (out.conflict) return sendJson(response, 409, { error: out.conflict });
+    if (!out.existing) await deliveryStore.logNeedEvent(needId, 'release_key_registered', address, 'wallet', { role: body.role, keyId: statement.keyId }, now());
+    return sendJson(response, out.existing ? 200 : 201, { network: 'testnet', key: publicKeyView(out.key), statement });
+  }
+
+  /**
+   * The charity's half, re-locked to the vendor key on the charity's device after it
+   * confirmed delivery (R35). Signed by the charity wallet that registered the charity key
+   * and signed the confirmation. Storing it makes the gift ready for the vendor's
+   * auto-release engine. It is ciphertext: only the vendor key opens it.
+   */
+  async function handleCharityHalf(request, response, condition) {
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    if (Object.keys(body).some((k) => !HALF_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    const kit = await donorStore.getReleaseKit(condition);
+    if (!kit) return sendJson(response, 404, { error: 'release_kit_not_found' });
+    const release = await releaseStateFor(kit);
+    if (release.state === 'ready' || release.state === 'released') {
+      if (kit.charityHalf && canonicalize(kit.charityHalf) === canonicalize(body.half)) {
+        return sendJson(response, 200, { network: 'testnet', release: { state: release.state } });
+      }
+      return sendJson(response, 409, { error: 'charity_half_already_set' });
+    }
+    if (release.state !== 'waiting_for_charity_half') return sendJson(response, 409, { error: 'gift_not_confirmed', state: release.state });
+    const keys = await donorStore.getReleaseKeys(kit.needId);
+    if (!keysReady(keys)) return sendJson(response, 409, { error: 'release_keys_not_registered' });
+    const shapeError = await checkCharityHalfShape(body.half, kit.condition, keys.vendor);
+    if (shapeError) return sendJson(response, 400, { error: shapeError });
+    // The signer is the charity wallet: the one that registered the charity key and signed
+    // the delivery confirmation.
+    const address = keys.charity.signerAddress;
+    if (release.proof.receiverAddress !== address) return sendJson(response, 409, { error: 'charity_wallet_changed' });
+    const statement = partyKeys.charityHalfStatement({ condition: kit.condition, address, half: body.half });
+    const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
+    if (bad) return sendJson(response, 400, { error: 'charity_half_statement_invalid', reason: bad, statement });
+    const saved = await donorStore.setCharityHalf(kit.condition, {
+      half: body.half,
+      statement: { ...statement, publicKey: body.publicKey.toUpperCase(), signature: body.signature.toUpperCase() },
+    }, now());
+    if (saved.conflict) return sendJson(response, 409, { error: saved.conflict });
+    if (!saved.existing) {
+      await deliveryStore.logNeedEvent(kit.needId, 'charity_half_relocked', address, 'wallet', { escrowId: kit.escrowId, halfHash: statement.halfHash }, now());
+    }
+    return sendJson(response, saved.existing ? 200 : 201, { network: 'testnet', release: { state: 'ready' }, releaseKit: `/v1/custody/release-kits/${kit.condition}` });
+  }
+
+  /** The vendor's linked gifts and where each stands; what the auto-release engine polls. */
+  async function handleReleaseQueue(response, vendor) {
+    if (typeof vendor !== 'string' || !xrpl.isValidClassicAddress(vendor)) return sendJson(response, 400, { error: 'invalid_vendor' });
+    const kits = await donorStore.listLinkedKitsForDestination(vendor);
+    const gifts = [];
+    for (const kit of kits) gifts.push(kitView(kit, await releaseStateFor(kit)));
+    return sendJson(response, 200, { network: 'testnet', vendor, gifts });
   }
 
   return async function handleDonor(request, response, url) {
     const path = url.pathname;
     try {
-      if (path === '/v1/custody/conditions') return await handleConditions(request, response), true;
+      const kitMatch = ROUTES.releaseKit.exec(path);
+      if (kitMatch) {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        return await handleReleaseKit(response, kitMatch[1]), true;
+      }
+      const halfMatch = ROUTES.charityHalf.exec(path);
+      if (halfMatch) {
+        if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+        return await handleCharityHalf(request, response, halfMatch[1].toUpperCase()), true;
+      }
+      const keysMatch = ROUTES.releaseKeys.exec(path);
+      if (keysMatch) {
+        if (request.method === 'GET') return await handleReleaseKeysRead(response, keysMatch[1].toLowerCase()), true;
+        if (request.method === 'POST') return await handleReleaseKeyRegister(request, response, keysMatch[1].toLowerCase()), true;
+        return methodNotAllowed(response, 'GET, POST'), true;
+      }
+      if (path === '/v1/custody/release-queue') {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        return await handleReleaseQueue(response, url.searchParams.get('vendor')), true;
+      }
       if (path === '/v1/donor/needs') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleNeeds(response), true;

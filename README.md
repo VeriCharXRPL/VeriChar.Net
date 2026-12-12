@@ -138,6 +138,7 @@ Base URL: `https://api.verichar.net`. All responses are JSON and carry strict se
 | Charity sign-in (each fails closed with `403 wallet_not_linked` or `401`; 2-hour bearer session, only its SHA-256 is stored) | `POST /v1/charity/session` (manual signature), `POST /v1/charity/xaman/start` + `/v1/charity/xaman/finalize` (one-tap Xaman SignIn), `POST /v1/charity/email/start` (Turnstile) + `/v1/charity/email/verify` (email code), `GET /v1/charity/session`, `POST /v1/charity/session/logout` |
 | Charity session, application `verified` | `GET`/`POST /v1/charity/needs` (`draft: true` saves a private draft), `POST /v1/charity/needs/{id}` (edit), `/v1/charity/needs/{id}/withdraw`, `/v1/charity/needs/{id}/publish`. Email sessions can view, draft, and withdraw only; publishing or changing a public need returns `403 wallet_signature_required` |
 | Public, delivery confirmation (vendor page `/vendor`; read-only or signature-gated, rate-limited) | `GET /v1/deliveries/needs/{id}` (timeline and proof), `/v1/deliveries/needs/{id}/candidates`; `POST /v1/deliveries/needs/{id}/escrows` (link a donor's escrow, read from the validated ledger), `/v1/deliveries/escrows/{id}/check` (record a payout or refund from the ledger), `/v1/deliveries/escrows/{id}/proofs` + `/v1/deliveries/signatures/{id}/finish` (vendor proof, signed by the escrow `Destination`'s key) |
+| Public, donor giving (donor page `/donate`; rate-limited; nothing signed) | `GET /v1/donor/needs`, `/v1/donor/gifts?account=r…`, `/v1/custody/release-kits/{condition}` (public, sealed); `POST /v1/donor/needs/{id}/gifts` (public condition, sealed envelope, encrypted shares only), `/v1/donor/gifts/{id}/finish`, `/v1/donor/escrows/{id}/refund-xaman` |
 | Charity session, delivery decisions | `GET /v1/charity/deliveries`; `POST /v1/charity/deliveries/{proofId}/decision` + `/v1/charity/deliveries/signatures/{id}/finish` (confirm or report a problem with a wallet signature; email sessions get `403 wallet_signature_required`) |
 | Bearer token, `ledger:read` / `tenant:read` | `GET /v1/tenant`, `/v1/networks/testnet/accounts/{address}[/gating\|/expired-escrows]`, `/v1/networks/testnet/credentials` |
 | Bearer token, `applications:review` (reviewer workspace `/review`) | `GET /v1/reviewer/whoami`, `/v1/reviewer/registry/status`, `/v1/reviewer/applications[/{id}[/review\|/irs-status\|/update-preview]]`; `POST /v1/reviewer/registry/sync`, `/v1/reviewer/rescreen`, `/v1/reviewer/applications/{id}/screen\|checks\|status\|flag/clear` |
@@ -223,20 +224,68 @@ The tool checks the package (Testnet `EscrowFinish`, one VeriChar memo, no fulfi
 - **Xaman:** the API creates a Xaman sign request (Testnet only, expires in 10 minutes). The donor signs on their phone and Xaman submits it from the donor's app.
 - **Another wallet:** the page shows the unsigned `EscrowCreate` (with `LastLedgerSequence` set to the validated ledger + 250, about 12 to 21 minutes). The donor signs and submits it, then pastes the transaction hash.
 
-In both cases the API links the gift only after it reads a matching `EscrowCreate` on the validated ledger, with the gift tag and the release condition this request was given. While a donor is signing, the need is held for them (about 15 minutes for Xaman, 25 for another wallet); a second donor gets `need_reserved`. **My gifts** lists a donor's gifts by address (remembered only in that browser), with the timeline and explorer links. Once the refund window opens, it also offers an unsigned `EscrowCancel` refund file and a Xaman refund request.
+In both cases the API links the gift only after it reads a matching `EscrowCreate` on the validated ledger, with the gift tag and the release condition made on the donor's device for this request. While a donor is signing, the need is held for them (about 15 minutes for Xaman, 25 for another wallet); a second donor gets `need_reserved`. **My gifts** lists a donor's gifts by address (remembered only in that browser), with the timeline and explorer links. Once the refund window opens, it also offers an unsigned `EscrowCancel` refund file and a Xaman refund request.
 
-**Release conditions (pool).** VeriChar never sees a fulfillment. The two release key holders make conditions in advance on their own computers, and the API stores only the public conditions. Each condition is handed to one gift request, ever, even if that request is never signed, because once a fulfillment is revealed, any other escrow with the same condition could be finished.
+**The release lock is made on the donor's device (whitepaper v0.9).** When a donor taps "Prepare my gift", the page itself (`/assets/verichar-release-kit.js`, pinned with Subresource Integrity; source `backend/src/releaseKit.js`) uses the browser's Web Crypto API to:
+
+1. make a random 32-byte preimage and its PREIMAGE-SHA-256 condition. That is the only crypto-condition type the XRP Ledger accepts for escrow: Condition = `A0258020` ‖ SHA-256(preimage) ‖ `810120`, Fulfillment = `A0228020` ‖ preimage ([EscrowCreate](https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate), [EscrowFinish](https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish)). The tests check byte-for-byte against the five-bells-condition library and xrpl.org's published example;
+2. seal the fulfillment with AES-256-GCM under a fresh random key, with the gift's terms (need, vendor, gift tag, amount, condition) as authenticated data, so the envelope cannot be moved to another gift (envelope version 3);
+3. split the sealing key 2-of-2 (Shamir over GF(256)) and encrypt one share to the need's registered **vendor** release key and one to its registered **charity** release key (P-256, ephemeral ECDH, HKDF-SHA256, AES-256-GCM; rule book R10). There is no release condition pool and no global oracle list: the two oracles are the vendor and the charity of that need;
+4. send VeriChar only the public condition, the sealed envelope, and the two encrypted shares, and drop the preimage, the key, and the shares.
+
+The server checks that the kit is well formed, bound to this need, and encrypted to that need's registered vendor and charity keys (`release_kit_wrong_key` otherwise), then returns the unsigned `EscrowCreate` with that `Condition`. The page checks the returned transaction (`Condition`, `Destination`, gift tag, `Amount`) before the donor signs. A gift is linked only when the validated ledger shows an `EscrowCreate` carrying exactly the registered condition. A condition can lock one gift, ever: Postgres enforces it with a unique index and a trigger that also refuses conditions already on a linked escrow.
+
+Who can see what:
+
+| | Donor's browser | VeriChar server | Charity's machine | Vendor's machine | Public |
+|---|---|---|---|---|---|
+| Preimage (fulfillment) | Only while making the kit | Never | Never | Only after delivery is proven, the charity confirmed, and the charity half arrived; only to submit `EscrowFinish` | On the ledger, once the `EscrowFinish` is validated |
+| Sealing key | Only while making the kit | Never | Never | Only by combining its share with the charity half | No |
+| Vendor share | Only while making the kit | Encrypted; cannot open it | Encrypted | Opens it with its own key | Encrypted |
+| Charity share / charity half | Only while making the kit | Encrypted; cannot open it | Opens its share, re-locks it to the vendor key | Opens the re-locked half | Encrypted |
+| Condition, sealed envelope, encrypted shares | Yes | Stored | Yes | Yes | Yes: `GET /v1/custody/release-kits/{condition}` |
+
+**Release keys (one pair per need and role).** The vendor and the charity each make their own key pair on their own machine and register only the public key for each need, signed by their XRPL wallet (the need's vendor address, or the charity's linked wallet). Registration is write-once, and the two keys must differ (R16):
 
 ```sh
-# On a release key holder's computer:
-npm run custody:conditions -- generate --count 50 --out ./release-batch-2026-12
-# -> conditions.json (public), envelopes/ (sealed fulfillments), custodian-1/ and custodian-2/ (one key share each)
-# Give custodian-1/ and custodian-2/ to the two custodians, then delete them from this computer.
-CUSTODY_API_TOKEN=<token with custody:conditions> VERICHAR_API_URL=https://api.verichar.net \
-  npm run custody:conditions -- upload ./release-batch-2026-12
+npm run oracle:keys -- keygen --out ./my-release-key
+# -> private-key.jwk.json (mode 600; never leaves this machine) and public-key.json.
+PARTY_SEED=<testnet seed> npm run oracle:keys -- register --need <needId> --role vendor|charity \
+  --public-key ./my-release-key/public-key.json --api https://api.verichar.net
 ```
 
-Envelopes are AES-256-GCM, bound to their condition (version 2), with the key split 2-of-2. Files are written with mode 600. The tool prints no secrets. To release a pooled gift, use `escrow:release` with `ESCROW_ENVELOPE_FILE=envelopes/<condition>.json` and both custodians' share files. If the pool is empty, giving pauses (`no_release_conditions`) until a new batch is uploaded; check it with `GET /v1/custody/conditions`.
+Until both keys of a need are registered, giving to that need is paused (`givingPausedReason: "release_keys_not_registered"`; a start returns `409 release_keys_not_registered`). `GET /v1/custody/needs/{id}/release-keys` shows both public keys and fingerprints.
+
+**Release is automatic (vendor delivers, charity confirms).** After the vendor proves delivery and the charity confirms it with its wallet, the charity's machine opens the charity share and re-locks it to the vendor's key (R35), then posts that ciphertext with a signed statement:
+
+```sh
+PARTY_SEED=<charity testnet seed> npm run oracle:keys -- relock --condition <condition> \
+  --key ./my-release-key/private-key.jwk.json --api https://api.verichar.net
+```
+
+The vendor runs the auto-release engine on its own machine. It polls `GET /v1/custody/release-queue?vendor=r…`, and for each gift in state `ready` it opens its share and the charity half, checks that the recovered fulfillment matches the escrow's condition and terms (R36), and submits `EscrowFinish` signed by the vendor's own wallet with the fulfillment fee (R37). It is idempotent (the validated ledger is the source of truth; an already closed escrow is never resubmitted) and backs off on errors (30 s doubling to 30 minutes, at most 8 attempts):
+
+```sh
+VENDOR_SEED=<testnet seed> VENDOR_RELEASE_KEY_FILE=./my-release-key/private-key.jwk.json \
+  VERICHAR_API=https://api.verichar.net npm run oracle:auto-release   # add -- --once for a single pass
+```
+
+VeriChar's server never runs this step: it stores only ciphertext and could not submit `EscrowFinish` without seeing the fulfillment, which would break zero custody. `npm run escrow:release` remains as a manual fallback.
+
+**Another wallet.** The lock is made in this browser for this path too. The page shows the unsigned `EscrowCreate` with the `Condition` already in it and tells the donor to sign it exactly as shown. If a wallet changes the `Condition`, the escrow is not linked to the need and nobody holds its fulfillment: it can only go back to the donor after `CancelAfter`.
+
+**No release condition pool.** The stage 5 server-side pool and its replacement batches are permanently removed (migration `009_donor_side_release_conditions.sql` drops the table; the `/v1/custody/conditions` routes, the `custody:conditions` scope, and `ORACLE_PUBLIC_KEYS_JSON` are gone). Gift requests made before migration 009 are labeled `legacy_stage5`; they have no donor-device kit and can only go back to the donor after `CancelAfter`.
+
+**Not built yet, stated plainly.**
+- The charity re-lock and the vendor auto-release engine are command-line tools; browser buttons for them are not built yet. The live Testnet test makes both parties' keys in a temporary folder and runs the engine.
+- A lost release key cannot be replaced (keys are write-once per need); that gift can only be refunded after `CancelAfter`.
+- Automatic delivery checking in `backend/src/oracle.js` is still a stub that refuses every release. Each oracle decides by reviewing the confirmed proof itself.
+- Shares and the charity half go through VeriChar's server, encrypted to the vendor and charity keys.
+- The server also serves the page code and the registered release keys. Subresource Integrity pins the kit file to the page, but a compromised server could change both. That is why fingerprints must be published independently.
+- The vendor's machine sees the fulfillment a moment before the ledger makes it public.
+- JavaScript cannot guarantee that memory is wiped.
+- A donor who makes their own lock can only lock a gift that pays the listed vendor or comes back to them.
+- Xaman has been tested against a stub of its API, not on a phone.
 
 **What VeriChar does and does not do.** VeriChar's server never signs or submits a ledger transaction and never holds funds, keys, or fulfillments. With Xaman, the transaction is submitted by Xaman from the donor's app after the donor signs; the sign request itself is created with VeriChar's Xaman API key. The `compliance_closed` doors in `compliance.js` (accepting donations, submitting transactions) remain closed.
 
@@ -249,7 +298,7 @@ All settings are environment variables. See [`backend/.env.example`](./backend/.
 | Variable | Purpose | Secret |
 |---|---|---|
 | `XRPL_WS_URL` | XRPL WebSocket endpoint. Must be `wss:` and an allowlisted **Testnet** host, or the API refuses to start. | No |
-| `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. Set in the dashboard (`sync: false`); generate reviewer entries with `npm run reviewer:token -- <id>`. Release key holders need a token with the `custody:conditions` scope to upload release conditions. | Hashes only |
+| `API_TOKENS_JSON` | Array of `{ keyHash, tenantId, scopes }`. Only SHA-256 hashes of tokens are stored. Set in the dashboard (`sync: false`); generate reviewer entries with `npm run reviewer:token -- <id>`. | Hashes only |
 | `API_CORS_ORIGINS` | Exact HTTPS origins allowed to call the API from a browser. | No |
 | `DATABASE_URL`, `DATABASE_SSL` | PostgreSQL connection (TLS with certificate verification by default). | Yes |
 | `APPLICATION_DATA_KEY` | 32-byte hex key for AES-256-GCM encryption of applicant data. | Yes |

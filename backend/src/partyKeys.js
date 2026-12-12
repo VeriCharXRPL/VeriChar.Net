@@ -1,0 +1,98 @@
+'use strict';
+
+/**
+ * Own-oracle party statements (Q1; oracle-rules R10, R35). Pure functions, no I/O.
+ *
+ * The two oracles of a need are its two parties: the VENDOR (the escrow Destination) and the
+ * CHARITY (its linked wallet). Each makes a P-256 release key pair on its own machine
+ * (npm run oracle:keys -- keygen) and registers only the PUBLIC key for a need, with a
+ * statement signed by its XRPL account:
+ *
+ *   key statement  { kind: "verichar/release-key", v: 1, network: "testnet", needId, role,
+ *                    address, keyId }
+ *   charity half   { kind: "verichar/charity-half", v: 1, network: "testnet", condition,
+ *                    address, halfHash }
+ *
+ * The signed bytes are the UTF-8 canonical JSON (sorted keys, no whitespace) of the
+ * statement, hex-encoded, signed with the account's master key pair. Anyone can check a
+ * statement from public data: the public key derives to the address and the signature is
+ * valid (xrpl.org: https://xrpl.org/docs/concepts/accounts/cryptographic-keys,
+ * https://xrpl.org/docs/concepts/accounts/addresses). Implementation: xrpl.js
+ * deriveAddress / verifyKeypairSignature and the ripple-keypairs copy xrpl.js loads (same
+ * as walletProof.js). A statement names one need (or one gift condition) and one key, so
+ * replaying it can only register the same thing again; the stores write each once.
+ *
+ * Honest limit: accounts that sign only with a regular key or a signer list cannot make
+ * these statements (same limit as walletProof.js).
+ */
+
+const { createHash } = require('node:crypto');
+const xrpl = require('xrpl');
+const { canonicalize, publicJwk, ROLES, CONDITION_RE } = require('./releaseKit');
+
+const keypairs = require(require.resolve('ripple-keypairs', { paths: [require.resolve('xrpl')] }));
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const PUBLIC_KEY_RE = /^(02|03|ED)[0-9A-F]{64}$/;
+const SIGNATURE_RE = /^([0-9A-F]{2}){8,72}$/;
+
+const sha256Hex = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+
+/** Fingerprint of a release public key (same value as releaseKit.keyIdOf). */
+function keyIdFor(jwk) {
+  return sha256Hex(canonicalize(publicJwk(jwk)));
+}
+
+function keyStatement({ needId, role, address, publicKeyJwk }) {
+  const n = typeof needId === 'string' ? needId.toLowerCase() : '';
+  if (!UUID_RE.test(n)) throw new Error('needId must be a UUID');
+  if (!ROLES.includes(role)) throw new Error('role must be vendor or charity');
+  if (typeof address !== 'string' || !xrpl.isValidClassicAddress(address)) throw new Error('address must be a classic XRPL address');
+  return { address, keyId: keyIdFor(publicKeyJwk), kind: 'verichar/release-key', needId: n, network: 'testnet', role, v: 1 };
+}
+
+/** Hash of a re-locked charity half, as the charity signs it. */
+function halfHash(half) {
+  return sha256Hex(canonicalize(half));
+}
+
+function charityHalfStatement({ condition, address, half }) {
+  const c = typeof condition === 'string' ? condition.toUpperCase() : '';
+  if (!CONDITION_RE.test(c)) throw new Error('condition must be a PREIMAGE-SHA-256 condition');
+  if (typeof address !== 'string' || !xrpl.isValidClassicAddress(address)) throw new Error('address must be a classic XRPL address');
+  return { address, condition: c, halfHash: halfHash(half), kind: 'verichar/charity-half', network: 'testnet', v: 1 };
+}
+
+const messageHex = (statement) => Buffer.from(canonicalize(statement), 'utf8').toString('hex').toUpperCase();
+
+/** Sign a statement with an xrpl.js Wallet (run on the party's own machine). */
+function signStatement(statement, wallet) {
+  if (!wallet || typeof wallet.privateKey !== 'string' || typeof wallet.publicKey !== 'string') throw new Error('wallet with a key pair is required');
+  if (xrpl.deriveAddress(wallet.publicKey) !== statement.address) throw new Error('wallet does not derive to the statement address');
+  return { publicKey: wallet.publicKey.toUpperCase(), signature: keypairs.sign(messageHex(statement), wallet.privateKey).toUpperCase() };
+}
+
+/**
+ * Check a signed statement. @returns {string|null} null when valid, else a reason code:
+ * malformed_public_key, malformed_signature, address_mismatch, bad_signature
+ */
+function verifyStatement(statement, { publicKey, signature } = {}) {
+  const pk = typeof publicKey === 'string' ? publicKey.toUpperCase() : '';
+  const sig = typeof signature === 'string' ? signature.toUpperCase() : '';
+  if (!PUBLIC_KEY_RE.test(pk)) return 'malformed_public_key';
+  if (!SIGNATURE_RE.test(sig)) return 'malformed_signature';
+  let derived;
+  try {
+    derived = xrpl.deriveAddress(pk);
+  } catch {
+    return 'malformed_public_key';
+  }
+  if (derived !== statement.address) return 'address_mismatch';
+  try {
+    return xrpl.verifyKeypairSignature(messageHex(statement), sig, pk) ? null : 'bad_signature';
+  } catch {
+    return 'bad_signature';
+  }
+}
+
+module.exports = { keyIdFor, keyStatement, charityHalfStatement, halfHash, messageHex, signStatement, verifyStatement };

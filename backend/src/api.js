@@ -396,7 +396,6 @@ function createApiServer({
   const handleDonor = createDonorRoutes({
     sendJson,
     readBody,
-    authenticate: (request) => authenticate(request, tokenRecords),
     portalStore: charityPortalStore,
     deliveryStore,
     donorStore,
@@ -490,8 +489,10 @@ function createApiServer({
       if (await handleDeliveries(request, response, url)) return undefined;
     }
 
-    // Donors (Testnet): give from your own wallet, track gifts; release condition pool (donorApi.js).
-    if (url.pathname.startsWith('/v1/donor/') || url.pathname === '/v1/custody/conditions') {
+    // Donors (Testnet): give from your own wallet with a release lock made on your device, track
+    // gifts; each need's vendor and charity release keys, sealed release kits, the charity's
+    // re-locked half, and the vendor's release queue (donorApi.js, own-oracle model).
+    if (url.pathname.startsWith('/v1/donor/') || url.pathname.startsWith('/v1/custody/')) {
       if (await handleDonor(request, response, url)) return undefined;
     }
 
