@@ -46,6 +46,12 @@ function factsFromEntry(node, { owner, sequence, createTxHash, createdAt, needMe
     createTxHash,
     createdAt: createdAt || null,
     needMemo: needMemo || null,
+    // Escrow entry PreviousTxnLgrSeq is the ledger of the transaction that last touched the
+    // entry; an escrow is never modified in place, so while it names the EscrowCreate it is the
+    // EscrowCreate's ledger index (xrpl.org Escrow entry, common fields).
+    createLedgerIndex: Number.isInteger(node.PreviousTxnLgrSeq) && typeof node.PreviousTxnID === 'string'
+      && typeof createTxHash === 'string' && node.PreviousTxnID.toUpperCase() === createTxHash.toUpperCase()
+      ? node.PreviousTxnLgrSeq : null,
   };
 }
 
@@ -162,6 +168,7 @@ function txShape(result) {
     meta: result.meta || result.metaData,
     validated: result.validated === true,
     closeTimeIso: result.close_time_iso || null,
+    ledgerIndex: Number.isInteger(result.ledger_index) ? result.ledger_index : null,
   };
 }
 
@@ -169,8 +176,8 @@ function outcomeFrom(shape, { owner, sequence }) {
   const { tx, meta } = shape;
   if (!shape.validated || !meta || meta.TransactionResult !== 'tesSUCCESS') return null;
   if (tx.Owner !== owner || tx.OfferSequence !== sequence) return null;
-  if (tx.TransactionType === 'EscrowFinish') return { state: 'released', txHash: shape.hash, closedAt: shape.closeTimeIso, account: tx.Account };
-  if (tx.TransactionType === 'EscrowCancel') return { state: 'refunded', txHash: shape.hash, closedAt: shape.closeTimeIso, account: tx.Account };
+  if (tx.TransactionType === 'EscrowFinish') return { state: 'released', txHash: shape.hash, closedAt: shape.closeTimeIso, account: tx.Account, ledgerIndex: shape.ledgerIndex };
+  if (tx.TransactionType === 'EscrowCancel') return { state: 'refunded', txHash: shape.hash, closedAt: shape.closeTimeIso, account: tx.Account, ledgerIndex: shape.ledgerIndex };
   return null;
 }
 
