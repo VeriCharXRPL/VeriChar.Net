@@ -11,6 +11,7 @@
  * Run on memory (donorApi_test.js) and Postgres (donorStore_pg_test.js).
  */
 
+const { locationBody, assertNoLocationLeak } = require('./locationFixture');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
@@ -27,6 +28,8 @@ const { createFakeXrplClient } = require('./fakeXrplClient');
 const { readNeedMemo } = require('../../src/needMemo');
 const { createFakeXamanClient } = require('./xamanFake');
 const { createFakeLedger } = require('./deliveryApiSuite');
+const { createMemoryAccountSecurityStore } = require('../../src/accountSecurityStore');
+const { jsonCall, walletSession, fullSession } = require('./accountSession');
 
 const DATA_KEY = Buffer.alloc(32, 9).toString('hex');
 const DAY = 86400 * 1000;
@@ -48,6 +51,7 @@ describe(`donor API (${label})`, { skip }, () => {
   let vendorKey;
   let charityKey;
   let walletToken;
+  let charityAppId;
   let seq = 100;
 
   const call = async (method, path, { body, token } = {}) => {
@@ -147,7 +151,8 @@ describe(`donor API (${label})`, { skip }, () => {
       },
     });
     assert.equal(created.status, 201);
-    await backend.verify(created.body.application.id, charity.classicAddress);
+    charityAppId = created.body.application.id;
+    await backend.verify(charityAppId, charity.classicAddress);
     walletToken = await newWalletSession();
   });
 
@@ -171,13 +176,39 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal(row.destinationTag, need.destinationTag);
     assert.equal(row.funded, false);
     assert.equal(row.vendor.address, vendor.classicAddress);
-    assert.deepEqual(r.body.giving, { xaman: true, manual: true, available: true, releaseLock: 'made_on_donor_device', oracleModel: 'vendor_and_charity_keys' });
+    assert.deepEqual(r.body.giving, {
+      xaman: true, manual: true, available: true, releaseLock: 'made_on_donor_device', oracleModel: 'vendor_and_charity_keys',
+      keyVerification: 'donor_browser_verifies_wallet_signatures', shareWrapping: 'hybrid_ml_kem_768_p256_when_both_keys_are_hybrid', postQuantumRequired: false,
+    });
     assert.equal(row.givingPausedReason, null);
+    // H2 follow-up: the charity's linked wallet is in the listing, and it is the charity key's signer.
+    assert.deepEqual(row.charity, { id: charityAppId, name: row.charity.name, walletAddress: charity.classicAddress });
+    assert.equal(row.releaseKeys.charity.signerAddress, row.charity.walletAddress);
+    const keysRead = await call('GET', `/v1/custody/needs/${need.id}/release-keys`);
+    assert.deepEqual(keysRead.body.signers, { vendor: vendor.classicAddress, charity: charity.classicAddress });
+    const pub = (await call('GET', '/v1/public/needs')).body.needs.find((n) => n.id === need.id);
+    assert.equal(pub.charity.walletAddress, charity.classicAddress);
     assert.deepEqual([row.releaseKeys.vendor.keyId, row.releaseKeys.vendor.signerAddress], [vendorKey.keyId, vendor.classicAddress]);
     assert.deepEqual([row.releaseKeys.charity.keyId, row.releaseKeys.charity.signerAddress], [charityKey.keyId, charity.classicAddress]);
     assert.doesNotMatch(JSON.stringify(r.body), /"d":/, 'public keys only');
     assert.match(r.body.labels.custody, /never holds your XRP, your keys, or the release secret/);
     assert.match(r.body.labels.lock, /split between the vendor and the charity/);
+  });
+
+  it('pauses giving in the listing when the charity key was not signed by the charity\'s current linked wallet (H2)', async () => {
+    const need = await publishNeed();
+    const listed = async () => (await call('GET', '/v1/donor/needs')).body.needs.find((n) => n.id === need.id);
+    assert.equal((await listed()).givingPausedReason, null);
+    const other = xrpl.Wallet.generate();
+    await backend.verify(charityAppId, other.classicAddress);
+    try {
+      const row = await listed();
+      assert.equal(row.charity.walletAddress, other.classicAddress);
+      assert.equal(row.givingPausedReason, 'charity_wallet_mismatch');
+    } finally {
+      await backend.verify(charityAppId, charity.classicAddress);
+    }
+    assert.equal((await listed()).givingPausedReason, null);
   });
 
   it('registers a need\'s vendor key and charity key only with a valid statement from the right account (R10, R16)', async () => {
@@ -355,7 +386,7 @@ describe(`donor API (${label})`, { skip }, () => {
     clock += 2 * 3600_000;
     walletToken = await newWalletSession();
     const evidence = [{ kind: 'invoice', sha256: sha(`invoice-${condition}`) }, { kind: 'photo', sha256: sha(`photo-${condition}`) }];
-    const p = await call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(clock - 3600_000).toISOString() } });
+    const p = await call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) } });
     assert.equal(p.status, 201, JSON.stringify(p.body));
     const vf = await call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { body: { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) } });
     assert.equal(vf.status, 200, JSON.stringify(vf.body));
@@ -363,7 +394,7 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.deepEqual(await engine.runOnce(), [], 'nothing is released before the charity confirms');
 
     // The charity confirms with its linked wallet.
-    const d = await call('POST', `/v1/charity/deliveries/${vf.body.proof.id}/decision`, { token: walletToken, body: { decision: 'confirm' } });
+    const d = await call('POST', `/v1/charity/deliveries/${vf.body.proof.id}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
     assert.equal(d.status, 201, JSON.stringify(d.body));
     const cf = await call('POST', `/v1/charity/deliveries/signatures/${d.body.requestId}/finish`, { token: walletToken, body: { requestSecret: d.body.requestSecret, signature: signStatement(d.body.statement, charity.seed) } });
     assert.equal(cf.status, 200, JSON.stringify(cf.body));
@@ -417,15 +448,20 @@ describe(`donor API (${label})`, { skip }, () => {
     const device = await kitLib.generateDeviceKeyPair(); // what charityDevice.setup() makes in the browser
     await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', device.privateKey), 'the device key cannot be exported or copied');
     const keysUrl = `/v1/custody/needs/${need.id}/release-keys`;
-    const deviceBody = { role: 'charity', publicKeyJwk: device.publicKeyJwk, keyProtection: 'device_webauthn' };
+    const unsignedBody = { role: 'charity', publicKeyJwk: device.publicKeyJwk, keyProtection: 'device_webauthn' };
+    // H2: the session alone is no longer enough; the charity wallet signs the key statement.
+    const unsigned = await call('POST', keysUrl, { token: walletToken, body: unsignedBody });
+    assert.deepEqual([unsigned.status, unsigned.body.error, unsigned.body.reason], [400, 'key_statement_invalid', 'wallet_signature_required']);
+    const deviceBody = { ...unsignedBody, ...partyKeys.signStatement(unsigned.body.statement, charity) };
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, keyProtection: 'software' } })).body.error, 'invalid_key_protection');
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, role: 'vendor' } })).body.error, 'invalid_role', 'only the charity key comes from the portal');
-    assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, signature: 'AB' } })).body.error, 'unknown_field');
+    assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, extra: 'AB' } })).body.error, 'unknown_field');
+    assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, ...partyKeys.signStatement({ ...unsigned.body.statement, address: vendor.classicAddress }, vendor) } })).body.reason, 'address_mismatch', 'only the charity wallet can sign it');
     assert.equal((await call('POST', keysUrl, { token: 'nope', body: deviceBody })).status, 401);
     const reg = await call('POST', keysUrl, { token: walletToken, body: deviceBody });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
     assert.deepEqual([reg.body.key.keyProtection, reg.body.key.attestation, reg.body.key.signerAddress, reg.body.key.signature],
-      ['device_webauthn', 'charity_wallet_session', charity.classicAddress, null]);
+      ['device_webauthn', 'wallet_signature', charity.classicAddress, deviceBody.signature]);
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: deviceBody })).status, 200, 'same key again is a no-op');
     const v = await call('POST', keysUrl, { body: keyBody(need.id, 'vendor', vendorKey, vendor) });
     assert.equal(v.status, 201, JSON.stringify(v.body));
@@ -441,10 +477,10 @@ describe(`donor API (${label})`, { skip }, () => {
     clock += 2 * 3600_000;
     walletToken = await newWalletSession();
     const evidence = [{ kind: 'invoice', sha256: sha(`invoice-d-${condition}`) }, { kind: 'photo', sha256: sha(`photo-d-${condition}`) }];
-    const p = await call('POST', `/v1/deliveries/escrows/${linked.body.gift.escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(clock - 3600_000).toISOString() } });
+    const p = await call('POST', `/v1/deliveries/escrows/${linked.body.gift.escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) } });
     const vf = await call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { body: { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) } });
     assert.equal(vf.status, 200, JSON.stringify(vf.body));
-    const d = await call('POST', `/v1/charity/deliveries/${vf.body.proof.id}/decision`, { token: walletToken, body: { decision: 'confirm' } });
+    const d = await call('POST', `/v1/charity/deliveries/${vf.body.proof.id}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
     const cf = await call('POST', `/v1/charity/deliveries/signatures/${d.body.requestId}/finish`, { token: walletToken, body: { requestSecret: d.body.requestSecret, signature: signStatement(d.body.statement, charity.seed) } });
     assert.equal(cf.status, 200, JSON.stringify(cf.body));
 
@@ -542,7 +578,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const vendorDevice = await kitLib.generateDeviceKeyPair(); // what vendorDevice.setup() makes in vendor.html
     await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', vendorDevice.privateKey), 'the vendor device key cannot be exported');
     const xBody = { role: 'vendor', publicKeyJwk: vendorDevice.publicKeyJwk, keyProtection: 'device_webauthn', via: 'xaman' };
-    assert.equal((await call('POST', keysUrl, { body: { ...xBody, role: 'charity' } })).body.error, 'invalid_role', 'the charity key never comes from the vendor page');
+    assert.equal((await call('POST', keysUrl, { body: { ...xBody, role: 'donor' } })).body.error, 'invalid_role', 'only vendor or charity keys');
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, signature: 'AB' } })).body.error, 'unknown_field');
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, keyProtection: 'cloud' } })).body.error, 'invalid_key_protection');
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, publicKeyJwk: vendorKey.privateKeyJwk } })).body.error, 'public_key_only');
@@ -573,7 +609,8 @@ describe(`donor API (${label})`, { skip }, () => {
 
     // Charity: device-bound key from the portal. Donor gives; vendor proves; charity confirms and hands its half.
     const charityDevice = await kitLib.generateDeviceKeyPair();
-    const c = await call('POST', keysUrl, { token: walletToken, body: { role: 'charity', publicKeyJwk: charityDevice.publicKeyJwk, keyProtection: 'device_webauthn' } });
+    const cStatement = partyKeys.keyStatement({ needId: need.id, role: 'charity', address: charity.classicAddress, publicKeyJwk: charityDevice.publicKeyJwk });
+    const c = await call('POST', keysUrl, { token: walletToken, body: { role: 'charity', publicKeyJwk: charityDevice.publicKeyJwk, keyProtection: 'device_webauthn', ...partyKeys.signStatement(cStatement, charity) } });
     assert.equal(c.status, 201, JSON.stringify(c.body));
     const given = await give(need, { method: 'manual', account: donor.classicAddress },
       await kitFor(need, { vendor: { publicKeyJwk: vendorDevice.publicKeyJwk }, charity: { publicKeyJwk: charityDevice.publicKeyJwk } }));
@@ -587,11 +624,11 @@ describe(`donor API (${label})`, { skip }, () => {
     walletToken = await newWalletSession();
     // Delivery details (where, when, notes) travel only as a fingerprint ("other" record).
     const evidence = [{ kind: 'invoice', sha256: sha(`invoice-v-${condition}`) }, { kind: 'photo', sha256: sha(`photo-v-${condition}`) }, { kind: 'other', sha256: sha(`details-v-${condition}`) }];
-    const p = await call('POST', `/v1/deliveries/escrows/${linked.body.gift.escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(clock - 3600_000).toISOString() } });
+    const p = await call('POST', `/v1/deliveries/escrows/${linked.body.gift.escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) } });
     assert.equal(p.status, 201, JSON.stringify(p.body));
     const vf = await call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { body: { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) } });
     assert.equal(vf.status, 200, JSON.stringify(vf.body));
-    const d = await call('POST', `/v1/charity/deliveries/${vf.body.proof.id}/decision`, { token: walletToken, body: { decision: 'confirm' } });
+    const d = await call('POST', `/v1/charity/deliveries/${vf.body.proof.id}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
     const cf = await call('POST', `/v1/charity/deliveries/signatures/${d.body.requestId}/finish`, { token: walletToken, body: { requestSecret: d.body.requestSecret, signature: signStatement(d.body.statement, charity.seed) } });
     assert.equal(cf.status, 200, JSON.stringify(cf.body));
     const kit = (await call('GET', kitUrl)).body;
@@ -652,6 +689,108 @@ describe(`donor API (${label})`, { skip }, () => {
 
     assert.equal((await call('GET', '/v1/public/charities/00000000-0000-4000-8000-000000000000')).status, 404);
     assert.equal((await call('POST', `/v1/public/charities/${id}`, { body: {} })).status, 405);
+  });
+
+  it('ACCOUNT_SECURITY_ENFORCED: charity, vendor and enterprise routes need a full account session; donor giving stays ungated', async () => {
+    // A second server on the same stores, with mandatory passcode + 2FA switched on.
+    const gated = createApiServer({
+      tokenRecords: [], corsOrigins: ['https://verichar.net'], applicationStore: backend.applicationStore, applicationDataKey: DATA_KEY,
+      verifyApplication: async () => true, walletProofNonces: backend.walletProofNonces, charityPortalStore: backend.charityPortalStore,
+      rateLimiter: null, railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: '[]' }, resolveCharity: (id) => backend.applicationStore.getForReview(id),
+      xamanClient: xaman, emailSender: { name: 'test', send: async () => {} }, verifyEmailChallenge: async (t) => t === 'human',
+      portalUrl: 'https://verichar.net/charity', now: () => clock, codeHash: 'c'.repeat(40), vendorTrust: { trustedReceivers: new Set() },
+      deliveryStore: backend.deliveryStore, deliveryLedger: ledger, donorStore: backend.donorStore,
+      accountSecurityStore: createMemoryAccountSecurityStore(), accountSecurityEnforced: true,
+    });
+    await new Promise((resolve) => gated.listen(0, '127.0.0.1', resolve));
+    const g = 'http://127.0.0.1:' + gated.address().port;
+    try {
+      const need = await publishNeed({}, { keys: false });
+      const keysPath = '/v1/custody/needs/' + need.id + '/release-keys';
+      // Vendor (custody) route: refused without the header, refused for the wrong role, accepted with a full vendor session.
+      const vBody = keyBody(need.id, 'vendor', vendorKey, vendor);
+      const noHeader = await jsonCall(g, 'POST', keysPath, { body: vBody });
+      assert.deepEqual([noHeader.status, noHeader.body.error], [403, 'account_security_required']);
+      const vendorFull = await fullSession(g, 'vendor', vendor, () => clock);
+      const charityFull = await fullSession(g, 'charity', charity, () => clock);
+      const wrongRole = await jsonCall(g, 'POST', keysPath, { body: vBody, headers: { 'x-verichar-account-session': charityFull.token } });
+      assert.deepEqual([wrongRole.status, wrongRole.body.error], [403, 'account_mismatch']);
+      const vendorHalf = await walletSession(g, 'vendor', vendor); // wallet only: no passcode / 2FA yet in this session
+      assert.equal((await jsonCall(g, 'POST', keysPath, { body: vBody, headers: { 'x-verichar-account-session': vendorHalf.token } })).body.error, 'second_factor_required');
+      const vOk = await jsonCall(g, 'POST', keysPath, { body: vBody, headers: { 'x-verichar-account-session': vendorFull.token } });
+      assert.equal(vOk.status, 201, JSON.stringify(vOk.body));
+      // Charity route: same gate.
+      const cBody = keyBody(need.id, 'charity', charityKey, charity);
+      assert.equal((await jsonCall(g, 'POST', keysPath, { body: cBody })).body.error, 'account_security_required');
+      assert.equal((await jsonCall(g, 'POST', keysPath, { body: cBody, headers: { 'x-verichar-account-session': charityFull.token } })).status, 201);
+
+      // Enterprise portal actions: gated; the public read-only specs are not.
+      const ent = xrpl.Wallet.generate();
+      const policy = { name: 'Gated policy' };
+      for (const path of ['/v1/enterprise/policy/validate', '/v1/enterprise/charity-matcher']) {
+        const none = await jsonCall(g, 'POST', path, { body: policy });
+        assert.deepEqual([none.status, none.body.error], [403, 'account_security_required'], path);
+        assert.equal((await jsonCall(g, 'POST', path, { body: policy, headers: { 'x-verichar-account-session': vendorFull.token } })).body.error, 'account_mismatch', path);
+      }
+      const entHalf = await walletSession(g, 'enterprise', ent);
+      assert.equal(entHalf.secondFactor.required, true, 'enterprise accounts must turn on 2-step verification');
+      assert.equal((await jsonCall(g, 'POST', '/v1/enterprise/policy/validate', { body: policy, headers: { 'x-verichar-account-session': entHalf.token } })).body.error, 'second_factor_required');
+      const entFull = await fullSession(g, 'enterprise', ent, () => clock);
+      const valid = await jsonCall(g, 'POST', '/v1/enterprise/policy/validate', { body: policy, headers: { 'x-verichar-account-session': entFull.token } });
+      assert.ok([200, 422].includes(valid.status), JSON.stringify(valid.body));
+      assert.ok(!['account_security_required', 'second_factor_required', 'account_mismatch'].includes(valid.body && valid.body.error));
+      const match = await jsonCall(g, 'POST', '/v1/enterprise/charity-matcher', { body: {}, headers: { 'x-verichar-account-session': entFull.token } });
+      assert.equal(match.status, 200, JSON.stringify(match.body));
+      for (const path of ['/v1/enterprise/portal-config', '/v1/enterprise/analytics-schema']) assert.equal((await jsonCall(g, 'GET', path)).status, 200, path);
+
+      // Donor giving: no account, no header, no 2FA, ever.
+      const listed = await jsonCall(g, 'GET', '/v1/donor/needs');
+      assert.equal(listed.status, 200);
+      assert.ok(listed.body.needs.some((n) => n.id === need.id && !n.givingPausedReason));
+      const kit = await kitFor(need);
+      const gift = await jsonCall(g, 'POST', '/v1/donor/needs/' + need.id + '/gifts', { body: { method: 'manual', account: donor.classicAddress, ...kitBody(kit) } });
+      assert.equal(gift.status, 201, JSON.stringify(gift.body));
+      assert.equal((await jsonCall(g, 'GET', '/v1/donor/gifts?account=' + donor.classicAddress)).status, 200);
+      assert.equal((await jsonCall(g, 'GET', keysPath)).status, 200, 'reading the registered keys stays public');
+      const donorAcct = await walletSession(g, 'donor', donor);
+      assert.equal(donorAcct.secondFactor.required, false, 'a donor account is optional and 2FA is not mandatory');
+    } finally {
+      await new Promise((resolve) => gated.close(resolve));
+    }
+    // With enforcement off (this suite's main server), enterprise actions need no account session.
+    const open = await call('POST', '/v1/enterprise/charity-matcher', { body: {} });
+    assert.equal(open.status, 200);
+  });
+
+  it('t56u: delivery GPS / photo metadata never appears on public, donor, custody, charity, or shelter (area-only) pages', async () => {
+    const charityList = await call('GET', '/v1/charity/deliveries', { token: walletToken });
+    const proofIds = charityList.body.needs.flatMap((n) => n.gifts).map((g) => g.proof && g.proof.id).filter(Boolean);
+    let sealed = 0;
+    for (const id of proofIds) sealed += (await backend.deliveryStore.listLocationEvidence(id)).length;
+    assert.ok(sealed >= 2, 'the flows above stored vendor and charity location evidence (sealed)');
+    const me = await call('GET', '/v1/charity/session', { token: walletToken });
+    const charityId = me.body.charity.id;
+    const shelter = await call('GET', `/v1/public/charities/${charityId}`);
+    assert.equal(shelter.body.charity.location.areaOnly, true, 'the charity is an area-only (DV shelter style) listing');
+    const queue = await call('GET', `/v1/custody/release-queue?vendor=${vendor.classicAddress}`);
+    const reads = [
+      ['charity deliveries', charityList],
+      ['charity session', me],
+      ['shelter page', shelter],
+      ['public charities', await call('GET', '/v1/public/charities')],
+      ['public needs', await call('GET', '/v1/public/needs')],
+      ['public needs for the charity', await call('GET', `/v1/public/needs?charity=${charityId}`)],
+      ['donor needs', await call('GET', '/v1/donor/needs')],
+      ['donor gifts', await call('GET', `/v1/donor/gifts?account=${donor.classicAddress}`)],
+      ['release queue', queue],
+      ['release kit', await call('GET', `/v1/custody/release-kits/${manualGift.tx.Condition}`)],
+      ['release keys', await call('GET', `/v1/custody/needs/${manualNeed.id}/release-keys`)],
+      ['need view', await call('GET', `/v1/deliveries/needs/${manualNeed.id}`)],
+    ];
+    for (const [where, r] of reads) {
+      assert.ok(r.status < 500, where + ' ' + r.status);
+      assertNoLocationLeak(assert, r.body, where);
+    }
   });
 
   it('answers only the methods each route supports', async () => {
