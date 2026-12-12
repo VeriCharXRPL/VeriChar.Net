@@ -55,6 +55,8 @@ function fixtures() {
       + '33854,"BAD ACTOR LLC","entity","CYBER",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,"Digital Currency Address - XRP rnXyVQzgxZe7TR1EPzTkGj2jxH4LMJYh66;"\r\n',
     ALT: '36,12,"aka","AERO-CARIBBEAN",-0- \r\n',
     COMMENTS: '33854,"see remarks"\r\n',
+    SAM: '"Classification","Name","First","Middle","Last","Unique Entity ID","Exclusion Type","Cross-Reference"\r\n'
+      + '"Firm","Debarred Supply LLC","","","","F847A1795DE4","Ineligible (Proceedings Completed)","(also DS Wholesale)"\r\n',
   };
 }
 
@@ -73,6 +75,10 @@ function createFakeFetch(fx) {
       };
     };
     if (fx[url]) return respond(fx[url]);
+    if (url.startsWith('https://api.sam.gov/data-services/v1/extracts?')) {
+      const name = new URL(url).searchParams.get('fileName');
+      return respond(makeZip([[name.replace(/\.ZIP$/, '.CSV'), fx.SAM]]));
+    }
     if (url.endsWith('data-download-pub78.zip')) return respond(makeZip([['data-download-pub78.txt', fx.pub78]], { corruptCrc: opts.corruptPub78 }));
     if (url.endsWith('data-download-revocation.zip')) return respond(makeZip([['data-download-revocation.txt', fx.revocation(fx.revoked)]]));
     const name = url.split('/').pop();
@@ -161,10 +167,10 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
     assert.ok(registries.problems.includes('dataset_missing:eoBmf'));
   });
 
-  it('loads all four official formats atomically and records SHA-256 provenance', async () => {
-    const result = await syncRegistryDatasets({ pool, trigger: 'test', fetchImpl: fakeFetch });
+  it('loads all five official formats atomically and records SHA-256 provenance', async () => {
+    const result = await syncRegistryDatasets({ pool, trigger: 'test', fetchImpl: fakeFetch, sam: { apiKey: 'test-sam-api-key-0123456789' } });
     assert.deepEqual(result.results.map((r) => [r.dataset, r.status]), [
-      ['ofac_sdn', 'success'], ['pub78', 'success'], ['auto_revocation', 'success'], ['eo_bmf', 'success'],
+      ['ofac_sdn', 'success'], ['pub78', 'success'], ['auto_revocation', 'success'], ['eo_bmf', 'success'], ['sam_exclusions', 'success'],
     ]);
     const status = await getRegistryStatus(pool);
     assert.equal(status.allLoaded, true);
@@ -176,6 +182,8 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
     assert.equal(byKey.eo_bmf.recordCount, 4);
     assert.equal(byKey.ofac_sdn.recordCount, 1, 'one listed XRP address');
     assert.equal(byKey.ofac_sdn.checksums.ofacSdn, sha(fx.SDN));
+    assert.equal(byKey.sam_exclusions.recordCount, 1);
+    assert.doesNotMatch(JSON.stringify(byKey.sam_exclusions), /api_key|test-sam-api-key/, 'the SAM.gov API key is never recorded');
     const { rows } = await pool.query("SELECT ein FROM irs_pub78_records WHERE ein = 587764");
     assert.equal(rows.length, 1, 'leading zeros survive the integer EIN column');
     const { registries, eoBmfRecord } = await createRegistryLookup(pool).forEin(EIN);
@@ -293,3 +301,136 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
     await assert.rejects(pool.query("UPDATE applications SET wallet_proof_account = 'not-an-address' WHERE id = $1", [appId]));
   });
 });
+
+/*
+ * Migration 013 + the automated SAM.gov Exclusions dataset on Postgres: atomic load with
+ * SHA-256 provenance, freshness, the exact name / UEI screen, rollback on a bad file, and the
+ * fail-closed screening gate wired to the real tables (exclusion hit -> 403, clean -> pass,
+ * missing or stale -> 503). In this file (not its own) because registry syncs share one
+ * database-wide advisory lock: test files run in parallel, the suites in one file do not.
+ */
+{
+  const { randomBytes } = require('node:crypto');
+  const { after, before, describe, it } = require('node:test');
+  const assert = require('node:assert/strict');
+  const { Pool } = require('pg');
+  const { runMigrations } = require('../src/migrate');
+  const { syncRegistryDatasets, getRegistryStatus, createRegistryLookup } = require('../src/registryDatasets');
+  const { createScreeningGate } = require('../src/screeningGate');
+  const { makeZip } = require('./helpers/zip');
+
+  const URL_ENV = process.env.CHARITY_PORTAL_TEST_DATABASE_URL;
+  const skip = !URL_ENV && 'set CHARITY_PORTAL_TEST_DATABASE_URL';
+  const KEY = 'test-sam-api-key-0123456789';
+  const VENDOR = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+  const HEADER = '"Classification","Name","Prefix","First","Middle","Last","Suffix","Unique Entity ID","Exclusion Type","Cross-Reference","Record Status"';
+  const csv = (rows) => [HEADER, ...rows].join('\r\n') + '\r\n';
+  const FIRST = csv([
+    '"Firm","Debarred Supply LLC","","","","","","F847A1795DE4","Ineligible (Proceedings Completed)","(also DS Wholesale)","Active"',
+    '"Individual","","","John","Q","Excluded","","","Prohibition/Restriction","","Active"',
+  ]);
+
+  describe('SAM.gov Exclusions on Postgres (migration 013) and the screening gate', { skip }, () => {
+    let admin; let pool; let schema; let lookup;
+    let body = FIRST; let corrupt = false;
+    const fetchImpl = async (url) => {
+      const name = new URL(url).searchParams.get('fileName');
+      const buf = makeZip([[name.replace(/\.ZIP$/, '.CSV'), body]], { corruptCrc: corrupt });
+      return { status: 200, url, headers: { get: () => null }, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) };
+    };
+    const sync = (now = Date.now) => syncRegistryDatasets({ pool, datasets: ['sam_exclusions'], trigger: 'test', fetchImpl, now, sam: { apiKey: KEY } });
+    const gateAt = (nowMs) => createScreeningGate({
+      getStatus: () => getRegistryStatus(pool, nowMs),
+      screenAddresses: async () => ({ loaded: true, hits: [] }),
+      screenSamExclusions: (q) => lookup.screenSamExclusions(q),
+      requiredDatasets: ['sam_exclusions'],
+      now: () => nowMs,
+    });
+
+    before(async () => {
+      schema = 'vc_sam_test_' + randomBytes(6).toString('hex');
+      admin = new Pool({ connectionString: URL_ENV, max: 1 });
+      await admin.query('CREATE SCHEMA ' + schema);
+      pool = new Pool({ connectionString: URL_ENV, max: 3, options: '-c search_path=' + schema });
+      await runMigrations({ pool, log: () => {} });
+      await runMigrations({ pool, log: () => {} }); // idempotent
+      lookup = createRegistryLookup(pool);
+    });
+    after(async () => {
+      if (pool) await pool.end();
+      if (admin) { await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); await admin.end(); }
+    });
+
+    it('with no snapshot, the screen reports not loaded and the gate fails closed (503)', async () => {
+      assert.deepEqual(await lookup.screenSamExclusions({ names: ['Harbor Supply Co'] }), { loaded: false, nameHits: [], ueiHits: [] });
+      const status = await getRegistryStatus(pool);
+      assert.equal(status.datasets.find((d) => d.key === 'sam_exclusions').loaded, false);
+      assert.deepEqual(await gateAt(Date.now()).check({ vendorAddress: VENDOR, vendorName: 'Harbor Supply Co' }),
+        { ok: false, status: 503, error: 'screening_unavailable', datasets: ['sam_exclusions'] });
+    });
+
+    it('loads the extract atomically with SHA-256 provenance and no API key on record', async () => {
+      const result = await sync();
+      assert.deepEqual(result.results, [{ dataset: 'sam_exclusions', status: 'success', recordCount: 2 }]);
+      const sam = (await getRegistryStatus(pool)).datasets.find((d) => d.key === 'sam_exclusions');
+      assert.equal(sam.loaded, true);
+      assert.equal(sam.state, 'fresh');
+      assert.equal(sam.staleAfterDays, 7);
+      assert.equal(Object.values(sam.checksums).length, 1);
+      const run = (await pool.query("SELECT source_urls FROM registry_sync_runs WHERE dataset = 'sam_exclusions' AND status = 'success'")).rows[0];
+      assert.match(Object.values(run.source_urls)[0], /^https:\/\/api\.sam\.gov\/data-services\/v1\/extracts\?fileName=SAM_Exclusions_Public_Extract_V2_\d{5}\.ZIP$/);
+      assert.doesNotMatch(JSON.stringify(run), /api_key|test-sam-api-key/);
+      const { rows } = await pool.query("SELECT kind, count(*)::int AS n FROM sam_exclusion_keys GROUP BY kind ORDER BY kind");
+      assert.deepEqual(rows, [{ kind: 'name', n: 4 }, { kind: 'uei', n: 1 }]);
+    });
+
+    it('screens names (token-sorted, alias included) and UEIs exactly like the vendor review', async () => {
+      assert.deepEqual(await lookup.screenSamExclusions({ names: ['Supply LLC, Debarred', 'Harbor Supply Co'] }),
+        { loaded: true, nameHits: ['Supply LLC, Debarred'], ueiHits: [] });
+      assert.deepEqual((await lookup.screenSamExclusions({ names: ['DS Wholesale'] })).nameHits, ['DS Wholesale']);
+      assert.deepEqual((await lookup.screenSamExclusions({ names: ['Harbor Supply Co'], ueis: ['f847a1795de4'] })).ueiHits, ['F847A1795DE4']);
+      assert.deepEqual(await lookup.screenSamExclusions({ names: ['Harbor Supply Co'] }), { loaded: true, nameHits: [], ueiHits: [] });
+    });
+
+    it('gate: an exclusion hit blocks (403), a clean vendor passes, a stale snapshot blocks (503)', async () => {
+      const nowMs = Date.now();
+      assert.deepEqual(await gateAt(nowMs).check({ vendorAddress: VENDOR, vendorName: 'Debarred Supply LLC' }),
+        { ok: false, status: 403, error: 'vendor_screening_hit', list: 'sam_exclusions' });
+      assert.deepEqual(await gateAt(nowMs).check({ vendorAddress: VENDOR, vendorName: 'Harbor Supply Co' }), { ok: true });
+      assert.deepEqual(await gateAt(nowMs + 8 * 86_400_000).check({ vendorAddress: VENDOR, vendorName: 'Harbor Supply Co' }),
+        { ok: false, status: 503, error: 'screening_stale', datasets: ['sam_exclusions'] });
+    });
+
+    it('a bad download or file rolls back and keeps the previous snapshot', async () => {
+      corrupt = true;
+      const crc = await sync();
+      corrupt = false;
+      assert.deepEqual(crc.results, [{ dataset: 'sam_exclusions', status: 'failed', errorCode: 'zip_crc_mismatch' }]);
+      body = '"Name"\r\n"Someone"\r\n';
+      const invalid = await sync();
+      body = FIRST;
+      assert.equal(invalid.results[0].errorCode, 'sam_dataset_invalid');
+      const missingKey = await syncRegistryDatasets({ pool, datasets: ['sam_exclusions'], trigger: 'test', fetchImpl, sam: {} });
+      assert.equal(missingKey.results[0].errorCode, 'sam_api_key_missing');
+      assert.equal((await lookup.screenSamExclusions({ names: ['Debarred Supply LLC'] })).nameHits.length, 1, 'previous snapshot kept');
+      const sam = (await getRegistryStatus(pool)).datasets.find((d) => d.key === 'sam_exclusions');
+      assert.equal(sam.loaded, true);
+      assert.equal(sam.lastAttempt.status, 'failed');
+    });
+
+    it('a newer extract replaces the old one completely', async () => {
+      body = csv(['"Firm","Other Excluded Corp","","","","","","","Ineligible","","Active"']);
+      const r = await sync();
+      body = FIRST;
+      assert.equal(r.results[0].status, 'success');
+      assert.equal((await lookup.screenSamExclusions({ names: ['Debarred Supply LLC'] })).nameHits.length, 0);
+      assert.equal((await lookup.screenSamExclusions({ names: ['Other Excluded Corp'] })).nameHits.length, 1);
+    });
+
+    it('the database refuses malformed rows and unknown dataset keys', async () => {
+      await assert.rejects(pool.query("INSERT INTO sam_exclusion_keys (kind, value, row_no) VALUES ('uei', 'not-a-uei', 1)"), /check constraint/);
+      await assert.rejects(pool.query("INSERT INTO sam_exclusion_keys (kind, value, row_no) VALUES ('ein', 'X', 1)"), /check constraint/);
+      await assert.rejects(pool.query("INSERT INTO registry_sync_runs (id, dataset, trigger, status, started_at) VALUES (gen_random_uuid(), 'sam', 'test', 'running', now())"), /check constraint/);
+    });
+  });
+}
