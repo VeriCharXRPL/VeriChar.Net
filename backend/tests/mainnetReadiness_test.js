@@ -4,7 +4,9 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { MAINNET_GATES, STATUSES, CATEGORIES, evaluateMainnetReadiness } = require('../src/mainnetReadiness');
+const {
+  MAINNET_GATES, STATUSES, CATEGORIES, CARE_COUNSEL_GATE_IDS, evaluateMainnetReadiness, evaluateCareVoucherReadiness,
+} = require('../src/mainnetReadiness');
 const { CLOSED } = require('../src/compliance');
 const { assertTestnetUrl } = require('../src/config');
 const { createApiServer } = require('../src/api');
@@ -16,10 +18,17 @@ const REQUIRED_GATES = [
   'non_custodial_legal_opinion', 'charity_verification_signoff', 'sanctions_screening', 'privacy_review',
   'live_intake_database_turnstile', 'production_monitoring', 'oracle_partner_and_pod_pilot', 'founder_signoff',
 ];
+// Phase 2 care vouchers: the ten licensed-counsel sign-offs (spec §5.3), all failing closed.
+const CARE_GATES = [
+  'hipaa_non_ba_opinion', 'state_health_privacy_opinion', 'aks_ekra_stark_opinion', 'cpom_fee_splitting_survey',
+  'irc170_care_voucher_opinion', 'charity_solicitation_platform_review', 'offramp_partner_msb_review',
+  'tax_info_reporting_opinion', 'clinician_credentialing_policy', 'care_terms_privacy_copy',
+];
+const ALL_GATES = [...REQUIRED_GATES, ...CARE_GATES];
 
 describe('Mainnet readiness gate', () => {
   it('lists every required gate with id, category, status, blocker flag, and evidence', () => {
-    assert.deepEqual(MAINNET_GATES.map((g) => g.id).sort(), [...REQUIRED_GATES].sort());
+    assert.deepEqual(MAINNET_GATES.map((g) => g.id).sort(), [...ALL_GATES].sort());
     for (const g of MAINNET_GATES) {
       assert.ok(CATEGORIES.includes(g.category), g.id);
       assert.ok(STATUSES.includes(g.status), g.id);
@@ -53,8 +62,9 @@ describe('Mainnet readiness gate', () => {
     assert.equal(result.ready_for_mainnet, false);
     assert.equal(result.active_network, 'testnet');
     assert.equal(result.mainnet_enabled, false);
-    assert.equal(result.summary.total, REQUIRED_GATES.length);
-    assert.equal(result.summary.pending_signoff, 11);
+    assert.equal(result.summary.total, ALL_GATES.length);
+    assert.equal(result.summary.pending_signoff, 11 + CARE_GATES.length);
+    for (const id of CARE_GATES) assert.ok(result.blockers.includes(id), id);
     assert.ok(result.blockers.includes('founder_signoff'));
     assert.equal(result.guardrails.config_testnet_only, true);
     assert.equal(result.guardrails.compliance_mainnet_closed, true);
@@ -82,7 +92,27 @@ describe('Mainnet readiness gate', () => {
 
   it('MAINNET_READINESS.md lists the same gates', () => {
     const doc = fs.readFileSync(path.join(__dirname, '..', '..', 'MAINNET_READINESS.md'), 'utf8');
-    for (const id of REQUIRED_GATES) assert.ok(doc.includes(`\`${id}\``), id);
+    for (const id of ALL_GATES) assert.ok(doc.includes(`\`${id}\``), id);
+  });
+
+  it('care vouchers: ten counsel gates, all legal_compliance and pending, and care stays closed even when all are signed', () => {
+    assert.deepEqual([...CARE_COUNSEL_GATE_IDS].sort(), [...CARE_GATES].sort());
+    for (const id of CARE_GATES) {
+      const g = MAINNET_GATES.find((x) => x.id === id);
+      assert.deepEqual([g.category, g.status, g.blocker_for_mainnet], ['legal_compliance', 'pending_signoff', true], id);
+    }
+    const now = evaluateCareVoucherReadiness();
+    assert.equal(now.ready_for_production, false);
+    assert.deepEqual([...now.blockers].sort(), [...CARE_GATES].sort());
+    assert.equal(now.compliance_care_vouchers_closed, true);
+    // A missing or malformed gate is a blocker (fail closed).
+    assert.ok(evaluateCareVoucherReadiness({ gates: MAINNET_GATES.filter((g) => g.id !== 'hipaa_non_ba_opinion') }).blockers.includes('hipaa_non_ba_opinion'));
+    assert.equal(evaluateCareVoucherReadiness({ gates: null }).blockers.length, CARE_GATES.length);
+    const allSigned = MAINNET_GATES.map((g) => ({ ...g, status: 'verified_testnet' }));
+    const signed = evaluateCareVoucherReadiness({ gates: allSigned });
+    assert.deepEqual(signed.blockers, []);
+    assert.equal(signed.ready_for_production, false, 'compliance.js CLOSED.careVouchers is false in source');
+    assert.equal(CLOSED.careVouchers, false);
   });
 });
 
@@ -106,7 +136,7 @@ describe('Mainnet readiness API', () => {
     const body = await response.json();
     assert.equal(body.ready_for_mainnet, false);
     assert.equal(body.active_network, 'testnet');
-    assert.equal(body.gates.length, REQUIRED_GATES.length);
+    assert.equal(body.gates.length, ALL_GATES.length);
   });
 
   it('refuses writes to the readiness endpoint', async () => {

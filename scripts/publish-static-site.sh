@@ -93,6 +93,10 @@ cp "$root/charity.html" "$dest/charity/index.html"
 cp "$root/vendor.html" "$dest/vendor.html"
 mkdir -p "$dest/vendor"
 cp "$root/vendor.html" "$dest/vendor/index.html"
+# Clinician hub (Testnet, noindex): served at /clinician.html and /clinician (directory index).
+cp "$root/clinician.html" "$dest/clinician.html"
+mkdir -p "$dest/clinician"
+cp "$root/clinician.html" "$dest/clinician/index.html"
 # Donor giving and "my gifts" (Testnet, noindex): served at /donate.html and /donate (directory index).
 cp "$root/donate.html" "$dest/donate.html"
 mkdir -p "$dest/donate"
