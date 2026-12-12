@@ -7,7 +7,13 @@
  * doors in compliance.js are unchanged: VeriChar accepts no donation and submits no transaction.
  *
  * Each need has two oracles: its VENDOR and its CHARITY. Each registers a P-256 public
- * release key for the need with a statement signed by its XRPL account (partyKeys.js).
+ * release key for the need (from December 2026 a HYBRID key: P-256 plus an ML-KEM-768 public
+ * key, FIPS 203) with a statement signed by its XRPL account (partyKeys.js). Both roles now
+ * need that wallet signature (H2): the charity portal's device / vault key is signed by the
+ * charity wallet (manual signature or Xaman SignIn memo), never accepted on a session alone,
+ * and the donor's browser re-verifies every signature (releaseKit.verifyPartyKeys).
+ * Gift start and the charity-half step pass the fail-closed screening gate (screeningGate.js,
+ * M4) when one is configured.
  * The release lock is made on the donor's own device (releaseKit.js): the donor's browser
  * makes the PREIMAGE-SHA-256 condition and fulfillment, seals the fulfillment, splits the
  * sealing key 2-of-2, and encrypts share 1 to the need's vendor key and share 2 to its
@@ -21,12 +27,12 @@
  * queue, and the vendor's own auto-release engine (releaseEngine.js) submits EscrowFinish.
  *
  * Public:
- *   GET  /v1/donor/needs                       open needs, gift tags, and each need's two release keys
+ *   GET  /v1/donor/needs                       open needs, gift tags, the charity's wallet address, and each need's two release keys
  *   POST /v1/donor/needs/:needId/gifts         start a gift { method, account?, condition, sealedEnvelope, oracleShares }
  *   POST /v1/donor/gifts/:requestId/finish     link it once the ledger shows it { txHash? }
  *   GET  /v1/donor/gifts?account=r...          "my gifts": timelines and refund packages
  *   POST /v1/donor/escrows/:escrowId/refund-xaman   Xaman sign request for an EscrowCancel
- *   GET  /v1/custody/needs/:needId/release-keys     the need's vendor and charity release keys
+ *   GET  /v1/custody/needs/:needId/release-keys     the need's vendor and charity release keys and their expected signers
  *   POST /v1/custody/needs/:needId/release-keys     register one { role, publicKeyJwk, publicKey, signature }
  *   GET  /v1/custody/release-kits/:condition   a gift's sealed release kit and release state
  *   POST /v1/custody/release-kits/:condition/charity-half   { half, publicKey, signature } (charity wallet)
@@ -46,7 +52,7 @@ const xrpl = require('xrpl');
 const { presentNeed } = require('./charityPortal');
 const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
-const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, ROLES, CONDITION_RE } = require('./releaseKit');
+const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE } = require('./releaseKit');
 const partyKeys = require('./partyKeys');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
 
@@ -61,15 +67,17 @@ const ROUTES = {
   keyRequestFinish: new RegExp(`^/v1/custody/release-key-requests/(${UUID})/finish$`, 'i'),
 };
 const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares'];
-const KEY_FIELDS = ['role', 'publicKeyJwk', 'publicKey', 'signature'];
+const KEY_FIELDS = ['role', 'publicKeyJwk', 'mlKemPublicKey', 'publicKey', 'signature'];
 const HALF_FIELDS = ['half', 'publicKey', 'signature'];
 // From the charity portal (charity wallet sign-in, Bearer session): the charity's device-bound
-// key is registered and its half posted without the charity handling any raw key.
-const DEVICE_KEY_FIELDS = ['role', 'publicKeyJwk', 'keyProtection'];
+// or zero-knowledge-vault key is registered and its half posted without the charity handling
+// any raw key. H2: the key statement must ALSO carry the charity wallet's signature.
+const DEVICE_KEY_FIELDS = ['role', 'publicKeyJwk', 'mlKemPublicKey', 'keyProtection', 'publicKey', 'signature'];
+const KEY_PROTECTIONS = ['software', 'device_webauthn', 'zk_vault'];
 const DEVICE_HALF_FIELDS = ['half'];
 // From the vendor page (vendor.html): the vendor's browser makes its release key and Xaman
 // signs the key statement (no command line, no raw signature handling).
-const XAMAN_KEY_FIELDS = ['role', 'publicKeyJwk', 'keyProtection', 'via'];
+const XAMAN_KEY_FIELDS = ['role', 'publicKeyJwk', 'mlKemPublicKey', 'keyProtection', 'via'];
 const KEY_REQUEST_TTL_MS = 10 * 60_000;
 const KEY_REQUEST_MEMO_TYPE = 'verichar/release-key';
 const hasBearer = (request) => /^Bearer\s+\S+/i.test(String(request.headers.authorization || ''));
@@ -102,8 +110,53 @@ function createDonorRoutes({
   donorPortalUrl = 'https://verichar.net/donate',
   vendorPortalUrl = 'https://verichar.net/vendor',
   charityAuth = null,
+  // M4: fail-closed screening (screeningGate.js); null = off (Testnet without a database).
+  screeningGate = null,
+  // Mandatory passcode + 2FA (accountSecurityApi.js): when enforced, browser key registration
+  // and the portal charity half need a FULL account session for that role and wallet.
+  accountGate = null,
+  // M1: on Mainnet every gift must use hybrid ML-KEM-768 + P-256 release keys.
+  requirePostQuantum = NETWORK === 'mainnet',
 }) {
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
+  /** ML-KEM-768 public key from a request body: { ok, value } (value undefined = classical key). */
+  function parseMlKem(body) {
+    if (body.mlKemPublicKey === undefined || body.mlKemPublicKey === null) return { ok: true, value: undefined };
+    try { return { ok: true, value: mlKemPublicKeyOf(body.mlKemPublicKey) }; } catch { return { ok: false }; }
+  }
+  const keyUnsigned = (k) => Boolean(k && (k.attestation === 'charity_wallet_session' || (!k.signature && k.attestation !== 'xaman_signin_memo')));
+  const keysPostQuantum = (keys) => Boolean(keys && keys.vendor && keys.charity && keys.vendor.mlKemPublicKey && keys.charity.mlKemPublicKey);
+  /** Why giving to this need is paused, or null. */
+  function pausedReason(keys) {
+    if (!keysReady(keys)) return 'release_keys_not_registered';
+    if (keyUnsigned(keys.vendor) || keyUnsigned(keys.charity)) return 'release_key_unsigned';
+    if (requirePostQuantum && !keysPostQuantum(keys)) return 'release_key_not_post_quantum';
+    return null;
+  }
+  /**
+   * H2 follow-up: the charity key must be signed by the charity's CURRENT linked wallet. If the
+   * charity re-verified with another wallet after registering its key, giving pauses until a
+   * key signed by the new wallet exists (keys are write-once per need, so that is a new need).
+   */
+  function charityWalletReason(keys, walletAddress) {
+    if (!walletAddress) return 'charity_wallet_unavailable';
+    if (keys && keys.charity && keys.charity.signerAddress !== walletAddress) return 'charity_wallet_mismatch';
+    return null;
+  }
+  /** fresh: the charity's share release also needs a recent step-up (403 step_up_required). */
+  async function accountOk(request, response, role, address, { fresh = false } = {}) {
+    if (!accountGate || !accountGate.enforced) return true;
+    return Boolean(await accountGate.requireFullSession(request, response, { role, address, fresh }));
+  }
+  async function screen(response, input) {
+    if (!screeningGate) return true;
+    const g = await screeningGate.check(input);
+    if (g && g.ok) return true;
+    sendJson(response, (g && g.status) || 503, {
+      error: (g && g.error) || 'screening_unavailable', ...(g && g.datasets ? { datasets: g.datasets } : {}), ...(g && g.list ? { list: g.list } : {}),
+    });
+    return false;
+  }
   const { loadNeed, linkFromLedger, giftsFor, ledgerAllowed, readObjectBody, methodNotAllowed, charityWallet } = shared;
 
   /** A registered key as anyone may see it (public key, fingerprint, signed statement). */
@@ -112,6 +165,8 @@ function createDonorRoutes({
     signerPublicKey: k.signerPublicKey, signature: k.signature, attestation: k.attestation || 'wallet_signature',
     keyProtection: k.keyProtection || 'software', registeredAt: k.registeredAt,
     ...(k.signedBlob ? { signedBlob: k.signedBlob } : {}),
+    ...(k.mlKemPublicKey ? { mlKemPublicKey: k.mlKemPublicKey } : {}),
+    postQuantum: Boolean(k.mlKemPublicKey),
   } : null);
 
   /**
@@ -171,14 +226,20 @@ function createDonorRoutes({
         available: true,
         releaseLock: 'made_on_donor_device',
         oracleModel: 'vendor_and_charity_keys',
+        keyVerification: 'donor_browser_verifies_wallet_signatures',
+        shareWrapping: 'hybrid_ml_kem_768_p256_when_both_keys_are_hybrid',
+        postQuantumRequired: requirePostQuantum,
       },
       needs: rows.map((row) => {
         const k = keys.get(row.id);
+        const walletAddress = row.charity.walletAddress || null;
         return {
-          ...donorNeedView(row, { id: row.charity.id, name: row.charity.name }, nowMs),
+          // charity.walletAddress: the donor's browser pins the charity key's signer to it (H2).
+          ...donorNeedView(row, { id: row.charity.id, name: row.charity.name, walletAddress }, nowMs),
           funded: funded.has(row.id),
           releaseKeys: { vendor: publicKeyView(k && k.vendor), charity: publicKeyView(k && k.charity) },
-          givingPausedReason: keysReady(k) ? null : 'release_keys_not_registered',
+          postQuantum: keysPostQuantum(k),
+          givingPausedReason: pausedReason(k) || charityWalletReason(k, walletAddress),
         };
       }),
       labels: LABELS,
@@ -200,7 +261,14 @@ function createDonorRoutes({
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const keys = await donorStore.getReleaseKeys(needId);
-    if (!keysReady(keys)) return sendJson(response, 409, { error: 'release_keys_not_registered' });
+    const paused = pausedReason(keys);
+    if (paused) return sendJson(response, 409, { error: paused });
+    // H2 follow-up: the charity key's signer must still be the charity's linked wallet (read
+    // from the charity's own encrypted application record, not from the request).
+    let charityAddress = null;
+    try { charityAddress = charityWallet(loaded.charity); } catch { charityAddress = null; }
+    const walletProblem = charityWalletReason(keys, charityAddress);
+    if (walletProblem) return sendJson(response, 409, { error: walletProblem });
     // R10: the kit's public shape must name this gift and the need's registered vendor key
     // and charity key. Its secrets cannot be checked here (only those parties can open them),
     // and do not need to be: an escrow whose kit is bad can never be finished, only refunded.
@@ -208,7 +276,7 @@ function createDonorRoutes({
     try {
       kitError = await checkReleaseKitShape({ sealedEnvelope: body.sealedEnvelope, oracleShares: body.oracleShares }, {
         condition, needId, destination: loaded.need.vendorAddress, destinationTag: loaded.need.destinationTag, amountDrops: String(loaded.need.totalDrops),
-      }, keys);
+      }, keys, { requirePostQuantum });
     } catch {
       kitError = 'release_kit_wrong_gift';
     }
@@ -218,6 +286,9 @@ function createDonorRoutes({
     if (account === loaded.need.vendorAddress) return sendJson(response, 400, { error: 'donor_is_vendor' });
     const live = (await deliveryStore.listEscrowsForNeeds([needId])).some((e) => e.status === 'funded' || e.status === 'released');
     if (live) return sendJson(response, 409, { error: 'need_already_funded' });
+    // M4: fresh OFAC / IRS / SAM.gov data and a fresh vendor (OFAC address + SAM.gov name) and
+    // donor account re-check, every gift.
+    if (!(await screen(response, { vendorAddress: loaded.need.vendorAddress, vendorName: loaded.need.vendorName, donorAccount: account }))) return undefined;
     if (!starts.hit('start', STARTS_PER_MINUTE).allowed) {
       response.setHeader('retry-after', '60');
       return sendJson(response, 429, { error: 'donor_busy' });
@@ -444,9 +515,13 @@ function createDonorRoutes({
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const keys = await donorStore.getReleaseKeys(needId);
+    let charityAddress = null;
+    try { charityAddress = charityWallet(loaded.charity); } catch { charityAddress = null; }
     return sendJson(response, 200, {
       network: NETWORK, needId, ready: keysReady(keys),
       vendor: publicKeyView(keys.vendor), charity: publicKeyView(keys.charity),
+      // H2: the accounts each key must be signed by (vendor = the escrow Destination).
+      signers: { vendor: loaded.need.vendorAddress, charity: charityAddress },
     });
   }
 
@@ -459,7 +534,7 @@ function createDonorRoutes({
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
     if (hasBearer(request)) return handleDeviceKeyRegister(request, response, needId, body);
-    if (body.via === 'xaman') return handleVendorKeyXamanStart(response, needId, body);
+    if (body.via === 'xaman') return handleVendorKeyXamanStart(request, response, needId, body);
     if (Object.keys(body).some((k) => !KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     if (!ROLES.includes(body.role)) return sendJson(response, 400, { error: 'invalid_role' });
     if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
@@ -469,6 +544,8 @@ function createDonorRoutes({
     } catch {
       return sendJson(response, 400, { error: 'invalid_release_key' });
     }
+    const mlKem = parseMlKem(body);
+    if (!mlKem.ok) return sendJson(response, 400, { error: 'invalid_release_key' });
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     let charityAddress;
@@ -480,15 +557,19 @@ function createDonorRoutes({
     // R16: the vendor and the charity are different parties.
     if (charityAddress === loaded.need.vendorAddress) return sendJson(response, 409, { error: 'same_party' });
     const address = body.role === 'vendor' ? loaded.need.vendorAddress : charityAddress;
-    const statement = partyKeys.keyStatement({ needId, role: body.role, address, publicKeyJwk: jwk });
+    const statement = partyKeys.keyStatement({ needId, role: body.role, address, publicKeyJwk: jwk, mlKemPublicKey: mlKem.value });
     const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
     if (bad) return sendJson(response, 400, { error: 'key_statement_invalid', reason: bad, statement });
+    // Mandatory passcode + 2FA for charity and vendor accounts covers the command-line path too
+    // (oracleKeys.js sends VERICHAR_ACCOUNT_SESSION as X-VeriChar-Account-Session).
+    if (!(await accountOk(request, response, body.role, address))) return undefined;
     const out = await donorStore.registerReleaseKey({
       needId, role: body.role, keyId: statement.keyId, publicKeyJwk: jwk, signerAddress: address,
       signerPublicKey: body.publicKey.toUpperCase(), signature: body.signature.toUpperCase(),
+      ...(mlKem.value ? { mlKemPublicKey: mlKem.value } : {}),
     }, now());
     if (out.conflict) return sendJson(response, 409, { error: out.conflict });
-    if (!out.existing) await deliveryStore.logNeedEvent(needId, 'release_key_registered', address, 'wallet', { role: body.role, keyId: statement.keyId }, now());
+    if (!out.existing) await deliveryStore.logNeedEvent(needId, 'release_key_registered', address, 'wallet', { role: body.role, keyId: statement.keyId, postQuantum: Boolean(mlKem.value) }, now());
     return sendJson(response, out.existing ? 200 : 201, { network: NETWORK, key: publicKeyView(out.key), statement });
   }
 
@@ -502,11 +583,15 @@ function createDonorRoutes({
     while (keyRequests.size > 500) keyRequests.delete(keyRequests.keys().next().value);
   }
 
-  /** Start: the vendor's browser sends its PUBLIC release key; Xaman will sign the key statement. */
-  async function handleVendorKeyXamanStart(response, needId, body) {
+  /**
+   * Start: the vendor's (vendor.html) or the charity's (charity portal, H2) browser sends its
+   * PUBLIC release key; Xaman will sign the key statement with that party's wallet.
+   */
+  async function handleVendorKeyXamanStart(request, response, needId, body) {
     if (Object.keys(body).some((k) => !XAMAN_KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
-    if (body.role !== 'vendor') return sendJson(response, 400, { error: 'invalid_role' });
-    if (body.keyProtection !== undefined && !['software', 'device_webauthn'].includes(body.keyProtection)) return sendJson(response, 400, { error: 'invalid_key_protection' });
+    if (!ROLES.includes(body.role)) return sendJson(response, 400, { error: 'invalid_role' });
+    const role = body.role;
+    if (body.keyProtection !== undefined && !KEY_PROTECTIONS.includes(body.keyProtection)) return sendJson(response, 400, { error: 'invalid_key_protection' });
     if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
     if (!xamanClient) return sendJson(response, 503, { error: 'xaman_not_configured' });
     let jwk;
@@ -515,15 +600,23 @@ function createDonorRoutes({
     } catch {
       return sendJson(response, 400, { error: 'invalid_release_key' });
     }
+    const mlKem = parseMlKem(body);
+    if (!mlKem.ok) return sendJson(response, 400, { error: 'invalid_release_key' });
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    let address = loaded.need.vendorAddress;
+    if (role === 'charity') {
+      try { address = charityWallet(loaded.charity); } catch { return sendJson(response, 409, { error: 'charity_wallet_unavailable' }); }
+      if (address === loaded.need.vendorAddress) return sendJson(response, 409, { error: 'same_party' });
+    }
+    if (!(await accountOk(request, response, role, address))) return undefined;
     const existing = (await donorStore.getReleaseKeys(needId)) || {};
-    if (existing.vendor) {
-      return existing.vendor.keyId === partyKeys.keyIdFor(jwk)
-        ? sendJson(response, 200, { network: NETWORK, key: publicKeyView(existing.vendor), alreadyRegistered: true })
+    if (existing[role]) {
+      return existing[role].keyId === partyKeys.keyIdFor(jwk, mlKem.value)
+        ? sendJson(response, 200, { network: NETWORK, key: publicKeyView(existing[role]), alreadyRegistered: true })
         : sendJson(response, 409, { error: 'release_key_already_registered' });
     }
-    const statement = partyKeys.keyStatement({ needId, role: 'vendor', address: loaded.need.vendorAddress, publicKeyJwk: jwk });
+    const statement = partyKeys.keyStatement({ needId, role, address, publicKeyJwk: jwk, mlKemPublicKey: mlKem.value });
     const message = canonicalize(statement);
     const nowMs = now();
     pruneKeyRequests(nowMs);
@@ -533,6 +626,11 @@ function createDonorRoutes({
     let created;
     try {
       const back = new URL(vendorPortalUrl);
+      if (role === 'charity') {
+        const portal = new URL(donorPortalUrl);
+        portal.pathname = '/charity';
+        back.href = portal.toString();
+      }
       back.searchParams.set('need', needId);
       back.searchParams.set('key', id);
       created = await xamanClient.createSignIn({
@@ -543,7 +641,7 @@ function createDonorRoutes({
       return sendJson(response, 503, { error: 'xaman_unavailable' });
     }
     keyRequests.set(id, {
-      needId, statement, message, jwk, keyProtection: body.keyProtection || 'software',
+      needId, role, statement, message, jwk, mlKemPublicKey: mlKem.value, keyProtection: body.keyProtection || 'software',
       payloadUuid: String(created.uuid || '').toLowerCase(), secretHash: sha256(secret), expiresAtMs: nowMs + KEY_REQUEST_TTL_MS,
     });
     return sendJson(response, 201, {
@@ -578,26 +676,33 @@ function createDonorRoutes({
     if (result.address !== rec.statement.address) return sendJson(response, 403, { error: 'wrong_wallet', expected: rec.statement.address });
     const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
     if (!blob.valid) return sendJson(response, 400, { error: 'key_statement_invalid', reason: blob.reason });
+    const role = rec.role || 'vendor';
     const out = await donorStore.registerReleaseKey({
-      needId: rec.needId, role: 'vendor', keyId: rec.statement.keyId, publicKeyJwk: rec.jwk, signerAddress: rec.statement.address,
+      needId: rec.needId, role, keyId: rec.statement.keyId, publicKeyJwk: rec.jwk, signerAddress: rec.statement.address,
       signerPublicKey: blob.publicKey, signature: blob.signature, signedBlob: String(payload.response.hex).toUpperCase(),
       attestation: 'xaman_signin_memo', keyProtection: rec.keyProtection,
+      ...(rec.mlKemPublicKey ? { mlKemPublicKey: rec.mlKemPublicKey } : {}),
     }, now());
     keyRequests.delete(requestId);
     if (out.conflict) return sendJson(response, 409, { error: out.conflict });
-    if (!out.existing) await deliveryStore.logNeedEvent(rec.needId, 'release_key_registered', rec.statement.address, 'wallet', { role: 'vendor', keyId: rec.statement.keyId, attestation: 'xaman_signin_memo' }, now());
+    if (!out.existing) await deliveryStore.logNeedEvent(rec.needId, 'release_key_registered', rec.statement.address, 'wallet', { role, keyId: rec.statement.keyId, attestation: 'xaman_signin_memo', postQuantum: Boolean(rec.mlKemPublicKey) }, now());
     return sendJson(response, out.existing ? 200 : 201, { network: NETWORK, key: publicKeyView(out.key), statement: rec.statement });
   }
 
   /**
-   * The charity portal registers the charity's DEVICE-BOUND key (made non-extractable in the
-   * charity's browser, unlocked by passcode / fingerprint / Face ID) for one need, under the
-   * charity's wallet sign-in. The charity never sees or copies a key. Public key only.
+   * The charity portal registers the charity's key (device-bound, or held in the charity's
+   * zero-knowledge encrypted key vault and unlocked by passcode / Face ID / fingerprint) for
+   * one need, under the charity's wallet sign-in. H2 (December 2026): the key statement must
+   * also be signed by the charity wallet (publicKey + signature); a session alone is no
+   * longer enough, so the donor's browser can verify the key without trusting VeriChar.
+   * The Xaman route (via: 'xaman', role 'charity') gives the same signature without a
+   * command line. Public keys only.
    */
   async function handleDeviceKeyRegister(request, response, needId, body) {
+    if (body.via === 'xaman') return handleVendorKeyXamanStart(request, response, needId, body);
     if (Object.keys(body).some((k) => !DEVICE_KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     if (body.role !== 'charity') return sendJson(response, 400, { error: 'invalid_role' });
-    if (body.keyProtection !== 'device_webauthn') return sendJson(response, 400, { error: 'invalid_key_protection' });
+    if (!['device_webauthn', 'zk_vault'].includes(body.keyProtection)) return sendJson(response, 400, { error: 'invalid_key_protection' });
     if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
     let jwk;
     try {
@@ -605,19 +710,28 @@ function createDonorRoutes({
     } catch {
       return sendJson(response, 400, { error: 'invalid_release_key' });
     }
+    const mlKem = parseMlKem(body);
+    if (!mlKem.ok) return sendJson(response, 400, { error: 'invalid_release_key' });
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const ctx = await charityWalletSession(request, response, loaded);
     if (!ctx) return undefined;
     const address = ctx.session.address;
     if (address === loaded.need.vendorAddress) return sendJson(response, 409, { error: 'same_party' });
-    const statement = partyKeys.keyStatement({ needId, role: 'charity', address, publicKeyJwk: jwk });
+    if (!(await accountOk(request, response, 'charity', address))) return undefined;
+    const statement = partyKeys.keyStatement({ needId, role: 'charity', address, publicKeyJwk: jwk, mlKemPublicKey: mlKem.value });
+    if (body.publicKey === undefined || body.signature === undefined) {
+      return sendJson(response, 400, { error: 'key_statement_invalid', reason: 'wallet_signature_required', statement });
+    }
+    const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
+    if (bad) return sendJson(response, 400, { error: 'key_statement_invalid', reason: bad, statement });
     const out = await donorStore.registerReleaseKey({
       needId, role: 'charity', keyId: statement.keyId, publicKeyJwk: jwk, signerAddress: address,
-      signerPublicKey: null, signature: null, attestation: 'charity_wallet_session', keyProtection: 'device_webauthn',
+      signerPublicKey: body.publicKey.toUpperCase(), signature: body.signature.toUpperCase(), attestation: 'wallet_signature',
+      keyProtection: body.keyProtection, ...(mlKem.value ? { mlKemPublicKey: mlKem.value } : {}),
     }, now());
     if (out.conflict) return sendJson(response, 409, { error: out.conflict });
-    if (!out.existing) await deliveryStore.logNeedEvent(needId, 'release_key_registered', address, 'wallet', { role: 'charity', keyId: statement.keyId, keyProtection: 'device_webauthn' }, now());
+    if (!out.existing) await deliveryStore.logNeedEvent(needId, 'release_key_registered', address, 'wallet', { role: 'charity', keyId: statement.keyId, keyProtection: body.keyProtection, postQuantum: Boolean(mlKem.value) }, now());
     return sendJson(response, out.existing ? 200 : 201, { network: NETWORK, key: publicKeyView(out.key), statement });
   }
 
@@ -660,12 +774,18 @@ function createDonorRoutes({
       const ctx = await charityWalletSession(request, response, loaded);
       if (!ctx) return undefined;
       if (ctx.session.address !== address) return sendJson(response, 403, { error: 'wrong_wallet', expected: address });
+      if (!(await accountOk(request, response, 'charity', address, { fresh: true }))) return undefined;
       stored = { ...statement, attestation: 'charity_wallet_session' };
     } else {
       const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
       if (bad) return sendJson(response, 400, { error: 'charity_half_statement_invalid', reason: bad, statement });
+      if (!(await accountOk(request, response, 'charity', address))) return undefined;
       stored = { ...statement, attestation: 'wallet_signature', publicKey: body.publicKey.toUpperCase(), signature: body.signature.toUpperCase() };
     }
+    // M4: the vendor is re-screened (OFAC address, SAM.gov name) before the step that lets its
+    // engine release the gift.
+    const screenedNeed = screeningGate ? await portalStore.getNeed(kit.needId) : null;
+    if (!(await screen(response, { vendorAddress: kit.destination, vendorName: screenedNeed ? screenedNeed.vendorName : null }))) return undefined;
     const saved = await donorStore.setCharityHalf(kit.condition, { half: body.half, statement: stored }, now());
     if (saved.conflict) return sendJson(response, 409, { error: saved.conflict });
     if (!saved.existing) {
