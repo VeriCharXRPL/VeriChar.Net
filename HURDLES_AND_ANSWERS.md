@@ -43,7 +43,7 @@ Anyone who looks hard at charity on a blockchain asks the same questions. This p
 | [Does anything personal go on the blockchain?](#privacy-on-chain) | Addressed by design |
 | [What happens if the vendor never delivers, or fakes it?](#vendor-never-delivers) | Addressed by design |
 | [Can donated money get stuck?](#funds-stuck) | Addressed by design |
-| [Who are the oracles, and what if they collude or get hacked?](#who-are-the-oracles) | Path defined, waiting on an external party |
+| [Who are the oracles, and what if they collude or get hacked?](#who-are-the-oracles) | Addressed by design |
 | [What if XRP's price moves while the money is locked?](#price-volatility) | Path defined, waiting on an external party |
 | [Are small gifts practical?](#minimum-gift) | Open design question |
 | [What does VeriChar cost, and how does it make money?](#business-model) | Addressed by design |
@@ -161,7 +161,7 @@ Three more things work in the vendor's favor:
 
 - **The money is locked before the vendor ships.** The vendor can see on the public ledger that the funds exist and are payable only to it.
 - **No chargebacks.** After the escrow is finished there is no card-style chargeback.
-- **0% platform fee.** Vendors pay only the network fee, a fraction of a penny.
+- **0% platform fee.** Vendors pay only the network fee, a fraction of a penny. The network fee is a tiny amount of XRP (usually 0.00001 XRP) that the XRP Ledger destroys (burns); it is not paid to VeriChar or anyone else.
 
 **What is still open.** This is an incentive design, not a track record. No vendor has agreed to anything, and no vendor relationship is claimed. The first vendor integration is on the roadmap.
 
@@ -222,7 +222,7 @@ Gifts also pay a named vendor for a specific listed need, not the charity's bank
 
 The U.S. Treasury's OFAC sanctions list (SDN) is downloaded from official Treasury hosts only, and each file's SHA-256 is recorded so a decision can be reproduced. Charities, vendors, and their wallets are checked for name, alias, and listed XRP address matches, including the comments file where OFAC can overflow a listed address. The check fails closed, and a possible match is held for human review. It is never published as a legal finding. The download and a report-only re-screening runner were exercised against live Treasury data on December 1, 2026.
 
-**What is still open.** The scheduled production job is not created yet. IRS and SAM.gov downloads are not automated. Name matching is exact on normalized tokens, so it can miss spelling variants. Counsel has not reviewed the screening schedule or the record-retention period.
+**What is still open.** The scheduled production job is not created yet. IRS and SAM.gov downloads are automated (`npm run registry:sync`, `npm run sam:sync`), but no schedule runs them yet. Name matching is exact on normalized tokens, so it can miss spelling variants. Counsel has not reviewed the screening schedule or the record-retention period.
 
 *Where to check:* [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md), [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md)
 
@@ -277,15 +277,15 @@ The tradeoff is that while an escrow is open, the money is committed. Nobody, in
 <a id="who-are-the-oracles"></a>
 ### Who are the oracles, and what if they collude or get hacked?
 
-**Status: Path defined, waiting on an external party.**
+**Status: Addressed by design.**
 
 **The concern.** If the two parties that confirm delivery are compromised or secretly aligned, the safeguard fails.
 
-The rules are written down and enforced in code. Neither oracle may be VeriChar, a VeriChar contractor, or an organization under VeriChar's common control, and the two must be independent of each other, with no shared keys or hardware. The release account needs both signatures (2-of-2) and its master key is disabled, so one signature alone is rejected by the ledger. The release secret is sealed with AES-256-GCM and its key is split in two, so neither oracle alone holds it. VeriChar never holds a signer key. A witnessed key-ceremony protocol and an incident-response runbook for a compromised key are drafted.
+Under Plan v8 the two parties who confirm a delivery are the people closest to it: the vendor who delivers and the charity that receives. There is no shared release account and no release-condition pool. Each need keeps its own escrow, gift tag (`DestinationTag`), and refund date (`CancelAfter`). The donor's own browser creates each gift's release condition and seals the fulfillment automatically into the vault, and the key that opens it is split in two (2-of-2): one half for the need's vendor, one half for the charity. VeriChar never holds a fulfillment, a readable key half, or any funds.
 
-Collusion would take two separate organizations working together, and the 2-of-2 approval is a public record on the ledger.
+The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.
 
-**What is still open.** No oracle partner is engaged or claimed. No production signer key exists, and no key ceremony has been performed. A partner selection rubric is written, and the release path must not be used with real funds until two independent partners are in place.
+**What is still open.** Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional independent delivery oracles for large enterprise vendors are a roadmap item. No oracle partner is engaged or claimed.
 
 *Where to check:* [Oracle partner selection rubric](ORACLE_PARTNER_SELECTION_RUBRIC.md), [Key ceremony protocol](KEY_CEREMONY_PROTOCOL.md), [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md)
 
@@ -327,7 +327,7 @@ Network fees are fractions of a penny, so they are not the constraint. The const
 
 **The concern.** A free platform has to be paid for somehow, and the answer can change how it treats donors, charities, and vendors.
 
-Donors, charities, and vendors pay a **0% platform fee**. Only the network fee applies, a fraction of a penny. VeriChar is designed to be paid by the optional tools around the giving trail: the Corporate & Enterprise Analytics Portal for audit-ready CSR and ESG reporting, and donations to VeriChar itself. A default percentage fee on vendor payouts and any pooling of donor funds were considered and rejected. Yield for Good remains a roadmap idea that would turn on only after a safety record and independent audit and legal sign-off, and VeriChar promises no yield.
+Donors, charities, and vendors pay a **0% platform fee**. Only the network fee applies, a fraction of a penny. The network fee is a tiny amount of XRP (usually 0.00001 XRP) that the XRP Ledger destroys (burns); it is not paid to VeriChar or anyone else. VeriChar is designed to be paid by the optional tools around the giving trail: the Corporate & Enterprise Analytics Portal for audit-ready CSR and ESG reporting, and donations to VeriChar itself. A default percentage fee on vendor payouts and any pooling of donor funds were considered and rejected. Yield for Good remains a roadmap idea that would turn on only after a safety record and independent audit and legal sign-off, and VeriChar promises no yield.
 
 **What is still open.** The portal is built and live at [verichar.net/enterprise](https://verichar.net/enterprise) with labeled sample data. No customers, bookings, or revenue are claimed.
 

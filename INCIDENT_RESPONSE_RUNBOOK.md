@@ -4,6 +4,8 @@
 
 **Status: DRAFT, 1 December 2026. A tabletop walkthrough was recorded in [`OPS_DRILL_EVIDENCE_2026-12-01.md`](OPS_DRILL_EVIDENCE_2026-12-01.md). Not yet independently reviewed.** The Mainnet gate `incident_response_runbook` in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) stays **Pending sign-off** until an independent reviewer has read this runbook and signed off. Scenario E (external monitor acknowledgment) still cannot be completed until an external uptime monitor and on-call owner exist.
 
+> **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, the two oracles are now the need's vendor and its verified charity. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper.
+
 VeriChar is a solo-founder project by Brianne Salato, who is the incident owner for every step below until an on-call rotation exists. VeriChar runs on XRPL Testnet only. This document is not legal advice. Where this runbook and xrpl.org disagree about ledger behavior, xrpl.org wins.
 
 ## 0. Ground rules that hold in every incident
@@ -25,7 +27,7 @@ VeriChar is a solo-founder project by Brianne Salato, who is the incident owner 
 First hour, every severity:
 
 1. Write the start time (America/Chicago and UTC) and what was observed in a private incident log. Facts only.
-2. Freeze releases: oracle operators and custodians **do not** recover fulfillments or co-sign any `EscrowFinish` until the incident owner clears it. Escrows simply wait; nothing is lost.
+2. Freeze releases: oracle operators and key-share holders **do not** recover fulfillments or co-sign any `EscrowFinish` until the incident owner clears it. Escrows simply wait; nothing is lost.
 3. Capture evidence without copying secrets: transaction hashes, ledger indexes, `GET /v1/monitoring/status` output, the screening report and its `reportHash`, Render deploy IDs, and the commit (`RENDER_GIT_COMMIT`).
 4. Decide the playbook below and start it.
 
@@ -77,7 +79,7 @@ Steps on exit code `2`:
 
 **Effect on active escrows.** A revocation does not move, freeze, or redirect any escrow. An existing escrow keeps its `Destination` and `Condition`, and the ledger lets it finish only with the fulfillment before `CancelAfter`, or be cancelled back to the donor after. Therefore:
 
-- If the revoked party is a **vendor** (escrow `Destination`), oracles and custodians withhold release for every open escrow to that vendor. The escrows expire and return to donors through `EscrowCancel`.
+- If the revoked party is a **vendor** (escrow `Destination`), oracles and key-share holders withhold release for every open escrow to that vendor. The escrows expire and return to donors through `EscrowCancel`.
 - If the revoked party is a **charity**, its open needs stop accepting new escrows, and existing escrows are withheld and returned the same way.
 - Honest limit from xrpl.org [Deposit Authorization](https://xrpl.org/docs/concepts/accounts/depositauth): a destination can always finish an escrow to itself. Withholding the fulfillment, which VeriChar never holds, is the real control point.
 
@@ -94,10 +96,10 @@ None of these jobs is created yet; they are documented here so they can be set u
 | Command | `node src/runScreeningCron.js --manifest /etc/secrets/screening-manifest.json --sync-ofac --read-ledger --out /tmp/screening-report.json` |
 | Schedule | `0 11 * * *` (daily, 11:00 UTC, which is 5:00 AM CST); OFAC publishes updates on business days, so daily keeps the lag under one day |
 | Environment | `XRPL_WS_URL` (a Testnet host), `RENDER_GIT_COMMIT` is set by Render automatically |
-| Secret file | `screening-manifest.json` (Render Secret File, not git: it can contain organization identifiers) plus the IRS and SAM.gov snapshot files it references, until those downloads are automated too |
+| Secret file | `screening-manifest.json` (Render Secret File, not git: it can contain organization identifiers) plus the IRS and SAM.gov snapshot files it references, until the scheduled job that refreshes those downloads is created |
 | Alerting | Render "failed run" notifications: exit `2` (flagged for review) and exit `1` (failed closed) both page the on-call owner |
 
-Honest limit: until the IRS (EO BMF, Pub 78, Auto-Revocation) and SAM.gov files are refreshed automatically, the run fails closed (exit `1`) whenever those files are missing, by design. Counsel still has to review the cadence (gate `sanctions_screening`).
+Honest limit: the IRS (EO BMF, Pub 78, Auto-Revocation) and SAM.gov downloads are automated (`npm run registry:sync`, `npm run sam:sync`), but until the scheduled job that refreshes them is created and running, the run fails closed (exit `1`) whenever those files are missing, by design. Counsel still has to review the cadence (gate `sanctions_screening`).
 
 **2. Escrow-expiry watchdog and oracle signer-list drift monitor.** `npm run monitor:watch` (`backend/src/runMonitoringWatch.js`) reads every watched donor's escrows (`account_objects`) and every release account (`account_info` with `signer_lists`) from the validated ledger and prints one secret-free JSON alert payload (`buildAlertPayload`). It flags escrows within 24 hours of `CancelAfter` (`warning`), within 1 hour (`critical`), and past it (`expired_ready_for_cancel`: run the permissionless cancel in section 2), and flags a release account as `critical` if its master key is enabled, a regular key is set, its quorum is not 2, or its signer set differs from the expected two signers.
 
@@ -191,7 +193,7 @@ Run on XRPL Testnet before the gate can be signed off, then yearly. Record it wi
 
 ## References
 
-- Whitepaper v0.9: [`verichar-whitepaper-v0.9.md`](verichar-whitepaper-v0.9.md) (sections 3, 6, 7)
+- Whitepaper v0.9: [`verichar-whitepaper-v0.9.md`](archive/whitepapers/verichar-whitepaper-v0.9.md) (sections 3, 6, 7)
 - [SignerListSet](https://xrpl.org/docs/references/protocol/transactions/types/signerlistset), [Multi-Signing](https://xrpl.org/docs/concepts/accounts/multi-signing), [Disable Master Key Pair](https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/disable-master-key-pair)
 - [CredentialDelete](https://xrpl.org/docs/references/protocol/transactions/types/credentialdelete), [Credentials](https://xrpl.org/docs/concepts/decentralized-storage/credentials), [DepositPreauth](https://xrpl.org/docs/references/protocol/transactions/types/depositpreauth), [Deposit Authorization](https://xrpl.org/docs/concepts/accounts/depositauth)
 - [EscrowCancel](https://xrpl.org/docs/references/protocol/transactions/types/escrowcancel), [Escrow](https://xrpl.org/docs/concepts/payment-types/escrow)

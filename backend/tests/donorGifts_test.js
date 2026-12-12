@@ -67,17 +67,7 @@ describe('refund package', () => {
   });
 });
 
-describe('condition upload validation', () => {
-  const ok = [generateConditionPair().condition, generateConditionPair().condition];
-  it('accepts public conditions only', () => {
-    assert.deepEqual(gifts.validateConditionUpload({ batchId: 'b-1', conditions: ok.map((c) => c.toLowerCase()) }), { batchId: 'b-1', conditions: ok });
-    assert.equal(gifts.validateConditionUpload({ batchId: 'b 1', conditions: ok }).error, 'invalid_batch_id');
-    assert.equal(gifts.validateConditionUpload({ batchId: 'b', conditions: [] }).error, 'invalid_conditions');
-    assert.equal(gifts.validateConditionUpload({ batchId: 'b', conditions: [ok[0], ok[0]] }).error, 'duplicate_condition');
-    assert.equal(gifts.validateConditionUpload({ batchId: 'b', conditions: [generateConditionPair().fulfillment] }).error, 'invalid_condition');
-    assert.equal(gifts.validateConditionUpload({ batchId: 'b', conditions: ok, extra: 1 }).error, 'unknown_field');
-    assert.equal(gifts.validateConditionUpload({ batchId: 'b', conditions: Array(501).fill(ok[0]) }).error, 'invalid_conditions');
-  });
+describe('explorer links', () => {
   it('links explorer pages on Testnet', () => {
     assert.equal(gifts.explorerTx('AB'), 'https://testnet.xrpl.org/transactions/AB');
     assert.equal(gifts.explorerTx(null), null);

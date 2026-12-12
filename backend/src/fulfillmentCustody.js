@@ -3,10 +3,11 @@
 /**
  * Fulfillment custody for PREIMAGE-SHA-256 conditional escrows. Zero plaintext at rest.
  *
- * Whitepaper v0.9: "The fulfillment is the control point on a conditional escrow:
- * anyone who has it can finish the escrow. VeriChar must not hold it." This module
- * lets the party that generates the condition (for example the donor's own client)
- * seal the fulfillment and split the sealing key between independent oracles, so:
+ * Whitepaper (v0.9 onward; v0.9.3 section 5): "The fulfillment is the control point on a
+ * conditional escrow: anyone who has it can finish the escrow. VeriChar must not hold it."
+ * This module lets the party that generates the condition (the donor's own device) seal
+ * the fulfillment and split the sealing key 2-of-2 (own-oracle model: the need's vendor
+ * key and charity key; see releaseKit.js), so:
  * - the sealed envelope can be stored anywhere (it reveals nothing without the key);
  * - no single oracle can recover the fulfillment (threshold shares, default 2-of-2);
  * - an envelope is bound to one escrow (owner, offerSequence, condition) by AES-GCM AAD,
@@ -31,14 +32,16 @@ const crypto = require('node:crypto');
 const { validateFulfillment } = require('./condition');
 const { canonicalize } = require('./auditMemo');
 const { xrpl } = require('./client');
+const { donorGiftBinding, ENVELOPE_VERSION: DONOR_GIFT_ENVELOPE_VERSION } = require('./releaseKit');
 
 const ENVELOPE_VERSION = 1;
-// Version 2 envelopes belong to the release condition pool (stage 5): they are made before
-// any escrow exists, so they are bound to the condition alone. That is enough because a
-// pool condition is handed to at most one gift, ever, and its fulfillment opens only an
-// escrow with that exact Condition.
-const CONDITION_ENVELOPE_VERSION = 2;
-const CONDITION_PURPOSE = 'verichar-release-condition';
+// Version 2 is unused: it belonged to the server-side release condition pool, which is
+// permanently removed (no pool, no replacement batch). v2 envelopes are refused.
+// Version 3 envelopes are made on the donor's own device when they give (releaseKit.js):
+// bound to the condition and the gift's public terms (need, vendor, gift tag, amount).
+// The escrow sequence is not known yet at that moment (the donor's wallet assigns it), and
+// it is not needed: a fresh condition is made for every gift, so the condition already
+// names exactly one escrow.
 const ALG = 'AES-256-GCM';
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
@@ -160,11 +163,6 @@ function escrowBinding({ owner, offerSequence, condition } = {}) {
   return { condition: condition.toUpperCase(), offerSequence, owner, v: ENVELOPE_VERSION };
 }
 
-function conditionBinding({ condition } = {}) {
-  assertHex(condition, 'condition');
-  return { condition: condition.toUpperCase(), purpose: CONDITION_PURPOSE, v: CONDITION_ENVELOPE_VERSION };
-}
-
 function aadFor(binding) {
   return Buffer.from(canonicalize(binding), 'utf8');
 }
@@ -173,8 +171,8 @@ function aadFor(binding) {
  * Seal a fulfillment for one escrow. Returns the envelope (safe to store) and the key
  * (secret: split it with splitSecret and wipe it with key.fill(0)).
  */
-function sealFulfillment({ fulfillmentHex, owner, offerSequence, condition, key, conditionOnly = false } = {}) {
-  const binding = conditionOnly ? conditionBinding({ condition }) : escrowBinding({ owner, offerSequence, condition });
+function sealFulfillment({ fulfillmentHex, owner, offerSequence, condition, key } = {}) {
+  const binding = escrowBinding({ owner, offerSequence, condition });
   if (!verifyFulfillmentMatchesCondition(fulfillmentHex, binding.condition)) {
     throw new Error('fulfillment does not match condition; refusing to seal');
   }
@@ -207,12 +205,10 @@ function sealFulfillment({ fulfillmentHex, owner, offerSequence, condition, key,
  * @returns {string} fulfillment hex (uppercase). Secret: never log.
  */
 function unsealFulfillment(envelope, key, expected) {
-  if (!envelope || ![ENVELOPE_VERSION, CONDITION_ENVELOPE_VERSION].includes(envelope.v) || envelope.alg !== ALG) {
+  if (!envelope || ![ENVELOPE_VERSION, DONOR_GIFT_ENVELOPE_VERSION].includes(envelope.v) || envelope.alg !== ALG) {
     throw new Error('unsupported envelope');
   }
-  const binding = envelope.v === CONDITION_ENVELOPE_VERSION
-    ? conditionBinding({ condition: expected && expected.condition })
-    : escrowBinding(expected);
+  const binding = envelope.v === DONOR_GIFT_ENVELOPE_VERSION ? donorGiftBinding(expected || {}) : escrowBinding(expected);
   if (!Buffer.isBuffer(key) || key.length !== KEY_BYTES) {
     throw new Error('key must be a 32-byte Buffer');
   }
@@ -242,8 +238,9 @@ function unsealFulfillment(envelope, key, expected) {
 }
 
 /**
- * Seal, then split the sealing key across independent custodians (default: the two
- * oracles of whitepaper v0.9, both required). The key is wiped before returning.
+ * Seal, then split the sealing key 2-of-2 (generic helper; in Plan v8 the two shares go to the
+ * need's vendor key and charity key, releaseKit.js on the donor's device). The key is wiped
+ * before returning. VeriChar never holds a share it can read.
  */
 function sealAndSplitForCustodians({ fulfillmentHex, owner, offerSequence, condition, custodians = 2, threshold = 2 } = {}) {
   const { envelope, key } = sealFulfillment({ fulfillmentHex, owner, offerSequence, condition });
@@ -255,24 +252,15 @@ function sealAndSplitForCustodians({ fulfillmentHex, owner, offerSequence, condi
 }
 
 /**
- * Pool version: seal a fulfillment bound to its condition only (no escrow exists yet),
- * then split the key. Run on a release key holder's own machine (custody:conditions).
+ * Recover the fulfillment from the envelope and at least `threshold` key shares.
+ * Version 3 (donor gift) envelopes also need the gift's public terms: needId, destination,
+ * destinationTag, amountDrops (from the release package and the validated ledger).
  */
-function sealAndSplitConditionForCustodians({ fulfillmentHex, condition, custodians = 2, threshold = 2 } = {}) {
-  const { envelope, key } = sealFulfillment({ fulfillmentHex, condition, conditionOnly: true });
-  try {
-    return { envelope, keyShares: splitSecret(key, { shares: custodians, threshold }) };
-  } finally {
-    key.fill(0);
-  }
-}
-
-/** Recover the fulfillment from the envelope and at least `threshold` key shares. */
-function recoverFulfillment({ envelope, keyShares, owner, offerSequence, condition } = {}) {
+function recoverFulfillment({ envelope, keyShares, owner, offerSequence, condition, needId, destination, destinationTag, amountDrops } = {}) {
   const key = reconstructSecret(keyShares);
   try {
     if (key.length !== KEY_BYTES) throw new Error('reconstructed key has the wrong length');
-    return unsealFulfillment(envelope, key, { owner, offerSequence, condition });
+    return unsealFulfillment(envelope, key, { owner, offerSequence, condition, needId, destination, destinationTag, amountDrops });
   } finally {
     key.fill(0);
   }
@@ -314,8 +302,7 @@ module.exports = {
   sealFulfillment,
   unsealFulfillment,
   sealAndSplitForCustodians,
-  sealAndSplitConditionForCustodians,
-  CONDITION_ENVELOPE_VERSION,
+  DONOR_GIFT_ENVELOPE_VERSION,
   recoverFulfillment,
   custodyAuditData,
 };

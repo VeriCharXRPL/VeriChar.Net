@@ -29,7 +29,7 @@
  */
 
 const { Pool } = require('pg');
-const { allocateDestinationTag, isDestinationTag } = require('./charityPortal');
+const { allocateDestinationTag, isDestinationTag, toClassicAddress } = require('./charityPortal');
 
 const TAG_ATTEMPTS = 32;
 
@@ -40,6 +40,16 @@ const NEED_COLUMNS = `id, application_id, status, item, quantity, unit_price_dro
 const NEED_COLUMNS_N = NEED_COLUMNS.split(',').map((c) => `n.${c.trim()}`).join(', ');
 
 const iso = (value) => (value == null ? null : new Date(value).toISOString());
+
+/**
+ * The charity as a public listing shows it. walletAddress is the verified charity's linked
+ * XRPL account in classic form (H2 follow-up): the donor's browser checks that the need's
+ * charity release key was signed by exactly this account before it encrypts anything.
+ * null when the application has no valid linked account (giving to its needs is paused).
+ */
+function publicCharity(id, name, account) {
+  return { id, name, account: account || null, walletAddress: toClassicAddress(account) };
+}
 
 function needFromRow(row) {
   return {
@@ -254,7 +264,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         if (!isOpen(n, nowMs) || (charityId && n.applicationId !== charityId)) continue;
         const charity = await resolveCharity(n.applicationId);
         if (!charity || charity.kind !== 'charity' || charity.status !== 'verified' || charity.public_listing !== true || charity.flagged_at) continue;
-        out.push({ ...clone(n), charity: { id: n.applicationId, name: charity.public_name, account: charity.xrpl_account || null } });
+        out.push({ ...clone(n), charity: publicCharity(n.applicationId, charity.public_name, charity.xrpl_account) });
       }
       return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     },
@@ -578,7 +588,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
       );
       return rows.map((row) => ({
         ...needFromRow(row),
-        charity: { id: row.application_id, name: row.charity_name, account: row.charity_account },
+        charity: publicCharity(row.application_id, row.charity_name, row.charity_account),
       }));
     },
   };

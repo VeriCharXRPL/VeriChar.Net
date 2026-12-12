@@ -3,6 +3,37 @@
 const { createApiServer } = require('./api');
 const { runMigrations } = require('./migrate');
 const { createRateLimiter } = require('./securityHeaders');
+const { resolveNetwork } = require('./config');
+const { evaluateMainnetReadiness } = require('./mainnetReadiness');
+
+/**
+ * M2 (December 2026 hardening): defense in depth on top of config.js (which already refuses
+ * NETWORK=mainnet without MAINNET_ENABLED=true). When the resolved network is Mainnet, the
+ * server refuses to start unless evaluateMainnetReadiness() reports ready_for_mainnet (every
+ * legal, audit, oracle and founder gate signed off), account security (passcode + 2FA) is not
+ * switched off, and rate limiting is on. Fail closed: any error evaluating readiness stops boot.
+ */
+function assertMainnetStartAllowed({ env = process.env, evaluate = evaluateMainnetReadiness } = {}) {
+  const network = resolveNetwork(env).name;
+  if (network !== 'mainnet') return { network, ready: false, enforced: false };
+  let report;
+  try {
+    report = evaluate();
+  } catch (error) {
+    throw new Error('SECURITY: NETWORK=mainnet but the Mainnet readiness check failed (' + error.message + '). Refusing to start.');
+  }
+  if (!report || report.ready_for_mainnet !== true) {
+    const blockers = report && Array.isArray(report.blockers) ? report.blockers.join(', ') : 'unknown';
+    throw new Error('SECURITY: NETWORK=mainnet but Mainnet readiness gates are not signed off (blockers: ' + blockers + '). Refusing to start.');
+  }
+  if (env.ACCOUNT_SECURITY_ENFORCED === 'false') {
+    throw new Error('SECURITY: NETWORK=mainnet requires account passcode + 2FA (ACCOUNT_SECURITY_ENFORCED must not be false). Refusing to start.');
+  }
+  if (env.RATE_LIMIT_DISABLED === 'true') {
+    throw new Error('SECURITY: NETWORK=mainnet requires rate limiting (RATE_LIMIT_DISABLED must not be true). Refusing to start.');
+  }
+  return { network, ready: true, enforced: true };
+}
 
 /**
  * Boot: when DATABASE_URL is set, apply the idempotent SQL migrations first, then listen.
@@ -15,7 +46,10 @@ async function start({
   migrate = runMigrations,
   createServer = createApiServer,
   log = console.log,
+  evaluateReadiness = evaluateMainnetReadiness,
 } = {}) {
+  // M2: fail closed before anything else (no migration, no listener) on an unready Mainnet.
+  const { network } = assertMainnetStartAllowed({ env, evaluate: evaluateReadiness });
   const port = Number(env.PORT || 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('PORT must be an integer between 1 and 65535.');
@@ -36,7 +70,7 @@ async function start({
     : 'Security headers on; rate limiting DISABLED (RATE_LIMIT_DISABLED=true).');
   const server = createServer({ rateLimiter: limiter });
   await new Promise((resolve) => server.listen(port, resolve));
-  log(`VeriChar Testnet API listening on port ${port}.`);
+  log(`VeriChar ${network === 'mainnet' ? 'Mainnet' : 'Testnet'} API listening on port ${port}.`);
   return server;
 }
 
@@ -47,4 +81,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { start };
+module.exports = { start, assertMainnetStartAllowed };
