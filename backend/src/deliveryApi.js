@@ -656,7 +656,7 @@ function createDeliveryRoutes({
       audit_data: gate.audit_data,
       fulfillment_required: true,
       signing: 'not_signed_by_verichar',
-      how_to_release: 'Automatic: the charity re-locks its half of the release key to the vendor key (POST /v1/custody/release-kits/<condition>/charity-half), and the vendor\'s own auto-release engine (npm run oracle:auto-release) recovers the fulfillment on the vendor\'s machine and submits EscrowFinish. VeriChar never holds the fulfillment and submits nothing.',
+      how_to_release: 'Automatic: the charity unlocks its device in the Charity Portal (passcode, fingerprint or Face ID) and its browser re-locks the charity half of the release key to the vendor key (POST /v1/custody/release-kits/<condition>/charity-half), and the vendor\'s own auto-release engine (npm run oracle:auto-release) recovers the fulfillment on the vendor\'s machine and submits EscrowFinish. VeriChar never holds the fulfillment and submits nothing.',
     };
   }
 

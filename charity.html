@@ -422,6 +422,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item and one vendor. Drafts are private until you publish them. Gifts pay the vendor directly.</p></div>
     <div class="btns"><button class="btn gold" type="button" id="newNeed">New need</button></div>
    </div>
+   <div id="deviceKeyMsg" aria-live="polite"></div>
    <div id="needsMsg"></div>
    <div id="needsTable"></div>
   </section>
@@ -486,6 +487,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
 <footer class="foot"><div class="wrap">VeriChar · Verifiable charity on chain · Charity Portal on XRPL Testnet only — Mainnet is disabled until every readiness gate is signed off. VeriChar verification is not an IRS determination. <a href="/index.html">verichar.net</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Charity%20Portal">VeriChar@proton.me</a></div></footer>
 
+<script src="/assets/verichar-release-kit.js" integrity="sha384-mCYCCk3eH74gJc5nxGrWTyQC9yIQTM4okOF8oU+x6uAPlyrAMAbO7nlDT1Lg5AMf"></script>
 <script id="vc-charity">
 (function () {
   'use strict';
@@ -987,7 +989,35 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
   }
 
+  async function renderDeviceKey() {
+    const box = $('#deviceKeyMsg');
+    if (!box) return;
+    if (isEmailSession()) return showMsg(box, '', '');
+    if (!deviceReady()) return showMsg(box, 'warn', 'This browser cannot keep a device-bound release key. Use a current browser on your phone or computer to list needs.');
+    const info = await Kit.charityDevice.info();
+    if (info) {
+      box.className = 'msg ok';
+      box.innerHTML = 'Release unlock is on for this device (passcode, fingerprint or Face ID). Your charity’s half of each gift’s release key is locked to it; no one, including VeriChar, can copy it.';
+      const open = needs.filter((n) => n.status === 'open').map((n) => n.id);
+      if (open.length) await registerDeviceKey(open);
+      return undefined;
+    }
+    box.className = 'msg warn';
+    box.innerHTML = 'Turn on release unlock for this device before donors can give to your needs. You will confirm deliveries by unlocking this device with its passcode, fingerprint or Face ID. <div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" id="deviceKeySetup">Turn on release unlock</button></div>';
+    $('#deviceKeySetup').addEventListener('click', async () => {
+      try {
+        await setUpDevice();
+        toast('Release unlock is on');
+      } catch (e) {
+        return showMsg(box, 'err', e && e.name === 'NotAllowedError' ? 'Setup was cancelled. Try again.' : 'This device could not set up release unlock.');
+      }
+      return renderDeviceKey();
+    });
+    return undefined;
+  }
+
   function renderNeeds() {
+    renderDeviceKey();
     if (!charity.publicDirectory) showMsg($('#needsMsg'), 'warn', 'Your charity is verified but not in the public directory, so donors cannot see these needs yet. Ask VeriChar to approve a public listing.');
     else showMsg($('#needsMsg'), '', '');
     if (!needs.length) {
@@ -1112,6 +1142,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (!CLASSIC_RE.test(body.vendorAddress)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_vendor_address);
     if (session && body.vendorAddress === session.address) return showMsg($('#needFormMsg'), 'err', ERRORS.vendor_is_charity);
     if (!editingId && intent === 'draft') body.draft = true;
+    if (intent === 'publish' && deviceReady()) {
+      try { await setUpDevice(); } catch (e) { return showMsg($('#needFormMsg'), 'err', 'Turn on release unlock for this device (passcode, fingerprint or Face ID) to publish: donors’ gifts are locked to it.'); }
+    }
     $('#saveNeed').disabled = true; $('#saveDraft').disabled = true;
     let r = await api(editingId ? `/v1/charity/needs/${encodeURIComponent(editingId)}` : '/v1/charity/needs', { method: 'POST', body, auth: true });
     let message = editingId ? (editingStatus === 'draft' ? 'Draft saved' : 'Need updated') : (intent === 'draft' ? 'Draft saved (private)' : 'Need published on Testnet');
@@ -1182,8 +1215,10 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
        <div id="${id}-check" aria-live="polite"></div>
        <p class="note">Delivered ${fmtDateTime(p.deliveredAt)} · vendor <span class="mono">${esc(short(p.vendorAddress))}</span></p>`;
       if (p.status === 'confirmed' && p.releasePackage && g.escrow.status === 'funded') {
-        body += `<div class="msg ok">Confirmed. The payout is prepared but not signed. The people who hold the release key submit it. VeriChar cannot move the funds.</div>
-         <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-download="${id}">Download the release package</button></div>`;
+        body += `<div class="msg ok">Confirmed. To release the gift, unlock this device (passcode, fingerprint or Face ID). Your device then hands its locked half of the release key to the vendor, and the vendor's system releases the escrow automatically. VeriChar cannot move the funds and never sees the release secret.</div>
+         <div id="${id}-release" aria-live="polite"></div>
+         <div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-release="${id}">Unlock this device and release</button>
+         <button class="btn sm" type="button" data-download="${id}">Download the release package</button></div>`;
       }
       if (g.canConfirm || g.canDispute) {
         body += `<div class="decide" id="${id}-decide">
@@ -1243,6 +1278,14 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   });
 
   $('#deliveriesList').addEventListener('click', async (ev) => {
+    const rel = ev.target.closest('[data-release]');
+    if (rel) {
+      const [, g] = giftFor(rel.dataset.release);
+      rel.disabled = true;
+      await releaseFromDevice(g, $('#' + rel.dataset.release + '-release'));
+      rel.disabled = false;
+      return;
+    }
     const dl = ev.target.closest('[data-download]');
     if (dl) {
       const [, g] = giftFor(dl.dataset.download);
@@ -1309,8 +1352,67 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     showMsg($('#deliveriesMsg'), '', '');
     toast(r.body.decision === 'confirm' ? 'Delivery confirmed' : 'Problem reported');
     await loadDeliveries();
-    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. The payout to the vendor is prepared. It is released automatically once your charity re-locks its half of the release key to the vendor (npm run oracle:keys -- relock) and the vendor’s auto-release runs. VeriChar never holds the release secret.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
+    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. Unlock this device when asked (passcode, fingerprint or Face ID): your device hands its locked half of the release key to the vendor, and the vendor’s system releases the escrow automatically. VeriChar never holds the release secret.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
+    if (r.body.decision === 'confirm') {
+      const pair = ($('#deliveriesList').__gifts || []).find((x) => x && x[1] && x[1].proof && r.body.proof && x[1].proof.id === r.body.proof.id);
+      const g = pair ? pair[1] : null;
+      if (g) await releaseFromDevice(g, $('#deliveriesMsg'), { quiet: true });
+    }
     return undefined;
+  }
+
+  // ---------- release key on this device (own oracle: vendor delivers, charity confirms) ----------
+  // The charity's half of each gift's release key is locked to a key that lives only on this
+  // device: non-extractable (no one can read or copy it, not even VeriChar or this page) and
+  // unlocked with this device's passcode, fingerprint or Face ID (WebAuthn). The charity never
+  // sees or handles a crypto key. Only the public key is registered, under the wallet sign-in.
+  const Kit = window.VeriCharReleaseKit;
+  const deviceReady = () => Boolean(Kit && Kit.charityDevice && Kit.charityDevice.supported());
+  async function registerDeviceKey(needIds) {
+    if (!deviceReady() || isEmailSession()) return { registered: 0 };
+    const info = await Kit.charityDevice.info();
+    if (!info) return { registered: 0, missing: true };
+    let registered = 0;
+    for (const needId of needIds) {
+      const cur = await api(`/v1/custody/needs/${encodeURIComponent(needId)}/release-keys`);
+      if (!cur.ok || cur.body.charity) continue;
+      const r = await api(`/v1/custody/needs/${encodeURIComponent(needId)}/release-keys`, {
+        method: 'POST', auth: true, body: { role: 'charity', publicKeyJwk: info.publicKeyJwk, keyProtection: 'device_webauthn' },
+      });
+      if (r.ok) registered += 1;
+    }
+    return { registered };
+  }
+  async function setUpDevice() {
+    if (!deviceReady()) throw new Error('device_unsupported');
+    return Kit.charityDevice.setup({ rpId: location.hostname, userLabel: 'VeriChar charity release key' });
+  }
+  async function releaseFromDevice(g, out, { quiet = false } = {}) {
+    const p = g.proof || {};
+    const condition = (g.escrow && g.escrow.condition) || (p.releasePackage && p.releasePackage.escrow && p.releasePackage.escrow.condition);
+    if (!condition) return undefined;
+    if (!deviceReady()) return quiet ? undefined : showMsg(out, 'err', 'This browser cannot unlock a device key. Use a current browser on the phone or computer that set up your charity’s release key.');
+    try {
+      const kitRes = await api(`/v1/custody/release-kits/${encodeURIComponent(condition)}`);
+      if (!kitRes.ok) return quiet ? undefined : showMsg(out, 'err', errorText(kitRes.body, kitRes.status));
+      const kit = kitRes.body;
+      if (kit.release.state !== 'waiting_for_charity_half') {
+        return quiet ? undefined : showMsg(out, kit.release.state === 'ready' || kit.release.state === 'released' ? 'ok' : 'warn', kit.release.state === 'ready' ? 'Already handed to the vendor. The vendor’s system releases it automatically.' : kit.release.state === 'released' ? 'Released to the vendor.' : 'Not ready yet (' + kit.release.state + ').');
+      }
+      const keys = await api(`/v1/custody/needs/${encodeURIComponent(kit.gift.needId)}/release-keys`);
+      if (!keys.ok || !keys.body.vendor || !keys.body.charity) return quiet ? undefined : showMsg(out, 'err', 'This need has no registered release keys.');
+      const info = await Kit.charityDevice.info();
+      if (!info || info.keyId !== keys.body.charity.keyId) return showMsg(out, 'err', 'This gift is locked to your charity’s release key on another device. Open the Charity Portal on that device to release it.');
+      const deviceKey = await Kit.charityDevice.unlock(); // passcode, fingerprint or Face ID
+      const half = await Kit.relockCharityHalf({ kit, charityDeviceKey: deviceKey, vendorKey: { publicKeyJwk: keys.body.vendor.publicKeyJwk } });
+      const r = await api(`/v1/custody/release-kits/${encodeURIComponent(condition)}/charity-half`, { method: 'POST', auth: true, body: { half } });
+      if (!r.ok) return showMsg(out, 'err', errorText(r.body, r.status));
+      toast('Handed to the vendor');
+      return showMsg(out, 'ok', 'Done. Your half of the release key is now locked to the vendor. The vendor’s system releases the escrow automatically; you can close this page.');
+    } catch (e) {
+      if (quiet) return undefined;
+      return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The device unlock was cancelled. Tap “Unlock this device and release” to try again.' : 'Could not unlock this device’s release key. Try again on the device that set it up.');
+    }
   }
 
   // Back from Xaman: /charity?decision=<request id>. Phones often return in a new tab, where

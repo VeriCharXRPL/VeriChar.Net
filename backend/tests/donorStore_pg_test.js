@@ -189,6 +189,23 @@ describe('donor tables enforce the rules in the database', { skip }, () => {
        VALUES ($1, 'vendor', $2, $3::jsonb, $4, $5, $6)`,
       [needIds[1], other.keyId, JSON.stringify(other.privateKeyJwk), VENDOR, `02${'A'.repeat(64)}`, 'AB'.repeat(36)]
     ), /check/i, 'a private key is refused by the database');
+    // The charity's device-bound key (charity portal): no raw signature, charity role only.
+    const device = await kitLib.generateDeviceKeyPair();
+    const viaPortal = await store.registerReleaseKey(keyRecord(needIds[1], 'charity', device, {
+      signerPublicKey: null, signature: null, attestation: 'charity_wallet_session', keyProtection: 'device_webauthn',
+    }));
+    assert.deepEqual([viaPortal.key.attestation, viaPortal.key.keyProtection, viaPortal.key.signature], ['charity_wallet_session', 'device_webauthn', null]);
+    const third = await kitLib.generatePartyKeyPair();
+    await assert.rejects(db.pool.query(
+      `INSERT INTO need_release_keys (need_id, role, key_id, public_key_jwk, signer_address, attestation, key_protection)
+       VALUES ($1, 'vendor', $2, $3::jsonb, $4, 'charity_wallet_session', 'device_webauthn')`,
+      [needIds[1], third.keyId, JSON.stringify(third.publicKeyJwk), VENDOR]
+    ), /attestation_shape/, 'a vendor key always needs the vendor wallet signature');
+    await assert.rejects(db.pool.query(
+      `INSERT INTO need_release_keys (need_id, role, key_id, public_key_jwk, signer_address)
+       VALUES ($1, 'vendor', $2, $3::jsonb, $4)`,
+      [needIds[1], third.keyId, JSON.stringify(third.publicKeyJwk), VENDOR]
+    ), /attestation_shape/, 'a wallet_signature key without its signature is refused');
   });
 
   it('writes the charity half once, only for a linked donor-device gift', async () => {

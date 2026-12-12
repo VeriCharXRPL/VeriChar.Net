@@ -7,6 +7,9 @@
  *   npm run oracle:keys -- keygen --out ./my-release-key
  *   PARTY_SEED=sEd... npm run oracle:keys -- register --role vendor|charity --need <needId> \
  *     --public-key ./my-release-key/public-key.json [--api https://api.verichar.net]
+ * Charities do not use this tool: the Charity Portal keeps the charity key on the charity's
+ * device (non-extractable, unlocked with passcode / fingerprint / Face ID) and re-locks the
+ * half in the browser. relock below is only a fallback for a software charity key.
  *   PARTY_SEED=sEd... npm run oracle:keys -- relock --key ./my-release-key/private-key.jwk.json \
  *     --condition <condition> [--api https://api.verichar.net]          (charity only)
  *

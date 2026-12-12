@@ -107,7 +107,7 @@ describe('own-oracle auto-release engine', () => {
     clock += 22 * 86400 * 1000;
     const refundOpen = await engineWith().runOnce();
     assert.equal(refundOpen[0].outcome, 'failed_permanently');
-    assert.match(refundOpen[0].error, /refund window is open/);
+    assert.match(refundOpen[0].error, /refund window (is open|opens within)/);
     clock -= 22 * 86400 * 1000;
 
     queue = [{ ...gift, gift: { ...gift.gift, destination: donor.classicAddress } }];

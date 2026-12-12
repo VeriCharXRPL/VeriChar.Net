@@ -268,8 +268,11 @@ function buildXamanEscrowPayload(p = {}) {
   if (finishAfter !== undefined && (!Number.isInteger(finishAfter) || finishAfter >= cancelAfter || finishAfter <= nowRipple)) {
     fail('invalid_finish_after', 'finishAfter must be an integer in the future and before cancelAfter');
   }
-  if (destinationTag !== undefined && (!Number.isInteger(destinationTag) || destinationTag < 0 || destinationTag > 0xFFFFFFFF)) {
-    fail('invalid_destination_tag');
+  // Every gift carries a DestinationTag (UInt32, 1..4294967295): it names the need the gift
+  // is for. Tag 0 is refused because many wallets treat 0 as "no tag".
+  // https://xrpl.org/docs/concepts/transactions/source-and-destination-tags
+  if (!Number.isInteger(destinationTag) || destinationTag < 1 || destinationTag > 0xFFFFFFFF) {
+    fail('invalid_destination_tag', 'destinationTag is mandatory: an integer from 1 to 4294967295');
   }
   // X-4: when the destination's on-ledger flags are known (depositGating.readDestinationRequirements),
   // refuse an EscrowCreate that would fail with tecDST_TAG_NEEDED.
@@ -302,7 +305,7 @@ function buildXamanEscrowPayload(p = {}) {
     CancelAfter: cancelAfter,
   };
   if (finishAfter !== undefined) txjson.FinishAfter = finishAfter;
-  if (destinationTag !== undefined) txjson.DestinationTag = destinationTag;
+  txjson.DestinationTag = destinationTag;
   if (memo !== undefined) {
     if (!memo || typeof memo !== 'object') fail('invalid_memo');
     try {

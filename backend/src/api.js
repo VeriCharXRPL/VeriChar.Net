@@ -405,6 +405,7 @@ function createApiServer({
     xamanClient,
     now,
     donorPortalUrl: siblingPortalUrl(portalUrl, 'donate'),
+    charityAuth: handleCharityPortal,
   });
   const handleReviewer = createReviewerRoutes({
     sendJson,
@@ -618,11 +619,12 @@ function createApiServer({
         }
         params.nowMs = now();
         params.controlledAddresses = controlledAddresses;
-        // Validate everything offline first; the optional ledger read happens only for a
-        // well-formed request.
+        // Validate everything offline first; then always read the destination's on-ledger
+        // flags (lsfRequireDestTag, lsfDepositAuth) for a well-formed request. check_destination
+        // is still accepted for older clients but no longer turns the ledger check off.
         let payload = buildXamanEscrowPayload(params);
         let destinationChecks = { checked_on_ledger: false };
-        if (body.check_destination === true) {
+        {
           const lookup = await withTestnetClient(openTestnetClient, (client) => (
             readDestinationRequirements(client, params.destination)
           ));

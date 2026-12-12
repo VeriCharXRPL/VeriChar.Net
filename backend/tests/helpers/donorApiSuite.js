@@ -411,6 +411,61 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal(fakeClient.submitted.length, 1);
   });
 
+  it('charity portal: the charity key is device-bound (non-extractable, registered under the wallet sign-in), the half is posted from the browser, and release is automatic', async () => {
+    walletToken = await newWalletSession();
+    const need = await publishNeed({}, { keys: false });
+    const device = await kitLib.generateDeviceKeyPair(); // what charityDevice.setup() makes in the browser
+    await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', device.privateKey), 'the device key cannot be exported or copied');
+    const keysUrl = `/v1/custody/needs/${need.id}/release-keys`;
+    const deviceBody = { role: 'charity', publicKeyJwk: device.publicKeyJwk, keyProtection: 'device_webauthn' };
+    assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, keyProtection: 'software' } })).body.error, 'invalid_key_protection');
+    assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, role: 'vendor' } })).body.error, 'invalid_role', 'only the charity key comes from the portal');
+    assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, signature: 'AB' } })).body.error, 'unknown_field');
+    assert.equal((await call('POST', keysUrl, { token: 'nope', body: deviceBody })).status, 401);
+    const reg = await call('POST', keysUrl, { token: walletToken, body: deviceBody });
+    assert.equal(reg.status, 201, JSON.stringify(reg.body));
+    assert.deepEqual([reg.body.key.keyProtection, reg.body.key.attestation, reg.body.key.signerAddress, reg.body.key.signature],
+      ['device_webauthn', 'charity_wallet_session', charity.classicAddress, null]);
+    assert.equal((await call('POST', keysUrl, { token: walletToken, body: deviceBody })).status, 200, 'same key again is a no-op');
+    const v = await call('POST', keysUrl, { body: keyBody(need.id, 'vendor', vendorKey, vendor) });
+    assert.equal(v.status, 201, JSON.stringify(v.body));
+
+    const given = await give(need, { method: 'manual', account: donor.classicAddress },
+      await kitFor(need, { vendor: { publicKeyJwk: vendorKey.publicKeyJwk }, charity: { publicKeyJwk: device.publicKeyJwk } }));
+    assert.equal(given.status, 201, JSON.stringify(given.body));
+    const landed = landOnLedger(given.body.unsignedTx);
+    const linked = await call('POST', `/v1/donor/gifts/${given.body.gift.id}/finish`, { body: { txHash: landed.hash } });
+    assert.equal(linked.status, 201, JSON.stringify(linked.body));
+    const condition = given.kit.condition;
+    const kitUrl = `/v1/custody/release-kits/${condition}`;
+    clock += 2 * 3600_000;
+    walletToken = await newWalletSession();
+    const evidence = [{ kind: 'invoice', sha256: sha(`invoice-d-${condition}`) }, { kind: 'photo', sha256: sha(`photo-d-${condition}`) }];
+    const p = await call('POST', `/v1/deliveries/escrows/${linked.body.gift.escrowId}/proofs`, { body: { evidence, deliveredAt: new Date(clock - 3600_000).toISOString() } });
+    const vf = await call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { body: { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) } });
+    assert.equal(vf.status, 200, JSON.stringify(vf.body));
+    const d = await call('POST', `/v1/charity/deliveries/${vf.body.proof.id}/decision`, { token: walletToken, body: { decision: 'confirm' } });
+    const cf = await call('POST', `/v1/charity/deliveries/signatures/${d.body.requestId}/finish`, { token: walletToken, body: { requestSecret: d.body.requestSecret, signature: signStatement(d.body.statement, charity.seed) } });
+    assert.equal(cf.status, 200, JSON.stringify(cf.body));
+
+    // The charity's browser, after the device unlock, re-locks its half with the device key.
+    const kit = (await call('GET', kitUrl)).body;
+    assert.equal(kit.release.state, 'waiting_for_charity_half');
+    const half = await kitLib.relockCharityHalf({ kit, charityDeviceKey: { privateKey: device.privateKey, publicKeyJwk: device.publicKeyJwk }, vendorKey: { publicKeyJwk: vendorKey.publicKeyJwk } });
+    assert.equal((await call('POST', `${kitUrl}/charity-half`, { body: { half } })).body.error, 'charity_half_statement_invalid', 'without the wallet sign-in a signed statement is required');
+    assert.equal((await call('POST', `${kitUrl}/charity-half`, { token: walletToken, body: { half, publicKey: 'x' } })).body.error, 'unknown_field');
+    const posted = await call('POST', `${kitUrl}/charity-half`, { token: walletToken, body: { half } });
+    assert.deepEqual([posted.status, posted.body.release && posted.body.release.state], [201, 'ready'], JSON.stringify(posted.body));
+    assert.equal((await call('GET', kitUrl)).body.charityHalfStatement.attestation, 'charity_wallet_session');
+
+    const fakeClient = createFakeXrplClient(ledger, { closeTime: () => xrpl.unixTimeToRippleTime(clock) });
+    const engine = createReleaseEngine({ api: createHttpApi(base), client: fakeClient, wallet: vendor, vendorPrivateKeyJwk: vendorKey.privateKeyJwk });
+    const res = (await engine.runOnce()).find((r) => r.condition === condition);
+    assert.equal(res && res.outcome, 'released', 'EscrowFinish submitted automatically once the charity half arrived');
+    assert.ok(validateFulfillment(fakeClient.submitted.at(-1).Fulfillment, condition));
+    assert.equal((await call('GET', kitUrl)).body.release.state, 'released');
+  });
+
   it('gives with a Xaman sign request that Xaman submits from the donor app', async () => {
     const need = await publishNeed();
     const r = await give(need, { method: 'xaman' });
@@ -456,7 +511,7 @@ describe(`donor API (${label})`, { skip }, () => {
   it('tracks my gifts with the timeline and offers the refund only after the window opens', async () => {
     const mine = await call('GET', '/v1/donor/gifts?account=' + donor.classicAddress);
     assert.equal(mine.status, 200);
-    assert.equal(mine.body.gifts.length, 3);
+    assert.equal(mine.body.gifts.length, 4, "two released (signed half, device half), the manual gift, and the Xaman gift");
     const g = mine.body.gifts.find((x) => x.escrow.id === manualGift.escrowId);
     assert.equal(g.need.destinationTag, manualNeed.destinationTag);
     assert.equal(typeof g.need.charity.name, 'string');

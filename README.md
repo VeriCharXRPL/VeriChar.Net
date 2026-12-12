@@ -245,23 +245,14 @@ Who can see what:
 | Charity share / charity half | Only while making the kit | Encrypted; cannot open it | Opens its share, re-locks it to the vendor key | Opens the re-locked half | Encrypted |
 | Condition, sealed envelope, encrypted shares | Yes | Stored | Yes | Yes | Yes: `GET /v1/custody/release-kits/{condition}` |
 
-**Release keys (one pair per need and role).** The vendor and the charity each make their own key pair on their own machine and register only the public key for each need, signed by their XRPL wallet (the need's vendor address, or the charity's linked wallet). Registration is write-once, and the two keys must differ (R16):
+**Release keys (one per need and role).** The vault key is split 2-of-2: one half is encrypted to the vendor's key, the other to the verified charity's **device-bound** key.
 
-```sh
-npm run oracle:keys -- keygen --out ./my-release-key
-# -> private-key.jwk.json (mode 600; never leaves this machine) and public-key.json.
-PARTY_SEED=<testnet seed> npm run oracle:keys -- register --need <needId> --role vendor|charity \
-  --public-key ./my-release-key/public-key.json --api https://api.verichar.net
-```
+- **Charity (no crypto handling).** When the charity publishes a need in the Charity Portal, its browser turns on "release unlock" once per device: a platform WebAuthn credential (passcode, fingerprint or Face ID; user verification required) and a non-extractable Web Crypto P-256 key kept in that browser's IndexedDB. The portal registers only the public key for each open need, under the charity's wallet sign-in (`attestation: charity_wallet_session`, `keyProtection: device_webauthn`). The charity never sees, copies or pastes a key.
+- **Vendor.** The vendor makes its key with `npm run oracle:keys -- keygen --out ./my-release-key` and registers the public key with a statement signed by the need's vendor address (`PARTY_SEED=… npm run oracle:keys -- register --need <id> --role vendor --public-key ./my-release-key/public-key.json --api …`).
 
-Until both keys of a need are registered, giving to that need is paused (`givingPausedReason: "release_keys_not_registered"`; a start returns `409 release_keys_not_registered`). `GET /v1/custody/needs/{id}/release-keys` shows both public keys and fingerprints.
+Registration is write-once and the two keys must differ (R16). Until both keys of a need are registered, giving to that need is paused (`givingPausedReason: "release_keys_not_registered"`; a start returns `409 release_keys_not_registered`). `GET /v1/custody/needs/{id}/release-keys` shows both public keys, fingerprints and how each is protected.
 
-**Release is automatic (vendor delivers, charity confirms).** After the vendor proves delivery and the charity confirms it with its wallet, the charity's machine opens the charity share and re-locks it to the vendor's key (R35), then posts that ciphertext with a signed statement:
-
-```sh
-PARTY_SEED=<charity testnet seed> npm run oracle:keys -- relock --condition <condition> \
-  --key ./my-release-key/private-key.jwk.json --api https://api.verichar.net
-```
+**Release is automatic (vendor delivers, charity confirms).** The vendor submits its delivery proof. The charity confirms it in the portal with its wallet, then unlocks its device (passcode, fingerprint or Face ID): the browser opens the charity half with the device key and re-locks it to the vendor's key (R35), and posts only that ciphertext under the wallet sign-in. (A command-line fallback, `npm run oracle:keys -- relock`, exists for software keys; charities are never asked to use it.)
 
 The vendor runs the auto-release engine on its own machine. It polls `GET /v1/custody/release-queue?vendor=r…`, and for each gift in state `ready` it opens its share and the charity half, checks that the recovered fulfillment matches the escrow's condition and terms (R36), and submits `EscrowFinish` signed by the vendor's own wallet with the fulfillment fee (R37). It is idempotent (the validated ledger is the source of truth; an already closed escrow is never resubmitted) and backs off on errors (30 s doubling to 30 minutes, at most 8 attempts):
 
