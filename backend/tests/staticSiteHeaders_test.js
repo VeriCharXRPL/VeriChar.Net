@@ -3,16 +3,20 @@
 // Offline checks for the verichar.net static-site headers and deploy settings in
 // render.yaml, so a CSP edit cannot silently block a script, font, or frame the
 // public pages load, and the API build stays reproducible.
+// H3 (December 2026): CSP is per page with SHA-256 hashes of each inline script; these
+// tests recompute the hashes themselves, so a page edit without regenerating fails here.
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const pageSecurity = require('../scripts/update-page-security');
 
 const ROOT = path.join(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const renderYaml = read('render.yaml');
-const PAGES = ['index.html', 'enterprise.html', 'demo.html', 'charity.html', 'review.html', 'vendor.html', 'donate.html'];
+const PAGES = ['index.html', 'enterprise.html', 'demo.html', 'charity.html', 'review.html', 'vendor.html', 'donate.html', 'account.html'];
 
 /** Header rules of the static service: [{ path, name, value }]. */
 function staticHeaders() {
@@ -25,14 +29,29 @@ function staticHeaders() {
   }
   return rules;
 }
+const cspRules = () => staticHeaders().filter((h) => h.name === 'Content-Security-Policy');
+const pageConfig = (file) => pageSecurity.PAGES.find((p) => p.file === file);
 
-function cspDirectives() {
-  const csp = staticHeaders().find((h) => h.name === 'Content-Security-Policy');
-  assert.ok(csp, 'static site sets Content-Security-Policy');
+function cspDirectives(file) {
+  const cfg = pageConfig(file);
+  assert.ok(cfg, file + ' has a CSP entry in update-page-security.js');
+  const rule = cspRules().find((h) => h.path === cfg.paths[0]);
+  assert.ok(rule, file + ': render.yaml sets its Content-Security-Policy');
   const out = {};
-  for (const part of csp.value.split(';').map((p) => p.trim()).filter(Boolean)) {
+  for (const part of rule.value.split(';').map((p) => p.trim()).filter(Boolean)) {
     const [name, ...sources] = part.split(/\s+/);
     out[name] = sources;
+  }
+  return out;
+}
+
+/** Independent re-computation of the inline <script> hashes (not using the generator). */
+function expectedInlineHashes(html) {
+  const out = [];
+  for (const m of html.matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/gi)) {
+    const attrs = m[1] || '';
+    if (/\ssrc=/.test(attrs) || /type="application\/ld\+json"/.test(attrs)) continue;
+    out.push("'sha256-" + createHash('sha256').update(m[2]).digest('base64') + "'");
   }
   return out;
 }
@@ -40,40 +59,106 @@ function cspDirectives() {
 const origin = (url) => new URL(url).origin;
 
 describe('verichar.net static-site security headers (render.yaml)', () => {
-  it('sets CSP, HSTS, anti-framing, nosniff, Referrer-Policy and Permissions-Policy on every path', () => {
-    const byName = Object.fromEntries(staticHeaders().map((h) => [h.name, h]));
-    for (const name of ['Content-Security-Policy', 'Strict-Transport-Security', 'X-Frame-Options',
-      'X-Content-Type-Options', 'Referrer-Policy', 'Permissions-Policy']) {
+  it('sets HSTS, anti-framing, nosniff and Referrer-Policy on every path, and Permissions-Policy per page', () => {
+    const byName = Object.fromEntries(staticHeaders().filter((h) => h.path === '/*').map((h) => [h.name, h]));
+    for (const name of ['Strict-Transport-Security', 'X-Frame-Options', 'X-Content-Type-Options', 'Referrer-Policy']) {
       assert.ok(byName[name], name);
-      assert.equal(byName[name].path, '/*', name);
     }
+    assert.ok(!byName['Permissions-Policy'], 'no catch-all Permissions-Policy: it would overlap the per-page rules');
     assert.match(byName['Strict-Transport-Security'].value, /^max-age=31536000; includeSubDomains$/);
     assert.equal(byName['X-Frame-Options'].value, 'DENY');
     assert.equal(byName['X-Content-Type-Options'].value, 'nosniff');
     assert.equal(byName['Referrer-Policy'].value, 'strict-origin-when-cross-origin');
-    const pp = byName['Permissions-Policy'].value;
-    for (const feature of ['camera', 'microphone', 'geolocation', 'payment']) assert.match(pp, new RegExp(`${feature}=\\(\\)`));
-    // The YouTube embed delegates these; disabling them at the top level would break it.
-    for (const feature of ['autoplay', 'encrypted-media', 'fullscreen', 'picture-in-picture']) {
-      assert.doesNotMatch(pp, new RegExp(`${feature}=`), feature);
+    const pps = staticHeaders().filter((h) => h.name === 'Permissions-Policy');
+    const ppPaths = pps.map((h) => h.path);
+    assert.equal(new Set(ppPaths).size, ppPaths.length, 'one Permissions-Policy per path');
+    for (const page of pageSecurity.PAGES) {
+      const sensors = ['charity.html', 'vendor.html'].includes(page.file);
+      for (const p of page.paths) {
+        const rule = pps.find((h) => h.path === p);
+        assert.ok(rule, p);
+        const pp = rule.value;
+        for (const feature of ['microphone', 'payment']) assert.match(pp, new RegExp(feature + '=\\(\\)'), p);
+        // Only the signed-in vendor and charity pages may ask for the camera and live location.
+        for (const feature of ['camera', 'geolocation']) assert.match(pp, new RegExp(feature + (sensors ? '=\\(self\\)' : '=\\(\\)')), p + ' ' + feature);
+        // The YouTube embed delegates these; disabling them at the top level would break it.
+        for (const feature of ['autoplay', 'encrypted-media', 'fullscreen', 'picture-in-picture']) {
+          assert.doesNotMatch(pp, new RegExp(feature + '='), feature);
+        }
+      }
     }
   });
 
-  it('CSP locks framing, plugins and base/form targets', () => {
-    const d = cspDirectives();
-    assert.deepEqual(d['default-src'], ["'self'"]);
-    assert.deepEqual(d['frame-ancestors'], ["'none'"]);
-    assert.deepEqual(d['object-src'], ["'none'"]);
-    assert.deepEqual(d['base-uri'], ["'self'"]);
-    assert.deepEqual(d['form-action'], ["'self'"]);
-    assert.ok(!Object.values(d).flat().includes("'unsafe-eval'"));
-    assert.ok(!Object.values(d).flat().includes('*'));
+  it('H3: CSP is per page, never overlapping, and covers every HTML page', () => {
+    const rules = cspRules();
+    assert.ok(!rules.some((r) => r.path === '/*' || r.path === '/**/*'), 'no catch-all CSP rule (overlap behavior is undocumented)');
+    const paths = rules.map((r) => r.path);
+    assert.equal(new Set(paths).size, paths.length, 'each path has exactly one CSP rule');
+    const htmlFiles = fs.readdirSync(ROOT).filter((f) => f.endsWith('.html'));
+    for (const f of htmlFiles) {
+      const cfg = pageConfig(f);
+      assert.ok(cfg, f + ' is listed in update-page-security.js');
+      for (const p of cfg.paths) assert.ok(paths.includes(p), f + ' -> ' + p);
+    }
+    assert.deepEqual(pageSecurity.run({ check: true }), [], 'run: node backend/scripts/update-page-security.js');
+  });
+
+  it('H3: script-src is hash-based: no unsafe-inline, every inline script hashed, nothing else allowed', () => {
+    for (const cfg of pageSecurity.PAGES) {
+      const html = read(cfg.file);
+      const d = cspDirectives(cfg.file);
+      assert.ok(!d['script-src'].includes("'unsafe-inline'"), cfg.file + ': no unsafe-inline scripts');
+      assert.deepEqual(d['script-src-attr'], ["'none'"], cfg.file + ': no inline event handlers');
+      const hashes = expectedInlineHashes(html);
+      for (const h of hashes) assert.ok(d['script-src'].includes(h), cfg.file + ': inline script hash ' + h);
+      const extra = d['script-src'].filter((s) => s !== "'self'" && !hashes.includes(s));
+      for (const s of extra) assert.ok(['https://challenges.cloudflare.com', 'https://cdn.tailwindcss.com'].includes(s), cfg.file + ': unexpected script source ' + s);
+      assert.doesNotMatch(html, /\son[a-z]+="/, cfg.file + ': no inline event handler attributes');
+      // Every rule for this page carries the same value.
+      const values = new Set(cspRules().filter((r) => cfg.paths.includes(r.path)).map((r) => r.value));
+      assert.equal(values.size, 1, cfg.file);
+    }
+  });
+
+  it('H3: the Tailwind CDN runs only on the demo page (not on /donate or /charity)', () => {
+    for (const f of ['donate.html', 'charity.html', 'vendor.html', 'account.html', 'index.html']) {
+      assert.doesNotMatch(read(f), /cdn\.tailwindcss\.com/, f);
+      assert.ok(!cspDirectives(f)['script-src'].includes('https://cdn.tailwindcss.com'), f);
+    }
+    assert.ok(cspDirectives('demo.html')['script-src'].includes('https://cdn.tailwindcss.com'));
+    assert.ok(!cspDirectives('account.html')['script-src'].some((s) => s.startsWith("'sha256-")), 'account.html has no inline script at all');
+  });
+
+  it('CSP locks framing, plugins and base/form targets on every page', () => {
+    for (const cfg of pageSecurity.PAGES) {
+      const d = cspDirectives(cfg.file);
+      assert.deepEqual(d['default-src'], ["'self'"]);
+      assert.deepEqual(d['frame-ancestors'], ["'none'"]);
+      assert.deepEqual(d['object-src'], ["'none'"]);
+      assert.deepEqual(d['base-uri'], ["'self'"]);
+      assert.deepEqual(d['form-action'], ["'self'"]);
+      assert.ok(!Object.values(d).flat().includes("'unsafe-eval'"));
+      assert.ok(!Object.values(d).flat().includes('*'));
+    }
+  });
+
+  it('first-party scripts are pinned with Subresource Integrity that matches the published file', () => {
+    for (const cfg of pageSecurity.PAGES) {
+      const html = read(cfg.file);
+      for (const m of html.matchAll(/<script src="(\/assets\/[^"]+)"([^>]*)>/g)) {
+        const integrity = /integrity="(sha384-[A-Za-z0-9+/=]+)"/.exec(m[2]);
+        assert.ok(integrity, cfg.file + ': ' + m[1] + ' has SRI');
+        const source = pageSecurity.SRI_SOURCES[m[1]];
+        assert.ok(source, m[1] + ' has a known source');
+        assert.equal(integrity[1], 'sha384-' + createHash('sha384').update(fs.readFileSync(path.join(ROOT, source))).digest('base64'), cfg.file + ': ' + m[1]);
+      }
+    }
   });
 
   it('CSP allows every external script, stylesheet, font host, iframe and API the pages use', () => {
-    const d = cspDirectives();
     for (const page of PAGES) {
       const html = read(page);
+      const d = cspDirectives(page);
       for (const [, src] of html.matchAll(/<script[^>]+src="(https:[^"]+)"/g)) {
         assert.ok(d['script-src'].includes(origin(src)), `${page}: script ${src}`);
       }
@@ -90,17 +175,25 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
       for (const [, api] of html.matchAll(/name="verichar-api-base-url" content="(https:[^"]+)"/g)) {
         assert.ok(d['connect-src'].includes(origin(api)), `${page}: API ${api}`);
       }
-      if (/<script(?![^>]*\bsrc=)(?![^>]*application\/ld\+json)[^>]*>/.test(html)) {
-        assert.ok(d['script-src'].includes("'unsafe-inline'"), `${page}: inline script`);
+      if (/xumm|qrUrl/.test(html + (page === 'account.html' ? read('assets/verichar-account.js') : ''))) {
+        assert.ok(d['img-src'].includes('https://xumm.app'), page + ': Xaman QR image');
+        assert.ok(d['connect-src'].includes('wss://xumm.app') || page === 'account.html', page + ': Xaman status websocket');
       }
+      assert.ok(!d['script-src'].some((src) => /xumm|xaman/.test(src)), 'no third-party wallet script runs on verichar.net');
     }
-    // Turnstile needs its script host and its challenge iframe.
-    assert.ok(d['script-src'].includes('https://challenges.cloudflare.com'));
-    assert.ok(d['frame-src'].includes('https://challenges.cloudflare.com'));
-    // Xaman sign-in (charity.html): QR image and status websocket only; no Xaman script.
-    assert.ok(d['img-src'].includes('https://xumm.app'));
-    assert.ok(d['connect-src'].includes('wss://xumm.app'));
-    assert.ok(!d['script-src'].some((src) => /xumm|xaman/.test(src)), 'no third-party wallet script runs on verichar.net');
+    // Turnstile needs its script host and its challenge iframe (home page and Charity Portal).
+    for (const page of ['index.html', 'charity.html']) {
+      assert.ok(cspDirectives(page)['script-src'].includes('https://challenges.cloudflare.com'), page);
+      assert.ok(cspDirectives(page)['frame-src'].includes('https://challenges.cloudflare.com'), page);
+    }
+    assert.deepEqual(cspDirectives('donate.html')['frame-src'], ["'none'"]);
+  });
+
+  it('M2: the API is pinned to Testnet and account security is enforced in render.yaml', () => {
+    assert.match(renderYaml, /- key: NETWORK\n\s+value: testnet\n/);
+    assert.doesNotMatch(renderYaml, /- key: MAINNET_ENABLED/);
+    assert.match(renderYaml, /- key: ACCOUNT_SECURITY_ENFORCED\n\s+value: "true"\n/);
+    assert.match(renderYaml, /- key: SMS_PROVIDER\n\s+sync: false/);
   });
 
   it('keeps the reviewer workspace out of search engines and the sitemap', () => {
