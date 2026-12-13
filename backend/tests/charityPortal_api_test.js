@@ -14,6 +14,12 @@ const { signFromInput } = require('../src/signWalletProof');
 const DATA_KEY = Buffer.alloc(32, 7);
 const DAY = 86400 * 1000;
 
+// Change the first signature byte to a different value. Replacing it with a fixed '00'
+// left the signature valid whenever it already began with 00 (about 1 in 256 runs).
+function forgeSignature(signature) {
+  return (signature.slice(0, 2) === '00' ? '01' : '00') + signature.slice(2);
+}
+
 /** In-memory stand-in for applicationStore.js with the same methods the portal uses. */
 function createFakeApplicationStore() {
   const rows = new Map();
@@ -176,7 +182,7 @@ describe('charity portal API (in-memory stores)', () => {
   it('refuses bad proofs, replays, other domains, and secret fields', async () => {
     const proof = await proofFor(charityWallet);
     const forged = await call('POST', '/v1/charity/session', {
-      body: { ...proof, signature: signOwnershipChallenge(proof.challenge, charityWallet).signature.replace(/^../, '00') },
+      body: { ...proof, signature: forgeSignature(signOwnershipChallenge(proof.challenge, charityWallet).signature) },
     });
     assert.equal(forged.status, 401);
     assert.equal(forged.body.error, 'wallet_proof_failed');
