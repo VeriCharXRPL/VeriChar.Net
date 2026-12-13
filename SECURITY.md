@@ -4,7 +4,7 @@
 
 **Brianne Salato — Founder & Architect**
 
-VeriChar is an **XRPL Testnet prototype**. No real funds move, and Mainnet is disabled in source. We still treat security reports seriously, because the design is meant to carry real charitable funds after independent review.
+VeriChar is **in development on XRPL Testnet**, and Mainnet is disabled in source. We treat security reports seriously, because the design is meant to carry real charitable funds after independent review.
 
 **Not legal advice. Not a claim of legal immunity.** These controls reduce custody and fraud surface. They do not cancel statutes, contracts, or liability.
 
