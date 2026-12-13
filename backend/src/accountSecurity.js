@@ -3,7 +3,7 @@
 /**
  * Account security primitives (server side), December 2026 hardening pass. Pure functions,
  * Node crypto only, no I/O. Used by accountSecurityApi.js for every role: vendors, charities,
- * enterprise, donors.
+ * enterprise, donors, and (Phase 2, Testnet) licensed clinicians.
  *
  * ZERO CUSTODY / ZERO KNOWLEDGE (and Illinois BIPA, 740 ILCS 14):
  *   - The server never receives a passcode, a plaintext key, a vault data-encryption key, a
@@ -34,10 +34,14 @@ const { promisify } = require('node:util');
 // Async scrypt (libuv thread pool), so concurrent passcode checks never block the event loop.
 const scryptAsync = promisify(scrypt);
 
-const ACCOUNT_ROLES = Object.freeze(['vendor', 'charity', 'enterprise', 'donor']);
+const ACCOUNT_ROLES = Object.freeze(['vendor', 'charity', 'enterprise', 'donor', 'clinician']);
 // Mandatory passcode + 2-step verification (when ACCOUNT_SECURITY_ENFORCED=true, and always on
 // Mainnet) applies to these roles. Donor giving stays frictionless: a donor account is optional.
-const GATED_ROLES = Object.freeze(['charity', 'vendor', 'enterprise']);
+// Clinicians (Phase 2 care vouchers) are gated like vendors, and every care route requires the
+// full session regardless of ACCOUNT_SECURITY_ENFORCED (careApi.js). Their payee account
+// defaults to the 'bank_offramp' payout preference (their own licensed provider; no crypto
+// handling needed) and their release key lives in the hybrid ML-KEM-768 + P-256 key vault.
+const GATED_ROLES = Object.freeze(['charity', 'vendor', 'enterprise', 'clinician']);
 const secondFactorRequired = (role) => GATED_ROLES.includes(role);
 const SECOND_FACTORS = Object.freeze(['totp', 'email', 'sms']);
 const CLASSIC_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;

@@ -28,7 +28,7 @@ Out of scope: Render, Cloudflare, GitHub, and XRPL infrastructure themselves; Xa
 | `securityHeaders.js` | Security headers, sliding-window per-IP rate limiter, JSON depth cap | See section 5 |
 | `config.js` | XRPL WebSocket URL (Testnet hosts only, `wss:` only), API tokens, CORS origins | Refuses to start on any non-Testnet host |
 | `compliance.js` | The four product doors (accept donation, issue tax receipt, mark charity verified, submit ledger transaction), all closed, plus `mainnet: false` | Opening a door is a source change, never an env var |
-| `mainnetReadiness.js` | The 19-gate checklist; `ready_for_mainnet` only if every gate is verified | Read-only; opens nothing |
+| `mainnetReadiness.js` | The 29-gate checklist (19 core plus ten Phase 2 care-voucher counsel gates); `ready_for_mainnet` only if every gate is verified | Read-only; opens nothing |
 | `monitoring.js` | `GET /v1/monitoring/status` probes (booleans only), escrow-expiry watchdog, oracle-liveness and signer-list drift monitor, alert payload | Never reads a secret value into a response |
 | `runMonitoringWatch.js` | CLI for the watchdog and drift monitor (exit 0/2/3, 1 on error) | Read-only XRPL commands only |
 | `client.js` | XRPL client (Testnet), faucet helper for tests | |

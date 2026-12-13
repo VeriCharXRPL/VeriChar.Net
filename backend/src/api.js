@@ -85,6 +85,10 @@ const { createXamanClient, readXamanConfig } = require('./xamanSignIn');
 const { createEmailSender, deriveEmailKey, emailHash } = require('./emailLogin');
 const { createDefaultCharityPortalStore } = require('./charityPortalStore');
 const { createReviewerRoutes, createRegistryService } = require('./reviewerApi');
+// Phase 2 care vouchers (zero PHI, Testnet only; compliance.js careVouchersDoor).
+const { createCareRoutes, createCareGate } = require('./careApi');
+const { createPgCareStore, createMemoryCareStore } = require('./careStore');
+const { createNppesClient, createLeieLookup, getLeieStatus, createCareRegistryLookup } = require('./careScreening');
 const { createDefaultReviewStore } = require('./reviewStore');
 const { createRegistryLookup, getRegistryStatus, syncRegistryDatasets } = require('./registryDatasets');
 const { rescreenVerifiedCharities } = require('./charityRescreen');
@@ -222,7 +226,17 @@ function refuseProductDoor(response, action) {
   return sendJson(response, 403, { error: 'compliance_closed', action });
 }
 
+// Memoized per request: the care pre-hooks (careApi.js) read a body before the route that
+// owns it, so a second read returns the same parsed value instead of an empty stream.
+const BODY = Symbol('verichar.body');
 async function readBody(request) {
+  if (Object.prototype.hasOwnProperty.call(request, BODY)) return request[BODY];
+  const value = await readBodyOnce(request);
+  request[BODY] = value;
+  return value;
+}
+
+async function readBodyOnce(request) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -344,6 +358,25 @@ function defaultRegistryService(reviewStore, applicationDataKey) {
   });
 }
 
+/** Postgres-backed care gate: registry datasets + HHS-OIG LEIE + NPPES + state licenses. */
+function defaultCareGate(getPool, careStore, nppesClient, now) {
+  let lookup = null;
+  let careLookup = null;
+  let leie = null;
+  const ensure = () => {
+    if (!lookup) { lookup = createRegistryLookup(getPool()); careLookup = createCareRegistryLookup(getPool()); leie = createLeieLookup(getPool()); }
+  };
+  return createCareGate({
+    careStore, nppesClient, now,
+    getStatus: (nowMs) => getRegistryStatus(getPool(), nowMs),
+    getLeieStatus: (nowMs) => getLeieStatus(getPool(), nowMs),
+    screenAddresses: (a) => { ensure(); return lookup.screenAddresses(a); },
+    screenSamExclusions: (q) => { ensure(); return lookup.screenSamExclusions(q); },
+    screenOfacNames: (n) => { ensure(); return careLookup.screenOfacNames(n); },
+    screenLeie: (q) => { ensure(); return leie.screen(q); },
+  });
+}
+
 function createApiServer({
   tokenRecords = API_TOKENS,
   corsOrigins = API_CORS_ORIGINS,
@@ -396,6 +429,14 @@ function createApiServer({
   // Screening dataset freshness for enterprise audit stamps (registry_sync_runs on Postgres).
   getScreeningDatasets = (process.env.DATABASE_URL && typeof reviewStore.getPool === 'function')
     ? (nowMs) => getRegistryStatus(reviewStore.getPool(), nowMs) : null,
+  // Phase 2 care vouchers: store, fail-closed screening gate (null = every care route 503),
+  // CMS NPPES client, and the env read for the Testnet door (CARE_VOUCHERS_TESTNET).
+  careStore = (process.env.DATABASE_URL && typeof reviewStore.getPool === 'function')
+    ? createPgCareStore({ getPool: () => reviewStore.getPool() }) : createMemoryCareStore(),
+  nppesClient = createNppesClient(),
+  careScreeningGate = (process.env.DATABASE_URL && typeof reviewStore.getPool === 'function')
+    ? defaultCareGate(() => reviewStore.getPool(), careStore, nppesClient, now) : null,
+  careEnv = process.env,
 } = {}) {
   let accountDataKey = null;
   try {
@@ -491,6 +532,31 @@ function createApiServer({
     now,
   });
 
+  const handleCare = createCareRoutes({
+    sendJson,
+    readBody,
+    careStore,
+    portalStore: charityPortalStore,
+    deliveryStore,
+    donorStore,
+    resolveCharity,
+    charityAuth: handleCharityPortal,
+    shared: handleDeliveries.shared,
+    requireRoleSession: handleAccount.requireRoleSession,
+    requireFullSession: handleAccount.requireFullSession,
+    authenticateReviewer: (request) => authenticate(request, tokenRecords),
+    ledger: deliveryLedger,
+    codeHash,
+    vendorTrust,
+    careGate: careScreeningGate,
+    nppesClient,
+    applicationDataKey: accountDataKey,
+    controlledAddresses,
+    network: NETWORK,
+    env: careEnv,
+    now,
+  });
+
   // Every response, including errors, 204 preflights, and 429s, carries the security
   // headers. Rate limiting runs before any route; unexpected errors answer a generic 500.
   return http.createServer(async (request, response) => {
@@ -574,6 +640,11 @@ function createApiServer({
         return sendJson(response, 503, { error: 'application_service_unavailable' });
       }
     }
+
+    // Phase 2 care vouchers (zero PHI, Testnet only): /v1/care/*, /v1/clinician/*,
+    // /v1/reviewer/clinicians/*, plus care-need guards on the shared donor / custody /
+    // delivery / shipment routes (careApi.js). Answers true only when it handled the request.
+    if (await handleCare(request, response, url)) return undefined;
 
     // Vendor Portal v2 (Testnet): profile, plain-English analytics, UPS / USPS / FedEx tracking,
     // the carrier adapter hook, and the charity's carrier-delivered notices (vendorPortalApi.js).

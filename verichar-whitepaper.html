@@ -180,7 +180,7 @@ Founder &amp; Architect, VeriChar.Net</p>
 <p>This section records what has been built and verified as of December 5, 2026, grounded in this repository. It does not claim a live giving product, a Mainnet deployment, a legal determination, or any partnership. The public website and demonstration remain simulations. No real donations are accepted.
 The work is implemented as Testnet helpers, read-only APIs, and automated tests in this repository. <code>backend/src/config.js</code> uses one fail-closed <code>NETWORK</code> switch: <code>NETWORK</code> defaults to <code>testnet</code>, rejects unknown values, and refuses <code>NETWORK=mainnet</code> unless <code>MAINNET_ENABLED=true</code> is also set; the WebSocket URL must be on the active network's allowlist (<code>assertNetworkUrl</code>). The four product doors in <code>backend/src/compliance.js</code> — accepting donations, marking a charity verified as a product action, issuing tax receipts, and submitting ledger transactions as a product — remain closed in source and return <code>403 compliance_closed</code>. Opening one requires an edit to that file after counsel, not an environment variable. While <code>NETWORK</code> is <code>testnet</code>, every Mainnet API path returns <code>404 network_unavailable</code>. No endpoint accepts or returns a signing seed; <code>POST /v1/networks/testnet/credentials</code> returns <code>405</code>.</p>
 <h3 id="mainnet-readiness-checklist">Mainnet readiness checklist</h3>
-<p>The same 19-gate list is documented in <a href="MAINNET_READINESS.md"><code>MAINNET_READINESS.md</code></a> and served live at <code>GET /v1/mainnet/readiness</code> (<code>backend/src/mainnetReadiness.js</code>). A finished checklist does not switch anything on.</p>
+<p>The same 29-gate list (19 core gates plus the ten Phase 2 care-voucher counsel gates, added December 2026) is documented in <a href="MAINNET_READINESS.md"><code>MAINNET_READINESS.md</code></a> and served live at <code>GET /v1/mainnet/readiness</code> (<code>backend/src/mainnetReadiness.js</code>). A finished checklist does not switch anything on.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr>
@@ -197,8 +197,8 @@ The work is implemented as Testnet helpers, read-only APIs, and automated tests 
 </tr>
 <tr>
 <td>Pending sign-off</td>
-<td><strong>11</strong></td>
-<td>Every legal, audit, key-ceremony, penetration-test, incident-response review, sanctions-cadence, privacy, production-monitoring, oracle-partner, and founder-sign-off gate. Code cannot give itself these sign-offs.</td>
+<td><strong>21</strong></td>
+<td>Every legal, audit, key-ceremony, penetration-test, incident-response review, sanctions-cadence, privacy, production-monitoring, oracle-partner, and founder-sign-off gate (11), plus the ten Phase 2 care-voucher counsel gates. Code cannot give itself these sign-offs.</td>
 </tr>
 <tr>
 <td>Ready for Mainnet</td>
@@ -510,7 +510,7 @@ Proof before payment. Encoded integrity.</p>
 <tr>
 <td>Live? Audited? Scale?</td>
 <td>Path defined, waiting on an external party</td>
-<td>Testnet only. 8 of 19 readiness gates verified, 11 pending. No audit started. No vendor relationship claimed.</td>
+<td>Testnet only. 8 of 29 readiness gates verified, 21 pending. No audit started. No vendor relationship claimed.</td>
 </tr>
 </tbody>
 </table></div>

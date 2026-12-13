@@ -22,6 +22,8 @@ const { createPgVendorStore } = require('../src/vendorStore');
 const { vendorCorpApiSuite } = require('./helpers/vendorCorpApiSuite');
 
 const URL_ENV = process.env.CHARITY_PORTAL_TEST_DATABASE_URL;
+// Tracking numbers are sealed with keys derived from APPLICATION_DATA_KEY (migration 018).
+const TRACKING_DATA_KEY = Buffer.alloc(32, 9).toString('hex');
 const skip = !URL_ENV && 'set CHARITY_PORTAL_TEST_DATABASE_URL';
 
 async function freshSchema() {
@@ -49,7 +51,7 @@ vendorCorpApiSuite('Postgres', async () => {
     applicationStore,
     charityPortalStore: createPgCharityPortalStore({ pool: db.pool }),
     deliveryStore: createPgDeliveryStore({ pool: db.pool }),
-    vendorStore: createPgVendorStore({ pool: db.pool }),
+    vendorStore: createPgVendorStore({ pool: db.pool, applicationDataKey: TRACKING_DATA_KEY }),
     walletProofNonces: createPgNonceStore({ pool: db.pool }),
     verify: async (id, account) => {
       await applicationStore.review(id, 'in_review', 'reviewer-test');
@@ -72,7 +74,7 @@ describe('migration 015 and the Postgres vendor store', { skip }, () => {
   before(async () => {
     db = await freshSchema();
     await runMigrations({ pool: db.pool, log: () => {} }); // third run: still idempotent
-    store = createPgVendorStore({ pool: db.pool });
+    store = createPgVendorStore({ pool: db.pool, applicationDataKey: TRACKING_DATA_KEY });
     delivery = createPgDeliveryStore({ pool: db.pool });
     await db.pool.query(
       `INSERT INTO applications (id, kind, public_name, private_data, private_nonce, private_auth_tag, status)
@@ -216,9 +218,15 @@ describe('migration 015 and the Postgres vendor store', { skip }, () => {
     // Concurrent claims for one parcel: exactly one gift wins. (escrow2 holds fedex; race it against the delivered UPS gift's number.)
     const raced = await Promise.all([1, 2, 3].map(() => store.attachShipment({ escrowId: ids.escrow2, needId: ids.need2, vendorAddress: vendor, carrier: 'ups', trackingNumber: UPS }, NOW + 3)));
     assert.ok(raced.every((r) => r.conflict === 'tracking_number_in_use'));
-    // Database level, even for a write that skips the app: the index names the violation (23505).
+    // Database level, even for a write that skips the app. Since 018 a plaintext number is refused
+    // outright (zero plaintext at rest), and copying another gift's sealed parcel trips the
+    // (carrier, blind index) unique index (23505).
     await assert.rejects(db.pool.query(`UPDATE delivery_shipping_tracking SET carrier = 'ups', tracking_number = $2 WHERE escrow_id = $1`, [ids.escrow2, UPS]),
-      (e) => e.code === '23505' && e.constraint === 'delivery_shipping_tracking_carrier_tracking_uidx');
+      (e) => e.code === '23514');
+    await assert.rejects(db.pool.query(
+      `UPDATE delivery_shipping_tracking d SET carrier = s.carrier, tracking_blind_index = s.tracking_blind_index
+       FROM delivery_shipping_tracking s WHERE s.escrow_id = $2 AND d.escrow_id = $1`, [ids.escrow2, ids.escrow]),
+      (e) => e.code === '23505' && e.constraint === 'delivery_shipping_tracking_carrier_blind_uidx');
     assert.equal((await store.findShipmentsByTracking('UPS', UPS.toLowerCase())).length, 1, 'lookup is normalized like the index');
 
     // Website is https-only for new writes; the replay table accepts only 64-hex keys.
