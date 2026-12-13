@@ -41,6 +41,33 @@
  *       one conditional write: only while the account has no address and no other account of the
  *       same role holds that address (UNIQUE (role, address) backs this up on Postgres).
  *
+ * One-time contact codes and account deletion (migrations/021_account_deletion_and_auth_codes.sql, M4):
+ *   createContactCode({ id, purpose: 'signin' | 'attach', role, method, accountId?, newAccountId?, contactHashes,
+ *     contactEnc, codeHash, createdAt, expiresAt })   only HMACs and the sealed contact, never the code or contact
+ *   getContactCode(id) -> code | null
+ *   reserveContactCodeAttempt(id, { purpose, accountId?, maxAttempts }, nowMs) -> code | null
+ *       counts the try atomically while unconsumed, unexpired and under the cap (parallel guesses share it)
+ *   consumeContactCode(id, nowMs) -> code | null     only the first caller wins
+ *   countContactCodesSince(contactHash, sinceMs) -> n   send cap per contact, shared by every instance
+ *   pruneContactCodes(beforeMs) -> n                   deletes codes that expired before beforeMs
+ *   attachContact(id, { contactMethod, contactHash, contactEnc }, nowMs)
+ *       -> { account } | { conflict: 'account_not_found' | 'contact_already_attached' | 'contact_unavailable' }
+ *       adds an email / phone sign-in to a live account that has none (one per role + contact hash)
+ *   deleteAccount(id, { reason }, nowMs) -> { account, revokedSessions, revokedDevices } | null
+ *       ONE step (a single transaction on Postgres): erase every personal value (address, sign-in contact,
+ *       2-step email / phone, passcode verifier, authenticator secret, recovery codes), delete the vault and
+ *       every pending code, revoke every session and push device ('account_deleted'), set deleted_at.
+ *       A deleted account is never returned by getAccount / getAccountByContact and cannot sign in again.
+ *
+ * Wallet-signed challenges (migrations/022_wallet_challenges.sql, M5): sign-in, recovery reset and address link
+ * statements live in the store, not in process memory, so a restart or a second instance never loses one.
+ *   createWalletChallenge({ id, purpose: 'signin' | 'reset' | 'link', accountId?, statement, message, payloadUuid?,
+ *     secretHash?, createdAt, expiresAt })   secretHash is the SHA-256 hex of the Xaman request secret, never the secret
+ *   getWalletChallenge(id) -> challenge | null
+ *   consumeWalletChallenge(id, { purpose, accountId? }, nowMs) -> challenge | null
+ *       deletes the row while unexpired and bound to that purpose / account: single use, only the first caller wins
+ *   pruneWalletChallenges(beforeMs) -> n             deletes challenges that expired at or before beforeMs
+ *
  *   rotatePasscodeAndVault(accountId, { expectedPasscodeVerifier, passcodeVerifier, passcodeKdf,
  *     record, expectedVersion, keepSessionTokenHash }, nowMs)
  *     -> { account, vault, revokedSessions } | { conflict, currentVersion? }
@@ -77,8 +104,24 @@ function emptyAccount({ id, role, address = null, contactMethod = null, contactH
   for (const f of ACCOUNT_FIELDS) a[f] = null;
   a.failedPasscodeAttempts = 0;
   a.recoveryCodeHashes = [];
+  a.deletedAt = null;
+  a.deletionReason = null;
   return a;
 }
+const DELETION_REASONS = Object.freeze(['user_request']);
+function checkContactCode(rec) {
+  if (!['signin', 'attach'].includes(rec.purpose) || !['email', 'sms'].includes(rec.method)) throw new Error('invalid contact code');
+  if (!Array.isArray(rec.contactHashes) || rec.contactHashes.length < 1 || rec.contactHashes.length > 2) throw new Error('invalid contact code hashes');
+  if (rec.purpose === 'attach' ? !rec.accountId || rec.newAccountId : rec.accountId || !rec.newAccountId) throw new Error('invalid contact code target');
+}
+const WALLET_PURPOSES = Object.freeze(['signin', 'reset', 'link']);
+function checkWalletChallenge(rec) {
+  if (!WALLET_PURPOSES.includes(rec.purpose)) throw new Error('invalid wallet challenge purpose');
+  if ((rec.purpose === 'link') !== Boolean(rec.accountId)) throw new Error('invalid wallet challenge target');
+  if (!rec.statement || typeof rec.statement !== 'object' || typeof rec.message !== 'string') throw new Error('invalid wallet challenge statement');
+  if (rec.secretHash != null && !/^[0-9a-f]{64}$/.test(rec.secretHash)) throw new Error('invalid wallet challenge secret hash');
+}
+const MEMORY_WALLET_CHALLENGE_CAP = 2000;
 function checkPatch(patch) {
   for (const k of Object.keys(patch)) if (!ACCOUNT_FIELDS.includes(k)) throw new Error('unknown account field ' + k);
 }
@@ -90,8 +133,27 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
   const sessions = new Map();
   const otps = new Map();
   const vaults = new Map();
+  const contactCodes = new Map();
+  const walletChallenges = new Map();
   return {
     kind: 'memory',
+    async createWalletChallenge(rec) {
+      checkWalletChallenge(rec);
+      walletChallenges.set(rec.id, { accountId: null, payloadUuid: null, secretHash: null, ...clone(rec), createdAt: iso(rec.createdAt), expiresAt: iso(rec.expiresAt) });
+      while (walletChallenges.size > MEMORY_WALLET_CHALLENGE_CAP) walletChallenges.delete(walletChallenges.keys().next().value);
+    },
+    async getWalletChallenge(id) { return clone(walletChallenges.get(id) || null); },
+    async consumeWalletChallenge(id, { purpose, accountId = null }, nowMs = now()) {
+      const c = walletChallenges.get(id);
+      if (!c || c.purpose !== purpose || (c.accountId || null) !== (accountId || null) || Date.parse(c.expiresAt) <= nowMs) return null;
+      walletChallenges.delete(id);
+      return clone(c);
+    },
+    async pruneWalletChallenges(beforeMs) {
+      let n = 0;
+      for (const [id, c] of walletChallenges) if (Date.parse(c.expiresAt) <= beforeMs) { walletChallenges.delete(id); n += 1; }
+      return n;
+    },
     async getAccount(role, address) { const id = byRoleAddress.get(role + ':' + address); return id ? clone(accounts.get(id)) : null; },
     async getAccountById(id) { return clone(accounts.get(id) || null); },
     async createAccount(rec, nowMs = now()) {
@@ -125,6 +187,62 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       a.address = address; a.addressLinkedAt = iso(nowMs); a.updatedAt = iso(nowMs);
       byRoleAddress.set(key, a.id);
       return { account: clone(a) };
+    },
+    async attachContact(id, { contactMethod, contactHash, contactEnc }, nowMs = now()) {
+      // Synchronous body: the checks and the write run in one event-loop turn.
+      if (!contactHash || !['email', 'sms'].includes(contactMethod)) throw new Error('attach needs a method and a hash');
+      const a = accounts.get(id);
+      if (!a || a.deletedAt) return { conflict: 'account_not_found' };
+      if (a.contactHash) return { conflict: 'contact_already_attached' };
+      const key = a.role + ':' + contactMethod + ':' + contactHash;
+      if (byContact.has(key)) return { conflict: 'contact_unavailable' };
+      Object.assign(a, { contactMethod, contactHash, contactEnc: clone(contactEnc), contactVerifiedAt: iso(nowMs), updatedAt: iso(nowMs) });
+      byContact.set(key, a.id);
+      return { account: clone(a) };
+    },
+    async createContactCode(rec) {
+      checkContactCode(rec);
+      contactCodes.set(rec.id, { accountId: null, newAccountId: null, attempts: 0, consumedAt: null, ...clone(rec), contactHash: rec.contactHashes[0], createdAt: iso(rec.createdAt), expiresAt: iso(rec.expiresAt) });
+    },
+    async getContactCode(id) { return clone(contactCodes.get(id) || null); },
+    async reserveContactCodeAttempt(id, { purpose, accountId = null, maxAttempts }, nowMs = now()) {
+      const c = contactCodes.get(id);
+      if (!c || c.purpose !== purpose || (c.accountId || null) !== (accountId || null) || c.consumedAt || c.attempts >= maxAttempts || Date.parse(c.expiresAt) <= nowMs) return null;
+      c.attempts += 1;
+      return clone(c);
+    },
+    async consumeContactCode(id, nowMs = now()) { const c = contactCodes.get(id); if (!c || c.consumedAt) return null; c.consumedAt = iso(nowMs); return clone(c); },
+    async countContactCodesSince(contactHash, sinceMs) {
+      let n = 0;
+      for (const c of contactCodes.values()) if (c.contactHashes.includes(contactHash) && Date.parse(c.createdAt) >= sinceMs) n += 1;
+      return n;
+    },
+    async pruneContactCodes(beforeMs) {
+      let n = 0;
+      for (const [id, c] of contactCodes) if (Date.parse(c.expiresAt) < beforeMs) { contactCodes.delete(id); n += 1; }
+      return n;
+    },
+    async deleteAccount(accountId, { reason = 'user_request' } = {}, nowMs = now()) {
+      if (!DELETION_REASONS.includes(reason)) throw new Error('unknown deletion reason');
+      // Synchronous body: atomic in one event-loop turn. Push devices live in the push store (the API revokes them).
+      const a = accounts.get(accountId);
+      if (!a || a.deletedAt) return null;
+      const t = iso(nowMs);
+      if (a.address) byRoleAddress.delete(a.role + ':' + a.address);
+      if (a.contactHash) byContact.delete(a.role + ':' + a.contactMethod + ':' + a.contactHash);
+      for (const [id, c] of contactCodes) {
+        if (c.accountId === accountId || (a.contactHash && c.role === a.role && c.method === a.contactMethod && c.contactHashes.includes(a.contactHash))) contactCodes.delete(id);
+      }
+      for (const [id, o] of otps) if (o.accountId === accountId) otps.delete(id);
+      for (const [id, c] of walletChallenges) if (c.accountId === accountId) walletChallenges.delete(id);
+      vaults.delete(accountId);
+      a.address = null;
+      for (const f of IDENTITY_FIELDS) a[f] = null;
+      for (const f of ACCOUNT_FIELDS) a[f] = null;
+      Object.assign(a, { failedPasscodeAttempts: 0, recoveryCodeHashes: [], deletedAt: t, deletionReason: reason, updatedAt: t });
+      let revokedSessions = 0;
+      for (const s of sessions.values()) if (s.accountId === accountId && !s.revokedAt) { s.revokedAt = t; revokedSessions += 1; }
+      return { account: clone(a), revokedSessions, revokedDevices: 0 };
     },
     async updateAccount(id, patch, nowMs = now()) {
       checkPatch(patch);
@@ -246,7 +364,8 @@ function rotationConflict(storedVerifier, expectedVerifier, cur, record, expecte
 function accountFromRow(r) {
   const a = { id: r.account_id, role: r.role, address: r.address ?? null, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
     contactMethod: r.contact_method ?? null, contactHash: r.contact_hash ?? null, contactEnc: r.contact_enc ?? null,
-    contactVerifiedAt: iso(r.contact_verified_at), addressLinkedAt: iso(r.address_linked_at) };
+    contactVerifiedAt: iso(r.contact_verified_at), addressLinkedAt: iso(r.address_linked_at),
+    deletedAt: iso(r.deleted_at), deletionReason: r.deletion_reason ?? null };
   for (const f of ACCOUNT_FIELDS) {
     const v = r[COLUMN[f]];
     a[f] = TIME_FIELDS.has(f) ? iso(v) : (f === 'totpLastStep' && v != null ? Number(v) : v ?? null);
@@ -257,6 +376,11 @@ function accountFromRow(r) {
 }
 const sessionFromRow = (r) => (r ? { tokenHash: r.token_hash, accountId: r.account_id, passcodeOk: r.passcode_ok, secondFactorOk: r.second_factor_ok, steppedUpAt: iso(r.stepped_up_at), expiresAt: iso(r.expires_at), revokedAt: iso(r.revoked_at) } : null);
 const otpFromRow = (r) => (r ? { id: r.id, accountId: r.account_id, method: r.method, purpose: r.purpose, codeHash: r.code_hash, destinationEnc: r.destination_enc, destinationHash: r.destination_hash, attempts: Number(r.attempts), expiresAt: iso(r.expires_at), consumedAt: iso(r.consumed_at), createdAt: iso(r.created_at) } : null);
+const contactCodeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, role: r.role, method: r.method, accountId: r.account_id ?? null, newAccountId: r.new_account_id ?? null,
+  contactHashes: r.contact_hashes, contactHash: r.contact_hash, contactEnc: r.contact_enc, codeHash: r.code_hash, attempts: Number(r.attempts),
+  expiresAt: iso(r.expires_at), consumedAt: iso(r.consumed_at), createdAt: iso(r.created_at) } : null);
+const walletChallengeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, accountId: r.account_id ?? null, statement: r.statement, message: r.message,
+  payloadUuid: r.payload_uuid ?? null, secretHash: r.secret_hash ?? null, expiresAt: iso(r.expires_at), createdAt: iso(r.created_at) } : null);
 const vaultFromRow = (r) => (r ? { record: r.record, vaultVersion: Number(r.vault_version), keyVersion: Number(r.key_version), createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) } : null);
 
 function createPgAccountSecurityStore({ pool } = {}) {
@@ -268,14 +392,14 @@ function createPgAccountSecurityStore({ pool } = {}) {
   const q = (sql, params) => getPool().query(sql, params);
   return {
     kind: 'pg',
-    async getAccount(role, address) { const { rows } = await q('SELECT * FROM account_security WHERE role = $1 AND address = $2', [role, address]); return rows[0] ? accountFromRow(rows[0]) : null; },
+    async getAccount(role, address) { const { rows } = await q('SELECT * FROM account_security WHERE role = $1 AND address = $2 AND deleted_at IS NULL', [role, address]); return rows[0] ? accountFromRow(rows[0]) : null; },
     async getAccountById(id) { const { rows } = await q('SELECT * FROM account_security WHERE account_id = $1', [id]); return rows[0] ? accountFromRow(rows[0]) : null; },
     async createAccount(rec, nowMs = Date.now()) {
       await q('INSERT INTO account_security (account_id, role, address, created_at, updated_at) VALUES ($1, $2, $3, $4, $4) ON CONFLICT (role, address) DO NOTHING', [rec.id, rec.role, rec.address, iso(nowMs)]);
       return this.getAccount(rec.role, rec.address);
     },
     async getAccountByContact(role, method, contactHash) {
-      const { rows } = await q('SELECT * FROM account_security WHERE role = $1 AND contact_method = $2 AND contact_hash = $3', [role, method, contactHash]);
+      const { rows } = await q('SELECT * FROM account_security WHERE role = $1 AND contact_method = $2 AND contact_hash = $3 AND deleted_at IS NULL', [role, method, contactHash]);
       return rows[0] ? accountFromRow(rows[0]) : null;
     },
     async createContactAccount(rec, nowMs = Date.now()) {
@@ -290,11 +414,90 @@ function createPgAccountSecurityStore({ pool } = {}) {
       if (!cur) return { conflict: 'account_not_found' };
       if (cur.address) return { conflict: 'already_linked' };
       try {
-        const { rows } = await q('UPDATE account_security SET address = $2, address_linked_at = $3, updated_at = $3 WHERE account_id = $1 AND address IS NULL RETURNING *', [id, address, iso(nowMs)]);
+        const { rows } = await q('UPDATE account_security SET address = $2, address_linked_at = $3, updated_at = $3 WHERE account_id = $1 AND address IS NULL AND deleted_at IS NULL RETURNING *', [id, address, iso(nowMs)]);
         return rows[0] ? { account: accountFromRow(rows[0]) } : { conflict: 'already_linked' };
       } catch (e) {
         if (e && e.code === '23505') return { conflict: 'address_unavailable' }; // UNIQUE (role, address)
         throw e;
+      }
+    },
+    async attachContact(id, { contactMethod, contactHash, contactEnc }, nowMs = Date.now()) {
+      if (!contactHash || !['email', 'sms'].includes(contactMethod)) throw new Error('attach needs a method and a hash');
+      try {
+        const { rows } = await q('UPDATE account_security SET contact_method = $2, contact_hash = $3, contact_enc = $4::jsonb, contact_verified_at = $5, updated_at = $5 '
+          + 'WHERE account_id = $1 AND contact_hash IS NULL AND deleted_at IS NULL RETURNING *', [id, contactMethod, contactHash, JSON.stringify(contactEnc), iso(nowMs)]);
+        if (rows[0]) return { account: accountFromRow(rows[0]) };
+      } catch (e) {
+        if (e && e.code === '23505') return { conflict: 'contact_unavailable' }; // UNIQUE (role, contact_method, contact_hash)
+        throw e;
+      }
+      const cur = await this.getAccountById(id);
+      return { conflict: !cur || cur.deletedAt ? 'account_not_found' : 'contact_already_attached' };
+    },
+    async createContactCode(rec) {
+      checkContactCode(rec);
+      await q('INSERT INTO account_contact_codes (id, purpose, role, method, account_id, new_account_id, contact_hashes, contact_hash, contact_enc, code_hash, expires_at, created_at) '
+        + 'VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11, $12)',
+        [rec.id, rec.purpose, rec.role, rec.method, rec.accountId || null, rec.newAccountId || null, JSON.stringify(rec.contactHashes), rec.contactHashes[0],
+          JSON.stringify(rec.contactEnc), rec.codeHash, iso(rec.expiresAt), iso(rec.createdAt)]);
+    },
+    async getContactCode(id) { const { rows } = await q('SELECT * FROM account_contact_codes WHERE id = $1', [id]); return contactCodeFromRow(rows[0]); },
+    async reserveContactCodeAttempt(id, { purpose, accountId = null, maxAttempts }, nowMs = Date.now()) {
+      const { rows } = await q('UPDATE account_contact_codes SET attempts = attempts + 1 WHERE id = $1 AND purpose = $2 AND account_id IS NOT DISTINCT FROM $3::uuid '
+        + 'AND consumed_at IS NULL AND attempts < $4 AND expires_at > $5 RETURNING *', [id, purpose, accountId, maxAttempts, iso(nowMs)]);
+      return contactCodeFromRow(rows[0]);
+    },
+    async consumeContactCode(id, nowMs = Date.now()) {
+      const { rows } = await q('UPDATE account_contact_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING *', [id, iso(nowMs)]);
+      return contactCodeFromRow(rows[0]);
+    },
+    async countContactCodesSince(contactHash, sinceMs) {
+      const { rows } = await q('SELECT count(*)::int AS n FROM account_contact_codes WHERE contact_hashes ? $1::text AND created_at >= $2', [contactHash, iso(sinceMs)]);
+      return rows[0].n;
+    },
+    async pruneContactCodes(beforeMs) { const { rowCount } = await q('DELETE FROM account_contact_codes WHERE expires_at < $1', [iso(beforeMs)]); return rowCount; },
+    async createWalletChallenge(rec) {
+      checkWalletChallenge(rec);
+      await q('INSERT INTO account_wallet_challenges (id, purpose, account_id, statement, message, payload_uuid, secret_hash, expires_at, created_at) '
+        + 'VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)',
+        [rec.id, rec.purpose, rec.accountId || null, JSON.stringify(rec.statement), rec.message, rec.payloadUuid || null, rec.secretHash || null, iso(rec.expiresAt), iso(rec.createdAt)]);
+    },
+    async getWalletChallenge(id) { const { rows } = await q('SELECT * FROM account_wallet_challenges WHERE id = $1', [id]); return walletChallengeFromRow(rows[0]); },
+    async consumeWalletChallenge(id, { purpose, accountId = null }, nowMs = Date.now()) {
+      const { rows } = await q('DELETE FROM account_wallet_challenges WHERE id = $1 AND purpose = $2 AND account_id IS NOT DISTINCT FROM $3::uuid AND expires_at > $4 RETURNING *',
+        [id, purpose, accountId, iso(nowMs)]);
+      return walletChallengeFromRow(rows[0]);
+    },
+    async pruneWalletChallenges(beforeMs) { const { rowCount } = await q('DELETE FROM account_wallet_challenges WHERE expires_at <= $1', [iso(beforeMs)]); return rowCount; },
+    async deleteAccount(accountId, { reason = 'user_request' } = {}, nowMs = Date.now()) {
+      if (!DELETION_REASONS.includes(reason)) throw new Error('unknown deletion reason');
+      const client = await getPool().connect();
+      try {
+        await client.query('BEGIN');
+        const t = iso(nowMs);
+        const cur = await client.query('SELECT * FROM account_security WHERE account_id = $1 AND deleted_at IS NULL FOR UPDATE', [accountId]);
+        if (!cur.rows[0]) { await client.query('ROLLBACK'); return null; }
+        const before = accountFromRow(cur.rows[0]);
+        const s = await client.query('UPDATE account_sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [accountId, t]);
+        const d = await client.query("UPDATE mobile_push_devices SET token_status = 'revoked', status_reason = 'account_deleted', revoked_at = $2 WHERE account_id = $1 AND token_status = 'active'", [accountId, t]);
+        await client.query('DELETE FROM account_contact_codes WHERE account_id = $1', [accountId]);
+        if (before.contactHash) {
+          await client.query('DELETE FROM account_contact_codes WHERE role = $1 AND method = $2 AND contact_hashes ? $3::text', [before.role, before.contactMethod, before.contactHash]);
+        }
+        await client.query('DELETE FROM account_otp_challenges WHERE account_id = $1', [accountId]);
+        await client.query('DELETE FROM account_wallet_challenges WHERE account_id = $1', [accountId]);
+        await client.query('DELETE FROM account_key_vaults WHERE account_id = $1', [accountId]);
+        const nulls = ACCOUNT_FIELDS.filter((f) => !['failedPasscodeAttempts', 'recoveryCodeHashes'].includes(f)).map((f) => COLUMN[f] + ' = NULL');
+        const { rows } = await client.query('UPDATE account_security SET address = NULL, contact_method = NULL, contact_hash = NULL, contact_enc = NULL, contact_verified_at = NULL, address_linked_at = NULL, '
+          + nulls.join(', ') + ", failed_passcode_attempts = 0, recovery_code_hashes = '[]'::jsonb, deleted_at = $2, deletion_reason = $3, updated_at = $2 WHERE account_id = $1 RETURNING *",
+          [accountId, t, reason]);
+        await client.query('COMMIT');
+        return { account: accountFromRow(rows[0]), revokedSessions: s.rowCount, revokedDevices: d.rowCount };
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
       }
     },
     async updateAccount(id, patch, nowMs = Date.now()) {

@@ -53,6 +53,19 @@
  *   POST /v1/account/reset/contact     { confirm: 'ERASE', recoveryCode? }  (contact session)
  *        recovery for an account with no linked address: a recovery code is required once 2-step
  *        verification is on. A linked account recovers with its wallet (reset/challenge) only.
+ *   POST /v1/account/contact/attach/start  { method: 'email' | 'sms', email? | phone? }  (full + fresh session) -> 202 { challengeId, sentTo }
+ *   POST /v1/account/contact/attach/finish { challengeId, code }  (full session) -> 200 { attached: true, ... }
+ *        Mobile Companion M4: add an email / phone sign-in to an existing (wallet-first) account that has none,
+ *        so it never becomes a second account. The start answer is the same whether or not the contact is free
+ *        (no enumeration); a contact held by another account, or the one used for 2-step verification
+ *        (409 second_factor_must_differ), is refused. Codes for contact sign-in and attach are kept in the
+ *        store (migration 021: keyed hashes + sealed contact only), so they survive restarts and multi-instance deploys.
+ *   POST /v1/account/delete            { confirm: 'DELETE', authVerifier }  (full session) -> 200 { ok: true, deleted: true }
+ *        self-service account deletion (in the app and at https://verichar.net/account): the current passcode
+ *        (as its verifier) is re-checked, then in one step every session and push device is revoked, the vault,
+ *        sign-in contact, 2-step email / phone, passcode, authenticator, recovery codes, linked address and
+ *        pending codes are erased, and the account is marked deleted so it can never sign in again. VeriChar
+ *        never holds funds; public XRPL transaction records cannot be changed and are not affected.
  * Every route that moves or releases funds (requireFullSession / requireRoleSession) refuses an
  * account with no linked address (403 wallet_link_required), so nothing changes for them.
  *
@@ -108,11 +121,10 @@ function createAccountSecurityRoutes({
   now = Date.now,
   domain = 'verichar.net',
   production = false,
+  // Mobile push devices (mobilePushStore.js, M3): stopped with the session / account security that registered them.
+  pushDevices = null,
 }) {
   const limiter = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
-  const contactLimiter = createSlidingWindow({ windowMs: OTP_WINDOW_MS, now, maxKeys: 10_000 });
-  const challenges = new Map();
-  const contactChallenges = new Map();
   const secretKey = () => sec.deriveAccountSecurityKey(applicationDataKey);
   // Key rotation (APPLICATION_DATA_KEY_PREVIOUS, read-only): writes use secretKey(); opening a
   // sealed secret and checking a keyed hash also accept the previous key's derivation. A malformed
@@ -126,12 +138,25 @@ function createAccountSecurityRoutes({
   const hashKeys = () => { const k = secretKey(); const p = previousSecretKey(); return p ? [k, p] : [k]; };
   const err = (response, code, status = 400, extra = {}) => sendJson(response, status, { error: code, ...extra });
 
-  function prune(nowMs) {
-    for (const [id, c] of challenges) if (c.expiresAtMs <= nowMs) challenges.delete(id);
-    while (challenges.size > 2000) challenges.delete(challenges.keys().next().value);
-    for (const [id, c] of contactChallenges) if (c.expiresAtMs <= nowMs) contactChallenges.delete(id);
-    while (contactChallenges.size > 5000) contactChallenges.delete(contactChallenges.keys().next().value);
+  // Wallet-signed challenges (sign-in, reset, link) live in the store (migration 022), never in process memory,
+  // so a restart or a second instance cannot lose one. Only the SHA-256 of the Xaman request secret is kept.
+  async function saveChallenge(id, rec, nowMs) {
+    await store.pruneWalletChallenges(nowMs);
+    await store.createWalletChallenge({
+      id, purpose: rec.purpose, accountId: rec.accountId || null, statement: rec.statement, message: rec.message,
+      payloadUuid: rec.payloadUuid || null, secretHash: rec.secretHash ? rec.secretHash.toString('hex') : null,
+      createdAt: nowMs, expiresAt: rec.expiresAtMs,
+    });
   }
+  /** The unexpired challenge for this purpose (and account, for link), or null. Never consumes it. */
+  async function loadChallenge(challengeId, purpose, accountId = null) {
+    if (typeof challengeId !== 'string' || !UUID_RE.test(challengeId)) return null;
+    const c = await store.getWalletChallenge(challengeId.toLowerCase());
+    if (!c || c.purpose !== purpose || (c.accountId || null) !== (accountId || null) || Date.parse(c.expiresAt) <= now()) return null;
+    return { ...c, secretHash: c.secretHash ? Buffer.from(c.secretHash, 'hex') : null };
+  }
+  /** Single use, even across instances: only the first caller deletes the row. */
+  const consumeChallenge = async (challengeId, purpose, accountId = null) => Boolean(await store.consumeWalletChallenge(challengeId.toLowerCase(), { purpose, accountId }, now()));
 
   async function readSafeBody(request, response) {
     const body = await readBody(request);
@@ -140,6 +165,15 @@ function createAccountSecurityRoutes({
     return body;
   }
   const onlyFields = (body, allowed) => Object.keys(body).every((k) => allowed.includes(k));
+  // Stop pushes to this account's phones. Never blocks the security action itself: the push worker also
+  // refuses any phone whose registering session is revoked, so a failed write here still cannot leak a push.
+  async function stopPush(scope, key, reason) {
+    if (!pushDevices) return;
+    try {
+      if (scope === 'session') await pushDevices.revokeSessionDevices(key, reason, now());
+      else await pushDevices.revokeAccountDevices(key, reason, now());
+    } catch { console.error('Mobile push device revocation failed.'); }
+  }
 
   // ---------- sessions ----------
   function bearer(request, header = 'authorization') {
@@ -152,7 +186,8 @@ function createAccountSecurityRoutes({
     const s = await store.getSession(sha256(token));
     if (!s || s.revokedAt || Date.parse(s.expiresAt) <= now()) return null;
     const account = await store.getAccountById(s.accountId);
-    return account ? { session: s, account, tokenHash: sha256(token) } : null;
+    // A deleted account (POST /v1/account/delete) can never use a session again, even one not yet revoked.
+    return account && !account.deletedAt ? { session: s, account, tokenHash: sha256(token) } : null;
   }
   async function requireSession(request, response, level = 'wallet') {
     const ctx = await loadSession(bearer(request));
@@ -239,7 +274,6 @@ function createAccountSecurityRoutes({
     try { role = sec.normalizeRole(body.role); address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); }
     if (!limiter.hit(purpose + ':' + address, purpose === 'reset' ? 5 : 10).allowed) return err(response, 'rate_limited', 429);
     const nowMs = now();
-    prune(nowMs);
     const statement = {
       address, domain, expiresAt: new Date(nowMs + CHALLENGE_TTL_MS).toISOString(), issuedAt: new Date(nowMs).toISOString(),
       kind: purpose === 'reset' ? RESET_MEMO_TYPE : SIGNIN_MEMO_TYPE, network: NETWORK, nonce: randomBytes(16).toString('hex'), role, v: 1,
@@ -250,7 +284,7 @@ function createAccountSecurityRoutes({
     const out = { network: NETWORK, challengeId: id, statement, message: rec.message, messageHex: partyKeys.messageHex(statement), expiresAt: statement.expiresAt };
     const instruction = purpose === 'reset' ? 'Erase your VeriChar account security (vault, passcode, 2-step verification). This sends nothing and costs nothing.' : 'Sign in to VeriChar Account & Privacy Settings. This sends nothing and costs nothing.';
     if (!(await attachXaman(response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'account', id, 'https://' + domain + '/account') }))) return;
-    challenges.set(id, rec);
+    await saveChallenge(id, rec, nowMs);
     return sendJson(response, 201, out);
   }
 
@@ -302,11 +336,10 @@ function createAccountSecurityRoutes({
   async function handleFinish(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
-    prune(now());
-    const rec = typeof body.challengeId === 'string' ? challenges.get(body.challengeId) : null;
-    if (!rec || rec.purpose !== 'signin') return err(response, 'challenge_expired', 410);
+    const rec = await loadChallenge(body.challengeId, 'signin');
+    if (!rec) return err(response, 'challenge_expired', 410);
     if (!(await walletSigned(body, rec, response))) return;
-    if (!challenges.delete(body.challengeId)) return err(response, 'challenge_expired', 410); // single use, even under concurrency
+    if (!(await consumeChallenge(body.challengeId, 'signin'))) return err(response, 'challenge_expired', 410); // single use, even under concurrency
     const nowMs = now();
     const account = await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
     return sendJson(response, 201, { ...(await newSession(account, nowMs)), ...(await statusView(account)) });
@@ -323,60 +356,150 @@ function createAccountSecurityRoutes({
   }
   const unavailableNote = (method) => (method === 'sms' ? 'Text-message codes are not configured on this deployment; use email.' : 'Email codes are not configured on this deployment; use a phone number.');
 
+  /**
+   * One-time contact code (sign-in or attach), kept in the store (migration 021) so it survives a restart
+   * and works across instances. Only the keyed hashes and the sealed contact are stored. Returns the 202
+   * body, or null after answering.
+   */
+  async function issueContactCode(response, { purpose, role, method, destination, keys, hashes, accountId = null }) {
+    const nowMs = now();
+    await store.pruneContactCodes(nowMs - OTP_WINDOW_MS);
+    // Send cap per contact (current-key hash), shared by every instance.
+    if ((await store.countContactCodesSince(hashes[0], nowMs - OTP_WINDOW_MS)) >= OTP_SENDS_PER_WINDOW) { err(response, 'too_many_codes', 429); return null; }
+    const id = randomUUID();
+    const newAccountId = purpose === 'signin' ? randomUUID() : null;
+    const code = sec.generateOtp();
+    try { await deliverCode(method, destination, code); } catch { err(response, method + '_send_failed', 503); return null; }
+    await store.createContactCode({
+      id, purpose, role, method, accountId, newAccountId, contactHashes: hashes,
+      codeHash: sec.keyedHash(keys[0], contactCodeLabel(purpose, id), code),
+      contactEnc: sec.sealSecret(keys[0], destination, (accountId || newAccountId) + ':contact'),
+      createdAt: nowMs, expiresAt: nowMs + sec.OTP_TTL_MS,
+    });
+    return { challengeId: id, method, sentTo: method === 'email' ? sec.maskEmail(destination) : sec.maskPhone(destination), expiresAt: new Date(nowMs + sec.OTP_TTL_MS).toISOString() };
+  }
+  const contactCodeLabel = (purpose, id) => (purpose === 'attach' ? 'contact-attach-otp:' : 'contact-otp:') + id;
+  /** Check and consume a stored contact code: 5 tries, single use. Returns the code record, or null after answering. */
+  async function checkContactCode(response, body, { purpose, accountId = null }) {
+    const id = typeof body.challengeId === 'string' && UUID_RE.test(body.challengeId) ? body.challengeId.toLowerCase() : null;
+    if (!id) { err(response, 'code_expired', 410); return null; }
+    // Counted atomically BEFORE the check: parallel guesses share the 5-try cap.
+    const rec = await store.reserveContactCodeAttempt(id, { purpose, accountId, maxAttempts: sec.OTP_MAX_ATTEMPTS }, now());
+    if (!rec) {
+      const cur = await store.getContactCode(id);
+      const usable = cur && cur.purpose === purpose && (cur.accountId || null) === (accountId || null) && !cur.consumedAt && Date.parse(cur.expiresAt) > now();
+      // Out of tries: the code is burned (the next answer is code_expired), like a used code.
+      if (usable) { await store.consumeContactCode(id, now()); err(response, 'too_many_attempts', 429); } else err(response, 'code_expired', 410);
+      return null;
+    }
+    let keys; try { keys = hashKeys(); } catch (e) { err(response, e.code, e.status); return null; }
+    const ok = typeof body.code === 'string' && /^\d{6}$/.test(body.code)
+      && keys.some((k) => sec.safeEqualHex(sec.keyedHash(k, contactCodeLabel(purpose, id), body.code), rec.codeHash));
+    if (!ok) { err(response, 'invalid_code', 403); return null; }
+    const used = await store.consumeContactCode(id, now()); // single use, even under concurrency
+    if (!used) { err(response, 'code_expired', 410); return null; }
+    return used;
+  }
+  /** Normalize { method, email | phone }. Returns { method, destination }, or null after answering. */
+  function readContact(body, response) {
+    if (!CONTACT_METHODS.includes(body.method)) { err(response, 'invalid_method'); return null; }
+    if ((body.method === 'email' && body.phone !== undefined) || (body.method === 'sms' && body.email !== undefined)) { err(response, 'unknown_field'); return null; }
+    let destination;
+    try { destination = body.method === 'email' ? sec.normalizeEmailAddress(body.email) : sec.normalizePhone(body.phone); } catch (e) { err(response, e.code); return null; }
+    if (!(body.method === 'email' ? emailSender : smsSender)) { err(response, body.method + '_unavailable', 503, { note: unavailableNote(body.method) }); return null; }
+    return { method: body.method, destination };
+  }
+
   async function handleContactStart(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['role', 'method', 'email', 'phone'])) return err(response, 'unknown_field');
     if (!CONTACT_ROLES.includes(body.role)) return err(response, 'invalid_role');
-    if (!CONTACT_METHODS.includes(body.method)) return err(response, 'invalid_method');
-    if ((body.method === 'email' && body.phone !== undefined) || (body.method === 'sms' && body.email !== undefined)) return err(response, 'unknown_field');
-    let destination;
-    try { destination = body.method === 'email' ? sec.normalizeEmailAddress(body.email) : sec.normalizePhone(body.phone); } catch (e) { return err(response, e.code); }
-    const method = body.method;
-    if (!(method === 'email' ? emailSender : smsSender)) return err(response, method + '_unavailable', 503, { note: unavailableNote(method) });
+    const c = readContact(body, response); if (!c) return;
+    const { method, destination } = c;
     let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
     if (!limiter.hit('contact:all', 600).allowed) return err(response, 'rate_limited', 429);
     const hashes = keys.map((k) => sec.keyedHash(k, contactLabel(method), destination));
-    if (!contactLimiter.hit('contact:' + hashes[0], OTP_SENDS_PER_WINDOW).allowed) return err(response, 'too_many_codes', 429);
-    const nowMs = now();
-    prune(nowMs);
-    const id = randomUUID();
-    const newAccountId = randomUUID();
-    const code = sec.generateOtp();
-    try { await deliverCode(method, destination, code); } catch { return err(response, method + '_send_failed', 503); }
     // Only hashes and the sealed contact are held; the raw contact is never kept or logged.
-    contactChallenges.set(id, {
-      role: body.role, method, hashes, newAccountId, attempts: 0, expiresAtMs: nowMs + sec.OTP_TTL_MS,
-      codeHash: sec.keyedHash(keys[0], 'contact-otp:' + id, code),
-      contactEnc: sec.sealSecret(keys[0], destination, newAccountId + ':contact'),
-    });
+    const out = await issueContactCode(response, { purpose: 'signin', role: body.role, method, destination, keys, hashes }); if (!out) return;
     // Same answer for a new and an existing account: nothing here says whether one exists.
-    return sendJson(response, 202, {
-      challengeId: id, method, sentTo: method === 'email' ? sec.maskEmail(destination) : sec.maskPhone(destination),
-      expiresAt: new Date(nowMs + sec.OTP_TTL_MS).toISOString(), note: 'Enter the 6-digit code we sent. The same code signs you up or signs you in.',
-    });
+    return sendJson(response, 202, { ...out, note: 'Enter the 6-digit code we sent. The same code signs you up or signs you in.' });
   }
   async function handleContactFinish(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'code'])) return err(response, 'unknown_field');
-    prune(now());
-    const id = typeof body.challengeId === 'string' && UUID_RE.test(body.challengeId) ? body.challengeId.toLowerCase() : null;
-    const rec = id ? contactChallenges.get(id) : null;
-    if (!rec) return err(response, 'code_expired', 410);
-    // Counted synchronously BEFORE the check: parallel guesses share the 5-try cap.
-    if (rec.attempts >= sec.OTP_MAX_ATTEMPTS) { contactChallenges.delete(id); return err(response, 'too_many_attempts', 429); }
-    rec.attempts += 1;
-    let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
-    const ok = typeof body.code === 'string' && /^\d{6}$/.test(body.code)
-      && keys.some((k) => sec.safeEqualHex(sec.keyedHash(k, 'contact-otp:' + id, body.code), rec.codeHash));
-    if (!ok) return err(response, 'invalid_code', 403);
-    if (!contactChallenges.delete(id)) return err(response, 'code_expired', 410); // single use
+    const rec = await checkContactCode(response, body, { purpose: 'signin' }); if (!rec) return;
     const nowMs = now();
     let account = null;
-    for (const h of rec.hashes) { account = await store.getAccountByContact(rec.role, rec.method, h); if (account) break; }
+    for (const h of rec.contactHashes) { account = await store.getAccountByContact(rec.role, rec.method, h); if (account) break; }
     if (!account) {
-      account = await store.createContactAccount({ id: rec.newAccountId, role: rec.role, contactMethod: rec.method, contactHash: rec.hashes[0], contactEnc: rec.contactEnc }, nowMs);
+      account = await store.createContactAccount({ id: rec.newAccountId, role: rec.role, contactMethod: rec.method, contactHash: rec.contactHashes[0], contactEnc: rec.contactEnc }, nowMs);
     }
     return sendJson(response, 201, { ...(await newSession(account, nowMs)), ...(await statusView(account)) });
+  }
+
+  // ---------- add an email / phone sign-in to an existing (wallet-first) account ----------
+  async function handleAttachStart(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['method', 'email', 'phone'])) return err(response, 'unknown_field');
+    const a = ctx.account;
+    if (!CONTACT_ROLES.includes(a.role)) return err(response, 'invalid_role');
+    if (a.contactHash) return err(response, 'contact_already_attached', 409);
+    if (!stepUpFresh(ctx.session)) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
+    const c = readContact(body, response); if (!c) return;
+    const { method, destination } = c;
+    let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
+    // Sign-in and 2-step verification must stay independent: not the email / phone used for 2-step codes.
+    const twoStepHash = method === 'email' ? (a.emailVerifiedAt && a.emailHash) : (a.phoneVerifiedAt && a.phoneHash);
+    if (twoStepHash && keys.some((k) => sec.safeEqualHex(sec.keyedHash(k, method, destination), twoStepHash))) {
+      return err(response, 'second_factor_must_differ', 409, { note: 'Use a different email or phone than the one you use for 2-step verification.' });
+    }
+    if (!limiter.hit('attach:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
+    const hashes = keys.map((k) => sec.keyedHash(k, contactLabel(method), destination));
+    // Same answer whether or not another account already uses this contact (no enumeration).
+    const out = await issueContactCode(response, { purpose: 'attach', role: a.role, method, destination, keys, hashes, accountId: a.id }); if (!out) return;
+    return sendJson(response, 202, { ...out, note: 'Enter the 6-digit code we sent to add this sign-in to your account.' });
+  }
+  async function handleAttachFinish(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['challengeId', 'code'])) return err(response, 'unknown_field');
+    const a = ctx.account;
+    if (a.contactHash) return err(response, 'contact_already_attached', 409);
+    const rec = await checkContactCode(response, body, { purpose: 'attach', accountId: a.id }); if (!rec) return;
+    const unavailable = () => err(response, 'contact_unavailable', 409, { note: 'This email or phone cannot be added to this account. Use a different one.' });
+    for (const h of rec.contactHashes) { const other = await store.getAccountByContact(rec.role, rec.method, h); if (other && other.id !== a.id) return unavailable(); }
+    const out = await store.attachContact(a.id, { contactMethod: rec.method, contactHash: rec.contactHashes[0], contactEnc: rec.contactEnc }, now());
+    if (out.conflict === 'contact_unavailable') return unavailable();
+    if (out.conflict) return err(response, out.conflict, out.conflict === 'account_not_found' ? 404 : 409);
+    return sendJson(response, 200, { attached: true, ...(await statusView(out.account)) });
+  }
+
+  // ---------- self-service account deletion (app and https://verichar.net/account) ----------
+  async function handleAccountDelete(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['confirm', 'authVerifier'])) return err(response, 'unknown_field');
+    if (body.confirm !== 'DELETE') return err(response, 'confirmation_required', 400, { note: 'Send confirm: "DELETE" with your current passcode check. Deleting your account cannot be undone.' });
+    const a = ctx.account;
+    // Fail closed: deletion always needs a fresh check of the current passcode.
+    if (!a.passcodeVerifier) return err(response, 'passcode_verification_required', 403);
+    if (body.authVerifier === undefined) return err(response, 'passcode_confirmation_required', 403);
+    try { sec.validateAuthVerifier(body.authVerifier); } catch (e) { return err(response, e.code); }
+    if (!limiter.hit('delete:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
+    const nowMs = now();
+    const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
+    if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
+    if (!(await sec.verifierMatches(body.authVerifier, a.passcodeVerifier))) {
+      if (slot.lockedUntil) { await stopPush('account', a.id, 'account_locked'); return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }); }
+      return err(response, 'passcode_incorrect', 403);
+    }
+    await store.clearPasscodeFailures(a.id, nowMs);
+    const out = await store.deleteAccount(a.id, { reason: 'user_request' }, nowMs);
+    if (!out) return err(response, 'account_session_required', 401);
+    // Postgres revokes the push devices in the same transaction; this also covers a separate push store.
+    await stopPush('account', a.id, 'account_deleted');
+    return sendJson(response, 200, { ok: true, deleted: true });
   }
 
   // ---------- deferred wallet linking (only when funds move or a release needs a signature) ----------
@@ -392,7 +515,6 @@ function createAccountSecurityRoutes({
     if (!limiter.hit('link:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
     if (await store.getAccount(a.role, address)) return err(response, 'address_unavailable', 409);
     const nowMs = now();
-    prune(nowMs);
     const statement = {
       account: a.id, address, domain, effect: LINK_EFFECT, expiresAt: new Date(nowMs + CHALLENGE_TTL_MS).toISOString(), issuedAt: new Date(nowMs).toISOString(),
       kind: LINK_MEMO_TYPE, network: NETWORK, nonce: randomBytes(16).toString('hex'), role: a.role, v: 1,
@@ -402,18 +524,17 @@ function createAccountSecurityRoutes({
     const out = { network: NETWORK, challengeId: id, statement, message: rec.message, messageHex: partyKeys.messageHex(statement), expiresAt: statement.expiresAt };
     const instruction = 'Link this account to VeriChar. This sends nothing and costs nothing.';
     if (!(await attachXaman(response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'link', id, 'https://' + domain + '/account') }))) return;
-    challenges.set(id, rec);
+    await saveChallenge(id, rec, nowMs);
     return sendJson(response, 201, out);
   }
   async function handleLinkFinish(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
-    prune(now());
-    const rec = typeof body.challengeId === 'string' ? challenges.get(body.challengeId) : null;
-    if (!rec || rec.purpose !== 'link' || rec.accountId !== ctx.account.id) return err(response, 'challenge_expired', 410);
+    const rec = await loadChallenge(body.challengeId, 'link', ctx.account.id);
+    if (!rec) return err(response, 'challenge_expired', 410);
     if (!(await walletSigned(body, rec, response))) return;
-    if (!challenges.delete(body.challengeId)) return err(response, 'challenge_expired', 410);
+    if (!(await consumeChallenge(body.challengeId, 'link', ctx.account.id))) return err(response, 'challenge_expired', 410);
     const out = await store.linkAddress(ctx.account.id, rec.statement.address, now());
     if (out.conflict) return err(response, out.conflict, out.conflict === 'account_not_found' ? 404 : 409);
     return sendJson(response, 200, { linked: true, ...(await statusView(out.account)) });
@@ -439,6 +560,7 @@ function createAccountSecurityRoutes({
       if (!consumed) return err(response, 'invalid_code', 403);
     }
     const account = await store.resetAccount(a.id, nowMs);
+    await stopPush('account', a.id, 'account_reset');
     return sendJson(response, 200, { reset: true, ...(await newSession(account, nowMs)), ...(await statusView(account)) });
   }
 
@@ -447,16 +569,16 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'confirm', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
     if (body.confirm !== 'ERASE') return err(response, 'confirmation_required', 400, { note: 'Send confirm: "ERASE". This erases your encrypted key vault, passcode and 2-step verification.' });
-    prune(now());
-    const rec = typeof body.challengeId === 'string' ? challenges.get(body.challengeId) : null;
-    if (!rec || rec.purpose !== 'reset') return err(response, 'challenge_expired', 410);
+    const rec = await loadChallenge(body.challengeId, 'reset');
+    if (!rec) return err(response, 'challenge_expired', 410);
     if (!(await walletSigned(body, rec, response))) return;
-    if (!challenges.delete(body.challengeId)) return err(response, 'challenge_expired', 410);
+    if (!(await consumeChallenge(body.challengeId, 'reset'))) return err(response, 'challenge_expired', 410);
     const nowMs = now();
     const existing = await store.getAccount(rec.statement.role, rec.statement.address);
     const account = existing
       ? await store.resetAccount(existing.id, nowMs)
       : await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
+    if (existing) await stopPush('account', existing.id, 'account_reset');
     return sendJson(response, 200, { reset: true, ...(await newSession(account, nowMs)), ...(await statusView(account)) });
   }
 
@@ -481,6 +603,7 @@ function createAccountSecurityRoutes({
     await store.updateSession(ctx.tokenHash, { passcodeOk: true, ...(ctx.session.secondFactorOk ? { steppedUpAt: nowMs } : {}) });
     // A changed passcode signs out every other session of this account.
     const revokedSessions = changing ? await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs) : 0;
+    if (changing) await stopPush('account', a.id, 'passcode_rotated');
     return sendJson(response, 200, { ...(await statusView(await store.getAccountById(a.id))), revokedSessions });
   }
   /**
@@ -511,7 +634,8 @@ function createAccountSecurityRoutes({
     const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
     if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
     if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) {
-      return slot.lockedUntil ? err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }) : err(response, 'passcode_incorrect', 403);
+      if (slot.lockedUntil) { await stopPush('account', a.id, 'account_locked'); return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }); }
+      return err(response, 'passcode_incorrect', 403);
     }
     await store.clearPasscodeFailures(a.id, nowMs);
     if (body.authVerifier === body.currentAuthVerifier) return err(response, 'passcode_unchanged');
@@ -523,7 +647,7 @@ function createAccountSecurityRoutes({
       expectedVersion: body.expectedVersion,
       keepSessionTokenHash: ctx.tokenHash,
     }, nowMs);
-    if (!out.conflict) await store.updateSession(ctx.tokenHash, { steppedUpAt: nowMs });
+    if (!out.conflict) { await store.updateSession(ctx.tokenHash, { steppedUpAt: nowMs }); await stopPush('account', a.id, 'passcode_rotated'); }
     if (out.conflict) {
       const status = out.conflict === 'vault_not_found' || out.conflict === 'account_not_found' ? 404 : 409;
       return err(response, out.conflict, status, out.currentVersion !== undefined ? { currentVersion: out.currentVersion } : {});
@@ -549,7 +673,8 @@ function createAccountSecurityRoutes({
     const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
     if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
     if (!(await sec.verifierMatches(body.authVerifier, a.passcodeVerifier))) {
-      return slot.lockedUntil ? err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }) : err(response, 'passcode_incorrect', 403);
+      if (slot.lockedUntil) { await stopPush('account', a.id, 'account_locked'); return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }); }
+      return err(response, 'passcode_incorrect', 403);
     }
     await store.clearPasscodeFailures(a.id, nowMs);
     // On a full session, re-checking the passcode is a step-up.
@@ -745,7 +870,7 @@ function createAccountSecurityRoutes({
 
   async function handleLogout(request, response) {
     const token = bearer(request);
-    if (token) await store.revokeSession(sha256(token), now());
+    if (token) { await store.revokeSession(sha256(token), now()); await stopPush('session', sha256(token), 'logout'); }
     return sendJson(response, 200, { signedOut: true });
   }
 
@@ -773,6 +898,9 @@ function createAccountSecurityRoutes({
     'POST /v1/account/session/logout': handleLogout,
     'POST /v1/account/contact/start': handleContactStart,
     'POST /v1/account/contact/finish': handleContactFinish,
+    'POST /v1/account/contact/attach/start': handleAttachStart,
+    'POST /v1/account/contact/attach/finish': handleAttachFinish,
+    'POST /v1/account/delete': handleAccountDelete,
     'POST /v1/account/reset/contact': handleContactReset,
     'POST /v1/account/wallet/link/challenge': handleLinkChallenge,
     'POST /v1/account/wallet/link/finish': handleLinkFinish,
@@ -799,6 +927,7 @@ function createAccountSecurityRoutes({
     return true;
   }
   handleAccount.requireFullSession = requireFullSession;
+  handleAccount.requireSession = requireSession;
   handleAccount.requireRoleSession = requireRoleSession;
   handleAccount.production = production;
   return handleAccount;
