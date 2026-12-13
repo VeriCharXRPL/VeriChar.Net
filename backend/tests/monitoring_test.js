@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  POLICY, configPresence, createXrplProbe, evaluateOperationalStatus,
+  POLICY, classifyRpcNetwork, configPresence, createXrplProbe, evaluateOperationalStatus,
 } = require('../src/monitoring');
 const { createApiServer } = require('../src/api');
 const { connectClient } = require('../src/client');
@@ -56,7 +56,7 @@ describe('monitoring: evaluateOperationalStatus', () => {
     assert.equal(body.guardrails.compliance_mainnet_closed, true);
     assert.equal(body.guardrails.product_doors, '403 compliance_closed');
     assert.equal(body.guardrails.signing_seed_endpoints, 'none');
-    assert.ok(body.warnings.some((w) => w.startsWith('mainnet_not_ready: 21 '))); // 11 operations + 10 care counsel gates
+    assert.ok(body.warnings.some((w) => w.startsWith('mainnet_not_ready: 26 '))); // 16 core (11 operations + 5 Goods legal) + 10 care counsel gates
     assertNoSecretValues(body);
   });
 
@@ -120,6 +120,97 @@ describe('monitoring: evaluateOperationalStatus', () => {
     assert.equal(empty.api_tokens, false);
     assert.equal(empty.vendor_oracle_registry, false);
     assert.equal(empty.vendor_pod_trusted_receivers, false);
+  });
+});
+
+describe('monitoring: active network is dynamic (testnet vs mainnet), fail-closed on mismatch', () => {
+  const { CLOSED } = require('../src/compliance');
+  const TESTNET_RPC = 'wss://s.altnet.rippletest.net:51233';
+  const MAINNET_RPC = 'wss://xrplcluster.com';
+  const evaluate = (extra) => evaluateOperationalStatus({
+    env: SECRETS, applicationStore: healthyStore, xrplProbe: okProbe, now: () => NOW, ...extra,
+  });
+
+  it('classifies RPC URLs by the config.js allowlists and never trusts ws:, credentials, or unknown hosts', () => {
+    assert.equal(classifyRpcNetwork(TESTNET_RPC), 'testnet');
+    assert.equal(classifyRpcNetwork('wss://clio.altnet.rippletest.net/'), 'testnet');
+    assert.equal(classifyRpcNetwork(MAINNET_RPC), 'mainnet');
+    assert.equal(classifyRpcNetwork('wss://s1.ripple.com/'), 'mainnet');
+    for (const bad of ['ws://xrplcluster.com', 'wss://user:pass@xrplcluster.com', 'wss://devnet.xrpl-labs.com', 'not a url', '', undefined]) {
+      assert.equal(classifyRpcNetwork(bad), 'unknown', String(bad));
+    }
+  });
+
+  it('active network = testnet with a healthy Testnet RPC: 200 ok, reports testnet', async () => {
+    for (const extra of [{}, { network: 'testnet' }, { env: { ...SECRETS, NETWORK: 'testnet', XRPL_WS_URL: TESTNET_RPC } }]) {
+      const { httpStatus, body } = await evaluate(extra);
+      assert.equal(httpStatus, 200);
+      assert.equal(body.status, 'ok');
+      assert.deepEqual(body.degraded_by, []);
+      assert.deepEqual(body.checks.network, { status: 'ok', active_network: 'testnet', rpc_network: 'testnet' });
+      assert.equal(body.checks.xrpl_testnet.validated_ledger, 130774);
+      assert.equal(body.checks.xrpl.network, 'testnet');
+      assert.equal(body.checks.xrpl.validated_ledger, 130774);
+    }
+  });
+
+  it('active network = mainnet (injected) with a healthy Mainnet RPC: 200 ok, reports mainnet, no network_not_testnet', async () => {
+    for (const extra of [
+      { network: 'mainnet' },
+      { network: 'mainnet', xrplWsUrl: 'wss://s2.ripple.com/' },
+      { env: { ...SECRETS, NETWORK: 'mainnet' } },
+      { env: { ...SECRETS, NETWORK: 'mainnet', XRPL_WS_URL: MAINNET_RPC } },
+    ]) {
+      const { httpStatus, body } = await evaluate(extra);
+      assert.equal(httpStatus, 200, JSON.stringify(body.degraded_by));
+      assert.equal(body.status, 'ok');
+      assert.deepEqual(body.degraded_by, []);
+      assert.deepEqual(body.checks.network, { status: 'ok', active_network: 'mainnet', rpc_network: 'mainnet' });
+      assert.equal(body.checks.xrpl.network, 'mainnet');
+      // Reporting Mainnet health never opens Mainnet: guardrails still say closed.
+      assert.equal(body.guardrails.mainnet_enabled, false);
+      assert.equal(body.guardrails.compliance_mainnet_closed, true);
+      assertNoSecretValues(body);
+    }
+    assert.equal(CLOSED.mainnet, false);
+  });
+
+  it('network/RPC mismatch is degraded (503), fail-closed, and never echoes the RPC URL', async () => {
+    const cases = [
+      [{ network: 'testnet', xrplWsUrl: MAINNET_RPC }, 'testnet', 'xrpl_rpc_not_testnet', 'mainnet'],
+      [{ env: { ...SECRETS, NETWORK: 'testnet', XRPL_WS_URL: 'wss://s1.ripple.com' } }, 'testnet', 'xrpl_rpc_not_testnet', 'mainnet'],
+      [{ network: 'mainnet', xrplWsUrl: TESTNET_RPC }, 'mainnet', 'xrpl_rpc_not_mainnet', 'testnet'],
+      [{ env: { ...SECRETS, NETWORK: 'mainnet', XRPL_WS_URL: TESTNET_RPC } }, 'mainnet', 'xrpl_rpc_not_mainnet', 'testnet'],
+      [{ network: 'mainnet', xrplWsUrl: 'ws://xrplcluster.com' }, 'mainnet', 'xrpl_rpc_not_mainnet', 'unknown'],
+      [{ network: 'mainnet', xrplWsUrl: 'wss://rpc.example.invalid/secret-path' }, 'mainnet', 'xrpl_rpc_not_mainnet', 'unknown'],
+      [{ network: 'devnet' }, 'unknown', 'network_unknown', 'unknown'],
+    ];
+    for (const [extra, reported, reason, rpc] of cases) {
+      const { httpStatus, body } = await evaluate(extra);
+      assert.equal(httpStatus, 503, JSON.stringify(extra));
+      assert.equal(body.status, 'degraded');
+      assert.ok(body.degraded_by.includes(reason), JSON.stringify(extra) + ' -> ' + body.degraded_by);
+      assert.equal(body.checks.network.status, 'unavailable');
+      assert.equal(body.checks.network.active_network, reported);
+      assert.equal(body.checks.network.rpc_network, rpc);
+      const text = JSON.stringify(body);
+      assert.ok(!text.includes('secret-path') && !text.includes('wss://') && !text.includes('ws://'));
+    }
+  });
+
+  it('an unreachable RPC is degraded (503) on either network, with a network-truthful reason', async () => {
+    const down = async () => ({ status: 'unavailable', validated_ledger: null, server_state: null });
+    const t = await evaluate({ xrplProbe: down });
+    assert.equal(t.httpStatus, 503);
+    assert.ok(t.body.degraded_by.includes('xrpl_testnet_unavailable'));
+    const m = await evaluate({ network: 'mainnet', xrplProbe: down });
+    assert.equal(m.httpStatus, 503);
+    assert.equal(m.body.checks.network.active_network, 'mainnet');
+    assert.ok(m.body.degraded_by.includes('xrpl_mainnet_unavailable'));
+    assert.ok(!m.body.degraded_by.includes('network_not_testnet'));
+    const probe = createXrplProbe({ openTestnetClient: async () => { throw new Error('ETIMEDOUT'); } });
+    const viaProbe = await evaluate({ network: 'mainnet', xrplProbe: probe });
+    assert.equal(viaProbe.httpStatus, 503);
   });
 });
 
@@ -270,7 +361,7 @@ describe('Mainnet readiness stays honest about the new operations work', () => {
     }
     const readiness = evaluateMainnetReadiness();
     assert.equal(readiness.ready_for_mainnet, false);
-    assert.equal(readiness.summary.pending_signoff, 21); // 11 operations + 10 care counsel gates (pending_signoff)
+    assert.equal(readiness.summary.pending_signoff, 26); // 16 core (11 operations + 5 Goods legal) + 10 care counsel gates (pending_signoff)
   });
 
   it('ships the incident runbook and the legal and audit briefing', () => {
@@ -288,5 +379,43 @@ describe('monitoring on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const result = await probe();
     assert.equal(result.status, 'ok', JSON.stringify(result));
     assert.ok(Number.isSafeInteger(result.validated_ledger) && result.validated_ledger > 0);
+  });
+});
+
+describe('monitoring: dedicated Mainnet RPC (Wave 5 pre-QA)', () => {
+  const DEDICATED = 'wss://mainnet-rpc.example-provider.com/v1/dedicated-rpc-token-sentinel';
+  const evaluate = (extra) => evaluateOperationalStatus({
+    env: SECRETS, applicationStore: healthyStore, xrplProbe: okProbe, now: () => NOW, ...extra,
+  });
+
+  it('classifies the configured dedicated Mainnet host as mainnet, and only when wss: and without credentials', () => {
+    assert.equal(classifyRpcNetwork(DEDICATED, DEDICATED), 'mainnet');
+    assert.equal(classifyRpcNetwork('wss://mainnet-rpc.example-provider.com/other', { host: 'mainnet-rpc.example-provider.com' }), 'mainnet');
+    assert.equal(classifyRpcNetwork(DEDICATED), 'unknown', 'no dedicated endpoint configured: unknown');
+    assert.equal(classifyRpcNetwork(DEDICATED, 'ws://mainnet-rpc.example-provider.com'), 'unknown', 'an invalid dedicated value is ignored');
+    assert.equal(classifyRpcNetwork('ws://mainnet-rpc.example-provider.com', DEDICATED), 'unknown');
+    assert.equal(classifyRpcNetwork('wss://user:pass@mainnet-rpc.example-provider.com', DEDICATED), 'unknown');
+    assert.equal(classifyRpcNetwork('wss://other.example-provider.com', DEDICATED), 'unknown');
+    assert.equal(classifyRpcNetwork('wss://s.altnet.rippletest.net:51233', DEDICATED), 'testnet');
+  });
+
+  it('Mainnet process on XRPL_MAINNET_DEDICATED_WSS_URL: 200 ok, active_network and rpc_network mainnet', async () => {
+    for (const extra of [
+      { env: { ...SECRETS, NETWORK: 'mainnet', XRPL_MAINNET_DEDICATED_WSS_URL: DEDICATED, XRPL_WS_URL: DEDICATED } },
+      { env: { ...SECRETS, NETWORK: 'mainnet', XRPL_MAINNET_DEDICATED_WSS_URL: DEDICATED }, network: 'mainnet', xrplWsUrl: DEDICATED },
+    ]) {
+      const { httpStatus, body } = await evaluate(extra);
+      assert.equal(httpStatus, 200, JSON.stringify(body.degraded_by));
+      assert.equal(body.status, 'ok');
+      assert.deepEqual(body.degraded_by, []);
+      assert.deepEqual(body.checks.network, { status: 'ok', active_network: 'mainnet', rpc_network: 'mainnet' });
+      assert.equal(body.guardrails.compliance_mainnet_closed, true);
+      const text = JSON.stringify(body);
+      assert.ok(!text.includes('dedicated-rpc-token-sentinel') && !text.includes('example-provider'));
+    }
+    // A Testnet process pointed at the dedicated Mainnet host is still a mismatch (degraded).
+    const t = await evaluate({ env: { ...SECRETS, NETWORK: 'testnet', XRPL_MAINNET_DEDICATED_WSS_URL: DEDICATED, XRPL_WS_URL: DEDICATED } });
+    assert.equal(t.httpStatus, 503);
+    assert.ok(t.body.degraded_by.includes('xrpl_rpc_not_testnet'));
   });
 });

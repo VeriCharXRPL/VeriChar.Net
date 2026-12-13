@@ -60,7 +60,7 @@ const {
 } = require('./charityPortal');
 const { verifyOwnershipProof } = require('./walletProof');
 const { assertNoSecretKeys } = require('./auditMemo');
-const { decryptPrivateData, encryptPrivateData, getApplicationDataKey } = require('./applicationData');
+const { decryptPrivateData, encryptPrivateData, getApplicationDataKey, getPreviousApplicationDataKey } = require('./applicationData');
 const { normalizeEin } = require('./irsRegistry');
 const { createSlidingWindow } = require('./securityHeaders');
 const xaman = require('./xamanSignIn');
@@ -131,6 +131,7 @@ function createCharityPortalRoutes({
   portalStore,
   walletProofNonces,
   applicationDataKey,
+  previousApplicationDataKey,
   now,
   controlledAddresses = new Set(),
   resolveCharity = null,
@@ -142,9 +143,27 @@ function createCharityPortalRoutes({
 }) {
   const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
 
+  /**
+   * Current keys (every write) plus, during an APPLICATION_DATA_KEY rotation, the READ-ONLY previous
+   * key's blind-index keys (APPLICATION_DATA_KEY_PREVIOUS): rows indexed before the rotation are
+   * still found, and their private data still opens. A malformed previous key throws (fail closed).
+   */
   function keys() {
     const dataKey = getApplicationDataKey(applicationDataKey);
-    return { dataKey, linkKey: deriveWalletLinkKey(dataKey), emailKey: emailLogin.deriveEmailKey(dataKey) };
+    const previousDataKey = getPreviousApplicationDataKey(previousApplicationDataKey, dataKey);
+    return {
+      dataKey,
+      linkKey: deriveWalletLinkKey(dataKey),
+      emailKey: emailLogin.deriveEmailKey(dataKey),
+      previous: previousDataKey
+        ? { dataKey: previousDataKey, linkKey: deriveWalletLinkKey(previousDataKey), emailKey: emailLogin.deriveEmailKey(previousDataKey) }
+        : null,
+    };
+  }
+
+  /** Decrypt a row's private data: current key first, then the previous key during a rotation. */
+  function openPrivate(record, key) {
+    return decryptPrivateData(record, key, previousApplicationDataKey);
   }
 
   function methodNotAllowed(response, allow) {
@@ -196,18 +215,24 @@ function createCharityPortalRoutes({
   }
 
   /** Find charity applications linked to (ein, address), backfilling older rows. */
-  async function findLinkedApplications(linkKey, dataKey, ein, address) {
+  async function findLinkedApplications(linkKey, dataKey, ein, address, previousLinkKey = null) {
     const target = walletLinkHash(linkKey, ein, address);
     if (!target) return [];
     const found = await applicationStore.findCharitiesByWalletLink(target);
     if (found.length > 0) return found;
+    if (previousLinkKey) {
+      // Rotation: rows linked under the previous key are still found (never re-keyed in place).
+      const previousTarget = walletLinkHash(previousLinkKey, ein, address);
+      const foundPrevious = previousTarget ? await applicationStore.findCharitiesByWalletLink(previousTarget) : [];
+      if (foundPrevious.length > 0) return foundPrevious;
+    }
     // Rows created before wallet links existed: decrypt once, store the link, match.
     const legacy = await applicationStore.listCharitiesWithoutWalletLink(500);
     const matches = [];
     for (const row of legacy) {
       let privateData;
       try {
-        privateData = decryptPrivateData(row, dataKey);
+        privateData = openPrivate(row, dataKey);
       } catch {
         continue;
       }
@@ -221,17 +246,22 @@ function createCharityPortalRoutes({
   }
 
   /** Find charity applications whose contact email matches, backfilling older rows. */
-  async function findApplicationsByEmail(emailKey, dataKey, email) {
+  async function findApplicationsByEmail(emailKey, dataKey, email, previousEmailKey = null) {
     const target = emailLogin.emailHash(emailKey, email);
     if (!target) return [];
     const found = await applicationStore.findCharitiesByEmailHash(target);
     if (found.length > 0) return found;
+    if (previousEmailKey) {
+      const previousTarget = emailLogin.emailHash(previousEmailKey, email);
+      const foundPrevious = previousTarget ? await applicationStore.findCharitiesByEmailHash(previousTarget) : [];
+      if (foundPrevious.length > 0) return foundPrevious;
+    }
     const legacy = await applicationStore.listCharitiesWithoutEmailHash(500);
     const matches = [];
     for (const row of legacy) {
       let privateData;
       try {
-        privateData = decryptPrivateData(row, dataKey);
+        privateData = openPrivate(row, dataKey);
       } catch {
         continue;
       }
@@ -279,10 +309,10 @@ function createCharityPortalRoutes({
 
   /** The charity application linked to (ein, address) after a wallet proof, or null. */
   async function linkedApplicationFor(portalKeys, ein, address) {
-    const linked = await findLinkedApplications(portalKeys.linkKey, portalKeys.dataKey, ein, address);
+    const linked = await findLinkedApplications(portalKeys.linkKey, portalKeys.dataKey, ein, address, portalKeys.previous && portalKeys.previous.linkKey);
     const application = chooseLinkedApplication(linked);
     if (!application) return null;
-    const privateData = decryptPrivateData(application, portalKeys.dataKey);
+    const privateData = openPrivate(application, portalKeys.dataKey);
     // Fail closed: the proven wallet and EIN must belong to one charity application.
     if (toClassicAddress(privateData.xrplAccount) !== address || privateData.taxId !== ein) return null;
     return { application, privateData };
@@ -308,7 +338,7 @@ function createCharityPortalRoutes({
       sendJson(response, 401, { error: 'session_expired_or_invalid' });
       return null;
     }
-    const privateData = decryptPrivateData(application, keys().dataKey);
+    const privateData = openPrivate(application, keys().dataKey);
     // The application's own wallet must still be the one that signed in.
     if (toClassicAddress(privateData.xrplAccount) !== session.address) {
       sendJson(response, 401, { error: 'session_expired_or_invalid' });
@@ -504,7 +534,7 @@ function createCharityPortalRoutes({
     let ein;
     let linked;
     try {
-      ein = decryptPrivateData(
+      ein = openPrivate(
         { private_data: record.ein.data, private_nonce: record.ein.nonce, private_auth_tag: record.ein.authTag },
         portalKeys.dataKey
       ).ein;
@@ -564,11 +594,11 @@ function createCharityPortalRoutes({
     const recent = await portalStore.countEmailCodes(hash, nowMs - emailLogin.CODE_WINDOW_SECONDS * 1000);
     // Same answer whether or not the email is registered or the per-email limit is hit.
     if (recent >= emailLogin.MAX_CODES_PER_WINDOW) return sendJson(response, 202, EMAIL_START_ANSWER);
-    const application = chooseLinkedApplication(await findApplicationsByEmail(portalKeys.emailKey, portalKeys.dataKey, email));
+    const application = chooseLinkedApplication(await findApplicationsByEmail(portalKeys.emailKey, portalKeys.dataKey, email, portalKeys.previous && portalKeys.previous.emailKey));
     if (!application) return sendJson(response, 202, EMAIL_START_ANSWER);
     let organizationName = '';
     try {
-      organizationName = decryptPrivateData(application, portalKeys.dataKey).organizationName || '';
+      organizationName = openPrivate(application, portalKeys.dataKey).organizationName || '';
     } catch {
       organizationName = '';
     }
@@ -614,7 +644,7 @@ function createCharityPortalRoutes({
     const application = attempt.applicationId ? await loadApplication(attempt.applicationId) : null;
     let privateData = null;
     try {
-      if (application) privateData = decryptPrivateData(application, portalKeys.dataKey);
+      if (application) privateData = openPrivate(application, portalKeys.dataKey);
     } catch {
       privateData = null;
     }
