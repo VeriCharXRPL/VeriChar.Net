@@ -526,7 +526,25 @@ describe('Mainnet preflight: database (injected read-only query)', () => {
     const latest = find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_security.contact_hash' }).query }), 'db_migrations_applied');
     assert.equal(latest.status, 'fail');
     assert.match(latest.detail, /contact_hash/);
-    assert.match(latest.detail, /including latest 019/);
+    // Mobile Companion M3 (020), M4 (021) and M5 (022) are still checked; M6's 023 is now the latest migration.
+    const push = find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'mobile_push_deliveries' }).query }), 'db_migrations_applied');
+    assert.equal(push.status, 'fail');
+    assert.match(push.detail, /mobile_push_deliveries/);
+    assert.doesNotMatch(push.detail, /including latest/);
+    const codes = find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_contact_codes' }).query }), 'db_migrations_applied');
+    assert.equal(codes.status, 'fail');
+    assert.match(codes.detail, /account_contact_codes/);
+    assert.doesNotMatch(codes.detail, /including latest/);
+    const wallet = find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_wallet_challenges' }).query }), 'db_migrations_applied');
+    assert.equal(wallet.status, 'fail');
+    assert.match(wallet.detail, /account_wallet_challenges/);
+    assert.doesNotMatch(wallet.detail, /including latest/);
+    const usd = find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'charity_needs.amount_usd_cents' }).query }), 'db_migrations_applied');
+    assert.equal(usd.status, 'fail');
+    assert.match(usd.detail, /amount_usd_cents/);
+    assert.match(usd.detail, /including latest 023/);
+    assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_wallet_challenges_expiry_idx' }).query }), 'db_migrations_applied').status, 'fail');
+    assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_security.deleted_at' }).query }), 'db_migrations_applied').status, 'fail');
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'carrier_webhook_replays' }).query }), 'db_migrations_applied').status, 'fail');
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'vendor_profiles' }).query }), 'db_migrations_applied').status, 'fail');
   });
