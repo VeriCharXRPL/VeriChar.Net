@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>VeriChar: Verifiable Charity Giving on the XRP Ledger</title>
-<meta name="description" content="VeriChar is a Testnet prototype for verifiable charity giving on the XRP Ledger: proof of delivery before payment, 0% platform fee, never holds funds.">
+<title>VeriChar — Verifiable Charity On-Chain | XRPL Conditional Escrow Infrastructure</title>
+<meta name="description" content="VeriChar is non-custodial XRPL conditional escrow infrastructure for verifiable charity giving: 0% platform fee, 501(c)(3) verification, and release only on verified delivery.">
 <link rel="canonical" href="https://verichar.net/">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VeriChar">
-<meta property="og:title" content="VeriChar: Verifiable Charity Giving on the XRP Ledger">
-<meta property="og:description" content="VeriChar is a Testnet prototype for verifiable charity giving on the XRP Ledger: proof of delivery before payment, 0% platform fee, never holds funds.">
+<meta property="og:title" content="VeriChar — Verifiable Charity On-Chain | XRPL Conditional Escrow Infrastructure">
+<meta property="og:description" content="VeriChar is non-custodial XRPL conditional escrow infrastructure for verifiable charity giving: 0% platform fee, 501(c)(3) verification, and release only on verified delivery.">
 <meta property="og:url" content="https://verichar.net/">
 <meta property="og:image" content="https://verichar.net/og-card-v2.png">
 <meta property="og:image:width" content="1200">
@@ -20,8 +20,8 @@
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@VeriCharOnChain">
-<meta name="twitter:title" content="VeriChar: Verifiable Charity Giving on the XRP Ledger">
-<meta name="twitter:description" content="VeriChar is a Testnet prototype for verifiable charity giving on the XRP Ledger: proof of delivery before payment, 0% platform fee, never holds funds.">
+<meta name="twitter:title" content="VeriChar — Verifiable Charity On-Chain | XRPL Conditional Escrow Infrastructure">
+<meta name="twitter:description" content="VeriChar is non-custodial XRPL conditional escrow infrastructure for verifiable charity giving: 0% platform fee, 501(c)(3) verification, and release only on verified delivery.">
 <meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
 <meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
 <meta name="author" content="Brianne Salato">
@@ -43,14 +43,15 @@
       "@id": "https://verichar.net/#organization",
       "name": "VeriChar",
       "alternateName": [
-        "Verified Charity On-Chain",
+        "Verifiable Charity On-Chain",
         "VeriChar.Net"
       ],
       "url": "https://verichar.net/",
       "logo": "https://verichar.net/assets/logo-mark.png",
       "image": "https://verichar.net/og-card-v2.png",
       "email": "VeriChar@proton.me",
-      "description": "VeriChar is an open-source, Testnet-stage prototype for verifiable charitable giving on the XRP Ledger: proof of delivery before payment, a 0% platform fee on gifts, and no custody of donor funds.",
+      "description": "VeriChar builds non-custodial XRPL conditional escrow infrastructure for verifiable charitable giving: proof of delivery before payment, a 0% platform fee on gifts, and no custody of donor funds.",
+      "slogan": "Verifiable Charity On-Chain",
       "founder": {
         "@id": "https://verichar.net/#founder"
       },
@@ -82,11 +83,11 @@
     {
       "@type": "SoftwareApplication",
       "@id": "https://verichar.net/#app",
-      "name": "VeriChar (XRPL Testnet prototype)",
+      "name": "VeriChar — Verifiable Charity On-Chain",
       "applicationCategory": "FinanceApplication",
       "operatingSystem": "Web browser",
       "url": "https://verichar.net/",
-      "description": "Testnet prototype of non-custodial, verifiable charity giving on the XRP Ledger. A donor's gift is locked in an escrow the donor creates, and is released to the named vendor only after delivery is confirmed by two independent parties, or returned to the donor. No real donations are processed.",
+      "description": "Non-custodial XRPL conditional escrow infrastructure for verifiable charity giving with a 0% platform fee. A donor's gift is locked in an escrow the donor creates, and is released to the named vendor only after delivery is confirmed by the vendor and the charity, or returned to the donor.",
       "isAccessibleForFree": true,
       "license": "https://www.apache.org/licenses/LICENSE-2.0",
       "publisher": {
@@ -108,58 +109,78 @@
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--navy:#0a2540;--ink:#eef1f6;--soft:#dbe5f5;--muted:#9fb4d3;--red:#c8102e;--red2:#b00e28;--green:#34e07f;--teal:#19c3b0;--gold:#e3c16f;--gold2:#d4af37;--goldsoft:#f3dfa5;color-scheme:dark}
+:root{--navy:#0a2540;--navy2:#071c30;--ink:#eef1f6;--soft:#dbe5f5;--muted:#9fb4d3;--red:#c8102e;--red2:#b00e28;--green:#34e07f;--teal:#19c3b0;--gold:#e3c16f;--gold2:#d4af37;--goldsoft:#f3dfa5;--exec-line:rgba(159,180,211,.18);--vc-green:#19c37d;--vc-green2:#0fa35e;--vc-blue:#4f8ef7;--vc-blue2:#1152a9;--sans:'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color-scheme:dark}
 *{box-sizing:border-box;margin:0}
-html{height:100%;min-height:100vh;min-height:100dvh}
-body{height:100%;height:100vh;height:100dvh;min-height:100vh;min-height:100dvh}
+html{background:var(--navy);scroll-behavior:smooth}
+[id]{scroll-margin-top:76px}
 img,svg,video,iframe{max-width:100%}
-body{display:flex;flex-direction:column;background:var(--navy);color:var(--ink);font:400 16px/1.5 'Instrument Sans',system-ui,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);margin:0}
-header,nav,footer{flex-shrink:0}
-header{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;padding:8px 14px;width:100%;max-width:1100px;margin:0 auto}
-.brand{display:flex;align-items:center;justify-content:center;gap:8px;justify-self:center;color:#fff;text-decoration:none;white-space:nowrap}
-.brand img{height:38px;width:auto;object-fit:contain;display:block;flex-shrink:0;filter:drop-shadow(0 0 10px rgba(227,193,111,.35))}
-.brand .wordmark{font:600 22px/1.1 'Newsreader',Georgia,serif;letter-spacing:.02em;display:inline-block;white-space:nowrap;text-shadow:-1px -1px 0 var(--navy),1px -1px 0 var(--navy),-1px 1px 0 var(--navy),1px 1px 0 var(--navy),0 0 1px var(--navy)}.wm-veri{color:#00a054}.wm-char{color:#7aa7ff}.wm-net{color:#fff}
-.wp{position:relative;justify-self:start;padding:6px 11px;white-space:nowrap;border:1px solid rgba(255,255,255,.8);border-radius:10px;background:linear-gradient(135deg,#fff,#aeb8c5);color:#182637;text-decoration:none;text-align:center;font:600 13px 'Instrument Sans',sans-serif;box-shadow:0 0 12px rgba(255,255,255,.22)}
-.wp::after,.ent::after{position:absolute;content:"✦";animation:sparkle 2.8s ease-in-out infinite}
-.wp::after{top:-7px;right:-7px;color:#fff;font-size:11px;text-shadow:0 0 7px #fff}
-.ent{position:relative;justify-self:end;display:grid;gap:1px;text-align:center;line-height:1.1;padding:6px 11px;border:1px solid var(--gold);border-radius:10px;background:linear-gradient(135deg,#f8ebc2,var(--gold2));color:#1b1406;font:600 13px 'Instrument Sans',sans-serif;cursor:pointer}
-.ent::after{top:-7px;right:-7px;color:var(--gold);font-size:12px;text-shadow:0 0 7px var(--gold)}
-.ent b{font:600 14px 'Newsreader',Georgia,serif;letter-spacing:0}
-@keyframes sparkle{0%,100%{opacity:.55;transform:scale(.8)}50%{opacity:1;transform:scale(1.15)}}
-nav{position:relative;z-index:2;background:var(--navy);border-bottom:2px solid var(--gold2);box-shadow:0 1px 0 rgba(227,193,111,.22);width:100%}
-.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;overflow:visible;padding:0 6px;max-width:1100px;margin:0 auto}
-.tabs::-webkit-scrollbar{display:none}
-.tab{width:100%;min-width:0;min-height:40px;border:0;background:none;color:#d9dee6;font:500 clamp(11px,1.35vw,15px)/1.15 'Instrument Sans',sans-serif;padding:7px clamp(2px,1vw,10px);border-radius:999px;cursor:pointer;white-space:normal;text-wrap:balance;animation:tabShimmer 4s ease-in-out infinite alternate}
-.r1 .tab{border-radius:0}
-.r1 .tab:nth-child(even),.r2 .tab:nth-child(even){animation-delay:2s}
-.r1 .tab[aria-current]{color:var(--goldsoft);box-shadow:inset 0 -2px var(--gold2);text-shadow:0 0 10px rgba(227,193,111,.45)}
-.r2 .tab[aria-current]{background:var(--red);color:#fff}
-.r2 .tab[data-v="biz"]{color:#18b65a;text-shadow:0 0 7px rgba(24,182,90,.5);animation:businessGlow 3s ease-in-out infinite alternate}
-.r2 .tab[data-v="biz"][aria-current]{background:rgba(24,182,90,.16);box-shadow:inset 0 0 0 1px #18b65a}
-@keyframes tabShimmer{from{color:#d9dee6;text-shadow:0 0 2px rgba(255,255,255,.2)}to{color:#f3dfa5;text-shadow:0 0 8px rgba(243,223,165,.65)}}
-@keyframes businessGlow{from{text-shadow:0 0 3px rgba(24,182,90,.3)}to{text-shadow:0 0 9px rgba(24,182,90,.75)}}
-main{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;padding:12px 20px 16px;justify-content:center;align-items:flex-start;width:100%;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
-.view{margin:0 auto;width:100%;max-width:760px}
+body{margin:0;min-height:100vh;min-height:100dvh;background-color:var(--navy);background-image:radial-gradient(110% 70% at 62% -10%,rgba(17,82,169,.38),transparent 62%),radial-gradient(70% 50% at 100% 100%,rgba(15,163,94,.10),transparent 60%);background-attachment:fixed;color:var(--ink);font:400 16px/1.5 var(--sans);overflow-x:hidden;-webkit-text-size-adjust:100%}
+body.navlock{overflow:hidden}
+.skip{position:absolute;left:12px;top:-60px;z-index:100;background:var(--vc-green);color:#04140c;padding:8px 12px;border-radius:8px;font-weight:600;text-decoration:none}.skip:focus{top:12px}
+.app{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh;min-height:100dvh}
+.side{position:sticky;top:0;height:100vh;height:100dvh;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding:20px 14px 14px;border-right:1.5px solid rgba(25,195,125,.55);box-shadow:4px 0 18px rgba(15,163,94,.10);background:linear-gradient(180deg,#050d1a,#040b16);scrollbar-width:thin}
+.sidetop{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px}
+.brand{display:flex;align-items:center;gap:9px;color:#fff;text-decoration:none;white-space:nowrap;min-height:44px;min-width:44px}
+.brand img{height:30px;width:auto;object-fit:contain;display:block;flex-shrink:0}
+.brand .wordmark{font:700 20px/1.1 var(--sans);letter-spacing:-.01em}.wm-veri{color:#2fd27f}.wm-char{color:#8fb4ff}.wm-net{color:#fff}
+.snav{display:grid;gap:2px;align-content:start}
+.slabel{margin:12px 10px 4px;font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+.slabel:first-child{margin-top:2px}
+.tab{position:relative;display:flex;align-items:center;width:100%;min-height:44px;padding:8px 12px;border:0;border-radius:10px;background:none;color:var(--soft);font:500 14px/1.25 var(--sans);text-align:left;text-decoration:none;cursor:pointer;transition:background .15s,color .15s}
+.tab:hover{background:rgba(255,255,255,.045);color:#fff}
+.tab[aria-current]{background:rgba(25,195,125,.12);color:#7fe7b6}
+.tab[aria-current]::before{content:"";position:absolute;left:-14px;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--vc-green)}
+.tab.portal{margin:0 0 4px;justify-content:space-between;border:1px solid rgba(79,142,247,.5);color:#cfe0ff;font-weight:600}
+.tab.portal::after{content:"→";color:var(--vc-blue)}
+.tab.portal:hover{border-color:var(--vc-blue);background:rgba(79,142,247,.1)}
+.sidefoot{margin-top:auto;padding-top:12px;border-top:1px solid var(--exec-line)}
+.acctcard{display:flex;align-items:center;gap:11px;min-height:56px;padding:8px 10px;border:1px solid rgba(159,180,211,.22);border-radius:12px;color:var(--ink);text-decoration:none}
+.acctcard:hover{border-color:rgba(25,195,125,.55)}
+.acctcard .av{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:rgba(25,195,125,.14);color:var(--vc-green)}
+.acctcard .av svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.acctcard b{display:block;font-size:14px;font-weight:600;line-height:1.2}.acctcard small{display:block;color:var(--muted);font-size:12px;line-height:1.3}
+.work{display:flex;flex-direction:column;min-width:0;min-height:100vh;min-height:100dvh}
+.mhead{display:flex;position:sticky;top:0;z-index:40;align-items:center;gap:10px;min-height:56px;padding:6px 20px;background:rgba(10,37,64,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line)}
+.mhead .brand,.iconbtn#navOpen{display:none}
+.acct{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 16px;border:1px solid rgba(159,180,211,.35);border-radius:999px;color:var(--ink);font:500 14px var(--sans);text-decoration:none}
+.acct:hover{border-color:var(--vc-green);color:#fff}
+.iconbtn{display:inline-grid;place-items:center;width:44px;height:44px;flex:none;border:1px solid rgba(159,180,211,.3);border-radius:12px;background:rgba(255,255,255,.04);color:var(--ink);cursor:pointer}
+.iconbtn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+#navClose{display:none}
+.navscrim{display:none}
+main{flex:1;min-width:0;display:flex;align-items:flex-start;justify-content:center;padding:28px 40px 40px;outline:0}
+.view{margin:0 auto;width:100%;max-width:820px}
 .view[hidden],[hidden]{display:none!important}
-.hero{text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100%;max-width:760px;margin:0 auto;width:100%}
-.hero img{display:block;margin-inline:auto;width:auto;max-width:min(72%,440px);max-height:min(28vh,200px);object-fit:contain;filter:drop-shadow(0 10px 28px rgba(212,175,55,.22))}
-.tag{margin-top:10px;color:var(--gold2);font-size:clamp(11px,2.7vw,13px);letter-spacing:.18em;text-transform:uppercase;font-weight:600;text-shadow:0 0 14px rgba(227,193,111,.45)}.tagline{margin-top:5px;color:#fff;font:600 clamp(20px,5.5vw,30px)/1.15 'Newsreader',Georgia,serif;letter-spacing:-.02em;text-wrap:balance;text-shadow:0 1px 0 rgba(0,0,0,.25)}
-h1{margin:8px 0 8px;font-size:clamp(24px,6.6vw,40px);line-height:1.08;letter-spacing:-.03em;color:var(--ink)}
-.sub{color:var(--soft);font-size:clamp(14px,3.9vw,17px);max-width:62ch}
-.sub2{margin-top:4px;color:var(--muted);font-size:clamp(13px,3.6vw,15px)}
-.btns{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:14px}
-.cta,.ghost{border-radius:12px;padding:12px 22px;font:600 16px 'Instrument Sans',sans-serif;cursor:pointer;text-decoration:none;display:inline-block;text-align:center;max-width:100%}
-.cta{border:0;background:var(--red);color:#fff}.cta:hover{background:var(--red2)}
-.ghost{border:1px solid rgba(227,193,111,.45);background:none;color:var(--ink)}
+.herologo{display:block;width:auto;height:auto;max-width:min(78%,300px);max-height:200px;margin:0 auto 14px;filter:drop-shadow(0 14px 34px rgba(17,82,169,.45))}
+.hero{align-self:center;text-align:center;display:flex;flex-direction:column;align-items:center;max-width:780px;padding:8px 0 16px}
+.primary-tag{margin:2px auto 0;font:600 clamp(19px,4.6vw,26px)/1.25 var(--sans);letter-spacing:.01em;background:linear-gradient(90deg,#3ddc97,#7fe7b6 40%,#8fb4ff);-webkit-background-clip:text;background-clip:text;color:#7fe7b6}
+@supports ((-webkit-background-clip:text) or (background-clip:text)){.primary-tag{color:transparent;background-image:linear-gradient(90deg,#3ddc97,#7fe7b6 40%,#8fb4ff)}}
+.tag{margin-top:6px;color:#9cc2ff;font-size:12px;letter-spacing:.2em;text-transform:uppercase;font-weight:600}
+h1{margin:10px 0 14px;font:700 clamp(30px,8vw,52px)/1.08 var(--sans);letter-spacing:-.03em;color:#fff;text-wrap:balance}
+.sub{color:var(--soft);font-size:clamp(16px,4.2vw,19px);line-height:1.55;max-width:56ch;text-wrap:pretty}
+.sub2{margin-top:14px;color:var(--muted);font-size:13.5px;max-width:60ch}
+.btns{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:26px}
+.hero .btns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;width:100%;max-width:460px}
+.hero .btns>*{width:100%;min-width:0;padding:12px 10px;white-space:nowrap}
+.cta,.ghost{border-radius:10px;padding:12px 24px;min-height:48px;font:600 15px var(--sans);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center;max-width:100%}
+.cta{border:1px solid var(--vc-green2);background:linear-gradient(135deg,#13b56b,#0b8a50);color:#fff;box-shadow:0 8px 24px rgba(15,163,94,.28)}.cta:hover{background:linear-gradient(135deg,#19c37d,#0fa35e)}
+.ghost{border:1px solid rgba(159,180,211,.45);background:none;color:var(--ink)}.ghost:hover{border-color:var(--vc-blue);color:#fff}
+.pillars{list-style:none;padding:0;margin:34px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;width:100%;text-align:left}
+.pillars li{padding:16px 16px 15px;border:1px solid rgba(159,180,211,.2);border-radius:14px;background:rgba(255,255,255,.03)}
+.pillars b{display:block;color:#fff;font-size:15px;font-weight:600;margin-bottom:4px}
+.pillars span{display:block;color:var(--muted);font-size:13.5px;line-height:1.45}
+.pillars li::before{content:"";display:block;width:26px;height:2px;margin-bottom:12px;background:var(--vc-green);border-radius:2px}
+.pillars li:nth-child(2)::before{background:var(--vc-blue)}
+.pillars li{border-color:rgba(159,180,211,.22);background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.02))}
 
-.card{background:rgba(255,255,255,.04);border:1px solid rgba(212,175,55,.28);border-radius:14px;padding:16px;max-width:760px;margin:0 auto;box-shadow:inset 0 1px 0 rgba(227,193,111,.12),0 0 28px rgba(212,175,55,.07)}
+.card{background:rgba(255,255,255,.04);border:1px solid rgba(79,142,247,.28);border-radius:14px;padding:16px;max-width:760px;margin:0 auto;box-shadow:inset 0 1px 0 rgba(79,142,247,.12),0 0 28px rgba(79,142,247,.07)}
 .card h2{font-size:26px;line-height:1.15;margin-bottom:8px;letter-spacing:-.02em}
 #why h2{text-align:center}
 .card p,.card li{color:var(--soft);font-size:16px;max-width:64ch;overflow-wrap:anywhere}
 .card p+p,.card ol,.card .btns{margin-top:10px}
-.card blockquote{margin-top:14px;padding-left:16px;border-left:2px solid rgba(243,223,165,.5);color:#eaf1ff;font:500 1.05em/1.5 'Newsreader',Georgia,serif;max-width:58ch}
+.card blockquote{margin-top:14px;padding-left:16px;border-left:2px solid rgba(159,180,211,.5);color:#eaf1ff;font:500 1.05em/1.5 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;max-width:58ch}
 .card ol{padding-left:22px}.card li+li{margin-top:6px}
 .card .btns{justify-content:flex-start}
 .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin-top:14px}
@@ -179,25 +200,25 @@ h1{margin:8px 0 8px;font-size:clamp(24px,6.6vw,40px);line-height:1.08;letter-spa
 .directory-item p{margin-top:4px}
 .verified-badge{display:inline-block;flex:none;padding:3px 9px;border-radius:999px;border:1px solid var(--teal);color:var(--teal);background:rgba(25,195,176,.12);font:600 11px/1.2 'Instrument Sans',sans-serif;letter-spacing:.04em;text-transform:uppercase}
 .directory-item a{color:var(--teal)}
-q{display:block;font:500 clamp(19px,5.4vw,24px)/1.3 'Newsreader',Georgia,serif;color:#fff;quotes:none}
+q{display:block;font:500 clamp(19px,5.4vw,24px)/1.3 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#fff;quotes:none}
 .by{margin-top:8px;color:var(--muted);font-size:14px}
 .steps{display:flex;gap:8px;margin-bottom:12px}
 .st{width:36px;height:36px;border-radius:50%;border:1px solid var(--muted);background:none;color:var(--soft);font:600 15px 'Instrument Sans',sans-serif;cursor:pointer}
 .st.done{border-color:var(--teal);color:var(--teal)}
 .st[aria-current]{background:var(--teal);border-color:var(--teal);color:#042}
 .chip{display:inline-block;margin-top:10px;padding:3px 12px;border-radius:999px;border:1px solid currentColor;font:600 13px 'Instrument Sans',sans-serif}
-.chip[data-s="0"]{color:var(--muted)}.chip[data-s="1"]{color:var(--gold)}.chip[data-s="2"]{color:#8fb4ff}.chip[data-s="3"]{color:var(--green)}
+.chip[data-s="0"]{color:var(--muted)}.chip[data-s="1"]{color:var(--vc-blue)}.chip[data-s="2"]{color:#8fb4ff}.chip[data-s="3"]{color:var(--green)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin-top:10px;font-size:15px}
 dt{color:var(--muted)}dd{text-align:right}
 .sim{margin-top:10px;color:var(--muted);font-size:13px}
-.video-wrap{position:relative;margin:16px 0 12px;border-radius:12px;overflow:hidden;background:#06172b;border:1px solid rgba(212,175,55,.28);aspect-ratio:16/9}
+.video-wrap{position:relative;margin:16px 0 12px;border-radius:12px;overflow:hidden;background:#06172b;border:1px solid rgba(79,142,247,.28);aspect-ratio:16/9}
 #what .video-wrap{aspect-ratio:16/9}
 .what-video{display:block;width:100%;height:100%;object-fit:cover;transform:scale(1.12);background:#06172b}
 .video-poster{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;padding:10px 12px;background:linear-gradient(165deg,#0a2540 0%,#06172b 45%,#04101f 100%);border:0;cursor:pointer;color:var(--ink);text-align:center;transition:opacity .45s ease,visibility .45s ease}
 .video-poster:hover{background:linear-gradient(165deg,#0d2f4f 0%,#071c30 45%,#04101f 100%)}
 .video-poster.is-fading{opacity:0;visibility:hidden;pointer-events:none}
 .video-logo{width:auto;max-width:min(36%,180px);max-height:52px;margin-bottom:0;object-fit:contain;filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)}
-.video-title{font:600 18px/1.25 'Newsreader',Georgia,serif;color:#fff}
+.video-title{font:600 18px/1.25 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#fff}
 .video-sub{font-size:13px;color:var(--muted);letter-spacing:.03em}
 .video-play{flex:none;margin-top:2px;display:inline-flex;align-items:center;justify-content:center;gap:8px;width:44px;height:44px;border-radius:50%;background:var(--red);color:#fff;font-size:18px;box-shadow:0 4px 18px rgba(200,16,46,.45);transition:transform .2s ease,background .2s ease}
 .video-poster:hover .video-play{transform:scale(1.08);background:var(--red2)}
@@ -208,41 +229,39 @@ dt{color:var(--muted)}dd{text-align:right}
 .official-links{margin-top:14px;font-size:14px;color:var(--muted)}
 .official-links a{color:var(--teal);text-decoration:none}
 .official-links a:hover{text-decoration:underline}
-footer{padding:8px 12px 10px;text-align:center;color:var(--muted);font-size:12px;line-height:1.5;border-top:1px solid rgba(212,175,55,.28)}
+footer{padding:20px 24px 24px;text-align:center;color:var(--muted);font-size:12.5px;line-height:1.5;border-top:1px solid var(--exec-line)}
 footer img{display:none!important}
-.footer-actions{display:flex;width:min(100%,430px);gap:8px;margin:0 auto 6px}
-.footer-actions>*{flex:1 1 0;min-width:0;padding:9px 8px;font-size:clamp(12px,3.8vw,15px)}
-.footer-actions .ghost{color:var(--ink)}
-footer a{color:var(--teal);text-decoration:none}
-footer a:hover{text-decoration:underline}
-#apiStatus{display:block;margin-top:4px}
+.footlinks{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 2px;margin-top:2px}
+footer a{color:var(--muted);text-decoration:none}
+footer a:hover{color:var(--ink);text-decoration:underline}
+#apiStatus{display:block;margin-top:2px}
 #portal{position:fixed;inset:0;z-index:20;display:flex;padding:calc(env(safe-area-inset-top) + 14px) calc(env(safe-area-inset-right) + 14px) calc(env(safe-area-inset-bottom) + 14px) calc(env(safe-area-inset-left) + 14px);background:radial-gradient(120% 80% at 50% -10%,rgba(25,195,176,.15),rgba(10,37,64,.92));}
 #portal[hidden]{display:none}
-.pbox{margin:auto;width:100%;max-width:560px;max-height:100%;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px;border:1px solid rgba(243,223,165,.45);border-radius:18px;background:rgba(6,23,43,.86);box-shadow:0 0 40px rgba(0,0,0,.45)}
+.pbox{margin:auto;width:100%;max-width:560px;max-height:100%;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px;border:1px solid rgba(159,180,211,.45);border-radius:18px;background:rgba(6,23,43,.86);box-shadow:0 0 40px rgba(0,0,0,.45)}
 .phead{display:flex;justify-content:space-between;gap:10px}
-.gold{color:var(--gold);font-size:14px}
-.pbox h2{font-size:26px;line-height:1.15;color:var(--gold)}
-#pClose{flex:none;width:36px;height:36px;border-radius:50%;border:1px solid rgba(243,223,165,.5);background:none;color:var(--gold);font-size:16px;cursor:pointer}
+.gold{color:var(--vc-blue);font-size:14px}
+.pbox h2{font-size:26px;line-height:1.15;color:var(--vc-blue)}
+#pClose{flex:none;width:36px;height:36px;border-radius:50%;border:1px solid rgba(159,180,211,.5);background:none;color:var(--vc-blue);font-size:16px;cursor:pointer}
 .pm{margin-top:8px;color:var(--soft);font-size:15px}
 .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
-.kpis div{padding:10px 6px;border:1px solid rgba(212,175,55,.32);border-radius:10px;background:linear-gradient(180deg,rgba(227,193,111,.08),transparent 70%);text-align:center;box-shadow:inset 0 1px 0 rgba(227,193,111,.12)}
-.kpis b{display:block;font:600 30px/1.1 'Newsreader',Georgia,serif;color:var(--gold)}
+.kpis div{padding:10px 6px;border:1px solid rgba(79,142,247,.32);border-radius:10px;background:linear-gradient(180deg,rgba(79,142,247,.08),transparent 70%);text-align:center;box-shadow:inset 0 1px 0 rgba(79,142,247,.12)}
+.kpis b{display:block;font:600 30px/1.1 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--vc-blue)}
 .kpis span{display:block;font-size:13px;line-height:1.25;color:var(--muted)}
 table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}
-th{padding:6px 4px;border-bottom:1px solid rgba(243,223,165,.4);color:var(--muted);font-weight:500;text-align:left}
+th{padding:6px 4px;border-bottom:1px solid rgba(159,180,211,.4);color:var(--muted);font-weight:500;text-align:left}
 td{padding:7px 4px;border-bottom:1px solid rgba(159,180,211,.16);vertical-align:top}
 th,td{overflow-wrap:anywhere}
 td small{display:block;color:var(--muted);font-size:12px}
 td:nth-child(2),th:nth-child(2){text-align:right}
-.ok{color:var(--green)}.lk{color:var(--gold)}.pf{color:#8fb4ff}
+.ok{color:var(--green)}.lk{color:var(--vc-blue)}.pf{color:#8fb4ff}
 .pfoot{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:14px}
-.gbtn{padding:11px 20px;border-radius:10px;background:linear-gradient(135deg,#f8ebc2,var(--gold2));color:#1b1406;font:600 15px 'Instrument Sans',sans-serif;text-decoration:none}
+.gbtn{padding:11px 20px;border-radius:10px;background:linear-gradient(135deg,#13b56b,#0b8a50);color:#fff;font:600 15px 'Instrument Sans',sans-serif;text-decoration:none}
 .note{flex:1;min-width:180px;color:var(--muted);font-size:12px}
 .pfoot .gbtn{border:0;cursor:pointer}
 .pm a{color:var(--teal)}
 .sec-lead{margin-top:4px;color:var(--muted);font-size:14px}
 .tier-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:14px}
-.tier{padding:14px;border:1px solid rgba(212,175,55,.28);border-radius:12px;background:rgba(6,23,43,.45)}
+.tier{padding:14px;border:1px solid rgba(79,142,247,.28);border-radius:12px;background:rgba(6,23,43,.45)}
 .tier.verified{border-color:rgba(25,195,176,.55)}
 .tier h3{font-size:19px;line-height:1.2;margin-bottom:6px}
 .tier p,.tier li{font-size:15px}
@@ -255,23 +274,23 @@ td:nth-child(2),th:nth-child(2){text-align:right}
 .check-list small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
 .check-list a{color:var(--teal)}
 .stat{flex:none;display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid currentColor;font:600 11px/1.3 'Instrument Sans',sans-serif;letter-spacing:.03em;text-transform:uppercase;white-space:nowrap}
-.stat.built{color:var(--teal)}.stat.review{color:#8fb4ff}.stat.rule{color:var(--soft)}.stat.road{color:var(--gold)}
-.honest{margin-top:12px;padding:10px 12px;border-left:2px solid var(--gold);background:rgba(243,223,165,.06);color:var(--soft);font-size:14px}
-.estimator{margin-top:12px;padding:14px;border:1px dashed rgba(243,223,165,.5);border-radius:12px}
-.estimator output{display:block;font:600 20px/1.2 'Newsreader',Georgia,serif;color:var(--gold)}
+.stat.built{color:var(--teal)}.stat.review{color:#8fb4ff}.stat.rule{color:var(--soft)}.stat.road{color:var(--vc-blue)}
+.honest{margin-top:12px;padding:10px 12px;border-left:2px solid var(--vc-blue);background:rgba(159,180,211,.06);color:var(--soft);font-size:14px}
+.estimator{margin-top:12px;padding:14px;border:1px dashed rgba(159,180,211,.5);border-radius:12px}
+.estimator output{display:block;font:600 20px/1.2 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--vc-blue)}
 .est-out{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin-top:12px}
-.est-out div{padding:8px;border-top:1px solid rgba(243,223,165,.35)}
+.est-out div{padding:8px;border-top:1px solid rgba(159,180,211,.35)}
 .est-out span{display:block;color:var(--muted);font-size:12px}
 .spec-link{margin-top:12px;font-size:13px;color:var(--muted)}
 .spec-link a{color:var(--teal)}
-.model{margin-top:14px;padding:14px;border:1px dashed rgba(243,223,165,.5);border-radius:12px}
+.model{margin-top:14px;padding:14px;border:1px dashed rgba(159,180,211,.5);border-radius:12px}
 .model-out{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px;margin-top:12px}
-.model-out div{padding:8px;border-top:1px solid rgba(243,223,165,.35)}
+.model-out div{padding:8px;border-top:1px solid rgba(159,180,211,.35)}
 .model-out span{display:block;color:var(--muted);font-size:12px}
-.model-out output{display:block;font:600 20px/1.2 'Newsreader',Georgia,serif;color:var(--gold)}
-.model input[type=range]{width:100%;accent-color:var(--gold2);margin-top:6px}
+.model-out output{display:block;font:600 20px/1.2 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--vc-blue)}
+.model input[type=range]{width:100%;accent-color:var(--vc-blue);margin-top:6px}
 .range-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
-.range-head output{color:var(--gold);font:600 14px 'Instrument Sans',sans-serif}
+.range-head output{color:var(--vc-blue);font:600 14px 'Instrument Sans',sans-serif}
 .compare{margin-top:16px}
 .compare figure{margin:16px 0 0}
 .compare figcaption{color:var(--ink);font:600 16px/1.3 'Instrument Sans',sans-serif;margin-bottom:8px}
@@ -297,50 +316,38 @@ td:nth-child(2),th:nth-child(2){text-align:right}
 .source-links{margin:10px 0 0;padding-left:20px;color:var(--soft);font-size:14px}
 .source-links li{margin-top:6px}
 .source-links a{color:var(--teal)}
-.statement{margin-top:18px;padding:18px 18px 16px;border:1px solid rgba(243,223,165,.45);border-radius:14px;background:linear-gradient(180deg,rgba(243,223,165,.08),rgba(6,23,43,.4));box-shadow:inset 0 1px 0 rgba(243,223,165,.14)}
-.statement h3{margin-top:0;color:var(--gold);font-size:22px;letter-spacing:-.02em}
+.statement{margin-top:18px;padding:18px 18px 16px;border:1px solid rgba(159,180,211,.45);border-radius:14px;background:linear-gradient(180deg,rgba(159,180,211,.08),rgba(6,23,43,.4));box-shadow:inset 0 1px 0 rgba(159,180,211,.14)}
+.statement h3{margin-top:0;color:var(--vc-blue);font-size:22px;letter-spacing:-.02em}
 .statement ul{margin:10px 0 0;padding-left:20px}
-.statement .statement-tagline{margin-top:16px;color:var(--ink);font:500 1.12em/1.45 'Newsreader',Georgia,serif;max-width:58ch}
+.statement .statement-tagline{margin-top:16px;color:var(--ink);font:500 1.12em/1.45 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;max-width:58ch}
 .statement .statement-by{margin-top:8px;color:var(--ink);font-size:15px}
 .statement a{color:var(--teal)}
 
 .cap-list{list-style:none;padding:0;margin:12px 0}
-.cap-list li{padding:8px 0;border-top:1px solid rgba(243,223,165,.25);color:var(--soft);font-size:14px}
+.cap-list li{padding:8px 0;border-top:1px solid rgba(159,180,211,.25);color:var(--soft);font-size:14px}
 .cap-list b{display:block;color:var(--ink);font-size:15px}
 .cap-list .stat{margin-top:4px}
 
-.dust{margin-top:20px;padding:18px 18px 16px;border:1px solid rgba(212,175,55,.5);border-radius:16px;background:linear-gradient(180deg,rgba(227,193,111,.1),rgba(6,23,43,.42));box-shadow:inset 0 1px 0 rgba(243,223,165,.16),0 0 28px rgba(212,175,55,.08)}
+.dust{margin-top:20px;padding:18px 18px 16px;border:1px solid rgba(79,142,247,.5);border-radius:16px;background:linear-gradient(180deg,rgba(79,142,247,.1),rgba(6,23,43,.42));box-shadow:inset 0 1px 0 rgba(159,180,211,.16),0 0 28px rgba(79,142,247,.08)}
 .dust-kicker{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px;color:var(--muted);font-size:13px}
-.dust h3{margin:0 0 10px;color:var(--gold);font:600 clamp(22px,4vw,28px)/1.2 'Newsreader',Georgia,serif;letter-spacing:-.02em}
-.dust h4{margin:16px 0 6px;color:var(--goldsoft);font:600 17px/1.3 'Newsreader',Georgia,serif}
+.dust h3{margin:0 0 10px;color:var(--vc-blue);font:600 clamp(22px,4vw,28px)/1.2 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;letter-spacing:-.02em}
+.dust h4{margin:16px 0 6px;color:#cfe0ff;font:600 17px/1.3 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
 .dust p{color:var(--soft);font-size:15px}
 .dust p+p{margin-top:8px}
-.dust a{color:var(--goldsoft);text-decoration:none;border-bottom:1px solid rgba(212,175,55,.4);overflow-wrap:anywhere}
-.dust a:hover{color:var(--gold);border-bottom-color:var(--gold)}
-.sources{margin-top:22px;padding:16px 18px 14px;border:1px solid rgba(212,175,55,.45);border-radius:14px;background:linear-gradient(180deg,rgba(227,193,111,.08),rgba(6,23,43,.45));box-shadow:inset 0 1px 0 rgba(243,223,165,.16),0 0 24px rgba(212,175,55,.08)}
-.sources h3{margin:0 0 6px;color:var(--gold);font:600 18px/1.25 'Newsreader',Georgia,serif;letter-spacing:.01em}
+.dust a{color:#cfe0ff;text-decoration:none;border-bottom:1px solid rgba(79,142,247,.4);overflow-wrap:anywhere}
+.dust a:hover{color:var(--vc-blue);border-bottom-color:var(--vc-blue)}
+.sources{margin-top:22px;padding:16px 18px 14px;border:1px solid rgba(79,142,247,.45);border-radius:14px;background:linear-gradient(180deg,rgba(79,142,247,.08),rgba(6,23,43,.45));box-shadow:inset 0 1px 0 rgba(159,180,211,.16),0 0 24px rgba(79,142,247,.08)}
+.sources h3{margin:0 0 6px;color:var(--vc-blue);font:600 18px/1.25 'Instrument Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;letter-spacing:.01em}
 .sources-lead{color:var(--muted);font-size:13px;margin:0 0 8px}
 .sources ul{list-style:none;padding:0;margin:0}
-.sources li{padding:8px 0;border-top:1px solid rgba(243,223,165,.22);color:var(--soft);font-size:14px;overflow-wrap:anywhere}
+.sources li{padding:8px 0;border-top:1px solid rgba(159,180,211,.22);color:var(--soft);font-size:14px;overflow-wrap:anywhere}
 .sources li:first-child{border-top:0;padding-top:2px}
-.sources a{color:var(--goldsoft);text-decoration:none;border-bottom:1px solid rgba(212,175,55,.35)}
-.sources a:hover{color:var(--gold);border-bottom-color:var(--gold)}
-@media (min-width:900px){
-  main{padding:20px 32px 24px}
-  .hero img{max-height:min(32vh,240px)}
-  .view,.hero,.card{max-width:820px}
-}
-@media (max-width:480px){header{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);padding:6px 8px;gap:4px}.brand{gap:4px}.brand img{height:26px}.brand .wordmark{font-size:15px}.wp{font-size:11px;padding:5px 7px}.ent{padding:4px 6px;font-size:10px}.ent b{font-size:11px}.hero img{max-width:76%;max-height:160px}.tag{margin-top:8px;letter-spacing:.16em}.tagline{font-size:clamp(18px,5.2vw,24px)}h1{font-size:clamp(22px,6.2vw,32px)}}
-@media (max-width:380px){header{padding:5px 8px;gap:3px}.brand{gap:3px}.brand .wordmark{font-size:13px}.brand img{height:22px}.wp{font-size:10px;padding:4px 5px}.ent{padding:3px 5px;font-size:9px}.ent b{font-size:10px}.wp::after,.ent::after{right:-3px}}
-@media (max-width:320px){header{padding:4px 4px;gap:2px}.brand{gap:2px}.brand .wordmark{font-size:12px}.brand img{height:20px}.wp{font-size:9px;padding:3px 4px}.ent{padding:3px 4px;font-size:8px}.ent b{font-size:9px}.tabs{padding-inline:2px}.tab{font-size:11px;padding-inline:2px}main{padding-inline:10px}.card{padding:12px}.card h2{font-size:23px}.form-grid{grid-template-columns:minmax(0,1fr)}.kpis{gap:4px}.kpis b{font-size:25px}.kpis span{font-size:12px}.pbox{padding:14px}}
-@media (max-height:640px){.pm{font-size:14px;margin-top:4px}td small{display:none}.card h2{font-size:20px}dl{font-size:14px}header{padding:4px 12px}.tab{padding:6px 8px}main{padding:6px 14px}}
-@media (max-height:700px){.hero{min-height:0;justify-content:flex-start;padding-block:10px 24px}.hero img{max-height:180px}}
+.sources a{color:#cfe0ff;text-decoration:none;border-bottom:1px solid rgba(79,142,247,.35)}
+.sources a:hover{color:var(--vc-blue);border-bottom-color:var(--vc-blue)}
+@media (max-width:320px){main{padding-inline:12px}.card{padding:12px}.card h2{font-size:23px}.form-grid{grid-template-columns:minmax(0,1fr)}.kpis{gap:4px}.kpis b{font-size:25px}.kpis span{font-size:12px}.pbox{padding:14px}}
+@media (max-height:640px){.pm{font-size:14px;margin-top:4px}td small{display:none}.card h2{font-size:20px}dl{font-size:14px}}
 @media (max-width:600px){.form-field input,.form-field select,.form-field textarea{font-size:16px}.phead h2{font-size:22px}.pbox{padding:14px}}
 /* Wave 5 (Mainnet hardening): every interactive control is at least 44x44px (house standard), plus the network status pill and public links. */
-a.wp,.brand,button.ent{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
-.brand{display:flex}
-.tab{min-height:44px}
-.footer-actions>*{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
 .st{width:44px;height:44px}
 #pClose{width:44px;height:44px}
 .gbtn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
@@ -348,53 +355,108 @@ a.wp,.brand,button.ent{min-height:44px;min-width:44px;display:inline-flex;align-
 .model input[type=range]{min-height:44px}
 footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a,.pm a,.dust a,.sources a,.form-check a{display:inline-flex;align-items:center;min-height:44px;padding-inline:2px;min-width:44px;justify-content:center}
 .card li a,.sources li a{vertical-align:middle}
-.netpill{display:inline-flex;align-items:center;gap:7px;min-height:28px;margin:2px auto 6px;padding:4px 12px;border-radius:999px;border:1px solid rgba(86,200,232,.45);color:#a6e3f4;background:rgba(86,200,232,.07);font:600 12px/1.3 'Instrument Sans',sans-serif;letter-spacing:.02em;white-space:nowrap;max-width:100%}
+.netpill{display:inline-flex;align-items:center;gap:7px;min-height:28px;margin:0 auto;padding:4px 12px;border-radius:999px;border:1px solid rgba(86,200,232,.45);color:#a6e3f4;background:rgba(86,200,232,.07);font:600 12px/1.3 'Instrument Sans',sans-serif;letter-spacing:.02em;white-space:nowrap;max-width:100%}
 .netpill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
 .netpill[data-net="mainnet"]{border-color:rgba(52,224,127,.5);color:#8ff0b8;background:rgba(52,224,127,.08)}
-.pubnav{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 4px;margin:10px 0 0;font-size:14px}
-.pubnav a,.pubnav button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 10px;border:0;background:none;color:var(--teal);font:500 14px 'Instrument Sans',sans-serif;text-decoration:none;cursor:pointer}
-.pubnav a:hover,.pubnav button:hover{text-decoration:underline}
+@media (max-width:959px){
+ .app{display:block}
+ .mhead{padding:6px 12px}
+ .mhead .brand{display:flex}.iconbtn#navOpen{display:inline-grid}
+ .mhead .brand{flex:1;min-width:0}.mhead .brand img{height:28px}.mhead .brand .wordmark{font-size:18px}
+ .acct{margin-left:0;flex:none;padding:0 14px}
+ .side{position:fixed;top:0;left:0;bottom:0;z-index:60;width:min(304px,86vw);height:auto;transform:translateX(-105%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s;box-shadow:30px 0 60px rgba(0,0,0,.55);padding-top:14px;overscroll-behavior:contain}
+ .side.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+ #navClose{display:inline-grid}
+ .navscrim{display:block;position:fixed;inset:0;z-index:55;background:rgba(0,4,12,.74);opacity:0;transition:opacity .2s}.navscrim.open{opacity:1}.navscrim[hidden]{display:none!important}
+ .tab[aria-current]::before{left:-14px}
+ main{padding:22px 16px 32px}
+ .hero{padding-top:4px}
+ .tag{margin-top:16px}
+ .pillars{grid-template-columns:minmax(0,1fr);gap:10px;margin-top:26px}
+ .btns{margin-top:22px}
+ .herologo{max-width:min(74%,240px);max-height:160px}
+ .hero .btns{max-width:420px}
+ .hero .btns>*{font-size:14px;padding:12px 6px}
+}
+@media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
+/* Silver shimmer on the secondary hero CTA (Read whitepaper): brushed-silver metallic border + soft sheen sweep */
+.hero .silver{position:relative;isolation:isolate;overflow:hidden;border:1.5px solid transparent;color:#f4f7fb;background:linear-gradient(180deg,#132c4b,#0b2340) padding-box,linear-gradient(135deg,#f8fafc 0%,#9aa6b6 22%,#eef2f6 42%,#7f8b9b 62%,#f4f7fa 82%,#a7b2c0 100%) border-box;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 6px 18px rgba(0,0,0,.25)}
+.hero .silver span{position:relative;z-index:1;color:#eef2f6;text-shadow:0 1px 0 rgba(0,0,0,.35)}
+.hero .silver::after{content:"";position:absolute;top:-40%;bottom:-40%;left:0;width:45%;z-index:0;pointer-events:none;background:linear-gradient(105deg,transparent 0%,rgba(255,255,255,.08) 30%,rgba(255,255,255,.55) 50%,rgba(255,255,255,.08) 70%,transparent 100%);transform:translateX(-160%) skewX(-18deg);animation:silverSweep 4.8s ease-in-out infinite}
+.hero .silver:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 8px 22px rgba(0,0,0,.3)}
+@keyframes silverSweep{0%,55%{transform:translateX(-160%) skewX(-18deg)}85%,100%{transform:translateX(340%) skewX(-18deg)}}
+@media (prefers-reduced-motion:reduce){.hero .silver::after{animation:none;opacity:0}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important;animation:none!important}
   .video-poster,.video-frame{transition:none!important}
 }
 </style>
 </head>
 <body>
-<header>
-  <a class="wp" href="verichar-whitepaper.html">Whitepaper</a>
+<a class="skip" href="#main">Skip to content</a>
+<div class="navscrim" id="navScrim" hidden></div>
+<div class="app">
+<aside class="side" id="side" aria-label="Site navigation">
+  <div class="sidetop">
+   <a class="brand" href="#" data-go="home" aria-label="VeriChar.Net home"><img src="assets/logo-mark.png" alt=""><span class="wordmark"><span class="wm-veri">Veri</span><span class="wm-char">Char</span><span class="wm-net">.Net</span></span></a>
+   <button class="iconbtn" type="button" id="navClose" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <nav class="snav" aria-label="Sections">
+   <p class="slabel">Overview</p>
+   <button class="tab" data-go="home" aria-current="page">Home</button>
+   <button class="tab" data-v="who">Who we are</button>
+   <button class="tab" data-v="what">What we do</button>
+   <button class="tab" data-v="why">Why Ripple &amp; XRPL</button>
+   <button class="tab" data-go="demo">Interactive demo</button>
+   <p class="slabel">Portals</p>
+   <button class="tab portal" id="pOpen" type="button" aria-haspopup="dialog">Enterprise Portal</button>
+   <button class="tab" data-v="charities">Charities</button>
+   <button class="tab" data-v="vendors">Vendors</button>
+   <button class="tab" data-v="donors">Donors</button>
+   <a class="tab" href="/donate">Give an item</a>
+   <p class="slabel">Get involved</p>
+   <button class="tab" data-v="verify">Waitlist</button>
+   <button class="tab" data-v="biz">Business model</button>
+   <a class="tab" href="https://xrpscan.com/account/rBrwJxEff3gEiL2cTFRVDyJ6jJxLpJZqiU" target="_blank" rel="noopener noreferrer">Support VeriChar</a>
+   <p class="slabel">Trust &amp; legal</p>
+   <button class="tab" data-go="trans">Transparency</button>
+   <button class="tab" data-go="sec">Legal &amp; compliance</button>
+   <a class="tab" href="verichar-whitepaper.html">Whitepaper</a>
+  </nav>
+  <div class="sidefoot">
+   <a class="acctcard" href="/account"><span class="av"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c1.4-3.8 4.3-5.7 7.5-5.7s6.1 1.9 7.5 5.7"/></svg></span><span><b>Account</b><small>Sign in &amp; privacy settings</small></span></a>
+  </div>
+</aside>
+<div class="work">
+<header class="mhead" id="mhead">
+  <button class="iconbtn" type="button" id="navOpen" aria-label="Open navigation" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <a class="brand" href="#" data-go="home" aria-label="VeriChar.Net home"><img src="assets/logo-mark.png" alt=""><span class="wordmark"><span class="wm-veri">Veri</span><span class="wm-char">Char</span><span class="wm-net">.Net</span></span></a>
-  <button class="ent" id="pOpen" aria-haspopup="dialog">Enterprise<b>Portal</b></button>
+  <a class="acct" href="/account">Account</a>
 </header>
-<nav aria-label="Sections">
-  <div class="tabs r1">
-   <button class="tab" data-v="who">Who we are</button><button class="tab" data-v="what">What we do</button><button class="tab" data-v="why">Why Ripple &amp; XRPL</button><button class="tab" data-v="charities">Charities</button>
-  </div>
-  <div class="tabs r2">
-   <button class="tab" data-v="vendors">Vendors</button><button class="tab" data-v="donors">Donors</button><button class="tab" data-v="verify">Waitlist</button><button class="tab" data-v="biz">Business model</button>
-  </div>
-</nav>
-<main>
+<main id="main" tabindex="-1">
   <section class="view hero" id="home">
-  <img src="assets/logo-hero-recolored.png" alt="VeriChar.Net">
+  <img class="herologo" src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="582" height="380">
   <p class="tag">Proof over promises</p>
-  <p class="tagline">Verifiable charity onchain.</p>
-  <h1>Make charitable giving transparent by design.</h1>
-  <p class="sub">VeriChar began with a simple conviction: generosity should never disappear into a black box. We’re building XRPL conditional escrow that makes release rules explicit and keeps each gift locked until the vendor proves delivery and the charity confirms it. The ledger records escrow and settlement; private evidence stays off-chain.</p>
-  <p class="sub2">Today, the public experience is a simulation and ledger flows are exercised on XRPL Testnet.</p>
+  <h1 id="netPill" data-net="testnet">Verifiable Charity On-Chain</h1>
+  <p class="sub">Non-custodial XRPL conditional escrow that keeps each gift locked until the vendor proves delivery and the charity confirms it. 0% platform fee.</p>
   <div class="btns">
-   <button class="cta" type="button" data-go="biz">For investors &amp; corporate leaders</button>
-   <button class="ghost" type="button" data-go="what">How it works</button>
+   <button class="cta" type="button" data-go="demo">See it in action</button>
+   <a class="ghost silver" href="verichar-whitepaper.html"><span>Read whitepaper</span></a>
   </div>
+  <ul class="pillars">
+   <li><b>0% platform fee</b><span>Giving is free for donors, charities, and vendors.</span></li>
+   <li><b>Non-custodial escrow</b><span>VeriChar never holds funds or keys. Gifts lock in native XRPL escrow.</span></li>
+   <li><b>Verified delivery</b><span>Released only after the vendor proves delivery and the charity confirms.</span></li>
+  </ul>
   </section>
   <section class="view" id="demo" hidden>
    <div class="card">
     <div class="steps" role="group" aria-label="Demo steps"><button class="st" aria-label="Step 1">1</button><button class="st" aria-label="Step 2">2</button><button class="st" aria-label="Step 3">3</button><button class="st" aria-label="Step 4">4</button></div>
     <h2 id="dT">A charity lists a need</h2><p id="dD"></p><dl id="dR"></dl><span class="chip" id="dS"></span>
-    <div class="btns"><button class="cta" id="dN">Next step</button><a class="ghost" id="dFull" href="demo.html" hidden>Explore the full simulation</a></div>
-    <p class="sim"><strong>Simulation only.</strong> No wallet, XRPL transaction, charity verification, proof upload, or payment occurs.</p>
+    <div class="btns"><button class="cta" id="dN">Next step</button><a class="ghost" id="dFull" href="demo.html" hidden>Explore the full demo</a></div>
+    <p class="sim"><strong>Interactive demo with sample data.</strong> No wallet, XRPL transaction, charity verification, proof upload, or payment occurs.</p>
    </div>
   </section>
-  <section class="view" id="who" hidden><div class="card"><h2>Who we are</h2><p>Traditional donations often disappear into a black box. Large sums leave the donor’s hands, yet almost no one can see exactly how, when, or whether those funds were used for their intended purpose. Annual reports arrive later. By then the trail is already gone.</p><p>We built VeriChar because accountability should not be an afterthought. It should be written into the ledger itself.</p><p>Large organizations sometimes treat philanthropy as a public-relations exercise. Conditional escrows change that. The platform does not ask anyone to trust a promise. It locks the funds until the charity hits a verified milestone. Both sides are protected: the organization only releases money when the work is done, and the charity can show clear, public proof that it was done.</p><p>Too much donated money is lost to intermediary fees, administration, and compliance overhead. By removing the middleman custodian entirely, more of every dollar can reach the ground.</p><p>Brianne Salato founded and architects VeriChar. She had no background in finance, crypto, XRPL, geopolitics, or software. She kept following the same pattern until the truth was unavoidable: the problem was not generosity. The problem was the exploitation of it. The need was as real as the charities it serves. She built this because the answer was clear—code must enforce integrity where trust has failed.</p><p>VeriChar is a hands-on, founder-led project. The software should make its rules visible and its limits clear. The public experience is a simulation, while Testnet work exercises the ledger flows. The project is being built transparently, one verifiable step at a time.</p>
+  <section class="view" id="who" hidden><div class="card"><h2>Who we are</h2><p>Traditional donations often disappear into a black box. Large sums leave the donor’s hands, yet almost no one can see exactly how, when, or whether those funds were used for their intended purpose. Annual reports arrive later. By then the trail is already gone.</p><p>We built VeriChar because accountability should not be an afterthought. It should be written into the ledger itself.</p><p>Large organizations sometimes treat philanthropy as a public-relations exercise. Conditional escrows change that. The platform does not ask anyone to trust a promise. It locks the funds until the charity hits a verified milestone. Both sides are protected: the organization only releases money when the work is done, and the charity can show clear, public proof that it was done.</p><p>Too much donated money is lost to intermediary fees, administration, and compliance overhead. By removing the middleman custodian entirely, more of every dollar can reach the ground.</p><p>Brianne Salato founded and architects VeriChar. She had no background in finance, crypto, XRPL, geopolitics, or software. She kept following the same pattern until the truth was unavoidable: the problem was not generosity. The problem was the exploitation of it. The need was as real as the charities it serves. She built this because the answer was clear—code must enforce integrity where trust has failed.</p><p>VeriChar is a hands-on, founder-led project. The software should make its rules visible and its limits clear. The project is being built transparently, one verifiable step at a time.</p>
     <aside class="sources" aria-labelledby="sources-who">
      <h3 id="sources-who">Verified Sources &amp; Further Reading</h3>
      <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
@@ -425,7 +487,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <li>Own-oracle confirmation (Plan v8) — the vendor signs proof of delivery and the charity confirms it with a step-up unlock (passcode, fingerprint, or Face ID); together they open the gift’s 2-of-2 key-vault fulfillment, so release needs no third-party oracle. Only hashes of the evidence go on-chain.</li>
      <li><code>EscrowFinish</code> pays the vendor directly. If confirmation never arrives, anyone can cancel the expired escrow after the deadline, and the funds return to the donor.</li>
     </ol>
-    <p><b>Where we are today.</b> The public site is a simulation, and the escrow lifecycle is exercised on XRPL Testnet. No real donations or Mainnet funds are handled. Application review is not IRS certification.</p>
+    <p><b>Where we are today.</b> The escrow lifecycle is exercised on XRPL Testnet. Application review is not IRS certification.</p>
     <aside class="sources" aria-labelledby="sources-what">
      <h3 id="sources-what">Verified Sources &amp; Further Reading</h3>
      <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
@@ -472,13 +534,13 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
     </aside>
    </div>
   </section>
-  <section class="view" id="trans" hidden><div class="card"><h2>Transparency</h2><p>VeriChar is actively developed. Its XRPL domain-linked accounts are on Mainnet and Testnet; backend escrow integration is exercised on Testnet. The public giving flow remains a simulation.</p></div></section>
+  <section class="view" id="trans" hidden><div class="card"><h2>Transparency</h2><p>VeriChar is actively developed. Its XRPL domain-linked accounts are on Mainnet and Testnet; backend escrow integration is exercised on Testnet.</p></div></section>
   <section class="view" id="sec" hidden><div class="card"><h2>Legal and compliance</h2><p>Ledger controls support transparent records and accountable fund flows. Charity qualification, applicable law, and professional legal and tax review remain essential to deployment.</p></div></section>
   <section class="view" id="biz" hidden>
    <div class="card">
     <h2>The Business Model</h2>
     <p class="sec-lead">Built for investors and corporate leaders.</p>
-    <p>One set of rules solves the same problem from every angle: a gift stays locked in the donor’s own conditional escrow until delivery is confirmed, then it pays the vendor directly. VeriChar never holds the funds, the keys, or the fulfillment. Donors, charities, and vendors pay no platform settlement fee. The public site is a simulation today, and ledger flows are exercised on XRPL Testnet.</p>
+    <p>One set of rules solves the same problem from every angle: a gift stays locked in the donor’s own conditional escrow until delivery is confirmed, then it pays the vendor directly. VeriChar never holds the funds, the keys, or the fulfillment. Donors, charities, and vendors pay no platform settlement fee. Ledger flows are exercised on XRPL Testnet.</p>
     <h3>Simple from every angle</h3>
     <div class="tier-grid">
      <div class="tier">
@@ -759,6 +821,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
    <div class="card">
     <h2>Donors</h2>
     <p>Give to a specific need and keep control the whole time. Your own wallet locks the gift in an XRPL conditional escrow (<code>EscrowCreate</code>) payable only to the verified vendor. If delivery is never verified, <code>EscrowCancel</code> returns 100% of the escrowed amount to you. Free for donors: 0% VeriChar fee.</p>
+    <div class="btns" style="justify-content:flex-start;margin-top:14px"><a class="cta" href="/donate">Give an item</a></div>
     <ul class="check-list">
      <li><span><b>Conditional escrow giving</b><small>Proof before payment, paid to the vendor. If confirmation never arrives, <code>EscrowCancel</code> returns the funds after the deadline.</small></span><span class="stat built">Built · Testnet</span></li>
      <li><span><b>From Dust to Dreams</b><small>Spare crypto dust and opt-in round-ups collect in your own wallet, tracked openly, until they reach a gift-sized amount; then you sign one escrow for a verified need. VeriChar never holds the dust. <a href="#crypto-dust">Read the full Crypto Dust, Scaling &amp; Yield section.</a></small></span><span class="stat road">Roadmap</span></li>
@@ -768,7 +831,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
     <article class="dust" id="crypto-dust">
      <p class="dust-kicker"><span class="stat road">Roadmap · Testnet-first</span> Leftover balances, why XRPL fees make aggregation feasible, and how any future yield would work only after regulation and consent.</p>
      <h3>Crypto Dust, Scaling &amp; Yield</h3>
-     <p>This is the deeper look at VeriChar’s planned <b>From Dust to Dreams</b> path — and, just as important, what it is not doing today. The public site remains a simulation, ledger flows are exercised on XRPL Testnet only, and VeriChar does not hold donor dust, keys, or live funds.</p>
+     <p>This is the deeper look at VeriChar’s planned <b>From Dust to Dreams</b> path — and, just as important, what it is not doing today. Ledger flows are exercised on XRPL Testnet, and VeriChar does not hold donor dust, keys, or live funds.</p>
 
      <h4>What crypto dust is</h4>
      <p>In everyday wallets and exchanges, “dust” is a leftover balance too small to move or trade on its own. Coinbase, for example, describes dust as a small amount of cryptocurrency under the minimum tradable limit that remains after a transaction, and generally treats amounts valued at less than $0.02 in local currency as dust. The same pattern appears after swaps, withdrawals, staking rewards, airdrops, or rounding: tiny fractional balances sit idle because, on high-fee networks, the cost of a transfer can exceed the balance itself. Individually they look trivial. Across large numbers of retail accounts they can become a meaningful pool — but only if moving and combining them does not consume the value.</p>
@@ -784,7 +847,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <p class="sim">A related planning view is in the <a href="#estimator">illustrative estimator</a> below. The sustainability context, including why gifts themselves stay at a 0% platform fee, is in <a href="#" data-go="biz">Business model</a>. Neither tool is a VeriChar result or a promise of funds raised.</p>
 
      <h4>Yield and treasury — what is true today, and what would take more</h4>
-     <p><b>Today:</b> VeriChar is a Testnet-only prototype. The intended gift is a non-custodial conditional escrow in native XRP. There are no live donor funds in this product, and VeriChar generates no yield. Funds inside an escrow stay locked and never earn yield. The public experience is a simulation.</p>
+     <p><b>Today:</b> VeriChar operates on XRPL Testnet. The intended gift is a non-custodial conditional escrow in native XRP. There are no live donor funds in this product, and VeriChar generates no yield. Funds inside an escrow stay locked and never earn yield.</p>
      <p><b>In a future, opt-in, regulated structure — not now:</b> some donors or institutions may want idle balances, or long-dated disaster-reserve tranches, to sit in a transparent, licensed fiduciary or custodial arrangement, or in a regulated tokenized treasury instrument, with only consented yield (if any) directed to verified needs. The existing “Yield for Good” idea on this page is one such roadmap sketch: principal could remain in an XRPL vault in the donor’s own name, and would turn on only after the XRPL Lending Protocol has a proven safety record and after independent audit and legal sign-off. Lending carries real risk, including loss of principal.</p>
      <p class="honest"><b>No yield is promised, and none is active.</b> Any yield-bearing or pooled custodial mechanism would require appropriate legal and regulatory counsel, any required licensing, and explicit donor consent. It is not part of the current non-custodial escrow architecture. VeriChar will not publish an APY, a target rate, or a back-tested return. The estimator’s yield line uses only the hypothetical rate you type.</p>
     </article>
@@ -896,29 +959,22 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
   </section>
 </main>
 <footer>
-  <div class="footer-actions" aria-label="Primary actions">
-   <button class="cta" data-go="demo">View the simulation</button>
-   <a class="ghost" href="https://xrpscan.com/account/rBrwJxEff3gEiL2cTFRVDyJ6jJxLpJZqiU" target="_blank" rel="noopener noreferrer">Support VeriChar</a>
+  <p>© 2026 VeriChar · Verifiable Charity On-Chain · In development · Public preview on XRPL Testnet (no live mainnet donations yet)</p>
+  <div class="footlinks">
+   <a href="https://xrpl.org/" target="_blank" rel="noopener noreferrer">xrpl.org</a>
+   <span aria-hidden="true">·</span>
+   <a href="https://ripple.com/" target="_blank" rel="noopener noreferrer">ripple.com</a>
+   <span aria-hidden="true">·</span>
+   <a href="/hurdles">Hard questions</a>
+   <span aria-hidden="true">·</span>
+   <a href="/privacy">Privacy Policy</a>
+   <span aria-hidden="true">·</span>
+   <a href="/terms">Terms of Use</a>
   </div>
-  <span class="netpill" id="netPill" data-net="testnet" role="status">XRPL Testnet · Mainnet off</span><br>
-  <nav class="pubnav" aria-label="Give, account, transparency, and legal">
-   <a href="/donate">Give an item</a>
-   <a href="/account">Account</a>
-   <button type="button" data-go="trans">Transparency</button>
-   <button type="button" data-go="sec">Legal &amp; compliance</button>
-  </nav>
-  Verifiable charity on chain · prototype · simulation · no real donations yet<br>
-  <a href="https://xrpl.org/" target="_blank" rel="noopener noreferrer">xrpl.org</a>
-  <span aria-hidden="true">·</span>
-  <a href="https://ripple.com/" target="_blank" rel="noopener noreferrer">ripple.com</a>
-  <span aria-hidden="true">·</span>
-  <a href="/hurdles">Hard questions</a>
-  <span aria-hidden="true">·</span>
-  <a href="/privacy">Privacy Policy</a>
-  <span aria-hidden="true">·</span>
-  <a href="/terms">Terms of Use</a>
   <span id="apiStatus" role="status" aria-live="polite">Checking backend API…</span>
 </footer>
+</div>
+</div>
 <div id="portal" hidden role="dialog" aria-modal="true" aria-labelledby="pT">
   <div class="pbox">
    <div class="phead"><div><p class="gold">Enterprise Portal · preview</p><h2 id="pT">Corporate &amp; Enterprise Analytics</h2></div><button id="pClose" aria-label="Close portal">✕</button></div>
@@ -938,7 +994,23 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
 (()=>{
 'use strict';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-const views=$$('.view'),tabs=$$('.tab[data-v]');
+const views=$$('.view'),tabs=$$('.snav .tab[data-v],.snav .tab[data-go]');
+const side=$('#side'),scrim=$('#navScrim'),navOpen=$('#navOpen'),navClose=$('#navClose');
+function openNav(){side.classList.add('open');scrim.hidden=false;requestAnimationFrame(()=>scrim.classList.add('open'));document.body.classList.add('navlock');navOpen.setAttribute('aria-expanded','true');navClose.focus()}
+function closeNav(restore){if(!side.classList.contains('open'))return;side.classList.remove('open');scrim.classList.remove('open');scrim.hidden=true;document.body.classList.remove('navlock');navOpen.setAttribute('aria-expanded','false');if(restore)navOpen.focus()}
+navOpen.addEventListener('click',openNav);navClose.addEventListener('click',()=>closeNav(true));scrim.addEventListener('click',()=>closeNav(true));
+side.addEventListener('click',e=>{if(e.target.closest('a[href]'))closeNav(false)});
+document.addEventListener('keydown',e=>{
+  if(!side.classList.contains('open'))return;
+  if(e.key==='Escape'){closeNav(true);return}
+  if(e.key!=='Tab')return;
+  const f=[...side.querySelectorAll('a[href],button:not([disabled])')].filter(x=>x.offsetParent!==null);
+  if(!f.length)return;
+  const first=f[0],last=f[f.length-1];
+  if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
+  else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
+});
+window.matchMedia('(min-width:960px)').addEventListener('change',e=>{if(e.matches)closeNav(false)});
 let stopWhyVideo=()=>{};
 const flowVideo=$('.what-video');
 let flowReplays=0,flowAutoplayComplete=false;
@@ -963,15 +1035,16 @@ function show(id, opts){
     if(id==='what'&&!flowAutoplayComplete)flowVideo.play().catch(()=>{flowVideo.controls=true});
     else if(id!=='what')flowVideo.pause();
   }
+  closeNav(false);
   views.forEach(v=>v.hidden=v.id!==id);
-  tabs.forEach(t=>{if(t.dataset.v===id)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current')});
+  tabs.forEach(t=>{if((t.dataset.v||t.dataset.go)===id)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current')});
   const anchor=(opts&&opts.anchor)||'';
   if(anchor){
     const el=document.getElementById(anchor);
     if(el)requestAnimationFrame(()=>el.scrollIntoView({behavior:'smooth',block:'start'}));
-    else $('main').scrollTop=0;
+    else window.scrollTo(0,0);
   }else{
-    $('main').scrollTop=0;
+    window.scrollTo(0,0);
   }
 }
 $$('[data-v],[data-go]').forEach(b=>b.addEventListener('click',e=>{
@@ -1022,12 +1095,12 @@ step(0);
   });
 })();
 
-/* Network status pill (fail-closed): only an explicit "mainnet" from the API switches the label; anything else stays XRPL Testnet · Mainnet off. */
+/* Network state (fail-closed): siteNetwork is "mainnet" only on an explicit "mainnet" from the API; anything else stays testnet. The hero shows the primary tagline "Verifiable Charity On-Chain"; the single Testnet disclosure lives in the footer. */
 let siteNetwork='testnet';
 function applyNetwork(value, mainnetEnabled){
   siteNetwork=(value==='mainnet'&&mainnetEnabled!==false)?'mainnet':'testnet';
   const pill=$('#netPill');
-  if(pill){pill.dataset.net=siteNetwork;pill.textContent=siteNetwork==='mainnet'?'XRPL Mainnet':'XRPL Testnet · Mainnet off';}
+  if(pill){pill.dataset.net=siteNetwork;}
   $$('[data-explorer]').forEach(a=>{a.href='https://'+(siteNetwork==='mainnet'?'livenet.xrpl.org':'testnet.xrpl.org')+'/accounts/'+encodeURIComponent(a.dataset.explorer)});
   $$('[data-net-name]').forEach(el=>{el.textContent=siteNetwork==='mainnet'?'Mainnet':'Testnet'});
 }
@@ -1359,8 +1432,8 @@ if(bizVolumeSlider){
   if(el)el.addEventListener('input',updateBizModel);
 });
 updateBizModel();
-const P=$('#portal'),shell=['header','nav','main','footer'].map(s=>$(s));let opener=null;
-function openP(){opener=document.activeElement;shell.forEach(x=>x.inert=true);P.hidden=false;$('#pClose').focus()}
+const P=$('#portal'),shell=['#mhead','#side','main','footer'].map(s=>$(s));let opener=null;
+function openP(){closeNav(false);opener=document.activeElement;shell.forEach(x=>x.inert=true);P.hidden=false;$('#pClose').focus()}
 function closeP(){P.hidden=true;shell.forEach(x=>x.inert=false);if(opener)opener.focus()}
 $('#pOpen').addEventListener('click',openP);$('#pClose').addEventListener('click',closeP);
 $$('[data-open-portal]').forEach(b=>b.addEventListener('click',openP));
