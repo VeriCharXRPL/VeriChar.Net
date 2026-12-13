@@ -229,3 +229,42 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     assert.match(read('scripts/publish-static-site.sh'), /\.well-known/);
   });
 });
+
+
+describe('render-static.yaml: static-only Blueprint mirrors the render.yaml verichar-web block', () => {
+  const staticYaml = read('render-static.yaml');
+  // Service entries that are actually active (commented-out lines ignored).
+  const activeLines = staticYaml.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'));
+  /** The verichar-web block: from its "- type: web" line up to the next top-level service (or end). */
+  const webBlockOf = (yaml) => {
+    const start = yaml.indexOf('  - type: web\n    name: verichar-web\n');
+    assert.ok(start >= 0, 'verichar-web block present');
+    const next = yaml.indexOf('\n  - type: ', start + 1);
+    return next < 0 ? yaml.slice(start) : yaml.slice(start, next + 1);
+  };
+
+  it('defines ONLY the verichar-web static site (no API, database, or cron resources)', () => {
+    assert.deepEqual(activeLines.filter((l) => /^[a-zA-Z]/.test(l)), ['services:'], 'only the top-level services list');
+    assert.deepEqual(activeLines.filter((l) => /^  - /.test(l)), ['  - type: web'], 'exactly one service');
+    assert.deepEqual(activeLines.filter((l) => /^    name: /.test(l)), ['    name: verichar-web']);
+    assert.ok(activeLines.includes('    runtime: static'));
+    assert.doesNotMatch(activeLines.join('\n'), /verichar-api|verichar-db|verichar-registry-sync|runtime: node|rootDir:|envVars:|^databases:|type: (cron|pserv|worker|keyvalue|redis)/m);
+  });
+
+  it('its verichar-web block is byte-for-byte identical to render.yaml (headers, routes, build, publish path)', () => {
+    const expected = webBlockOf(renderYaml);
+    assert.equal(webBlockOf(staticYaml), expected);
+    assert.equal(staticYaml, pageSecurity.STATIC_HEADER + expected, 'header comment + verichar-web block, nothing else');
+    for (const key of ['buildCommand: sh scripts/publish-static-site.sh', 'staticPublishPath: ./site-publish', '    headers:', '    routes:']) {
+      assert.ok(expected.includes(key), key);
+    }
+    const count = (b, re) => (b.match(re) || []).length;
+    assert.equal(count(webBlockOf(staticYaml), /^      - path: /gm), count(expected, /^      - path: /gm));
+    assert.ok(count(expected, /name: Content-Security-Policy/g) > 0);
+    assert.ok(count(expected, /name: Permissions-Policy/g) > 0);
+  });
+
+  it('update-page-security.js keeps render-static.yaml in sync (no drift)', () => {
+    assert.deepEqual(pageSecurity.run({ check: true }), [], 'run: node backend/scripts/update-page-security.js');
+  });
+});

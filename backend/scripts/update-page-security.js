@@ -5,8 +5,10 @@
  * H3 (December 2026 hardening): per-page Content-Security-Policy with SHA-256 hashes of every
  * inline <script>, written into render.yaml, plus Subresource Integrity (sha384) for the
  * first-party scripts the pages load. No page gets 'unsafe-inline' for scripts any more.
+ * render-static.yaml (the static-only Blueprint for verichar-web in Render "My Workspace")
+ * gets the same verichar-web block, copied from render.yaml after its CSP block is updated.
  *
- *   node scripts/update-page-security.js          rewrite render.yaml CSP block + SRI attributes
+ *   node scripts/update-page-security.js          rewrite render.yaml + render-static.yaml CSP blocks + SRI attributes
  *   node scripts/update-page-security.js --check  exit 1 if anything is stale (CI / tests)
  *
  * Render's static-site header docs do not say what happens when two rules for the same header
@@ -27,6 +29,27 @@ const { createHash } = require('node:crypto');
 const ROOT = path.join(__dirname, '..', '..');
 const BEGIN = '      # BEGIN generated per-page CSP (backend/scripts/update-page-security.js; do not edit by hand)';
 const END = '      # END generated per-page CSP';
+
+// render-static.yaml = STATIC_HEADER + the verichar-web block of render.yaml, byte for byte
+// (from its "  - type: web" line through the blank line before the verichar-api service).
+const STATIC_BLUEPRINT = 'render-static.yaml';
+const WEB_START = '  - type: web\n    name: verichar-web\n';
+const API_START = '\n  - type: web\n    name: verichar-api\n';
+const STATIC_HEADER = [
+  '# Render Blueprint: verichar.net static site only (verichar-web)',
+  '# Source of truth for app updates: Render',
+  '# Dashboard: New -> Blueprint -> connect this repo, Blueprint Path: render-static.yaml',
+  '# Docs: https://render.com/docs/blueprint-spec',
+  '#',
+  '# This static-only Blueprint deploys verichar-web in Render "My Workspace" without',
+  '# touching the live Api.VeriChar.Net service or verichar-db (it defines no API, database,',
+  '# or cron resources). The custom domain (verichar.net) is attached in the dashboard.',
+  '# The verichar-web block below is copied from render.yaml and kept in sync with it by',
+  '# backend/scripts/update-page-security.js; edit render.yaml, then run that script.',
+  '',
+  'services:',
+  '',
+].join('\n');
 
 const API = 'https://api.verichar.net';
 const TURNSTILE = 'https://challenges.cloudflare.com';
@@ -138,6 +161,23 @@ function updatedRenderYaml(yaml) {
   return yaml.slice(0, i) + cspBlock() + yaml.slice(j + END.length);
 }
 
+/** The verichar-web static-site service block of render.yaml, exactly as written. */
+function webBlock(yaml) {
+  const i = yaml.indexOf(WEB_START);
+  const api = yaml.indexOf(API_START);
+  if (i < 0 || api < i) throw new Error('render.yaml is missing the verichar-web or verichar-api service block');
+  return yaml.slice(i, api + 1);
+}
+
+function staticBlueprintFor(yaml) {
+  return STATIC_HEADER + webBlock(yaml);
+}
+
+function readIfExists(f) {
+  const p = path.join(ROOT, f);
+  return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
+}
+
 function updatedPage(html) {
   return html.replace(/<script src="(\/assets\/[^"]+)" integrity="([^"]*)"><\/script>/g, (all, src) => {
     if (!SRI_SOURCES[src]) return all;
@@ -157,6 +197,13 @@ function run({ check = false } = {}) {
   const yaml = read('render.yaml');
   const nextYaml = updatedRenderYaml(yaml);
   if (nextYaml !== yaml) { stale.push('render.yaml (CSP)'); if (!check) fs.writeFileSync(path.join(ROOT, 'render.yaml'), nextYaml); }
+  // Mirror the (updated) verichar-web block into the static-only Blueprint.
+  const staticYaml = readIfExists(STATIC_BLUEPRINT);
+  const nextStatic = staticBlueprintFor(nextYaml);
+  if (staticYaml !== nextStatic) {
+    stale.push(STATIC_BLUEPRINT + ' (verichar-web block)');
+    if (!check) fs.writeFileSync(path.join(ROOT, STATIC_BLUEPRINT), nextStatic);
+  }
   return stale;
 }
 
@@ -167,4 +214,4 @@ if (require.main === module) {
   console.log(stale.length ? (check ? '' : 'Updated: ' + stale.join(', ')) : 'Page security (CSP hashes + SRI) is up to date.');
 }
 
-module.exports = { PAGES, SRI_SOURCES, inlineScriptHashes, cspFor, permissionsFor, cspBlock, run, BEGIN, END };
+module.exports = { PAGES, SRI_SOURCES, inlineScriptHashes, cspFor, permissionsFor, cspBlock, run, BEGIN, END, webBlock, staticBlueprintFor, STATIC_BLUEPRINT, STATIC_HEADER };
