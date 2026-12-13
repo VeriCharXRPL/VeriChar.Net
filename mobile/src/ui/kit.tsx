@@ -8,7 +8,7 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View,
 import { theme } from './theme.ts';
 import { TestnetBanner } from './TestnetBanner.tsx';
 
-const logo = require('../../assets/logo-mark.png');
+import { LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
 
 export function Header({ subtitle }: { subtitle: string }) {
   return (
