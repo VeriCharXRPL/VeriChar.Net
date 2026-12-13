@@ -363,7 +363,7 @@ describe(`donor API (${label})`, { skip }, () => {
   });
 
   it('vendor delivers, charity confirms and re-locks its half, and the vendor\'s engine releases automatically (R35, R36, R37)', async () => {
-    const need = await publishNeed();
+    const need = await publishNeed({ amountUsd: '30' });
     const given = await give(need, { method: 'manual', account: donor.classicAddress });
     assert.equal(given.status, 201, JSON.stringify(given.body));
     const landed = landOnLedger(given.body.unsignedTx);
@@ -420,6 +420,10 @@ describe(`donor API (${label})`, { skip }, () => {
     const queue = await call('GET', `/v1/custody/release-queue?vendor=${vendor.classicAddress}`);
     const mine = queue.body.gifts.find((g) => g.condition === condition);
     assert.equal(mine.release.state, 'ready');
+    // M6: the order row carries the need's stored dollar amount and its XRP total (for hover / tap reveal);
+    // gifts for needs saved without dollars carry null, never a converted figure.
+    assert.deepEqual(mine.need, { id: need.id, amountUsd: '30.00', totalXrp: need.totalXrp, currency: 'XRP' });
+    assert.ok(queue.body.gifts.filter((g) => g.gift.needId !== need.id).every((g) => g.need && g.need.amountUsd === null));
     assert.equal(mine.release.releasePackage.unsigned_escrow_finish.Fulfillment, undefined);
     assert.doesNotMatch(JSON.stringify(queue.body), /A0228020[0-9A-F]{64}/, 'no fulfillment anywhere VeriChar serves');
     assert.equal((await call('GET', '/v1/custody/release-queue?vendor=nope')).body.error, 'invalid_vendor');
