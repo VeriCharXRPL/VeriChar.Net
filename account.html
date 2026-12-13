@@ -227,6 +227,7 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
 #giveView .choice[aria-checked="true"]{border-color:var(--champ);background:rgba(227,193,111,.08);box-shadow:inset 0 0 0 1px rgba(227,193,111,.25)}
 #giveView .choice[aria-checked="true"] b{color:var(--champ)}
 .choice:disabled{opacity:.5;cursor:not-allowed}
+@media (min-width:641px){.choices.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
 a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-index:80;background:var(--panel2);color:var(--ink);padding:10px 14px;border-radius:10px;border:1px solid var(--champ)}
 
 .card{margin:18px 0;padding:20px 22px;border:1px solid var(--line2);border-radius:16px;background:var(--panel)}
@@ -250,16 +251,34 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
  <div class="banner" role="note"><span><b>XRPL Testnet only.</b> Mainnet is disabled. VeriChar is non-custodial: it never holds your XRP, your keys, your passcode, or any biometric data.</span></div>
  <section class="hero" style="grid-template-columns:1fr"><div>
   <h1>Account &amp; Privacy Settings</h1>
-  <p><b>Required for charity, vendor and enterprise accounts.</b> Donors never need an account to give; donors who sign in here can add a passcode and 2-step verification if they want. Sign in with your own XRPL wallet, set a passcode, turn on 2-step verification, and keep your release keys (Hybrid ML-KEM-768 + P-256, post-quantum) in a <b>zero-knowledge vault</b>: encrypted on this device before anything is uploaded. VeriChar stores only ciphertext and public keys, so it cannot read or use your keys.</p>
+  <p><b>Required for charity, vendor and enterprise accounts.</b> Donors never need an account to give; donors who sign in here can add a passcode and 2-step verification if they want. Sign in with your email or phone (or your own XRPL wallet), set a passcode, turn on 2-step verification, and keep your release keys (Hybrid ML-KEM-768 + P-256, post-quantum) in a <b>zero-knowledge vault</b>: encrypted on this device before anything is uploaded. VeriChar stores only ciphertext and public keys, so it cannot read or use your keys.</p>
  </div></section>
 
  <section class="card" id="signinCard">
-  <h2>1. Sign in with your wallet</h2>
-  <p class="note">Your account is bound to your XRPL wallet. Signing proves you control it; nothing is sent to the ledger and there is no fee.</p>
-  <div class="grid2">
-   <label>Role<select id="role"><option value="donor">Donor</option><option value="charity">Charity</option><option value="vendor">Vendor</option><option value="enterprise">Enterprise</option></select></label>
-   <label>Wallet address<input id="address" autocomplete="off" spellcheck="false" placeholder="r…"></label>
+  <h2>1. Sign in</h2>
+  <p class="note">Start with your email or phone: no wallet needed. We text or email you a 6-digit code. The same code creates your account or signs you back in. You will then set a passcode and 2-step verification.</p>
+  <label>I am a<select id="role"><option value="donor">Donor</option><option value="charity">Charity</option><option value="vendor">Vendor</option><option value="enterprise">Enterprise</option></select></label>
+  <div class="choices two" role="tablist" aria-label="How do you want to sign in?">
+   <button class="choice" type="button" role="tab" id="tabContact" aria-selected="true" aria-controls="panelContact"><b>Email or phone</b><span>A 6-digit code. Easiest.</span></button>
+   <button class="choice" type="button" role="tab" id="tabWallet" aria-selected="false" aria-controls="panelWallet"><b>Wallet (Xaman)</b><span>Sign with your XRPL wallet</span></button>
   </div>
+  <div class="panel" id="panelContact" role="tabpanel" aria-labelledby="tabContact">
+   <div id="contactStep1">
+    <div class="grid2">
+     <label>Send my code by<select id="contactMethod"><option value="email">Email</option><option value="sms">Text message</option></select></label>
+     <label><span id="contactLabel">Email address</span><input id="contactValue" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com"></label>
+    </div>
+    <div class="btns"><button class="btn gold" type="button" id="contactStart">Send my code</button></div>
+    <p class="note">We never ask for a password. VeriChar keeps your email or phone only as a one-way lookup plus an encrypted copy used to send codes.</p>
+   </div>
+   <div id="contactStep2" hidden>
+    <label>6-digit code<input id="contactCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+    <div class="btns"><button class="btn gold" type="button" id="contactFinish">Continue</button><button class="btn" type="button" id="contactBack">Use a different email or number</button></div>
+   </div>
+  </div>
+  <div class="panel" id="panelWallet" role="tabpanel" aria-labelledby="tabWallet" hidden>
+  <p class="note">Your account is bound to your XRPL wallet. Signing proves you control it; nothing is sent to the ledger and there is no fee.</p>
+  <label>Wallet address<input id="address" autocomplete="off" spellcheck="false" placeholder="r…"></label>
   <label class="check"><input type="checkbox" id="viaXaman" checked> Sign with Xaman</label>
   <div class="btns"><button class="btn gold" type="button" id="signinStart">Start sign-in</button></div>
   <details class="drawer" id="resetBox"><summary>Lost your passcode and your 2-step verification?</summary>
@@ -276,6 +295,7 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
    <div class="qrbox only-desktop"><img id="xamanQr" alt="QR code: scan with Xaman to sign in" width="180" height="180"></div>
    <div class="btns"><a class="btn gold" id="xamanLink" rel="noopener noreferrer" href="#">Open Xaman</a><button class="btn" type="button" id="signinXamanDone">I’ve signed</button></div>
   </div>
+  </div>
   <div id="signinMsg" aria-live="polite"></div>
  </section>
 
@@ -283,8 +303,27 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
   <section class="card">
    <div class="row"><h2>Your account</h2><span class="spacer"></span><button class="btn sm" type="button" id="logout">Sign out</button></div>
    <p class="mono" id="who"></p>
-   <dl class="stat"><dt>Passcode</dt><dd id="stPass"></dd><dt>2-step verification</dt><dd id="stTwo"></dd><dt>Key vault</dt><dd id="stVault"></dd></dl>
+   <dl class="stat"><dt>Signing account</dt><dd id="stLink"></dd><dt>Passcode</dt><dd id="stPass"></dd><dt>2-step verification</dt><dd id="stTwo"></dd><dt>Key vault</dt><dd id="stVault"></dd></dl>
    <div class="msg ok" id="done" hidden>Account security is complete for this tab. Sensitive actions on the Charity Portal, vendor page and enterprise portal will work in this tab for 30 minutes.</div>
+   <details class="drawer" id="contactResetBox" hidden><summary>Lost your passcode?</summary>
+    <p class="note">Your account signs in with your email or phone and has no signing account linked yet, so you can reset it here. Resetting <b>erases</b> this account’s encrypted key vault, passcode, 2-step verification and recovery codes, and signs out every session. Your email or phone sign-in stays the same, so you can set a new passcode and 2-step verification afterwards. Keys in the erased vault are gone for good (VeriChar never had them): gifts locked to them can only be refunded to the donor after their refund window.</p>
+    <div id="contactResetCodeRow" hidden>
+     <p class="note" id="contactResetCodeNote">Because 2-step verification is on, enter one of your recovery codes. Each recovery code works once.</p>
+     <label>Recovery code<input id="contactResetCode" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="contactResetConfirm"> I understand this erases my vault and cannot be undone</label>
+    <div class="btns"><button class="btn" type="button" id="contactResetBtn">Reset my account</button></div>
+    <div id="contactResetMsg" aria-live="polite"></div>
+   </details>
+   <details class="drawer" id="deleteBox"><summary>Delete my account</summary>
+    <p class="note">This permanently deletes your VeriChar account. Your sign-in email or phone, 2-step verification, passcode check, recovery codes, encrypted key vault and linked wallet address are erased, every session is signed out, and app notifications stop. It cannot be undone. VeriChar never holds your funds, so nothing is moved or kept for you. Gifts already recorded on the public XRPL ledger stay there and cannot be changed by anyone, including VeriChar. Keys in the deleted vault are gone for good (VeriChar never had them): gifts locked to them can only be refunded to the donor after their refund window.</p>
+    <p class="note" id="deleteNeedFull">To delete, first unlock with your passcode and 2-step verification below.</p>
+    <div id="deleteForm" hidden>
+     <div class="grid2"><label>Passcode<input type="password" id="deletePass" autocomplete="current-password"></label><label>Type DELETE to confirm<input id="deleteConfirm" autocomplete="off" spellcheck="false"></label></div>
+     <div class="btns"><button class="btn" type="button" id="deleteBtn">Delete my account</button></div>
+    </div>
+    <div id="deleteMsg" aria-live="polite"></div>
+   </details>
   </section>
 
   <section class="card">
@@ -350,13 +389,57 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
    </div>
    <div id="vaultMsg" aria-live="polite"></div>
   </section>
+
+  <section class="card" id="linkCard" hidden>
+   <h2>5. Link signing account</h2>
+   <p class="note">You can set everything up without one. Before money moves or a delivery is released, VeriChar needs one signing account (an XRPL wallet) linked to this account. Signing proves it is yours: nothing is sent, nothing costs anything, and VeriChar never holds your funds, keys or passcode. You link it once.</p>
+   <label>Wallet address<input id="linkAddress" autocomplete="off" spellcheck="false" placeholder="r…"></label>
+   <label class="check"><input type="checkbox" id="linkViaXaman" checked> Sign with Xaman</label>
+   <div class="btns"><button class="btn gold" type="button" id="linkStart">Link signing account</button></div>
+   <div id="linkStepUp" hidden>
+    <label>Passcode (to confirm it is you)<input type="password" id="linkPass" autocomplete="current-password"></label>
+    <div class="btns"><button class="btn" type="button" id="linkStepUpBtn">Confirm passcode</button></div>
+   </div>
+   <div id="linkManual" hidden>
+    <p class="note">Sign this message (hex) with your wallet:</p><pre class="mono box" id="linkMessage"></pre>
+    <div class="grid2"><label>Public key<input id="linkPubKey" autocomplete="off" spellcheck="false"></label><label>Signature<input id="linkSig" autocomplete="off" spellcheck="false"></label></div>
+    <div class="btns"><button class="btn gold" type="button" id="linkManualDone">Finish linking</button></div>
+   </div>
+   <div id="linkXaman" hidden>
+    <div class="qrbox only-desktop"><img id="linkQr" alt="QR code: scan with Xaman to link your signing account" width="180" height="180"></div>
+    <div class="btns"><a class="btn gold" id="linkXamanLink" rel="noopener noreferrer" href="#">Open Xaman</a><button class="btn" type="button" id="linkXamanDone">I’ve signed</button></div>
+   </div>
+   <div id="linkMsg" aria-live="polite"></div>
+  </section>
+
+  <section class="card" id="attachCard" hidden>
+   <h2>Add email or phone sign-in</h2>
+   <p class="note">Sign in with a 6-digit code as well as your wallet. It is added to this account, so you never get a second one. Use a different email or phone than the one you use for 2-step verification. VeriChar keeps it only as a one-way lookup plus an encrypted copy used to send codes.</p>
+   <div id="attachStep1">
+    <div class="grid2">
+     <label>Send my code by<select id="attachMethod"><option value="email">Email</option><option value="sms">Text message</option></select></label>
+     <label><span id="attachLabel">Email address</span><input id="attachValue" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com"></label>
+    </div>
+    <div class="btns"><button class="btn gold" type="button" id="attachStart">Send my code</button></div>
+   </div>
+   <div id="attachStep2" hidden>
+    <label>6-digit code<input id="attachCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+    <div class="btns"><button class="btn gold" type="button" id="attachFinish">Add this sign-in</button><button class="btn" type="button" id="attachBack">Use a different email or number</button></div>
+   </div>
+   <div id="attachStepUp" hidden>
+    <label>Passcode (to confirm it is you)<input type="password" id="attachPass" autocomplete="current-password"></label>
+    <div class="btns"><button class="btn" type="button" id="attachStepUpBtn">Confirm passcode</button></div>
+   </div>
+   <div id="attachMsg" aria-live="polite"></div>
+  </section>
  </div>
 
  <section class="card">
   <h2>Privacy</h2>
   <ul class="nums">
    <li>VeriChar never receives your passcode, private keys, vault key, passkey secret, or any fingerprint or face data (Illinois BIPA: biometrics are checked only by your own device and are never collected, stored, or shared by VeriChar).</li>
-   <li>Stored on VeriChar’s servers: your wallet address and role, a scrypt hash of a passcode-derived verifier, your encrypted 2-step secrets and contact details (AES-256-GCM), one-way hashes of codes, and your vault ciphertext with its public keys.</li>
+   <li>Stored on VeriChar’s servers: your role, your wallet address (once you link one), the email or phone you sign in with (a one-way lookup hash plus an encrypted copy used only to send codes), a scrypt hash of a passcode-derived verifier, your encrypted 2-step secrets and contact details (AES-256-GCM), one-way hashes of codes, and your vault ciphertext with its public keys.</li>
+   <li>Delete your account any time: sign in above, unlock with your passcode and 2-step verification, then open “Delete my account” (in the VeriChar app: Settings, then Delete account). Your sign-in email or phone, 2-step details, passcode check, recovery codes, key vault and linked wallet address are erased and every session is signed out. VeriChar never holds funds; public XRPL records cannot be changed by anyone.</li>
    <li>If you forget your passcode and lose every passkey, VeriChar cannot recover your vault. Gifts locked to a lost key can only be refunded to the donor after the refund window opens.</li>
   </ul>
   <p class="note"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a></p>
@@ -369,6 +452,6 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-69EWXOb0jCBGQxSyM+WaoYOM82Xe/Nnvifyot1R3+ouNAjz1ex0rF9YrEJk5atl8"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-N+efZU6F5Ip3vAdSQnZqWrnH6DtWX1JmKeCV81sswwyGD/+VHMvV4PpfXcuLkuUQ"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-0MYxl7k8BdwGSm5sJW3kvRRn8Q0Sm32cCMelSyw4Q+HMrDMz/Rux5mZsY8wskft7"></script>
 </body>
 </html>

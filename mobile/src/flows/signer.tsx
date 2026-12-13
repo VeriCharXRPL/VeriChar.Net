@@ -1,0 +1,97 @@
+/**
+ * One place that runs every Xaman signature and every step-up, so all flows behave the same:
+ *   sign(): start on the server (client:'mobile') -> persist -> open Xaman -> resolve on link / AppState / poll / button
+ *   403 step_up_required during a finish -> step-up sheet -> retry the SAME finish (same request, same secret)
+ *   confirmItsYou(): the step-up sheet on its own (before a decision / before the hand-off)
+ */
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { ApiClient } from '../api/client.ts';
+import { createXamanSession, outcomeCopy, type Outcome, type PendingRequest } from '../auth/xamanSession.ts';
+import { useXamanReturn } from '../auth/useXamanReturn.ts';
+import type { XamanKind } from '../auth/xaman.ts';
+import { XamanSheet } from '../sheets/XamanSheet.tsx';
+import { StepUpSheet } from '../sheets/StepUpSheet.tsx';
+import { deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
+import { openUrl } from '../platform/device.ts';
+import type { createHardwareSlot } from '../crypto/hardwareSlot.ts';
+
+export interface StartInfo { requestId: string; requestSecret: string; signUrl: string | null | undefined; expiresAt: string }
+type Terminal = Exclude<Outcome, { state: 'pending' } | { state: 'step_up' } | { state: 'none' } | { state: 'foreign_link' }> | { state: 'cancelled' };
+interface Signer {
+  sign(input: { kind: XamanKind; purpose: string; ctx: PendingRequest['ctx']; start: () => Promise<StartInfo> }): Promise<Terminal>;
+  confirmItsYou(): Promise<boolean>;
+}
+const Ctx = createContext<Signer | null>(null);
+export const useSigner = (): Signer => { const s = useContext(Ctx); if (!s) throw new Error('SignerProvider missing'); return s; };
+
+export function SignerProvider({ api, accountId, hardware, children }: { api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; children: ReactNode }) {
+  const session = useMemo(() => createXamanSession({
+    save: (rec) => saveItem('vc.xamanPending', JSON.stringify(rec)),
+    load: async () => { try { const v = await loadItem('vc.xamanPending'); return v ? (JSON.parse(v) as PendingRequest) : null; } catch { return null; } },
+    clear: () => deleteItem('vc.xamanPending'),
+    openUrl,
+    finish: (rec) => {
+      switch (rec.kind) {
+        case 'portal': return api.charityXamanFinalize(rec.requestId, rec.requestSecret);
+        case 'account': return api.signInFinish(rec.requestId, rec.requestSecret);
+        case 'proof': return api.finishVendorSignature(rec.requestId, rec.requestSecret);
+        case 'decision': return api.finishCharitySignature(rec.requestId, rec.requestSecret);
+        case 'link': return api.linkFinish(rec.requestId, rec.requestSecret);
+        default: return Promise.reject(Object.assign(new Error(), { code: 'unsupported' })); // 'key': release-key registration stays on the web (O-2)
+      }
+    },
+  }), [api]);
+
+  const [sheet, setSheet] = useState<{ purpose: string; signUrl: string; expiresAt: string } | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [stepUp, setStepUp] = useState(false);
+  const waiter = useRef<((t: Terminal) => void) | null>(null);
+  const stepWaiter = useRef<((ok: boolean) => void) | null>(null);
+
+  const confirmItsYou = useCallback(() => new Promise<boolean>((resolve) => { stepWaiter.current = resolve; setStepUp(true); }), []);
+  const finishWith = (t: Terminal) => { setSheet(null); setStatus(null); const w = waiter.current; waiter.current = null; w?.(t); };
+
+  const onOutcome = useCallback(async (o: Outcome) => {
+    if (!waiter.current) return;
+    if (o.state === 'pending') return setStatus(outcomeCopy(o));
+    if (o.state === 'foreign_link' || o.state === 'none') return setStatus(outcomeCopy(o));
+    if (o.state === 'busy' || o.state === 'error') return setStatus(outcomeCopy(o));
+    if (o.state === 'step_up') {
+      setStatus(outcomeCopy(o));
+      const ok = await confirmItsYou();
+      if (!ok) return setStatus('Confirm it’s you to finish, or cancel.');
+      return onOutcome(await session.resolvePending('manual'));
+    }
+    finishWith(o);
+  }, [session, confirmItsYou]);
+  useXamanReturn(session, (o) => { void onOutcome(o); }, true);
+
+  const sign: Signer['sign'] = useCallback(async ({ kind, purpose, ctx, start }) => {
+    const info = await start();
+    if (!info.signUrl) return { state: 'busy', code: 'xaman_busy' };
+    const rec: PendingRequest = { kind, requestId: info.requestId, requestSecret: info.requestSecret, expiresAt: info.expiresAt, ctx };
+    const done = new Promise<Terminal>((resolve) => { waiter.current = resolve; });
+    setSheet({ purpose, signUrl: info.signUrl, expiresAt: info.expiresAt });
+    await session.start(rec, info.signUrl);
+    return done;
+  }, [session]);
+
+  const value = useMemo(() => ({ sign, confirmItsYou }), [sign, confirmItsYou]);
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      <XamanSheet
+        visible={!!sheet} purpose={sheet?.purpose ?? ''} expiresAt={sheet?.expiresAt ?? null} status={status} busy={checking}
+        onOpen={() => (sheet ? openUrl(sheet.signUrl) : Promise.resolve())}
+        onCheck={() => { setChecking(true); void session.resolvePending('manual').then((o) => onOutcome(o)).finally(() => setChecking(false)); }}
+        onCancel={() => { void session.cancel(); finishWith({ state: 'cancelled' }); }}
+      />
+      <StepUpSheet
+        visible={stepUp} api={api} accountId={accountId} hardware={hardware}
+        onDone={() => { setStepUp(false); stepWaiter.current?.(true); stepWaiter.current = null; }}
+        onCancel={() => { setStepUp(false); stepWaiter.current?.(false); stepWaiter.current = null; }}
+      />
+    </Ctx.Provider>
+  );
+}

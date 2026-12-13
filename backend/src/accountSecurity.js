@@ -297,7 +297,9 @@ function verifyTotp(secretB32, code, { nowMs = Date.now(), lastStep = null } = {
   return { ok: false, reason: 'invalid_code' };
 }
 function otpauthUri({ secret, role, address, issuer = 'VeriChar' }) {
-  const label = encodeURIComponent(issuer + ':' + role + ' ' + address.slice(0, 6) + '…' + address.slice(-4));
+  // An email / phone-first account has no linked address yet: the label then names only the role.
+  const who = typeof address === 'string' && address ? ' ' + address.slice(0, 6) + '…' + address.slice(-4) : ' account';
+  const label = encodeURIComponent(issuer + ':' + role + who);
   const q = new URLSearchParams({ secret, issuer, algorithm: 'SHA1', digits: String(TOTP_DIGITS), period: String(TOTP_STEP_SECONDS) });
   return 'otpauth://totp/' + label + '?' + q.toString();
 }

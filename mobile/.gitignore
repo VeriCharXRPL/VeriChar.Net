@@ -1,0 +1,26 @@
+# dependencies / tooling
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+# Continuous Native Generation: native projects are generated, never committed
+/ios
+/android
+# signing + push credentials: NEVER commit (kept in EAS / Render secrets only)
+*.p8
+*.p12
+*.pem
+*.key
+*.jks
+*.keystore
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
+service-account*.json
+# local env
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store

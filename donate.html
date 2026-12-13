@@ -238,6 +238,10 @@ a[data-bio]{display:inline-flex;align-items:center;min-height:44px;padding:0 2px
 footer.foot a,.msg a,.step a,.ev a,p.note a,#bioBody a,ol.tl a,.gift a{display:inline-flex;align-items:center;min-height:44px;padding:0 2px}
 .netword{display:inline-block;white-space:nowrap}
 a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-index:80;background:var(--panel2);color:var(--ink);padding:10px 14px;border-radius:10px;border:1px solid var(--champ)}
+/* M6: a need's stored dollar amount; its XRP total shows on hover or keyboard focus (no row clutter) */
+.usd{position:relative;cursor:help;border-bottom:1px dotted currentColor;border-radius:2px}
+.usd:focus-visible{outline:2px solid var(--champ);outline-offset:2px}
+.usd:hover::after,.usd:focus::after{content:attr(data-xrp);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);white-space:nowrap;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);font-size:12px;font-weight:500;line-height:1.3;letter-spacing:0;padding:5px 9px;border-radius:7px;box-shadow:0 6px 18px rgba(0,0,0,.45);z-index:30;pointer-events:none}
 </style>
 </head>
 <body>
@@ -354,6 +358,17 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
   const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—');
   const short = (a) => (a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-5) : a || '—');
   const xrpFmt = (s) => { const n = Number(s); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '—'; };
+  // M6: a need's stored dollar invoice total ("$250.00"); its XRP total shows on hover or keyboard focus.
+  // Never converted with a rate: both amounts are what the charity entered. No dollars stored -> the XRP amount.
+  const usdLabel = (usd) => { const n = Number(usd); return usd != null && usd !== '' && Number.isFinite(n) && n > 0 ? '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null; };
+  const amtHtml = (usd, xrp) => {
+    const label = usdLabel(usd);
+    if (!label) return xrpFmt(xrp);
+    const tip = 'Settles as ' + xrpFmt(xrp);
+    return `<span class="usd" tabindex="0" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
+  };
+  // A gift shows the need's dollars only when it locks exactly the need's XRP total.
+  const giftAmt = (need, xrp) => (need && Number(xrp) === Number(need.totalXrp) ? amtHtml(need.amountUsd, xrp) : xrpFmt(xrp));
   const ERRORS = {
     charity_wallet_mismatch: 'Giving to this need is paused: the charity’s release key was not signed by the charity’s current wallet. Nothing was sent. Please choose another need or try again later.',
     charity_wallet_unavailable: 'Giving to this need is paused until the charity’s wallet is confirmed. Nothing was sent.',
@@ -476,7 +491,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
       <h4 id="n-${esc(n.id)}">${esc(n.quantity)} × ${esc(n.item)}</h4>
       <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · delivered by ${esc(n.vendor.name)}${n.charity && n.charity.id ? ` · <a href="/donate?charity=${esc(n.charity.id)}" data-bio="${esc(n.charity.id)}">About this charity<span class="sr">: ${esc(n.charity.name || '')}</span></a>` : ''}</p>
       ${n.description ? `<p>${esc(n.description)}</p>` : ''}
-      <div class="amt">${xrpFmt(n.totalXrp)}</div>
+      <div class="amt">${amtHtml(n.amountUsd, n.totalXrp)}</div>
       <div class="meta"><span class="chip">Refund window: ${esc(n.cancelAfterDays)} days</span><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span></div>
       <div class="give btns">${why ? `<span class="note">${esc(why)}</span>` : `<button class="btn gold" type="button" data-give="${esc(n.id)}">Give this<span class="sr">: ${esc(n.quantity)} × ${esc(n.item)}</span></button>`}</div>
     </article>`;
@@ -518,7 +533,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     if (!current) return;
     $('#needsView').hidden = true; $('#mineView').hidden = true; $('#bioView').hidden = true; $('#giveView').hidden = false;
     $('#giveNeed').innerHTML = `<p class="note">For ${esc(current.charity && current.charity.name ? current.charity.name : 'a verified charity')}</p>
-      <h3 style="margin-top:4px">${esc(current.quantity)} × ${esc(current.item)} · ${xrpFmt(current.totalXrp)}</h3>
+      <h3 style="margin-top:4px">${esc(current.quantity)} × ${esc(current.item)} · ${usdLabel(current.amountUsd) ? esc(usdLabel(current.amountUsd)) + ' invoice · locks ' : ''}${xrpFmt(current.totalXrp)}</h3>
       <div class="terms"><div><span>Paid only to</span><b>${esc(current.vendor.name)}</b><small class="note mono">${esc(short(current.vendor.address))}</small></div>
       <div><span>Gift tag</span><b class="tag">${esc(current.destinationTag)}</b><small class="note">Matches your gift to this need</small></div>
       <div><span>Refund window opens</span><b>${esc(current.cancelAfterDays)} days after you give</b></div></div>`;
@@ -751,7 +766,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     return `<article class="gift" aria-labelledby="g-${i}">
       <span class="chip cy" data-net="name">${esc(explorerName())}</span> <span class="st ${st === 'funded' ? 'open' : st === 'released' ? 'verified' : 'expired'}">${esc(STATUS_LABEL[st] || st)}</span>
       <h4 id="g-${i}">${esc(g.need.quantity)} × ${esc(g.need.item)}</h4>
-      <p class="note">For ${esc(g.need.charity && g.need.charity.name ? g.need.charity.name : 'a verified charity')} · ${xrpFmt(g.need.totalXrp)} · paid only to ${esc(g.need.vendor.name)} · gift tag <span class="tag">${esc(g.escrow.destinationTag != null ? g.escrow.destinationTag : '—')}</span></p>
+      <p class="note">For ${esc(g.need.charity && g.need.charity.name ? g.need.charity.name : 'a verified charity')} · ${amtHtml(g.need.amountUsd, g.need.totalXrp)} · paid only to ${esc(g.need.vendor.name)} · gift tag <span class="tag">${esc(g.escrow.destinationTag != null ? g.escrow.destinationTag : '—')}</span></p>
       ${g.escrow.matchNote ? `<p class="note warn-note">${esc(g.escrow.matchNote)}</p>` : ''}
       ${timelineHtml(g.timeline || [])}
       ${g.escrow.createTxUrl ? `<p class="note"><a href="${esc(explorerHref(g.escrow.createTxUrl))}" target="_blank" rel="noopener noreferrer">Your gift on the ${esc(explorerName())} explorer<span class="sr"> (opens in a new tab)</span></a></p>` : ''}

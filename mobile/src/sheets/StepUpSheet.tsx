@@ -1,0 +1,112 @@
+/**
+ * X2 "Confirm it's you" (UI spec C4). Always ends with a SERVER check (5-minute step-up):
+ *  - typed passcode: derived on this phone (opens the vault too) -> POST /v1/account/passcode/verify
+ *  - or a 2-step code (authenticator / email / text / recovery) -> POST /v1/account/2fa/verify
+ *  - Face ID / fingerprint only unlocks the vault on this phone; it never satisfies the server alone (O-4).
+ * Cancel never closes silently: the caller resets the slide.
+ */
+import { useState } from 'react';
+import { Modal, StyleSheet, View } from 'react-native';
+import type { ApiClient } from '../api/client.ts';
+import { Body, Button, Check, Field, Note, Row, Title } from '../ui/kit.tsx';
+import { theme } from '../ui/theme.ts';
+import { say } from '../ui/copy.ts';
+import { deriveAuthVerifier, isVaultOpen, openVaultWithPasscode, setOpen, wipe } from '../crypto/vault.ts';
+import type { createHardwareSlot } from '../crypto/hardwareSlot.ts';
+import { sessions } from '../state/sessions.ts';
+
+type Method = 'totp' | 'email' | 'sms' | 'recovery';
+export interface StepUpProps { visible: boolean; api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; onDone: () => void; onCancel: () => void }
+
+export function StepUpSheet(p: StepUpProps) {
+  const [passcode, setPasscode] = useState('');
+  const [mode, setMode] = useState<'passcode' | Method>('passcode');
+  const [code, setCode] = useState('');
+  const [challengeId, setChallengeId] = useState<string | undefined>();
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [useBio, setUseBio] = useState(false);
+  const reset = () => { setPasscode(''); setCode(''); setChallengeId(undefined); setMsg(null); setMode('passcode'); };
+  const fresh = async () => (await p.api.getSecurity()).session.stepUpFresh;
+
+  async function withPasscode() {
+    if (!passcode) return setMsg('Enter your passcode.');
+    setBusy(true); setMsg('Checking on this phone…');
+    try {
+      const acct = sessions.account();
+      let verifier: string;
+      if (p.accountId && acct && !isVaultOpen()) {
+        const v = await p.api.getVault().catch(() => null);
+        const accountId = p.accountId; const hw = p.hardware;
+        verifier = v ? await openVaultWithPasscode(v.vault, passcode, { accountId, sessionExpiresAt: acct.expiresAt, beforeWipe: useBio && hw ? (dek, payload) => hw.enable(v.vault, accountId, dek, payload) : undefined }) : await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
+      } else verifier = await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
+      await p.api.verifyPasscode(verifier);
+      if (!(await fresh())) throw Object.assign(new Error(), { code: 'step_up_required' });
+      reset(); p.onDone();
+    } catch (e) { setMsg(say(e)); } finally { setPasscode(''); setBusy(false); }
+  }
+  async function biometric() {
+    if (!p.hardware || !p.accountId) return;
+    setBusy(true);
+    try {
+      const acct = sessions.account();
+      const v = await p.api.getVault();
+      const r = acct ? await p.hardware.unlock(v.vault, p.accountId) : null;
+      if (!r || !acct) { setMsg('Face ID / fingerprint did not work. Use your passcode instead.'); return; }
+      try { setOpen(r.payload, v.vault.publicKeys.keyId, acct.expiresAt); } finally { wipe(r.dek); }
+      if (await fresh()) { reset(); p.onDone(); return; }
+      setMsg('Unlocked on this phone. Now enter your passcode or a 2-step code to finish.');
+    } catch (e) { setMsg(say(e)); } finally { setBusy(false); }
+  }
+  async function sendCode(m: 'email' | 'sms') {
+    setBusy(true);
+    try { const r = await p.api.sendSecondFactor(m); setChallengeId(r.challengeId); setMsg('Code sent to ' + r.sentTo + '.'); } catch (e) { setMsg(say(e)); } finally { setBusy(false); }
+  }
+  async function withCode() {
+    if (mode === 'passcode') return;
+    setBusy(true);
+    try {
+      await p.api.verifySecondFactor(mode, code.trim(), challengeId);
+      if (!(await fresh())) throw Object.assign(new Error(), { code: 'step_up_required' });
+      reset(); p.onDone();
+    } catch (e) { setMsg(say(e)); } finally { setCode(''); setBusy(false); }
+  }
+
+  return (
+    <Modal visible={p.visible} transparent animationType="slide" onRequestClose={() => { reset(); p.onCancel(); }}>
+      <View style={st.scrim}>
+        <View style={st.sheet} accessibilityViewIsModal>
+          <Title>Confirm it's you</Title>
+          {mode === 'passcode' ? (
+            <>
+              <Field label="Your VeriChar passcode" value={passcode} onChangeText={setPasscode} secureTextEntry autoComplete="current-password" textContentType="password" onSubmitEditing={() => { void withPasscode(); }} />
+              <Button label="Confirm" onPress={() => { void withPasscode(); }} busy={busy} />
+              {p.hardware ? <Check label="Use Face ID / fingerprint on this phone next time" value={useBio} onChange={setUseBio} /> : null}
+              {p.hardware ? <Button label="Use Face ID / fingerprint" kind="ghost" onPress={() => { void biometric(); }} disabled={busy} /> : null}
+              <Button label="Use a 2-step code instead" kind="ghost" onPress={() => { setMsg(null); setMode('totp'); }} disabled={busy} />
+            </>
+          ) : (
+            <>
+              <Row>
+                {(['totp', 'email', 'sms', 'recovery'] as const).map((m) => (
+                  <View key={m} style={st.chip}><Button kind={mode === m ? 'primary' : 'ghost'} label={m === 'totp' ? 'App' : m === 'sms' ? 'Text' : m === 'email' ? 'Email' : 'Recovery'} onPress={() => { setMode(m); setChallengeId(undefined); }} /></View>
+                ))}
+              </Row>
+              {mode === 'email' || mode === 'sms' ? <Button kind="ghost" label={challengeId ? 'Send a new code' : 'Send me a code'} onPress={() => { void sendCode(mode); }} disabled={busy} /> : null}
+              <Field label={mode === 'recovery' ? 'Recovery code' : '6-digit code'} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType={mode === 'recovery' ? 'default' : 'number-pad'} />
+              <Button label="Confirm" onPress={() => { void withCode(); }} busy={busy} disabled={!code.trim()} />
+              <Button label="Use my passcode instead" kind="ghost" onPress={() => { setMsg(null); setMode('passcode'); }} disabled={busy} />
+            </>
+          )}
+          {msg ? <Note kind="info">{msg}</Note> : <Body muted>Your passcode is checked on this phone. VeriChar never sees it.</Body>}
+          <Button label="Cancel" kind="ghost" onPress={() => { reset(); p.onCancel(); }} />
+        </View>
+      </View>
+    </Modal>
+  );
+}
+const st = StyleSheet.create({
+  scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,.6)' },
+  sheet: { backgroundColor: theme.panel, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card, borderColor: theme.line2, borderWidth: 1, padding: 18, gap: 10 },
+  chip: { flexBasis: '22%', flexGrow: 1 },
+});

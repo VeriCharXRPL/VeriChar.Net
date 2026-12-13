@@ -136,11 +136,28 @@ describe('charity portal on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
     assert.equal(max.status, 200);
     assert.equal(max.body.need.totalDrops, '100000000000000000');
     assert.equal(max.body.need.destinationTag, tag, 'the tag is stable across edits');
+    assert.equal(max.body.need.amountUsd, null, 'no dollar amount entered -> null, never invented');
+
+    // M6: the real dollar invoice total is stored in cents and read back exactly; clearing it stores NULL.
+    const usd = await call('POST', `/v1/charity/needs/${need.body.need.id}`, { token, body: needBody({ amountUsd: '250.5' }) });
+    assert.equal(usd.status, 200, JSON.stringify(usd.body));
+    assert.equal(usd.body.need.amountUsd, '250.50');
+    assert.equal(usd.body.need.amountUsdCents, 25050);
+    assert.equal(usd.body.need.totalXrp, '333.3333', 'the XRP total is unchanged');
+    assert.equal((await pool.query('SELECT amount_usd_cents FROM charity_needs WHERE id = $1', [need.body.need.id])).rows[0].amount_usd_cents, '25050');
+    assert.equal((await call('GET', '/v1/public/needs')).body.needs[0].amountUsd, '250.50');
+    assert.equal((await portalStore.getNeed(need.body.need.id)).amountUsdCents, 25050);
+    const badUsd = await call('POST', `/v1/charity/needs/${need.body.need.id}`, { token, body: needBody({ amountUsd: '-1' }) });
+    assert.equal(badUsd.status, 400);
+    assert.equal(badUsd.body.error, 'invalid_amount_usd');
+    const cleared = await call('POST', `/v1/charity/needs/${need.body.need.id}`, { token, body: needBody() });
+    assert.equal(cleared.body.need.amountUsd, null);
+    assert.equal((await pool.query('SELECT amount_usd_cents FROM charity_needs WHERE id = $1', [need.body.need.id])).rows[0].amount_usd_cents, null);
 
     assert.equal((await call('POST', `/v1/charity/needs/${need.body.need.id}/withdraw`, { token })).status, 200);
     assert.equal((await call('GET', '/v1/public/needs')).body.needs.length, 0);
     const events = await pool.query('SELECT action, actor_account FROM charity_need_events WHERE need_id = $1 ORDER BY id', [need.body.need.id]);
-    assert.deepEqual(events.rows.map((r) => r.action), ['created', 'updated', 'withdrawn']);
+    assert.deepEqual(events.rows.map((r) => r.action), ['created', 'updated', 'updated', 'updated', 'withdrawn']);
     assert.ok(events.rows.every((r) => r.actor_account === charity.classicAddress));
 
     const sessions = await pool.query('SELECT token_hash FROM charity_sessions');
@@ -196,6 +213,18 @@ describe('charity portal on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
     assert.equal((await insertNeed('1', 'XRP')).rows.length, 1, 'control row is accepted');
     await assert.rejects(insertNeed('100000000000000001', 'XRP'), /check constraint/);
     await assert.rejects(insertNeed('1', 'RLUSD'), /check constraint/);
+    // M6 (migration 023): a stored dollar amount is positive and at most $100,000,000.00.
+    const setUsd = (cents) => pool.query(
+      `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops, currency, vendor_name,
+         vendor_address, description, listing_expires_at, cancel_after_days, destination_tag, destination_tag_source, destination_tag_assigned_at, amount_usd_cents)
+       VALUES ($1, $2, 'x', 1, 1, 1, 'XRP', 'v', $3, 'd', now() + interval '1 day', 30, $4, 'assigned', now(), $5)`,
+      [randomUUID(), appId, vendor.classicAddress, 2000 + Math.floor(Math.random() * 1e9), cents]
+    );
+    await setUsd(25000);
+    await setUsd(null);
+    await assert.rejects(setUsd(0), /check constraint/);
+    await assert.rejects(setUsd(-100), /check constraint/);
+    await assert.rejects(setUsd('10000000001'), /check constraint/);
     await assert.rejects(pool.query(
       `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops, currency, vendor_name,
          vendor_address, description, listing_expires_at, cancel_after_days, destination_tag, destination_tag_source, destination_tag_assigned_at)

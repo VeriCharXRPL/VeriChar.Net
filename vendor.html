@@ -326,6 +326,10 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 }
 @media (max-width:560px){.minis{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
+/* M6: a need's stored dollar amount; its XRP total shows on hover or keyboard focus (no row clutter) */
+.usd{position:relative;cursor:help;border-bottom:1px dotted currentColor;border-radius:2px}
+.usd:focus-visible{outline:2px solid var(--champ);outline-offset:2px}
+.usd:hover::after,.usd:focus::after{content:attr(data-xrp);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);white-space:nowrap;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);font-size:12px;font-weight:500;line-height:1.3;letter-spacing:0;padding:5px 9px;border-radius:7px;box-shadow:0 6px 18px rgba(0,0,0,.45);z-index:30;pointer-events:none}
 </style>
 </head>
 <body>
@@ -572,6 +576,17 @@ aside#drawer{z-index:80}#scrim{z-index:75}
   const short = (a) => (a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-5) : a || '—');
   const shortHash = (h) => (h ? h.slice(0, 10) + '…' + h.slice(-6) : '—');
   const xrpFmt = (s) => { const n = Number(s); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '—'; };
+  // M6: a need's stored dollar invoice total ("$250.00"); its XRP total shows on hover or keyboard focus.
+  // Never converted with a rate: both amounts are what the charity entered. No dollars stored -> the XRP amount.
+  const usdLabel = (usd) => { const n = Number(usd); return usd != null && usd !== '' && Number.isFinite(n) && n > 0 ? '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null; };
+  const amtHtml = (usd, xrp) => {
+    const label = usdLabel(usd);
+    if (!label) return xrpFmt(xrp);
+    const tip = 'Settles as ' + xrpFmt(xrp);
+    return `<span class="usd" tabindex="0" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
+  };
+  // A gift shows the need's dollars only when it locks exactly the need's XRP total.
+  const giftAmt = (need, xrp) => (need && Number(xrp) === Number(need.totalXrp) ? amtHtml(need.amountUsd, xrp) : xrpFmt(xrp));
   const ERRORS = {
     location_consent_required: 'Please tick “I agree” to share your location and photo details. Delivery proof needs it.',
     gps_required: 'We need your live location. Tap “Capture my live location” again, then send.',
@@ -673,11 +688,11 @@ aside#drawer{z-index:80}#scrim{z-index:75}
     $('#needView').hidden = false;
     $('#stageChip').textContent = STAGE_LABEL[view.stage] || view.stage;
     $('#needTitle').textContent = `${n.quantity.toLocaleString('en-US')} × ${n.item}`;
-    $('#needSub').innerHTML = `${xrpFmt(n.totalXrp)} for ${esc(view.charity.name || 'a verified charity')} · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span> · gift tag <span class="mono">${esc(n.destinationTag)}</span>`;
+    $('#needSub').innerHTML = `${amtHtml(n.amountUsd, n.totalXrp)} for ${esc(view.charity.name || 'a verified charity')} · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span> · gift tag <span class="mono">${esc(n.destinationTag)}</span>`;
     const gift = view.gifts[0];
     let html = timelineHtml(gift ? gift.timeline : view.timeline);
     if (gift) {
-      html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${xrpFmt(gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
+      html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
       html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
         html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
@@ -950,7 +965,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
     $('#queueList').innerHTML = queueGifts.length ? '<ul class="ev" style="margin-top:10px">' + queueGifts.map((g, i) => {
       const st = g.release && g.release.state;
       const refundAt = Number.isInteger(g.gift.cancelAfter) ? new Date((g.gift.cancelAfter + RIPPLE_EPOCH) * 1000).toISOString() : null;
-      return `<li><span><b>${esc(QUEUE_LABEL[st] || st)}</b> · ${xrpFmt(Number(g.gift.amountDrops) / 1e6)} · gift tag <span class="mono">${esc(g.gift.destinationTag)}</span>${refundAt ? ` · refund window opens ${fmtDateTime(refundAt)}` : ''}</span>
+      return `<li><span><b>${esc(QUEUE_LABEL[st] || st)}</b> · ${giftAmt(g.need, Number(g.gift.amountDrops) / 1e6)} · gift tag <span class="mono">${esc(g.gift.destinationTag)}</span>${refundAt ? ` · refund window opens ${fmtDateTime(refundAt)}` : ''}</span>
         ${st === 'ready' ? `<button class="btn gold sm" type="button" data-rel="${i}">Release now</button>` : ''}<div id="rel-${i}" aria-live="polite"></div></li>`;
     }).join('') + '</ul>' : '<p class="note">No gifts payable to you yet.</p>';
     $('#queueList').querySelectorAll('[data-rel]').forEach((b) => b.addEventListener('click', () => releaseNow(Number(b.dataset.rel))));

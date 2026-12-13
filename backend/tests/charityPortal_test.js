@@ -74,6 +74,41 @@ describe('charity portal need validation', () => {
     assert.equal(code(() => portal.validateNeedInput(need({ unitPriceXrp: '100000000000.000001', quantity: 1 }), ctx)).code, 'invalid_amount');
   });
 
+  it('M6: stores an optional real dollar invoice total in cents, strictly validated, never derived from XRP', () => {
+    assert.equal(portal.validateNeedInput(need(), ctx).amountUsdCents, null, 'no dollar amount entered -> null, never invented');
+    assert.equal(portal.validateNeedInput(need({ amountUsd: '' }), ctx).amountUsdCents, null);
+    assert.equal(portal.validateNeedInput(need({ amountUsd: '250' }), ctx).amountUsdCents, 25000);
+    assert.equal(portal.validateNeedInput(need({ amountUsd: ' 250.5 ' }), ctx).amountUsdCents, 25050);
+    assert.equal(portal.validateNeedInput(need({ amountUsd: 1234.56 }), ctx).amountUsdCents, 123456);
+    assert.equal(portal.validateNeedInput(need({ amountUsd: '0.01' }), ctx).amountUsdCents, 1);
+    assert.equal(portal.validateNeedInput(need({ amountUsdCents: 25000 }), ctx).amountUsdCents, 25000);
+    assert.equal(portal.validateNeedInput(need({ amountUsd: '100000000' }), ctx).amountUsdCents, portal.MAX_USD_CENTS);
+    for (const amountUsd of ['0', '0.00', '-1', -5, '1.234', '1e3', 'abc', '$5', '1,000', NaN, Infinity, -Infinity, 0, 1e21, 0.1 + 0.2, true, {}, '100000000.01']) {
+      assert.equal(code(() => portal.validateNeedInput(need({ amountUsd }), ctx)).code, 'invalid_amount_usd', String(amountUsd));
+    }
+    for (const amountUsdCents of [0, -1, 1.5, '25000', NaN, Infinity, portal.MAX_USD_CENTS + 1]) {
+      assert.equal(code(() => portal.validateNeedInput(need({ amountUsdCents }), ctx)).code, 'invalid_amount_usd', String(amountUsdCents));
+    }
+    assert.equal(code(() => portal.validateNeedInput(need({ amountUsd: '250', amountUsdCents: 25000 }), ctx)).code, 'invalid_amount_usd', 'never both');
+    // The XRP total is still exactly unit x quantity; the dollar amount does not touch it.
+    assert.equal(portal.validateNeedInput(need({ amountUsd: '250' }), ctx).totalDrops, '500000000');
+    assert.equal(portal.usdCentsToString(25000), '250.00');
+    assert.equal(portal.usdCentsToString(5), '0.05');
+    assert.equal(portal.usdCentsToString(null), null);
+  });
+
+  it('M6: presentNeed shows the stored dollar amount next to the XRP total, or null (never fabricated)', () => {
+    const base = { ...portal.validateNeedInput(need(), ctx), id: 'n1', applicationId: 'a1', status: 'open', destinationTag: 7, createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString() };
+    const none = portal.presentNeed(base, { nowMs: NOW });
+    assert.equal(none.amountUsd, null);
+    assert.equal(none.amountUsdCents, null);
+    assert.equal(none.totalXrp, '500');
+    const withUsd = portal.presentNeed({ ...base, amountUsdCents: 25000 }, { nowMs: NOW });
+    assert.equal(withUsd.amountUsd, '250.00');
+    assert.equal(withUsd.amountUsdCents, 25000);
+    assert.equal(withUsd.totalXrp, '500', 'the on-chain XRP total is unchanged');
+  });
+
   it('validates quantity as a bounded positive integer', () => {
     for (const quantity of [0, -1, 1.5, '3', portal.MAX_QUANTITY + 1]) {
       assert.equal(code(() => portal.validateNeedInput(need({ quantity }), ctx)).code, 'invalid_quantity');
