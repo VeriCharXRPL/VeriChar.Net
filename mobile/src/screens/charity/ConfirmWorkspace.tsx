@@ -9,7 +9,7 @@ import type { ApiClient } from '../../api/client.ts';
 import { Body, Button, Check, Note, Steps, Title, Workspace, short, s as ks } from '../../ui/kit.tsx';
 import { SlideToConfirm } from '../../ui/SlideToConfirm.tsx';
 import { say } from '../../ui/copy.ts';
-import { dollars } from '../../ui/money.ts';
+import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { usePrivateScreen } from '../../platform/privacyScreen.ts';
 import { useSigner } from '../../flows/signer.tsx';
 import { buildLocationBlock, type GpsFix } from '../../security/proofHash.ts';
@@ -24,6 +24,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
   usePrivateScreen('charity-confirm');
   const proof = item.gift.proof!;
   const [step, setStep] = useState(0);
+  const [showSettle, setShowSettle] = useState(false);
   const [dispute, setDispute] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
   // in memory only, for this workspace only; cleared on submit / cancel / unmount
@@ -93,7 +94,8 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
       {step === 0 ? (
         <>
           <Title>{item.need.item ?? 'Order'}{item.need.quantity ? ' × ' + item.need.quantity : ''}</Title>
-          <Body>{item.need.vendor?.name ?? 'Vendor'} · {dollars(item.gift.escrow as never, item.need as never)} · Gift tag {item.gift.escrow.destinationTag ?? '—'}</Body>
+          <Body>{item.need.vendor?.name ?? 'Vendor'} · <AmountText sources={[item.need]} open={showSettle} onToggle={() => setShowSettle((o) => !o)} /> · Gift tag {item.gift.escrow.destinationTag ?? '—'}</Body>
+          <AmountReveal sources={[item.need]} open={showSettle} style={ks.body} />
           <Body muted>Refund date {item.gift.escrow.refundWindowOpensAt ? new Date(item.gift.escrow.refundWindowOpensAt).toLocaleDateString() : '—'} · Delivered {proof.deliveredAt ? new Date(proof.deliveredAt).toLocaleDateString() : '—'}</Body>
           <FlatList style={{ maxHeight: 140 }} data={proof.evidence ?? []} keyExtractor={(e, i) => e.sha256 + i}
             renderItem={({ item: e }) => <Text style={ks.body}>{e.label ?? e.kind} · <Text style={{ fontFamily: 'Menlo', fontSize: 12.5 }}>{short(e.sha256)}</Text></Text>} />
