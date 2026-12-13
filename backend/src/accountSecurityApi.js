@@ -52,6 +52,7 @@
 
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const { NETWORK } = require('./config');
+const { xamanReturnUrl, validClientField } = require('./mobileReturn');
 const sec = require('./accountSecurity');
 const { getPreviousApplicationDataKey } = require('./applicationData');
 const partyKeys = require('./partyKeys');
@@ -194,7 +195,8 @@ function createAccountSecurityRoutes({
   // ---------- sign-in with the account's XRPL wallet ----------
   async function handleChallenge(request, response, purpose = 'signin') {
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, ['role', 'address', 'via'])) return err(response, 'unknown_field');
+    if (!onlyFields(body, ['role', 'address', 'via', 'client'])) return err(response, 'unknown_field');
+    if (!validClientField(body) || (purpose === 'reset' && body.client !== undefined)) return err(response, 'invalid_client');
     let role; let address;
     try { role = sec.normalizeRole(body.role); address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); }
     if (!limiter.hit(purpose + ':' + address, purpose === 'reset' ? 5 : 10).allowed) return err(response, 'rate_limited', 429);
@@ -213,7 +215,7 @@ function createAccountSecurityRoutes({
       let created;
       try {
         created = await xamanClient.createSignIn({
-          message: rec.message, memoType: statement.kind, returnUrl: 'https://' + domain + '/account',
+          message: rec.message, memoType: statement.kind, returnUrl: xamanReturnUrl(body, 'account', id, 'https://' + domain + '/account'),
           instruction: purpose === 'reset' ? 'Erase your VeriChar account security (vault, passcode, 2-step verification). This sends nothing and costs nothing.' : 'Sign in to VeriChar Account & Privacy Settings. This sends nothing and costs nothing.',
         });
       } catch { return err(response, 'xaman_unavailable', 503); }
