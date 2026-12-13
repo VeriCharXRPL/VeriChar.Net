@@ -60,6 +60,9 @@
     already_linked: 'This account already has a signing account linked.',
     address_unavailable: 'That wallet address cannot be used for this account. Try a different one.',
     invalid_address: 'Enter your XRPL wallet address (starts with r).',
+    recovery_code_required: 'Enter one of your recovery codes to reset this account.',
+    use_wallet_reset: 'This account has a signing account linked. Reset it with your wallet on the sign-in screen.',
+    confirmation_required: 'Tick the box to confirm the reset erases your vault.',
     signature_declined: 'The request was declined in Xaman. Start again when you are ready.',
     xaman_unavailable: 'Xaman is not reachable right now. Try again in a moment.',
   };
@@ -129,6 +132,13 @@
     $('#emailOpt').hidden = !s.secondFactor.emailAvailable;
     $('#recoLeft').textContent = String(s.secondFactor.recoveryCodesLeft);
     show('#recoRegenRow', s.secondFactor.enabled && s.session.secondFactorOk);
+    // Recovery for an email / phone-first account with no linked signing account (a linked one resets with its wallet).
+    const contactReset = Boolean(s.account.signInContact) && !s.account.walletLinked;
+    show('#contactResetBox', contactReset);
+    show('#contactResetCodeRow', contactReset && s.secondFactor.enabled);
+    $('#contactResetCodeNote').textContent = s.secondFactor.recoveryCodesLeft > 0
+      ? 'Because 2-step verification is on, enter one of your recovery codes. Each recovery code works once.'
+      : 'Because 2-step verification is on, a recovery code is needed, and this account has none left. Email VeriChar@proton.me for help.';
     show('#vaultCreate', !s.vault.present);
     show('#vaultHave', s.vault.present);
     $('#vaultState').textContent = unlocked ? 'Unlocked on this device (keys in memory only). Lock when done.' : 'Locked.';
@@ -220,6 +230,29 @@
   }
   $('#signinManualDone').addEventListener('click', () => finishSignin({ publicKey: $('#pubKey').value.trim(), signature: $('#sig').value.trim() }));
   $('#signinXamanDone').addEventListener('click', () => finishSignin({ requestSecret: challenge && challenge.requestSecret }));
+  // ---------- recovery for an email / phone-first account with no linked signing account ----------
+  // Needs only the session from the email / phone code, so it works when the passcode is lost.
+  // Once 2-step verification is on, one recovery code is required. Erases vault, passcode, 2-step
+  // verification and recovery codes; the sign-in email or phone is kept.
+  $('#contactResetBtn').addEventListener('click', async () => {
+    if (!status || !status.account.signInContact || status.account.walletLinked) return;
+    if (!$('#contactResetConfirm').checked) return say('#contactResetMsg', 'err', 'Tick the box to confirm the reset erases your vault.');
+    const body = { confirm: 'ERASE' };
+    if (status.secondFactor.enabled) {
+      const code = $('#contactResetCode').value.trim();
+      if (!code) return say('#contactResetMsg', 'err', 'Enter one of your recovery codes.');
+      body.recoveryCode = code;
+    }
+    const r = await api('/v1/account/reset/contact', { method: 'POST', body });
+    $('#contactResetCode').value = '';
+    if (!r.ok) return say('#contactResetMsg', 'err', errText(r.body, r.status));
+    lockVault();
+    $('#contactResetConfirm').checked = false; $('#contactResetBox').open = false;
+    saveSession({ token: r.body.token, expiresAt: r.body.expiresAt });
+    await refresh();
+    return say('#passMsg', 'ok', 'Account reset. Set a new passcode, then turn on 2-step verification again.');
+  });
+
   $('#logout').addEventListener('click', async () => { await api('/v1/account/session/logout', { method: 'POST', body: {} }); lockVault(); saveSession(null); status = null; render(); });
 
   // ---------- passcode ----------
