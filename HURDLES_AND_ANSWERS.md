@@ -22,7 +22,7 @@ Anyone who looks hard at charity on a blockchain asks the same questions. This p
 | Label | Meaning |
 |---|---|
 | **Addressed by design** | The mechanism is built into the architecture and has been exercised on XRP Ledger Testnet or is a published design rule. |
-| **Path defined, waiting on an external party** | The path is written down. The next step needs someone outside VeriChar: an auditor, an oracle partner, Ripple, an on-ramp, or a vendor. |
+| **Path defined, waiting on an external party** | The path is written down. The next step needs someone outside VeriChar: an auditor, a vendor or charity pilot partner, Ripple, an on-ramp, or a vendor. |
 | **Open, under legal review** | This is a legal question. VeriChar makes no claim until qualified counsel has answered it in writing. |
 | **Open design question** | Not decided yet. VeriChar says so rather than guessing. |
 
@@ -342,7 +342,7 @@ Donors, charities, and vendors pay a **0% platform fee**. Only the network fee a
 
 No. VeriChar is a working prototype on the XRP Ledger **Testnet**. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Every Mainnet API path answers `404 network_unavailable`, and the four product doors (accept a donation, mark a charity verified, issue a tax receipt, submit a ledger transaction) are closed in the code.
 
-The readiness checklist has 34 gates: 24 Core Goods gates and ten Phase 2 Care Voucher counsel gates. **8 of 34 are verified and 26 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, oracle partners, healthcare counsel for the care-voucher design, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.
+The readiness checklist has 34 gates: 24 Core Goods gates and ten Phase 2 Care Voucher counsel gates. **8 of 34 are verified and 26 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, the own-oracle pilot, healthcare counsel for the care-voucher design, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.
 
 **What is still open.** Every pending gate is listed by name in the readiness checklist.
 
