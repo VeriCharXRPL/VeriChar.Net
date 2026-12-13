@@ -5,9 +5,11 @@
  *
  * Checks, each bounded so the endpoint stays fast:
  * - api:      this process is answering.
- * - network:  the configured XRPL network is Testnet (mainnetReadiness.js guardrails).
+ * - network:  the active XRPL network (testnet or mainnet, from config.js NETWORK) is a known
+ *             network and the configured XRPL RPC (config.js XRPL_WS_URL) is a wss: endpoint
+ *             on that network's host allowlist. Mainnet is NOT degraded just for being Mainnet.
  * - database: when DATABASE_URL is set, a `SELECT 1` through applicationStore.ping().
- * - xrpl:     the Testnet WebSocket answers server_info within the timeout. The result is
+ * - xrpl:     the configured network's WebSocket answers server_info within the timeout. The result is
  *             cached briefly so a public endpoint cannot be used to open many connections.
  * - config:   which production settings are present, as booleans ONLY. A value, a length,
  *             or a prefix of a secret is never read into the response.
@@ -18,6 +20,8 @@
  */
 
 const { evaluateMainnetReadiness } = require('./mainnetReadiness');
+const { NETWORK, XRPL_WS_URL, NETWORKS, XRPL_MAINNET_DEDICATED } = require('./config');
+const { validateDedicatedMainnetWssUrl } = require('./xrplEndpoint');
 const { getApplicationDataKey } = require('./applicationData');
 const { assertNoSecretKeys } = require('./auditMemo');
 
@@ -77,7 +81,63 @@ async function probeDatabase({ env, applicationStore, timeoutMs }) {
   }
 }
 
-/** One server_info round trip on a fresh Testnet client, closed afterwards. */
+
+/**
+ * Which XRPL network a WebSocket RPC URL belongs to, by the config.js host allowlists, plus the
+ * operator's dedicated Mainnet RPC host (config.js XRPL_MAINNET_DEDICATED) when one is configured.
+ * `dedicated` may be the config object ({ host }), a dedicated wss: URL string (validated with
+ * xrplEndpoint.js), or null. Returns 'testnet', 'mainnet', or 'unknown' (not wss:, credentials in
+ * the URL, unparsable, or a host on no allowlist). Never returns the URL itself.
+ */
+function classifyRpcNetwork(wsUrl, dedicated = XRPL_MAINNET_DEDICATED) {
+  let parsed;
+  try {
+    parsed = new URL(wsUrl);
+  } catch {
+    return 'unknown';
+  }
+  if (parsed.protocol !== 'wss:' || parsed.username || parsed.password) return 'unknown';
+  for (const name of ['testnet', 'mainnet']) {
+    if (NETWORKS[name].hosts.includes(parsed.hostname)) return name;
+  }
+  const dedicatedHost = dedicatedHostOf(dedicated);
+  if (dedicatedHost !== null && parsed.hostname === dedicatedHost) return 'mainnet';
+  return 'unknown';
+}
+
+/** Host of a dedicated Mainnet endpoint ({ host } or a URL string that passes validation), else null. */
+function dedicatedHostOf(dedicated) {
+  if (!dedicated) return null;
+  if (typeof dedicated === 'object') return typeof dedicated.host === 'string' && dedicated.host !== '' ? dedicated.host.toLowerCase() : null;
+  const v = validateDedicatedMainnetWssUrl(dedicated);
+  return v.ok ? v.host : null;
+}
+
+/**
+ * Resolve the active network and the RPC it is configured to use. Defaults are the running
+ * process's config.js values (NETWORK / XRPL_WS_URL), which already refuse to boot Mainnet
+ * unless every gate is signed off. Tests may inject `network` / `xrplWsUrl`, or pass them in
+ * `env` (NETWORK / XRPL_WS_URL). An injected network without an injected RPC uses that
+ * network's default RPC.
+ */
+function resolveActiveNetwork({ network, xrplWsUrl, env }) {
+  const envNetwork = typeof env?.NETWORK === 'string' && env.NETWORK.trim() !== '' ? env.NETWORK.trim() : undefined;
+  const active = typeof network === 'string' ? network : (envNetwork ?? NETWORK);
+  const envUrl = typeof env?.XRPL_WS_URL === 'string' && env.XRPL_WS_URL.trim() !== '' ? env.XRPL_WS_URL.trim() : undefined;
+  let url;
+  if (typeof xrplWsUrl === 'string') url = xrplWsUrl;
+  else if (envUrl !== undefined) url = envUrl;
+  else if (active === NETWORK) url = XRPL_WS_URL;
+  else url = Object.hasOwn(NETWORKS, active) ? NETWORKS[active].defaultWsUrl : '';
+  // An injected env that names XRPL_MAINNET_DEDICATED_WSS_URL is classified against that value;
+  // otherwise the running process's validated config.js endpoint is used.
+  const dedicated = env && typeof env === 'object' && Object.hasOwn(env, 'XRPL_MAINNET_DEDICATED_WSS_URL')
+    ? env.XRPL_MAINNET_DEDICATED_WSS_URL
+    : XRPL_MAINNET_DEDICATED;
+  return { active, rpcNetwork: classifyRpcNetwork(url, dedicated) };
+}
+
+/** One server_info round trip on a fresh client for the configured network, closed afterwards. */
 async function probeXrplOnce({ openTestnetClient, timeoutMs }) {
   const started = Date.now();
   let client;
@@ -131,7 +191,8 @@ function createXrplProbe({ openTestnetClient, timeoutMs = DEFAULT_TIMEOUT_MS, ca
 
 /**
  * @param {{ env?: object, applicationStore?: object, xrplProbe?: Function|null,
- *   skipXrpl?: boolean, timeoutMs?: number, now?: Function, codeHash?: string }} [opts]
+ *   skipXrpl?: boolean, timeoutMs?: number, now?: Function, codeHash?: string,
+ *   network?: 'testnet'|'mainnet', xrplWsUrl?: string }} [opts]
  * @returns {Promise<{ httpStatus: number, body: object }>}
  */
 async function evaluateOperationalStatus({
@@ -142,6 +203,8 @@ async function evaluateOperationalStatus({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   now = Date.now,
   codeHash = env.RENDER_GIT_COMMIT,
+  network: injectedNetwork,
+  xrplWsUrl,
 } = {}) {
   const readiness = evaluateMainnetReadiness();
   const config = configPresence(env);
@@ -150,11 +213,14 @@ async function evaluateOperationalStatus({
     skipXrpl || !xrplProbe ? Promise.resolve({ status: 'skipped' }) : xrplProbe(),
   ]);
 
-  const network = readiness.active_network;
+  const { active: network, rpcNetwork } = resolveActiveNetwork({ network: injectedNetwork, xrplWsUrl, env });
+  const knownNetwork = network === 'testnet' || network === 'mainnet';
+  const rpcMatches = knownNetwork && rpcNetwork === network;
   const degradedBy = [];
-  if (network !== 'testnet') degradedBy.push('network_not_testnet');
+  if (!knownNetwork) degradedBy.push('network_unknown');
+  else if (!rpcMatches) degradedBy.push(`xrpl_rpc_not_${network}`);
   if (database.status !== 'ok') degradedBy.push(`database_${database.status}`);
-  if (xrpl.status === 'unavailable') degradedBy.push('xrpl_testnet_unavailable');
+  if (xrpl.status === 'unavailable') degradedBy.push(network === 'mainnet' ? 'xrpl_mainnet_unavailable' : 'xrpl_testnet_unavailable');
   if (!config.application_data_key_valid) degradedBy.push('application_data_key_missing_or_invalid');
   if (!config.turnstile_secret_key) degradedBy.push('turnstile_secret_key_missing');
 
@@ -178,9 +244,15 @@ async function evaluateOperationalStatus({
       degraded_by: degradedBy,
       checks: {
         api: { status: 'ok' },
-        network: { status: network === 'testnet' ? 'ok' : 'unavailable', active_network: network },
+        network: {
+          status: rpcMatches ? 'ok' : 'unavailable',
+          active_network: knownNetwork ? network : 'unknown',
+          rpc_network: rpcNetwork,
+        },
         database,
         xrpl_testnet: xrpl,
+        // Same probe result under a network-neutral key (xrpl_testnet is kept for older callers).
+        xrpl: { ...xrpl, network: knownNetwork ? network : 'unknown' },
       },
       config,
       guardrails: { ...readiness.guardrails, ready_for_mainnet: readiness.ready_for_mainnet, mainnet_enabled: readiness.mainnet_enabled },
@@ -513,4 +585,5 @@ module.exports = {
   configPresence,
   createXrplProbe,
   evaluateOperationalStatus,
+  classifyRpcNetwork,
 };

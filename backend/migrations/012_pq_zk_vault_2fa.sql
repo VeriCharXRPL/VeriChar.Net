@@ -13,8 +13,14 @@
 --    hashes), and the OPAQUE client-encrypted key vault. No plaintext key, passcode, vault key,
 --    PRF output or biometric data is ever stored (Illinois BIPA, 740 ILCS 14).
 
+-- A 1,184-byte ML-KEM-768 public key is exactly 1,579 base64url characters. The length is checked
+-- with char_length(), not a {1579} repetition: Postgres regular expressions allow at most 255
+-- repetitions, so the old form passed CREATE TABLE but failed (SQLSTATE 2201B) on every non-NULL
+-- insert. Same constraint name and expression as migration 017, which re-applies it (drop + add)
+-- for databases that already ran the old 012.
 ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS ml_kem_public_key TEXT
-  CHECK (ml_kem_public_key ~ '^[A-Za-z0-9_-]{1579}$');
+  CONSTRAINT need_release_keys_ml_kem_public_key_check
+  CHECK (ml_kem_public_key IS NULL OR (char_length(ml_kem_public_key) = 1579 AND ml_kem_public_key ~ '^[A-Za-z0-9_-]+$'));
 ALTER TABLE need_release_keys DROP CONSTRAINT IF EXISTS need_release_keys_key_protection_check;
 ALTER TABLE need_release_keys ADD CONSTRAINT need_release_keys_key_protection_check
   CHECK (key_protection IN ('software', 'device_webauthn', 'zk_vault'));

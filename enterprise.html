@@ -328,7 +328,7 @@ section.tab:focus{outline:none}
 <a class="skip" href="#main">Skip to content</a>
 <header class="mhead" id="mhead">
  <button class="iconbtn" type="button" id="navOpen" aria-label="Open navigation" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
- <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Enterprise</small></span></a>
+ <a class="brand" href="/"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Enterprise</small></span></a>
  <span class="mpill" id="mMode">Sandbox · Testnet</span>
 </header>
 <div class="mtabsbar" id="mtabsbar">
@@ -345,7 +345,7 @@ section.tab:focus{outline:none}
 <div class="app">
 <aside class="side" id="side" aria-label="Portal navigation">
  <div class="sidetop">
-  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Enterprise</small></span></a>
+  <a class="brand" href="/"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Enterprise</small></span></a>
   <button class="iconbtn" type="button" id="navClose" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
  </div>
  <div class="snav" role="tablist" aria-orientation="vertical" aria-label="Portal views" id="snav">
@@ -2988,7 +2988,7 @@ section.tab:focus{outline:none}
     const on = !!accountSession();
     $('#sdot').className = `dot ${on ? 'ok' : 'warn'}`;
     $('#stext').textContent = on ? 'Session · 2-step active' : 'Sign in · passcode + 2-step';
-    $('#sess').setAttribute('aria-label', on ? 'Enterprise session active: passcode and 2-step verified. Open Account & Privacy Settings.' : 'Enterprise sign-in required: passcode and 2-step verification for live API actions. Open Account & Privacy Settings.');
+    $('#sess').setAttribute('aria-label', $('#stext').textContent + '. ' + (on ? 'Enterprise session active: passcode and 2-step verified. Open Account & Privacy Settings.' : 'Enterprise sign-in required: passcode and 2-step verification for live API actions. Open Account & Privacy Settings.'));
   }
 
   // Accessible tooltips for every chart mark (hover and keyboard focus)

@@ -214,12 +214,26 @@ function sealSecret(key, plaintext, aad) {
   const ct = Buffer.concat([c.update(Buffer.from(plaintext, 'utf8')), c.final()]);
   return { v: 1, iv: iv.toString('hex'), ct: ct.toString('hex'), tag: c.getAuthTag().toString('hex') };
 }
+/**
+ * Open a sealed secret. key is one 32-byte key or, during an APPLICATION_DATA_KEY rotation, a list
+ * [current, previous]: each is tried in order and the first failure (current key) is reported if
+ * none authenticates. Sealing (sealSecret) always takes the single current key.
+ */
 function openSecret(key, sealed, aad) {
   if (!sealed || sealed.v !== 1) throw new AccountSecurityError('sealed_secret_invalid', 500);
-  const d = createDecipheriv('aes-256-gcm', key, Buffer.from(sealed.iv, 'hex'));
-  d.setAAD(Buffer.from(aad, 'utf8'));
-  d.setAuthTag(Buffer.from(sealed.tag, 'hex'));
-  return Buffer.concat([d.update(Buffer.from(sealed.ct, 'hex')), d.final()]).toString('utf8');
+  const keys = Array.isArray(key) ? key : [key];
+  let firstError;
+  for (const candidate of keys) {
+    try {
+      const d = createDecipheriv('aes-256-gcm', candidate, Buffer.from(sealed.iv, 'hex'));
+      d.setAAD(Buffer.from(aad, 'utf8'));
+      d.setAuthTag(Buffer.from(sealed.tag, 'hex'));
+      return Buffer.concat([d.update(Buffer.from(sealed.ct, 'hex')), d.final()]).toString('utf8');
+    } catch (error) {
+      if (firstError === undefined) firstError = error;
+    }
+  }
+  throw firstError;
 }
 const keyedHash = (key, label, value) => createHmac('sha256', key).update(label + '\u0000' + value).digest('hex');
 function safeEqualHex(a, b) {

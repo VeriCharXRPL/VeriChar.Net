@@ -6,11 +6,16 @@
  * Runs only when CHARITY_PORTAL_TEST_DATABASE_URL is set, in a fresh schema dropped after.
  */
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { after, before, describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { Pool } = require('pg');
-const { runMigrations } = require('../src/migrate');
+const { runMigrations, MIGRATIONS_DIRECTORY } = require('../src/migrate');
+const { createPgDonorStore } = require('../src/donorStore');
+const kitLib = require('../src/releaseKit');
 const { createPgAccountSecurityStore } = require('../src/accountSecurityStore');
 const Vault = require('../src/keyVault');
 const sec = require('../src/accountSecurity');
@@ -200,5 +205,179 @@ describe('account security store on Postgres (migrations 012, 013, 014)', { skip
     } finally {
       await wide.end();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// ML-KEM-768 release-key column (need_release_keys.ml_kem_public_key).
+//
+// Migration 012 used CHECK (ml_kem_public_key ~ '^[A-Za-z0-9_-]{1579}$'). Postgres regular
+// expressions allow at most 255 repetitions: that form passes CREATE TABLE but fails on every
+// non-NULL value (SQLSTATE 2201B). 012 now uses char_length(...) = 1579 AND a plain base64url
+// class (same name and expression as 017, which re-applies it to databases that already ran the
+// old 012). These tests insert real hybrid keys into real Postgres, on a database migrated only
+// through 012, on 001-016 + 018 without 017, on the full set, and on an upgraded legacy database.
+// ---------------------------------------------------------------------------------------------
+
+const NEED_ADDRESS = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+const KEM_CHARS = 1579; // 1,184 bytes of base64url
+
+function migrationsDirectory(keep, transform = (_name, sql) => sql) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-mlkem-'));
+  for (const f of fs.readdirSync(MIGRATIONS_DIRECTORY)) {
+    if (!f.endsWith('.sql') || !keep(f)) continue;
+    fs.writeFileSync(path.join(dir, f), transform(f, fs.readFileSync(path.join(MIGRATIONS_DIRECTORY, f), 'utf8')));
+  }
+  return dir;
+}
+
+/** 012 exactly as it shipped before the fix ({1579} repetition), to model a database that already ran it. */
+function legacy012(name, sql) {
+  if (!name.startsWith('012_')) return sql;
+  const fixed = /ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS ml_kem_public_key TEXT[\s\S]*?\)\);\n/;
+  assert.match(sql, fixed, 'the 012 ml_kem_public_key statement is where the test expects it');
+  const legacy = "ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS ml_kem_public_key TEXT\n  CHECK (ml_kem_public_key ~ '^[A-Za-z0-9_-]{1579}$');\n";
+  return sql.replace(fixed, () => legacy); // a function: the text contains "$'", which String.replace would expand
+}
+
+async function seedNeed(pool) {
+  const app = randomUUID();
+  const need = randomUUID();
+  await pool.query(
+    "INSERT INTO applications (id, kind, public_name, private_data, private_nonce, private_auth_tag, status) VALUES ($1, 'charity', 'Sample Charity', '\\x00', '\\x00', '\\x00', 'verified')", [app]
+  );
+  await pool.query(
+    "INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops, vendor_name, vendor_address, description, listing_expires_at, cancel_after_days, destination_tag, destination_tag_source, destination_tag_assigned_at) VALUES ($1, $2, 'Blankets', 1, 1000000, 1000000, 'Sample Vendor', $3, 'd', now() + interval '10 days', 21, $4, 'assigned', now())",
+    [need, app, NEED_ADDRESS, 4000 + Math.floor(Math.random() * 1000)]
+  );
+  return need;
+}
+
+function insertKey(pool, needId, role, mlKem, keyId = randomBytes(32).toString('hex')) {
+  return pool.query(
+    "INSERT INTO need_release_keys (need_id, role, key_id, public_key_jwk, signer_address, signer_public_key, signature, attestation, key_protection, ml_kem_public_key) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, 'wallet_signature', 'software', $8) RETURNING ml_kem_public_key",
+    [needId, role, keyId, JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'AAAA', y: 'BBBB' }), NEED_ADDRESS, '02' + 'A'.repeat(64), 'AB'.repeat(36), mlKem]
+  );
+}
+
+const b64u = (n) => randomBytes(Math.ceil((n * 3) / 4)).toString('base64url').slice(0, n);
+const withChar = (s, i, ch) => s.slice(0, i) + ch + s.slice(i + 1);
+
+async function memberSchema(prefix) {
+  const schema = prefix + randomBytes(5).toString('hex');
+  const admin = new Pool({ connectionString: URL_ENV, max: 1 });
+  await admin.query('CREATE SCHEMA ' + schema);
+  const pool = new Pool({ connectionString: URL_ENV, max: 2, options: '-c search_path=' + schema });
+  return { schema, pool, close: async () => { await pool.end(); await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); await admin.end(); } };
+}
+
+const CONSTRAINT_SQL = "SELECT c.conname, pg_get_constraintdef(c.oid) AS def FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = $1 AND t.relname = 'need_release_keys' AND c.conname = 'need_release_keys_ml_kem_public_key_check'";
+
+function mlKemSuite(label, { keep, twice = true }) {
+  describe('ML-KEM-768 public key CHECK on ' + label, { skip }, () => {
+    let db; let needId; let hybrid;
+    before(async () => {
+      db = await memberSchema('vc_mlkem_');
+      const dir = migrationsDirectory(keep);
+      try {
+        await runMigrations({ pool: db.pool, migrationsDirectory: dir, log: () => {} });
+        if (twice) await runMigrations({ pool: db.pool, migrationsDirectory: dir, log: () => {} }); // idempotent
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      needId = await seedNeed(db.pool);
+      hybrid = await kitLib.generateHybridPartyKeyPair();
+    });
+    after(async () => { if (db) await db.close(); });
+
+    it('is a real 1,579-character base64url ML-KEM-768 public key, and Postgres stores and returns it intact', async () => {
+      assert.equal(hybrid.mlKemPublicKey.length, KEM_CHARS);
+      assert.match(hybrid.mlKemPublicKey, /^[A-Za-z0-9_-]+$/);
+      const { rows } = await insertKey(db.pool, needId, 'vendor', hybrid.mlKemPublicKey);
+      assert.equal(rows[0].ml_kem_public_key, hybrid.mlKemPublicKey);
+      const back = await db.pool.query('SELECT ml_kem_public_key, char_length(ml_kem_public_key) AS n FROM need_release_keys WHERE need_id = $1 AND role = $2', [needId, 'vendor']);
+      assert.equal(back.rows[0].ml_kem_public_key, hybrid.mlKemPublicKey);
+      assert.equal(back.rows[0].n, KEM_CHARS);
+    });
+
+    it('the donor store API registers and reads back a hybrid release key', async () => {
+      const donor = createPgDonorStore({ pool: db.pool });
+      const need = await seedNeed(db.pool);
+      const pair = await kitLib.generateHybridPartyKeyPair();
+      const record = {
+        needId: need, role: 'charity', keyId: pair.keyId, publicKeyJwk: pair.publicKeyJwk, signerAddress: NEED_ADDRESS,
+        signerPublicKey: '02' + 'A'.repeat(64), signature: 'AB'.repeat(36), mlKemPublicKey: pair.mlKemPublicKey,
+      };
+      const out = await donor.registerReleaseKey(record, Date.now());
+      assert.equal(out.existing, false);
+      assert.equal(out.key.mlKemPublicKey, pair.mlKemPublicKey);
+      assert.equal((await donor.getReleaseKeys(need)).charity.mlKemPublicKey, pair.mlKemPublicKey);
+      assert.equal((await donor.registerReleaseKey(record, Date.now())).existing, true, 'write-once and idempotent');
+    });
+
+    it('a classic (non-hybrid) key with a NULL ML-KEM column is still accepted', async () => {
+      const { rows } = await insertKey(db.pool, await seedNeed(db.pool), 'vendor', null);
+      assert.equal(rows[0].ml_kem_public_key, null);
+    });
+
+    it('rejects wrong lengths (1,578, 1,580, empty, 3,158) with a CHECK violation (23514), not a regex error (2201B)', async () => {
+      for (const n of [KEM_CHARS - 1, KEM_CHARS + 1, 0, 2 * KEM_CHARS, 1]) {
+        await assert.rejects(
+          insertKey(db.pool, needId, 'charity', b64u(n)),
+          (e) => { assert.equal(e.code, '23514', 'length ' + n + ': ' + e.message); assert.equal(e.constraint, 'need_release_keys_ml_kem_public_key_check'); return true; }
+        );
+      }
+    });
+
+    it('rejects 1,579 characters containing +, /, =, space, newline, a non-ASCII letter or a dot (23514)', async () => {
+      const base = b64u(KEM_CHARS);
+      for (const [pos, ch] of [[0, '+'], [700, '/'], [KEM_CHARS - 1, '='], [10, ' '], [20, '\n'], [30, 'é'], [40, '.']]) {
+        const bad = withChar(base, pos, ch);
+        assert.equal(bad.length, KEM_CHARS);
+        await assert.rejects(insertKey(db.pool, needId, 'charity', bad), (e) => { assert.equal(e.code, '23514', JSON.stringify(ch)); return true; });
+      }
+      // base64url's own '-' and '_' are allowed.
+      const ok = withChar(withChar(base, 0, '-'), 1, '_');
+      assert.equal((await insertKey(db.pool, await seedNeed(db.pool), 'vendor', ok)).rows[0].ml_kem_public_key, ok);
+    });
+
+    it('UPDATE is held to the same rule', async () => {
+      await assert.rejects(db.pool.query('UPDATE need_release_keys SET ml_kem_public_key = $1 WHERE need_id = $2 AND role = $3', [b64u(KEM_CHARS - 1), needId, 'vendor']), (e) => e.code === '23514');
+      await assert.rejects(db.pool.query('UPDATE need_release_keys SET ml_kem_public_key = $1 WHERE need_id = $2 AND role = $3', [withChar(b64u(KEM_CHARS), 5, '+'), needId, 'vendor']), (e) => e.code === '23514');
+    });
+
+    it('the constraint is the char_length form, never a {1579} repetition', async () => {
+      const { rows } = await db.pool.query(CONSTRAINT_SQL, [db.schema]);
+      assert.equal(rows.length, 1);
+      assert.match(rows[0].def, /char_length\(ml_kem_public_key\) = 1579/);
+      assert.doesNotMatch(rows[0].def, /\{1579\}/);
+    });
+  });
+}
+
+mlKemSuite('a database migrated only through 012', { keep: (f) => f < '013' });
+mlKemSuite('001-016 + 018 without 017', { keep: (f) => !f.startsWith('017') });
+mlKemSuite('the full 001-018 set (run twice)', { keep: () => true });
+
+describe('a database that already ran the OLD 012 ({1579}) is repaired by 017', { skip }, () => {
+  let db;
+  before(async () => { db = await memberSchema('vc_mlkem_legacy_'); });
+  after(async () => { if (db) await db.close(); });
+
+  it('old 012 reproduces the bug (2201B on every non-NULL key); 017 repairs it; re-running changes nothing', async () => {
+    const before017 = migrationsDirectory((f) => f < '017', legacy012);
+    try { await runMigrations({ pool: db.pool, migrationsDirectory: before017, log: () => {} }); } finally { fs.rmSync(before017, { recursive: true, force: true }); }
+    const needId = await seedNeed(db.pool);
+    const key = b64u(KEM_CHARS);
+    await assert.rejects(insertKey(db.pool, needId, 'vendor', key), (e) => e.code === '2201B', 'the {1579} repetition exceeds the 255 limit at DML time');
+
+    const full = migrationsDirectory(() => true); // the patched 012 is a no-op here; 017 drops and re-adds the constraint
+    try {
+      await runMigrations({ pool: db.pool, migrationsDirectory: full, log: () => {} });
+      await runMigrations({ pool: db.pool, migrationsDirectory: full, log: () => {} });
+    } finally { fs.rmSync(full, { recursive: true, force: true }); }
+    assert.equal((await insertKey(db.pool, needId, 'vendor', key)).rows[0].ml_kem_public_key, key);
+    await assert.rejects(insertKey(db.pool, needId, 'charity', b64u(KEM_CHARS + 1)), (e) => e.code === '23514');
+    await assert.rejects(insertKey(db.pool, needId, 'charity', withChar(b64u(KEM_CHARS), 3, '/')), (e) => e.code === '23514');
+    const { rows } = await db.pool.query(CONSTRAINT_SQL, [db.schema]);
+    assert.match(rows[0].def, /char_length\(ml_kem_public_key\) = 1579/);
   });
 });

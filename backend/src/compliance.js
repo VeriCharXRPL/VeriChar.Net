@@ -7,6 +7,8 @@
  * Lab helpers used by Testnet CI are not product doors and do not call this module.
  */
 
+const { validateDedicatedMainnetWssUrl } = require('./xrplEndpoint');
+
 const CLOSED = Object.freeze({
   acceptDonation: false,
   markCharityVerified: false,
@@ -41,6 +43,83 @@ function careVouchersDoor({ network, env = process.env } = {}) {
   if (network !== 'testnet') return { open: false, status: 403, error: 'compliance_closed' };
   if (String(env.CARE_VOUCHERS_TESTNET || '').trim() !== 'enabled') return { open: false, status: 503, error: 'care_vouchers_disabled' };
   return { open: true };
+}
+
+/**
+ * Why an APPLICATION_DATA_KEY is unusable, or null when it is acceptable for Mainnet. The key must be
+ * exactly 32 bytes as 64 hex characters (as applicationData.js requires) and must not look like a
+ * placeholder: all one byte (incl. all zeros), a short repeating pattern, an arithmetic byte
+ * sequence (00 01 02 ..., ff fe fd ...), or too few distinct bytes. The tracking encryption and
+ * blind-index keys are HKDF-SHA-256 subkeys of it (shippingTracking.js deriveTrackingKeys), so
+ * there are no separate tracking key variables. Never returns or logs the value.
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function applicationDataKeyProblem(value) {
+  if (typeof value !== 'string' || value.trim() === '') return 'is not set';
+  const hex = value.trim();
+  if (!/^[a-fA-F0-9]{64}$/.test(hex)) return 'must be 32 bytes encoded as 64 hexadecimal characters';
+  const bytes = Array.from(Buffer.from(hex, 'hex'));
+  if (new Set(hex.toLowerCase()).size < 8) return 'looks low-entropy (too few distinct hex digits)';
+  if (new Set(bytes).size < 16) return 'looks low-entropy (too few distinct bytes)';
+  for (const period of [1, 2, 4, 8, 16]) {
+    if (bytes.every((b, i) => b === bytes[i % period])) return 'looks low-entropy (a repeating byte pattern)';
+  }
+  const step = (bytes[1] - bytes[0] + 256) % 256;
+  if (bytes.every((b, i) => i === 0 || (b - bytes[i - 1] + 256) % 256 === step)) return 'looks low-entropy (a sequential byte pattern)';
+  return null;
+}
+
+/** DATABASE_SSL values that switch database TLS off (db clients only honour "false"; the Mainnet boot refuses all of these). */
+const DATABASE_SSL_OFF_VALUES = Object.freeze(new Set(['false', '0', 'off', 'no', 'disable', 'disabled']));
+
+/**
+ * Environment problems that must stop a Mainnet boot (names and reasons only, never values).
+ * Required: a strong APPLICATION_DATA_KEY, a postgres:// or postgresql:// DATABASE_URL with TLS not
+ * disabled (neither DATABASE_SSL=false / 0 / off / no / disable(d) nor sslmode=disable in the URL),
+ * TURNSTILE_SECRET_KEY and CARRIER_WEBHOOK_SECRET, and a dedicated Mainnet XRPL RPC
+ * (XRPL_MAINNET_DEDICATED_WSS_URL, validated by xrplEndpoint.js) so Mainnet never falls back to the
+ * shared public clusters; when XRPL_WS_URL is set it must be wss:, without credentials, and use the
+ * dedicated endpoint's host.
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string[]}
+ */
+function mainnetBootEnvProblems(env = process.env) {
+  const text = (name) => (typeof env[name] === 'string' ? env[name].trim() : '');
+  const problems = [];
+  const keyProblem = applicationDataKeyProblem(env.APPLICATION_DATA_KEY);
+  if (keyProblem) problems.push('APPLICATION_DATA_KEY ' + keyProblem);
+
+  const databaseUrl = text('DATABASE_URL');
+  if (databaseUrl === '') problems.push('DATABASE_URL is not set');
+  else {
+    let parsed = null;
+    try { parsed = new URL(databaseUrl); } catch { /* reported below */ }
+    if (!parsed || (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') || !parsed.hostname) {
+      problems.push('DATABASE_URL must be a postgres:// or postgresql:// URL');
+    } else if ((parsed.searchParams.get('sslmode') || '').toLowerCase() === 'disable') {
+      problems.push('DATABASE_URL must not use sslmode=disable');
+    }
+  }
+  if (Object.hasOwn(env, 'DATABASE_SSL') && env.DATABASE_SSL !== undefined && DATABASE_SSL_OFF_VALUES.has(text('DATABASE_SSL').toLowerCase())) {
+    problems.push('DATABASE_SSL must not disable database TLS');
+  }
+  if (text('TURNSTILE_SECRET_KEY') === '') problems.push('TURNSTILE_SECRET_KEY is not set');
+  if (text('CARRIER_WEBHOOK_SECRET') === '') problems.push('CARRIER_WEBHOOK_SECRET is not set');
+
+  const dedicatedRaw = text('XRPL_MAINNET_DEDICATED_WSS_URL');
+  const dedicated = dedicatedRaw === '' ? null : validateDedicatedMainnetWssUrl(dedicatedRaw);
+  if (dedicatedRaw === '') problems.push('XRPL_MAINNET_DEDICATED_WSS_URL is not set (Mainnet needs a dedicated provider RPC, not the shared public clusters)');
+  else if (!dedicated.ok) problems.push('XRPL_MAINNET_DEDICATED_WSS_URL ' + dedicated.reason);
+  const wsRaw = text('XRPL_WS_URL');
+  if (wsRaw !== '' && dedicated && dedicated.ok) {
+    let ws = null;
+    try { ws = new URL(wsRaw); } catch { /* reported below */ }
+    if (!ws || ws.protocol !== 'wss:' || ws.username || ws.password || ws.hostname !== dedicated.host) {
+      problems.push('XRPL_WS_URL must be wss:, without credentials, and use the XRPL_MAINNET_DEDICATED_WSS_URL host');
+    }
+  }
+  return problems;
 }
 
 class ComplianceClosed extends Error {
@@ -96,4 +175,7 @@ module.exports = {
   CARE_CATEGORY_DOORS,
   careVouchersDoor,
   assertMayOperateCareVouchers,
+  applicationDataKeyProblem,
+  mainnetBootEnvProblems,
+  DATABASE_SSL_OFF_VALUES,
 };
