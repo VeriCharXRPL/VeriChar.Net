@@ -204,6 +204,7 @@ function createDonorRoutes({
       unitPriceXrp: view.unitPriceXrp,
       totalXrp: view.totalXrp,
       totalDrops: view.totalDrops,
+      amountUsd: view.amountUsd,
       description: view.description,
       destinationTag: view.destinationTag,
       vendor: { name: view.vendor.name, address: view.vendor.address },
@@ -801,7 +802,15 @@ function createDonorRoutes({
     if (typeof vendor !== 'string' || !xrpl.isValidClassicAddress(vendor)) return sendJson(response, 400, { error: 'invalid_vendor' });
     const kits = await donorStore.listLinkedKitsForDestination(vendor);
     const gifts = [];
-    for (const kit of kits) gifts.push(kitView(kit, await releaseStateFor(kit)));
+    const needs = new Map();
+    for (const kit of kits) {
+      if (!needs.has(kit.needId)) needs.set(kit.needId, await portalStore.getNeed(kit.needId));
+      const need = needs.get(kit.needId);
+      // M6: the need's stored dollar invoice total (null when none was entered: never converted from XRP),
+      // next to its on-chain XRP total, so the vendor's order rows show dollars and reveal XRP on hover / tap.
+      const view = need ? presentNeed(need) : null;
+      gifts.push({ ...kitView(kit, await releaseStateFor(kit)), need: view ? { id: view.id, amountUsd: view.amountUsd, totalXrp: view.totalXrp, currency: view.currency } : null });
+    }
     return sendJson(response, 200, { network: NETWORK, vendor, gifts });
   }
 
