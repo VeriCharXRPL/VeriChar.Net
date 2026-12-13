@@ -139,6 +139,8 @@ export function createApiClient(opts: ClientOptions) {
     getVault: () => call<{ vault: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number }>('GET', '/v1/account/vault'),
     verifyPasscode: (authVerifier: string) => call<{ passcodeOk: boolean; secondFactorRequired: boolean; steppedUp: boolean }>('POST', '/v1/account/passcode/verify', { authVerifier }),
     sendSecondFactor: (method: 'email' | 'sms') => call<{ challengeId: string; sentTo: string }>('POST', '/v1/account/2fa/send', { method }),
+    // M4: self-service deletion. Full session + the current passcode's one-way verifier (never the passcode).
+    deleteAccount: (authVerifier: string) => call<{ ok: true; deleted: true }>('POST', '/v1/account/delete', { confirm: 'DELETE', authVerifier }),
     verifySecondFactor: (method: 'totp' | 'email' | 'sms' | 'recovery', code: string, challengeId?: string) => call<{ secondFactorOk?: boolean }>('POST', '/v1/account/2fa/verify', { method, code, ...(challengeId ? { challengeId } : {}) }),
 
     // ---------- charity confirm (Flow C)
@@ -155,10 +157,10 @@ export function createApiClient(opts: ClientOptions) {
     finishVendorSignature: (requestId: string, requestSecret: string) => finish<{ proof: unknown }>(`/v1/deliveries/signatures/${requestId}/finish`, { requestSecret }),
     checkEscrow: (escrowId: string) => call<unknown>('POST', `/v1/deliveries/escrows/${escrowId}/check`, {}),
 
-    // ---------- M0 push-device endpoints (typed stubs; /workspace/verichar-mobile-m0-backend-spec.md, not live yet)
-    registerDevice: (d: DeviceRegistration) => call<DeviceView>('POST', '/v1/mobile/devices', d),
-    listDevices: () => call<{ devices: DeviceView[] }>('GET', '/v1/mobile/devices'),
-    revokeDevice: (deviceId: string) => call<null | { revoked: true }>('DELETE', `/v1/mobile/devices/${deviceId}`),
+    // ---------- M3 push devices (backend/src/mobilePushApi.js): full session to register / list; 204 on revoke
+    registerDevice: (d: DeviceRegistration) => call<{ network: 'testnet'; device: DeviceView }>('POST', '/v1/mobile/devices', d),
+    listDevices: () => call<{ network: 'testnet'; maxDevices: number; devices: DeviceView[] }>('GET', '/v1/mobile/devices'),
+    revokeDevice: (deviceId: string) => call<null>('DELETE', `/v1/mobile/devices/${deviceId}`),
   };
 }
 export type ApiClient = ReturnType<typeof createApiClient>;
@@ -179,11 +181,11 @@ export interface CharityGift {
   proof: { id: string; status: string; deliveredAt?: string; vendorAddress?: string; bundleHash?: string; expiresAt?: string; evidence?: { kind: string; label?: string; sha256: string }[] } | null;
   canConfirm?: boolean; canDispute?: boolean;
 }
-export interface CharityDeliveries { canDecide: boolean; needs: { need: { id: string; item?: string; quantity?: number; vendor?: { name?: string; address?: string } }; stage?: string; gifts: CharityGift[] }[]; disputeReasons: { code: string; label: string }[] }
-export interface VendorGift { gift: { id?: string; escrowId?: string; needId?: string; amountDrops?: string; cancelAfter?: number }; release: { state: string } }
+export interface CharityDeliveries { canDecide: boolean; needs: { need: { id: string; item?: string; quantity?: number; vendor?: { name?: string; address?: string }; amountUsd?: string | null; totalXrp?: string; currency?: string }; stage?: string; gifts: CharityGift[] }[]; disputeReasons: { code: string; label: string }[] }
+export interface VendorGift { gift: { id?: string; escrowId?: string; needId?: string; amountDrops?: string; cancelAfter?: number }; release: { state: string }; need?: { id?: string; amountUsd?: string | null; totalXrp?: string; currency?: string } | null }
 
 export interface DeviceRegistration { deviceInstallId: string; platform: 'ios' | 'android'; provider: 'apns' | 'fcm'; pushToken: string; appVersion: string }
 export interface DeviceView {
   deviceId: string; deviceInstallId: string; platform: 'ios' | 'android'; provider: 'apns' | 'fcm';
-  role: CompanionRole; tokenStatus: 'active' | 'revoked' | 'invalid'; tokenHint: string; lastSeenAt: string; createdAt: string; expiresAt: string;
+  role: CompanionRole; tokenStatus: 'active' | 'revoked' | 'invalid'; tokenHint: string; appVersion: string; lastSeenAt: string; createdAt: string; expiresAt: string;
 }
