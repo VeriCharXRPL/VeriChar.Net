@@ -27,7 +27,7 @@ export class PushContractError extends Error {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Defence in depth: even though every string must equal a fixed template or an opaque id, scan for leaks anyway.
-const LEAKS: readonly RegExp[] = [
+export const LEAKS: readonly RegExp[] = [
   /[$€£]\s?\d/, /\d[\d,.]*\s?(usd|xrp|drops|dollars?)\b/i, /\b(xrp|usd|drops)\b/i, /\br[1-9A-HJ-NP-Za-km-z]{24,34}\b/,
   /-?\d{1,3}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}/, /\b\d{1,6}\s+[A-Za-z]+\s+(st|street|ave|avenue|rd|road|blvd|drive|dr|ln|lane|way)\b/i,
   /[^\s@]+@[^\s@]+\.[a-z]{2,}/i, /\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b/,
