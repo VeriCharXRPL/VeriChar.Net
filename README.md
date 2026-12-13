@@ -355,7 +355,7 @@ Please report suspected vulnerabilities privately to **VeriChar@proton.me**, or 
 | [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md) | Audit and penetration-test scope packet |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | Plan v8 control model, escrow, multisig release helper, fulfillment sealing, credentials, deposit gating |
 | [API-DESIGN.md](./API-DESIGN.md) | HTTP API design |
-| [MAINNET_READINESS.md](./MAINNET_READINESS.md) | Gate checklist (`ready_for_mainnet: false`) |
+| [MAINNET_READINESS.md](./MAINNET_READINESS.md) | Gate checklist (`ready_for_mainnet: false`), with [how VeriChar's own oracle and key vault work](./MAINNET_READINESS.md#how-verichars-own-oracle-works-plan-v8) |
 | [KEY_CEREMONY_PROTOCOL.md](./KEY_CEREMONY_PROTOCOL.md) | Key ceremony: Plan v8 vendor and charity release keys, plus the optional Testnet release-account helper |
 | [INCIDENT_RESPONSE_RUNBOOK.md](./INCIDENT_RESPONSE_RUNBOOK.md) | Incident response (draft) |
 | [PRIVACY_DATA_MAP.md](./PRIVACY_DATA_MAP.md) | Personal data inventory |

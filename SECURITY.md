@@ -232,7 +232,7 @@ RUN_LIVE_TESTNET=1 npm test   # adds live XRPL Testnet suites
 Not done. Do not market these as live. The live gate list is served at `GET https://api.verichar.net/v1/mainnet/readiness` and documented in [MAINNET_READINESS.md](./MAINNET_READINESS.md).
 
 1. Independent security audit of release authority and fulfillment sealing, with findings resolved.
-2. Real invoice and delivery verification by independent oracles, or the product states clearly that review is manual.
+2. Real invoice and delivery verification by the need's vendor and its verified charity (the Plan v8 own oracles), or the product states clearly that review is manual.
 3. Key ceremony ([KEY_CEREMONY_PROTOCOL.md](./KEY_CEREMONY_PROTOCOL.md)): Plan v8 vendor and charity release keys, plus the optional Testnet release-account helper.
 4. Incident response tested ([INCIDENT_RESPONSE_RUNBOOK.md](./INCIDENT_RESPONSE_RUNBOOK.md)).
 5. Counsel sign-off on the regulatory gates below.

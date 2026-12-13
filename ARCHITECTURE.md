@@ -17,6 +17,8 @@
 
 ## Plan v8 control model
 
+Short version, including the zero-knowledge key vault: [How VeriChar's own oracle works](MAINNET_READINESS.md#how-verichars-own-oracle-works-plan-v8).
+
 1. **One need, one escrow.** Each listed need keeps its own conditional escrow, its own unique, non-zero `DestinationTag` (1 to 4,294,967,295), and its own `CancelAfter`. Gifts are never pooled across needs.
 2. **The donor's side makes the condition.** When the donor prepares a gift, the donor's own browser creates a random 32-byte preimage and its PREIMAGE-SHA-256 `Condition`, and seals the fulfillment automatically into the vault. VeriChar never generates, receives, or stores a preimage, fulfillment, sealing key, or readable key share.
 3. **What the vault is.** The vault is an off-ledger cryptographic fulfillment vault, made of data, not money: the sealed AES-256-GCM fulfillment envelope plus the two encrypted halves of its sealing key (a 2-of-2 split). It is never a wallet and never holds funds, and it opens only when both halves are combined. Its public, encrypted parts are published as the gift's **release kit** (`GET /v1/custody/release-kits/{condition}`): the condition, the sealed envelope, the two encrypted shares, and later the re-locked charity half. It is not an XRP Ledger vault: it has nothing to do with the `SingleAssetVault` amendment (XLS-65), which is not enabled on Mainnet. The account-bound zero-knowledge key vault in Account & Privacy Settings is a separate thing: it protects a party's own release key on its device. Neither is a ledger object.
