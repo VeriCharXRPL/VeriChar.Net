@@ -52,7 +52,7 @@ section.view{padding:24px 0 60px}
 .g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .split{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px;align-items:start}
 .card{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid rgba(212,175,55,.24);border-radius:16px;padding:20px;box-shadow:0 0 0 1px rgba(227,193,111,.04),0 12px 32px rgba(0,0,0,.32),inset 0 1px 0 rgba(227,193,111,.12)}
-.card h3{margin-bottom:4px}.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:14px}
+.card h3{margin-bottom:4px}#zeroPhiCard h2{font-size:17px;margin-bottom:4px}.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:14px}
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:rgba(212,175,55,.22);border:1px solid rgba(212,175,55,.32);border-radius:16px;overflow:hidden;margin-bottom:16px}
 .kpi{background:var(--panel);padding:16px 16px 14px}
 .kpi span{display:block;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
@@ -235,7 +235,7 @@ a.health:hover{text-decoration:none;border-color:var(--champ);color:var(--ink)}
 .main>.banner>span{flex:1 1 420px;min-width:0}
 .vhead{display:flex;gap:18px 28px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 22px;padding-bottom:18px;border-bottom:1px solid var(--exec-line)}
 .vhead>div:first-child{min-width:0;flex:1 1 420px}
-.vhead h1{font-size:28px}.vhead .eyebrow{margin-bottom:6px}
+.vhead h1,.vhead h2.vtitle{font-size:28px;line-height:1.15}.vhead .eyebrow{margin-bottom:6px}
 .lede{color:var(--soft);max-width:68ch;margin-top:8px;font-size:14.5px}
 .vhead .guard{flex:0 1 360px}
 section.tab{padding:0 0 8px}
@@ -295,7 +295,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
  .vhead>div:first-child{flex-basis:100%}
  .vhead .lede{margin-left:auto;margin-right:auto;font-size:13.5px}
  .vhead .guard{flex-basis:100%;justify-content:center}
- .vhead h1{font-size:24px}
+ .vhead h1, .vhead h2.vtitle{font-size:24px}
  .ogrid{grid-template-columns:minmax(0,1fr)}
  .catrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.catrow .wide{grid-column:1/-1}
  button.btn,a.btn,button.btn.sm,a.btn.sm,.pill{min-height:44px}
@@ -306,7 +306,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 @media (max-width:560px){.minis{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
 
-/* ---------- Clinician hub extras (Phase 2): zero-PHI care vouchers, credentials, zero-crypto payouts ---------- */
+/* ---------- Clinician hub extras (Phase 2): zero-PHI care vouchers, credentials, XRP payouts straight to the clinician's own wallet ---------- */
 .st.active,.st.clear,.st.paid,.st.A,.st.ok2{color:#9fe9c6;border-color:rgba(62,207,142,.35)}
 .st.awaiting_attestation,.st.ready,.st.review,.st.soon{color:#f0d6a4;border-color:rgba(232,180,90,.4)}
 .st.awaiting_charity,.st.scheduled{color:#a6e3f4;border-color:rgba(86,200,232,.35)}
@@ -352,7 +352,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 <a class="skip" href="#main">Skip to content</a>
 <header class="mhead" id="mhead">
  <button class="iconbtn" type="button" id="navOpen" aria-label="Open navigation" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
- <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Clinician</small></span></a>
+ <a class="brand" href="/"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Clinician</small></span></a>
  <span class="mpill" id="mMode">Clinician · Testnet</span>
 </header>
 <div class="mtabsbar" id="mtabsbar">
@@ -369,7 +369,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 <div class="app">
 <aside class="side" id="side" aria-label="Clinician navigation">
  <div class="sidetop">
-  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Clinician</small></span></a>
+  <a class="brand" href="/"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Clinician</small></span></a>
   <button class="iconbtn" type="button" id="navClose" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
  </div>
  <div class="snav" role="tablist" aria-orientation="vertical" aria-label="Clinician hub views" id="snav">
@@ -404,7 +404,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
   </div></div>
 
   <div class="card" id="zeroPhiCard" style="margin-bottom:16px">
-   <h3>What VeriChar never receives</h3>
+   <h2>What VeriChar never receives</h2>
    <p class="sub" style="margin-bottom:0">This is how the system is built, not just a promise. The patient relationship stays in the charity’s own intake and in your own chart.</p>
    <ul class="zerophi" aria-label="Information VeriChar never receives">
     <li>Patient names</li><li>Dates of birth</li><li>Diagnoses</li><li>ICD-10 and CPT codes</li>
@@ -438,7 +438,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 
  <!-- VIEW 2: Vouchers & attestation -->
  <section class="tab" id="tab-vouchers" data-hub role="tabpanel" aria-labelledby="t-vouchers" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Vouchers · Week-timed attestation</p><h1>Check the code. Attest the week.</h1><p class="lede">Enter the voucher code from the patient’s card exactly as printed. There is nothing else to type: no names, no dates of birth, no notes. VeriChar records the service week only.</p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Vouchers · Week-timed attestation</p><h2 class="vtitle">Check the code. Attest the week.</h2><p class="lede">Enter the voucher code from the patient’s card exactly as printed. There is nothing else to type: no names, no dates of birth, no notes. VeriChar records the service week only.</p></div></div>
   <div id="vGate" aria-live="polite"></div>
   <div id="vEmpty" class="empty" hidden><b>No open care blocks yet</b>When a charity funds a block of care for your practice it appears here, with its own gift tag and refund date.</div>
   <div class="steps" id="stepsTop">
@@ -506,7 +506,7 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
 
  <!-- VIEW 3: Credentials & screening -->
  <section class="tab" id="tab-credentials" data-hub role="tabpanel" aria-labelledby="t-credentials" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Credentials · Continuous screening</p><h1>Verified, licensed and screened.</h1><p class="lede">Redemptions run only while your NPI is active, your state license is current and every exclusion check is clear. If any check fails, redemption pauses until it is fixed.</p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Credentials · Continuous screening</p><h2 class="vtitle">Verified, licensed and screened.</h2><p class="lede">Redemptions run only while your NPI is active, your state license is current and every exclusion check is clear. If any check fails, redemption pauses until it is fixed.</p></div></div>
   <div id="credGate"></div>
   <div class="ogrid">
    <div class="card" id="npiCard">
@@ -547,24 +547,24 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
 
  <!-- VIEW 4: Payouts -->
  <section class="tab" id="tab-payouts" data-hub role="tabpanel" aria-labelledby="t-payouts" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Payouts · Zero crypto by default</p><h1>Paid in dollars. 0% fee.</h1><p class="lede">Most clinicians never need to touch crypto. Your payout can arrive as a USD bank deposit through your own licensed off-ramp provider.</p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Payouts · XRP, direct to your own wallet</p><h2 class="vtitle">Paid in XRP. 0% fee.</h2><p class="lede">Each care block settles on the XRP Ledger: the escrow is released with an <code>EscrowFinish</code> that pays XRP straight to the payee wallet you control. VeriChar has no payout partner, runs no dollar payout or fiat off-ramp, and never touches the money.</p></div></div>
   <div class="card" style="margin-bottom:16px">
    <h3>Fees</h3><p class="sub">VeriChar charges clinicians and donors nothing.</p>
    <div class="feebox"><div><b>0%</b><span>VeriChar fee for clinicians</span></div><div><b>0%</b><span>VeriChar fee for donors</span></div><div><b>Network fee only</b><span>A tiny XRP Ledger fee, burned by the ledger. VeriChar receives none of it.</span></div></div>
-   <p class="note" style="margin-top:12px">Zero custody: VeriChar never holds funds, fiat or keys, and cannot move them. Each care block pays only its own payee account, and only after the charity confirms.</p>
+   <p class="note" style="margin-top:12px">Zero custody: VeriChar never holds funds, fiat or keys, and cannot move them. Each care block pays only its own payee wallet, which you hold the keys to, and only after the charity confirms.</p>
   </div>
   <div class="ogrid">
-   <div class="card"><h3>Payout preference</h3><p class="sub">This changes nothing on the ledger. It tells your payout partner where to send the money.</p>
+   <div class="card"><h3>Payout preference</h3><p class="sub">Settlement is always XRP, on the ledger, to your own wallet. This is only a private note of what you plan to do with the XRP afterwards. It changes nothing on the ledger, and VeriChar never acts on it.</p>
     <form id="payForm" novalidate>
      <div class="radios" id="payRadios" role="radiogroup" aria-label="Payout preference">
-      <label for="pay-bank"><input type="radio" name="payout" id="pay-bank" value="bank_offramp" checked><span><b>Bank deposit in USD</b> <span class="st active">No crypto required</span><br><small class="note">Direct deposit through your own licensed off-ramp provider. Default.</small></span></label>
-      <label for="pay-paypal"><input type="radio" name="payout" id="pay-paypal" value="paypal"><span><b>PayPal</b> <span class="st active">No crypto required</span><br><small class="note">Through your own off-ramp provider.</small></span></label>
-      <label for="pay-xrp"><input type="radio" name="payout" id="pay-xrp" value="xrp_wallet"><span><b>Keep XRP in my own wallet</b> <span class="st">Optional</span><br><small class="note">Direct XRP Ledger settlement for clinicians who prefer it.</small></span></label>
+      <label for="pay-bank"><input type="radio" name="payout" id="pay-bank" value="bank_offramp" checked><span><b>I will convert to USD myself</b> <span class="st active">Your own provider</span><br><small class="note">After the XRP arrives in your own wallet, you may sell it through an exchange or bank you choose and contract with yourself. VeriChar does not operate, refer to or partner with it. Default note.</small></span></label>
+      <label for="pay-paypal"><input type="radio" name="payout" id="pay-paypal" value="paypal"><span><b>I will use PayPal myself</b> <span class="st">Your own account</span><br><small class="note">A step you take yourself, with an account you hold. VeriChar is not a party to it.</small></span></label>
+      <label for="pay-xrp"><input type="radio" name="payout" id="pay-xrp" value="xrp_wallet"><span><b>Keep XRP in my own wallet</b> <span class="st">Optional</span><br><small class="note">Hold the XRP. Payment always lands as XRP in your own wallet, whatever you choose here.</small></span></label>
      </div>
      <div class="btns" style="margin-top:14px"><button class="btn gold" type="submit" id="paySave">Save preference</button></div>
      <div id="payMsg" aria-live="polite"></div>
     </form>
-    <p class="note" style="margin-top:12px">You still have a VeriChar-secured payee account and a release key, protected by your passcode or passkey. You do not need to trade or hold crypto to use them.</p>
+    <p class="note" style="margin-top:12px">Your payee account is an XRP Ledger wallet that you alone control. VeriChar holds no payee account, fiat balance or key for you and cannot move your funds. To be paid you need your own XRP Ledger wallet; your release key stays on your device, protected by your passcode or passkey.</p>
    </div>
    <div class="card"><div class="rowh"><div><h3>Settlements</h3><p class="sub" style="margin:0">One row per care block. Amounts and weeks only.</p></div></div>
     <div id="payBox" aria-live="polite"></div>
@@ -574,7 +574,7 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
 
  <!-- VIEW 5: Security -->
  <section class="tab" id="tab-security" data-hub role="tabpanel" aria-labelledby="t-security" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Security · Passcode, 2-step, key vault</p><h1>Your account and your keys.</h1><p class="lede">Clinician accounts always need a passcode and 2-step verification. Your release key stays encrypted on your device. VeriChar never sees it.</p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Security · Passcode, 2-step, key vault</p><h2 class="vtitle">Your account and your keys.</h2><p class="lede">Clinician accounts always need a passcode and 2-step verification. Your release key stays encrypted on your device. VeriChar never sees it.</p></div></div>
   <div class="ogrid">
    <div class="card"><h3>Passcode and 2-step verification</h3><p class="sub">Required for every clinician account. Your session lasts 30 minutes in this tab only.</p>
     <dl class="kv" id="secRows"></dl>
@@ -625,7 +625,7 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
   const BLOCK_STATUS = { open: 'Open', awaiting_attestation: 'Awaiting attestation', awaiting_signature: 'Awaiting your signature', awaiting_charity: 'Awaiting charity', confirmed: 'Confirmed by charity', disputed: 'Disputed', released: 'Paid out', refunded: 'Refunded', closed: 'Closed' };
   const US_STATES = ['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY', 'PR', 'GU', 'VI', 'AS', 'MP'];
   const REDEEM_OUTCOME = { invalid_code: 'That code did not check out. Check it against the card.', not_found: 'That code is not part of this care block.', already_redeemed: 'That voucher was already redeemed.', expired: 'That voucher has expired.' };
-  const PAY_LABEL = { bank_offramp: 'Bank deposit (USD)', paypal: 'PayPal', xrp_wallet: 'XRP wallet' };
+  const PAY_LABEL = { bank_offramp: 'Convert to USD myself', paypal: 'PayPal myself', xrp_wallet: 'Keep XRP' };
   const SCREEN_LABEL = { leie: 'OIG LEIE exclusions', sam_exclusions: 'SAM.gov exclusions', ofac_sdn: 'OFAC sanctions (SDN)' };
   const OUTCOME = { clear: ['clear', 'Clear'], hit: ['hit', 'On hold: match'], review: ['review', 'On hold: under review'], unavailable: ['unavailable', 'Paused: list unavailable'] };
   const ERRORS = {
@@ -649,7 +649,7 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
     npi_invalid: 'That NPI did not pass the check-digit test.',
     npi_not_found: 'CMS NPPES has no active record for that NPI.',
     nppes_unavailable: 'CMS NPPES did not answer. Please try again in a few minutes.',
-    invalid_payout_method: 'Choose bank deposit, PayPal or an XRP wallet.',
+    invalid_payout_method: 'Choose one of the three notes: convert to USD myself, PayPal myself, or keep XRP.',
     clinician_license_inactive: 'Your state license is not active, so redemption is paused. Ask a VeriChar reviewer to re-verify it.',
     clinician_profile_required: 'Create your practice profile first (Credentials tab).',
     clinician_npi_inactive: 'CMS NPPES did not confirm an active record that matches your profile. Check the NPI, type, name and state, then save again.',
@@ -836,9 +836,9 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
       p = bl.filter((b) => b.status === 'awaiting_attestation' || b.status === 'awaiting_signature').length;
     }
     if (S.pay && Array.isArray(S.pay.settlements)) {
-      t = S.pay.settlements.filter((x) => x.status === 'paid').reduce((n, x) => n + num(x.amountUsd), 0).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
-      const ready = S.pay.settlements.filter((x) => x.status === 'ready').reduce((n, x) => n + num(x.amountUsd), 0);
-      ts = 'Payout ready: ' + ready.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+      t = S.pay.settlements.filter((x) => x.status === 'paid' || x.status === 'released').reduce((n, x) => n + num(x.amountXrp), 0).toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP';
+      const ready = S.pay.settlements.filter((x) => x.status === 'ready' || x.status === 'release_pending').reduce((n, x) => n + num(x.amountXrp), 0);
+      ts = 'Releasing: ' + ready.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP';
     }
     el.innerHTML = '<div class="kpi ch"><span>Active care blocks</span><b>' + esc(a) + '</b><small>Each with its own gift</small></div><div class="kpi em"><span>Vouchers redeemed</span><b>' + esc(r) + '</b><small>Week-timed, no patient data</small></div><div class="kpi cy"><span>Pending attestations</span><b>' + esc(p) + '</b><small>Blocks awaiting your sign-off</small></div><div class="kpi"><span>Total disbursed</span><b>' + esc(t) + '</b><small>' + esc(ts) + '</small></div>';
   }
@@ -1102,14 +1102,14 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
     const list = S.pay.settlements;
     if (!list.length) { box.innerHTML = '<div class="empty"><b>No settlements yet</b>A block appears here once a donor funds it, and shows as paid after the charity confirms and the release lands on the ledger.</div>'; return; }
     const total = S.pay.totals && S.pay.totals.releasedXrp != null ? '. Released so far: <b>' + esc(S.pay.totals.releasedXrp) + ' XRP</b>' : '';
-    box.innerHTML = '<p class="note" style="margin:0 0 10px">Payout rail: <b>' + esc(PAY_LABEL[m] || m) + '</b>' + total + '.</p><div class="tablewrap"><table class="stack"><thead><tr><th>Care block</th><th>Week</th><th class="n">Amount</th><th>Status</th><th>Ledger</th></tr></thead><tbody>' + list.map((x) => { const st = SETTLE[x.status] || ['scheduled', String(x.status || 'Scheduled')]; return '<tr><td data-label="Care block"><b>' + esc(CAT_LABEL[x.serviceCategory] || x.category || 'Care block') + '</b><small class="mono">' + esc(short(x.needId)) + '</small></td><td data-label="Week">' + esc(x.week || '—') + '</td><td data-label="Amount" class="n">' + esc(x.amountXrp) + ' XRP</td><td data-label="Status">' + stBadge(st[0], st[1]) + '</td><td data-label="Ledger">' + (x.finishTxHash ? txLink(x.finishTxUrl, x.finishTxHash) : txLink(x.createTxUrl, x.createTxHash)) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    box.innerHTML = '<p class="note" style="margin:0 0 10px">Settlement: XRP on the ledger, direct to your own wallet. Your note: <b>' + esc(PAY_LABEL[m] || m) + '</b>' + total + '.</p><div class="tablewrap"><table class="stack"><thead><tr><th>Care block</th><th>Week</th><th class="n">Amount</th><th>Status</th><th>Ledger</th></tr></thead><tbody>' + list.map((x) => { const st = SETTLE[x.status] || ['scheduled', String(x.status || 'Scheduled')]; return '<tr><td data-label="Care block"><b>' + esc(CAT_LABEL[x.serviceCategory] || x.category || 'Care block') + '</b><small class="mono">' + esc(short(x.needId)) + '</small></td><td data-label="Week">' + esc(x.week || '—') + '</td><td data-label="Amount" class="n">' + esc(x.amountXrp) + ' XRP</td><td data-label="Status">' + stBadge(st[0], st[1]) + '</td><td data-label="Ledger">' + (x.finishTxHash ? txLink(x.finishTxUrl, x.finishTxHash) : txLink(x.createTxUrl, x.createTxHash)) + '</td></tr>'; }).join('') + '</tbody></table></div>';
   }
   async function savePayout(ev) {
     ev.preventDefault(); const msg = $('#payMsg');
     const v = (document.querySelector('input[name=payout]:checked') || {}).value;
     if (!['bank_offramp', 'paypal', 'xrp_wallet'].includes(v)) return showMsg(msg, 'err', ERRORS.invalid_payout_method);
     if (!signedIn()) return showMsg(msg, 'warn', ERRORS.account_security_required);
-    const note = v === 'xrp_wallet' ? 'Payouts stay as XRP in your own wallet, as you chose.' : 'No crypto needed on your side: ' + PAY_LABEL[v] + '.';
+    const note = v === 'xrp_wallet' ? 'Payouts stay as XRP in your own wallet, as you chose.' : 'Payment still lands as XRP in your own wallet; your note is: ' + PAY_LABEL[v] + '.';
     if (S.demo) { S.pay.preferredPayoutMethod = v; return showMsg(msg, 'ok', 'Sample only: nothing was saved. ' + note); }
     if (S.noProfile || !S.profile) return showMsg(msg, 'warn', 'Create your practice profile in the Credentials tab first. It keeps the payout choice made here.');
     $('#paySave').disabled = true;

@@ -21,7 +21,7 @@ This RFP is meant to be read together with the existing scope packet [`SECURITY_
 | Fact | Current state |
 | --- | --- |
 | Network | **XRPL Testnet only.** `backend/src/config.js` refuses to start on any non-Testnet host. Testers must **never** send transactions to Mainnet. |
-| Mainnet readiness | **`ready_for_mainnet: false`** — 8 of 29 gates verified, **21 pending sign-off**, including `independent_security_audit` and `penetration_test` |
+| Mainnet readiness | **`ready_for_mainnet: false`** — 8 of 34 gates verified (24 Core Goods + 10 Care Vouchers), **26 pending sign-off**, including `independent_security_audit` and `penetration_test` |
 | Product doors | All four closed in source; endpoints answer **`403 compliance_closed`** |
 | Mainnet API paths | **`404 network_unavailable`** |
 | Signing seeds | No endpoint accepts or returns a seed. `POST /v1/networks/testnet/credentials` answers `405`. VeriChar does not hold production signer keys; **no key ceremony has been performed.** |
@@ -161,7 +161,7 @@ Dear `[CONTACT_NAME]`,
 
 I am Brianne Salato, the solo founder and architect of VeriChar.Net, an open-source, non-custodial charitable-giving prototype on the XRP Ledger. I am writing to request a written proposal for an independent security review of the protocol and codebase, and an external penetration test of verichar.net and api.verichar.net. No auditor or tester is currently engaged, and I am not claiming that any review has started.
 
-The project is XRPL Testnet only. The live readiness endpoint reports `ready_for_mainnet: false` (8 of 29 gates verified, 21 pending). All four product doors are closed (`403 compliance_closed`). The backend test suite at commit `468bf6b` is 392 / 392 passing. I am asking you to try to break the non-custodial invariants — in particular that VeriChar cannot move, freeze, or release donor funds or recover an escrow fulfillment alone — and to test the surfaces listed in the RFP.
+The project is XRPL Testnet only. The live readiness endpoint reports `ready_for_mainnet: false` (8 of 34 gates verified, 26 pending). All four product doors are closed (`403 compliance_closed`). The backend test suite at commit `468bf6b` is 392 / 392 passing. I am asking you to try to break the non-custodial invariants — in particular that VeriChar cannot move, freeze, or release donor funds or recover an escrow fulfillment alone — and to test the surfaces listed in the RFP.
 
 The RFP, the detailed scope packet, the key-ceremony protocol (unsigned; no ceremony has been performed), and the 1 December 2026 Testnet drill record (wallet-ownership proof, DepositAuth, and a third-party permissionless EscrowCancel) are in the public repository:
 

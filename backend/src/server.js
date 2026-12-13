@@ -5,6 +5,7 @@ const { runMigrations } = require('./migrate');
 const { createRateLimiter } = require('./securityHeaders');
 const { resolveNetwork } = require('./config');
 const { evaluateMainnetReadiness } = require('./mainnetReadiness');
+const { mainnetBootEnvProblems } = require('./compliance');
 
 /**
  * M2 (December 2026 hardening): defense in depth on top of config.js (which already refuses
@@ -12,6 +13,13 @@ const { evaluateMainnetReadiness } = require('./mainnetReadiness');
  * server refuses to start unless evaluateMainnetReadiness() reports ready_for_mainnet (every
  * legal, audit, oracle and founder gate signed off), account security (passcode + 2FA) is not
  * switched off, and rate limiting is on. Fail closed: any error evaluating readiness stops boot.
+ *
+ * Wave 5: Goods Mainnet readiness is the 24 core gates (care-voucher counsel gates are tracked
+ * separately and never block ordinary goods gifts; CLOSED.careVouchers stays false and the care
+ * routes answer 403 compliance_closed on Mainnet regardless). Mainnet also refuses to boot unless
+ * compliance.js mainnetBootEnvProblems(env) finds nothing: a strong APPLICATION_DATA_KEY (the HKDF
+ * root of the tracking keys), a Postgres DATABASE_URL, database TLS not disabled, TURNSTILE_SECRET_KEY
+ * and CARRIER_WEBHOOK_SECRET. Only names and reasons are reported, never values.
  */
 function assertMainnetStartAllowed({ env = process.env, evaluate = evaluateMainnetReadiness } = {}) {
   const network = resolveNetwork(env).name;
@@ -25,6 +33,10 @@ function assertMainnetStartAllowed({ env = process.env, evaluate = evaluateMainn
   if (!report || report.ready_for_mainnet !== true) {
     const blockers = report && Array.isArray(report.blockers) ? report.blockers.join(', ') : 'unknown';
     throw new Error('SECURITY: NETWORK=mainnet but Mainnet readiness gates are not signed off (blockers: ' + blockers + '). Refusing to start.');
+  }
+  const envProblems = mainnetBootEnvProblems(env);
+  if (envProblems.length > 0) {
+    throw new Error('SECURITY: NETWORK=mainnet needs a complete, safe production environment (' + envProblems.join('; ') + '). Refusing to start.');
   }
   if (env.ACCOUNT_SECURITY_ENFORCED === 'false') {
     throw new Error('SECURITY: NETWORK=mainnet requires account passcode + 2FA (ACCOUNT_SECURITY_ENFORCED must not be false). Refusing to start.');

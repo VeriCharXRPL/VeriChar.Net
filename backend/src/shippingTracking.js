@@ -43,7 +43,7 @@
 
 const { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } = require('node:crypto');
 const { canonicalize } = require('./auditMemo');
-const { getApplicationDataKey } = require('./applicationData');
+const { getApplicationDataKey, getPreviousApplicationDataKey } = require('./applicationData');
 
 const CARRIERS = Object.freeze(['ups', 'usps', 'fedex']);
 const CARRIER_LABELS = Object.freeze({ ups: 'UPS', usps: 'USPS', fedex: 'FedEx' });
@@ -206,17 +206,30 @@ const TRACKING_NONCE_BYTES = 12;
 const TRACKING_TAG_BYTES = 16;
 const BLIND_INDEX_RE = /^[0-9a-f]{64}$/;
 
-/**
- * Derive the tracking keys from APPLICATION_DATA_KEY (64 hex characters or a 32-byte Buffer).
- * Throws when the key is missing or malformed (fail closed: no key, no tracking writes or reads).
- * @returns {{ encKey: Buffer, indexKey: Buffer }}
- */
-function deriveTrackingKeys(applicationDataKey) {
-  const master = Buffer.isBuffer(applicationDataKey) ? applicationDataKey : getApplicationDataKey(applicationDataKey);
-  if (master.length !== 32) throw new Error('APPLICATION_DATA_KEY must be 32 bytes encoded as 64 hexadecimal characters.');
+function deriveSubkeys(master) {
   return Object.freeze({
     encKey: Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), TRACKING_ENC_INFO, 32)),
     indexKey: Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), TRACKING_INDEX_INFO, 32)),
+  });
+}
+
+/**
+ * Derive the tracking keys from APPLICATION_DATA_KEY (64 hex characters or a 32-byte Buffer).
+ * Throws when the key is missing or malformed (fail closed: no key, no tracking writes or reads).
+ *
+ * Key rotation: previousApplicationDataKey (default: env APPLICATION_DATA_KEY_PREVIOUS; null = none)
+ * adds a READ-ONLY `previous` key pair. Writes (seal, blind index) always use the current pair;
+ * opening falls back to `previous`, and lookups also match blind indexes made under it. A
+ * malformed previous key, or one equal to the current key, throws.
+ * @returns {{ encKey: Buffer, indexKey: Buffer, previous: ({ encKey: Buffer, indexKey: Buffer } | null) }}
+ */
+function deriveTrackingKeys(applicationDataKey, previousApplicationDataKey) {
+  const master = Buffer.isBuffer(applicationDataKey) ? applicationDataKey : getApplicationDataKey(applicationDataKey);
+  if (master.length !== 32) throw new Error('APPLICATION_DATA_KEY must be 32 bytes encoded as 64 hexadecimal characters.');
+  const previousMaster = getPreviousApplicationDataKey(previousApplicationDataKey, master);
+  return Object.freeze({
+    ...deriveSubkeys(master),
+    previous: previousMaster ? deriveSubkeys(previousMaster) : null,
   });
 }
 
@@ -229,10 +242,23 @@ function normalizeTrackingPair(carrier, trackingNumber) {
   return { carrier: c, trackingNumber: n };
 }
 
-/** Deterministic keyed blind index (64 hex) for a (carrier, tracking number) pair. */
+/** Deterministic keyed blind index (64 hex) for a (carrier, tracking number) pair, under the CURRENT key. */
 function trackingBlindIndex(keys, carrier, trackingNumber) {
   const p = normalizeTrackingPair(carrier, trackingNumber);
   return createHmac('sha256', keys.indexKey).update(`tracking:${p.carrier}:${p.trackingNumber}`, 'utf8').digest('hex');
+}
+
+/**
+ * Every blind index a lookup must match: [current] or [current, previous] while a rotation is in
+ * progress. Use this for reads (duplicate check, webhook lookup); writes use trackingBlindIndex.
+ */
+function trackingBlindIndexes(keys, carrier, trackingNumber) {
+  const p = normalizeTrackingPair(carrier, trackingNumber);
+  const out = [trackingBlindIndex(keys, p.carrier, p.trackingNumber)];
+  if (keys.previous) {
+    out.push(createHmac('sha256', keys.previous.indexKey).update(`tracking:${p.carrier}:${p.trackingNumber}`, 'utf8').digest('hex'));
+  }
+  return out;
 }
 
 function trackingAad(escrowId, carrier) {
@@ -266,16 +292,39 @@ function sealTrackingNumber(keys, { escrowId, carrier, trackingNumber }) {
   };
 }
 
-/** Open a sealed tracking number; throws if the ciphertext, AAD (gift / carrier), or key does not match. */
-function openTrackingNumber(keys, { escrowId, carrier, ciphertext, nonce, authTag }) {
+/**
+ * Open a sealed tracking number; throws if the ciphertext, AAD (gift / carrier), or key does not
+ * match. Tries the current key, then the previous key during a rotation (usedPrevious = true means
+ * the row should be re-sealed under the current key).
+ * @returns {{ trackingNumber: string, usedPrevious: boolean }}
+ */
+function openTrackingNumberWithKeyInfo(keys, { escrowId, carrier, ciphertext, nonce, authTag }) {
   if (!Buffer.isBuffer(ciphertext) || !Buffer.isBuffer(nonce) || nonce.length !== TRACKING_NONCE_BYTES
     || !Buffer.isBuffer(authTag) || authTag.length !== TRACKING_TAG_BYTES) {
     throw new Error('tracking_ciphertext_invalid');
   }
-  const decipher = createDecipheriv('aes-256-gcm', keys.encKey, nonce, { authTagLength: TRACKING_TAG_BYTES });
-  decipher.setAAD(trackingAad(escrowId, String(carrier).toLowerCase()));
-  decipher.setAuthTag(authTag);
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  const aad = trackingAad(escrowId, String(carrier).toLowerCase());
+  const open = (encKey) => {
+    const decipher = createDecipheriv('aes-256-gcm', encKey, nonce, { authTagLength: TRACKING_TAG_BYTES });
+    decipher.setAAD(aad);
+    decipher.setAuthTag(authTag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  };
+  try {
+    return { trackingNumber: open(keys.encKey), usedPrevious: false };
+  } catch (error) {
+    if (!keys.previous) throw error;
+    try {
+      return { trackingNumber: open(keys.previous.encKey), usedPrevious: true };
+    } catch {
+      throw error; // the current-key failure; never reveal which key was tried
+    }
+  }
+}
+
+/** Open a sealed tracking number (current key, then the previous key during a rotation). */
+function openTrackingNumber(keys, sealed) {
+  return openTrackingNumberWithKeyInfo(keys, sealed).trackingNumber;
 }
 
 /** The vendor's own view of its shipment (full tracking number and the carrier's public page). */
@@ -333,9 +382,11 @@ module.exports = {
   deriveTrackingKeys,
   normalizeTrackingPair,
   trackingBlindIndex,
+  trackingBlindIndexes,
   trackingLast4,
   sealTrackingNumber,
   openTrackingNumber,
+  openTrackingNumberWithKeyInfo,
   WEBHOOK_TOLERANCE_SECONDS,
   WEBHOOK_REPLAY_TTL_MS,
   parseWebhookTimestamp,

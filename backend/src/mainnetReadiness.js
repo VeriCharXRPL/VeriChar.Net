@@ -8,25 +8,32 @@
  * Testnet, with the test that proves it) or `pending_signoff` (needs a legal, audit,
  * oracle-partner, operational, or founder sign-off that code cannot give itself).
  *
- * `ready_for_mainnet` is true only if every gate is well-formed and `verified_testnet`.
- * Even then this module opens nothing: config.js still accepts only Testnet hosts,
+ * Two scopes (Wave 5). The 24 CORE gates (CORE_MAINNET_GATES: 19 original plus the five Goods-scope legal gates added by H-1) are the hard blockers for Goods
+ * Mainnet: `ready_for_mainnet` is true only if every core gate is well-formed and `verified_testnet`
+ * (and nothing in the list is malformed or duplicated). The 10 Phase 2 care-voucher counsel gates
+ * (CARE_VOUCHER_GATES, spec §5.3) are hard blockers for Care-Voucher Mainnet only
+ * (evaluateCareVoucherReadiness); healthcare counsel never blocks ordinary goods gifts. All 34 gates
+ * stay listed in MAINNET_GATES / ALL_GATES and in the readiness output, each tagged with its scope.
+ * Even when ready this module opens nothing: config.js still accepts only Testnet hosts,
  * compliance.js still refuses `mainnet`, and the API still answers Mainnet paths with
  * 404 `network_unavailable`. Turning Mainnet on is a reviewed source change by the
  * founder after every sign-off, never an environment variable or an API call.
  * Plain-English version for charities, vendors, and auditors: MAINNET_READINESS.md.
  */
 
-const { XRPL_WS_URL, ALLOWED_TESTNET_HOSTS } = require('./config');
+const { XRPL_WS_URL, ALLOWED_TESTNET_HOSTS, NETWORKS, XRPL_MAINNET_DEDICATED } = require('./config');
 const { CLOSED } = require('./compliance');
 
 const STATUSES = Object.freeze(['verified_testnet', 'pending_signoff']);
 const CATEGORIES = Object.freeze(['technical_xrpl', 'security_audit', 'legal_compliance', 'operational_oracle']);
 
+const SCOPES = Object.freeze(['goods', 'care_vouchers']);
+
 const gate = (id, category, title, status, evidence) => Object.freeze({
   id, category, title, status, blocker_for_mainnet: true, evidence,
 });
 
-const MAINNET_GATES = Object.freeze([
+const RAW_GATES = Object.freeze([
   // Technical / XRPL — built and proven on live XRPL Testnet.
   gate('testnet_e2e_escrow', 'technical_xrpl',
     'Conditional escrow end to end on Testnet (EscrowCreate, EscrowFinish, EscrowCancel) with hash-only verichar/* audit memos',
@@ -85,6 +92,27 @@ const MAINNET_GATES = Object.freeze([
     'Privacy review (GDPR / CCPA): data map, retention, notices; confirm nothing personal goes on-chain',
     'pending_signoff', 'Not obtained; no counsel has reviewed it. Data map drafted for counsel: PRIVACY_DATA_MAP.md (every Postgres table, AES-256-GCM encryption with APPLICATION_DATA_KEY, hash-only verichar/* memos, sub-processors, retention, DSAR procedure). Requires a privacy review by counsel.'),
 
+  // Goods-scope legal sign-offs (Wave 5 compliance, H-1). These five keep the Goods Mainnet door shut
+  // on their own: before the Goods-vs-Care split the care gates (irc170_care_voucher_opinion,
+  // charity_solicitation_platform_review) happened to force IRC 170 and solicitation review before
+  // any Mainnet boot; after the split nothing on the Goods side did. Each is pending_signoff and
+  // needs licensed counsel; none is closed by code.
+  gate('irc170_goods_completed_gift_review', 'legal_compliance',
+    'Goods gifts: IRC 170 completed-gift and acknowledgment review (revocable CancelAfter escrow, donor dominion and control, charity-issued acknowledgment wording, no deductibility promised by VeriChar)',
+    'pending_signoff', 'Not obtained. VeriChar issues no receipts and promises no deductibility (compliance.js issueTaxReceipt closed); every escrow requires CancelAfter (backend/src/escrow.js) and unfulfilled escrows return 100% to the donor. Questions drafted in LEGAL_COUNSEL_OUTREACH_PACKET.md. Requires exempt-organization tax counsel.'),
+  gate('goods_charity_solicitation_platform_review', 'legal_compliance',
+    'Goods gifts: state charitable-solicitation and fundraising-platform review (IL 225 ILCS 460, CA AB 488 / Cal. Gov. Code 12599.9 and other launch states; commercial co-venturer, professional fundraiser and platform-charity registration, consent and disclosure rules)',
+    'pending_signoff', 'Not obtained. VeriChar charges 0%, never holds donor funds and does not solicit on a charity\'s behalf in code; whether the platform role triggers registration is a legal question. Requires nonprofit-regulation counsel.'),
+  gate('il_dacpa_applicability_review', 'legal_compliance',
+    'Illinois Digital Assets and Consumer Protection Act (205 ILCS 731) applicability review: whether non-custodial software that never holds or controls user assets is outside the registration and consumer-protection duties, and the timing of any registration',
+    'pending_signoff', 'Not obtained. No VeriChar-held keys, seeds, fiat or digital assets (zero_signing_seed_endpoints; releaseKit.js and fulfillmentCustody.js keep the keys on user devices). Counsel questions: LEGAL_COUNSEL_OUTREACH_PACKET.md. Requires Illinois fintech / digital-asset counsel.'),
+  gate('bipa_webauthn_counsel_review', 'legal_compliance',
+    'Illinois BIPA (740 ILCS 14) counsel review confirming that WebAuthn / passkey PRF use stays device-only: no biometric identifier, template, attestation object or authenticator data reaches VeriChar',
+    'pending_signoff', 'Not obtained. Code guardrails built: attestation \'none\', server stores only the vault record and public credential data, biometric-looking fields rejected (backend/src/accountSecurity.js, backend/src/keyVault.js; tests in backend/tests/accountSecurity_test.js). Requires privacy / BIPA counsel.'),
+  gate('unclaimed_property_cancelafter_review', 'legal_compliance',
+    'Unclaimed property / escheatment review for CancelAfter refunds and escrows that expire to the donor or are stuck by a lost charity key (state abandoned-property regimes)',
+    'pending_signoff', 'Not obtained. VeriChar holds no funds: expired escrows return 100% to the donor (escrow owner) by permissionless EscrowCancel (backend/src/escrowAutoCancel.js), so counsel must confirm no holder duty reaches VeriChar. Requires unclaimed-property counsel.'),
+
   // Phase 2 care vouchers (Licensed Medical Professionals portal): licensed-counsel sign-offs
   // from /workspace/verichar-medical-portal-security-legal-spec.md §5.3. Each fails closed
   // (pending_signoff) and compliance.js keeps CLOSED.careVouchers false until all are verified.
@@ -140,6 +168,53 @@ const CARE_COUNSEL_GATE_IDS = Object.freeze([
   'irc170_care_voucher_opinion', 'charity_solicitation_platform_review', 'offramp_partner_msb_review',
   'tax_info_reporting_opinion', 'clinician_credentialing_policy', 'care_terms_privacy_copy',
 ]);
+const CARE_ID_SET = new Set(CARE_COUNSEL_GATE_IDS);
+
+/**
+ * Required-gate invariant (Wave 5 compliance, H-1). The canonical Goods (core) gate ids, written out
+ * literally on purpose: they are NOT derived from RAW_GATES, so deleting a gate from the list below
+ * cannot silently shrink the requirement. If a required id is absent, this module refuses to load
+ * (assertRequiredGatesPresent) and evaluateMainnetReadiness() never reports ready_for_mainnet while
+ * one is missing from the list it is given. Adding a gate means adding its id here too.
+ */
+const REQUIRED_CORE_GATE_IDS = Object.freeze([
+  'testnet_e2e_escrow', 'multisig_2of2_disable_master', 'zero_custody_fulfillment', 'deposit_auth_preauth',
+  'permissionless_escrow_cancel', 'two_tier_vendor_verification', 'zero_signing_seed_endpoints',
+  'independent_security_audit', 'key_ceremony_signer_custody', 'penetration_test', 'incident_response_runbook',
+  'non_custodial_legal_opinion', 'charity_verification_signoff', 'sanctions_screening', 'privacy_review',
+  'irc170_goods_completed_gift_review', 'goods_charity_solicitation_platform_review', 'il_dacpa_applicability_review',
+  'bipa_webauthn_counsel_review', 'unclaimed_property_cancelafter_review',
+  'live_intake_database_turnstile', 'production_monitoring', 'oracle_partner_and_pod_pilot', 'founder_signoff',
+]);
+/** The canonical Care-Voucher gate ids (same list as CARE_COUNSEL_GATE_IDS). */
+const REQUIRED_CARE_GATE_IDS = CARE_COUNSEL_GATE_IDS;
+const REQUIRED_GATE_IDS = Object.freeze([...REQUIRED_CORE_GATE_IDS, ...REQUIRED_CARE_GATE_IDS]);
+
+/** Required ids (default: every core and care id) that are absent from `gates`. */
+function missingRequiredGateIds(gates, required = REQUIRED_GATE_IDS) {
+  const present = new Set((Array.isArray(gates) ? gates : []).filter((g) => g && typeof g.id === 'string').map((g) => g.id));
+  return required.filter((id) => !present.has(id));
+}
+
+/** Throws if any required gate id is missing from `gates` (module load fails closed). */
+function assertRequiredGatesPresent(gates, required = REQUIRED_GATE_IDS) {
+  const missing = missingRequiredGateIds(gates, required);
+  if (missing.length > 0) throw new Error(`mainnetReadiness: required gate id(s) missing: ${missing.join(', ')}`);
+  return true;
+}
+assertRequiredGatesPresent(RAW_GATES);
+
+/** Which Mainnet a gate blocks. Authority is the id: anything not a care counsel gate is core (fail closed). */
+const scopeOf = (g) => (g && typeof g.id === 'string' && CARE_ID_SET.has(g.id) ? 'care_vouchers' : 'goods');
+
+const withScope = (g) => Object.freeze({ ...g, scope: scopeOf(g) });
+
+/** Every gate, tagged with its scope: 24 core (Goods Mainnet) + 10 care-voucher counsel gates. */
+const MAINNET_GATES = Object.freeze(RAW_GATES.map(withScope));
+/** The 24 core gates: hard blockers for Goods Mainnet (evaluateMainnetReadiness). */
+const CORE_MAINNET_GATES = Object.freeze(MAINNET_GATES.filter((g) => g.scope === 'goods'));
+/** The 10 Phase 2 care-voucher counsel gates: hard blockers for Care-Voucher Mainnet only. */
+const CARE_VOUCHER_GATES = Object.freeze(MAINNET_GATES.filter((g) => g.scope === 'care_vouchers'));
 
 /**
  * Care-voucher production readiness. Fails closed: a missing, malformed, or unverified counsel
@@ -177,7 +252,26 @@ function activeNetworkIsTestnet(wsUrl = XRPL_WS_URL) {
 }
 
 /**
- * Evaluate readiness. Unknown statuses, malformed gates, or an empty list fail closed.
+ * True when wsUrl is a wss: URL without credentials on a Mainnet host: the config.js Mainnet
+ * allowlist or the operator's validated dedicated Mainnet RPC host (XRPL_MAINNET_DEDICATED).
+ * Reporting only; it opens nothing.
+ */
+function activeNetworkIsMainnet(wsUrl = XRPL_WS_URL) {
+  try {
+    const { protocol, hostname, username, password } = new URL(wsUrl);
+    if (protocol !== 'wss:' || username || password) return false;
+    return NETWORKS.mainnet.hosts.includes(hostname) || (XRPL_MAINNET_DEDICATED !== null && hostname === XRPL_MAINNET_DEDICATED.host);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Evaluate Goods Mainnet readiness. Unknown statuses, malformed or duplicate gates, or an empty
+ * list fail closed. Only the core gates (everything that is not a care-voucher counsel gate) decide
+ * `ready_for_mainnet` and `blockers`; the care-voucher counsel gates are still listed in
+ * `gates`/`summary` and reported under `care_vouchers` (`care_voucher_blockers`), where they block
+ * Care-Voucher Mainnet only. A malformed gate blocks the scope its id belongs to (unknown ids: Goods).
  * @param {{ gates?: object[], wsUrl?: string }} [opts]
  */
 function evaluateMainnetReadiness({ gates = MAINNET_GATES, wsUrl = XRPL_WS_URL } = {}) {
@@ -188,7 +282,11 @@ function evaluateMainnetReadiness({ gates = MAINNET_GATES, wsUrl = XRPL_WS_URL }
     if (!isWellFormed(g) || ids.has(g.id)) malformed.push(g && typeof g.id === 'string' ? g.id : null);
     else ids.add(g.id);
   }
-  const pending = list.filter((g) => isWellFormed(g) && g.status !== 'verified_testnet').map((g) => g.id);
+  const pendingGates = list.filter((g) => isWellFormed(g) && g.status !== 'verified_testnet');
+  const pendingCore = pendingGates.filter((g) => scopeOf(g) === 'goods').map((g) => g.id);
+  const malformedCore = malformed.filter((id) => id === null || !CARE_ID_SET.has(id));
+  // Invariant: a required core gate that is absent from the list can never be silently ignored.
+  const missingCore = missingRequiredGateIds(list, REQUIRED_CORE_GATE_IDS);
   const verified = list.filter((g) => isWellFormed(g) && g.status === 'verified_testnet').length;
   const byCategory = Object.fromEntries(CATEGORIES.map((category) => {
     const inCat = list.filter((g) => g && g.category === category);
@@ -198,16 +296,30 @@ function evaluateMainnetReadiness({ gates = MAINNET_GATES, wsUrl = XRPL_WS_URL }
       pending_signoff: inCat.filter((g) => g.status === 'pending_signoff').length,
     }];
   }));
+  const byScope = Object.fromEntries(SCOPES.map((scope) => {
+    const inScope = list.filter((g) => scopeOf(g) === scope);
+    return [scope, {
+      total: inScope.length,
+      verified_testnet: inScope.filter((g) => isWellFormed(g) && g.status === 'verified_testnet').length,
+      pending_signoff: inScope.filter((g) => !isWellFormed(g) || g.status !== 'verified_testnet').length,
+    }];
+  }));
   const testnetOnly = activeNetworkIsTestnet(wsUrl);
-  const ready = list.length > 0 && malformed.length === 0 && pending.length === 0;
+  const activeNetwork = testnetOnly ? 'testnet' : activeNetworkIsMainnet(wsUrl) ? 'mainnet' : 'unknown';
+  const coreBlockers = [...pendingCore, ...malformedCore.filter((id) => id !== null), ...missingCore];
+  // A malformed gate with no readable id cannot be assigned to a scope: it blocks Goods Mainnet.
+  const ready = list.length > 0 && malformedCore.length === 0 && pendingCore.length === 0 && missingCore.length === 0;
+  const care = evaluateCareVoucherReadiness({ gates: list });
 
   return {
     ready_for_mainnet: ready,
-    active_network: testnetOnly ? 'testnet' : 'unknown',
+    scope: 'goods',
+    active_network: activeNetwork,
     mainnet_enabled: false,
     guardrails: {
       config_testnet_only: testnetOnly,
       compliance_mainnet_closed: CLOSED.mainnet === false,
+      compliance_care_vouchers_closed: CLOSED.careVouchers === false,
       mainnet_api: '404 network_unavailable',
       product_doors: '403 compliance_closed',
       signing_seed_endpoints: 'none',
@@ -215,21 +327,38 @@ function evaluateMainnetReadiness({ gates = MAINNET_GATES, wsUrl = XRPL_WS_URL }
     summary: {
       total: list.length,
       verified_testnet: verified,
-      pending_signoff: pending.length,
+      pending_signoff: pendingGates.length,
       malformed: malformed.length,
       by_category: byCategory,
+      by_scope: byScope,
     },
-    blockers: [...pending, ...malformed.filter(Boolean)],
-    gates: list.map((g) => ({ ...g })),
-    note: 'Readiness is a checklist, not a switch. Mainnet stays disabled in source until every gate is signed off and the founder deliberately changes config.js and compliance.js.',
+    blockers: coreBlockers,
+    missing_required_gates: missingCore,
+    care_vouchers: {
+      scope: 'care_vouchers',
+      ...care,
+      note: 'Care-Voucher Mainnet gates. They never block Goods Mainnet (ready_for_mainnet), and CLOSED.careVouchers stays false in compliance.js until the founder edits it after every counsel sign-off.',
+    },
+    care_voucher_blockers: care.blockers,
+    gates: list.map((g) => ({ ...g, scope: scopeOf(g) })),
+    note: 'Readiness is a checklist, not a switch. Mainnet stays disabled in source until every core gate is signed off and the founder deliberately changes config.js and compliance.js; care vouchers stay closed until their own counsel gates are signed off.',
   };
 }
 
 module.exports = {
   STATUSES,
   CATEGORIES,
+  SCOPES,
+  ALL_GATES: MAINNET_GATES,
   MAINNET_GATES,
+  CORE_MAINNET_GATES,
+  CARE_VOUCHER_GATES,
   CARE_COUNSEL_GATE_IDS,
+  REQUIRED_CORE_GATE_IDS,
+  REQUIRED_CARE_GATE_IDS,
+  REQUIRED_GATE_IDS,
+  missingRequiredGateIds,
+  assertRequiredGatesPresent,
   evaluateMainnetReadiness,
   evaluateCareVoucherReadiness,
 };

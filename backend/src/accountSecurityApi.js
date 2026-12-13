@@ -53,6 +53,7 @@
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const { NETWORK } = require('./config');
 const sec = require('./accountSecurity');
+const { getPreviousApplicationDataKey } = require('./applicationData');
 const partyKeys = require('./partyKeys');
 const { canonicalize } = require('./releaseKit');
 const { createSlidingWindow } = require('./securityHeaders');
@@ -74,6 +75,7 @@ function createAccountSecurityRoutes({
   readBody,
   store,
   applicationDataKey = null,
+  previousApplicationDataKey,
   emailSender = null,
   smsSender = null,
   xamanClient = null,
@@ -84,6 +86,16 @@ function createAccountSecurityRoutes({
   const limiter = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
   const challenges = new Map();
   const secretKey = () => sec.deriveAccountSecurityKey(applicationDataKey);
+  // Key rotation (APPLICATION_DATA_KEY_PREVIOUS, read-only): writes use secretKey(); opening a
+  // sealed secret and checking a keyed hash also accept the previous key's derivation. A malformed
+  // previous key fails closed (account_security_key_missing, 503).
+  const previousSecretKey = () => {
+    let previous;
+    try { previous = getPreviousApplicationDataKey(previousApplicationDataKey, applicationDataKey); } catch { throw new sec.AccountSecurityError('account_security_key_missing', 503); }
+    return previous ? sec.deriveAccountSecurityKey(previous) : null;
+  };
+  const openKeys = () => { const k = secretKey(); const p = previousSecretKey(); return p ? [k, p] : k; };
+  const hashKeys = () => { const k = secretKey(); const p = previousSecretKey(); return p ? [k, p] : [k]; };
   const err = (response, code, status = 400, extra = {}) => sendJson(response, status, { error: code, ...extra });
 
   function prune(nowMs) {
@@ -155,7 +167,7 @@ function createAccountSecurityRoutes({
   const secondFactorEnabled = (a) => Boolean(a.totpEnabledAt || a.emailVerifiedAt || a.phoneVerifiedAt);
   async function statusView(account) {
     const vault = await store.getVault(account.id);
-    const k = applicationDataKey ? secretKey() : null;
+    const k = applicationDataKey ? openKeys() : null;
     let email = null; let phone = null;
     try { if (k && account.emailEnc) email = sec.maskEmail(sec.openSecret(k, account.emailEnc, account.id + ':email')); } catch { email = null; }
     try { if (k && account.phoneEnc) phone = sec.maskPhone(sec.openSecret(k, account.phoneEnc, account.id + ':phone')); } catch { phone = null; }
@@ -397,8 +409,7 @@ function createAccountSecurityRoutes({
     const a = ctx.account;
     if (!a.totpPendingEnc) return err(response, 'totp_not_started', 409);
     if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
-    const k = secretKey();
-    const secret = sec.openSecret(k, a.totpPendingEnc, a.id + ':totp');
+    const secret = sec.openSecret(openKeys(), a.totpPendingEnc, a.id + ':totp');
     const check = sec.verifyTotp(secret, body.code, { nowMs: now(), lastStep: null });
     if (!check.ok) return err(response, check.reason, 403);
     const nowMs = now();
@@ -440,8 +451,8 @@ function createAccountSecurityRoutes({
       else err(response, 'too_many_attempts', 429);
       return null;
     }
-    const k = secretKey();
-    const ok = typeof code === 'string' && /^\d{6}$/.test(code) && sec.safeEqualHex(sec.keyedHash(k, 'otp:' + otp.id, code), otp.codeHash);
+    const ok = typeof code === 'string' && /^\d{6}$/.test(code)
+      && hashKeys().some((k) => sec.safeEqualHex(sec.keyedHash(k, 'otp:' + otp.id, code), otp.codeHash));
     if (!ok) { err(response, 'invalid_code', 403); return null; }
     const used = await store.consumeOtp(otp.id, now()); // only the first of two parallel correct submissions wins
     if (!used) { err(response, 'code_already_used', 409); return null; }
@@ -478,7 +489,7 @@ function createAccountSecurityRoutes({
     const a = ctx.account;
     const enc = body.method === 'email' ? a.emailEnc : a.phoneEnc;
     if (!(body.method === 'email' ? a.emailVerifiedAt : a.phoneVerifiedAt) || !enc) return err(response, 'method_not_enrolled', 409);
-    let destination; try { destination = sec.openSecret(secretKey(), enc, a.id + ':' + (body.method === 'email' ? 'email' : 'phone')); } catch (e) { return err(response, 'account_security_key_missing', 503); }
+    let destination; try { destination = sec.openSecret(openKeys(), enc, a.id + ':' + (body.method === 'email' ? 'email' : 'phone')); } catch (e) { return err(response, 'account_security_key_missing', 503); }
     return sendOtp(response, a, body.method, 'signin', destination);
   }
   async function handleVerify(request, response) {
@@ -491,7 +502,7 @@ function createAccountSecurityRoutes({
     const nowMs = now();
     if (body.method === 'totp') {
       if (!a.totpSecretEnc) return err(response, 'method_not_enrolled', 409);
-      const check = sec.verifyTotp(sec.openSecret(secretKey(), a.totpSecretEnc, a.id + ':totp'), body.code, { nowMs, lastStep: a.totpLastStep });
+      const check = sec.verifyTotp(sec.openSecret(openKeys(), a.totpSecretEnc, a.id + ':totp'), body.code, { nowMs, lastStep: a.totpLastStep });
       if (!check.ok) return err(response, check.reason, 403);
       // Atomic replay guard: only one request can claim this 30-second step.
       if (!(await store.advanceTotpStep(a.id, check.step, nowMs))) return err(response, 'code_already_used', 403);
@@ -499,11 +510,17 @@ function createAccountSecurityRoutes({
       const otp = await checkOtp(response, a, body.challengeId, body.code, 'signin'); if (!otp) return;
       if (otp.method !== body.method) return err(response, 'code_not_found', 404);
     } else if (body.method === 'recovery') {
-      const k = secretKey();
-      let h;
-      try { h = sec.keyedHash(k, 'recovery:' + a.id, sec.normalizeRecoveryCode(body.code)); } catch { return err(response, 'invalid_code', 403); }
+      let hashes;
+      let normalized;
+      try { hashes = hashKeys(); normalized = sec.normalizeRecoveryCode(body.code); } catch (e) { return e && e.status === 503 ? err(response, e.code, 503) : err(response, 'invalid_code', 403); }
       // Atomic single use: the hash is removed only if still present (HMAC, so no timing oracle).
-      if (!(await store.consumeRecoveryCode(a.id, h, nowMs))) return err(response, 'invalid_code', 403);
+      // During a key rotation, codes issued under the previous key are accepted once as well.
+      let consumed = null;
+      for (const k of hashes) {
+        consumed = await store.consumeRecoveryCode(a.id, sec.keyedHash(k, 'recovery:' + a.id, normalized), nowMs);
+        if (consumed) break;
+      }
+      if (!consumed) return err(response, 'invalid_code', 403);
     } else return err(response, 'invalid_method');
     await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs });
     return sendJson(response, 200, { verified: true, method: body.method });

@@ -23,8 +23,8 @@ header.top{border-bottom:2px solid var(--gold2);box-shadow:0 1px 0 rgba(227,193,
 header.top .in{max-width:900px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .brand{display:flex;align-items:center;gap:8px;color:#fff;text-decoration:none;white-space:nowrap}
 .brand img{height:38px;width:auto;display:block;filter:drop-shadow(0 0 10px rgba(227,193,111,.35))}
-.brand .wordmark{font:600 22px/1.1 'Newsreader',Georgia,serif;letter-spacing:.02em;text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff,0 0 1px #fff}
-.wm-veri{color:#00a054}.wm-char{color:#0044a0}.wm-net{color:#fff}
+.brand .wordmark{font:600 22px/1.1 'Newsreader',Georgia,serif;letter-spacing:.02em;text-shadow:-1px -1px 0 var(--navy),1px -1px 0 var(--navy),-1px 1px 0 var(--navy),1px 1px 0 var(--navy),0 0 1px var(--navy)}
+.wm-veri{color:#00a054}.wm-char{color:#7aa7ff}.wm-net{color:#fff}
 .toplinks{display:flex;gap:14px;font-size:14px}
 .toplinks a{color:var(--goldsoft);text-decoration:none}
 .toplinks a:hover,.toplinks a[aria-current]{text-decoration:underline}
@@ -64,15 +64,17 @@ footer.site a:hover{text-decoration:underline}
 </div></header>
 <main>
 <h1>Privacy Policy</h1>
-<p class="meta">VeriChar.Net · Effective and last updated December 11, 2026</p>
-<div class="draft" role="note"><b>Draft — pending legal review.</b> This page was written by the founder from what the site and API actually do today. A lawyer has not reviewed it yet. It is not legal advice. Effective and last updated: <b>December 10, 2026</b>.</div>
+<p class="meta">VeriChar.Net · Effective and last updated December 12, 2026</p>
+<div class="draft" role="note"><b>Draft — pending legal review.</b> This page was written by the founder from what the site and API actually do today. A lawyer has not reviewed it yet. It is not legal advice. Effective and last updated: <b>December 12, 2026</b>.</div>
 
 <p>This policy explains what personal information VeriChar collects at <b>verichar.net</b> and through its API (<code>api.verichar.net</code>), why, how long we keep it, who can see it, and how you can ask us to correct or delete it. VeriChar is founded by Brianne Salato, Island Lake, Illinois. Questions or requests: <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a>.</p>
 
 <div class="box"><p><b>The short version</b></p><ul>
 <li>VeriChar is an early-stage prototype. It runs on the XRP Ledger <b>Testnet</b> only. It does not accept real donations or hold anyone’s money or keys.</li>
-<li>The only form that sends us personal information is the <b>early-access waitlist</b>. Contact details and tax ID are encrypted before they are stored.</li>
+<li>The <b>early-access waitlist</b> is the only public form that sends us personal information (signed-in account and clinician steps are described below). Contact details and tax ID are encrypted before they are stored.</li>
 <li>We do not sell your information, and we do not use it for advertising.</li>
+<li><b>Delivery tracking numbers are encrypted.</b> A carrier tracking number can reveal where a parcel went, which matters for domestic violence shelters, so new tracking numbers are stored only as AES-256-GCM ciphertext. Charities and funders see only the last 4 characters.</li>
+<li><b>No patient or health information, ever.</b> The clinician and care-voucher features are built to collect none (no names, birth dates, diagnoses, notes or insurance IDs). Care vouchers are closed on Mainnet and run on Testnet only, pending licensed healthcare counsel.</li>
 <li>We do not set our own cookies and do not run analytics or advertising trackers on the site.</li>
 <li>If you use <b>Account &amp; Privacy Settings</b>, your release keys are kept in a <b>zero-knowledge vault</b>: encrypted on your device before upload, so we cannot read them. We never receive your passcode, private keys, or any fingerprint or face data.</li>
 <li>We write no personal information to the XRP Ledger. The ledger is public and permanent, so anything you put there yourself cannot be erased.</li>
@@ -133,6 +135,32 @@ footer.site a:hover{text-decoration:underline}
 <li><b>No biometric data leaves your device</b> (Illinois BIPA, 740 ILCS 14). When a charity confirms a delivery, it steps up with Face ID, a fingerprint, or its device passcode before signing to trigger the release. That check happens only inside the charity’s own device; VeriChar receives only a yes/no result and a cryptographic signature, never a fingerprint, face geometry, image, or template (see <a href="#biometrics">Biometric information</a>).</li>
 </ul>
 <p class="note">This location step is live on Testnet. The vendor and charity pages ask for your consent before collecting anything. The photo itself never leaves your device: only the GPS fix (coordinates, accuracy and capture time) and the photo-details fingerprint are sent, and VeriChar seals them with AES-256-GCM in a private record. If location is blocked or unavailable, the delivery proof or confirmation cannot be submitted.</p>
+<h3 id="tracking-numbers">Carrier tracking numbers (vendors; Testnet)</h3>
+<p>When a vendor attaches a shipment to a gift, it enters the carrier (UPS, USPS or FedEx) and the carrier’s tracking number. A tracking number holds no name or address, but anyone who types it into the carrier’s public tracking page may see delivery details such as the destination city and delivery time. For a domestic violence shelter that can reveal a safe location, so we protect it:</p>
+<ul>
+<li><b>Encrypted at rest.</b> The tracking number is encrypted with AES-256-GCM (a key derived from our protected application key, a random nonce for every record, and the gift and carrier bound into the encryption) before it is written to the database. <b>We do not store new tracking numbers in plaintext.</b> Any older Testnet record from before this change is being re-encrypted by a one-time job, and the database now refuses new plaintext writes.</li>
+<li><b>Keyed fingerprint (blind index).</b> To stop one parcel being attached to two gifts, and to match an incoming carrier update to the right shipment, we keep a keyed HMAC-SHA-256 fingerprint of the carrier and number. It cannot be reversed without our server key and is not shown to anyone.</li>
+<li><b>Masked display.</b> We also keep the last 4 characters, so a charity or funder can recognize a parcel. <b>Charities and enterprise funders see only the carrier, the status, times, and those last 4 characters</b>, never the full number. The full number is shown only to the vendor that entered it. Donors, public pages and need listings never show it.</li>
+<li><b>Carrier events are trimmed.</b> Carrier updates are reduced to a status and a time before anything is saved. Addresses, names, signatures, GPS points and photos are dropped.</li>
+<li><b>Carrier services.</b> No carrier service is connected today. If one is connected later, it would receive the carrier code and the tracking number, and we will update this page first.</li>
+</ul>
+<h3 id="clinician-data">Clinician credentials (Clinician Hub; Testnet)</h3>
+<p>A licensed clinician or practice that wants to be paid through a care voucher gives us <b>provider information only</b>:</p>
+<ul>
+<li>Your NPI and the public facts that go with it in the federal NPPES registry (practice name, practice state, taxonomy codes), plus the legal name of the payee. The legal name is encrypted (AES-256-GCM).</li>
+<li>Your state license record: state, profession, status, expiry date, and who verified it and when. The license number is encrypted, and we keep a one-way hash of it only to catch duplicates. It is never shown in full to charities or donors.</li>
+<li>The result of our checks against public lists (NPPES, the HHS-OIG exclusion list, SAM.gov, OFAC and the state license record): an outcome and a reason code only, not the contents of those lists.</li>
+<li>Your payee XRPL address and two fixed attestations you tick (no related party, no billing of another payer).</li>
+</ul>
+<p><b>No patient information is collected, stored or sent.</b> No clinician field can hold a patient name, date of birth, Social Security number, medical record number, diagnosis or ICD-10 code, clinical note or insurance ID.</p>
+<h3 id="care-vouchers">Care vouchers (zero patient data; closed on Mainnet)</h3>
+<p>A care voucher lets a charity fund a block of care before anyone is chosen. It is built so that VeriChar <b>cannot</b> learn who receives care:</p>
+<ul>
+<li>A voucher is a random identifier and a salted SHA-256 fingerprint of a secret code. The code itself is never stored. The charity hands vouchers out offline, and VeriChar never learns who holds one.</li>
+<li>A care block records only a fixed category from a closed list, a count, a state and a service week (never a date of service, a location or a person). The clinician’s completion statement uses a fixed template with no free-text field.</li>
+<li>Our servers reject any request containing patient-style fields, photos, uploads or location, and the database has matching checks, so a mistake in one layer is caught by the next. Behavioral health is not available.</li>
+</ul>
+<p class="note"><b>Status:</b> care vouchers are <b>closed</b>. They are switched off on Mainnet in our source code and work on XRPL Testnet only, with no real money, until licensed healthcare, privacy and tax counsel have reviewed and signed off. Nothing here is a statement that VeriChar has been found compliant with HIPAA or any state health-privacy law; that review is still pending.</p>
 <h3>What we do not collect</h3>
 <p>We take no payments or card details, and never ask for or receive your wallet seed, secret, private keys, or passcode. Account passcodes are never sent to us (only the one-way verifier described above).</p>
 
@@ -148,7 +176,7 @@ footer.site a:hover{text-decoration:underline}
 <h2 id="protect">3. How we protect it</h2>
 <p>Your contact name, email, website, EIN, XRPL account, and summary are encrypted (AES-256-GCM) before they go into our database. They are visible only to authorized reviewers. The database and the encryption key are kept separately on our hosting provider. No system is perfectly secure. Anyone who got both the database and the key, for example by breaking into the hosting account, could read the data. We will tell affected people if we learn that happened, as the law requires.</p>
 
-<p>Account security data (2-step secrets, email addresses and mobile numbers for codes) is encrypted with AES-256-GCM under a separate key derived from the same protected application key. Vault ciphertext is encrypted on your device, so a breach of our database and keys would still not reveal your release keys.</p>
+<p>Account security data (2-step secrets, email addresses and mobile numbers for codes), carrier tracking numbers, and clinician legal names and license numbers are encrypted with AES-256-GCM under separate keys derived from the same protected application key. Vault ciphertext is encrypted on your device, so a breach of our database and keys would still not reveal your release keys.</p>
 
 <h2 id="share">4. Who can see it</h2>
 <ul>
@@ -171,6 +199,9 @@ footer.site a:hover{text-decoration:underline}
 <tr><td>Waitlist records that are rejected or withdrawn</td><td>Deleted 12 months after the last status change.</td></tr>
 <tr><td>Donor waitlist records</td><td>Until you ask us to delete the record, or 24 months after the last update, whichever comes first.</td></tr>
 <tr><td>Verified charity or vendor records</td><td>While the organization is active, plus up to 7 years for the audit trail of our verification decisions.</td></tr>
+<tr><td>Carrier tracking numbers and shipment records (encrypted)</td><td>As long as the gift they belong to, as part of that gift’s audit trail. Encrypted at rest; not deleted automatically yet. You can ask us to delete earlier (section 8).</td></tr>
+<tr><td>Clinician profile, license verification and screening records</td><td>While the clinician’s profile is active. The final window is for counsel to confirm; not deleted automatically yet.</td></tr>
+<tr><td>Care voucher blocks, voucher fingerprints and completion statements (no patient data; Testnet only)</td><td>As long as the care block they belong to, as part of its audit trail; voucher fingerprints also expire on their own expiry date. The final window is for counsel to confirm; not deleted automatically yet.</td></tr>
 <tr><td>IP address in the rate limiter</td><td>About 60 seconds, in memory only.</td></tr>
 <tr><td>Hosting logs and database backups</td><td>Kept by Render and Cloudflare under their own schedules. A record we delete can remain in a backup until the backup expires.</td></tr>
 <tr><td>Emails to VeriChar@proton.me</td><td>As long as needed to handle your request.</td></tr>
