@@ -1,6 +1,10 @@
 'use strict';
 
 /**
+ * LEGACY: kept only for vendor keys registered earlier from a key file. New vendor keys
+ * live only in the account vault, and the vendor releases with "Release now" on the
+ * vendor page after one vault unlock.
+ *
  * Own-oracle auto-release engine (Testnet): runs on the VENDOR's OWN machine, never on
  * VeriChar's. It makes release automatic without giving anyone custody:
  *

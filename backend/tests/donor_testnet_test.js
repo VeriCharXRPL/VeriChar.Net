@@ -126,8 +126,8 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const need = r.body.need;
     // Each party registers its own public release key for this need, signed by its wallet.
     for (const [role, wallet] of [['vendor', vendor], ['charity', charity]]) {
-      const { body } = registrationBody({ needId: need.id, role, publicKeyJwk: parties[role].publicKeyJwk, mlKemPublicKey: parties[role].mlKemPublicKey, wallet });
-      const k = await call('POST', `/v1/custody/needs/${need.id}/release-keys`, { body });
+      const { body: signed } = registrationBody({ needId: need.id, role, publicKeyJwk: parties[role].publicKeyJwk, mlKemPublicKey: parties[role].mlKemPublicKey, wallet });
+      const k = await call('POST', `/v1/custody/needs/${need.id}/release-keys`, { body: { ...signed, keyProtection: 'zk_vault' } });
       assert.equal(k.status, 201, JSON.stringify(k.body));
     }
     return need;
