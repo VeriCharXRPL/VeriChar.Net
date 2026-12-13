@@ -452,11 +452,12 @@ describe(`donor API (${label})`, { skip }, () => {
     const device = await kitLib.generateDeviceKeyPair(); // what charityDevice.setup() makes in the browser
     await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', device.privateKey), 'the device key cannot be exported or copied');
     const keysUrl = `/v1/custody/needs/${need.id}/release-keys`;
-    const unsignedBody = { role: 'charity', publicKeyJwk: device.publicKeyJwk, keyProtection: 'device_webauthn' };
+    const unsignedBody = { role: 'charity', publicKeyJwk: device.publicKeyJwk, keyProtection: 'zk_vault' };
     // H2: the session alone is no longer enough; the charity wallet signs the key statement.
     const unsigned = await call('POST', keysUrl, { token: walletToken, body: unsignedBody });
     assert.deepEqual([unsigned.status, unsigned.body.error, unsigned.body.reason], [400, 'key_statement_invalid', 'wallet_signature_required']);
     const deviceBody = { ...unsignedBody, ...partyKeys.signStatement(unsigned.body.statement, charity) };
+    assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, keyProtection: 'device_webauthn' } })).body.error, 'invalid_key_protection', 'no new device-only keys');
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, keyProtection: 'software' } })).body.error, 'invalid_key_protection');
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, role: 'vendor' } })).body.error, 'invalid_role', 'only the charity key comes from the portal');
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, extra: 'AB' } })).body.error, 'unknown_field');
@@ -465,7 +466,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const reg = await call('POST', keysUrl, { token: walletToken, body: deviceBody });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
     assert.deepEqual([reg.body.key.keyProtection, reg.body.key.attestation, reg.body.key.signerAddress, reg.body.key.signature],
-      ['device_webauthn', 'wallet_signature', charity.classicAddress, deviceBody.signature]);
+      ['zk_vault', 'wallet_signature', charity.classicAddress, deviceBody.signature]);
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: deviceBody })).status, 200, 'same key again is a no-op');
     const v = await call('POST', keysUrl, { body: keyBody(need.id, 'vendor', vendorKey, vendor) });
     assert.equal(v.status, 201, JSON.stringify(v.body));
@@ -581,10 +582,11 @@ describe(`donor API (${label})`, { skip }, () => {
     const keysUrl = `/v1/custody/needs/${need.id}/release-keys`;
     const vendorDevice = await kitLib.generateDeviceKeyPair(); // what vendorDevice.setup() makes in vendor.html
     await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', vendorDevice.privateKey), 'the vendor device key cannot be exported');
-    const xBody = { role: 'vendor', publicKeyJwk: vendorDevice.publicKeyJwk, keyProtection: 'device_webauthn', via: 'xaman' };
+    const xBody = { role: 'vendor', publicKeyJwk: vendorDevice.publicKeyJwk, keyProtection: 'zk_vault', via: 'xaman' };
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, role: 'donor' } })).body.error, 'invalid_role', 'only vendor or charity keys');
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, signature: 'AB' } })).body.error, 'unknown_field');
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, keyProtection: 'cloud' } })).body.error, 'invalid_key_protection');
+    for (const kp of ['device_webauthn', 'software', undefined]) assert.equal((await call('POST', keysUrl, { body: { ...xBody, keyProtection: kp } })).body.error, 'invalid_key_protection', 'new keys must be vault keys: ' + kp);
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, publicKeyJwk: vendorKey.privateKeyJwk } })).body.error, 'public_key_only');
     const start = await call('POST', keysUrl, { body: xBody });
     assert.equal(start.status, 201, JSON.stringify(start.body));
@@ -603,7 +605,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const done = await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } });
     assert.equal(done.status, 201, JSON.stringify(done.body));
     assert.deepEqual([done.body.key.attestation, done.body.key.keyProtection, done.body.key.signerAddress, done.body.key.keyId],
-      ['xaman_signin_memo', 'device_webauthn', vendor.classicAddress, statement.keyId]);
+      ['xaman_signin_memo', 'zk_vault', vendor.classicAddress, statement.keyId]);
     const { verifySignedMemoBlob } = require('../../src/xamanSignIn');
     assert.equal(verifySignedMemoBlob(done.body.key.signedBlob, { message: kitLib.canonicalize(statement), address: vendor.classicAddress }).valid, true, 'anyone can re-check the registration');
     assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).status, 410, 'one use');
@@ -614,7 +616,7 @@ describe(`donor API (${label})`, { skip }, () => {
     // Charity: device-bound key from the portal. Donor gives; vendor proves; charity confirms and hands its half.
     const charityDevice = await kitLib.generateDeviceKeyPair();
     const cStatement = partyKeys.keyStatement({ needId: need.id, role: 'charity', address: charity.classicAddress, publicKeyJwk: charityDevice.publicKeyJwk });
-    const c = await call('POST', keysUrl, { token: walletToken, body: { role: 'charity', publicKeyJwk: charityDevice.publicKeyJwk, keyProtection: 'device_webauthn', ...partyKeys.signStatement(cStatement, charity) } });
+    const c = await call('POST', keysUrl, { token: walletToken, body: { role: 'charity', publicKeyJwk: charityDevice.publicKeyJwk, keyProtection: 'zk_vault', ...partyKeys.signStatement(cStatement, charity) } });
     assert.equal(c.status, 201, JSON.stringify(c.body));
     const given = await give(need, { method: 'manual', account: donor.classicAddress },
       await kitFor(need, { vendor: { publicKeyJwk: vendorDevice.publicKeyJwk }, charity: { publicKeyJwk: charityDevice.publicKeyJwk } }));

@@ -80,6 +80,7 @@ for (const [file, id, role] of [['charity.html', 'vc-charity', 'charity'], ['ven
       assert.match(script, new RegExp("body: \\{ role: '" + role + "', publicKeyJwk: pub\\.publicKeyJwk, mlKemPublicKey: pub\\.mlKemPublicKey, keyProtection: 'zk_vault', via: 'xaman' \\}"));
       assert.doesNotMatch(script, /keyProtection: 'device_webauthn'/, 'no new device-only (classical) keys');
       assert.doesNotMatch(script, /(charity|vendor)Device\.setup\(/);
+      assert.doesNotMatch(script, /indexedDB|\.setup\(/i, 'no key is ever kept only on the device');
       assert.match(script, /acctGet\('\/v1\/account\/vault'\)/);
       assert.match(script, /acctGet\('\/v1\/account\/security'\)/);
     });

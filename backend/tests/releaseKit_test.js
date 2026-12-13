@@ -178,7 +178,7 @@ describe('release kit: sealed on the donor device, locked to the need\'s vendor 
     const fulfillment = await kitLib.recoverFulfillmentAsVendor({ kit: made, charityHalf: half, vendorPrivateKeyJwk: vendorPair.privateKeyJwk,
       expectedBinding: { amountDrops: need.totalDrops, condition: made.condition, destination: need.vendorAddress, destinationTag: need.destinationTag, needId: need.id } });
     assert.ok(await kitLib.fulfillmentMatchesCondition(fulfillment, made.condition));
-    assert.equal(typeof kitLib.charityDevice.setup, 'function');
+    assert.equal(kitLib.charityDevice.setup, undefined, 'no new device-only keys: new release keys are made in the account vault');
     assert.equal(kitLib.charityDevice.supported(), false, 'Node has no WebAuthn: the vault is browser-only');
   });
 });

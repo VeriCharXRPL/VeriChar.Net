@@ -74,7 +74,6 @@ const HALF_FIELDS = ['half', 'publicKey', 'signature'];
 // or zero-knowledge-vault key is registered and its half posted without the charity handling
 // any raw key. H2: the key statement must ALSO carry the charity wallet's signature.
 const DEVICE_KEY_FIELDS = ['role', 'publicKeyJwk', 'mlKemPublicKey', 'keyProtection', 'publicKey', 'signature'];
-const KEY_PROTECTIONS = ['software', 'device_webauthn', 'zk_vault'];
 const DEVICE_HALF_FIELDS = ['half'];
 // From the vendor page (vendor.html): the vendor's browser makes its release key and Xaman
 // signs the key statement (no command line, no raw signature handling).
@@ -594,7 +593,8 @@ function createDonorRoutes({
     if (!validClientField(body)) return sendJson(response, 400, { error: 'invalid_client' });
     if (!ROLES.includes(body.role)) return sendJson(response, 400, { error: 'invalid_role' });
     const role = body.role;
-    if (body.keyProtection !== undefined && !KEY_PROTECTIONS.includes(body.keyProtection)) return sendJson(response, 400, { error: 'invalid_key_protection' });
+    // New browser keys are always kept in the account vault (keyVault.js); nothing is kept only on a device.
+    if (body.keyProtection !== 'zk_vault') return sendJson(response, 400, { error: 'invalid_key_protection', note: 'New release keys are kept encrypted in your account key vault (Settings & Privacy). Set up your passcode or passkey there first.' });
     if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
     if (!xamanClient) return sendJson(response, 503, { error: 'xaman_not_configured' });
     let jwk;
@@ -705,7 +705,7 @@ function createDonorRoutes({
     if (body.via === 'xaman') return handleVendorKeyXamanStart(request, response, needId, body);
     if (Object.keys(body).some((k) => !DEVICE_KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     if (body.role !== 'charity') return sendJson(response, 400, { error: 'invalid_role' });
-    if (!['device_webauthn', 'zk_vault'].includes(body.keyProtection)) return sendJson(response, 400, { error: 'invalid_key_protection' });
+    if (body.keyProtection !== 'zk_vault') return sendJson(response, 400, { error: 'invalid_key_protection', note: 'New release keys are kept encrypted in your account key vault (Settings & Privacy). Set up your passcode or passkey there first.' });
     if (!body.publicKeyJwk || typeof body.publicKeyJwk !== 'object' || body.publicKeyJwk.d !== undefined) return sendJson(response, 400, { error: 'public_key_only' });
     let jwk;
     try {
