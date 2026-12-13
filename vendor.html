@@ -3,9 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>VeriChar Vendor — Send proof of delivery (Testnet)</title>
-<meta name="description" content="VeriChar vendor page: send proof of delivery for a charity need. Files stay on your device; only their fingerprints are signed. XRPL Testnet only; VeriChar never holds funds.">
-<meta name="robots" content="noindex,nofollow">
+<title>Vendor Proof of Delivery | VeriChar (XRPL Testnet)</title>
+<meta name="description" content="Testnet vendor page: send proof of delivery for a charity need. Evidence stays on your device, only hashes are signed. 0% platform fee; no funds held.">
+<link rel="canonical" href="https://verichar.net/vendor">
+<meta name="robots" content="noindex, nofollow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VeriChar">
+<meta property="og:title" content="Vendor Proof of Delivery | VeriChar (XRPL Testnet)">
+<meta property="og:description" content="Testnet vendor page: send proof of delivery for a charity need. Evidence stays on your device, only hashes are signed. 0% platform fee; no funds held.">
+<meta property="og:url" content="https://verichar.net/vendor">
+<meta property="og:image" content="https://verichar.net/og-card-v2.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@VeriCharOnChain">
+<meta name="twitter:title" content="Vendor Proof of Delivery | VeriChar (XRPL Testnet)">
+<meta name="twitter:description" content="Testnet vendor page: send proof of delivery for a charity need. Evidence stays on your device, only hashes are signed. 0% platform fee; no funds held.">
+<meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
+<meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
 <meta name="theme-color" content="#07090d">
 <meta name="verichar-api-base-url" content="https://api.verichar.net">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
@@ -237,7 +255,7 @@ a.health:hover{text-decoration:none;border-color:var(--champ);color:var(--ink)}
 .main>.banner>span{flex:1 1 420px;min-width:0}
 .vhead{display:flex;gap:18px 28px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 22px;padding-bottom:18px;border-bottom:1px solid var(--exec-line)}
 .vhead>div:first-child{min-width:0;flex:1 1 420px}
-.vhead h1{font-size:28px}.vhead .eyebrow{margin-bottom:6px}
+.vhead h1,.vhead h2{font-size:28px}.vhead h2{line-height:1.15;margin:.67em 0}.vhead .eyebrow{margin-bottom:6px}
 .lede{color:var(--soft);max-width:68ch;margin-top:8px;font-size:14.5px}
 .vhead .guard{flex:0 1 360px}
 section.tab{padding:0 0 8px}
@@ -298,7 +316,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
  .vhead>div:first-child{flex-basis:100%}
  .vhead .lede{margin-left:auto;margin-right:auto;font-size:13.5px}
  .vhead .guard{flex-basis:100%;justify-content:center}
- .vhead h1{font-size:24px}
+ .vhead h1,.vhead h2{font-size:24px}
  .ogrid{grid-template-columns:minmax(0,1fr)}
  .catrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.catrow .wide{grid-column:1/-1}
  button.btn,a.btn,button.btn.sm,a.btn.sm,.pill{min-height:44px}
@@ -381,7 +399,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
  <section id="needView" hidden aria-labelledby="needTitle" style="padding-bottom:20px">
   <div class="card">
    <span class="chip cy">Testnet</span> <span class="chip" id="stageChip"></span>
-   <h2 id="needTitle" style="margin-top:6px"></h2>
+   <h2 id="needTitle" style="margin-top:6px">Need details</h2>
    <p class="note" id="needSub"></p>
    <div id="giftArea"></div>
   </div>
@@ -393,7 +411,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 
  <!-- VIEW 2: Deliveries & photo/GPS proof -->
  <section class="tab" id="tab-deliveries" data-hub role="tabpanel" aria-labelledby="t-deliveries" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Deliveries · Photo &amp; GPS proof</p><h1>Prove the drop-off. Then get paid.</h1><p class="lede">A live delivery photo, your live location and an itemized invoice. The charity checks it and confirms; then the payout opens for you. Nothing here moves money by itself.</p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Deliveries · Photo &amp; GPS proof</p><h2>Prove the drop-off. Then get paid.</h2><p class="lede">A live delivery photo, your live location and an itemized invoice. The charity checks it and confirms; then the payout opens for you. Nothing here moves money by itself.</p></div></div>
   <div class="empty" id="delEmpty"><b>Open an order first</b>Paste the need link on Overview, then come back here to find the donor’s gift and send your proof.<div class="btns" style="justify-content:center;margin-top:12px"><button class="btn gold" type="button" data-goto-tab="overview">Go to Overview</button></div></div>
  <section id="linkView" hidden aria-labelledby="linkTitle" style="padding-bottom:20px">
   <div class="card">
@@ -448,7 +466,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 
  <!-- VIEW 3: Shipping & tracking (Vendor Portal v2) -->
  <section class="tab" id="tab-shipping" data-hub role="tabpanel" aria-labelledby="t-shipping" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Shipping &amp; tracking</p><h1>Ship it. Track it. The charity gets the notice.</h1><p class="lede">Attach a UPS, USPS or FedEx tracking number to a gift. When the carrier scans it delivered, the charity is asked to check what arrived.</p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Shipping &amp; tracking</p><h2>Ship it. Track it. The charity gets the notice.</h2><p class="lede">Attach a UPS, USPS or FedEx tracking number to a gift. When the carrier scans it delivered, the charity is asked to check what arrived.</p></div></div>
   <div class="callout" role="note"><b>A carrier “delivered” scan never pays out by itself.</b> It only notifies the charity. The gift stays locked on the XRP Ledger until the charity confirms receipt with its green slider and a quick Face ID, fingerprint or passcode check.</div>
   <div class="ogrid">
    <div class="card"><h3>Attach a tracking number</h3><p class="sub">One shipment per gift. Only you and the charity (last 4 characters) ever see it.</p>
@@ -468,7 +486,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 
  <!-- VIEW 4: Payouts & profile (Vendor Portal v2) -->
  <section class="tab" id="tab-profile" data-hub role="tabpanel" aria-labelledby="t-profile" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Payouts &amp; profile</p><h1>Get paid your way. No crypto required.</h1><p class="lede">Tell charities what you supply and how far you travel, and choose how you want to be paid. Bank deposit is the default.</p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Payouts &amp; profile</p><h2>Get paid your way. No crypto required.</h2><p class="lede">Tell charities what you supply and how far you travel, and choose how you want to be paid. Bank deposit is the default.</p></div></div>
   <div id="profGate" aria-live="polite"></div>
   <form id="profForm" novalidate hidden>
    <div class="ogrid">
@@ -496,7 +514,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 
  <!-- VIEW 5: Security -->
  <section class="tab" id="tab-security" data-hub role="tabpanel" aria-labelledby="t-security" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Security</p><h1>Your passcode, your 2-step check, your vault.</h1><p class="lede">Vendor accounts need a passcode and 2-step verification. Your release key stays in your account’s encrypted vault, unlocked for 30 minutes at most, in this tab only.</p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Security</p><h2>Your passcode, your 2-step check, your vault.</h2><p class="lede">Vendor accounts need a passcode and 2-step verification. Your release key stays in your account’s encrypted vault, unlocked for 30 minutes at most, in this tab only.</p></div></div>
  <section id="keyView" hidden aria-labelledby="keyTitle" style="padding-bottom:16px">
   <div class="card">
    <h2 id="keyTitle">Your release key</h2>
