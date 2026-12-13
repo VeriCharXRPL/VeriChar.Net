@@ -324,6 +324,26 @@ details.guidebox[open]{padding-bottom:12px}
 }
 main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-line);color:var(--muted)}main.wrap>.banner b{color:var(--soft)}
 @media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
+
+/* GB-37: mobile top bar — larger drawer button, brand centered and larger */
+@media (max-width:960px){
+ .mhead{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;min-height:68px;padding:8px 12px}
+ .mhead #navOpen{justify-self:start;width:52px;height:52px;border:1.5px solid rgba(25,195,125,.6);border-radius:14px;background:rgba(5,13,26,.55);color:#e8f1ff}
+ .mhead #navOpen:hover,.mhead #navOpen:active{border-color:#19c37d;background:rgba(25,195,125,.12)}
+ .mhead #navOpen svg{width:28px;height:28px;stroke-width:2.4}
+ .mhead .brand{justify-self:center;flex:none;min-width:0;gap:8px}
+ .mhead .brand img{height:34px}
+ .mhead .brand b{font-size:21px}
+ .mhead .acct,.mhead .mpill{justify-self:end;margin-left:0}
+}
+@media (max-width:380px){
+ .mhead{gap:6px;padding:8px 10px}
+ .mhead .brand img{height:30px}
+ .mhead .brand b{font-size:19px}
+ .mhead .mpill{padding-inline:12px}
+}
+.acct,.mhead .mpill{background:linear-gradient(180deg,#dc2626,#b91c1c);border:1px solid #b91c1c;color:#fff;font-weight:700;box-shadow:0 2px 8px rgba(127,29,29,.45),inset 0 1px 0 rgba(255,255,255,.18);min-height:44px}
+.acct:hover,.acct:active,.mhead .mpill:hover,.mhead .mpill:active{background:linear-gradient(180deg,#b91c1c,#991b1b);border-color:#991b1b;color:#fff}
 </style>
 </head>
 <body>
