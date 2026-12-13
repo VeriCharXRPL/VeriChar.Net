@@ -2,7 +2,7 @@
 """Single source of truth for HURDLES_AND_ANSWERS.md and hurdles.html.
 
 Every answer below is grounded in this repository (white paper, DONATION_RAILS.md,
-MAINNET_READINESS.md, LEGAL_COUNSEL_OUTREACH_PACKET.md, ORACLE_PARTNER_SELECTION_RUBRIC.md,
+MAINNET_READINESS.md, LEGAL_COUNSEL_OUTREACH_PACKET.md, archive/ORACLE_PARTNER_SELECTION_RUBRIC.md,
 backend source and tests). Edit the text here, then run scripts/build-hurdles-page.py.
 
 Link tokens: {{doc:FILE.md}} resolves to the published copy on the site (or the GitHub
@@ -18,7 +18,7 @@ STATUSES = {
     "designed": ("Addressed by design",
                  "The mechanism is built into the architecture and has been exercised on XRP Ledger Testnet or is a published design rule."),
     "waiting": ("Path defined, waiting on an external party",
-                "The path is written down. The next step needs someone outside VeriChar: an auditor, an oracle partner, Ripple, an on-ramp, or a vendor."),
+                "The path is written down. The next step needs someone outside VeriChar: an auditor, a vendor or charity pilot partner, Ripple, an on-ramp, or a vendor."),
     "legal": ("Open, under legal review",
               "This is a legal question. VeriChar makes no claim until qualified counsel has answered it in writing."),
     "open": ("Open design question",
@@ -36,7 +36,7 @@ SHORT_VERSION = [
 # Rendered visibly under 'Quick answers' and merged word for word into the FAQPage JSON-LD.
 QUICK_ANSWERS = [
  ("Is VeriChar live? Can I donate today?",
-  "No. VeriChar is a working prototype on the XRP Ledger Testnet. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Mainnet stays closed in the code until every readiness gate is signed off by people outside the code."),
+  "No. VeriChar runs on the XRP Ledger Testnet. No real donations or Mainnet funds are processed. Mainnet stays closed in the code until every readiness gate is signed off by people outside the code."),
  ("Does VeriChar hold donor funds?",
   "No. The donor creates the escrow from their own wallet and the ledger locks the funds. VeriChar never holds funds, private keys, or the release secret. Whether a regulator agrees with this software-only posture is an open question for fintech counsel; no legal opinion has been obtained."),
  ("What does VeriChar cost, and how does it make money?",
@@ -162,7 +162,7 @@ The posture VeriChar asks counsel to test is that of a software provider whose u
     "q": "Does VeriChar need charitable-solicitation registration?",
     "concern": "States regulate who may solicit gifts for charity, and some treat businesses that promote a charity's cause as fundraisers or commercial co-venturers, even without taking a fee.",
     "status": "legal",
-    "answer": """That is an open legal question, starting with Illinois (the Solicitation for Charity Act, 225 ILCS 460, and the Charitable Trust Act, 760 ILCS 55) and then other states. VeriChar charges a 0% platform fee and never holds donated principal, but it does not assume that settles the registration question. Today the giving flow is a simulation and no real gift is solicited or accepted.""",
+    "answer": """That is an open legal question, starting with Illinois (the Solicitation for Charity Act, 225 ILCS 460, and the Charitable Trust Act, 760 ILCS 55) and then other states. VeriChar charges a 0% platform fee and never holds donated principal, but it does not assume that settles the registration question. Today no real gift is solicited or accepted.""",
     "open": "Counsel has not reviewed this. Which states to analyze first, and what would trigger registration, are in the packet prepared for counsel.",
     "sources": ["{{doc:LEGAL_COUNSEL_OUTREACH_PACKET.md}}"],
    },
@@ -231,9 +231,9 @@ The tradeoff is that while an escrow is open, the money is committed. Nobody, in
     "status": "designed",
     "answer": """Under Plan v8 the two parties who confirm a delivery are the people closest to it: the vendor who delivers and the charity that receives. There is no shared release account and no release-condition pool. Each need keeps its own escrow, gift tag (`DestinationTag`), and refund date (`CancelAfter`). The donor's own browser creates each gift's release condition and seals the fulfillment automatically into the vault, and the key that opens it is split in two (2-of-2): one half for the need's vendor, one half for the charity. VeriChar never holds a fulfillment, a readable key half, or any funds.
 
-The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.""",
+The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity and the vendor each confirm delivery with their fingerprint or passcode. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. If a device is lost, or you want to use the web, the key stays encrypted in the account vault, so you sign in on the new device or in a browser and unlock it with biometrics or the vault passcode (see [If a device is lost, or you want to use the web](MAINNET_READINESS.md#if-a-device-is-lost-or-you-want-to-use-the-web)). One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.""",
     "open": "Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional independent delivery oracles for large enterprise vendors are a roadmap item. No oracle partner is engaged or claimed.",
-    "sources": ["{{doc:ORACLE_PARTNER_SELECTION_RUBRIC.md}}", "{{doc:KEY_CEREMONY_PROTOCOL.md}}", "{{doc:INCIDENT_RESPONSE_RUNBOOK.md}}"],
+    "sources": ["{{doc:KEY_CEREMONY_PROTOCOL.md}}", "{{doc:INCIDENT_RESPONSE_RUNBOOK.md}}"],
    },
    {
     "id": "price-volatility",
@@ -274,9 +274,9 @@ The fix is to keep the gift in RLUSD, Ripple's dollar stablecoin, for the whole 
     "q": "Is VeriChar live? Can I donate today?",
     "concern": "Many blockchain projects describe products that do not exist yet. People need to know what is real.",
     "status": "waiting",
-    "answer": """No. VeriChar is a working prototype on the XRP Ledger **Testnet**. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Every Mainnet API path answers `404 network_unavailable`, and the four product doors (accept a donation, mark a charity verified, issue a tax receipt, submit a ledger transaction) are closed in the code.
+    "answer": """No. VeriChar runs on the XRP Ledger **Testnet**. No real donations or Mainnet funds are processed. Every Mainnet API path answers `404 network_unavailable`, and the four product doors (accept a donation, mark a charity verified, issue a tax receipt, submit a ledger transaction) are closed in the code.
 
-The readiness checklist has 34 gates: 24 Core Goods gates and ten Phase 2 Care Voucher counsel gates. **8 of 34 are verified and 26 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, oracle partners, healthcare counsel for the care-voucher design, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.""",
+The readiness checklist has 34 gates: 24 Core Goods gates and ten Phase 2 Care Voucher counsel gates. **8 of 34 are verified and 26 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, the own-oracle pilot, healthcare counsel for the care-voucher design, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.""",
     "open": "Every pending gate is listed by name in the readiness checklist.",
     "sources": ["{{doc:MAINNET_READINESS.md}}", "{{wp}}"],
    },

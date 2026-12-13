@@ -945,13 +945,12 @@
 
   // ---------- charity device vault (browser only: IndexedDB + WebAuthn) ----------
   /*
-   * The charity's release key lives only in the charity's browser: a non-extractable
-   * CryptoKey in IndexedDB, opened only after WebAuthn user verification on this device
-   * (platform authenticator, userVerification "required": passcode, fingerprint or Face ID).
-   * The WebAuthn check is a local unlock gate: the assertion is checked here (UV flag) and is
-   * not sent to VeriChar. The key itself cannot be exported, so it never leaves the device.
-   * If the browser data is cleared, the key is gone: gifts already locked to it can then only
-   * be refunded after CancelAfter (keys are write-once per need).
+   * LEGACY, read-only. New release keys are never made here: they are created and kept
+   * encrypted in the account's zero-knowledge key vault (keyVault.js, Settings & Privacy), and the
+   * server accepts only keyProtection 'zk_vault' for new registrations. This remains only so a
+   * gift locked EARLIER to a device key (a non-extractable CryptoKey in IndexedDB, opened after
+   * WebAuthn user verification) can still be released from that browser. If that browser's data
+   * is cleared, such a gift can only be refunded after CancelAfter.
    */
   const DEVICE_STORE = 'release-key';
   function idb(dbName, mode, fn) {
@@ -992,27 +991,6 @@
       async info() {
         const rec = await idb(dbName, 'readonly', (st) => st.get('key'));
         return rec ? { publicKeyJwk: rec.publicKeyJwk, keyId: rec.keyId } : null;
-      },
-      /**
-       * Set up this device once: a platform WebAuthn credential (user verification required)
-       * and a non-extractable release key. Returns the public key to register.
-       */
-      async setup({ rpId, rpName = 'VeriChar', userLabel = defaultLabel } = {}) {
-        const existing = await vault.info();
-        if (existing) return existing;
-        const userId = webCrypto().getRandomValues(new Uint8Array(16));
-        const cred = await globalThis.navigator.credentials.create({ publicKey: {
-          challenge: webCrypto().getRandomValues(new Uint8Array(32)),
-          rp: rpId ? { id: rpId, name: rpName } : { name: rpName },
-          user: { id: userId, name: userLabel, displayName: userLabel },
-          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
-          timeout: 120000, attestation: 'none',
-        } });
-        const pair = await generateDeviceKeyPair();
-        const rec = { credentialId: toHex(new Uint8Array(cred.rawId)), privateKey: pair.privateKey, publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId };
-        await idb(dbName, 'readwrite', (st) => st.put(rec, 'key'));
-        return { publicKeyJwk: pair.publicKeyJwk, keyId: pair.keyId };
       },
       /** Unlock (passcode / fingerprint / Face ID) and return the device key for relockCharityHalf. */
       async unlock() {
