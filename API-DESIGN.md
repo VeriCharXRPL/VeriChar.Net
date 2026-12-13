@@ -176,6 +176,7 @@ The Charity Portal (`/charity`) lets a charity sign in and, once verified, list 
 | `description` | Plain text, 1–1,000 characters |
 | `quantity` | Integer, 1–1,000,000 |
 | `unitPriceXrp` | Positive XRP decimal, at most 6 decimal places, converted to integer drops (1 XRP = 1,000,000 drops); `quantity × price` at most 10^17 drops (the entire XRP supply) |
+| `amountUsd` / `amountUsdCents` | Optional (M6): the vendor invoice total in US dollars, as dollars (`"250"`, `"250.5"`, `250.5`; at most 2 decimals) or whole cents (`25050`), never both; more than $0 and at most $100,000,000.00, else `400 invalid_amount_usd`. Stored as `charity_needs.amount_usd_cents` (migration 023); omitted, `null` or `""` stores none (an edit replaces it). Needs return `amountUsd` (`"250.50"` or `null`) and `amountUsdCents`, next to the XRP total. VeriChar never converts between dollars and XRP or sets a rate: both are what the charity entered, and the escrow `Amount` is always the XRP total |
 | `currency` | `XRP`. `RLUSD` returns `422 currency_unavailable`: token escrow requires the issuer's Allow Trust Line Locking flag, which the RLUSD issuer has not enabled |
 | `vendorAddress` | Classic address (EscrowCreate `Destination` is an AccountID; X-addresses are refused), different from the charity's account, never a VeriChar-controlled address |
 | `vendorDestinationTag` | Retired. Each need gets its own gift tag (below); a value returns `422 vendor_destination_tag_retired` (`null` or `""` is ignored) |

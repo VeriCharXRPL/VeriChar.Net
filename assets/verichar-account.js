@@ -65,6 +65,9 @@
     confirmation_required: 'Tick the box to confirm the reset erases your vault.',
     signature_declined: 'The request was declined in Xaman. Start again when you are ready.',
     xaman_unavailable: 'Xaman is not reachable right now. Try again in a moment.',
+    contact_already_attached: 'This account already has an email or phone sign-in.',
+    contact_unavailable: 'This email or phone cannot be added to this account. Use a different one.',
+    passcode_confirmation_required: 'Enter your passcode to confirm.',
   };
   const CONTACT_ERRORS = {
     sms_unavailable: 'Text-message codes are not available right now. Use your email instead.',
@@ -128,6 +131,14 @@
     show('#twoVerify', s.session.passcodeOk && s.secondFactor.enabled && !s.session.secondFactorOk);
     show('#vaultCard', s.session.passcodeOk && s.session.secondFactorOk);
     show('#linkCard', s.session.passcodeOk && s.session.secondFactorOk && !s.account.walletLinked);
+    // Wallet-first account with no email / phone sign-in yet: add one (never a second account).
+    const full = Boolean(s.session.passcodeOk && s.session.secondFactorOk);
+    show('#attachCard', full && !s.account.signInContact && (s.secondFactor.emailAvailable || s.secondFactor.smsAvailable));
+    $('#attachMethod').querySelector('option[value="email"]').hidden = !s.secondFactor.emailAvailable;
+    $('#attachMethod').querySelector('option[value="sms"]').hidden = !s.secondFactor.smsAvailable;
+    if (!s.secondFactor.emailAvailable && $('#attachMethod').value === 'email') { $('#attachMethod').value = 'sms'; attachFields(); }
+    show('#deleteNeedFull', !full);
+    show('#deleteForm', full);
     $('#smsOpt').hidden = !s.secondFactor.smsAvailable;
     $('#emailOpt').hidden = !s.secondFactor.emailAvailable;
     $('#recoLeft').textContent = String(s.secondFactor.recoveryCodesLeft);
@@ -459,6 +470,77 @@
     lockVault();
     say('#vaultMsg', 'ok', 'Passcode changed. Your passkeys still work.');
     return refresh();
+  });
+
+  // ---------- add an email / phone sign-in to this account (wallet-first accounts) ----------
+  let attachChallenge = null;
+  function attachFields() {
+    const sms = $('#attachMethod').value === 'sms';
+    $('#attachLabel').textContent = sms ? 'Mobile number (with country code)' : 'Email address';
+    const input = $('#attachValue');
+    input.type = sms ? 'tel' : 'email'; input.autocomplete = sms ? 'tel' : 'email'; input.placeholder = sms ? '+1 555 123 4567' : 'you@example.com';
+  }
+  $('#attachMethod').addEventListener('change', attachFields);
+  const attachReset = () => { attachChallenge = null; $('#attachCode').value = ''; show('#attachStep2', false); show('#attachStep1', true); };
+  $('#attachStart').addEventListener('click', async () => {
+    const method = $('#attachMethod').value; const value = $('#attachValue').value.trim();
+    if (!value) return say('#attachMsg', 'err', method === 'sms' ? 'Enter your mobile number.' : 'Enter your email address.');
+    const body = { method };
+    if (method === 'sms') body.phone = value.replace(/[\s().-]/g, ''); else body.email = value;
+    const r = await api('/v1/account/contact/attach/start', { method: 'POST', body });
+    if (!r.ok) {
+      show('#attachStepUp', Boolean(r.body && r.body.error === 'step_up_required'));
+      return say('#attachMsg', 'err', errText(r.body, r.status));
+    }
+    show('#attachStepUp', false);
+    attachChallenge = r.body.challengeId;
+    show('#attachStep1', false); show('#attachStep2', true);
+    $('#attachCode').value = ''; $('#attachCode').focus();
+    return say('#attachMsg', 'ok', 'Code sent to ' + r.body.sentTo + '. It expires in 10 minutes.');
+  });
+  $('#attachBack').addEventListener('click', () => { attachReset(); say('#attachMsg', '', ''); });
+  $('#attachStepUpBtn').addEventListener('click', async () => {
+    const k = await api('/v1/account/passcode/kdf');
+    if (!k.ok) return say('#attachMsg', 'err', errText(k.body, k.status));
+    let authVerifier;
+    try { ({ authVerifier } = await Vault.deriveSecrets($('#attachPass').value, k.body.kdf)); } catch (e) { return say('#attachMsg', 'err', ERRORS[e.message] || 'That passcode is not right.'); }
+    const r = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
+    if (!r.ok) return say('#attachMsg', 'err', errText(r.body, r.status));
+    $('#attachPass').value = ''; show('#attachStepUp', false);
+    return say('#attachMsg', 'ok', 'Confirmed. Tap “Send my code” again.');
+  });
+  $('#attachFinish').addEventListener('click', async () => {
+    const code = $('#attachCode').value.trim();
+    if (!/^\d{6}$/.test(code)) return say('#attachMsg', 'err', 'Enter the 6-digit code.');
+    const r = await api('/v1/account/contact/attach/finish', { method: 'POST', body: { challengeId: attachChallenge, code } });
+    if (!r.ok) {
+      if (r.status === 410 || r.status === 409 || (r.body && r.body.error === 'too_many_attempts')) attachReset();
+      return say('#attachMsg', 'err', errText(r.body, r.status));
+    }
+    attachReset(); $('#attachValue').value = '';
+    say('#attachMsg', '', '');
+    await refresh();
+    return say('#passMsg', 'ok', 'Email or phone sign-in added. You can now sign in with a 6-digit code.');
+  });
+
+  // ---------- delete this account (also Google Play's web deletion page: verichar.net/account) ----------
+  // A full session plus the current passcode (only its one-way verifier is sent) and typing DELETE.
+  $('#deleteBtn').addEventListener('click', async () => {
+    if (!status) return;
+    if ($('#deleteConfirm').value.trim() !== 'DELETE') return say('#deleteMsg', 'err', 'Type DELETE to confirm.');
+    const p = $('#deletePass').value;
+    if (!p) return say('#deleteMsg', 'err', 'Enter your passcode to confirm.');
+    const k = await api('/v1/account/passcode/kdf');
+    if (!k.ok) return say('#deleteMsg', 'err', errText(k.body, k.status));
+    let authVerifier;
+    try { ({ authVerifier } = await Vault.deriveSecrets(p, k.body.kdf)); } catch (e) { return say('#deleteMsg', 'err', ERRORS[e.message] || 'That passcode is not right.'); }
+    $('#deletePass').value = '';
+    const r = await api('/v1/account/delete', { method: 'POST', body: { confirm: 'DELETE', authVerifier } });
+    if (!r.ok || !r.body || r.body.deleted !== true) return say('#deleteMsg', 'err', errText(r.body, r.status));
+    lockVault(); pendingPasscode = null;
+    $('#deleteConfirm').value = ''; $('#deleteBox').open = false; say('#deleteMsg', '', '');
+    saveSession(null); status = null; render();
+    return say('#signinMsg', 'ok', 'Your VeriChar account was deleted and this tab is signed out.');
   });
 
   // ---------- link a signing account (only when money moves or a release needs a signature) ----------

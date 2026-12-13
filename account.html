@@ -315,6 +315,15 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
     <div class="btns"><button class="btn" type="button" id="contactResetBtn">Reset my account</button></div>
     <div id="contactResetMsg" aria-live="polite"></div>
    </details>
+   <details class="drawer" id="deleteBox"><summary>Delete my account</summary>
+    <p class="note">This permanently deletes your VeriChar account. Your sign-in email or phone, 2-step verification, passcode check, recovery codes, encrypted key vault and linked wallet address are erased, every session is signed out, and app notifications stop. It cannot be undone. VeriChar never holds your funds, so nothing is moved or kept for you. Gifts already recorded on the public XRPL ledger stay there and cannot be changed by anyone, including VeriChar. Keys in the deleted vault are gone for good (VeriChar never had them): gifts locked to them can only be refunded to the donor after their refund window.</p>
+    <p class="note" id="deleteNeedFull">To delete, first unlock with your passcode and 2-step verification below.</p>
+    <div id="deleteForm" hidden>
+     <div class="grid2"><label>Passcode<input type="password" id="deletePass" autocomplete="current-password"></label><label>Type DELETE to confirm<input id="deleteConfirm" autocomplete="off" spellcheck="false"></label></div>
+     <div class="btns"><button class="btn" type="button" id="deleteBtn">Delete my account</button></div>
+    </div>
+    <div id="deleteMsg" aria-live="polite"></div>
+   </details>
   </section>
 
   <section class="card">
@@ -402,6 +411,27 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
    </div>
    <div id="linkMsg" aria-live="polite"></div>
   </section>
+
+  <section class="card" id="attachCard" hidden>
+   <h2>Add email or phone sign-in</h2>
+   <p class="note">Sign in with a 6-digit code as well as your wallet. It is added to this account, so you never get a second one. Use a different email or phone than the one you use for 2-step verification. VeriChar keeps it only as a one-way lookup plus an encrypted copy used to send codes.</p>
+   <div id="attachStep1">
+    <div class="grid2">
+     <label>Send my code by<select id="attachMethod"><option value="email">Email</option><option value="sms">Text message</option></select></label>
+     <label><span id="attachLabel">Email address</span><input id="attachValue" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com"></label>
+    </div>
+    <div class="btns"><button class="btn gold" type="button" id="attachStart">Send my code</button></div>
+   </div>
+   <div id="attachStep2" hidden>
+    <label>6-digit code<input id="attachCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+    <div class="btns"><button class="btn gold" type="button" id="attachFinish">Add this sign-in</button><button class="btn" type="button" id="attachBack">Use a different email or number</button></div>
+   </div>
+   <div id="attachStepUp" hidden>
+    <label>Passcode (to confirm it is you)<input type="password" id="attachPass" autocomplete="current-password"></label>
+    <div class="btns"><button class="btn" type="button" id="attachStepUpBtn">Confirm passcode</button></div>
+   </div>
+   <div id="attachMsg" aria-live="polite"></div>
+  </section>
  </div>
 
  <section class="card">
@@ -409,6 +439,7 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
   <ul class="nums">
    <li>VeriChar never receives your passcode, private keys, vault key, passkey secret, or any fingerprint or face data (Illinois BIPA: biometrics are checked only by your own device and are never collected, stored, or shared by VeriChar).</li>
    <li>Stored on VeriChar’s servers: your role, your wallet address (once you link one), the email or phone you sign in with (a one-way lookup hash plus an encrypted copy used only to send codes), a scrypt hash of a passcode-derived verifier, your encrypted 2-step secrets and contact details (AES-256-GCM), one-way hashes of codes, and your vault ciphertext with its public keys.</li>
+   <li>Delete your account any time: sign in above, unlock with your passcode and 2-step verification, then open “Delete my account” (in the VeriChar app: Settings, then Delete account). Your sign-in email or phone, 2-step details, passcode check, recovery codes, key vault and linked wallet address are erased and every session is signed out. VeriChar never holds funds; public XRPL records cannot be changed by anyone.</li>
    <li>If you forget your passcode and lose every passkey, VeriChar cannot recover your vault. Gifts locked to a lost key can only be refunded to the donor after the refund window opens.</li>
   </ul>
   <p class="note"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a></p>
@@ -421,6 +452,6 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-69EWXOb0jCBGQxSyM+WaoYOM82Xe/Nnvifyot1R3+ouNAjz1ex0rF9YrEJk5atl8"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-/ZKcHBUCtEBV6B/lxbJeLTom4XkCzsGX9VgRetZDLcj7buFzwrk18sZ86Qc90VVi"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-0MYxl7k8BdwGSm5sJW3kvRRn8Q0Sm32cCMelSyw4Q+HMrDMz/Rux5mZsY8wskft7"></script>
 </body>
 </html>
