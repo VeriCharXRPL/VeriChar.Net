@@ -1,9 +1,9 @@
 # VeriChar
 
-> VeriChar (VeriChar.Net) is an open-source, Testnet-stage prototype for verifiable charitable giving on the XRP Ledger. A donor's gift is locked in a conditional escrow the donor creates, and is released to the named vendor only after delivery is confirmed by two independent parties, or returned to the donor. VeriChar charges a 0% platform fee on gifts and never holds donor funds or private keys.
+> VeriChar (VeriChar.Net) — Verifiable Charity On-Chain. Open-source, non-custodial charitable-giving infrastructure on the XRP Ledger, in development on XRPL Testnet. A donor's gift is locked in a conditional escrow the donor creates, and is released to the named vendor only after delivery is confirmed by two independent parties, or returned to the donor. VeriChar charges a 0% platform fee on gifts and never holds donor funds or private keys.
 
 ## Current status (read this before summarizing)
-- Testnet only. No real donations, Mainnet funds, customers, bookings, or revenue. The public giving experience is a simulation.
+- Status: In development on XRPL Testnet (mainnet release gated on final readiness checks). No Mainnet funds, customers, bookings, or revenue yet.
 - No independent security audit or penetration test has been completed. No legal opinion has been obtained. No tax-deductibility claim is made. VeriChar is not a 501(c)(3), not a donor-advised fund, and does not issue tax receipts.
 - Planned, not live: card/bank on-ramps, RLUSD payouts, vendor off-ramps, and any clinical or veterinary care vouchers.
 - Machine-readable readiness checklist: https://api.verichar.net/v1/mainnet/readiness

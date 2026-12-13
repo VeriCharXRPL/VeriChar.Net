@@ -1,14 +1,16 @@
 <p align="center"><img src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
 
-# VeriChar.Net
+# VeriChar — Verifiable Charity On-Chain
 
-**Verifiable charity on chain. Proof before payment.**
+**Proof Over Promises**
 
 **Brianne Salato — Founder & Architect**
 
+[verichar.net](https://verichar.net) · [Enterprise](https://verichar.net/enterprise) · [Charity](https://verichar.net/charity) · [Vendor](https://verichar.net/vendor) · [Donors · Give an item](https://verichar.net/donate) · [Whitepaper](https://verichar.net/verichar-whitepaper.html)
+
 VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XRPL). A donor's gift is locked in a native XRPL conditional escrow that pays a vendor for a specific listed need. Funds release only after the invoice and proof of delivery check out, and they are refundable to the donor if that never happens. Charities never receive or hold the funds, and VeriChar never touches funds or holds keys or fulfillments.
 
-> **Status: XRPL Testnet prototype.** No real donations, no Mainnet funds. Mainnet is disabled in source (the fail-closed `NETWORK` switch in `backend/src/config.js` defaults to `testnet`, rejects any unknown value, and refuses `NETWORK=mainnet` unless `MAINNET_ENABLED=true` is also set; `XRPL_WS_URL` must be on the active network's allowlist, and the product "doors" in `backend/src/compliance.js` are closed). The public site's giving flow is a simulation. **No independent security audit has been completed yet.** Scope packet: [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md).
+**Status:** In development on XRPL Testnet (mainnet release gated on final readiness checks). Details: [MAINNET_READINESS.md](./MAINNET_READINESS.md) · Audit scope: [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md).
 
 ---
 
@@ -378,7 +380,7 @@ Apache License 2.0. See [LICENSE](./LICENSE).
 ## Links
 
 - Founder: Brianne Salato — Founder & Architect
-- Site: [verichar.net](https://verichar.net) · Enterprise: [verichar.net/enterprise](https://verichar.net/enterprise)
+- Site: [verichar.net](https://verichar.net) · [Enterprise](https://verichar.net/enterprise) · [Charity](https://verichar.net/charity) · [Vendor](https://verichar.net/vendor) · [Donors](https://verichar.net/donate) · [Whitepaper](https://verichar.net/verichar-whitepaper.html)
 - X: [@VeriCharOnChain](https://x.com/VeriCharOnChain)
 - Contact: VeriChar@proton.me · vericharonchain@outlook.com
 - XRPL documentation: [xrpl.org](https://xrpl.org)
