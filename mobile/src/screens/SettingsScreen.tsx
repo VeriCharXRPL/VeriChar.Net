@@ -3,8 +3,8 @@ import { Body, Button, FOOTER_LINE, Title, Workspace } from '../ui/kit.tsx';
 import { isVaultOpen, lockVault } from '../crypto/vault.ts';
 import { sessions } from '../state/sessions.ts';
 
-/** S1: lock, sign out, switch role, manage security on the web. Shows no tokens, hashes or coordinates. */
-export function SettingsScreen({ role, onBack, onSignOut }: { role: 'charity' | 'vendor'; onBack: () => void; onSignOut: () => void }) {
+/** S1: lock, sign out, switch role, manage security on the web, delete the account. Shows no tokens, hashes or coordinates. */
+export function SettingsScreen({ role, onBack, onSignOut, onDeleteAccount }: { role: 'charity' | 'vendor'; onBack: () => void; onSignOut: () => void; onDeleteAccount?: () => void }) {
   const acct = sessions.account(); const portal = sessions.portal();
   const t = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—');
   return (
@@ -15,6 +15,7 @@ export function SettingsScreen({ role, onBack, onSignOut }: { role: 'charity' | 
       {role === 'charity' ? <Button label={isVaultOpen() ? 'Lock now' : 'Locked'} kind="ghost" disabled={!isVaultOpen()} onPress={() => { lockVault(); onBack(); }} /> : null}
       <Button label="Manage passcode and 2-step on verichar.net" kind="ghost" onPress={() => { void Linking.openURL('https://verichar.net/account'); }} />
       <Button label="Sign out and switch role" kind="danger" onPress={onSignOut} />
+      {acct && onDeleteAccount ? <Button label="Delete account" kind="ghost" hint="Erases your VeriChar account for good" onPress={onDeleteAccount} /> : null}
       <Body muted>{FOOTER_LINE}</Body>
     </Workspace>
   );

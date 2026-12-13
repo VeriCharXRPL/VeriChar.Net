@@ -10,7 +10,9 @@ import type { ApiClient, VendorGift } from '../../api/client.ts';
 import { Body, Button, Field, Note, Row, Title, Workspace } from '../../ui/kit.tsx';
 import { theme } from '../../ui/theme.ts';
 import { say } from '../../ui/copy.ts';
-import { dollars } from '../../ui/money.ts';
+import { toggleReveal } from '../../ui/money.ts';
+import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
+import { findVendorFocus } from '../../notifications/notificationIntent.ts';
 import { loadItem, saveItem } from '../../storage/sessionStore.ts';
 import { useSigner } from '../../flows/signer.tsx';
 import { linkAccount } from '../../flows/linkAccount.ts';
@@ -22,13 +24,14 @@ type Tab = 'needs' | 'waiting' | 'confirmed' | 'done';
 const TAB_OF: Record<string, Tab> = { waiting_for_delivery_proof: 'needs', waiting_for_charity_confirmation: 'waiting', waiting_for_charity_half: 'confirmed', ready: 'confirmed', released: 'done', refunded: 'done', disputed: 'done' };
 const STATE_COPY: Record<string, string> = { waiting_for_delivery_proof: 'Needs proof', waiting_for_charity_confirmation: 'Charity is checking', waiting_for_charity_half: 'Charity confirmed', ready: 'Ready for your release engine', released: 'Paid out', refunded: 'Refunded to donor', disputed: 'Charity reported a problem' };
 
-export function VendorOrders({ api, onProof, onSettings }: { api: ApiClient; onProof: (g: VendorGift, address: string) => void; onSettings: () => void }) {
+export function VendorOrders({ api, onProof, onSettings, focusId = null, onFocusHandled }: { api: ApiClient; onProof: (g: VendorGift, address: string) => void; onSettings: () => void; focusId?: string | null; onFocusHandled?: () => void }) {
   const [address, setAddress] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [gifts, setGifts] = useState<VendorGift[] | null>(null);
   const [tab, setTab] = useState<Tab>('needs');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [revealed, setRevealed] = useState<string | null>(null);
   const signer = useSigner();
   useEffect(() => {
     void api.getSecurity().then(async (s) => {
@@ -50,6 +53,15 @@ export function VendorOrders({ api, onProof, onSettings }: { api: ApiClient; onP
     if (!address) return;
     try { setGifts((await api.releaseQueue(address)).gifts); setErr(null); } catch (e) { setErr(say(e)); }
   }, [api, address]);
+  // A tapped push (resolved after sign-in): show its order; open Proof only if it still needs proof.
+  useEffect(() => {
+    if (!focusId || !gifts || !address) return;
+    onFocusHandled?.();
+    const f = findVendorFocus(gifts, focusId);
+    if (!f) return;
+    setTab(TAB_OF[f.item.release.state] ?? 'done');
+    if (f.open) onProof(f.item, address);
+  }, [focusId, gifts, address]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); if (!address) return undefined; const t = setInterval(() => { void load(); }, 30_000); return () => clearInterval(t); }, [load, address]);
 
   if (!address) {
@@ -77,12 +89,13 @@ export function VendorOrders({ api, onProof, onSettings }: { api: ApiClient; onP
         style={{ maxHeight: 260 }} data={shown} keyExtractor={(g, i) => (g.gift.escrowId ?? '') + i}
         onRefresh={() => { void load(); }} refreshing={false}
         ListEmptyComponent={gifts ? <Body muted>No orders here yet.</Body> : <Body muted>Loading…</Body>}
-        renderItem={({ item }) => (
+        renderItem={({ item, index }) => { const key = (item.gift.escrowId ?? '') + index; const src = [item.need as Record<string, unknown> | null | undefined]; return (
           <Pressable accessibilityRole="button" style={st.row} onPress={() => (item.release.state === 'waiting_for_delivery_proof' ? onProof(item, address) : undefined)}>
-            <Text style={st.main}>{dollars(item.gift as never, item as never)} · {STATE_COPY[item.release.state] ?? 'In progress'}</Text>
+            <Text style={st.main}><AmountText sources={src} open={revealed === key} onToggle={() => setRevealed((o) => toggleReveal(o, key))} /> · {STATE_COPY[item.release.state] ?? 'In progress'}</Text>
+            <AmountReveal sources={src} open={revealed === key} style={st.reveal} />
             <Text style={st.sub}>{item.release.state === 'ready' ? 'Charity confirmed. Your release engine (or Release now on a computer) sends your payout from your own Xaman account.' : 'Tap to open'}</Text>
           </Pressable>
-        )}
+        ); }}
       />
     </Workspace>
   );
@@ -91,4 +104,5 @@ const st = StyleSheet.create({
   row: { minHeight: 56, paddingVertical: 10, borderBottomWidth: 1, borderColor: theme.line, justifyContent: 'center' },
   main: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 15 },
   sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13 },
+  reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 13 },
 });
