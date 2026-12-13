@@ -305,6 +305,16 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
    <p class="mono" id="who"></p>
    <dl class="stat"><dt>Signing account</dt><dd id="stLink"></dd><dt>Passcode</dt><dd id="stPass"></dd><dt>2-step verification</dt><dd id="stTwo"></dd><dt>Key vault</dt><dd id="stVault"></dd></dl>
    <div class="msg ok" id="done" hidden>Account security is complete for this tab. Sensitive actions on the Charity Portal, vendor page and enterprise portal will work in this tab for 30 minutes.</div>
+   <details class="drawer" id="contactResetBox" hidden><summary>Lost your passcode?</summary>
+    <p class="note">Your account signs in with your email or phone and has no signing account linked yet, so you can reset it here. Resetting <b>erases</b> this account’s encrypted key vault, passcode, 2-step verification and recovery codes, and signs out every session. Your email or phone sign-in stays the same, so you can set a new passcode and 2-step verification afterwards. Keys in the erased vault are gone for good (VeriChar never had them): gifts locked to them can only be refunded to the donor after their refund window.</p>
+    <div id="contactResetCodeRow" hidden>
+     <p class="note" id="contactResetCodeNote">Because 2-step verification is on, enter one of your recovery codes. Each recovery code works once.</p>
+     <label>Recovery code<input id="contactResetCode" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="contactResetConfirm"> I understand this erases my vault and cannot be undone</label>
+    <div class="btns"><button class="btn" type="button" id="contactResetBtn">Reset my account</button></div>
+    <div id="contactResetMsg" aria-live="polite"></div>
+   </details>
   </section>
 
   <section class="card">
@@ -411,6 +421,6 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-69EWXOb0jCBGQxSyM+WaoYOM82Xe/Nnvifyot1R3+ouNAjz1ex0rF9YrEJk5atl8"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-hzpnzo12oAyCQ2uvPUFjknR9AyE22gldRI00cLtOIiLq34VYxOdxreK9n3/GTxfT"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-/ZKcHBUCtEBV6B/lxbJeLTom4XkCzsGX9VgRetZDLcj7buFzwrk18sZ86Qc90VVi"></script>
 </body>
 </html>
