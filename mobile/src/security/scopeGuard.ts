@@ -44,6 +44,7 @@ const COMMON: readonly Rule[] = [
   r('POST', '/v1/account/signin/challenge'), r('POST', '/v1/account/signin/finish'), r('POST', '/v1/account/session/logout'),
   r('GET', '/v1/account/security'), r('GET', '/v1/account/passcode/kdf'), r('POST', '/v1/account/passcode/verify'),
   r('POST', '/v1/account/2fa/send'), r('POST', '/v1/account/2fa/verify'),
+  r('POST', '/v1/account/delete'),
   r('GET', '/v1/mobile/devices'), r('POST', '/v1/mobile/devices'), r('DELETE', `/v1/mobile/devices/${U}`),
 ];
 const CHARITY: readonly Rule[] = [

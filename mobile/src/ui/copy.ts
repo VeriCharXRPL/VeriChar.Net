@@ -76,6 +76,10 @@ const COPY: Record<string, string> = {
   testnet_unavailable: 'Testnet is not answering right now. Try again in a minute.',
   delivery_unavailable: 'VeriChar is not answering right now. Try again in a minute.',
   network: "You're offline. Nothing was sent.",
+  delete_confirmation_required: 'Type DELETE to confirm.',
+  passcode_confirmation_required: 'Enter your passcode to confirm.',
+  confirmation_required: 'Type DELETE to confirm.',
+  delete_failed: 'Your account was not deleted. Try again.',
 };
 export function plain(code: string | undefined | null): string {
   return (code && COPY[code]) || 'Something went wrong. Nothing was sent. Try again.';
