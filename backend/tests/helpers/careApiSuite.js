@@ -177,7 +177,8 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
         screenSamExclusions: async () => ({ loaded: true, nameHits: [], ueiHits: [] }),
         screenLeie: (q) => leieIndex.screen(q),
       }),
-      careEnv: { CARE_VOUCHERS_TESTNET: 'enabled' },
+      // Dentistry has its own door (VeriCare BL-3): the dental fixtures below need both flags.
+      careEnv: { CARE_VOUCHERS_TESTNET: 'enabled', VERICARE_DENTAL_TESTNET: 'enabled' },
       ...o,
     });
     await new Promise((resolve) => s.listen(0, '127.0.0.1', resolve));
@@ -341,6 +342,38 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const view = await call('GET', '/v1/reviewer/clinicians/' + clinicianId, { headers: reviewer });
     assert.equal(view.body.screening.nppes.outcome, 'clear');
     assert.doesNotMatch(JSON.stringify(view.body), /D-12345/, 'license numbers stay sealed');
+  });
+
+  it('BL-3: CARE_VOUCHERS_TESTNET alone cannot create a dental block or enable the dental category; every other category is unaffected', async () => {
+    const clinicalOnly = await makeServer({ careEnv: { CARE_VOUCHERS_TESTNET: 'enabled' } });
+    const dentalOnly = await makeServer({ careEnv: { VERICARE_DENTAL_TESTNET: 'enabled' } });
+    try {
+      const cfg = await jsonCall(clinicalOnly.base, 'GET', '/v1/care/config');
+      assert.deepEqual([cfg.status, cfg.body.open], [200, true]);
+      assert.deepEqual(Object.fromEntries(cfg.body.categories.map((c) => [c.code, c.enabled])), {
+        pediatric_dental_exam: false, vision_screening_exam: true, eyeglasses_pair: true, primary_care_visit: true, nutrition_consult: true, behavioral_health_session: false,
+      });
+      const full = await call('GET', '/v1/care/config');
+      assert.equal(full.body.categories.find((c) => c.code === 'pediatric_dental_exam').enabled, true, 'both flags: dental enabled');
+      const ids = await call('POST', '/v1/care/voucher-ids', asCharity({ body: { count: 3 } }));
+      assert.equal(ids.status, 201, JSON.stringify(ids.body));
+      const codes = ids.body.voucherIds.map(() => care.newVoucherCode());
+      const vouchers = ids.body.voucherIds.map((voucherId, i) => ({ voucherId, commitment: care.commitmentFor(voucherId, codes[i]) }));
+      const body = (serviceCategory) => ({ clinicianId, serviceCategory, serviceState: 'TX', unitPriceXrp: '10', capUsdCentsPerVoucher: 15000, listingExpiresAt: new Date(clock + 20 * DAY).toISOString(), cancelAfterDays: 30, vouchers, issuedAt: ids.body.issuedAt, idsToken: ids.body.idsToken });
+      const headers = { 'x-verichar-account-session': charityFull.token };
+      const dental = await jsonCall(clinicalOnly.base, 'POST', '/v1/care/blocks', { body: body('pediatric_dental_exam'), token: walletToken, headers });
+      assert.deepEqual([dental.status, dental.body.error], [503, 'dental_care_disabled'], 'the Clinical door alone must not create a dental block');
+      const vision = await jsonCall(clinicalOnly.base, 'POST', '/v1/care/blocks', { body: body('vision_screening_exam'), token: walletToken, headers });
+      assert.notEqual(vision.body.error, 'dental_care_disabled', 'a non-dental category never meets the dental door');
+      const closed = await jsonCall(dentalOnly.base, 'GET', '/v1/care/config');
+      assert.deepEqual([closed.status, closed.body.open, closed.body.closedReason], [200, false, 'care_vouchers_disabled'], 'the dental flag alone does not open the care-voucher routes');
+      assert.deepEqual(closed.body.categories.filter((c) => c.enabled).map((c) => c.code), [], 'no category is enabled while the care-voucher door is closed');
+      const dentalRoute = await jsonCall(dentalOnly.base, 'POST', '/v1/care/blocks', { body: body('pediatric_dental_exam'), token: walletToken, headers });
+      assert.deepEqual([dentalRoute.status, dentalRoute.body.error], [503, 'care_vouchers_disabled']);
+    } finally {
+      await new Promise((resolve) => clinicalOnly.server.close(resolve));
+      await new Promise((resolve) => dentalOnly.server.close(resolve));
+    }
   });
 
   it('charity block: server-made UUIDv4 ids, browser commitments only, fixed public text, closed categories, ceilings, related party', async () => {
