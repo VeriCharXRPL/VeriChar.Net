@@ -54,6 +54,8 @@ const PORTAL_PROOF_DOMAINS = Object.freeze(['verichar.net', 'www.verichar.net'])
 
 const RIPPLE_EPOCH_UNIX = 946684800;
 const MAX_XRP_DROPS = 100000000000000000n; // 10^17 drops: the entire XRP supply
+// M6: a need's dollar invoice total, in cents (migration 023 CHECK): $0.01 .. $100,000,000.00.
+const MAX_USD_CENTS = 10_000_000_000;
 const MAX_QUANTITY = 1_000_000;
 const MIN_CANCEL_AFTER_DAYS = 1;
 const MAX_CANCEL_AFTER_DAYS = 365; // matches donationRails.MAX_CANCEL_AFTER_SECONDS
@@ -64,6 +66,8 @@ const UINT32_MAX = 0xFFFFFFFF;
 const NEED_FIELDS = Object.freeze([
   'item', 'quantity', 'unitPriceXrp', 'currency', 'vendorName', 'vendorAddress',
   'vendorDestinationTag', 'description', 'listingExpiresAt', 'cancelAfterDays',
+  // M6: optional dollar invoice total, as dollars ("250", "250.5", 250.5) or whole cents (25050). Never both.
+  'amountUsd', 'amountUsdCents',
 ]);
 
 const CURRENCIES = Object.freeze({
@@ -208,6 +212,45 @@ function xrpToDropsBigInt(value, field) {
   return drops;
 }
 
+/**
+ * M6: the optional dollar invoice total in whole cents, or null when none was entered.
+ * Dollars: a string or number with at most 2 decimals; cents: a safe integer. Both must be > 0 and
+ * <= MAX_USD_CENTS; negative, zero, NaN, Infinity, 3+ decimals and exponent forms are rejected.
+ */
+function usdCentsFromInput(input) {
+  const blank = (v) => v === undefined || v === null || v === '';
+  if (!blank(input.amountUsd) && !blank(input.amountUsdCents)) fail('invalid_amount_usd', 'amountUsd');
+  if (!blank(input.amountUsdCents)) {
+    const c = input.amountUsdCents;
+    if (!Number.isSafeInteger(c) || c < 1 || c > MAX_USD_CENTS) fail('invalid_amount_usd', 'amountUsdCents');
+    return c;
+  }
+  if (blank(input.amountUsd)) return null;
+  const v = input.amountUsd;
+  let s;
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v) || v <= 0) fail('invalid_amount_usd', 'amountUsd');
+    s = String(v);
+  } else if (typeof v === 'string') {
+    s = v.trim();
+  } else {
+    fail('invalid_amount_usd', 'amountUsd');
+  }
+  const m = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(s);
+  if (!m) fail('invalid_amount_usd', 'amountUsd');
+  const cents = Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0'));
+  if (!Number.isSafeInteger(cents) || cents < 1 || cents > MAX_USD_CENTS) fail('invalid_amount_usd', 'amountUsd');
+  return cents;
+}
+
+/** "250.00" from 25000 cents; null stays null (never a made-up amount). */
+function usdCentsToString(cents) {
+  if (cents === null || cents === undefined) return null;
+  const c = Number(cents);
+  if (!Number.isSafeInteger(c) || c < 1) return null;
+  return Math.floor(c / 100) + '.' + String(c % 100).padStart(2, '0');
+}
+
 function dropsToXrpString(drops) {
   const d = BigInt(drops);
   const whole = d / 1_000_000n;
@@ -238,6 +281,7 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) fail('invalid_quantity', 'quantity');
 
   const unitPriceDrops = xrpToDropsBigInt(input.unitPriceXrp, 'unitPriceXrp');
+  const amountUsdCents = usdCentsFromInput(input);
   const totalDrops = unitPriceDrops * BigInt(quantity);
   if (totalDrops > MAX_XRP_DROPS) fail('invalid_amount', 'unitPriceXrp');
 
@@ -278,6 +322,7 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
     quantity,
     unitPriceDrops: unitPriceDrops.toString(),
     totalDrops: totalDrops.toString(),
+    amountUsdCents,
     currency,
     vendorName,
     vendorAddress,
@@ -332,6 +377,9 @@ function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {})
     unitPriceDrops: record.unitPriceDrops,
     totalXrp: dropsToXrpString(record.totalDrops),
     totalDrops: record.totalDrops,
+    // M6: the charity's stored dollar invoice total ("250.00"), or null: never converted from XRP.
+    amountUsd: usdCentsToString(record.amountUsdCents),
+    amountUsdCents: record.amountUsdCents == null ? null : Number(record.amountUsdCents),
     currency: record.currency,
     destinationTag: record.destinationTag,
     destinationTagSource: record.destinationTagSource || 'assigned',
@@ -372,6 +420,7 @@ module.exports = {
   MAX_OPEN_NEEDS,
   MAX_QUANTITY,
   MAX_XRP_DROPS,
+  MAX_USD_CENTS,
   NEED_FIELDS,
   UINT32_MAX,
   PORTAL_PROOF_DOMAINS,
@@ -392,6 +441,8 @@ module.exports = {
   sameHex,
   toClassicAddress,
   unlinkableMarker,
+  usdCentsFromInput,
+  usdCentsToString,
   validateNeedInput,
   walletLinkHash,
   walletLinkHashForApplication,

@@ -102,6 +102,8 @@ function createDeliveryRoutes({
   vendorPortalUrl = 'https://verichar.net/vendor',
   charityPortalUrl = 'https://verichar.net/charity',
   accountGate = null,
+  // Mobile push outbox (mobilePushApi.js createMobilePushNotifier): enqueue only, never sends inline, never throws.
+  pushNotifier = null,
 }) {
   const ledgerReads = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
@@ -375,6 +377,11 @@ function createDeliveryRoutes({
         closeLedgerIndex: Number.isInteger(outcome.ledgerIndex) ? outcome.ledgerIndex : null,
       }, now());
       const current = closed || (await deliveryStore.getEscrow(escrow.id));
+      if (pushNotifier && closed && outcome.state === 'released') {
+        await pushNotifier.notify({ eventType: 'escrow_release_confirmed', resourceId: escrow.id, role: 'vendor', address: escrow.destination });
+        const confirmed = proofs.find((p) => p.status === 'confirmed');
+        if (confirmed) await pushNotifier.notify({ eventType: 'escrow_release_confirmed', resourceId: escrow.id, role: 'charity', address: confirmed.receiverAddress });
+      }
       return sendJson(response, 200, { network: NETWORK, escrow: delivery.presentEscrow(current), changed: Boolean(closed) });
     }
     return sendJson(response, 200, {
@@ -561,6 +568,7 @@ function createDeliveryRoutes({
     if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) return sendJson(response, 409, { error: 'signature_request_used' });
     const result = await deliveryStore.activateProof(record.proofId, signature, nowMs);
     if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    if (pushNotifier) await pushNotifier.notify({ eventType: 'charity_confirmation_requested', resourceId: result.id, role: 'charity', address: result.receiverAddress });
     return sendJson(response, 200, { network: NETWORK, proof: delivery.presentProof(result, { nowMs }) });
   }
 
@@ -781,6 +789,9 @@ function createDeliveryRoutes({
       releasePackage: pkg,
     }, nowMs);
     if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    if (pushNotifier && escrow) {
+      await pushNotifier.notify({ eventType: decision === 'confirm' ? 'vendor_delivery_confirmed' : 'vendor_delivery_disputed', resourceId: proof.id, role: 'vendor', address: escrow.destination });
+    }
     const need = await portalStore.getNeed(proof.needId);
     return sendJson(response, 200, {
       network: NETWORK,

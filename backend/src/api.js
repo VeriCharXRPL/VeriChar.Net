@@ -78,6 +78,8 @@ const enterpriseTrail = require('./enterpriseTrail');
 const { createDefaultDonorStore } = require('./donorStore');
 const { createAccountSecurityRoutes } = require('./accountSecurityApi');
 const { createDefaultAccountSecurityStore } = require('./accountSecurityStore');
+const { createDefaultMobilePushStore } = require('./mobilePushStore');
+const { createMobilePushNotifier, createMobilePushRoutes } = require('./mobilePushApi');
 const { createSmsSender } = require('./accountSecurity');
 const { createDefaultScreeningGate } = require('./screeningGate');
 const { createDeliveryLedger } = require('./deliveryLedger');
@@ -413,6 +415,9 @@ function createApiServer({
   deliveryLedger = createDeliveryLedger({ openClient: openTestnetClient }),
   donorStore = createDefaultDonorStore(process.env),
   accountSecurityStore = createDefaultAccountSecurityStore(process.env),
+  // Mobile Companion M3: push devices + generic outbox (Testnet only; MOBILE_PUSH_ENABLED=true; direct APNs / FCM worker).
+  mobilePushStore = createDefaultMobilePushStore(process.env, { getSession: (tokenHash) => accountSecurityStore.getSession(tokenHash) }),
+  mobilePushEnv = process.env,
   smsSender = createSmsSender(process.env),
   // Mandatory passcode + 2FA on browser key / release steps: on when ACCOUNT_SECURITY_ENFORCED=true
   // (render.yaml pins it) and always on Mainnet.
@@ -444,8 +449,13 @@ function createApiServer({
       : getApplicationDataKey(applicationDataKey === undefined ? process.env.APPLICATION_DATA_KEY : applicationDataKey);
   } catch { accountDataKey = null; }
   const handleAccount = createAccountSecurityRoutes({
-    sendJson, readBody, store: accountSecurityStore, applicationDataKey: accountDataKey, emailSender, smsSender, xamanClient, now,
+    sendJson, readBody, store: accountSecurityStore, applicationDataKey: accountDataKey, emailSender, smsSender, xamanClient, now, pushDevices: mobilePushStore,
     production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+  });
+  const pushNotifier = createMobilePushNotifier({ store: mobilePushStore, accountStore: accountSecurityStore, env: mobilePushEnv, network: NETWORK, now });
+  const handleMobile = createMobilePushRoutes({
+    sendJson, readBody, store: mobilePushStore, accountRoutes: handleAccount, notifier: pushNotifier, applicationDataKey: accountDataKey,
+    env: mobilePushEnv, network: NETWORK, now,
   });
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
@@ -481,6 +491,7 @@ function createApiServer({
     vendorPortalUrl: siblingPortalUrl(portalUrl, 'vendor'),
     charityPortalUrl: portalUrl,
     accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession },
+    pushNotifier,
   });
   const handleDonor = createDonorRoutes({
     sendJson,
@@ -593,7 +604,8 @@ function createApiServer({
   async function handleRequest(request, response) {
     const url = new URL(request.url, 'http://localhost');
     const origin = request.headers.origin;
-    if (origin && corsOrigins.includes(origin)) {
+    // /v1/mobile/* is for the native companion app only: no CORS allow headers, so no web page can call it.
+    if (origin && corsOrigins.includes(origin) && !url.pathname.startsWith('/v1/mobile/')) {
       response.setHeader('access-control-allow-origin', origin);
       response.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, OPTIONS');
       response.setHeader('access-control-allow-headers', 'authorization, content-type, x-verichar-account-session');
@@ -669,6 +681,11 @@ function createApiServer({
     // optional for donors), zero-knowledge key vault.
     if (url.pathname.startsWith('/v1/account/')) {
       if (await handleAccount(request, response, url)) return undefined;
+    }
+
+    // Mobile companion push devices (Testnet, charity + vendor, generic text only): mobilePushApi.js.
+    if (url.pathname.startsWith('/v1/mobile/')) {
+      if (await handleMobile(request, response, url)) return undefined;
     }
 
     // Charity Portal (Testnet): wallet sign-in, sessions, and itemized needs (charityPortalApi.js).
