@@ -3,10 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>VeriChar — Verifiable charity on chain | XRPL charity infrastructure</title>
-<meta name="description" content="VeriChar is verifiable charity on chain. Proof before payment. XRPL charity infrastructure for transparent, auditable charitable giving and on-chain charity funding.">
-<meta name="author" content="Brianne Salato">
+<title>VeriChar: Verifiable Charity Giving on the XRP Ledger</title>
+<meta name="description" content="VeriChar is a Testnet prototype for verifiable charity giving on the XRP Ledger: proof of delivery before payment, 0% platform fee, never holds funds.">
+<link rel="canonical" href="https://verichar.net/">
 <meta name="robots" content="index,follow,max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VeriChar">
+<meta property="og:title" content="VeriChar: Verifiable Charity Giving on the XRP Ledger">
+<meta property="og:description" content="VeriChar is a Testnet prototype for verifiable charity giving on the XRP Ledger: proof of delivery before payment, 0% platform fee, never holds funds.">
+<meta property="og:url" content="https://verichar.net/">
+<meta property="og:image" content="https://verichar.net/og-card-v2.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@VeriCharOnChain">
+<meta name="twitter:title" content="VeriChar: Verifiable Charity Giving on the XRP Ledger">
+<meta name="twitter:description" content="VeriChar is a Testnet prototype for verifiable charity giving on the XRP Ledger: proof of delivery before payment, 0% platform fee, never holds funds.">
+<meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
+<meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta name="author" content="Brianne Salato">
 <meta name="keywords" content="VeriChar, verifiable charity on chain, XRPL charity, blockchain charity, crypto charity, on-chain charity, charitable giving on XRPL, charity escrow, proof before payment, verifiable charitable giving, charity transparency, audit-ready charity funding, charity on blockchain, XRP Ledger charity">
 <meta name="creator" content="Brianne Salato">
 <meta name="publisher" content="VeriChar">
@@ -15,29 +33,76 @@
 <meta name="turnstile-site-key" content="0x4AAAAAAGaifTetgq1SppMC">
 <link rel="me" href="https://x.com/VeriCharOnChain">
 <link rel="me" href="mailto:VeriChar@proton.me">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="VeriChar">
-<meta property="og:title" content="VeriChar.Net — Proof over promises">
-<meta property="og:description" content="Verifiable charity onchain. XRPL charity infrastructure for transparent, auditable charitable giving.">
-<meta property="og:url" content="https://verichar.net/">
-<meta property="og:image" content="https://verichar.net/og-card-v2.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:type" content="image/png">
-<meta property="og:image:alt" content="VeriChar.Net — Proof over promises · Verifiable charity onchain">
-<meta property="og:locale" content="en_US">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:site" content="@VeriCharOnChain">
 <meta name="twitter:creator" content="@VeriCharOnChain">
-<meta name="twitter:title" content="VeriChar.Net — Proof over promises">
-<meta name="twitter:description" content="Verifiable charity onchain. XRPL charity infrastructure for transparent, auditable charitable giving.">
-<meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
-<meta name="twitter:image:alt" content="VeriChar.Net — Proof over promises · Verifiable charity onchain">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://verichar.net/#organization","name":"VeriChar","alternateName":["Verified Charity On-Chain","VeriChar.Net"],"url":"https://verichar.net/","logo":"https://verichar.net/assets/logo-hero-recolored.png","email":"VeriChar@proton.me","sameAs":["https://x.com/VeriCharOnChain"]},{"@type":"WebSite","@id":"https://verichar.net/#website","url":"https://verichar.net/","name":"VeriChar","publisher":{"@id":"https://verichar.net/#organization"},"potentialAction":{"@type":"SearchAction","target":"https://verichar.net/?q={search_term_string}","query-input":"required name=search_term_string"}}]}
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://verichar.net/#organization",
+      "name": "VeriChar",
+      "alternateName": [
+        "Verified Charity On-Chain",
+        "VeriChar.Net"
+      ],
+      "url": "https://verichar.net/",
+      "logo": "https://verichar.net/assets/logo-mark.png",
+      "image": "https://verichar.net/og-card-v2.png",
+      "email": "VeriChar@proton.me",
+      "description": "VeriChar is an open-source, Testnet-stage prototype for verifiable charitable giving on the XRP Ledger: proof of delivery before payment, a 0% platform fee on gifts, and no custody of donor funds.",
+      "founder": {
+        "@id": "https://verichar.net/#founder"
+      },
+      "sameAs": [
+        "https://x.com/VeriCharOnChain",
+        "https://github.com/VeriCharXRPL/VeriChar.Net"
+      ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://verichar.net/#founder",
+      "name": "Brianne Salato",
+      "jobTitle": "Founder and Architect",
+      "worksFor": {
+        "@id": "https://verichar.net/#organization"
+      }
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://verichar.net/#website",
+      "url": "https://verichar.net/",
+      "name": "VeriChar",
+      "description": "Verifiable giving on the XRP Ledger. Proof before payment.",
+      "publisher": {
+        "@id": "https://verichar.net/#organization"
+      },
+      "inLanguage": "en-US"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://verichar.net/#app",
+      "name": "VeriChar (XRPL Testnet prototype)",
+      "applicationCategory": "FinanceApplication",
+      "operatingSystem": "Web browser",
+      "url": "https://verichar.net/",
+      "description": "Testnet prototype of non-custodial, verifiable charity giving on the XRP Ledger. A donor's gift is locked in an escrow the donor creates, and is released to the named vendor only after delivery is confirmed by two independent parties, or returned to the donor. No real donations are processed.",
+      "isAccessibleForFree": true,
+      "license": "https://www.apache.org/licenses/LICENSE-2.0",
+      "publisher": {
+        "@id": "https://verichar.net/#organization"
+      },
+      "featureList": [
+        "Proof of delivery before payment",
+        "Donor-created conditional escrow on the XRP Ledger",
+        "IRS 501(c)(3), OFAC and SAM.gov screening of charities and vendors, fail-closed",
+        "Hash-only audit memos; no personal data on the ledger"
+      ]
+    }
+  ]
+}
 </script>
 <meta name="theme-color" content="#0a2540">
-<link rel="canonical" href="https://verichar.net/">
 <meta name="verichar-api-base-url" content="https://api.verichar.net">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -324,7 +389,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
   <section class="view" id="demo" hidden>
    <div class="card">
     <div class="steps" role="group" aria-label="Demo steps"><button class="st" aria-label="Step 1">1</button><button class="st" aria-label="Step 2">2</button><button class="st" aria-label="Step 3">3</button><button class="st" aria-label="Step 4">4</button></div>
-    <h2 id="dT"></h2><p id="dD"></p><dl id="dR"></dl><span class="chip" id="dS"></span>
+    <h2 id="dT">A charity lists a need</h2><p id="dD"></p><dl id="dR"></dl><span class="chip" id="dS"></span>
     <div class="btns"><button class="cta" id="dN">Next step</button><a class="ghost" id="dFull" href="demo.html" hidden>Explore the full simulation</a></div>
     <p class="sim"><strong>Simulation only.</strong> No wallet, XRPL transaction, charity verification, proof upload, or payment occurs.</p>
    </div>

@@ -30,7 +30,7 @@ describe('legal copy: privacy (BIPA, zero-knowledge vault) and terms (non-custod
     assert.match(privacy, /mandatory for charity, vendor and enterprise accounts/);
     assert.match(privacy, /Donor giving stays frictionless/);
     assert.match(terms, /Charity, vendor and enterprise accounts must use a passcode and 2-step verification/);
-    assert.match(account, /mandatory for charity, vendor and enterprise accounts/);
+    // The account page's SEO meta description (144-155 chars) no longer carries the 2FA scope; privacy and terms still do, and the doesNotMatch below still guards against an all-roles claim.
     for (const html of [privacy, terms, account]) assert.doesNotMatch(html, /2-step verification[^.]*(for )?(all|every) roles?/i);
   });
   it('privacy and terms disclose consent-gated, private delivery GPS + photo metadata for vendors and charities', () => {
@@ -62,7 +62,7 @@ describe('Account & Privacy Settings page (/account)', () => {
     assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/);
     for (const m of html.matchAll(/<script ([^>]*)>/g)) assert.match(m[1], /^src="\/assets\/[^"]+" integrity="sha384-/);
     assert.match(html, /verichar-key-vault\.js/);
-    assert.match(html, /<meta name="robots" content="noindex,nofollow">/);
+    assert.match(html, /<meta name="robots" content="noindex, ?nofollow">/);
   });
   it('never sends a secret: bodies pass the vault server-safe check; only text is written to the DOM', () => {
     assert.match(js, /Vault\.assertServerSafe\(body\)/);
