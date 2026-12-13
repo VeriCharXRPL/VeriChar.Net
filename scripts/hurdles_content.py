@@ -2,7 +2,7 @@
 """Single source of truth for HURDLES_AND_ANSWERS.md and hurdles.html.
 
 Every answer below is grounded in this repository (white paper, DONATION_RAILS.md,
-MAINNET_READINESS.md, LEGAL_COUNSEL_OUTREACH_PACKET.md, ORACLE_PARTNER_SELECTION_RUBRIC.md,
+MAINNET_READINESS.md, LEGAL_COUNSEL_OUTREACH_PACKET.md, archive/ORACLE_PARTNER_SELECTION_RUBRIC.md,
 backend source and tests). Edit the text here, then run scripts/build-hurdles-page.py.
 
 Link tokens: {{doc:FILE.md}} resolves to the published copy on the site (or the GitHub
@@ -233,7 +233,7 @@ The tradeoff is that while an escrow is open, the money is committed. Nobody, in
 
 The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.""",
     "open": "Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional independent delivery oracles for large enterprise vendors are a roadmap item. No oracle partner is engaged or claimed.",
-    "sources": ["{{doc:ORACLE_PARTNER_SELECTION_RUBRIC.md}}", "{{doc:KEY_CEREMONY_PROTOCOL.md}}", "{{doc:INCIDENT_RESPONSE_RUNBOOK.md}}"],
+    "sources": ["{{doc:KEY_CEREMONY_PROTOCOL.md}}", "{{doc:INCIDENT_RESPONSE_RUNBOOK.md}}"],
    },
    {
     "id": "price-volatility",

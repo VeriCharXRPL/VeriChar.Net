@@ -287,7 +287,7 @@ The vendor proves delivery with a live photo and live GPS location taken at drop
 
 **What is still open.** Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional independent delivery oracles for large enterprise vendors are a roadmap item. No oracle partner is engaged or claimed.
 
-*Where to check:* [Oracle partner selection rubric](ORACLE_PARTNER_SELECTION_RUBRIC.md), [Key ceremony protocol](KEY_CEREMONY_PROTOCOL.md), [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md)
+*Where to check:* [Key ceremony protocol](KEY_CEREMONY_PROTOCOL.md), [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md)
 
 <a id="price-volatility"></a>
 ### What if XRP's price moves while the money is locked?
