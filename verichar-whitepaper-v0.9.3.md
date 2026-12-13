@@ -10,7 +10,7 @@
 **Brianne Salato**  
 Founder & Architect, VeriChar.Net
 
-Brianne Salato founded and built VeriChar as a solo founder to develop practical XRPL infrastructure for accountable charitable giving. Her work focuses on clear fund flows, defined release conditions, and evidence that can be reviewed. VeriChar is a working prototype, and this paper distinguishes the intended model from what is currently live.
+Brianne Salato founded and built VeriChar as a solo founder to develop practical XRPL infrastructure for accountable charitable giving. Her work focuses on clear fund flows, defined release conditions, and evidence that can be reviewed. VeriChar is built and tested on XRPL Testnet, and this paper distinguishes the intended model from what is currently live.
 
 **Version 0.9.3 (Draft)** · November 21, 2026 · updated December 5, 2026  
 [verichar.net](https://verichar.net) · [VeriChar@proton.me](mailto:VeriChar@proton.me) · X: [@VeriCharOnChain](https://x.com/VeriCharOnChain)
@@ -34,11 +34,11 @@ The 0.9.1 → 0.9.2 changes (test count, the published draft Privacy Policy and 
 
 The backend test suite at this `main` tip, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test`, reports **462/462 tests passing** (107 suites) as of December 5, 2026, including live XRP Ledger Testnet checks.
 
-As of December 5, 2026, the Testnet helpers described in this paper — hash-only audit memos, 2-of-2 double-oracle multisig release, zero-custody fulfillment sealing, public-registry credential issue and revoke, DepositAuth and Permissioned Domain gating, permissionless `EscrowCancel`, wallet-ownership proof, two-tier vendor verification, and non-custodial donation rails — have been built and verified on XRP Ledger Testnet. Application intake with encrypted Postgres storage and Cloudflare Turnstile is configured in production. A Privacy Policy and Terms of Use are published as drafts pending legal review. The public site and demonstration remain simulations. All four product doors stay closed. While `NETWORK` is `testnet` (the default), Mainnet API paths return `404 network_unavailable`. No endpoint accepts or returns a signing seed. No personal data or secrets are written on-chain or committed to git. See [Implementation & XRPL Testnet Verification Status](#implementation--xrpl-testnet-verification-status-december-5-2026) below, and [section 8](#8-anticipated-objections-and-answers) for the hard questions a reviewer is likely to ask and the status of each answer.
+As of December 5, 2026, the Testnet helpers described in this paper — hash-only audit memos, 2-of-2 double-oracle multisig release, zero-custody fulfillment sealing, public-registry credential issue and revoke, DepositAuth and Permissioned Domain gating, permissionless `EscrowCancel`, wallet-ownership proof, two-tier vendor verification, and non-custodial donation rails — have been built and verified on XRP Ledger Testnet. Application intake with encrypted Postgres storage and Cloudflare Turnstile is configured in production. A Privacy Policy and Terms of Use are published as drafts pending legal review. The public site and demonstration do not accept donations. All four product doors stay closed. While `NETWORK` is `testnet` (the default), Mainnet API paths return `404 network_unavailable`. No endpoint accepts or returns a signing seed. No personal data or secrets are written on-chain or committed to git. See [Implementation & XRPL Testnet Verification Status](#implementation--xrpl-testnet-verification-status-december-5-2026) below, and [section 8](#8-anticipated-objections-and-answers) for the hard questions a reviewer is likely to ask and the status of each answer.
 
 **December 2026 documentation sync (Plan v8 and XRPL corrections).** This copy of v0.9.3 adds the Plan v8 release model, corrects the `EscrowFinish` fee formula, the `CancelAfter` rule, and who can submit `EscrowCancel`, discloses that XRPL network fees are destroyed by the protocol, and refreshes Mainnet amendment and RLUSD issuer status as read from the live ledger on December 11, 2026. It adds no Mainnet, partnership, or legal claim. A follow-up sync documents the December 2026 security hardening pass (Account & Privacy Settings with a passcode and 2-step verification, mandatory for charity, vendor, and enterprise accounts and not required for donors to give; the zero-knowledge key vault; hybrid post-quantum share wrapping; wallet-signed release keys; per-page CSP and SRI; the Mainnet startup gate; and fail-closed screening), all on Testnet, and the locked delivery-to-release flow, marking which parts are built.
 
-VeriChar remains a **working prototype**. The public website and demonstration are **simulations**. No real donations or Mainnet funds are processed. This paper invents no customers, live traction, partnerships, or Mainnet launch.
+VeriChar is **in development** on XRPL Testnet. The public website and demonstration do not accept donations. No real donations or Mainnet funds are processed. This paper invents no customers, live traction, partnerships, or Mainnet launch.
 
 **This document is not legal, financial, tax, or investment advice.** A qualified tax attorney must review the final structure before any claim of deductibility on real funds.
 
@@ -46,7 +46,7 @@ VeriChar remains a **working prototype**. The public website and demonstration a
 
 ## Implementation & XRPL Testnet Verification Status (December 5, 2026)
 
-This section records what has been built and verified as of December 5, 2026, grounded in this repository. It does not claim a live giving product, a Mainnet deployment, a legal determination, or any partnership. The public website and demonstration remain simulations. No real donations are accepted.
+This section records what has been built and verified as of December 5, 2026, grounded in this repository. It does not claim a live giving product, a Mainnet deployment, a legal determination, or any partnership. The public website and demonstration do not accept donations. No real donations are accepted.
 The work is implemented as Testnet helpers, read-only APIs, and automated tests in this repository. `backend/src/config.js` uses one fail-closed `NETWORK` switch: `NETWORK` defaults to `testnet`, rejects unknown values, and refuses `NETWORK=mainnet` unless `MAINNET_ENABLED=true` is also set; the WebSocket URL must be on the active network's allowlist (`assertNetworkUrl`). The four product doors in `backend/src/compliance.js` — accepting donations, marking a charity verified as a product action, issuing tax receipts, and submitting ledger transactions as a product — remain closed in source and return `403 compliance_closed`. Opening one requires an edit to that file after counsel, not an environment variable. While `NETWORK` is `testnet`, every Mainnet API path returns `404 network_unavailable`. No endpoint accepts or returns a signing seed; `POST /v1/networks/testnet/credentials` returns `405`.
 
 ### Mainnet readiness checklist
@@ -187,7 +187,7 @@ The short public statement of protocol-enforced settlement is published at [http
 
 ### What is still not live
 
-The public giving flow is a simulation. Waitlist and organization application intake is configured in production (encrypted Postgres and Cloudflare Turnstile), but it does not accept donations. Separately, the Testnet donor page can create a Xaman sign request for a donor's own `EscrowCreate` (Testnet XRP has no value); the donor signs in Xaman and Xaman submits from the donor's app. VeriChar never signs or submits. The Privacy Policy and Terms of Use pages are published as drafts pending legal review. Reviewer "verified" status is an internal review decision, not an IRS certification. The API does not accept donations, issue tax receipts, or take signing seeds. Mainnet remains unavailable. Token escrow is not implemented. No vendor, on-ramp, oracle, or institutional partnership is claimed. Open design questions — including charity device-key recovery, dispute and return handling, issued-token escrow once the issuer flag allows it, minimum gift size, and tax-counsel review — remain listed in the appendix.
+The public giving flow does not accept donations yet. Waitlist and organization application intake is configured in production (encrypted Postgres and Cloudflare Turnstile), but it does not accept donations. Separately, the Testnet donor page can create a Xaman sign request for a donor's own `EscrowCreate` (Testnet XRP has no value); the donor signs in Xaman and Xaman submits from the donor's app. VeriChar never signs or submits. The Privacy Policy and Terms of Use pages are published as drafts pending legal review. Reviewer "verified" status is an internal review decision, not an IRS certification. The API does not accept donations, issue tax receipts, or take signing seeds. Mainnet remains unavailable. Token escrow is not implemented. No vendor, on-ramp, oracle, or institutional partnership is claimed. Open design questions — including charity device-key recovery, dispute and return handling, issued-token escrow once the issuer flag allows it, minimum gift size, and tax-counsel review — remain listed in the appendix.
 
 ---
 
@@ -312,11 +312,11 @@ An `EscrowFinish` that carries a fulfillment costs at least 330 drops plus 10 dr
 
 ### Verification layer
 
-Application-level dual check: the vendor's signed delivery proof and metadata (itemized invoice and delivery evidence, as SHA-256 fingerprints) and the charity's confirmation on its verified device. Only when both are verified does the vault open and `EscrowFinish` go out automatically. The public product remains a simulation; the escrow flow has passed Testnet.
+Application-level dual check: the vendor's signed delivery proof and metadata (itemized invoice and delivery evidence, as SHA-256 fingerprints) and the charity's confirmation on its verified device. Only when both are verified does the vault open and `EscrowFinish` go out automatically. The public product is not live yet; the escrow flow has passed Testnet.
 
 ### Application layer
 
-Donor experience, charity need-listing portal, waitlist intake, and the Corporate & Enterprise Analytics Portal. VeriChar's software can display status, package evidence, help a donor construct an unsigned escrow transaction, and help a corporation model giving rules and export proof bundles. It cannot sign, release, or cancel on anyone's behalf. The public giving experience remains a simulation until productized settlement is ready.
+Donor experience, charity need-listing portal, waitlist intake, and the Corporate & Enterprise Analytics Portal. VeriChar's software can display status, package evidence, help a donor construct an unsigned escrow transaction, and help a corporation model giving rules and export proof bundles. It cannot sign, release, or cancel on anyone's behalf. The public giving experience stays closed until productized settlement is ready.
 
 ### Token / RLUSD path
 
@@ -395,7 +395,7 @@ Anyone who looks hard at charity on a blockchain asks the same questions. This s
 Each answer carries one of four labels:
 
 - **Addressed by design.** The mechanism is built into the architecture and has been exercised on XRP Ledger Testnet or is a published design rule.
-- **Path defined, waiting on an external party.** The path is written down. The next step needs someone outside VeriChar: an auditor, an oracle partner, Ripple, an on-ramp, or a vendor.
+- **Path defined, waiting on an external party.** The path is written down. The next step needs someone outside VeriChar: an auditor, a vendor or charity pilot partner, Ripple, an on-ramp, or a vendor.
 - **Open, under legal review.** This is a legal question. VeriChar makes no claim until qualified counsel has answered it in writing.
 - **Open design question.** Not decided yet. VeriChar says so rather than guessing.
 
@@ -409,7 +409,7 @@ Each answer carries one of four labels:
 | Doesn't item-by-item giving hurt overhead funding? | Addressed by design | VeriChar complements unrestricted giving. Organizational needs with a vendor and invoice are in scope. Payroll is not. |
 | Money transmitter or custodian? | Open, under legal review | Designed so VeriChar holds no funds, keys, or release secrets. No legal opinion yet. |
 | Fake charities and sanctions? | Path defined, waiting on an external party | Fail-closed IRS-registry and OFAC checks are built. The production schedule and counsel review of it are pending. |
-| Oracles, collusion, and compromised keys? | Path defined, waiting on an external party | Plan v8 splits the release key 2-of-2 between the vendor and the charity's verified device; that code runs on Testnet only. Vendor-charity collusion remains a residual risk. No vendor is engaged and no key ceremony has been performed. |
+| Oracles, collusion, and compromised keys? | Path defined, waiting on an external party | Plan v8 splits the release key 2-of-2 between the vendor and the charity's verified device; that code runs on Testnet only. Under Plan v8 the need's vendor and its verified charity are the two oracles. Vendor-charity collusion remains a residual risk. The remaining step is sign-off on a real-world proof-of-delivery pilot with at least one verified charity and one vendor; no vendor is engaged and no key ceremony has been performed. |
 | Price moves while funds are locked? | Path defined, waiting on an external party | XRP escrow today. RLUSD escrow waits on Ripple enabling trust-line locking, which was off on December 11, 2026. |
 | Live? Audited? Scale? | Path defined, waiting on an external party | Testnet only. 8 of 34 readiness gates verified, 26 pending. No audit started. No vendor relationship claimed. |
 
@@ -421,12 +421,12 @@ Each answer carries one of four labels:
 
 ## 9. Roadmap (high level)
 
-1. **Done (Testnet, through December 5, 2026):** native conditional escrow; hash-only `verichar/*` audit memos (schema v1); 2-of-2 double-oracle multisig and AES-256-GCM + GF(256) fulfillment sealing; public-registry XLS-70 credential issue and revoke; DepositAuth / DepositPreauth / Permissioned Domain gating; permissionless `EscrowCancel`; wallet-ownership proof; two-tier vendor verification; non-custodial donation rails (unsigned Xaman payloads and Testnet path finding); API hardening, OFAC SDN sync, and monitoring watchdogs; encrypted waitlist intake with Turnstile in production; the Corporate & Enterprise Analytics Portal; the Architectural Statement; and published draft Privacy Policy and Terms of Use (pending legal review). The public giving flow remains a simulation, and all four product doors remain closed.
+1. **Done (Testnet, through December 5, 2026):** native conditional escrow; hash-only `verichar/*` audit memos (schema v1); 2-of-2 double-oracle multisig and AES-256-GCM + GF(256) fulfillment sealing; public-registry XLS-70 credential issue and revoke; DepositAuth / DepositPreauth / Permissioned Domain gating; permissionless `EscrowCancel`; wallet-ownership proof; two-tier vendor verification; non-custodial donation rails (unsigned Xaman payloads and Testnet path finding); API hardening, OFAC SDN sync, and monitoring watchdogs; encrypted waitlist intake with Turnstile in production; the Corporate & Enterprise Analytics Portal; the Architectural Statement; and published draft Privacy Policy and Terms of Use (pending legal review). The public giving flow is not live yet, and all four product doors remain closed.
 2. Plan v8 on Testnet: donor-side condition and vault sealing, the vendor and charity-device key halves, and automatic release after vendor proof and charity confirmation. Then a first vendor integration (for example, a retailer whose order and delivery data is already digitized). No vendor relationship is claimed today.
 3. Missing confirmation, returns, and dispute handling in the release path.
 4. Exportable audit packages for live gifts, suitable for substantiation (portal JSON / CSV exports exist today against schema and sandbox or imported data, not against live donations).
 5. Legal, tax, and regulatory review of the completed non-custodial design, plus the remaining Mainnet readiness sign-offs (audit, pentest, key ceremony, privacy, sanctions cadence, production monitoring, founder sign-off).
-6. Controlled productization beyond simulation, including token escrow after the RLUSD issuer enables Allow Trust Line Locking and after issuer-flag checks and tests.
+6. Controlled productization toward launch, including token escrow after the RLUSD issuer enables Allow Trust Line Locking and after issuer-flag checks and tests.
 7. Further enterprise tooling (including employee matching) and, only after a safety track record and audit and legal sign-off, Yield for Good.
 
 ---

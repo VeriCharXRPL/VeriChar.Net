@@ -8,7 +8,7 @@ Brianne Salato — Founder and Architect, VeriChar.Net · December 5, 2026 · Dr
 
 Anyone who looks hard at charity on a blockchain asks the same questions. This page states each one fairly and answers it from what VeriChar's code, tests, and documents actually show. Every answer carries a status label, so you can see what is built, what is waiting on someone else, and what is still open.
 
-> **VeriChar is a Testnet prototype.** The public giving experience is a simulation. No real donations or Mainnet funds are processed, and all four product doors (accept donations, mark a charity verified, issue tax receipts, submit ledger transactions) are closed in the code. This page is **not legal, tax, financial, or investment advice.**
+> **VeriChar is in development on XRPL Testnet.** No real donations or Mainnet funds are processed, and all four product doors (accept donations, mark a charity verified, issue tax receipts, submit ledger transactions) are closed in the code. This page is **not legal, tax, financial, or investment advice.**
 
 ## The short version
 
@@ -192,7 +192,7 @@ The posture VeriChar asks counsel to test is that of a software provider whose u
 
 **The concern.** States regulate who may solicit gifts for charity, and some treat businesses that promote a charity's cause as fundraisers or commercial co-venturers, even without taking a fee.
 
-That is an open legal question, starting with Illinois (the Solicitation for Charity Act, 225 ILCS 460, and the Charitable Trust Act, 760 ILCS 55) and then other states. VeriChar charges a 0% platform fee and never holds donated principal, but it does not assume that settles the registration question. Today the giving flow is a simulation and no real gift is solicited or accepted.
+That is an open legal question, starting with Illinois (the Solicitation for Charity Act, 225 ILCS 460, and the Charitable Trust Act, 760 ILCS 55) and then other states. VeriChar charges a 0% platform fee and never holds donated principal, but it does not assume that settles the registration question. Today no real gift is solicited or accepted.
 
 **What is still open.** Counsel has not reviewed this. Which states to analyze first, and what would trigger registration, are in the packet prepared for counsel.
 
@@ -283,7 +283,7 @@ The tradeoff is that while an escrow is open, the money is committed. Nobody, in
 
 Under Plan v8 the two parties who confirm a delivery are the people closest to it: the vendor who delivers and the charity that receives. There is no shared release account and no release-condition pool. Each need keeps its own escrow, gift tag (`DestinationTag`), and refund date (`CancelAfter`). The donor's own browser creates each gift's release condition and seals the fulfillment automatically into the vault, and the key that opens it is split in two (2-of-2): one half for the need's vendor, one half for the charity. VeriChar never holds a fulfillment, a readable key half, or any funds.
 
-The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.
+The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. If a device is lost, or you want to use the web, the key stays encrypted in the account vault, so you sign in on the new device or in a browser and unlock it with biometrics or the vault passcode (see [If a device is lost, or you want to use the web](MAINNET_READINESS.md#if-a-device-is-lost-or-you-want-to-use-the-web)). One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.
 
 **What is still open.** Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional independent delivery oracles for large enterprise vendors are a roadmap item. No oracle partner is engaged or claimed.
 
@@ -340,7 +340,7 @@ Donors, charities, and vendors pay a **0% platform fee**. Only the network fee a
 
 **The concern.** Many blockchain projects describe products that do not exist yet. People need to know what is real.
 
-No. VeriChar is a working prototype on the XRP Ledger **Testnet**. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Every Mainnet API path answers `404 network_unavailable`, and the four product doors (accept a donation, mark a charity verified, issue a tax receipt, submit a ledger transaction) are closed in the code.
+No. VeriChar runs on the XRP Ledger **Testnet**. No real donations or Mainnet funds are processed. Every Mainnet API path answers `404 network_unavailable`, and the four product doors (accept a donation, mark a charity verified, issue a tax receipt, submit a ledger transaction) are closed in the code.
 
 The readiness checklist has 34 gates: 24 Core Goods gates and ten Phase 2 Care Voucher counsel gates. **8 of 34 are verified and 26 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, the own-oracle pilot, healthcare counsel for the care-voucher design, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.
 
