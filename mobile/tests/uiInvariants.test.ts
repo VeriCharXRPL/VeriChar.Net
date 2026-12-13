@@ -42,9 +42,12 @@ test('theme: colors are exactly the live web tokens (charity.html :root)', () =>
   assert.equal(theme.font.heading, 'Newsreader_500Medium'); assert.equal(theme.font.body, 'InstrumentSans_400Regular');
 });
 
+import { LOGO_MARK_BASE64 } from '../src/assets/logoMark.ts';
+
 test('brand: the app logo is the web logo-mark.png, byte for byte', () => {
-  const h = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex');
-  assert.equal(h(join(root, 'assets', 'logo-mark.png')), h(join(root, '..', 'assets', 'logo-mark.png')));
+  const webHash = createHash('sha256').update(readFileSync(join(root, '..', 'assets', 'logo-mark.png'))).digest('hex');
+  const appHash = createHash('sha256').update(Buffer.from(LOGO_MARK_BASE64, 'base64')).digest('hex');
+  assert.equal(appHash, webHash);
 });
 
 test('touch targets >= 44 pt and the Testnet badge is on every workspace header', () => {
