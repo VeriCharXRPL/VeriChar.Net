@@ -20,7 +20,20 @@ describe('compliance gates', () => {
       issueTaxReceipt: false,
       submitLedgerTransaction: false,
       mainnet: false,
+      careVouchers: false,
     });
+  });
+
+  it('care vouchers: closed in source, closed on Mainnet, Testnet only behind CARE_VOUCHERS_TESTNET=enabled; behavioral health closed everywhere', () => {
+    const { careVouchersDoor, CARE_CATEGORY_DOORS, assertMayOperateCareVouchers } = require('../src/compliance');
+    assert.throws(() => assertMayOperateCareVouchers(), ComplianceClosed);
+    assert.deepEqual(careVouchersDoor({ network: 'mainnet', env: { CARE_VOUCHERS_TESTNET: 'enabled' } }), { open: false, status: 403, error: 'compliance_closed' });
+    assert.deepEqual(careVouchersDoor({ network: 'devnet', env: { CARE_VOUCHERS_TESTNET: 'enabled' } }), { open: false, status: 403, error: 'compliance_closed' });
+    assert.deepEqual(careVouchersDoor({ network: 'testnet', env: {} }), { open: false, status: 503, error: 'care_vouchers_disabled' });
+    assert.deepEqual(careVouchersDoor({ network: 'testnet', env: { CARE_VOUCHERS_TESTNET: 'true' } }).open, false, 'only the exact value opens it');
+    assert.deepEqual(careVouchersDoor({ network: 'testnet', env: { CARE_VOUCHERS_TESTNET: 'enabled' } }), { open: true });
+    assert.deepEqual(CARE_CATEGORY_DOORS, { behavioral_health_session: false });
+    assert.ok(Object.isFrozen(CARE_CATEGORY_DOORS));
   });
 
   it('refuses donations, verification, tax receipts, ledger writes, and Mainnet', () => {

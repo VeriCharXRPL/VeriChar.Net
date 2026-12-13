@@ -85,6 +85,40 @@ const MAINNET_GATES = Object.freeze([
     'Privacy review (GDPR / CCPA): data map, retention, notices; confirm nothing personal goes on-chain',
     'pending_signoff', 'Not obtained; no counsel has reviewed it. Data map drafted for counsel: PRIVACY_DATA_MAP.md (every Postgres table, AES-256-GCM encryption with APPLICATION_DATA_KEY, hash-only verichar/* memos, sub-processors, retention, DSAR procedure). Requires a privacy review by counsel.'),
 
+  // Phase 2 care vouchers (Licensed Medical Professionals portal): licensed-counsel sign-offs
+  // from /workspace/verichar-medical-portal-security-legal-spec.md §5.3. Each fails closed
+  // (pending_signoff) and compliance.js keeps CLOSED.careVouchers false until all are verified.
+  gate('hipaa_non_ba_opinion', 'legal_compliance',
+    'Care vouchers: HIPAA opinion that VeriChar is neither a covered entity nor a business associate (zero-PHI voucher design, SSA 1179 not relied on, FTC Health Breach Notification Rule)',
+    'pending_signoff', 'Not obtained. Code guardrails built (Testnet): zero-PHI schema and 3-layer PHI rejection in backend/src/careGuard.js and backend/migrations/017_medical_care_vouchers.sql. Requires healthcare-privacy counsel\'s written opinion.'),
+  gate('state_health_privacy_opinion', 'legal_compliance',
+    'Care vouchers: state consumer-health-data review (WA My Health My Data Act RCW 19.373, CA CMIA, similar laws; sensitive categories such as behavioral health)',
+    'pending_signoff', 'Not obtained. Behavioral health stays closed in source (compliance.js CARE_CATEGORY_DOORS); care routes refuse photos, uploads and location. Requires healthcare-privacy counsel.'),
+  gate('aks_ekra_stark_opinion', 'legal_compliance',
+    'Care vouchers: Anti-Kickback Statute, beneficiary-inducement CMP, EKRA, and Stark review, including the final category list and per-category caps',
+    'pending_signoff', 'Not obtained. Closed category enum and Testnet placeholder ceilings in backend/src/careVouchers.js and migration 017 (care_voucher_blocks_category_ceiling); 0% fee; mandatory no-other-payer certification. Requires healthcare-regulatory counsel.'),
+  gate('cpom_fee_splitting_survey', 'legal_compliance',
+    'Care vouchers: corporate practice of medicine and fee-splitting survey for launch states',
+    'pending_signoff', 'Not obtained. VeriChar takes 0% and sets no clinical rules or prices. Requires a state-by-state counsel survey.'),
+  gate('irc170_care_voucher_opinion', 'legal_compliance',
+    'Care vouchers: IRC 170 charitable-class / anti-earmarking design, donor-to-clinician escrow at charity direction, conditional-gift timing, acknowledgment wording',
+    'pending_signoff', 'Not obtained. Capacity blocks are funded before any beneficiary is chosen; the charity assigns vouchers offline; related-party gifts are refused. Requires exempt-organization tax counsel.'),
+  gate('charity_solicitation_platform_review', 'legal_compliance',
+    'Care vouchers: state charitable-solicitation and fundraising-platform review (for example IL 225 ILCS 460, CA Gov. Code 12599.9)',
+    'pending_signoff', 'Not obtained. Requires nonprofit-regulation counsel.'),
+  gate('offramp_partner_msb_review', 'legal_compliance',
+    'Care vouchers: off-ramp partner licensing review (bank_offramp default is the clinician\'s own licensed provider; no VeriChar revenue share)',
+    'pending_signoff', 'Not obtained. VeriChar holds no funds, fiat or keys; the payout preference changes nothing on the ledger. Requires fintech / MSB counsel.'),
+  gate('tax_info_reporting_opinion', 'legal_compliance',
+    'Care vouchers: information-reporting opinion (1099-NEC / 1099-K / 1099-DA) for clinician service income paid by donor escrows',
+    'pending_signoff', 'Not obtained. VeriChar issues no tax forms (compliance.js issueTaxReceipt closed). Requires tax counsel.'),
+  gate('clinician_credentialing_policy', 'legal_compliance',
+    'Care vouchers: clinician credentialing policy (state-board primary-source lookups, aggregator equivalence, LEIE name-match review, record retention)',
+    'pending_signoff', 'Not obtained. Fail-closed screening built (Testnet): HHS-OIG LEIE, CMS NPPES API v2.1, primary-source license expiry, OFAC, SAM.gov in backend/src/screeningGate.js createCareScreeningGate and backend/src/careScreening.js. Requires healthcare-compliance counsel sign-off.'),
+  gate('care_terms_privacy_copy', 'legal_compliance',
+    'Care vouchers: final privacy and terms copy, the fixed clinician attestation text (no double billing, no related party), and the charity beneficiary-criteria template',
+    'pending_signoff', 'Not obtained. Draft attestation text in backend/src/careVouchers.js (CERTIFICATIONS). Requires healthcare and privacy counsel.'),
+
   // Operational / oracle.
   gate('live_intake_database_turnstile', 'operational_oracle',
     'Live database with encrypted application intake and Cloudflare Turnstile in production',
@@ -99,6 +133,30 @@ const MAINNET_GATES = Object.freeze([
     'Founder sign-off by Brianne Salato after every other gate is closed',
     'pending_signoff', 'Given last, in writing, only after all other gates are verified.'),
 ]);
+
+/** The ten counsel sign-offs that keep Phase 2 care vouchers closed for production (spec §5.3). */
+const CARE_COUNSEL_GATE_IDS = Object.freeze([
+  'hipaa_non_ba_opinion', 'state_health_privacy_opinion', 'aks_ekra_stark_opinion', 'cpom_fee_splitting_survey',
+  'irc170_care_voucher_opinion', 'charity_solicitation_platform_review', 'offramp_partner_msb_review',
+  'tax_info_reporting_opinion', 'clinician_credentialing_policy', 'care_terms_privacy_copy',
+]);
+
+/**
+ * Care-voucher production readiness. Fails closed: a missing, malformed, or unverified counsel
+ * gate keeps care vouchers closed, and even with every gate verified compliance.js
+ * CLOSED.careVouchers stays false until the founder edits it.
+ */
+function evaluateCareVoucherReadiness({ gates = MAINNET_GATES } = {}) {
+  const list = Array.isArray(gates) ? gates : [];
+  const byId = new Map(list.filter((g) => isWellFormed(g)).map((g) => [g.id, g]));
+  const blockers = CARE_COUNSEL_GATE_IDS.filter((id) => !byId.has(id) || byId.get(id).status !== 'verified_testnet' || byId.get(id).category !== 'legal_compliance');
+  return {
+    ready_for_production: blockers.length === 0 && CLOSED.careVouchers === true,
+    compliance_care_vouchers_closed: CLOSED.careVouchers === false,
+    counsel_gates: CARE_COUNSEL_GATE_IDS.length,
+    blockers,
+  };
+}
 
 function isWellFormed(g) {
   return Boolean(g)
@@ -171,5 +229,7 @@ module.exports = {
   STATUSES,
   CATEGORIES,
   MAINNET_GATES,
+  CARE_COUNSEL_GATE_IDS,
   evaluateMainnetReadiness,
+  evaluateCareVoucherReadiness,
 };

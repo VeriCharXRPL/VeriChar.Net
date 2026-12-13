@@ -298,7 +298,7 @@ A vendor with a device-bound key can instead tap "Release now" on the vendor pag
 
 **What VeriChar does and does not do.** VeriChar's server never signs or submits a ledger transaction and never holds funds, keys, or fulfillments. With Xaman, the transaction is submitted by Xaman from the donor's app after the donor signs; the sign request itself is created with VeriChar's Xaman API key. The `compliance_closed` doors in `compliance.js` (accepting donations, submitting transactions) remain closed.
 
-Seeds: `statement:sign`, `wallet-proof:sign`, and `escrow:release` derive the key type from the seed itself (secp256k1 seeds, such as Xaman's, and ed25519 `sEd` seeds both work).
+Seeds: `statement:sign`, `wallet-proof:sign`, `care:sign` (the clinician's attestation or the charity's countersignature, Testnet care vouchers), and `escrow:release` derive the key type from the seed itself (secp256k1 seeds, such as Xaman's, and ed25519 `sEd` seeds both work).
 
 ### Account & Privacy Settings and the December 2026 security hardening (Testnet)
 

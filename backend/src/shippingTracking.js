@@ -26,10 +26,24 @@
  *   be within +/-300 seconds of the server clock. A signed request is accepted ONCE inside that
  *   window (replay key = SHA-256 of the signature header; see vendorStore.claimWebhookReplay).
  *   Without the secret, a timestamp, or a valid signature the hook is closed (fail closed).
+ * - Tracking numbers are ENCRYPTED AT REST (migrations/018_dv_tracking_encryption.sql). A parcel
+ *   number can locate a domestic-violence shelter through the carrier's public tracking page, so
+ *   Postgres never holds it in plaintext:
+ *     encKey   = HKDF-SHA-256(APPLICATION_DATA_KEY, salt "", info "verichar shipping tracking encryption v1")
+ *     indexKey = HKDF-SHA-256(APPLICATION_DATA_KEY, salt "", info "verichar shipping tracking blind index v1")
+ *     tracking_ciphertext / tracking_nonce / tracking_auth_tag = AES-256-GCM(encKey, 12-byte random
+ *       nonce, normalized number), with AAD "verichar/shipping-tracking/v1|<escrowId>|<carrier>" so a
+ *       ciphertext copied onto another gift or carrier fails authentication;
+ *     tracking_blind_index = HMAC-SHA-256(indexKey, "tracking:<carrier>:<normalized number>") hex,
+ *       deterministic, so the (carrier, blind index) unique index keeps one parcel per gift
+ *       (409 tracking_number_in_use) and carrier webhooks find their shipment without plaintext;
+ *     tracking_last4 = the last four characters, the only part a charity or funder ever sees.
+ *   Same HKDF-label convention as charityPortal.js / emailLogin.js; separate keys per purpose.
  */
 
-const { createHash, createHmac, timingSafeEqual } = require('node:crypto');
+const { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } = require('node:crypto');
 const { canonicalize } = require('./auditMemo');
+const { getApplicationDataKey } = require('./applicationData');
 
 const CARRIERS = Object.freeze(['ups', 'usps', 'fedex']);
 const CARRIER_LABELS = Object.freeze({ ups: 'UPS', usps: 'USPS', fedex: 'FedEx' });
@@ -183,6 +197,87 @@ function webhookReplayKey(signatureHeader) {
   return createHash('sha256').update(String(signatureHeader).trim().toLowerCase(), 'utf8').digest('hex');
 }
 
+// ---------- tracking-number encryption at rest (migration 018) ----------
+
+const TRACKING_ENC_INFO = 'verichar shipping tracking encryption v1';
+const TRACKING_INDEX_INFO = 'verichar shipping tracking blind index v1';
+const TRACKING_AAD_PREFIX = 'verichar/shipping-tracking/v1';
+const TRACKING_NONCE_BYTES = 12;
+const TRACKING_TAG_BYTES = 16;
+const BLIND_INDEX_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * Derive the tracking keys from APPLICATION_DATA_KEY (64 hex characters or a 32-byte Buffer).
+ * Throws when the key is missing or malformed (fail closed: no key, no tracking writes or reads).
+ * @returns {{ encKey: Buffer, indexKey: Buffer }}
+ */
+function deriveTrackingKeys(applicationDataKey) {
+  const master = Buffer.isBuffer(applicationDataKey) ? applicationDataKey : getApplicationDataKey(applicationDataKey);
+  if (master.length !== 32) throw new Error('APPLICATION_DATA_KEY must be 32 bytes encoded as 64 hexadecimal characters.');
+  return Object.freeze({
+    encKey: Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), TRACKING_ENC_INFO, 32)),
+    indexKey: Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), TRACKING_INDEX_INFO, 32)),
+  });
+}
+
+/** Normalize a carrier + tracking number the same way the API and the 016 index do. */
+function normalizeTrackingPair(carrier, trackingNumber) {
+  const c = typeof carrier === 'string' ? carrier.trim().toLowerCase() : '';
+  if (!CARRIERS.includes(c)) throw new ShippingError('invalid_carrier', 'Carrier must be ups, usps, or fedex.');
+  const n = normalizeTrackingNumber(trackingNumber);
+  if (!/^[0-9A-Z]{12,34}$/.test(n)) throw new ShippingError('invalid_tracking_number');
+  return { carrier: c, trackingNumber: n };
+}
+
+/** Deterministic keyed blind index (64 hex) for a (carrier, tracking number) pair. */
+function trackingBlindIndex(keys, carrier, trackingNumber) {
+  const p = normalizeTrackingPair(carrier, trackingNumber);
+  return createHmac('sha256', keys.indexKey).update(`tracking:${p.carrier}:${p.trackingNumber}`, 'utf8').digest('hex');
+}
+
+function trackingAad(escrowId, carrier) {
+  return Buffer.from(`${TRACKING_AAD_PREFIX}|${String(escrowId).toLowerCase()}|${carrier}`, 'utf8');
+}
+
+/** Last four characters of a normalized tracking number (what charities and funders see). */
+function trackingLast4(trackingNumber) {
+  return typeof trackingNumber === 'string' && trackingNumber.length > 4 ? trackingNumber.slice(-4) : null;
+}
+
+/**
+ * Seal a tracking number for storage, bound to its gift (escrow) and carrier.
+ * @returns {{ carrier, trackingNumber, ciphertext: Buffer, nonce: Buffer, authTag: Buffer, blindIndex: string, last4: string }}
+ */
+function sealTrackingNumber(keys, { escrowId, carrier, trackingNumber }) {
+  if (escrowId === undefined || escrowId === null || String(escrowId) === '') throw new Error('escrowId is required to seal a tracking number.');
+  const p = normalizeTrackingPair(carrier, trackingNumber);
+  const nonce = randomBytes(TRACKING_NONCE_BYTES);
+  const cipher = createCipheriv('aes-256-gcm', keys.encKey, nonce, { authTagLength: TRACKING_TAG_BYTES });
+  cipher.setAAD(trackingAad(escrowId, p.carrier));
+  const ciphertext = Buffer.concat([cipher.update(p.trackingNumber, 'utf8'), cipher.final()]);
+  return {
+    carrier: p.carrier,
+    trackingNumber: p.trackingNumber,
+    ciphertext,
+    nonce,
+    authTag: cipher.getAuthTag(),
+    blindIndex: trackingBlindIndex(keys, p.carrier, p.trackingNumber),
+    last4: trackingLast4(p.trackingNumber),
+  };
+}
+
+/** Open a sealed tracking number; throws if the ciphertext, AAD (gift / carrier), or key does not match. */
+function openTrackingNumber(keys, { escrowId, carrier, ciphertext, nonce, authTag }) {
+  if (!Buffer.isBuffer(ciphertext) || !Buffer.isBuffer(nonce) || nonce.length !== TRACKING_NONCE_BYTES
+    || !Buffer.isBuffer(authTag) || authTag.length !== TRACKING_TAG_BYTES) {
+    throw new Error('tracking_ciphertext_invalid');
+  }
+  const decipher = createDecipheriv('aes-256-gcm', keys.encKey, nonce, { authTagLength: TRACKING_TAG_BYTES });
+  decipher.setAAD(trackingAad(escrowId, String(carrier).toLowerCase()));
+  decipher.setAuthTag(authTag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+}
+
 /** The vendor's own view of its shipment (full tracking number and the carrier's public page). */
 function presentShipmentForVendor(s) {
   if (!s) return null;
@@ -211,7 +306,7 @@ function presentShipmentSummary(s) {
   return {
     carrier: s.carrier,
     carrierLabel: CARRIER_LABELS[s.carrier],
-    trackingNumberLast4: maskTracking(s.trackingNumber),
+    trackingNumberLast4: s.trackingLast4 ? `••••${s.trackingLast4}` : maskTracking(s.trackingNumber),
     status: s.status,
     statusLabel: STATUS_LABELS[s.status],
     carrierDeliveredAt: s.carrierDeliveredAt,
@@ -232,6 +327,15 @@ module.exports = {
   parseCarrierUpdate,
   transitionAllowed,
   maskTracking,
+  TRACKING_ENC_INFO,
+  TRACKING_INDEX_INFO,
+  BLIND_INDEX_RE,
+  deriveTrackingKeys,
+  normalizeTrackingPair,
+  trackingBlindIndex,
+  trackingLast4,
+  sealTrackingNumber,
+  openTrackingNumber,
   WEBHOOK_TOLERANCE_SECONDS,
   WEBHOOK_REPLAY_TTL_MS,
   parseWebhookTimestamp,

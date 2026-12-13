@@ -259,7 +259,7 @@ The fix is to keep the gift in RLUSD, Ripple's dollar stablecoin, for the whole 
     "status": "waiting",
     "answer": """No. VeriChar is a working prototype on the XRP Ledger **Testnet**. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Every Mainnet API path answers `404 network_unavailable`, and the four product doors (accept a donation, mark a charity verified, issue a tax receipt, submit a ledger transaction) are closed in the code.
 
-The readiness checklist has 19 gates. **8 are verified and 11 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, oracle partners, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.""",
+The readiness checklist has 29 gates: 19 core gates and ten Phase 2 care-voucher counsel gates. **8 are verified and 21 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, oracle partners, healthcare counsel for the care-voucher design, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.""",
     "open": "Every pending gate is listed by name in the readiness checklist.",
     "sources": ["{{doc:MAINNET_READINESS.md}}", "{{wp}}"],
    },
@@ -306,5 +306,5 @@ PAPER_ROWS = [
  ("Fake charities and sanctions?", "waiting", "Fail-closed IRS-registry and OFAC checks are built. The production schedule and counsel review of it are pending."),
  ("Oracles, collusion, and compromised keys?", "waiting", "2-of-2 with disabled master key and independence rules are built. No partner is engaged and no key ceremony has been performed."),
  ("Price moves while funds are locked?", "waiting", "XRP escrow today. RLUSD escrow waits on Ripple enabling trust-line locking, which was off on December 5, 2026."),
- ("Live? Audited? Scale?", "waiting", "Testnet only. 8 of 19 readiness gates verified, 11 pending. No audit started. No vendor relationship claimed."),
+ ("Live? Audited? Scale?", "waiting", "Testnet only. 8 of 29 readiness gates verified, 21 pending. No audit started. No vendor relationship claimed."),
 ]

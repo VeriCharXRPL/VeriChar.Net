@@ -51,12 +51,12 @@ The work is implemented as Testnet helpers, read-only APIs, and automated tests 
 
 ### Mainnet readiness checklist
 
-The same 19-gate list is documented in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) and served live at `GET /v1/mainnet/readiness` (`backend/src/mainnetReadiness.js`). A finished checklist does not switch anything on.
+The same 29-gate list (19 core gates plus the ten Phase 2 care-voucher counsel gates, added December 2026) is documented in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) and served live at `GET /v1/mainnet/readiness` (`backend/src/mainnetReadiness.js`). A finished checklist does not switch anything on.
 
 | Status | Count | Meaning |
 |---|---|---|
 | Verified | **8** | Seven technical XRPL gates proven by live Testnet tests, plus `live_intake_database_turnstile` verified as production configuration on November 30, 2026 (`GET https://api.verichar.net/v1/monitoring/status` reported `database: ok`, `application_data_key_valid: true`, and `turnstile_secret_key: true`; `verichar.net` serves Turnstile site key `0x4AAAAAAGaifTetgq1SppMC`). That last gate is a configuration check, not a privacy, legal, or security sign-off. |
-| Pending sign-off | **11** | Every legal, audit, key-ceremony, penetration-test, incident-response review, sanctions-cadence, privacy, production-monitoring, oracle-partner, and founder-sign-off gate. Code cannot give itself these sign-offs. |
+| Pending sign-off | **21** | Every legal, audit, key-ceremony, penetration-test, incident-response review, sanctions-cadence, privacy, production-monitoring, oracle-partner, and founder-sign-off gate (11), plus the ten Phase 2 care-voucher counsel gates. Code cannot give itself these sign-offs. |
 | Ready for Mainnet | **`false`** | Mainnet stays closed until every gate is closed: `config.js` needs `NETWORK=mainnet` plus `MAINNET_ENABLED=true`, `server.js` refuses to start on Mainnet unless this checklist reports ready, and the product doors in `compliance.js` open only through a reviewed source change. |
 
 Verified technical gates: `testnet_e2e_escrow`, `multisig_2of2_disable_master`, `zero_custody_fulfillment`, `deposit_auth_preauth`, `permissionless_escrow_cancel`, `two_tier_vendor_verification`, and `zero_signing_seed_endpoints`.
@@ -411,7 +411,7 @@ Each answer carries one of four labels:
 | Fake charities and sanctions? | Path defined, waiting on an external party | Fail-closed IRS-registry and OFAC checks are built. The production schedule and counsel review of it are pending. |
 | Oracles, collusion, and compromised keys? | Path defined, waiting on an external party | Plan v8 splits the release key 2-of-2 between the vendor and the charity's verified device; that code runs on Testnet only. Vendor-charity collusion remains a residual risk. No vendor is engaged and no key ceremony has been performed. |
 | Price moves while funds are locked? | Path defined, waiting on an external party | XRP escrow today. RLUSD escrow waits on Ripple enabling trust-line locking, which was off on December 11, 2026. |
-| Live? Audited? Scale? | Path defined, waiting on an external party | Testnet only. 8 of 19 readiness gates verified, 11 pending. No audit started. No vendor relationship claimed. |
+| Live? Audited? Scale? | Path defined, waiting on an external party | Testnet only. 8 of 29 readiness gates verified, 21 pending. No audit started. No vendor relationship claimed. |
 
 **Why vendors take part.** The vendor is the only party a gift can pay, and it is paid only after its own order and delivery data is complete and matches the escrow. The party with the most to gain from complete paperwork is the one that has to produce it. The money is locked on the public ledger before the vendor ships, there is no chargeback after release, and the platform fee is 0%. This is an incentive design, not a track record: no vendor has agreed to anything, and no vendor relationship is claimed.
 

@@ -7,9 +7,13 @@
  *    (success, error, 204 preflight, 429), set before any route runs. The API serves JSON
  *    only, so the Content-Security-Policy denies every resource type and every framing.
  * 2. createRateLimiter(): in-memory sliding-window (sliding log) limiter keyed by client
- *    IP. A general budget applies to every request and a stricter budget to every POST
- *    (intake, waitlist, wallet proof, Xaman payload, vendor verification). Over budget:
- *    429 rate_limited with Retry-After and X-RateLimit-* headers.
+ *    IP. A general budget applies to every request and a stricter MUTATION budget to every
+ *    state-changing method: POST (intake, waitlist, wallet proof, Xaman payload, vendor
+ *    verification), PUT and PATCH (for example the vendor profile), and DELETE. PUT / PATCH /
+ *    DELETE used to count only against the general read budget; they now share the same
+ *    mutation bucket as POST (one budget per client IP across all four methods). GET, HEAD,
+ *    and OPTIONS preflights use the general budget only. Over budget: 429 rate_limited with
+ *    Retry-After and X-RateLimit-* headers.
  * 3. jsonNestingDepth(raw): scans raw JSON text (strings and escapes respected) so a
  *    deeply nested body is refused with 400 invalid_json_depth before JSON.parse.
  *
@@ -37,6 +41,14 @@ const SECURITY_HEADERS = Object.freeze({
 });
 
 const MAX_JSON_DEPTH = 12;
+
+/** Methods that count against the stricter mutation budget (RATE_LIMIT_POST_PER_WINDOW). */
+const MUTATION_METHODS = Object.freeze(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/** True when an HTTP method changes state (case-insensitive; Node already upper-cases it). */
+function isMutationMethod(method) {
+  return typeof method === 'string' && MUTATION_METHODS.includes(method.toUpperCase());
+}
 
 const DEFAULT_RATE_LIMITS = Object.freeze({
   windowMs: 60_000,
@@ -185,9 +197,11 @@ function createRateLimiter({
       const ip = clientIp(request, ipHeader);
       const g = general.hit(ip, generalLimit);
       if (!g.allowed) return { ...g, bucket: 'general' };
-      if (request.method === 'POST') {
+      if (isMutationMethod(request.method)) {
+        // POST, PUT, PATCH, and DELETE share ONE mutation bucket per client IP, so switching
+        // methods cannot multiply the write budget.
         const p = posts.hit(ip, postLimit);
-        return { ...p, bucket: 'post' };
+        return { ...p, bucket: 'mutation' };
       }
       return { ...g, bucket: 'general' };
     },
@@ -210,6 +224,7 @@ function rateLimitHeaders(result) {
 module.exports = {
   SECURITY_HEADERS,
   MAX_JSON_DEPTH,
+  MUTATION_METHODS,
   DEFAULT_RATE_LIMITS,
   JsonDepthError,
   applySecurityHeaders,
@@ -218,5 +233,6 @@ module.exports = {
   createSlidingWindow,
   createRateLimiter,
   clientIp,
+  isMutationMethod,
   rateLimitHeaders,
 };

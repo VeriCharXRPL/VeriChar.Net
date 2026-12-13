@@ -9,18 +9,47 @@
  * - "delivered" is final: a later non-delivered scan is refused (conflict), a repeated
  *   "delivered" is idempotent and keeps the first carrier delivery time;
  * - nothing here touches escrows, proofs, or release state: a notification never releases;
- * - one (carrier, tracking number) belongs to ONE gift (migrations/016_shipping_hardening.sql):
+ * - one (carrier, tracking number) belongs to ONE gift (migrations/016_shipping_hardening.sql,
+ *   now enforced on the keyed blind index by migrations/018_dv_tracking_encryption.sql):
  *   attaching a pair another gift already holds answers { conflict: 'tracking_number_in_use' };
  *   re-attaching the same gift is unchanged;
  * - claimWebhookReplay accepts each signed carrier webhook once inside its replay window.
+ *
+ * DV shelter privacy (migration 018): tracking numbers are NEVER stored in plaintext. Both stores
+ * keep only AES-256-GCM ciphertext (bound to the gift and carrier), a deterministic HMAC-SHA-256
+ * blind index for uniqueness and carrier-webhook lookups, and the last four characters for the
+ * charity / funder masked display (see shippingTracking.js for the key derivation). The vendor's
+ * own view decrypts on read. Keys come from APPLICATION_DATA_KEY:
+ *   createPgVendorStore({ pool, applicationDataKey }) - applicationDataKey defaults to
+ *     process.env.APPLICATION_DATA_KEY, read on first tracking use; missing or malformed = every
+ *     tracking read / write throws (fail closed). Profiles and notifications need no key.
+ *   createMemoryVendorStore({ now, applicationDataKey }) - same, but with no valid env key it uses
+ *     a random per-store key (memory is ephemeral, so nothing is ever lost by that).
+ * Legacy rows written before 018 (plaintext tracking_number) are sealed in place by
+ * encryptLegacyTrackingNumbers(), which the Postgres store also runs once, automatically, before
+ * its first tracking read or write (see docs/VERICHAR_DB_MIGRATION_RUNBOOK.md).
  */
 
 const { Pool } = require('pg');
-const { randomUUID } = require('node:crypto');
-const { MAX_EVENTS } = require('./shippingTracking');
+const { randomBytes, randomUUID } = require('node:crypto');
+const {
+  MAX_EVENTS,
+  ShippingError,
+  deriveTrackingKeys,
+  normalizeTrackingPair,
+  trackingBlindIndex,
+  sealTrackingNumber,
+  openTrackingNumber,
+} = require('./shippingTracking');
 
+/** Legacy 016 index on the plaintext column (still guards any not-yet-sealed legacy row). */
 const TRACKING_UNIQUE_INDEX = 'delivery_shipping_tracking_carrier_tracking_uidx';
+/** 018 index: one (carrier, blind index) per gift, with zero plaintext. */
+const TRACKING_BLIND_UNIQUE_INDEX = 'delivery_shipping_tracking_carrier_blind_uidx';
+const TRACKING_UNIQUE_INDEXES = new Set([TRACKING_UNIQUE_INDEX, TRACKING_BLIND_UNIQUE_INDEX]);
 const MAX_MEMORY_REPLAY_KEYS = 10_000;
+const LEGACY_BATCH_SIZE = 200;
+const HEX_KEY_RE = /^[a-fA-F0-9]{64}$/;
 
 const iso = (value) => (value == null ? null : new Date(value).toISOString());
 
@@ -36,6 +65,16 @@ function mergeEvents(existing, incoming) {
   return all.slice(-MAX_EVENTS);
 }
 
+/** Normalize, or null when the pair can never match a stored shipment (bad carrier / number). */
+function normalizedOrNull(carrier, trackingNumber) {
+  try {
+    return normalizeTrackingPair(carrier, trackingNumber);
+  } catch (error) {
+    if (error instanceof ShippingError) return null;
+    throw error;
+  }
+}
+
 function profileFromRow(r) {
   return {
     catalog: r.catalog || [],
@@ -43,24 +82,6 @@ function profileFromRow(r) {
     websiteUrl: r.website_url || null,
     preferredPayoutMethod: r.preferred_payout_method,
     createdAt: iso(r.created_at),
-    updatedAt: iso(r.updated_at),
-  };
-}
-
-function shipmentFromRow(r) {
-  return {
-    id: r.id,
-    escrowId: r.escrow_id,
-    needId: r.need_id,
-    vendorAddress: r.vendor_address,
-    carrier: r.carrier,
-    trackingNumber: r.tracking_number,
-    status: r.status,
-    carrierDeliveredAt: iso(r.carrier_delivered_at),
-    events: r.carrier_events || [],
-    lastSource: r.last_source,
-    lastCheckedAt: iso(r.last_checked_at),
-    attachedAt: iso(r.attached_at),
     updatedAt: iso(r.updated_at),
   };
 }
@@ -79,12 +100,47 @@ function notificationFromRow(r) {
   };
 }
 
-function createMemoryVendorStore({ now = Date.now } = {}) {
+function createMemoryVendorStore({ now = Date.now, applicationDataKey } = {}) {
+  let keyInput = applicationDataKey;
+  if (keyInput === undefined) {
+    const envKey = process.env.APPLICATION_DATA_KEY;
+    keyInput = typeof envKey === 'string' && HEX_KEY_RE.test(envKey) ? envKey : randomBytes(32);
+  }
+  const keys = deriveTrackingKeys(keyInput);
   const profiles = new Map();
-  const shipments = new Map(); // by escrowId
+  const shipments = new Map(); // by escrowId; sealed records only (no plaintext tracking number)
   const notifications = new Map(); // by escrowId
   const replays = new Map(); // replay key -> expiry (ms); bounded and pruned on every claim
   const clone = (v) => (v == null ? null : JSON.parse(JSON.stringify(v)));
+  const sameCarrier = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+  /** Sealed memory record -> the shipment shape (decrypted for the caller, like the Postgres store). */
+  function toShipment(rec) {
+    if (!rec) return null;
+    return {
+      id: rec.id,
+      escrowId: rec.escrowId,
+      needId: rec.needId,
+      vendorAddress: rec.vendorAddress,
+      carrier: rec.carrier,
+      trackingNumber: openTrackingNumber(keys, {
+        escrowId: rec.escrowId,
+        carrier: rec.carrier,
+        ciphertext: rec.sealed.ciphertext,
+        nonce: rec.sealed.nonce,
+        authTag: rec.sealed.authTag,
+      }),
+      trackingLast4: rec.trackingLast4,
+      status: rec.status,
+      carrierDeliveredAt: rec.carrierDeliveredAt,
+      events: clone(rec.events),
+      lastSource: rec.lastSource,
+      lastCheckedAt: rec.lastCheckedAt,
+      attachedAt: rec.attachedAt,
+      updatedAt: rec.updatedAt,
+    };
+  }
+
   return {
     kind: 'memory',
     async getProfile(address) { return clone(profiles.get(address)); },
@@ -94,13 +150,16 @@ function createMemoryVendorStore({ now = Date.now } = {}) {
       profiles.set(address, stored);
       return clone(stored);
     },
-    async getShipment(escrowId) { return clone(shipments.get(escrowId)); },
+    async getShipment(escrowId) { return toShipment(shipments.get(escrowId)); },
     async listShipmentsForEscrows(ids) {
       const set = new Set(ids);
-      return [...shipments.values()].filter((s) => set.has(s.escrowId)).map(clone);
+      return [...shipments.values()].filter((s) => set.has(s.escrowId)).map(toShipment);
     },
     async findShipmentsByTracking(carrier, trackingNumber) {
-      return [...shipments.values()].filter((s) => s.carrier === carrier && s.trackingNumber === trackingNumber).map(clone);
+      const p = normalizedOrNull(carrier, trackingNumber);
+      if (!p) return [];
+      const blind = trackingBlindIndex(keys, p.carrier, p.trackingNumber);
+      return [...shipments.values()].filter((s) => sameCarrier(s.carrier, p.carrier) && s.trackingBlindIndex === blind).map(toShipment);
     },
     async claimWebhookReplay(key, { nowMs = now(), ttlMs } = {}) {
       for (const [k, expiresAt] of replays) if (expiresAt <= nowMs) replays.delete(k);
@@ -112,21 +171,24 @@ function createMemoryVendorStore({ now = Date.now } = {}) {
     async attachShipment({ escrowId, needId, vendorAddress, carrier, trackingNumber }, nowMs = now()) {
       const prev = shipments.get(escrowId);
       if (prev && prev.status === 'delivered') return { conflict: 'shipment_already_delivered' };
+      const sealed = sealTrackingNumber(keys, { escrowId, carrier, trackingNumber });
       const claimed = [...shipments.values()].some((o) => o.escrowId !== escrowId
-        && o.carrier.toLowerCase() === carrier.toLowerCase() && o.trackingNumber.toUpperCase() === trackingNumber.toUpperCase());
+        && sameCarrier(o.carrier, sealed.carrier) && o.trackingBlindIndex === sealed.blindIndex);
       if (claimed) return { conflict: 'tracking_number_in_use' };
-      const s = {
-        id: prev ? prev.id : randomUUID(), escrowId, needId, vendorAddress, carrier, trackingNumber,
+      const rec = {
+        id: prev ? prev.id : randomUUID(), escrowId, needId, vendorAddress, carrier: sealed.carrier,
+        sealed: { ciphertext: sealed.ciphertext, nonce: sealed.nonce, authTag: sealed.authTag },
+        trackingBlindIndex: sealed.blindIndex, trackingLast4: sealed.last4,
         status: 'pending', carrierDeliveredAt: null, events: [], lastSource: 'vendor_attach', lastCheckedAt: null,
         attachedAt: iso(nowMs), updatedAt: iso(nowMs),
       };
-      shipments.set(escrowId, s);
-      return { shipment: clone(s) };
+      shipments.set(escrowId, rec);
+      return { shipment: toShipment(rec) };
     },
     async recordCarrierUpdate(escrowId, { status, deliveredAt, events, source }, nowMs = now()) {
       const s = shipments.get(escrowId);
       if (!s) return null;
-      if (s.status === 'delivered' && status !== 'delivered') return { conflict: 'shipment_already_delivered', shipment: clone(s) };
+      if (s.status === 'delivered' && status !== 'delivered') return { conflict: 'shipment_already_delivered', shipment: toShipment(s) };
       s.events = mergeEvents(s.events, events);
       s.lastSource = source;
       s.lastCheckedAt = iso(nowMs);
@@ -143,8 +205,10 @@ function createMemoryVendorStore({ now = Date.now } = {}) {
         });
         queuedNow = true;
       }
-      return { shipment: clone(s), notification: clone(notifications.get(escrowId) || null), queuedNow };
+      return { shipment: toShipment(s), notification: clone(notifications.get(escrowId) || null), queuedNow };
     },
+    /** Memory has no legacy plaintext rows; present for interface parity with the Postgres store. */
+    async encryptLegacyTrackingNumbers() { return { sealed: 0 }; },
     async listNotificationsForNeeds(needIds) {
       const set = new Set(needIds);
       return [...notifications.values()].filter((n) => set.has(n.needId))
@@ -159,8 +223,10 @@ function createMemoryVendorStore({ now = Date.now } = {}) {
   };
 }
 
-function createPgVendorStore({ pool } = {}) {
+function createPgVendorStore({ pool, applicationDataKey } = {}) {
   let connectionPool = pool;
+  let keys = null;
+  let legacySealed = null; // memoized promise: legacy plaintext rows sealed once per store
   function getPool() {
     if (connectionPool) return connectionPool;
     if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not configured.');
@@ -172,6 +238,11 @@ function createPgVendorStore({ pool } = {}) {
       connectionTimeoutMillis: 5_000,
     });
     return connectionPool;
+  }
+  /** Tracking keys, derived on first use. No valid APPLICATION_DATA_KEY = throw (fail closed). */
+  function getKeys() {
+    if (!keys) keys = deriveTrackingKeys(applicationDataKey !== undefined ? applicationDataKey : process.env.APPLICATION_DATA_KEY);
+    return keys;
   }
   async function inTransaction(fn) {
     const client = await getPool().connect();
@@ -192,6 +263,82 @@ function createPgVendorStore({ pool } = {}) {
     }
   }
 
+  function shipmentFromRow(r) {
+    let trackingNumber;
+    if (r.tracking_ciphertext) {
+      trackingNumber = openTrackingNumber(getKeys(), {
+        escrowId: r.escrow_id,
+        carrier: r.carrier,
+        ciphertext: r.tracking_ciphertext,
+        nonce: r.tracking_nonce,
+        authTag: r.tracking_auth_tag,
+      });
+    } else {
+      // A legacy pre-018 row that has not been sealed yet (sealed on the store's first tracking use).
+      trackingNumber = r.tracking_number;
+    }
+    return {
+      id: r.id,
+      escrowId: r.escrow_id,
+      needId: r.need_id,
+      vendorAddress: r.vendor_address,
+      carrier: r.carrier,
+      trackingNumber,
+      trackingLast4: r.tracking_last4 || (typeof trackingNumber === 'string' ? trackingNumber.slice(-4) : null),
+      status: r.status,
+      carrierDeliveredAt: iso(r.carrier_delivered_at),
+      events: r.carrier_events || [],
+      lastSource: r.last_source,
+      lastCheckedAt: iso(r.last_checked_at),
+      attachedAt: iso(r.attached_at),
+      updatedAt: iso(r.updated_at),
+    };
+  }
+
+  /**
+   * Seal every legacy plaintext tracking_number in place (ciphertext + blind index + last4, then
+   * tracking_number = NULL), in batches, each batch in its own transaction with row locks
+   * (FOR UPDATE SKIP LOCKED, so several API instances can run it at once). Idempotent.
+   * @returns {Promise<{ sealed: number }>}
+   */
+  async function encryptLegacyTrackingNumbers({ batchSize = LEGACY_BATCH_SIZE } = {}) {
+    const k = getKeys();
+    let sealed = 0;
+    for (;;) {
+      const n = await inTransaction(async (client) => {
+        const { rows } = await client.query(
+          `SELECT id, escrow_id, carrier, tracking_number FROM delivery_shipping_tracking
+           WHERE tracking_number IS NOT NULL ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED`,
+          [batchSize]
+        );
+        for (const r of rows) {
+          const s = sealTrackingNumber(k, { escrowId: r.escrow_id, carrier: r.carrier, trackingNumber: r.tracking_number });
+          await client.query(
+            `UPDATE delivery_shipping_tracking SET carrier = $2, tracking_number = NULL, tracking_ciphertext = $3, tracking_nonce = $4,
+               tracking_auth_tag = $5, tracking_blind_index = $6, tracking_last4 = $7
+             WHERE id = $1 AND tracking_number IS NOT NULL`,
+            [r.id, s.carrier, s.ciphertext, s.nonce, s.authTag, s.blindIndex, s.last4]
+          );
+        }
+        return rows.length;
+      });
+      sealed += n;
+      if (n < batchSize) break;
+    }
+    return { sealed };
+  }
+
+  async function ensureLegacySealed() {
+    getKeys(); // fail closed before touching anything
+    if (!legacySealed) {
+      legacySealed = encryptLegacyTrackingNumbers().catch((error) => {
+        legacySealed = null; // retry on the next call
+        throw error;
+      });
+    }
+    return legacySealed;
+  }
+
   return {
     kind: 'postgres',
     async getProfile(address) {
@@ -210,11 +357,13 @@ function createPgVendorStore({ pool } = {}) {
       return profileFromRow(rows[0]);
     },
     async getShipment(escrowId) {
+      await ensureLegacySealed();
       const { rows } = await getPool().query('SELECT * FROM delivery_shipping_tracking WHERE escrow_id = $1', [escrowId]);
       return rows[0] ? shipmentFromRow(rows[0]) : null;
     },
     async listShipmentsForEscrows(ids) {
       if (!ids.length) return [];
+      await ensureLegacySealed();
       const { rows } = await getPool().query('SELECT * FROM delivery_shipping_tracking WHERE escrow_id = ANY($1::uuid[])', [ids]);
       return rows.map(shipmentFromRow);
     },
@@ -228,39 +377,51 @@ function createPgVendorStore({ pool } = {}) {
       return rows.length === 1 ? 'claimed' : 'replay';
     },
     async findShipmentsByTracking(carrier, trackingNumber) {
+      await ensureLegacySealed();
+      const p = normalizedOrNull(carrier, trackingNumber);
+      if (!p) return [];
       const { rows } = await getPool().query(
-        'SELECT * FROM delivery_shipping_tracking WHERE lower(carrier) = lower($1) AND upper(tracking_number) = upper($2) ORDER BY attached_at LIMIT 50',
-        [carrier, trackingNumber]
+        'SELECT * FROM delivery_shipping_tracking WHERE lower(carrier) = $1 AND tracking_blind_index = $2 ORDER BY attached_at LIMIT 50',
+        [p.carrier, trackingBlindIndex(getKeys(), p.carrier, p.trackingNumber)]
       );
       return rows.map(shipmentFromRow);
     },
     async attachShipment({ escrowId, needId, vendorAddress, carrier, trackingNumber }, nowMs = Date.now()) {
+      await ensureLegacySealed();
+      const sealed = sealTrackingNumber(getKeys(), { escrowId, carrier, trackingNumber });
       try {
         return await inTransaction(async (client) => {
           const prev = await client.query('SELECT * FROM delivery_shipping_tracking WHERE escrow_id = $1 FOR UPDATE', [escrowId]);
           if (prev.rows[0] && prev.rows[0].status === 'delivered') return { conflict: 'shipment_already_delivered' };
           const { rows } = await client.query(
-            `INSERT INTO delivery_shipping_tracking (id, escrow_id, need_id, vendor_address, carrier, tracking_number, status,
+            `INSERT INTO delivery_shipping_tracking (id, escrow_id, need_id, vendor_address, carrier, tracking_number,
+               tracking_ciphertext, tracking_nonce, tracking_auth_tag, tracking_blind_index, tracking_last4, status,
                carrier_delivered_at, carrier_events, last_source, last_checked_at, attached_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, 'pending', NULL, '[]'::jsonb, 'vendor_attach', NULL, $7, $7)
-             ON CONFLICT (escrow_id) DO UPDATE SET carrier = EXCLUDED.carrier, tracking_number = EXCLUDED.tracking_number,
+             VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, $9, $10, 'pending', NULL, '[]'::jsonb, 'vendor_attach', NULL, $11, $11)
+             ON CONFLICT (escrow_id) DO UPDATE SET carrier = EXCLUDED.carrier, tracking_number = NULL,
+               tracking_ciphertext = EXCLUDED.tracking_ciphertext, tracking_nonce = EXCLUDED.tracking_nonce,
+               tracking_auth_tag = EXCLUDED.tracking_auth_tag, tracking_blind_index = EXCLUDED.tracking_blind_index,
+               tracking_last4 = EXCLUDED.tracking_last4,
                status = 'pending', carrier_delivered_at = NULL, carrier_events = '[]'::jsonb, last_source = 'vendor_attach',
                last_checked_at = NULL, attached_at = EXCLUDED.attached_at, updated_at = EXCLUDED.updated_at
                WHERE delivery_shipping_tracking.status <> 'delivered'
              RETURNING *`,
-            [randomUUID(), escrowId, needId, vendorAddress, carrier, trackingNumber, iso(nowMs)]
+            [randomUUID(), escrowId, needId, vendorAddress, sealed.carrier, sealed.ciphertext, sealed.nonce, sealed.authTag,
+              sealed.blindIndex, sealed.last4, iso(nowMs)]
           );
           if (!rows[0]) return { conflict: 'shipment_already_delivered' };
           return { shipment: shipmentFromRow(rows[0]) };
         });
       } catch (error) {
-        // 23505 on the (carrier, tracking number) index: another gift already holds this parcel.
-        // The transaction was rolled back, so this gift's previous shipment (if any) is untouched.
-        if (error && error.code === '23505' && error.constraint === TRACKING_UNIQUE_INDEX) return { conflict: 'tracking_number_in_use' };
+        // 23505 on the (carrier, blind index) index (or the legacy 016 index): another gift already
+        // holds this parcel. The transaction was rolled back, so this gift's previous shipment (if
+        // any) is untouched.
+        if (error && error.code === '23505' && TRACKING_UNIQUE_INDEXES.has(error.constraint)) return { conflict: 'tracking_number_in_use' };
         throw error;
       }
     },
     async recordCarrierUpdate(escrowId, { status, deliveredAt, events, source }, nowMs = Date.now()) {
+      await ensureLegacySealed();
       return inTransaction(async (client) => {
         const cur = await client.query('SELECT * FROM delivery_shipping_tracking WHERE escrow_id = $1 FOR UPDATE', [escrowId]);
         if (!cur.rows[0]) return null;
@@ -288,6 +449,7 @@ function createPgVendorStore({ pool } = {}) {
         return { shipment, notification: n.rows[0] ? notificationFromRow(n.rows[0]) : null, queuedNow };
       });
     },
+    encryptLegacyTrackingNumbers,
     async listNotificationsForNeeds(needIds) {
       if (!needIds.length) return [];
       const { rows } = await getPool().query(
@@ -309,7 +471,16 @@ function createPgVendorStore({ pool } = {}) {
 
 function createDefaultVendorStore(env = process.env) {
   const url = typeof env.DATABASE_URL === 'string' ? env.DATABASE_URL.trim() : '';
-  return url ? createPgVendorStore() : createMemoryVendorStore();
+  // The Postgres store reads env.APPLICATION_DATA_KEY lazily (first tracking use), so boot order
+  // and api.js's createDefaultVendorStore(process.env) call are unchanged.
+  return url ? createPgVendorStore({ applicationDataKey: env.APPLICATION_DATA_KEY }) : createMemoryVendorStore();
 }
 
-module.exports = { createMemoryVendorStore, createPgVendorStore, createDefaultVendorStore, mergeEvents };
+module.exports = {
+  createMemoryVendorStore,
+  createPgVendorStore,
+  createDefaultVendorStore,
+  mergeEvents,
+  TRACKING_UNIQUE_INDEX,
+  TRACKING_BLIND_UNIQUE_INDEX,
+};
