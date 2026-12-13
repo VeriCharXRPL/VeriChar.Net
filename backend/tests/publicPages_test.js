@@ -38,7 +38,7 @@ const headerBlocks = (p) => {
 
 describe('donate.html: dynamic, fail-closed network labels', () => {
   it('defaults to Testnet in the static markup (works offline and without JavaScript)', () => {
-    assert.match(donate, /<title>VeriChar — Give an item a charity needs \(Testnet\)<\/title>/);
+    assert.match(donate, /<title>Give What a Charity Needs \| VeriChar \(XRPL Testnet\)<\/title>/);
     assert.match(donate, /id="netBanner"><b>XRPL Testnet only\.<\/b> Mainnet is disabled and Testnet XRP has no value\./);
     assert.match(donate, /id="netFoot">XRPL Testnet only — Mainnet is disabled\.<\/span>/);
     assert.equal((donate.match(/data-net="address">Your XRPL Testnet address<\/span>/g) || []).length, 2);
@@ -78,7 +78,7 @@ describe('donate.html: dynamic, fail-closed network labels', () => {
       const els = {};
       const el = (id) => (els[id] = els[id] || { innerHTML: '', textContent: '', className: '' });
       const ctx = {
-        document: { title: 'VeriChar — Give an item a charity needs (Testnet)', querySelector: (s) => el(s), querySelectorAll: () => [] },
+        document: { title: 'Give What a Charity Needs | VeriChar (XRPL Testnet)', querySelector: (s) => el(s), querySelectorAll: () => [] },
         URL, String,
       };
       vm.createContext(ctx);
@@ -101,11 +101,12 @@ describe('donate.html: dynamic, fail-closed network labels', () => {
     assert.equal(t.explorerName(), 'Mainnet');
     assert.equal(el('#netBanner').innerHTML, '<b>XRPL Mainnet.</b>');
     assert.equal(el('#netFoot').textContent, 'XRPL Mainnet.');
-    assert.equal(ctx.document.title, 'VeriChar — Give an item a charity needs (XRPL Mainnet)');
+    assert.equal(ctx.document.title, 'Give What a Charity Needs | VeriChar (XRPL Mainnet)');
     assert.equal(t.explorerHref('https://testnet.xrpl.org/transactions/AB'), 'https://livenet.xrpl.org/transactions/AB');
     assert.equal(t.explorerHref('https://xrpl.org/docs'), 'https://xrpl.org/docs');
     t.applyNetwork(undefined);
     assert.equal(t.network, 'testnet', 'falls back to Testnet');
+    assert.equal(ctx.document.title, 'Give What a Charity Needs | VeriChar (XRPL Testnet)', 'falls back to the SEO Testnet title');
   });
 
   it('never calls the authenticated /v1/config endpoint', () => {
