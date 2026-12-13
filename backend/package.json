@@ -18,6 +18,7 @@
     "screening:run": "node src/runScreeningCron.js",
     "monitor:watch": "node src/runMonitoringWatch.js",
     "ops:cadence": "node src/runOpsCadence.js",
+    "push:worker": "node src/mobilePushWorker.js",
     "wallet-proof:sign": "node src/signWalletProof.js",
     "reviewer:token": "node src/createReviewerToken.js",
     "statement:sign": "node src/signStatement.js",

@@ -1,0 +1,191 @@
+/**
+ * Typed VeriChar API client. Header model matches the live backend (backend/src on main):
+ *  - /v1/account/*, /v1/mobile/*:  Authorization: Bearer vcas_<64 hex>  (account session, accountSecurityApi.js)
+ *  - /v1/charity/* and charity-half: Authorization: Bearer vcs_<64 hex>  (charity portal session, charityPortal.js)
+ *    PLUS X-VeriChar-Account-Session: vcas_... (passcode + 2FA full session and 5-minute step-up)
+ *  - vendor proof / queue / need / release-kit reads: public (the Xaman signature is the auth, UI spec 2.1)
+ *  - sign-in starts (email / phone code start/finish, charity portal Xaman start/finalize, account challenge/finish): no session yet
+ *  - M2: email / phone sign-in first (no Xaman), then passcode + 2-step; the Xaman account is linked later, only
+ *    when a delivery / release needs a signature (POST /v1/account/wallet/link/*, client: 'mobile').
+ * Every call: HTTPS to https://api.verichar.net only (no redirects, no cookies), role + route allowlist, outbound
+ * hash-only / no-seed guard, and a Testnet check on any "network" field. Bodies are never logged.
+ * Xaman starts send client: 'mobile' so the server builds the pinned verichar://xaman/return link (mobileReturn.js).
+ */
+import { assertTestnetRuntimeConfig, type RuntimeConfig } from '../config/runtimeConfig.ts';
+import { assertCompanionRole, assertCompanionRoute, normalizePath, type CompanionRole } from '../security/scopeGuard.ts';
+import { assertSafeOutbound, type EvidenceCommitment, type buildLocationBlock } from '../security/proofHash.ts';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly body: unknown;
+  readonly retryAfter: number | null;
+  constructor(status: number, code: string, body?: unknown, retryAfter: number | null = null) {
+    super(`${status} ${code}`);
+    this.name = 'ApiError';
+    this.status = status; this.code = code; this.body = body; this.retryAfter = retryAfter;
+  }
+  get isStepUpRequired(): boolean { return this.status === 403 && this.code === 'step_up_required'; }
+}
+export class NetworkRefusedError extends Error {
+  constructor(seen: unknown) { super(`Server reported network "${String(seen)}"; this app is Testnet-only.`); this.name = 'NetworkRefusedError'; }
+}
+
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: 'error'; credentials: 'omit'; signal?: AbortSignal }) => Promise<{ status: number; text(): Promise<string>; headers?: { get(name: string): string | null } }>;
+export type LocationBlock = ReturnType<typeof buildLocationBlock>;
+export interface XamanLinks { signUrl: string; qrUrl?: string; websocketUrl?: string }
+export interface StartedSignature { requestId: string; requestSecret: string; xaman: XamanLinks | null; expiresAt: string }
+
+export interface ClientOptions {
+  config: RuntimeConfig;
+  fetchImpl?: FetchLike;
+  /** Account session (vcas_...), passcode + 2FA. */
+  getAccountToken: () => string | null;
+  /** Charity portal session (vcs_...), Xaman wallet sign-in by EIN. Charity only. */
+  getPortalToken: () => string | null;
+  /** The chosen role; every route is checked against it. */
+  getRole: () => CompanionRole | null;
+  timeoutMs?: number;
+}
+
+const ACCOUNT = /^vcas_[0-9a-f]{64}$/;
+const PORTAL = /^vcs_[0-9a-f]{64}$/;
+type Auth = 'none' | 'account' | 'portal' | 'portal+account';
+
+export function authFor(method: string, path: string): Auth {
+  if (method === 'POST' && (path === '/v1/account/contact/start' || path === '/v1/account/contact/finish' || path === '/v1/account/signin/challenge' || path === '/v1/account/signin/finish' || path === '/v1/charity/xaman/start' || path === '/v1/charity/xaman/finalize')) return 'none';
+  if (path.startsWith('/v1/account/') || path.startsWith('/v1/mobile/')) return 'account';
+  if (/^\/v1\/charity\/deliveries\/[^/]+\/decision$/.test(path) || /^\/v1\/charity\/deliveries\/signatures\//.test(path) || /\/charity-half$/.test(path)) return 'portal+account';
+  if (path.startsWith('/v1/charity/')) return 'portal';
+  if (path.startsWith('/v1/vendor/')) return 'account';
+  return 'none'; // public delivery / custody reads, vendor proof (signed in Xaman)
+}
+
+export function createApiClient(opts: ClientOptions) {
+  assertTestnetRuntimeConfig(opts.config);
+  const base = opts.config.apiBaseUrl;
+  const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>);
+  if (!base.startsWith('https://') && !(opts.config.variant === 'development' && base.startsWith('http://'))) throw new Error('https_required');
+
+  async function call<T>(method: string, rawPath: string, body?: unknown, query?: Record<string, string>): Promise<T> {
+    const path = normalizePath(rawPath);
+    assertCompanionRoute(opts.getRole(), method, path);
+    assertSafeOutbound(method, path, body);
+    const headers: Record<string, string> = { accept: 'application/json', 'x-verichar-client': 'companion/0.1' };
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const auth = authFor(method, path);
+    if (auth === 'account' || auth === 'portal+account') {
+      const t = opts.getAccountToken();
+      if (!t || !ACCOUNT.test(t)) throw new ApiError(401, 'account_session_required');
+      if (auth === 'account') headers.authorization = 'Bearer ' + t; else headers['x-verichar-account-session'] = t;
+    }
+    if (auth === 'portal' || auth === 'portal+account') {
+      const t = opts.getPortalToken();
+      if (!t || !PORTAL.test(t)) throw new ApiError(401, 'portal_session_required');
+      headers.authorization = 'Bearer ' + t;
+    }
+    const qs = query ? '?' + new URLSearchParams(query).toString() : '';
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+    const timer = ctl ? setTimeout(() => ctl.abort(), opts.timeoutMs ?? 15_000) : undefined;
+    let res: Awaited<ReturnType<FetchLike>>;
+    try {
+      res = await fetchImpl(base + path + qs, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'error', credentials: 'omit', signal: ctl?.signal });
+    } finally { if (timer) clearTimeout(timer); }
+    const text = await res.text();
+    let json: unknown = null;
+    try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+    if (json && typeof json === 'object' && 'network' in json && (json as { network: unknown }).network !== 'testnet') throw new NetworkRefusedError((json as { network: unknown }).network);
+    if (res.status < 200 || res.status >= 300) {
+      const code = json && typeof json === 'object' && typeof (json as { error?: unknown }).error === 'string' ? (json as { error: string }).error : 'http_error';
+      const ra = Number(res.headers?.get('retry-after'));
+      throw new ApiError(res.status, code, json, Number.isFinite(ra) && ra > 0 ? ra : null);
+    }
+    return json as T;
+  }
+  /** Finish routes answer 202 while Xaman is still waiting. */
+  async function finish<T>(path: string, body: Record<string, string>): Promise<{ pending: true } | ({ pending: false } & T)> {
+    const out = await call<Record<string, unknown>>('POST', path, body);
+    if (out && (out.state === 'pending' || out.status === 'pending' || out.state === 'waiting_for_signature') && !('token' in out) && !('session' in out) && !('proof' in out) && !('decision' in out)) return { pending: true };
+    return { pending: false, ...(out as T) };
+  }
+
+  return {
+    // ---------- charity portal sign-in (Xaman, by EIN)
+    charityXamanStart: (ein: string) => call<{ requestId: string; requestSecret: string; signUrl: string; qrUrl?: string; expiresAt: string }>('POST', '/v1/charity/xaman/start', { ein, client: 'mobile' }),
+    charityXamanFinalize: (requestId: string, requestSecret: string) => finish<{ session: { token: string; expiresAt: string; address: string; network: string; authMethod: string } }>('/v1/charity/xaman/finalize', { requestId, requestSecret }),
+    charityLogout: () => call<unknown>('POST', '/v1/charity/session/logout'),
+
+    // ---------- account session, M2: email or phone code first (no Xaman), then passcode + 2-step
+    contactStart: async (role: CompanionRole, contact: ContactInput) => {
+      assertCompanionRole(role);
+      return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email } : { role, method: 'sms', phone: contact.phone });
+    },
+    contactFinish: (challengeId: string, code: string) => call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code }),
+    setPasscode: (authVerifier: string, kdf: NewKdf) => call<SecurityStatus>('POST', '/v1/account/passcode', { authVerifier, kdf }),
+    enrollTotp: () => call<{ secret: string; otpauthUri: string; digits: number; period: number }>('POST', '/v1/account/2fa/totp/enroll', {}),
+    confirmTotp: (code: string) => call<{ enabled: 'totp'; recoveryCodes?: string[] }>('POST', '/v1/account/2fa/totp/confirm', { code }),
+    enrollCode: (contact: ContactInput) => call<{ challengeId: string; sentTo: string }>('POST', contact.method === 'email' ? '/v1/account/2fa/email/enroll' : '/v1/account/2fa/sms/enroll', contact.method === 'email' ? { email: contact.email } : { phone: contact.phone }),
+    confirmCode: (challengeId: string, code: string) => call<{ enabled: string; recoveryCodes?: string[] }>('POST', '/v1/account/2fa/confirm', { challengeId, code }),
+    // Deferred link: only when a delivery / release needs a signature. Full + fresh session; pinned return link.
+    linkChallenge: (address: string) => call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/wallet/link/challenge', { address, via: 'xaman', client: 'mobile' }),
+    linkFinish: (challengeId: string, requestSecret: string) => finish<{ linked: true } & SecurityStatus>('/v1/account/wallet/link/finish', { challengeId, requestSecret }),
+
+    // ---------- account session (wallet challenge in Xaman, then passcode + 2FA): accounts that already sign in with Xaman
+    signInChallenge: async (role: CompanionRole, address: string) => { assertCompanionRole(role); return call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/signin/challenge', { role, address, via: 'xaman', client: 'mobile' }); },
+    signInFinish: (challengeId: string, requestSecret: string) => finish<{ token: string; expiresAt: string }>('/v1/account/signin/finish', { challengeId, requestSecret }),
+    logout: () => call<{ signedOut: true }>('POST', '/v1/account/session/logout'),
+    getSecurity: () => call<{ session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; steppedUpAt: string | null; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/security'),
+    getKdf: () => call<{ kdf: { salt: string; iterations: number } }>('GET', '/v1/account/passcode/kdf'),
+    getVault: () => call<{ vault: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number }>('GET', '/v1/account/vault'),
+    verifyPasscode: (authVerifier: string) => call<{ passcodeOk: boolean; secondFactorRequired: boolean; steppedUp: boolean }>('POST', '/v1/account/passcode/verify', { authVerifier }),
+    sendSecondFactor: (method: 'email' | 'sms') => call<{ challengeId: string; sentTo: string }>('POST', '/v1/account/2fa/send', { method }),
+    // M4: self-service deletion. Full session + the current passcode's one-way verifier (never the passcode).
+    deleteAccount: (authVerifier: string) => call<{ ok: true; deleted: true }>('POST', '/v1/account/delete', { confirm: 'DELETE', authVerifier }),
+    verifySecondFactor: (method: 'totp' | 'email' | 'sms' | 'recovery', code: string, challengeId?: string) => call<{ secondFactorOk?: boolean }>('POST', '/v1/account/2fa/verify', { method, code, ...(challengeId ? { challengeId } : {}) }),
+
+    // ---------- charity confirm (Flow C)
+    listCharityDeliveries: () => call<CharityDeliveries>('GET', '/v1/charity/deliveries'),
+    decideDelivery: (proofId: string, d: { decision: 'confirm'; location: LocationBlock } | { decision: 'dispute'; reason: string }) => call<StartedSignature & { decision: string }>('POST', `/v1/charity/deliveries/${proofId}/decision`, { ...d, client: 'mobile' }),
+    finishCharitySignature: (requestId: string, requestSecret: string) => finish<{ decision: string; proof: unknown }>(`/v1/charity/deliveries/signatures/${requestId}/finish`, { requestSecret }),
+    getReleaseKit: (condition: string) => call<{ condition: string; oracleShares: unknown[]; gift: { needId: string }; release: { state: string } }>('GET', `/v1/custody/release-kits/${condition}`),
+    getReleaseKeys: (needId: string) => call<{ vendor: Record<string, unknown>; charity: Record<string, unknown> }>('GET', `/v1/custody/needs/${needId}/release-keys`),
+    postCharityHalf: (condition: string, half: Record<string, unknown>) => call<{ release: { state: string } }>('POST', `/v1/custody/release-kits/${condition}/charity-half`, { half }),
+
+    // ---------- vendor proof (Flow B; public routes, the Xaman signature is the auth)
+    releaseQueue: (vendor: string) => call<{ gifts: VendorGift[] }>('GET', '/v1/custody/release-queue', undefined, { vendor }),
+    submitProof: (escrowId: string, p: { evidence: readonly EvidenceCommitment[]; deliveredAt: string; location: LocationBlock }) => call<StartedSignature>('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { ...p, client: 'mobile' }),
+    finishVendorSignature: (requestId: string, requestSecret: string) => finish<{ proof: unknown }>(`/v1/deliveries/signatures/${requestId}/finish`, { requestSecret }),
+    checkEscrow: (escrowId: string) => call<unknown>('POST', `/v1/deliveries/escrows/${escrowId}/check`, {}),
+
+    // ---------- M3 push devices (backend/src/mobilePushApi.js): full session to register / list; 204 on revoke
+    registerDevice: (d: DeviceRegistration) => call<{ network: 'testnet'; device: DeviceView }>('POST', '/v1/mobile/devices', d),
+    listDevices: () => call<{ network: 'testnet'; maxDevices: number; devices: DeviceView[] }>('GET', '/v1/mobile/devices'),
+    revokeDevice: (deviceId: string) => call<null>('DELETE', `/v1/mobile/devices/${deviceId}`),
+  };
+}
+export type ApiClient = ReturnType<typeof createApiClient>;
+
+/** Email or E.164 phone, already normalised on this phone (auth/signInSteps.ts parseContact). */
+export type ContactInput = { method: 'email'; email: string } | { method: 'sms'; phone: string };
+/** The PUBLIC passcode KDF parameters (keyVault.newKdf): the server checks exactly these fields. */
+export interface NewKdf { alg: 'PBKDF2'; hash: 'SHA-256'; hkdf: 'HKDF-SHA-256'; iterations: number; salt: string }
+/** accountSecurityApi.js statusView (no secrets; contacts masked). */
+export type SecurityStatus = {
+  account: { id: string; role: string; address: string | null; walletLinked?: boolean; signInContact?: { method: 'email' | 'sms'; sentTo: string | null } | null };
+  passcode: { set: boolean; lockedUntil: string | null };
+  secondFactor?: { required?: boolean; enabled?: boolean; totp?: boolean; email?: boolean | string; sms?: boolean | string; emailAvailable?: boolean; smsAvailable?: boolean; recoveryCodesLeft?: number };
+};
+
+export interface CharityGift {
+  escrow: { id: string; condition: string; amountXrp?: string; destinationTag?: number; refundWindowOpensAt?: string; status?: string };
+  proof: { id: string; status: string; deliveredAt?: string; vendorAddress?: string; bundleHash?: string; expiresAt?: string; evidence?: { kind: string; label?: string; sha256: string }[] } | null;
+  canConfirm?: boolean; canDispute?: boolean;
+}
+export interface CharityDeliveries { canDecide: boolean; needs: { need: { id: string; item?: string; quantity?: number; vendor?: { name?: string; address?: string }; amountUsd?: string | null; totalXrp?: string; currency?: string }; stage?: string; gifts: CharityGift[] }[]; disputeReasons: { code: string; label: string }[] }
+export interface VendorGift { gift: { id?: string; escrowId?: string; needId?: string; amountDrops?: string; cancelAfter?: number }; release: { state: string }; need?: { id?: string; amountUsd?: string | null; totalXrp?: string; currency?: string } | null }
+
+export interface DeviceRegistration { deviceInstallId: string; platform: 'ios' | 'android'; provider: 'apns' | 'fcm'; pushToken: string; appVersion: string }
+export interface DeviceView {
+  deviceId: string; deviceInstallId: string; platform: 'ios' | 'android'; provider: 'apns' | 'fcm';
+  role: CompanionRole; tokenStatus: 'active' | 'revoked' | 'invalid'; tokenHint: string; appVersion: string; lastSeenAt: string; createdAt: string; expiresAt: string;
+}

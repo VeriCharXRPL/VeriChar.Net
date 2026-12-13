@@ -1,0 +1,44 @@
+'use strict';
+
+/**
+ * Mobile Companion Xaman return link (additive, opt-in).
+ *
+ * The phone app NEVER sends a URL. It may send the flag `client: 'mobile'` on the six Xaman
+ * start routes below; the server then builds the return link from a pinned scheme, a fixed kind
+ * allowlist and the server-generated request UUID. Anything else (no flag, any other value, a
+ * client-supplied returnUrl / return_url) keeps the existing https web return URL byte-for-byte.
+ * No open redirect: no client string is ever reflected into Xaman's return_url.
+ *
+ *   portal   POST /v1/charity/xaman/start                 (charityPortalApi.js)
+ *   account  POST /v1/account/signin/challenge (sign-in)   (accountSecurityApi.js; reset stays web-only)
+ *   link     POST /v1/account/wallet/link/challenge        (accountSecurityApi.js; deferred linking, M2)
+ *   proof    POST /v1/deliveries/escrows/:id/proofs        (deliveryApi.js)
+ *   decision POST /v1/charity/deliveries/:proofId/decision (deliveryApi.js)
+ *   key      POST /v1/custody/needs/:id/release-keys (via Xaman) (donorApi.js)
+ *
+ * The link carries only a kind and a non-secret request id. The request secret stays on the
+ * phone and is what the matching finish route checks. Xaman's Return is a button the user taps;
+ * the app treats the link as a hint and always re-checks its own stored request.
+ */
+
+const APP_SCHEME = 'verichar'; // pinned constant, never from a request (bundle net.verichar.companion)
+const KINDS = Object.freeze(['portal', 'account', 'proof', 'decision', 'key', 'link']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function mobileReturnUrl(kind, requestId) {
+  if (!KINDS.includes(kind) || typeof requestId !== 'string' || !UUID_RE.test(requestId)) throw new Error('invalid_return');
+  return APP_SCHEME + '://xaman/return?k=' + kind + '&r=' + requestId.toLowerCase();
+}
+
+/** True only for exactly the string 'mobile'. */
+const wantsMobile = (body) => Boolean(body) && typeof body === 'object' && body.client === 'mobile';
+
+/** The return URL for a Xaman payload: the pinned mobile link when asked for, else the unchanged web URL. */
+function xamanReturnUrl(body, kind, requestId, webUrl) {
+  return wantsMobile(body) ? mobileReturnUrl(kind, requestId) : webUrl;
+}
+
+/** Validates the optional flag on routes with a strict field allowlist. */
+const validClientField = (body) => !body || body.client === undefined || body.client === 'mobile';
+
+module.exports = { APP_SCHEME, KINDS, mobileReturnUrl, wantsMobile, xamanReturnUrl, validClientField };
