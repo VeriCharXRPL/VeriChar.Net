@@ -47,6 +47,7 @@
  */
 
 const { NETWORK } = require('./config');
+const { xamanReturnUrl, validClientField } = require('./mobileReturn');
 const { randomUUID, randomBytes, createHash, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const { presentNeed } = require('./charityPortal');
@@ -77,7 +78,7 @@ const KEY_PROTECTIONS = ['software', 'device_webauthn', 'zk_vault'];
 const DEVICE_HALF_FIELDS = ['half'];
 // From the vendor page (vendor.html): the vendor's browser makes its release key and Xaman
 // signs the key statement (no command line, no raw signature handling).
-const XAMAN_KEY_FIELDS = ['role', 'publicKeyJwk', 'mlKemPublicKey', 'keyProtection', 'via'];
+const XAMAN_KEY_FIELDS = ['role', 'publicKeyJwk', 'mlKemPublicKey', 'keyProtection', 'via', 'client'];
 const KEY_REQUEST_TTL_MS = 10 * 60_000;
 const KEY_REQUEST_MEMO_TYPE = 'verichar/release-key';
 const hasBearer = (request) => /^Bearer\s+\S+/i.test(String(request.headers.authorization || ''));
@@ -589,6 +590,7 @@ function createDonorRoutes({
    */
   async function handleVendorKeyXamanStart(request, response, needId, body) {
     if (Object.keys(body).some((k) => !XAMAN_KEY_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    if (!validClientField(body)) return sendJson(response, 400, { error: 'invalid_client' });
     if (!ROLES.includes(body.role)) return sendJson(response, 400, { error: 'invalid_role' });
     const role = body.role;
     if (body.keyProtection !== undefined && !KEY_PROTECTIONS.includes(body.keyProtection)) return sendJson(response, 400, { error: 'invalid_key_protection' });
@@ -634,7 +636,7 @@ function createDonorRoutes({
       back.searchParams.set('need', needId);
       back.searchParams.set('key', id);
       created = await xamanClient.createSignIn({
-        message, memoType: KEY_REQUEST_MEMO_TYPE, returnUrl: back.toString(),
+        message, memoType: KEY_REQUEST_MEMO_TYPE, returnUrl: xamanReturnUrl(body, 'key', id, back.toString()),
         instruction: 'Register your VeriChar release key for this order. This sends nothing and costs nothing.',
       });
     } catch {
