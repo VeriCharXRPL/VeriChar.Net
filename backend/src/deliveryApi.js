@@ -37,6 +37,7 @@
  */
 
 const { NETWORK } = require('./config');
+const { xamanReturnUrl } = require('./mobileReturn');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const { presentNeed, toClassicAddress } = require('./charityPortal');
@@ -460,7 +461,7 @@ function createDeliveryRoutes({
       }, nowMs);
       created = await startXaman(statement, {
         instruction: 'Sign your VeriChar proof of delivery. This sends no XRP and costs nothing.',
-        returnUrl: `${vendorPortalUrl}?need=${escrow.needId}&sign=${requestId}`,
+        returnUrl: xamanReturnUrl(body, 'proof', requestId, `${vendorPortalUrl}?need=${escrow.needId}&sign=${requestId}`),
       });
       if (created && created.busy) created = null;
       await deliveryStore.createSignatureRequest({
@@ -660,7 +661,7 @@ function createDeliveryRoutes({
         instruction: decision === 'confirm'
           ? 'Confirm this delivery for your charity. This sends no XRP and costs nothing.'
           : 'Report a problem with this delivery. This sends no XRP and costs nothing.',
-        returnUrl: `${charityPortalUrl}?decision=${requestId}`,
+        returnUrl: xamanReturnUrl(body, 'decision', requestId, `${charityPortalUrl}?decision=${requestId}`),
       });
       if (created && created.busy) created = null;
       await deliveryStore.createSignatureRequest({

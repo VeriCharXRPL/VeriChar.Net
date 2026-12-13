@@ -30,6 +30,7 @@
  */
 
 const { NETWORK } = require('./config');
+const { xamanReturnUrl } = require('./mobileReturn');
 const { CharityBioError, normalizeBio, publicBioView } = require('./charityBio');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const {
@@ -450,7 +451,7 @@ function createCharityPortalRoutes({
       await walletProofNonces.issue({ nonce, challengeHash: messageHash, expiresAt });
       created = await xamanClient.createSignIn({
         message,
-        returnUrl: `${portalUrl}?xaman=${requestId}`,
+        returnUrl: xamanReturnUrl(body, 'portal', requestId, `${portalUrl}?xaman=${requestId}`),
       });
       const encryptedEin = encryptPrivateData({ ein }, portalKeys.dataKey);
       await portalStore.createXamanRequest({
