@@ -135,6 +135,24 @@ services:
       - path: /clinician/*
         name: Permissions-Policy
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
+      - path: /vericare
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' 'sha256-lyhLLf6frcRlO2jluQsM9XXBvb1GKIT+w1vG1Ab8DL4='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+      - path: /vericare
+        name: Permissions-Policy
+        value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
+      - path: /vericare.html
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' 'sha256-lyhLLf6frcRlO2jluQsM9XXBvb1GKIT+w1vG1Ab8DL4='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+      - path: /vericare.html
+        name: Permissions-Policy
+        value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
+      - path: /vericare/*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' 'sha256-lyhLLf6frcRlO2jluQsM9XXBvb1GKIT+w1vG1Ab8DL4='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+      - path: /vericare/*
+        name: Permissions-Policy
+        value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /donate
         name: Content-Security-Policy
         value: "default-src 'self'; script-src 'self' 'sha256-KOeJHVHIIIJHiPrEwflHWwL0jZVE47bRJ82EiY+4/uY='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
@@ -312,6 +330,16 @@ services:
         name: X-Robots-Tag
         value: noindex, nofollow, noarchive
       - path: /clinician/*
+        name: X-Robots-Tag
+        value: noindex, nofollow, noarchive
+      # VeriCare (pre-launch, noindex): never indexed until Brianne + counsel approve (also <meta name="robots"> in vericare.html; not in sitemap.xml or llms.txt).
+      - path: /vericare
+        name: X-Robots-Tag
+        value: noindex, nofollow, noarchive
+      - path: /vericare.html
+        name: X-Robots-Tag
+        value: noindex, nofollow, noarchive
+      - path: /vericare/*
         name: X-Robots-Tag
         value: noindex, nofollow, noarchive
     # Clean URL for the white paper: /whitepaper and /whitepaper/ redirect to the canonical

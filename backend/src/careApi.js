@@ -43,6 +43,7 @@ const guard = require('./careGuard');
 const sec = require('./accountSecurity');
 const { getPreviousApplicationDataKey } = require('./applicationData');
 const { careVouchersDoor } = require('./compliance');
+const { evaluateCareCategoryGate } = require('./vericareGates');
 const delivery = require('./deliveryConfirmation');
 const { presentNeed, validateNeedInput, CharityPortalError, toClassicAddress } = require('./charityPortal');
 const {
@@ -178,8 +179,21 @@ function createCareRoutes({
     return false;
   }
 
+  /**
+   * Per-category door (VeriCare BL-3). A dental category also needs the Dentistry door
+   * (VERICARE_DENTAL_TESTNET), so CARE_VOUCHERS_TESTNET alone can never create, fund, attest or confirm
+   * a dental voucher. Answers the refusal itself.
+   */
+  function categoryDoorOk(response, category) {
+    const g = evaluateCareCategoryGate(category, env, network);
+    if (g.allowed) return true;
+    err(response, g.code, g.reason, g.reason === 'compliance_closed' ? { action: g.wing || 'careVouchers' } : {});
+    return false;
+  }
+
   /** Run the fail-closed care gate; answers the refusal itself. */
   async function gateOk(response, clinician, { serviceState, category, donorAccount = null }) {
+    if (!categoryDoorOk(response, category)) return false;
     if (!careGate || !clinicianKey) { err(response, 503, 'screening_unavailable'); return false; }
     const g = await careGate.check({ clinician: screeningView(clinician, clinicianOpenKey), serviceState, category, donorAccount });
     if (g && g.ok) return true;
@@ -271,7 +285,8 @@ function createCareRoutes({
       network,
       open: d.open,
       ...(d.open ? {} : { closedReason: d.error }),
-      categories: care.CATEGORY_CODES.map(care.categoryView),
+      // A category is enabled only when the care-voucher door, its source door AND its own wing's door are open (dental also needs VERICARE_DENTAL_TESTNET).
+      categories: care.CATEGORY_CODES.map((code) => { const v = care.categoryView(code); return { ...v, enabled: v.enabled && d.open && evaluateCareCategoryGate(code, env, network).allowed }; }),
       excludedServices: care.EXCLUDED_SERVICES,
       vouchersPerBlock: { min: care.MIN_VOUCHERS, max: care.MAX_VOUCHERS, default: care.DEFAULT_VOUCHERS },
       certifications: care.CERTIFICATIONS,
@@ -301,6 +316,7 @@ function createCareRoutes({
     const body = await readJson(request, response);
     if (!body) return undefined;
     const input = care.validateBlockInput(body);
+    if (!categoryDoorOk(response, input.serviceCategory)) return undefined;
     if (!applicationDataKey) return err(response, 503, 'care_key_unavailable');
     care.verifyVoucherIds({ voucherIds: input.vouchers.map((v) => v.voucherId), issuedAt: input.issuedAt, idsToken: input.idsToken, charityId: ctx.application.id, applicationDataKey, nowMs: now() });
     const clinician = await careStore.getClinician(input.clinicianId);
