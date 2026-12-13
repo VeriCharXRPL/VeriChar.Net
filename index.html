@@ -55,7 +55,7 @@ header,nav,footer{flex-shrink:0}
 header{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;padding:8px 14px;width:100%;max-width:1100px;margin:0 auto}
 .brand{display:flex;align-items:center;justify-content:center;gap:8px;justify-self:center;color:#fff;text-decoration:none;white-space:nowrap}
 .brand img{height:38px;width:auto;object-fit:contain;display:block;flex-shrink:0;filter:drop-shadow(0 0 10px rgba(227,193,111,.35))}
-.brand .wordmark{font:600 22px/1.1 'Newsreader',Georgia,serif;letter-spacing:.02em;display:inline-block;white-space:nowrap;text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff,0 0 1px #fff}.wm-veri{color:#00a054}.wm-char{color:#0044a0}.wm-net{color:#fff}
+.brand .wordmark{font:600 22px/1.1 'Newsreader',Georgia,serif;letter-spacing:.02em;display:inline-block;white-space:nowrap;text-shadow:-1px -1px 0 var(--navy),1px -1px 0 var(--navy),-1px 1px 0 var(--navy),1px 1px 0 var(--navy),0 0 1px var(--navy)}.wm-veri{color:#00a054}.wm-char{color:#7aa7ff}.wm-net{color:#fff}
 .wp{position:relative;justify-self:start;padding:6px 11px;white-space:nowrap;border:1px solid rgba(255,255,255,.8);border-radius:10px;background:linear-gradient(135deg,#fff,#aeb8c5);color:#182637;text-decoration:none;text-align:center;font:600 13px 'Instrument Sans',sans-serif;box-shadow:0 0 12px rgba(255,255,255,.22)}
 .wp::after,.ent::after{position:absolute;content:"✦";animation:sparkle 2.8s ease-in-out infinite}
 .wp::after{top:-7px;right:-7px;color:#fff;font-size:11px;text-shadow:0 0 7px #fff}
@@ -271,6 +271,24 @@ td:nth-child(2),th:nth-child(2){text-align:right}
 @media (max-height:640px){.pm{font-size:14px;margin-top:4px}td small{display:none}.card h2{font-size:20px}dl{font-size:14px}header{padding:4px 12px}.tab{padding:6px 8px}main{padding:6px 14px}}
 @media (max-height:700px){.hero{min-height:0;justify-content:flex-start;padding-block:10px 24px}.hero img{max-height:180px}}
 @media (max-width:600px){.form-field input,.form-field select,.form-field textarea{font-size:16px}.phead h2{font-size:22px}.pbox{padding:14px}}
+/* Wave 5 (Mainnet hardening): every interactive control is at least 44x44px (house standard), plus the network status pill and public links. */
+a.wp,.brand,button.ent{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+.brand{display:flex}
+.tab{min-height:44px}
+.footer-actions>*{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.st{width:44px;height:44px}
+#pClose{width:44px;height:44px}
+.gbtn{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.pfoot .ghost{min-height:44px;display:inline-flex;align-items:center}
+.model input[type=range]{min-height:44px}
+footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a,.pm a,.dust a,.sources a,.form-check a{display:inline-flex;align-items:center;min-height:44px;padding-inline:2px;min-width:44px;justify-content:center}
+.card li a,.sources li a{vertical-align:middle}
+.netpill{display:inline-flex;align-items:center;gap:7px;min-height:28px;margin:2px auto 6px;padding:4px 12px;border-radius:999px;border:1px solid rgba(86,200,232,.45);color:#a6e3f4;background:rgba(86,200,232,.07);font:600 12px/1.3 'Instrument Sans',sans-serif;letter-spacing:.02em;white-space:nowrap;max-width:100%}
+.netpill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.netpill[data-net="mainnet"]{border-color:rgba(52,224,127,.5);color:#8ff0b8;background:rgba(52,224,127,.08)}
+.pubnav{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 4px;margin:10px 0 0;font-size:14px}
+.pubnav a,.pubnav button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 10px;border:0;background:none;color:var(--teal);font:500 14px 'Instrument Sans',sans-serif;text-decoration:none;cursor:pointer}
+.pubnav a:hover,.pubnav button:hover{text-decoration:underline}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important;animation:none!important}
   .video-poster,.video-frame{transition:none!important}
 }
@@ -296,7 +314,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
   <p class="tag">Proof over promises</p>
   <p class="tagline">Verifiable charity onchain.</p>
   <h1>Make charitable giving transparent by design.</h1>
-  <p class="sub">VeriChar began with a simple conviction: generosity should never disappear into a black box. We’re building XRPL conditional escrow that makes release rules explicit and keeps funds locked until required invoice and delivery evidence are reviewed. The ledger records escrow and settlement; private evidence stays off-chain.</p>
+  <p class="sub">VeriChar began with a simple conviction: generosity should never disappear into a black box. We’re building XRPL conditional escrow that makes release rules explicit and keeps each gift locked until the vendor proves delivery and the charity confirms it. The ledger records escrow and settlement; private evidence stays off-chain.</p>
   <p class="sub2">Today, the public experience is a simulation and ledger flows are exercised on XRPL Testnet.</p>
   <div class="btns">
    <button class="cta" type="button" data-go="biz">For investors &amp; corporate leaders</button>
@@ -331,7 +349,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <ol>
      <li><b>A need is itemized.</b> The charity describes what is needed, how much it costs, and which vendor will provide it.</li>
      <li><b>Funds are locked to the purpose.</b> Conditional XRPL escrow fixes the vendor as the destination, rather than giving the charity unrestricted custody of the funds.</li>
-     <li><b>Evidence is reviewed before release.</b> An authorized reviewer checks both the itemized invoice and proof of delivery. The matching cryptographic fulfillment is required to finish the escrow.</li>
+     <li><b>Delivery is proven and confirmed before release.</b> The vendor proves delivery and the charity confirms it. The matching cryptographic fulfillment, which the donor’s browser created and sealed into the vault, is required to finish the escrow.</li>
      <li><b>The settlement is public.</b> XRPL records the escrow transactions and settlement. The invoice and delivery evidence remain off-chain; the ledger records the transaction, but does not independently prove that goods arrived.</li>
     </ol>
     <h3>How verification works</h3>
@@ -651,7 +669,7 @@ td:nth-child(2),th:nth-child(2){text-align:right}
     <div class="tier-grid">
      <div class="tier">
       <h3>Tier 1 · Large vendors</h3>
-      <p><b>Oracle-integrated.</b> Your fulfillment data plus an independent delivery or carrier feed. Both oracles must sign for the escrow (2 of 2), and neither is run by VeriChar.</p>
+      <p><b>Delivery or carrier feed.</b> Your fulfillment data plus a delivery or carrier feed as supporting evidence. As with every need, the vendor proves delivery and the charity confirms it before the vendor is paid. Release needs no third-party oracle, and VeriChar never releases a gift.</p>
      </div>
      <div class="tier">
       <h3>Tier 2 · Small &amp; local vendors</h3>
@@ -817,6 +835,13 @@ td:nth-child(2),th:nth-child(2){text-align:right}
    <button class="cta" data-go="demo">View the simulation</button>
    <a class="ghost" href="https://xrpscan.com/account/rBrwJxEff3gEiL2cTFRVDyJ6jJxLpJZqiU" target="_blank" rel="noopener noreferrer">Support VeriChar</a>
   </div>
+  <span class="netpill" id="netPill" data-net="testnet" role="status">XRPL Testnet · Mainnet off</span><br>
+  <nav class="pubnav" aria-label="Give, account, transparency, and legal">
+   <a href="/donate">Give an item</a>
+   <a href="/account">Account</a>
+   <button type="button" data-go="trans">Transparency</button>
+   <button type="button" data-go="sec">Legal &amp; compliance</button>
+  </nav>
   Verifiable charity on chain · prototype · simulation · no real donations yet<br>
   <a href="https://xrpl.org/" target="_blank" rel="noopener noreferrer">xrpl.org</a>
   <span aria-hidden="true">·</span>
@@ -896,8 +921,8 @@ $$('[data-v],[data-go]').forEach(b=>b.addEventListener('click',e=>{
 const S=[
   {t:'A charity lists a need',d:'A verified charity lists one itemized need with a price and a named vendor.',s:'Listed',r:[['Charity','Northside Shelter'],['Need','4 cases of water'],['Price','$2,400']]},
   {t:'A donor funds it',d:'The gift locks in escrow on the XRP Ledger, with the vendor as the fixed destination.',s:'Locked',r:[['Escrow','$20 locked'],['Destination','Metro Supply Co.'],['No proof yet','Waiting for invoice']]},
-  {t:'The charity submits proof',d:'The charity sends the itemized invoice and proof of delivery. It never holds the cash.',s:'Proof submitted',r:[['Invoice','Attached'],['Delivery proof','Time-stamped'],['Status','Under review']]},
-  {t:'Both proofs verified',d:'The oracle checks both. Only then is the escrow released straight to the vendor.',s:'Released',r:[['Invoice check','Passed'],['Delivery check','Passed'],['Result','$20 sent to vendor']]}
+  {t:'The vendor proves delivery',d:'The vendor delivers the item and signs proof of delivery. Neither the vendor nor the charity ever holds the cash.',s:'Delivery proven',r:[['Invoice','Attached'],['Delivery proof','Time-stamped'],['Status','Awaiting charity']]},
+  {t:'The charity confirms',d:'The charity confirms delivery. Only then is the escrow released straight to the vendor.',s:'Released',r:[['Invoice check','Passed'],['Delivery check','Passed'],['Result','$20 sent to vendor']]}
 ];
 let i=0;
 function step(n){
@@ -932,9 +957,29 @@ step(0);
   });
 })();
 
+/* Network status pill (fail-closed): only an explicit "mainnet" from the API switches the label; anything else stays XRPL Testnet · Mainnet off. */
+let siteNetwork='testnet';
+function applyNetwork(value, mainnetEnabled){
+  siteNetwork=(value==='mainnet'&&mainnetEnabled!==false)?'mainnet':'testnet';
+  const pill=$('#netPill');
+  if(pill){pill.dataset.net=siteNetwork;pill.textContent=siteNetwork==='mainnet'?'XRPL Mainnet':'XRPL Testnet · Mainnet off';}
+  $$('[data-explorer]').forEach(a=>{a.href='https://'+(siteNetwork==='mainnet'?'livenet.xrpl.org':'testnet.xrpl.org')+'/accounts/'+encodeURIComponent(a.dataset.explorer)});
+  $$('[data-net-name]').forEach(el=>{el.textContent=siteNetwork==='mainnet'?'Mainnet':'Testnet'});
+}
+/* /healthz reports only {status}; the public donor needs list reports the live network, so read it from there (failure leaves the fail-closed Testnet label). */
+function refreshNetwork(){
+  let u;try{u=apiEndpoint('/v1/donor/needs')}catch(e){return}
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),5000);
+  fetch(u,{headers:{accept:'application/json'},cache:'no-store',credentials:'omit',signal:c.signal})
+   .then(r=>r.ok?r.json():null)
+   .then(d=>{if(d&&(d.network==='testnet'||d.network==='mainnet'))applyNetwork(d.network)})
+   .catch(function(){})
+   .finally(()=>clearTimeout(t));
+}
 const apiStatus=$('#apiStatus');
 const configuredApiBase=$('meta[name="verichar-api-base-url"]').content.trim();
 const apiBaseForRequests=configuredApiBase||location.origin;
+refreshNetwork();
 function apiEndpoint(path){
   const endpoint=new URL(path,apiBaseForRequests);
   if(!['http:','https:'].includes(endpoint.protocol))throw new Error('api_url_invalid');
@@ -954,7 +999,7 @@ if(location.protocol==='file:'&&!configuredApiBase){
      if(!response.ok)throw new Error(`HTTP ${response.status}`);
      const health=await response.json();
      if(health.status!=='ok')throw new Error('Unexpected health response');
-     apiStatus.textContent='Backend API: online · Testnet';
+     apiStatus.textContent='Backend API: online';
     })
     .catch(error=>{
      console.error('Backend health check failed:',error);
@@ -1127,9 +1172,14 @@ async function loadCharityDirectory(){
       if(typeof charity.account==='string'&&/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(charity.account)){
         const account=document.createElement('p');
         account.className='form-status';
-        account.append('XRPL Testnet account · ');
+        account.append('XRPL ');
+        const netName=document.createElement('span');
+        netName.dataset.netName='';
+        netName.textContent=siteNetwork==='mainnet'?'Mainnet':'Testnet';
+        account.append(netName,' account · ');
         const link=document.createElement('a');
-        link.href='https://testnet.xrpl.org/accounts/'+encodeURIComponent(charity.account);
+        link.dataset.explorer=charity.account;
+        link.href='https://'+(siteNetwork==='mainnet'?'livenet.xrpl.org':'testnet.xrpl.org')+'/accounts/'+encodeURIComponent(charity.account);
         link.target='_blank';
         link.rel='noopener noreferrer';
         link.textContent=charity.account;
@@ -1263,6 +1313,9 @@ $$('[data-track]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();
 const joinHash=/^#join-(charity|vendor|donor|enterprise)$/.exec(location.hash);
 if(joinHash)joinTrack(joinHash[1]);
 if(location.hash==='#crypto-dust')show('donors',{anchor:'crypto-dust'});
+function showPublicHash(){const h=location.hash.slice(1);if(h==='trans'||h==='sec')show(h)}
+showPublicHash();
+window.addEventListener('hashchange',showPublicHash);
   document.addEventListener('keydown',e=>{
   if(P.hidden)return;
   if(e.key==='Escape'){closeP();return}

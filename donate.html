@@ -209,6 +209,16 @@ details.audit ul{font-size:12.5px;color:var(--muted);padding-left:18px;display:g
 #giveView .choice[aria-checked="true"]{border-color:var(--champ);background:rgba(227,193,111,.08);box-shadow:inset 0 0 0 1px rgba(227,193,111,.25)}
 #giveView .choice[aria-checked="true"] b{color:var(--champ)}
 .choice:disabled{opacity:.5;cursor:not-allowed}
+/* Wave 5 (Mainnet hardening): every interactive control is at least 44x44px (house standard). */
+button.btn,a.btn{min-height:44px}
+a.brand{min-height:44px;min-width:44px}
+nav.tabs button{min-height:44px}
+input,select,textarea{min-height:44px}
+.linkbtn{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0 4px}
+.pill{min-height:44px}
+a[data-bio]{display:inline-flex;align-items:center;min-height:44px;padding:0 2px}
+footer.foot a,.msg a,.step a,.ev a,p.note a,#bioBody a,ol.tl a,.gift a{display:inline-flex;align-items:center;min-height:44px;padding:0 2px}
+.netword{display:inline-block;white-space:nowrap}
 a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-index:80;background:var(--panel2);color:var(--ink);padding:10px 14px;border-radius:10px;border:1px solid var(--champ)}
 </style>
 </head>
@@ -216,14 +226,14 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
 <a class="sr" href="#main">Skip to content</a>
 <header class="top">
  <div class="wrap topin">
-  <a class="brand" href="/" aria-label="VeriChar home"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Give</small></span></a>
+  <a class="brand" href="/"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>Give</small></span></a>
   <span class="spacer"></span>
   <span class="pill" id="health" title="Checking api.verichar.net"><i class="dot" id="hdot"></i><span id="htext">Checking API…</span></span>
  </div>
 </header>
 
 <main class="wrap" id="main" style="max-width:860px">
- <div class="banner" role="note"><span><b>XRPL Testnet only.</b> Mainnet is disabled and Testnet XRP has no value. You give from your own wallet: VeriChar never holds your XRP, your keys, or the release secret.</span></div>
+ <div class="banner" role="note"><span id="netBanner"><b>XRPL Testnet only.</b> Mainnet is disabled and Testnet XRP has no value.</span> <span>You give from your own wallet: VeriChar never holds your XRP, your keys, or the key that releases your gift.</span></div>
 
  <div class="hero" style="grid-template-columns:1fr">
   <div>
@@ -258,7 +268,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     <button class="choice" type="button" role="radio" aria-checked="true" data-method="xaman" id="mXaman"><b>Xaman app</b><span>Scan a code or open the app. Easiest.</span></button>
     <button class="choice" type="button" role="radio" aria-checked="false" data-method="manual" id="mManual"><b>Another wallet</b><span>Copy the gift details into your own wallet.</span></button>
    </div>
-   <label class="f" id="acctWrap">Your XRPL Testnet address <small id="acctHint">Optional with Xaman. Saved on this device so you can follow your gift.</small>
+   <label class="f" id="acctWrap"><span data-net="address">Your XRPL Testnet address</span> <small id="acctHint">Optional with Xaman. Saved on this device so you can follow your gift.</small>
     <input id="acct" autocomplete="off" spellcheck="false" placeholder="r…" inputmode="text"></label>
    <div class="msg" role="note" id="reserveNote" style="margin-top:14px"><b>Have a little extra XRP ready.</b> While your gift is locked, the XRP Ledger sets aside <b>0.2 XRP</b> of your own wallet as the owner reserve for this escrow (0.2 XRP for each gift that is still locked). It never leaves your wallet and is freed when the gift is paid to the vendor or returned to you. Each transaction also burns a tiny network fee (about 0.00001 XRP): the ledger destroys it, so no one, including VeriChar, receives it. VeriChar charges a 0% platform fee. So your wallet needs the gift amount, plus 0.2 XRP, plus the fee, on top of its base reserve. <a href="https://xrpl.org/docs/concepts/accounts/reserves" target="_blank" rel="noopener noreferrer">About reserves on xrpl.org<span class="sr"> (opens in a new tab)</span></a> · <a href="https://xrpl.org/docs/concepts/transactions/transaction-cost" target="_blank" rel="noopener noreferrer">About network fees<span class="sr"> (opens in a new tab)</span></a></div>
    <div class="btns" style="margin-top:14px"><button class="btn gold big" type="button" id="prepare">Prepare my gift</button></div>
@@ -271,7 +281,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
  <section class="view" id="bioView" hidden aria-labelledby="bioName">
   <div class="card">
    <button class="linkbtn" type="button" id="bioBack">← All needs</button>
-   <p class="eyebrow" style="margin-top:10px">Verified charity · Testnet</p>
+   <p class="eyebrow" style="margin-top:10px">Verified charity · <span data-net="name">Testnet</span></p>
    <h2 id="bioName" tabindex="-1">Charity</h2>
    <div id="bioMsg" aria-live="polite"></div>
    <div id="bioBody"></div>
@@ -284,7 +294,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
    <h2>My gifts</h2>
    <p class="sub">Enter the wallet address you gave from. Gifts are read from the public ledger; nothing here needs a password.</p>
    <form id="mineForm" class="btns" novalidate>
-    <label class="f" style="flex:1;min-width:240px">Your XRPL Testnet address<input id="mineAcct" autocomplete="off" spellcheck="false" placeholder="r…"></label>
+    <label class="f" style="flex:1;min-width:240px"><span data-net="address">Your XRPL Testnet address</span><input id="mineAcct" autocomplete="off" spellcheck="false" placeholder="r…"></label>
     <button class="btn gold" type="submit" style="align-self:end">Show my gifts</button>
    </form>
    <div id="mineMsg" aria-live="polite"></div>
@@ -296,9 +306,9 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
 </main>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<footer class="foot"><div class="wrap">VeriChar · XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20donor">VeriChar@proton.me</a></div></footer>
+<footer class="foot"><div class="wrap">VeriChar · <span id="netFoot">XRPL Testnet only — Mainnet is disabled.</span> VeriChar never holds funds or keys. <a href="/">verichar.net</a> · <a href="/hurdles">Hard questions</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20donor">VeriChar@proton.me</a></div></footer>
 
-<!-- The release kit runs on your device: it makes this gift's release lock and seals its secret for this need's vendor and charity (own-oracle model). Source: backend/src/releaseKit.js. -->
+<!-- The release kit runs on your device: it makes this gift's release lock and seals its release key for this need's vendor and charity (own-oracle model). Source: backend/src/releaseKit.js. -->
 <!-- QR codes for charity pages are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
@@ -312,7 +322,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     const override = new URLSearchParams(location.search).get('api');
     if (override && /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(override)) API = override;
   }
-  const DEFAULT_TITLE = document.title;
+  let DEFAULT_TITLE = document.title;
   const PENDING_KEY = 'verichar.donorGift.v1';
   const ACCOUNT_KEY = 'verichar.donorAccount.v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -390,7 +400,35 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
       return { ok: res.ok, status: res.status, body: data };
     } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(timer); }
   }
-  api('/healthz').then((r) => { $('#hdot').className = 'dot ' + (r.ok ? 'ok' : 'bad'); $('#htext').textContent = r.ok ? 'API online · Testnet' : 'API unreachable'; });
+  let healthOk = null;
+  const renderHealth = () => { if (healthOk === null) return; $('#hdot').className = 'dot ' + (healthOk ? 'ok' : 'bad'); $('#htext').textContent = healthOk ? 'API online · ' + netLabel() : 'API unreachable'; };
+  api('/healthz').then((r) => { healthOk = r.ok; renderHealth(); });
+
+  // ---------------------------------------------------------------- network labels (fail-closed to Testnet)
+  // Every visible network label, chip, title, address label, and explorer link text follows ONE value:
+  // the network field the API reports on /v1/donor/needs. Anything other than exactly "mainnet"
+  // (offline, missing, or unexpected) stays XRPL Testnet with Mainnet off.
+  let network = 'testnet';
+  const isMainnet = () => network === 'mainnet';
+  const netLabel = () => (isMainnet() ? 'XRPL Mainnet' : 'XRPL Testnet');
+  const explorerName = () => (isMainnet() ? 'Mainnet' : 'Testnet');
+  function applyNetwork(value) {
+    network = value === 'mainnet' ? 'mainnet' : 'testnet';
+    const main = isMainnet();
+    const newTitle = 'VeriChar — Give an item a charity needs (' + (main ? 'XRPL Mainnet' : 'Testnet') + ')';
+    if (document.title === DEFAULT_TITLE) document.title = newTitle;
+    DEFAULT_TITLE = newTitle;
+    $('#netBanner').innerHTML = main ? '<b>XRPL Mainnet.</b>' : '<b>XRPL Testnet only.</b> Mainnet is disabled and Testnet XRP has no value.';
+    $('#netFoot').textContent = main ? 'XRPL Mainnet.' : 'XRPL Testnet only — Mainnet is disabled.';
+    for (const el of document.querySelectorAll('[data-net="address"]')) el.textContent = 'Your ' + netLabel() + ' address';
+    for (const el of document.querySelectorAll('[data-net="name"]')) el.textContent = explorerName();
+    renderHealth();
+  }
+  // Explorer links come from the API; keep their host on the network this page is showing.
+  function explorerHref(url) {
+    try { const u = new URL(String(url)); if (u.protocol === 'https:' && (u.hostname === 'testnet.xrpl.org' || u.hostname === 'livenet.xrpl.org')) { u.hostname = isMainnet() ? 'livenet.xrpl.org' : 'testnet.xrpl.org'; return u.toString(); } } catch (e) { /* keep as given */ }
+    return String(url);
+  }
 
   // ---------------------------------------------------------------- tabs
   function selectTab(which) {
@@ -410,14 +448,13 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
   // ---------------------------------------------------------------- needs
   let needs = [];
   let giving = { xaman: false, manual: true, available: false };
-  let network = 'testnet';
   let current = null;
   let method = 'xaman';
 
   function needCard(n) {
     const why = n.funded ? 'Already given — thank you!' : (!giving.available || n.givingPausedReason ? (ERRORS[n.givingPausedReason] && /^charity_wallet_/.test(n.givingPausedReason) ? ERRORS[n.givingPausedReason] : 'Giving is paused until this need\'s vendor and charity have both registered their release keys.') : '');
     return `<article class="needcard" aria-labelledby="n-${esc(n.id)}">
-      <span class="chip cy">Testnet</span> <span class="chip ch">Gift tag <span class="tag">${esc(n.destinationTag)}</span></span>
+      <span class="chip cy" data-net="name">${esc(explorerName())}</span> <span class="chip ch">Gift tag <span class="tag">${esc(n.destinationTag)}</span></span>
       <h4 id="n-${esc(n.id)}">${esc(n.quantity)} × ${esc(n.item)}</h4>
       <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · delivered by ${esc(n.vendor.name)}${n.charity && n.charity.id ? ` · <a href="/donate?charity=${esc(n.charity.id)}" data-bio="${esc(n.charity.id)}">About this charity<span class="sr">: ${esc(n.charity.name || '')}</span></a>` : ''}</p>
       ${n.description ? `<p>${esc(n.description)}</p>` : ''}
@@ -432,7 +469,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
     if (!r.ok) { $('#needList').innerHTML = ''; return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status)); }
     needs = r.body.needs || [];
     giving = r.body.giving || giving;
-    if (r.body.network === 'testnet' || r.body.network === 'mainnet') network = r.body.network;
+    applyNetwork(r.body.network);
     showMsg($('#needsMsg'), '', '');
     $('#needList').innerHTML = needs.length ? needs.map(needCard).join('') : '<div class="empty"><b>No open needs right now</b>Please check back soon.</div>';
     return undefined;
@@ -549,7 +586,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
         <ol class="nums"><li class="only-desktop">Scan this code with the Xaman app on your phone.</li><li class="only-mobile">Tap “Open Xaman”.</li><li>Check the amount, the vendor, and the gift tag, then slide to sign. Xaman sends it to the ledger from your phone.</li></ol>
         <div class="qrbox only-desktop"><img src="${esc(p.xaman.qrUrl)}" alt="QR code: scan with Xaman to sign your gift"></div>
         <div class="btns"><a class="btn gold big" href="${esc(p.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="finishBtn">I’ve signed, continue</button></div>${held}
-        <p class="note">This page moves on by itself as soon as you sign. Xaman is set to the XRPL Testnet for this gift.</p></div>
+        <p class="note">This page moves on by itself as soon as you sign. Xaman is set to the ${esc(netLabel())} for this gift.</p></div>
         <div id="finishMsg" aria-live="polite"></div>`;
       watchXaman(p);
     } else {
@@ -667,7 +704,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
         const owner = r.body.escrow ? r.body.escrow.owner : p.account;
         if (owner) store.set(ACCOUNT_KEY, owner);
         $('#signArea').innerHTML = `<div class="msg ok" role="status"><b>Your gift is locked.</b> It can only be paid to the vendor after delivery is confirmed, or returned to you after the refund window opens.
-          ${r.body.gift && r.body.gift.createTxUrl ? ` <a href="${esc(r.body.gift.createTxUrl)}" target="_blank" rel="noopener noreferrer">View it on the Testnet explorer<span class="sr"> (opens in a new tab)</span></a>` : ''}</div>
+          ${r.body.gift && r.body.gift.createTxUrl ? ` <a href="${esc(explorerHref(r.body.gift.createTxUrl))}" target="_blank" rel="noopener noreferrer">View it on the ${esc(explorerName())} explorer<span class="sr"> (opens in a new tab)</span></a>` : ''}</div>
           <div class="btns" style="margin-top:12px"><button class="btn gold" type="button" id="goMine">Follow my gift</button></div>`;
         showMsg(el, '', '');
         $('#goMine').addEventListener('click', () => { selectTab('mine'); if (owner) { $('#mineAcct').value = owner; loadMine(owner); } });
@@ -680,7 +717,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
 
   // ---------------------------------------------------------------- my gifts
   function timelineHtml(steps) {
-    return '<ol class="tl">' + steps.map((st) => `<li class="${esc(st.state)}"><b>${esc(st.label)}${st.state === 'current' ? ' <span class="sr">(current step)</span>' : ''}</b>${st.at ? `<small>${fmtDateTime(st.at)}</small>` : ''}${st.note ? `<span>${esc(st.note)}</span>` : ''}${st.explorerUrl ? ` <a href="${esc(st.explorerUrl)}" target="_blank" rel="noopener noreferrer">View on the Testnet explorer<span class="sr"> (opens in a new tab)</span></a>` : ''}</li>`).join('') + '</ol>';
+    return '<ol class="tl">' + steps.map((st) => `<li class="${esc(st.state)}"><b>${esc(st.label)}${st.state === 'current' ? ' <span class="sr">(current step)</span>' : ''}</b>${st.at ? `<small>${fmtDateTime(st.at)}</small>` : ''}${st.note ? `<span>${esc(st.note)}</span>` : ''}${st.explorerUrl ? ` <a href="${esc(explorerHref(st.explorerUrl))}" target="_blank" rel="noopener noreferrer">View on the ${esc(explorerName())} explorer<span class="sr"> (opens in a new tab)</span></a>` : ''}</li>`).join('') + '</ol>';
   }
   let mine = [];
   function giftCard(g, i) {
@@ -694,12 +731,12 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
         : `<p class="note">Refund window opens ${esc(fmtDateTime(refund.refund_window_opens_at))}. Until then the gift stays locked for the vendor.</p>`;
     }
     return `<article class="gift" aria-labelledby="g-${i}">
-      <span class="chip cy">Testnet</span> <span class="st ${st === 'funded' ? 'open' : st === 'released' ? 'verified' : 'expired'}">${esc(STATUS_LABEL[st] || st)}</span>
+      <span class="chip cy" data-net="name">${esc(explorerName())}</span> <span class="st ${st === 'funded' ? 'open' : st === 'released' ? 'verified' : 'expired'}">${esc(STATUS_LABEL[st] || st)}</span>
       <h4 id="g-${i}">${esc(g.need.quantity)} × ${esc(g.need.item)}</h4>
       <p class="note">For ${esc(g.need.charity && g.need.charity.name ? g.need.charity.name : 'a verified charity')} · ${xrpFmt(g.need.totalXrp)} · paid only to ${esc(g.need.vendor.name)} · gift tag <span class="tag">${esc(g.escrow.destinationTag != null ? g.escrow.destinationTag : '—')}</span></p>
       ${g.escrow.matchNote ? `<p class="note warn-note">${esc(g.escrow.matchNote)}</p>` : ''}
       ${timelineHtml(g.timeline || [])}
-      ${g.escrow.createTxUrl ? `<p class="note"><a href="${esc(g.escrow.createTxUrl)}" target="_blank" rel="noopener noreferrer">Your gift on the Testnet explorer<span class="sr"> (opens in a new tab)</span></a></p>` : ''}
+      ${g.escrow.createTxUrl ? `<p class="note"><a href="${esc(explorerHref(g.escrow.createTxUrl))}" target="_blank" rel="noopener noreferrer">Your gift on the ${esc(explorerName())} explorer<span class="sr"> (opens in a new tab)</span></a></p>` : ''}
       ${refundHtml}
     </article>`;
   }
