@@ -1,0 +1,58 @@
+/**
+ * X1 "Sign in Xaman" sheet: Open Xaman, I've signed (continue), Cancel; countdown to the 5-minute payload limit;
+ * "Xaman didn't open" panel when the app never left the foreground within 1.5 s (no canOpenURL). No manual signing.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
+import { Body, Button, Note, Title } from '../ui/kit.tsx';
+import { theme } from '../ui/theme.ts';
+import { NOT_INSTALLED_MS } from '../auth/xamanSession.ts';
+
+export interface XamanSheetProps {
+  visible: boolean; purpose: string; expiresAt: string | null; status: string | null; busy?: boolean;
+  onOpen: () => Promise<void>; onCheck: () => void; onCancel: () => void;
+}
+const XAMAN_PAYLOAD_SECONDS = 300;
+
+export function XamanSheet(p: XamanSheetProps) {
+  const [left, setLeft] = useState(XAMAN_PAYLOAD_SECONDS);
+  const [notOpened, setNotOpened] = useState(false);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!p.visible || !p.expiresAt) return undefined;
+    const end = Math.min(Date.parse(p.expiresAt), Date.now() + XAMAN_PAYLOAD_SECONDS * 1000);
+    const t = setInterval(() => setLeft(Math.max(0, Math.round((end - Date.now()) / 1000))), 1000);
+    return () => clearInterval(t);
+  }, [p.visible, p.expiresAt]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => { if (s !== 'active') opened.current = true; });
+    return () => sub.remove();
+  }, []);
+  const open = async () => {
+    opened.current = false; setNotOpened(false);
+    await p.onOpen().catch(() => setNotOpened(true));
+    setTimeout(() => { if (!opened.current) setNotOpened(true); }, NOT_INSTALLED_MS);
+  };
+  const mm = Math.floor(left / 60); const ss = String(left % 60).padStart(2, '0');
+  return (
+    <Modal visible={p.visible} transparent animationType="slide" onRequestClose={p.onCancel}>
+      <View style={st.scrim}>
+        <View style={st.sheet} accessibilityViewIsModal>
+          <Title>Sign in Xaman</Title>
+          <Body>{p.purpose} This sends no money and costs nothing.</Body>
+          <Text style={st.timer} accessibilityLabel={`Time left about ${mm} minutes`}>{left > 0 ? `Time left ${mm}:${ss}` : 'This request expired. Start again.'}</Text>
+          {p.status ? <Note kind="info">{p.status}</Note> : null}
+          {notOpened ? <Note kind="warn">Xaman didn't open. Install Xaman from the App Store or Google Play, then tap Open Xaman again.</Note> : null}
+          <Button label="Open Xaman" onPress={() => { void open(); }} disabled={left === 0} />
+          <Button label="I've signed, continue" kind="ghost" onPress={p.onCheck} busy={p.busy} />
+          <Button label="Cancel" kind="ghost" onPress={p.onCancel} />
+        </View>
+      </View>
+    </Modal>
+  );
+}
+const st = StyleSheet.create({
+  scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,.6)' },
+  sheet: { backgroundColor: theme.panel, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card, borderColor: theme.line2, borderWidth: 1, padding: 18, gap: 10, alignItems: 'stretch' },
+  timer: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 13.5 },
+});
