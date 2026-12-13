@@ -105,7 +105,7 @@ VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XR
 | Applicant PII (contact details, EIN) | VeriChar database | Stores it. Encrypted with AES-256-GCM before storage; decrypted only for `applications:review` tokens. |
 | Credentials (XLS-70) | VeriChar as issuer | An attestation about a dated public-records snapshot, not an IRS determination. |
 
-On XRPL, anyone who holds the fulfillment can submit `EscrowFinish`; the signer list on the release account is an additional, auditable control, not a substitute for keeping the fulfillment secret. Escrows are XRP-only: XRPL token escrow (amendment enabled 2026-02-12) is not implemented.
+On XRPL, anyone who holds the fulfillment can submit `EscrowFinish`, so under Plan v8 the release control is the fulfillment itself: its sealing key is split 2-of-2 (the vendor's release key and the charity's device-bound key), and only the vendor's side can recover it after the charity re-locks its half. The 2-of-2 `SignerListSet` release account in `multisig.js` is an optional Testnet governance helper, not the Plan v8 release control. Escrows are XRP-only: XRPL token escrow (amendment enabled 2026-02-12) is not implemented.
 
 The full threat model and auditor checklist are in [SECURITY.md](./SECURITY.md). Alignment with the official XRP Ledger documentation (reliable transaction submission, escrow, multi-signing, account settings) and the open gaps are tracked in SECURITY.md under "Known limitations".
 
@@ -354,7 +354,7 @@ Please report suspected vulnerabilities privately to **VeriChar@proton.me**, or 
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | Plan v8 control model, escrow, multisig release helper, fulfillment sealing, credentials, deposit gating |
 | [API-DESIGN.md](./API-DESIGN.md) | HTTP API design |
 | [MAINNET_READINESS.md](./MAINNET_READINESS.md) | Gate checklist (`ready_for_mainnet: false`) |
-| [KEY_CEREMONY_PROTOCOL.md](./KEY_CEREMONY_PROTOCOL.md) | Oracle and release-account key ceremony |
+| [KEY_CEREMONY_PROTOCOL.md](./KEY_CEREMONY_PROTOCOL.md) | Key ceremony: Plan v8 vendor and charity release keys, plus the optional Testnet release-account helper |
 | [INCIDENT_RESPONSE_RUNBOOK.md](./INCIDENT_RESPONSE_RUNBOOK.md) | Incident response (draft) |
 | [PRIVACY_DATA_MAP.md](./PRIVACY_DATA_MAP.md) | Personal data inventory |
 | [DONATION_RAILS.md](./DONATION_RAILS.md) | Wallet and on-ramp adapters (unsigned, zero custody) |

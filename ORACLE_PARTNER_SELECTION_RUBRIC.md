@@ -19,7 +19,7 @@
 | Fact | Current state |
 | --- | --- |
 | Network | **XRPL Testnet only** |
-| Mainnet readiness | **`ready_for_mainnet: false`** — 8 of 29 gates verified, **21 pending sign-off**, including `oracle_partner_and_pod_pilot` and `key_ceremony_signer_custody` |
+| Mainnet readiness | **`ready_for_mainnet: false`** — 8 of 34 gates verified (24 Core Goods + 10 Care Vouchers), **26 pending sign-off**, including `oracle_partner_and_pod_pilot` and `key_ceremony_signer_custody` |
 | Product doors | All four closed; endpoints answer **`403 compliance_closed`** |
 | Oracle partners | **None engaged. None claimed. No production signer key exists. No key ceremony has been performed.** |
 | Test suite | **392 / 392** backend tests passing, including live Testnet coverage of 2-of-2 release and single-signer rejection (`tefBAD_QUORUM`) in `backend/tests/multisig_custody_testnet_test.js` |
@@ -109,7 +109,7 @@ Date (America/Chicago): __________
 Scorer: Brianne Salato, Founder & Architect
 Candidate organization: [ORGANIZATION_NAME]     (not a partner unless a later agreement is signed)
 Proposed role:  Signer A (vendor_fulfillment)  /  Signer B (delivery_confirmation)  /  Tier 2 countersigner
-Network under discussion: XRPL Testnet only (Mainnet is not in scope until all 29 gates close)
+Network under discussion: XRPL Testnet only (Mainnet is not in scope until all 24 Core Goods gates close; the 10 Care Voucher gates block Care Vouchers only)
 
 Independence gate (A):  pass / FAIL (fail = stop)
 Common-control check vs VeriChar:            pass / fail    Notes: __________
@@ -162,7 +162,7 @@ I am Brianne Salato, the solo founder and architect of VeriChar.Net, an open-sou
 
 I am writing to explore, with no commitment on either side, whether `[ORGANIZATION_NAME]` would ever be open to a conversation about serving as one independent verification party — specifically in a `[PROPOSED_ROLE: vendor-fulfillment signer / delivery-confirmation signer / Tier 2 countersigner]` role — in a **Testnet pilot** that would be scoped in writing before any work started. No oracle partner is currently engaged, and this message is not an offer, a nomination, or a claim of partnership.
 
-The current state of the project is public and deliberately conservative: XRPL Testnet only, `ready_for_mainnet: false` (8 of 29 gates verified, 21 pending), and all four product doors closed (`403 compliance_closed`). The backend test suite is 392 / 392 passing. A 1 December 2026 drill showed, among other things, that if confirmation never arrives, a third party can cancel the expired escrow and the funds return to the donor (`EscrowCancel` transaction `F0CE46A884563E6BAD35BBAEB461908F8AB76D654ED75E054B7AA85056D99AA3` on XRPL Testnet).
+The current state of the project is public and deliberately conservative: XRPL Testnet only, `ready_for_mainnet: false` (8 of 34 gates verified, 26 pending), and all four product doors closed (`403 compliance_closed`). The backend test suite is 392 / 392 passing. A 1 December 2026 drill showed, among other things, that if confirmation never arrives, a third party can cancel the expired escrow and the funds return to the donor (`EscrowCancel` transaction `F0CE46A884563E6BAD35BBAEB461908F8AB76D654ED75E054B7AA85056D99AA3` on XRPL Testnet).
 
 The selection rubric, the key-ceremony protocol (no ceremony has been performed), the architectural statement, and the legal briefing's partner outline are here:
 

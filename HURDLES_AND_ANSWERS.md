@@ -161,7 +161,7 @@ Three more things work in the vendor's favor:
 
 - **The money is locked before the vendor ships.** The vendor can see on the public ledger that the funds exist and are payable only to it.
 - **No chargebacks.** After the escrow is finished there is no card-style chargeback.
-- **0% platform fee.** Vendors pay only the network fee, a fraction of a penny. The network fee is a tiny amount of XRP (usually 0.00001 XRP) that the XRP Ledger destroys (burns); it is not paid to VeriChar or anyone else.
+- **0% platform fee.** Vendors pay only the network fee to release, a fraction of a penny: about 0.00035 XRP (350 drops) for the conditional `EscrowFinish` with a 36-byte fulfillment, under xrpl.org's 10 drops × (33 + fulfillment bytes ÷ 16) before load scaling (0.00001 XRP for most other transactions). The XRP Ledger destroys (burns) the fee; it is not paid to VeriChar or anyone else.
 
 **What is still open.** This is an incentive design, not a track record. No vendor has agreed to anything, and no vendor relationship is claimed. The first vendor integration is on the roadmap.
 
@@ -298,7 +298,7 @@ The vendor proves delivery with a live photo and live GPS location taken at drop
 
 Today the escrow holds native XRP, so the dollar value of a gift can move between the day it is locked and the day the vendor is paid. Donors who start from dollars convert to XRP in their own wallet just before they sign, through a conversion that is bounded by a maximum spend and a 5% slippage cap.
 
-The fix is to keep the gift in RLUSD, Ripple's dollar stablecoin, for the whole lock. The XRP Ledger's token escrow feature (XLS-85) has been live on Mainnet since February 12, 2026. It only works for a token whose issuer allows trust-line locking, and **Ripple's RLUSD issuer has that setting off.** It was off when checked against the validated Mainnet ledger on December 5, 2026. VeriChar cannot change it. Once Ripple turns it on, and after VeriChar builds and tests issuer-flag checks, vendors can be paid in dollars with no price swing.
+The fix is to keep the gift in RLUSD, Ripple's dollar stablecoin, for the whole lock. The XRP Ledger's token escrow feature (XLS-85) has been live on Mainnet since February 12, 2026. It only works for a token whose issuer allows trust-line locking, and **Ripple's RLUSD issuer has that setting off.** It was still off (`allowTrustLineLocking: false`) when checked against the validated Mainnet ledger on December 12, 2026 (ledger 108,948,324). VeriChar cannot change it. Once Ripple turns it on, and after VeriChar builds and tests issuer-flag checks, vendors can be paid in dollars with no price swing.
 
 **What is still open.** VeriChar has not implemented token escrow yet. The timing of Ripple's setting is not VeriChar's to promise.
 
@@ -327,7 +327,7 @@ Network fees are fractions of a penny, so they are not the constraint. The const
 
 **The concern.** A free platform has to be paid for somehow, and the answer can change how it treats donors, charities, and vendors.
 
-Donors, charities, and vendors pay a **0% platform fee**. Only the network fee applies, a fraction of a penny. The network fee is a tiny amount of XRP (usually 0.00001 XRP) that the XRP Ledger destroys (burns); it is not paid to VeriChar or anyone else. VeriChar is designed to be paid by the optional tools around the giving trail: the Corporate & Enterprise Analytics Portal for audit-ready CSR and ESG reporting, and donations to VeriChar itself. A default percentage fee on vendor payouts and any pooling of donor funds were considered and rejected. Yield for Good remains a roadmap idea that would turn on only after a safety record and independent audit and legal sign-off, and VeriChar promises no yield.
+Donors, charities, and vendors pay a **0% platform fee**. Only the network fee applies, a fraction of a penny: 0.00001 XRP for most transactions, such as a donor's `EscrowCreate`, and about 0.00035 XRP for the vendor's conditional `EscrowFinish`. The XRP Ledger destroys (burns) the fee; it is not paid to VeriChar or anyone else. VeriChar is designed to be paid by the optional tools around the giving trail: the Corporate & Enterprise Analytics Portal for audit-ready CSR and ESG reporting, and donations to VeriChar itself. A default percentage fee on vendor payouts and any pooling of donor funds were considered and rejected. Yield for Good remains a roadmap idea that would turn on only after a safety record and independent audit and legal sign-off, and VeriChar promises no yield.
 
 **What is still open.** The portal is built and live at [verichar.net/enterprise](https://verichar.net/enterprise) with labeled sample data. No customers, bookings, or revenue are claimed.
 
@@ -342,7 +342,7 @@ Donors, charities, and vendors pay a **0% platform fee**. Only the network fee a
 
 No. VeriChar is a working prototype on the XRP Ledger **Testnet**. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Every Mainnet API path answers `404 network_unavailable`, and the four product doors (accept a donation, mark a charity verified, issue a tax receipt, submit a ledger transaction) are closed in the code.
 
-The readiness checklist has 29 gates: 19 core gates and ten Phase 2 care-voucher counsel gates. **8 are verified and 21 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, oracle partners, healthcare counsel for the care-voucher design, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.
+The readiness checklist has 34 gates: 24 Core Goods gates and ten Phase 2 Care Voucher counsel gates. **8 of 34 are verified and 26 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, oracle partners, healthcare counsel for the care-voucher design, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.
 
 **What is still open.** Every pending gate is listed by name in the readiness checklist.
 

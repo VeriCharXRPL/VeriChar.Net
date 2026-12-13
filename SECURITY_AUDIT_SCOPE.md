@@ -4,7 +4,7 @@
 
 VeriChar is a solo-founder project by Brianne Salato. It runs on **XRP Ledger Testnet only**. Testnet XRP has no value. The design is described in [`verichar-whitepaper-v0.9.md`](archive/whitepapers/verichar-whitepaper-v0.9.md); the gate list is in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) and served live at `GET https://api.verichar.net/v1/mainnet/readiness` (`ready_for_mainnet: false`).
 
-> **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, the two oracles are now the need's vendor and its verified charity. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper.
+> **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, the two oracles are now the need's vendor and its verified charity. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper. **December 12, 2026 (Wave 5) update:** the network, release, and control wording in this file's body has been updated to Plan v8; the release account now appears only as an optional Testnet helper, not the release path.
 
 Related packets: [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md), [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md), [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md), [`LEGAL_AND_AUDIT_BRIEFING.md`](LEGAL_AND_AUDIT_BRIEFING.md), [`SECURITY.md`](SECURITY.md).
 
@@ -26,9 +26,9 @@ Out of scope: Render, Cloudflare, GitHub, and XRPL infrastructure themselves; Xa
 | `server.js` | Boot: runs idempotent migrations when `DATABASE_URL` is set, logs limiter status, listens | Fails closed on a failed migration |
 | `api.js` | Every HTTP route, auth (`Bearer` token hashed with SHA-256 and compared with `timingSafeEqual`), CORS allowlist, body reader (16 KiB cap) | Wraps all routes with `securityHeaders.js`; unexpected errors answer a generic `500 internal_error` |
 | `securityHeaders.js` | Security headers, sliding-window per-IP rate limiter, JSON depth cap | See section 5 |
-| `config.js` | XRPL WebSocket URL (Testnet hosts only, `wss:` only), API tokens, CORS origins | Refuses to start on any non-Testnet host |
+| `config.js` | One fail-closed `NETWORK` switch (defaults to `testnet`; `mainnet` only with `MAINNET_ENABLED=true`), XRPL WebSocket URL (`wss:` only, on the active network's allowlist), API tokens, CORS origins | Refuses to start on an unknown `NETWORK`, on `NETWORK=mainnet` without `MAINNET_ENABLED=true`, or on a host off the active allowlist; `server.js` adds the M2 startup readiness gate |
 | `compliance.js` | The four product doors (accept donation, issue tax receipt, mark charity verified, submit ledger transaction), all closed, plus `mainnet: false` | Opening a door is a source change, never an env var |
-| `mainnetReadiness.js` | The 29-gate checklist (19 core plus ten Phase 2 care-voucher counsel gates); `ready_for_mainnet` only if every gate is verified | Read-only; opens nothing |
+| `mainnetReadiness.js` | The 34-gate checklist (24 Core Goods gates plus ten Phase 2 Care Voucher counsel gates); `ready_for_mainnet` only if every core gate is verified (the care gates block Care Vouchers only) | Read-only; opens nothing |
 | `monitoring.js` | `GET /v1/monitoring/status` probes (booleans only), escrow-expiry watchdog, oracle-liveness and signer-list drift monitor, alert payload | Never reads a secret value into a response |
 | `runMonitoringWatch.js` | CLI for the watchdog and drift monitor (exit 0/2/3, 1 on error) | Read-only XRPL commands only |
 | `client.js` | XRPL client (Testnet), faucet helper for tests | |
@@ -58,7 +58,7 @@ These are the properties an auditor should try to break. Each is enforced in cod
 **The 7 XRPL gates (all `verified_testnet` in `mainnetReadiness.js`):**
 
 1. `testnet_e2e_escrow`: every donation is a donor-created conditional escrow with a required `CancelAfter`; finish, cancel, and hash-only memos proven on live Testnet.
-2. `multisig_2of2_disable_master`: release account signer list is 2-of-2 (weight 1 each) with the master key disabled; a single oracle signature is rejected (`tefBAD_QUORUM`).
+2. `multisig_2of2_disable_master` (gate id kept for history): own-oracle release under Plan v8, with no release account and no multisig. The donor's device seals the fulfillment; its key is split 2-of-2 to the need's vendor key and the charity's device-bound key; one half alone opens nothing; the vendor submits `EscrowFinish` only after delivery proof and charity confirmation. Evidence: `releaseKit.js`, `releaseEngine.js`, `donor_testnet_test.js`, `releaseKit_test.js`, `releaseEngine_test.js`. The earlier 2-of-2 `SignerListSet` + `asfDisableMaster` release account (single signature rejected with `tefBAD_QUORUM`) is still tested in `multisig.js` but is not the release path.
 3. `zero_custody_fulfillment`: the fulfillment is sealed and its key split 2-of-2; VeriChar holds neither share nor the plaintext.
 4. `deposit_auth_preauth`: charity accounts accept deposits only from credentialed parties.
 5. `permissionless_escrow_cancel`: after `CancelAfter` anyone can return the escrow to the donor; the submitter cannot redirect it.
@@ -67,7 +67,7 @@ These are the properties an auditor should try to break. Each is enforced in cod
 
 **API guardrails:**
 
-- Mainnet paths answer `404 network_unavailable`; `config.js` refuses non-Testnet hosts.
+- While `NETWORK` is `testnet`, Mainnet paths answer `404 network_unavailable`. `config.js` refuses `NETWORK=mainnet` without `MAINNET_ENABLED=true` and any host off the active network's allowlist, and `server.js` (M2) refuses Mainnet boot unless `ready_for_mainnet: true`.
 - The four product doors answer `403 compliance_closed`.
 - `POST /v1/networks/testnet/credentials` answers `405`.
 - Request bodies over 16 KiB, invalid JSON, or JSON nested deeper than 12 levels are refused (`400`).
