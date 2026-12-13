@@ -3,13 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>VeriChar Charity Portal — List itemized needs on the XRP Ledger (Testnet)</title>
-<meta name="description" content="VeriChar Charity Portal: verified charities sign in with their wallet (one tap with Xaman) and list itemized needs with a named vendor. Donors pay the vendor through their own conditional escrow. The charity wallet never holds donations and can stay empty. XRPL Testnet only; VeriChar never holds funds.">
-<meta name="robots" content="index,follow">
+<title>Charity Portal: List Needs, Verify Delivery | VeriChar</title>
+<meta name="description" content="Testnet portal for verified 501(c)(3) charities: list itemized needs with a named vendor, confirm delivery, and keep the charity wallet empty of donations.">
+<link rel="canonical" href="https://verichar.net/charity">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VeriChar">
+<meta property="og:title" content="Charity Portal: List Needs, Verify Delivery | VeriChar">
+<meta property="og:description" content="Testnet portal for verified 501(c)(3) charities: list itemized needs with a named vendor, confirm delivery, and keep the charity wallet empty of donations.">
+<meta property="og:url" content="https://verichar.net/charity">
+<meta property="og:image" content="https://verichar.net/og-card-v2.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@VeriCharOnChain">
+<meta name="twitter:title" content="Charity Portal: List Needs, Verify Delivery | VeriChar">
+<meta name="twitter:description" content="Testnet portal for verified 501(c)(3) charities: list itemized needs with a named vendor, confirm delivery, and keep the charity wallet empty of donations.">
+<meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
+<meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
 <meta name="theme-color" content="#07090d">
 <meta name="verichar-api-base-url" content="https://api.verichar.net">
 <meta name="turnstile-site-key" content="0x4AAAAAAGaifTetgq1SppMC">
-<link rel="canonical" href="https://verichar.net/charity">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -248,7 +265,7 @@ a.health:hover{text-decoration:none;border-color:var(--champ);color:var(--ink)}
 .main>.banner>span{flex:1 1 420px;min-width:0}
 .vhead{display:flex;gap:18px 28px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 22px;padding-bottom:18px;border-bottom:1px solid var(--exec-line)}
 .vhead>div:first-child{min-width:0;flex:1 1 420px}
-.vhead h1{font-size:28px}.vhead .eyebrow{margin-bottom:6px}
+.vhead h1,.vhead h2{font-size:28px}.vhead h2{line-height:1.15;margin:.67em 0}.vhead .eyebrow{margin-bottom:6px}
 .lede{color:var(--soft);max-width:68ch;margin-top:8px;font-size:14.5px}
 .vhead .guard{flex:0 1 360px}
 section.tab{padding:0 0 8px}
@@ -310,7 +327,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
  .vhead>div:first-child{flex-basis:100%}
  .vhead .lede{margin-left:auto;margin-right:auto;font-size:13.5px}
  .vhead .guard{flex-basis:100%;justify-content:center}
- .vhead h1{font-size:24px}
+ .vhead h1,.vhead h2{font-size:24px}
  .ogrid{grid-template-columns:minmax(0,1fr)}
  .catrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.catrow .wide{grid-column:1/-1}
  button.btn,a.btn,button.btn.sm,a.btn.sm,.pill{min-height:44px}
@@ -523,7 +540,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
  <!-- Pending -->
  <section class="view" id="pendingView" hidden>
   <div class="card">
-   <div class="rowh"><div><p class="eyebrow" style="margin:0 0 6px">Application status</p><h2 id="pName">—</h2></div><span class="st" id="pStatus">—</span></div>
+   <div class="rowh"><div><p class="eyebrow" style="margin:0 0 6px">Application status</p><h2 id="pName">Your charity</h2></div><span class="st" id="pStatus">—</span></div>
    <p id="pNote" style="color:var(--soft)"></p>
    <div class="timeline" id="pTimeline"></div>
    <div class="grid g2">
@@ -537,7 +554,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
  <section id="dashView" hidden>
   <!-- VIEW 1: Overview & needs -->
   <section class="tab" id="tab-overview" data-hub role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
-   <div class="vhead"><div><p class="eyebrow">Overview &amp; needs</p><h1>Your needs, paid straight to the vendor.</h1><p class="lede">Each gift is a donor’s own escrow on the XRP Ledger, payable only to the vendor you name and released only after you confirm delivery. VeriChar never holds funds or keys.</p></div><div class="guard">
+   <div class="vhead"><div><p class="eyebrow">Overview &amp; needs</p><h2>Your needs, paid straight to the vendor.</h2><p class="lede">Each gift is a donor’s own escrow on the XRP Ledger, payable only to the vendor you name and released only after you confirm delivery. VeriChar never holds funds or keys.</p></div><div class="guard">
    <span class="chip cy">Network · XRPL Testnet</span>
    <span class="chip ro">Mainnet disabled</span>
    <span class="chip em">VeriChar custody · none</span>
@@ -567,7 +584,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   <!-- VIEW 2: Deliveries & release -->
   <section class="tab" id="tab-deliveries" data-hub role="tabpanel" aria-labelledby="t-deliveries" tabindex="-1" hidden>
-   <div class="vhead"><div><p class="eyebrow">Deliveries &amp; release</p><h1>Check what arrived. Slide to confirm.</h1><p class="lede">Review the vendor’s proof, agree to share your live location and a photo of what arrived, slide the green bar, then confirm it’s you with Face ID, fingerprint or your passcode. That hands your sealed half of the release key to the vendor, whose system releases the gift automatically.</p></div></div>
+   <div class="vhead"><div><p class="eyebrow">Deliveries &amp; release</p><h2>Check what arrived. Slide to confirm.</h2><p class="lede">Review the vendor’s proof, agree to share your live location and a photo of what arrived, slide the green bar, then confirm it’s you with Face ID, fingerprint or your passcode. That hands your sealed half of the release key to the vendor, whose system releases the gift automatically.</p></div></div>
    <div class="rowh">
     <div><h3>Deliveries</h3><p class="sub" style="margin:0">When a vendor delivers, check what arrived, then confirm it or report a problem. Confirming lets the gift be paid to the vendor. Nothing here moves money by itself.</p></div>
     <button class="btn sm" type="button" id="refreshDeliveries">Refresh</button>
@@ -578,7 +595,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   <!-- VIEW 3: Incoming shipments / carrier notices -->
   <section class="tab" id="tab-shipments" data-hub role="tabpanel" aria-labelledby="t-shipments" tabindex="-1" hidden>
-   <div class="vhead"><div><p class="eyebrow">Incoming shipments</p><h1>Carrier notices, not payouts.</h1><p class="lede">When a vendor ships by UPS, USPS or FedEx and the carrier scans it delivered, you get a notice here so you can check what arrived.</p></div></div>
+   <div class="vhead"><div><p class="eyebrow">Incoming shipments</p><h2>Carrier notices, not payouts.</h2><p class="lede">When a vendor ships by UPS, USPS or FedEx and the carrier scans it delivered, you get a notice here so you can check what arrived.</p></div></div>
    <div class="callout" role="note"><b>A carrier drop-off is only a notice.</b> The funds stay locked on the XRP Ledger until you confirm receipt on the <a href="#deliveries" data-goto-tab="deliveries">Deliveries &amp; Release</a> tab with the green slider and your Face ID, fingerprint or passcode.</div>
    <div class="rowh"><div><h3>Carrier notices</h3><p class="sub" style="margin:0">Tracking numbers show only their last 4 characters.</p></div><button class="btn sm" type="button" id="refreshNotices">Refresh</button></div>
    <div id="noticeMsg" aria-live="polite"></div>
@@ -587,7 +604,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   <!-- VIEW 4: Profile & verification -->
   <section class="tab" id="tab-profile" data-hub role="tabpanel" aria-labelledby="t-profile" tabindex="-1" hidden>
-   <div class="vhead"><div><p class="eyebrow">Profile &amp; verification</p><h1>Your public page and verification.</h1><p class="lede">What donors see about your charity, and what public records said when we checked. Shelters and other safe locations can show only their area.</p></div></div>
+   <div class="vhead"><div><p class="eyebrow">Profile &amp; verification</p><h2>Your public page and verification.</h2><p class="lede">What donors see about your charity, and what public records said when we checked. Shelters and other safe locations can show only their area.</p></div></div>
    <div class="grid g2">
     <div class="card">
      <h3>Organization profile</h3>
@@ -622,7 +639,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   <!-- VIEW 5: Security -->
   <section class="tab" id="tab-security" data-hub role="tabpanel" aria-labelledby="t-security" tabindex="-1" hidden>
-   <div class="vhead"><div><p class="eyebrow">Security</p><h1>Passcode, 2-step check and your key vault.</h1><p class="lede">Charity accounts need a passcode and 2-step verification. Release unlock opens your encrypted vault in this tab only, for 30 minutes at most.</p></div></div>
+   <div class="vhead"><div><p class="eyebrow">Security</p><h2>Passcode, 2-step check and your key vault.</h2><p class="lede">Charity accounts need a passcode and 2-step verification. Release unlock opens your encrypted vault in this tab only, for 30 minutes at most.</p></div></div>
    <div id="vaultBar" aria-live="polite"></div>
   <div class="ogrid">
    <div class="card"><h3>Account security</h3><p class="sub">A passcode and 2-step verification are required for every charity account. Your session lasts 30 minutes in this tab only.</p>

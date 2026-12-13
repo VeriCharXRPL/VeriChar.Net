@@ -3,9 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>VeriChar — Give an item a charity needs (Testnet)</title>
-<meta name="description" content="Give an item a verified charity needs. Your gift is locked on the XRP Ledger for the named vendor and paid out only after delivery is proven, or returned to you. XRPL Testnet only; VeriChar never holds funds or keys.">
-<meta name="robots" content="noindex,nofollow">
+<title>Give What a Charity Needs | VeriChar (XRPL Testnet)</title>
+<meta name="description" content="Testnet prototype: give an item a verified charity needs. Funds lock on the XRP Ledger for the named vendor and release only on proven delivery, or refund.">
+<link rel="canonical" href="https://verichar.net/donate">
+<meta name="robots" content="noindex, nofollow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VeriChar">
+<meta property="og:title" content="Give What a Charity Needs | VeriChar (XRPL Testnet)">
+<meta property="og:description" content="Testnet prototype: give an item a verified charity needs. Funds lock on the XRP Ledger for the named vendor and release only on proven delivery, or refund.">
+<meta property="og:url" content="https://verichar.net/donate">
+<meta property="og:image" content="https://verichar.net/og-card-v2.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@VeriCharOnChain">
+<meta name="twitter:title" content="Give What a Charity Needs | VeriChar (XRPL Testnet)">
+<meta name="twitter:description" content="Testnet prototype: give an item a verified charity needs. Funds lock on the XRP Ledger for the named vendor and release only on proven delivery, or refund.">
+<meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
+<meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
 <meta name="theme-color" content="#07090d">
 <meta name="verichar-api-base-url" content="https://api.verichar.net">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
@@ -415,7 +433,7 @@ a.sr:focus{position:fixed;left:12px;top:12px;width:auto;height:auto;clip:auto;z-
   function applyNetwork(value) {
     network = value === 'mainnet' ? 'mainnet' : 'testnet';
     const main = isMainnet();
-    const newTitle = 'VeriChar — Give an item a charity needs (' + (main ? 'XRPL Mainnet' : 'Testnet') + ')';
+    const newTitle = 'Give What a Charity Needs | VeriChar (' + (main ? 'XRPL Mainnet' : 'XRPL Testnet') + ')';
     if (document.title === DEFAULT_TITLE) document.title = newTitle;
     DEFAULT_TITLE = newTitle;
     $('#netBanner').innerHTML = main ? '<b>XRPL Mainnet.</b>' : '<b>XRPL Testnet only.</b> Mainnet is disabled and Testnet XRP has no value.';
