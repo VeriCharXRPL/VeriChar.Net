@@ -10,12 +10,19 @@
  *     is signed off. Mainnet is closed by default.
  *   - XRPL_WS_URL must be wss: and on the allowlist of the ACTIVE network only. A Testnet
  *     process never accepts a Mainnet host and the reverse.
+ *   - Mainnet only: an operator may add ONE dedicated provider endpoint with
+ *     XRPL_MAINNET_DEDICATED_WSS_URL (strict wss:, no credentials, no localhost / private / link-local
+ *     / unspecified IP, no Testnet / Devnet / Altnet host; see xrplEndpoint.js). Its host joins the
+ *     Mainnet allowlist and it becomes the default XRPL_WS_URL. An invalid value refuses to start on
+ *     Mainnet; on Testnet the variable is ignored, so it can never loosen a Testnet check.
  * The explorer URL, Xaman force_network and the network label all come from NETWORK_CONFIG,
  * so they cannot disagree with the host allowlist.
  * Hosts: https://xrpl.org/docs/tutorials/public-servers
  * Xaman force_network: https://docs.xaman.dev/concepts/payloads-sign-requests
  */
 require('dotenv').config();
+
+const { validateDedicatedMainnetWssUrl, assertDedicatedMainnetWssUrl } = require('./xrplEndpoint');
 
 const NETWORKS = Object.freeze({
   testnet: Object.freeze({
@@ -59,8 +66,25 @@ function resolveNetwork(env = process.env) {
   return NETWORKS[raw];
 }
 
+/**
+ * The validated dedicated Mainnet endpoint from an environment, or null when unset (or when the
+ * network is not Mainnet: the variable is ignored there). Throws SECURITY on an invalid value.
+ * @param {Record<string, string | undefined>} env
+ * @param {'testnet' | 'mainnet'} [network]
+ * @returns {{ url: string, host: string } | null}
+ */
+function readDedicatedMainnetEndpoint(env = process.env, network = resolveNetwork(env).name) {
+  if (network !== 'mainnet') return null;
+  const raw = typeof env.XRPL_MAINNET_DEDICATED_WSS_URL === 'string' ? env.XRPL_MAINNET_DEDICATED_WSS_URL.trim() : '';
+  if (raw === '') return null;
+  const { url, host } = assertDedicatedMainnetWssUrl(raw);
+  return { url, host };
+}
+
 const NETWORK_CONFIG = resolveNetwork();
 const NETWORK = NETWORK_CONFIG.name;
+/** Dedicated Mainnet RPC when configured and valid on a Mainnet process; otherwise null. */
+const XRPL_MAINNET_DEDICATED = readDedicatedMainnetEndpoint(process.env, NETWORK);
 
 /** Hostnames of the Testnet allowlist (kept for older callers). */
 const ALLOWED_TESTNET_HOSTS = new Set(NETWORKS.testnet.hosts);
@@ -69,9 +93,10 @@ const ALLOWED_TESTNET_HOSTS = new Set(NETWORKS.testnet.hosts);
  * Require wss: and a hostname exactly on the allowlist of one network.
  * @param {string} urlString
  * @param {'testnet' | 'mainnet'} [network] defaults to the active network
+ * @param {{ host: string } | null} [dedicated] extra allowed Mainnet host from readDedicatedMainnetEndpoint (never used for Testnet)
  * @returns {string} the validated URL
  */
-function assertNetworkUrl(urlString, network = NETWORK) {
+function assertNetworkUrl(urlString, network = NETWORK, dedicated = network === 'mainnet' ? XRPL_MAINNET_DEDICATED : null) {
   const spec = Object.hasOwn(NETWORKS, network) ? NETWORKS[network] : null;
   if (!spec) throw new Error('SECURITY: unknown network. Refusing to start.');
   let parsed;
@@ -89,7 +114,8 @@ function assertNetworkUrl(urlString, network = NETWORK) {
     );
   }
 
-  if (!spec.hosts.includes(parsed.hostname)) {
+  const dedicatedHost = spec.name === 'mainnet' && dedicated && typeof dedicated.host === 'string' ? dedicated.host : null;
+  if (!spec.hosts.includes(parsed.hostname) && parsed.hostname !== dedicatedHost) {
     throw new Error(
       `SECURITY: XRPL_WS_URL hostname is not an allowed ${spec.name === 'testnet' ? 'Testnet' : 'Mainnet'} host. Refusing to start.`
     );
@@ -103,8 +129,19 @@ function assertTestnetUrl(urlString) {
   return assertNetworkUrl(urlString, 'testnet');
 }
 
+/**
+ * The XRPL WebSocket URL an environment resolves to: XRPL_WS_URL when set, else the dedicated
+ * Mainnet endpoint when configured, else the network default. Validated against the allowlist.
+ * @param {Record<string, string | undefined>} env
+ */
+function resolveXrplWsUrl(env = process.env) {
+  const spec = resolveNetwork(env);
+  const dedicated = readDedicatedMainnetEndpoint(env, spec.name);
+  return assertNetworkUrl(env.XRPL_WS_URL || (dedicated ? dedicated.url : spec.defaultWsUrl), spec.name, dedicated);
+}
+
 const XRPL_WS_URL = assertNetworkUrl(
-  process.env.XRPL_WS_URL || NETWORK_CONFIG.defaultWsUrl
+  process.env.XRPL_WS_URL || (XRPL_MAINNET_DEDICATED ? XRPL_MAINNET_DEDICATED.url : NETWORK_CONFIG.defaultWsUrl)
 );
 
 const API_SCOPES = new Set([
@@ -210,6 +247,10 @@ module.exports = {
   NETWORKS,
   resolveNetwork,
   XRPL_WS_URL,
+  XRPL_MAINNET_DEDICATED,
+  readDedicatedMainnetEndpoint,
+  resolveXrplWsUrl,
+  validateDedicatedMainnetWssUrl,
   assertNetworkUrl,
   assertTestnetUrl,
   ALLOWED_TESTNET_HOSTS,

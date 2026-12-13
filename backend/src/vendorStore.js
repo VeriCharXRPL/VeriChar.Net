@@ -20,6 +20,11 @@
  * blind index for uniqueness and carrier-webhook lookups, and the last four characters for the
  * charity / funder masked display (see shippingTracking.js for the key derivation). The vendor's
  * own view decrypts on read. Keys come from APPLICATION_DATA_KEY:
+ *   Key rotation: APPLICATION_DATA_KEY_PREVIOUS (or the previousApplicationDataKey option; null =
+ *   none) is a READ-ONLY second key. New writes always use the current key; reads decrypt with the
+ *   current key and fall back to the previous one, and the duplicate-parcel check and carrier-webhook
+ *   lookup match blind indexes made under either key. resealTrackingNumbers() re-seals rows still
+ *   under the previous key so it can be retired. Malformed or equal-to-current previous = throws.
  *   createPgVendorStore({ pool, applicationDataKey }) - applicationDataKey defaults to
  *     process.env.APPLICATION_DATA_KEY, read on first tracking use; missing or malformed = every
  *     tracking read / write throws (fail closed). Profiles and notifications need no key.
@@ -38,8 +43,10 @@ const {
   deriveTrackingKeys,
   normalizeTrackingPair,
   trackingBlindIndex,
+  trackingBlindIndexes,
   sealTrackingNumber,
   openTrackingNumber,
+  openTrackingNumberWithKeyInfo,
 } = require('./shippingTracking');
 
 /** Legacy 016 index on the plaintext column (still guards any not-yet-sealed legacy row). */
@@ -100,13 +107,13 @@ function notificationFromRow(r) {
   };
 }
 
-function createMemoryVendorStore({ now = Date.now, applicationDataKey } = {}) {
+function createMemoryVendorStore({ now = Date.now, applicationDataKey, previousApplicationDataKey } = {}) {
   let keyInput = applicationDataKey;
   if (keyInput === undefined) {
     const envKey = process.env.APPLICATION_DATA_KEY;
     keyInput = typeof envKey === 'string' && HEX_KEY_RE.test(envKey) ? envKey : randomBytes(32);
   }
-  const keys = deriveTrackingKeys(keyInput);
+  const keys = deriveTrackingKeys(keyInput, previousApplicationDataKey);
   const profiles = new Map();
   const shipments = new Map(); // by escrowId; sealed records only (no plaintext tracking number)
   const notifications = new Map(); // by escrowId
@@ -158,8 +165,8 @@ function createMemoryVendorStore({ now = Date.now, applicationDataKey } = {}) {
     async findShipmentsByTracking(carrier, trackingNumber) {
       const p = normalizedOrNull(carrier, trackingNumber);
       if (!p) return [];
-      const blind = trackingBlindIndex(keys, p.carrier, p.trackingNumber);
-      return [...shipments.values()].filter((s) => sameCarrier(s.carrier, p.carrier) && s.trackingBlindIndex === blind).map(toShipment);
+      const blind = trackingBlindIndexes(keys, p.carrier, p.trackingNumber);
+      return [...shipments.values()].filter((s) => sameCarrier(s.carrier, p.carrier) && blind.includes(s.trackingBlindIndex)).map(toShipment);
     },
     async claimWebhookReplay(key, { nowMs = now(), ttlMs } = {}) {
       for (const [k, expiresAt] of replays) if (expiresAt <= nowMs) replays.delete(k);
@@ -172,8 +179,9 @@ function createMemoryVendorStore({ now = Date.now, applicationDataKey } = {}) {
       const prev = shipments.get(escrowId);
       if (prev && prev.status === 'delivered') return { conflict: 'shipment_already_delivered' };
       const sealed = sealTrackingNumber(keys, { escrowId, carrier, trackingNumber });
+      const candidates = trackingBlindIndexes(keys, sealed.carrier, sealed.trackingNumber);
       const claimed = [...shipments.values()].some((o) => o.escrowId !== escrowId
-        && sameCarrier(o.carrier, sealed.carrier) && o.trackingBlindIndex === sealed.blindIndex);
+        && sameCarrier(o.carrier, sealed.carrier) && candidates.includes(o.trackingBlindIndex));
       if (claimed) return { conflict: 'tracking_number_in_use' };
       const rec = {
         id: prev ? prev.id : randomUUID(), escrowId, needId, vendorAddress, carrier: sealed.carrier,
@@ -209,6 +217,21 @@ function createMemoryVendorStore({ now = Date.now, applicationDataKey } = {}) {
     },
     /** Memory has no legacy plaintext rows; present for interface parity with the Postgres store. */
     async encryptLegacyTrackingNumbers() { return { sealed: 0 }; },
+    /** Re-seal every record still under the previous key with the current key (rotation sweep). */
+    async resealTrackingNumbers() {
+      let resealed = 0;
+      let scanned = 0;
+      for (const rec of shipments.values()) {
+        scanned += 1;
+        const opened = openTrackingNumberWithKeyInfo(keys, { escrowId: rec.escrowId, carrier: rec.carrier, ...rec.sealed });
+        if (!opened.usedPrevious) continue;
+        const s = sealTrackingNumber(keys, { escrowId: rec.escrowId, carrier: rec.carrier, trackingNumber: opened.trackingNumber });
+        rec.sealed = { ciphertext: s.ciphertext, nonce: s.nonce, authTag: s.authTag };
+        rec.trackingBlindIndex = s.blindIndex;
+        resealed += 1;
+      }
+      return { resealed, scanned };
+    },
     async listNotificationsForNeeds(needIds) {
       const set = new Set(needIds);
       return [...notifications.values()].filter((n) => set.has(n.needId))
@@ -223,7 +246,7 @@ function createMemoryVendorStore({ now = Date.now, applicationDataKey } = {}) {
   };
 }
 
-function createPgVendorStore({ pool, applicationDataKey } = {}) {
+function createPgVendorStore({ pool, applicationDataKey, previousApplicationDataKey } = {}) {
   let connectionPool = pool;
   let keys = null;
   let legacySealed = null; // memoized promise: legacy plaintext rows sealed once per store
@@ -241,7 +264,7 @@ function createPgVendorStore({ pool, applicationDataKey } = {}) {
   }
   /** Tracking keys, derived on first use. No valid APPLICATION_DATA_KEY = throw (fail closed). */
   function getKeys() {
-    if (!keys) keys = deriveTrackingKeys(applicationDataKey !== undefined ? applicationDataKey : process.env.APPLICATION_DATA_KEY);
+    if (!keys) keys = deriveTrackingKeys(applicationDataKey !== undefined ? applicationDataKey : process.env.APPLICATION_DATA_KEY, previousApplicationDataKey);
     return keys;
   }
   async function inTransaction(fn) {
@@ -328,6 +351,50 @@ function createPgVendorStore({ pool, applicationDataKey } = {}) {
     return { sealed };
   }
 
+  /**
+   * Key-rotation sweep: re-seal every row still readable only under APPLICATION_DATA_KEY_PREVIOUS
+   * (new ciphertext + blind index under the current key), in batches, each in its own transaction
+   * with row locks (several API instances may run it at once). Idempotent. A row that opens under
+   * neither key throws (nothing is changed for it). Once it reports zero remaining, the previous key
+   * can be removed from the environment. No-op without a previous key.
+   * @returns {Promise<{ resealed: number, scanned: number }>}
+   */
+  async function resealTrackingNumbers({ batchSize = LEGACY_BATCH_SIZE } = {}) {
+    await ensureLegacySealed();
+    const k = getKeys();
+    if (!k.previous) return { resealed: 0, scanned: 0 };
+    let resealed = 0;
+    let scanned = 0;
+    let lastId = '';
+    for (;;) {
+      const { rows } = await inTransaction(async (client) => {
+        const batch = await client.query(
+          `SELECT id, escrow_id, carrier, tracking_ciphertext, tracking_nonce, tracking_auth_tag FROM delivery_shipping_tracking
+           WHERE tracking_ciphertext IS NOT NULL AND id::text > $2 ORDER BY id::text LIMIT $1 FOR UPDATE SKIP LOCKED`,
+          [batchSize, lastId]
+        );
+        for (const r of batch.rows) {
+          const opened = openTrackingNumberWithKeyInfo(k, {
+            escrowId: r.escrow_id, carrier: r.carrier, ciphertext: r.tracking_ciphertext, nonce: r.tracking_nonce, authTag: r.tracking_auth_tag,
+          });
+          if (!opened.usedPrevious) continue;
+          const s = sealTrackingNumber(k, { escrowId: r.escrow_id, carrier: r.carrier, trackingNumber: opened.trackingNumber });
+          await client.query(
+            `UPDATE delivery_shipping_tracking SET tracking_ciphertext = $2, tracking_nonce = $3, tracking_auth_tag = $4, tracking_blind_index = $5
+             WHERE id = $1`,
+            [r.id, s.ciphertext, s.nonce, s.authTag, s.blindIndex]
+          );
+          resealed += 1;
+        }
+        return batch;
+      });
+      scanned += rows.length;
+      if (rows.length < batchSize) break;
+      lastId = String(rows[rows.length - 1].id);
+    }
+    return { resealed, scanned };
+  }
+
   async function ensureLegacySealed() {
     getKeys(); // fail closed before touching anything
     if (!legacySealed) {
@@ -381,8 +448,8 @@ function createPgVendorStore({ pool, applicationDataKey } = {}) {
       const p = normalizedOrNull(carrier, trackingNumber);
       if (!p) return [];
       const { rows } = await getPool().query(
-        'SELECT * FROM delivery_shipping_tracking WHERE lower(carrier) = $1 AND tracking_blind_index = $2 ORDER BY attached_at LIMIT 50',
-        [p.carrier, trackingBlindIndex(getKeys(), p.carrier, p.trackingNumber)]
+        'SELECT * FROM delivery_shipping_tracking WHERE lower(carrier) = $1 AND tracking_blind_index = ANY($2::text[]) ORDER BY attached_at LIMIT 50',
+        [p.carrier, trackingBlindIndexes(getKeys(), p.carrier, p.trackingNumber)]
       );
       return rows.map(shipmentFromRow);
     },
@@ -393,6 +460,15 @@ function createPgVendorStore({ pool, applicationDataKey } = {}) {
         return await inTransaction(async (client) => {
           const prev = await client.query('SELECT * FROM delivery_shipping_tracking WHERE escrow_id = $1 FOR UPDATE', [escrowId]);
           if (prev.rows[0] && prev.rows[0].status === 'delivered') return { conflict: 'shipment_already_delivered' };
+          if (getKeys().previous) {
+            // Rotation: the unique index only sees blind indexes under the CURRENT key, so a parcel
+            // already held (under the previous key) by another gift must be refused here.
+            const taken = await client.query(
+              'SELECT 1 FROM delivery_shipping_tracking WHERE lower(carrier) = $1 AND tracking_blind_index = ANY($2::text[]) AND escrow_id <> $3 LIMIT 1',
+              [sealed.carrier, trackingBlindIndexes(getKeys(), sealed.carrier, sealed.trackingNumber), escrowId]
+            );
+            if (taken.rows.length > 0) return { conflict: 'tracking_number_in_use' };
+          }
           const { rows } = await client.query(
             `INSERT INTO delivery_shipping_tracking (id, escrow_id, need_id, vendor_address, carrier, tracking_number,
                tracking_ciphertext, tracking_nonce, tracking_auth_tag, tracking_blind_index, tracking_last4, status,
@@ -450,6 +526,7 @@ function createPgVendorStore({ pool, applicationDataKey } = {}) {
       });
     },
     encryptLegacyTrackingNumbers,
+    resealTrackingNumbers,
     async listNotificationsForNeeds(needIds) {
       if (!needIds.length) return [];
       const { rows } = await getPool().query(
@@ -473,7 +550,7 @@ function createDefaultVendorStore(env = process.env) {
   const url = typeof env.DATABASE_URL === 'string' ? env.DATABASE_URL.trim() : '';
   // The Postgres store reads env.APPLICATION_DATA_KEY lazily (first tracking use), so boot order
   // and api.js's createDefaultVendorStore(process.env) call are unchanged.
-  return url ? createPgVendorStore({ applicationDataKey: env.APPLICATION_DATA_KEY }) : createMemoryVendorStore();
+  return url ? createPgVendorStore({ applicationDataKey: env.APPLICATION_DATA_KEY, previousApplicationDataKey: env.APPLICATION_DATA_KEY_PREVIOUS ?? null }) : createMemoryVendorStore();
 }
 
 module.exports = {

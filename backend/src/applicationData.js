@@ -1,16 +1,60 @@
 'use strict';
 
-const { createCipheriv, createDecipheriv, randomBytes } = require('node:crypto');
+const { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 
 const APPLICATION_KINDS = new Set(['charity', 'vendor', 'enterprise', 'donor']);
 const VENDOR_TIERS = new Set(['oracle_integrated', 'proof_of_delivery']);
 
+const HEX_KEY_RE = /^[a-fA-F0-9]{64}$/;
+const PREVIOUS_KEY_FORMAT_ERROR = 'APPLICATION_DATA_KEY_PREVIOUS must be 32 bytes encoded as 64 hexadecimal characters.';
+
 function getApplicationDataKey(value = process.env.APPLICATION_DATA_KEY) {
-  if (typeof value !== 'string' || !/^[a-fA-F0-9]{64}$/.test(value)) {
+  if (typeof value !== 'string' || !HEX_KEY_RE.test(value)) {
     throw new Error('APPLICATION_DATA_KEY must be 32 bytes encoded as 64 hexadecimal characters.');
   }
   return Buffer.from(value, 'hex');
+}
+
+/**
+ * Key rotation (zero custody). APPLICATION_DATA_KEY is always the CURRENT key: every write (AES-GCM
+ * seal, blind index, HMAC) uses it. APPLICATION_DATA_KEY_PREVIOUS is optional and READ-ONLY: it is
+ * only tried when something fails to authenticate under the current key, or (for blind indexes)
+ * looked up next to the current one, so rows written before a rotation stay readable until they are
+ * re-sealed. Unset, empty, or whitespace-only means "no previous key". A set value must be 64 hex
+ * characters (or a 32-byte Buffer) AND differ from the current key; anything else throws (fail
+ * closed). Errors never contain key material.
+ * @param {string|Buffer|Uint8Array|null|undefined} value  previous key (default: env APPLICATION_DATA_KEY_PREVIOUS)
+ * @param {string|Buffer|Uint8Array|undefined} currentKey  current key to compare with (default: env APPLICATION_DATA_KEY)
+ * @returns {Buffer|null}
+ */
+function getPreviousApplicationDataKey(value = process.env.APPLICATION_DATA_KEY_PREVIOUS, currentKey = process.env.APPLICATION_DATA_KEY) {
+  if (value === undefined || value === null) return null;
+  let previous;
+  if (typeof value === 'string') {
+    if (value.trim() === '') return null;
+    if (!HEX_KEY_RE.test(value)) throw new Error(PREVIOUS_KEY_FORMAT_ERROR);
+    previous = Buffer.from(value, 'hex');
+  } else if (value instanceof Uint8Array) {
+    if (value.length !== 32) throw new Error(PREVIOUS_KEY_FORMAT_ERROR);
+    previous = Buffer.from(value);
+  } else {
+    throw new Error(PREVIOUS_KEY_FORMAT_ERROR);
+  }
+  let current = null;
+  if (typeof currentKey === 'string' && HEX_KEY_RE.test(currentKey)) current = Buffer.from(currentKey, 'hex');
+  else if (currentKey instanceof Uint8Array && currentKey.length === 32) current = Buffer.from(currentKey);
+  if (current && timingSafeEqual(previous, current)) throw new Error('APPLICATION_DATA_KEY_PREVIOUS must differ from APPLICATION_DATA_KEY.');
+  return previous;
+}
+
+/**
+ * The current key plus the optional previous key, both validated.
+ * @returns {{ current: Buffer, previous: Buffer|null }}
+ */
+function getApplicationDataKeys(currentValue = process.env.APPLICATION_DATA_KEY, previousValue = process.env.APPLICATION_DATA_KEY_PREVIOUS) {
+  const current = Buffer.isBuffer(currentValue) && currentValue.length === 32 ? currentValue : getApplicationDataKey(currentValue);
+  return { current, previous: getPreviousApplicationDataKey(previousValue, current) };
 }
 
 function encryptPrivateData(value, key = getApplicationDataKey()) {
@@ -23,14 +67,41 @@ function encryptPrivateData(value, key = getApplicationDataKey()) {
   return { data, nonce, authTag: cipher.getAuthTag() };
 }
 
-function decryptPrivateData(record, key = getApplicationDataKey()) {
+function openAesGcm(record, key) {
   const decipher = createDecipheriv('aes-256-gcm', key, record.private_nonce);
   decipher.setAuthTag(record.private_auth_tag);
-  const data = Buffer.concat([
+  return Buffer.concat([
     decipher.update(record.private_data),
     decipher.final(),
   ]).toString('utf8');
-  return JSON.parse(data);
+}
+
+/**
+ * Decrypt with the current key; when that fails authentication, retry with the previous key (see
+ * getPreviousApplicationDataKey). previousKey: undefined = env APPLICATION_DATA_KEY_PREVIOUS,
+ * null = no fallback. A misconfigured previous key throws even if the current key would work.
+ * @returns {{ value: any, usedPrevious: boolean }}  usedPrevious = the row still needs re-encrypting
+ */
+function decryptPrivateDataWithKeyInfo(record, key = getApplicationDataKey(), previousKey) {
+  const previous = getPreviousApplicationDataKey(previousKey, key);
+  let data;
+  let usedPrevious = false;
+  try {
+    data = openAesGcm(record, key);
+  } catch (error) {
+    if (!previous) throw error;
+    try {
+      data = openAesGcm(record, previous);
+      usedPrevious = true;
+    } catch {
+      throw error; // report the current-key failure; never reveal which key was tried
+    }
+  }
+  return { value: JSON.parse(data), usedPrevious };
+}
+
+function decryptPrivateData(record, key = getApplicationDataKey(), previousKey) {
+  return decryptPrivateDataWithKeyInfo(record, key, previousKey).value;
 }
 
 function requiredText(value, field, maxLength) {
@@ -147,7 +218,10 @@ module.exports = {
   APPLICATION_KINDS,
   VENDOR_TIERS,
   decryptPrivateData,
+  decryptPrivateDataWithKeyInfo,
   encryptPrivateData,
   getApplicationDataKey,
+  getApplicationDataKeys,
+  getPreviousApplicationDataKey,
   validateApplication,
 };

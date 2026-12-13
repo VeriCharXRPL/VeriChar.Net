@@ -436,12 +436,21 @@ describe('clinician hub: credentials, payouts and security tabs', () => {
     assert.equal(ctx2.eligibility().ok, false);
   });
 
-  it('payouts: bank_offramp USD deposit is the default and says no crypto; optional PayPal and XRP wallet; explicit 0% fee; zero custody', () => {
+  it('payouts (H-3): XRP-only direct non-custodial settlement; the bank_offramp/PayPal/XRP radios are private notes; explicit 0% fee; zero custody; no payout partner or fiat claim', () => {
     const p = panel('payouts');
     assert.match(p, /id="pay-bank" value="bank_offramp" checked/);
     assert.equal((p.match(/ checked>/g) || []).length, 1, 'only one default');
-    assert.match(p, /Bank deposit in USD/);
-    assert.match(p, /No crypto required/);
+    // The radios are a private note of what the clinician does AFTER the XRP lands in their own wallet.
+    assert.match(p, /I will convert to USD myself/);
+    assert.match(p, /Your own provider/);
+    assert.match(p, /<h2 class="vtitle">Paid in XRP\. 0% fee\.<\/h2>/);
+    assert.match(p, /<code>EscrowFinish<\/code> that pays XRP straight to the payee wallet you control/);
+    assert.match(p, /no payout partner, runs no dollar payout or fiat off-ramp/);
+    assert.match(p, /VeriChar holds no payee account, fiat balance or key for you/);
+    assert.match(p, /VeriChar does not operate, refer to or partner with it/);
+    for (const bad of [/Paid in dollars/i, /your payout partner/i, /VeriChar-secured/i, /No crypto required/i, /Bank deposit in USD/i, /Zero crypto by default/i, /through your own licensed off-ramp provider/i]) {
+      assert.doesNotMatch(html, bad, 'custodial / fiat / payout-partner copy is gone: ' + bad);
+    }
     assert.match(p, /id="pay-paypal" value="paypal"/);
     assert.match(p, /id="pay-xrp" value="xrp_wallet"/);
     assert.match(p, /Optional/);

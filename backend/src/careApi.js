@@ -41,6 +41,7 @@ const vv = require('./vendorVerification');
 const care = require('./careVouchers');
 const guard = require('./careGuard');
 const sec = require('./accountSecurity');
+const { getPreviousApplicationDataKey } = require('./applicationData');
 const { careVouchersDoor } = require('./compliance');
 const delivery = require('./deliveryConfirmation');
 const { presentNeed, validateNeedInput, CharityPortalError, toClassicAddress } = require('./charityPortal');
@@ -137,12 +138,20 @@ function createCareGate({ careStore, nppesClient = null, now = Date.now, ...sour
 function createCareRoutes({
   sendJson, readBody, careStore, portalStore, deliveryStore, donorStore, resolveCharity, charityAuth, shared,
   requireRoleSession, requireFullSession, authenticateReviewer, ledger, codeHash, vendorTrust = { trustedReceivers: new Set() },
-  careGate = null, nppesClient = null, applicationDataKey = null, controlledAddresses = new Set(), network, env = process.env, now = Date.now,
+  careGate = null, nppesClient = null, applicationDataKey = null, previousApplicationDataKey, controlledAddresses = new Set(), network, env = process.env, now = Date.now,
 }) {
   const badCodes = new Map();
   const door = () => careVouchersDoor({ network, env });
+  // clinicianKey seals (always the current key); clinicianOpenKey opens, and during an
+  // APPLICATION_DATA_KEY rotation also accepts the previous key's derivation. A malformed previous
+  // key fails closed (the clinician data key is "unavailable").
   let clinicianKey = null;
-  try { clinicianKey = applicationDataKey ? deriveClinicianDataKey(applicationDataKey) : null; } catch { clinicianKey = null; }
+  let clinicianOpenKey = null;
+  try {
+    clinicianKey = applicationDataKey ? deriveClinicianDataKey(applicationDataKey) : null;
+    const previous = clinicianKey ? getPreviousApplicationDataKey(previousApplicationDataKey, applicationDataKey) : null;
+    clinicianOpenKey = previous ? [clinicianKey, deriveClinicianDataKey(previous)] : clinicianKey;
+  } catch { clinicianKey = null; clinicianOpenKey = null; }
 
   const err = (response, status, error, extra = {}) => sendJson(response, status, { error, ...extra });
   const methodNotAllowed = (response, allow) => { response.setHeader('allow', allow); return err(response, 405, 'method_not_allowed'); };
@@ -172,7 +181,7 @@ function createCareRoutes({
   /** Run the fail-closed care gate; answers the refusal itself. */
   async function gateOk(response, clinician, { serviceState, category, donorAccount = null }) {
     if (!careGate || !clinicianKey) { err(response, 503, 'screening_unavailable'); return false; }
-    const g = await careGate.check({ clinician: screeningView(clinician, clinicianKey), serviceState, category, donorAccount });
+    const g = await careGate.check({ clinician: screeningView(clinician, clinicianOpenKey), serviceState, category, donorAccount });
     if (g && g.ok) return true;
     sendJson(response, (g && g.status) || 503, {
       error: (g && g.error) || 'screening_unavailable',
@@ -482,7 +491,7 @@ function createCareRoutes({
     const c = await clinicianOf(response, ctx);
     if (!c) return undefined;
     if (!nppesClient || !clinicianKey) return err(response, 503, 'screening_unavailable', { datasets: ['nppes'] });
-    const view = screeningView(c, clinicianKey);
+    const view = screeningView(c, clinicianOpenKey);
     let json;
     try { json = await nppesClient.lookup(c.npi); } catch {
       await careStore.recordScreening({ id: randomUUID(), clinicianId: c.id, dataset: 'nppes', outcome: 'unavailable', reasonCode: 'nppes_unavailable' }, now());
