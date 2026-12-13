@@ -10,6 +10,7 @@ cp "$root/index.html" \
   "$root/demo.html" \
   "$root/robots.txt" \
   "$root/sitemap.xml" \
+  "$root/llms.txt" \
   "$root/verichar-whitepaper-v0.9.1.md" \
   "$root/verichar-whitepaper-v0.9.2.md" \
   "$root/verichar-whitepaper-v0.9.3.md" \
@@ -37,6 +38,9 @@ cp "$root/backend/src/keyVault.js" "$dest/assets/verichar-key-vault.js"
 # Social card is stored as base64 text (GitHub MCP file tools accept UTF-8 only)
 # and decoded to a binary 1200x630 PNG at publish time.
 base64 -d "$root/og-card-v2.png.b64" > "$dest/og-card-v2.png"
+# v3 is the same artwork recompressed losslessly to under 300 KB. v2 stays published for crawler caches;
+# switch og:image / twitter:image URLs to v3 once the head blocks are merged.
+base64 -d "$root/og-card-v3.png.b64" > "$dest/og-card-v3.png"
 # White paper PDFs are stored as base64 text (GitHub MCP file tools accept UTF-8 only)
 # and decoded at publish time. v0.9.1 and v0.9.2 stay at their original URLs so earlier outreach links keep working.
 base64 -d "$root/verichar-whitepaper-v0.9.3.pdf.b64" > "$dest/verichar-whitepaper-v0.9.3.pdf"

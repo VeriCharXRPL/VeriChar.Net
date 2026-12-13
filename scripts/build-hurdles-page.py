@@ -121,8 +121,8 @@ header.top{border-bottom:2px solid var(--gold2);box-shadow:0 1px 0 rgba(227,193,
 header.top .in{max-width:900px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .brand{display:flex;align-items:center;gap:8px;color:#fff;text-decoration:none;white-space:nowrap}
 .brand img{height:38px;width:auto;display:block;filter:drop-shadow(0 0 10px rgba(227,193,111,.35))}
-.brand .wordmark{font:600 22px/1.1 'Newsreader',Georgia,serif;letter-spacing:.02em;text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff,0 0 1px #fff}
-.wm-veri{color:#00a054}.wm-char{color:#0044a0}.wm-net{color:#fff}
+.brand .wordmark{font:600 22px/1.1 'Newsreader',Georgia,serif;letter-spacing:.02em;text-shadow:-1px -1px 0 var(--navy),1px -1px 0 var(--navy),-1px 1px 0 var(--navy),1px 1px 0 var(--navy),0 0 1px var(--navy)}
+.wm-veri{color:#00a054}.wm-char{color:#7aa7ff}.wm-net{color:#fff}
 .toplinks{display:flex;gap:14px;font-size:14px}
 .toplinks a{color:var(--goldsoft);text-decoration:none}
 .toplinks a:hover,.toplinks a[aria-current]{text-decoration:underline}
@@ -212,6 +212,9 @@ def build_html():
     short = "".join(f"<li>{inline(s)}</li>" for s in C.SHORT_VERSION)
     key = "".join(f'<tr><td><span class="badge b-{k}">{html.escape(lab)}</span></td><td>{html.escape(desc)}</td></tr>'
                   for k, (lab, desc) in C.STATUSES.items())
+    quick = "".join(f"<h3>{html.escape(q)}</h3>\n<p>{html.escape(a)}</p>\n" for q, a in C.QUICK_ANSWERS)
+    for q, a in C.QUICK_ANSWERS:  # same strings as the visible text, merged into the single FAQPage
+        faq.append({"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}})
     glance = "".join(f'<tr><td><a href="#{it["id"]}">{html.escape(it["q"])}</a></td><td><span class="badge b-{it["status"]}">{html.escape(C.STATUSES[it["status"]][0])}</span></td></tr>'
                      for it in all_items)
     ld = {
@@ -233,32 +236,34 @@ def build_html():
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>{html.escape(TITLE)}</title>
-<meta name="description" content="{html.escape(DESC)}">
-<meta name="author" content="Brianne Salato">
-<meta name="robots" content="index,follow,max-image-preview:large">
-<meta name="theme-color" content="#0a2540">
+<title>Blockchain Charity: Hard Questions Answered | VeriChar</title>
+<meta name="description" content="Straight answers on blockchain charity: delivery proof, crypto friction, tax records, custody, oracles, price risk. Each marked built, waiting, or open.">
 <link rel="canonical" href="{SITE}/hurdles">
-<link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" type="image/png" href="/assets/favicon.png">
-<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="robots" content="index,follow,max-image-preview:large">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="VeriChar">
-<meta property="og:title" content="Hard Questions, Straight Answers | VeriChar.Net">
-<meta property="og:description" content="{html.escape(OG_DESC)}">
+<meta property="og:title" content="Blockchain Charity: Hard Questions Answered | VeriChar">
+<meta property="og:description" content="Straight answers on blockchain charity: delivery proof, crypto friction, tax records, custody, oracles, price risk. Each marked built, waiting, or open.">
 <meta property="og:url" content="{SITE}/hurdles">
 <meta property="og:image" content="{SITE}/og-card-v2.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="VeriChar.Net — Proof over promises · Verifiable charity onchain">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
 <meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@VeriCharOnChain">
+<meta name="twitter:title" content="Blockchain Charity: Hard Questions Answered | VeriChar">
+<meta name="twitter:description" content="Straight answers on blockchain charity: delivery proof, crypto friction, tax records, custody, oracles, price risk. Each marked built, waiting, or open.">
+<meta name="twitter:image" content="{SITE}/og-card-v2.png">
+<meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta name="author" content="Brianne Salato">
+<meta name="theme-color" content="#0a2540">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <meta property="article:published_time" content="2026-12-05">
 <meta property="article:author" content="Brianne Salato">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:site" content="@vericharonchain">
-<meta name="twitter:title" content="Hard Questions, Straight Answers | VeriChar.Net">
-<meta name="twitter:description" content="{html.escape(OG_DESC)}">
-<meta name="twitter:image" content="{SITE}/og-card-v2.png">
 <script type="application/ld+json">
 {ld_json}
 </script>
@@ -281,6 +286,8 @@ def build_html():
 <h2 id="short-version">The short version</h2>
 <div class="box"><ul>{short}</ul></div>
 
+<h2 id="quick-answers">Quick answers</h2>
+{quick}
 <h2 id="status-key">What the status labels mean</h2>
 <table class="keytable"><tbody>{key}</tbody></table>
 

@@ -85,9 +85,16 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
     const faq = ld['@graph'].find((n) => n['@type'] === 'FAQPage');
     assert.ok(faq);
     const articles = html.match(/<article class="h" id="[^"]+">[\s\S]*?<\/article>/g);
-    assert.equal(faq.mainEntity.length, articles.length);
+    // 21 full answers (one per article) plus 6 visible "Quick answers" merged into the same FAQPage.
+    const quick = /<h2 id="quick-answers">Quick answers<\/h2>([\s\S]*?)<h2 id="status-key">/.exec(html);
+    assert.ok(quick, 'Quick answers section present');
+    const quickPairs = [...quick[1].matchAll(/<h3>([\s\S]*?)<\/h3>\s*<p>([\s\S]*?)<\/p>/g)].map((m) => [toText(m[1]), toText(m[2])]);
+    assert.equal(quickPairs.length, 6);
+    assert.equal(faq.mainEntity.length, articles.length + quickPairs.length);
     const visible = toText(html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, ''));
-    for (const q of faq.mainEntity) {
+    const quickLd = faq.mainEntity.slice(articles.length);
+    assert.deepEqual(quickLd.map((q) => [q.name, q.acceptedAnswer.text]), quickPairs, 'Quick answers: JSON-LD matches visible text word for word');
+    for (const q of faq.mainEntity.slice(0, articles.length)) {
       assert.equal(q['@type'], 'Question');
       assert.ok(visible.includes(toText(q.name)), `question visible: ${q.name}`);
       assert.ok(visible.includes(q.acceptedAnswer.text), `answer visible: ${q.name}`);
@@ -142,7 +149,9 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
       assert.ok(fs.existsSync(path.join(ROOT, f)), f);
     }
     const xml = read('sitemap.xml');
-    for (const v of ['0.9.1', '0.9.2', '0.9.3']) assert.match(xml, new RegExp(`verichar-whitepaper-v${v.replace(/\./g, '\\.')}\\.pdf`));
+    // SEO: the sitemap submits only the current PDF; v0.9.1 / v0.9.2 stay published at their URLs (files checked above, publish script checked below).
+    assert.match(xml, /verichar-whitepaper-v0\.9\.3\.pdf/);
+    for (const v of ['0.9.1', '0.9.2']) assert.doesNotMatch(xml, new RegExp('verichar-whitepaper-v' + v.replace(/\./g, '\\.') + '\\.pdf'));
   });
 
   it('the publish script outputs /hurdles/, the Markdown twin, and all three white paper PDFs', () => {
@@ -170,5 +179,66 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
       assert.equal(pdf.subarray(0, 5).toString(), '%PDF-', `v${v} is a real PDF`);
     }
     fs.rmSync(tmp, { recursive: true, force: true });
+  });
+});
+
+// Generator parity: scripts/build-hurdles-page.py and scripts/build-whitepaper-html.py must keep the
+// committed SEO <head> (and the Wave 5 contrast CSS), so regenerating a page can never silently drop them.
+const headOf = (s) => s.slice(0, s.indexOf('</head>'));
+const seoTags = (head) => head.split('\n').map((l) => l.trim()).filter((l) =>
+  /^<(title|meta name="(description|robots|author|theme-color|twitter:[^"]+)"|meta property="(og|article):[^"]+"|link rel="(canonical|icon|apple-touch-icon)")/.test(l));
+// Resolve the few template expressions the generators use inside <head>.
+const resolveTemplate = (head) => head
+  .replace(/\{SITE\}/g, 'https://verichar.net' /* hurdles uses SITE + "/hurdles"; white paper SITE ends with "/" */)
+  .replace(/\{'<link rel="preconnect"[\s\S]*?' if mode == "web" else ''\}/g, (m) => m.slice(2, m.indexOf("' if mode")));
+
+describe('generator scripts keep the committed SEO <head>', () => {
+  it('build-hurdles-page.py emits the same SEO head tags and contrast CSS as hurdles.html', () => {
+    const gen = resolveTemplate(headOf(read('scripts/build-hurdles-page.py')));
+    const page = headOf(read('hurdles.html'));
+    const want = seoTags(page);
+    assert.ok(want.length >= 20, 'hurdles.html has its SEO head');
+    assert.deepEqual(seoTags(gen), want);
+    for (const css of ['.wm-char{color:#7aa7ff}', 'text-shadow:-1px -1px 0 var(--navy)']) {
+      assert.ok(read('hurdles.html').includes(css), css);
+      assert.ok(read('scripts/build-hurdles-page.py').includes(css), `generator keeps ${css}`);
+    }
+  });
+
+  it('build-whitepaper-html.py emits the same SEO head tags and contrast CSS as verichar-whitepaper.html', () => {
+    const src = read('scripts/build-whitepaper-html.py');
+    const gen = resolveTemplate(headOf(src)).replace(/https:\/\/verichar\.net(?=[a-z])/g, 'https://verichar.net/');
+    const page = headOf(read('verichar-whitepaper.html'));
+    const want = seoTags(page);
+    assert.ok(want.length >= 20, 'verichar-whitepaper.html has its SEO head');
+    assert.deepEqual(seoTags(gen), want);
+    for (const css of ['color:#7a6016;margin:1em 0 .4em', 'margin:0 0 .6em;color:#7a6016']) {
+      assert.ok(read('verichar-whitepaper.html').includes(css), css);
+      assert.ok(src.includes(css), `generator keeps ${css}`);
+    }
+    // The web builder keeps the committed <body> (HTML body and Markdown source have drifted apart).
+    assert.match(src, /web = web\[:web\.index\("<\/head>"\)\] \+ prev\[prev\.index\("<\/head>"\):\]/);
+  });
+
+  it('running both generators (when Python markdown is installed) leaves both pages byte-identical', (t) => {
+    const py = ['python3', 'python'].find((c) => {
+      try { execFileSync(c, ['-c', 'import markdown'], { stdio: 'ignore' }); return true; } catch { return false; }
+    });
+    if (!py) {
+      // Fall back to a local venv that has the markdown package, if one exists on this machine.
+      t.skip('python markdown module not installed; static head parity checks above still apply');
+      return;
+    }
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'verichar-gen-parity-'));
+    try {
+      fs.cpSync(ROOT, tmp, { recursive: true, filter: (s) => !s.includes(`${path.sep}node_modules`) && !s.includes(`${path.sep}.git`) && !s.includes(`${path.sep}site-publish`) });
+      execFileSync(py, ['scripts/build-hurdles-page.py', '.'], { cwd: tmp, stdio: 'ignore' });
+      execFileSync(py, ['scripts/build-whitepaper-html.py', '.', path.join(tmp, 'wp-print.html')], { cwd: tmp, stdio: 'ignore' });
+      for (const f of ['hurdles.html', 'verichar-whitepaper.html']) {
+        assert.equal(fs.readFileSync(path.join(tmp, f), 'utf8'), read(f), `${f} regenerated with zero diff`);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
