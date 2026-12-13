@@ -1,0 +1,65 @@
+/**
+ * Brianne's rules, enforced: the app never looks crypto-y (no "wallet", "custody" or "pool" in anything a user can
+ * read), it uses the live web tokens and brand mark, every control is >= 44 pt, and no donor / clinician / care /
+ * Mainnet / seed-entry / release-signing surface exists in the UI.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { theme, web } from '../src/ui/theme.ts';
+
+const root = fileURLToPath(new URL('..', import.meta.url).href);
+const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
+const uiFiles = walk(join(root, 'src')).filter((f) => /\.(tsx)$/.test(f) || /ui\/copy\.ts$|security\/evidence\.ts$|auth\/xamanSession\.ts$|boot\/bootGate\.ts$/.test(f));
+/** User-visible text: JSX text nodes and string literals, with comments removed. */
+function visible(src: string): string[] {
+  const noComments = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  const lits = [...noComments.matchAll(/'([^'\\\n]*(?:\\.[^'\\\n]*)*)'|"([^"\\\n]*)"|`([^`]*)`/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? '');
+  const jsx = [...noComments.matchAll(/>([^<>{}]+)</g)].map((m) => m[1]!);
+  return [...lits, ...jsx];
+}
+
+test('copy: no "wallet", "custody", "pool" (or other crypto jargon) in any user-visible string', () => {
+  const banned = /\b(wallets?|custody|custodial|pools?|seed|mnemonic|private key|blockchain|crypto(currency)?|ledger|escrow|XRPL|XRP|drops|token)\b/i;
+  const allow = /^(\.\.?\/|@|expo|react|\.\/)/; // import specifiers
+  const hits: string[] = [];
+  for (const f of uiFiles) for (const s of visible(readFileSync(f, 'utf8'))) if (!allow.test(s) && banned.test(s) && !/[A-Za-z]+\.[A-Za-z]+\(|^[a-z_]+$/.test(s)) hits.push(f.replace(root, '') + ': ' + s.trim().slice(0, 80));
+  assert.deepEqual(hits, []);
+});
+
+test('theme: colors are exactly the live web tokens (charity.html :root)', () => {
+  const html = readFileSync(join(root, '..', 'charity.html'), 'utf8');
+  const rootCss = /:root\{([^}]*)\}/.exec(html)![1]!;
+  for (const [k, v] of Object.entries(web)) {
+    const m = new RegExp('--' + k + ':([^;]+);').exec(rootCss);
+    assert.ok(m, 'token --' + k + ' exists on the web');
+    assert.equal(m![1]!.trim(), v, '--' + k);
+  }
+  assert.match(html, /family=Newsreader[^"]*Instrument\+Sans/);
+  assert.equal(theme.font.heading, 'Newsreader_500Medium'); assert.equal(theme.font.body, 'InstrumentSans_400Regular');
+});
+
+test('brand: the app logo is the web logo-mark.png, byte for byte', () => {
+  const h = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex');
+  assert.equal(h(join(root, 'assets', 'logo-mark.png')), h(join(root, '..', 'assets', 'logo-mark.png')));
+});
+
+test('touch targets >= 44 pt and the Testnet badge is on every workspace header', () => {
+  assert.ok(theme.minTarget >= 44); assert.ok(theme.slide.knob >= 44);
+  const kit = readFileSync(join(root, 'src', 'ui', 'kit.tsx'), 'utf8');
+  assert.match(kit, /btn: \{ minHeight: theme\.minTarget, minWidth: theme\.minTarget/);
+  assert.match(kit, /check: \{[^}]*minHeight: theme\.minTarget/);
+  assert.match(kit, /field: \{ minHeight: theme\.minTarget/);
+  assert.match(kit, /<TestnetBanner \/>/);
+  const banner = readFileSync(join(root, 'src', 'ui', 'TestnetBanner.tsx'), 'utf8');
+  assert.match(banner, /Testnet only/); assert.ok(!/onPress|onClose|setVisible/.test(banner), 'never dismissible');
+});
+
+test('scope: no donor / clinician / care / Mainnet / seed entry / payout-signing surface in the app', () => {
+  const src = walk(join(root, 'src')).filter((f) => /\.(ts|tsx)$/.test(f) && !f.includes('/crypto/shared/') && !f.endsWith('runtimeConfig.ts')).map((f) => readFileSync(f, 'utf8')).join('\n');
+  assert.ok(!/EscrowFinish\b(?![^\n]*(stays|never|No |no ))/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'no EscrowFinish code path');
+  for (const re of [/\/v1\/donor/, /\/v1\/care\//, /\/v1\/clinician/, /mainnet\.|s1\.ripple\.com|xrplcluster/i, /familySeed|fromSeed|Wallet\.from/, /launchImageLibraryAsync|saveToLibraryAsync|MediaLibrary/]) assert.ok(!re.test(src), String(re));
+});
