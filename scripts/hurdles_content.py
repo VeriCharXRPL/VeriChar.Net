@@ -32,6 +32,23 @@ SHORT_VERSION = [
     "**VeriChar produces the records. You file them.** Auditable records built for tax and audit use go to donors, charities, and their accountants. VeriChar does not file with the IRS, does not issue tax receipts, and does not give tax advice.",
 ]
 
+# Quick answers (SEO/AEO Step 7): short, quotable answers distilled from the full answers below.
+# Rendered visibly under 'Quick answers' and merged word for word into the FAQPage JSON-LD.
+QUICK_ANSWERS = [
+ ("Is VeriChar live? Can I donate today?",
+  "No. VeriChar is a working prototype on the XRP Ledger Testnet. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Mainnet stays closed in the code until every readiness gate is signed off by people outside the code."),
+ ("Does VeriChar hold donor funds?",
+  "No. The donor creates the escrow from their own wallet and the ledger locks the funds. VeriChar never holds funds, private keys, or the release secret. Whether a regulator agrees with this software-only posture is an open question for fintech counsel; no legal opinion has been obtained."),
+ ("What does VeriChar cost, and how does it make money?",
+  "Donors, charities, and vendors pay a 0% platform fee; only the XRP Ledger network fee applies, a fraction of a penny that the ledger destroys. VeriChar is designed to be paid by optional tools such as the Corporate and Enterprise Analytics Portal. No customers, bookings, or revenue are claimed."),
+ ("Is a gift through VeriChar tax-deductible?",
+  "VeriChar makes no claim that any gift is deductible. Whether and when a gift counts is an open legal question that no counsel has answered yet, and the donor's or charity's own tax adviser decides. VeriChar produces records but does not file with the IRS or issue tax receipts."),
+ ("How does VeriChar verify that a delivery happened?",
+  "A release needs two independent confirmations, and VeriChar operates neither. A small vendor signs hashes of its own delivery evidence and the receiving charity countersigns. If the confirmations disagree or never arrive, nothing is released and the donor's money returns at expiry. A signature proves who signed what, not that the signer told the truth."),
+ ("Has the VeriChar code been independently audited?",
+  "Not yet. No independent security audit or penetration test has been started and no auditor is engaged. The code is open source under the Apache License 2.0, and the automated test suite is not presented as a substitute for an audit."),
+]
+
 SECTIONS = [
  {
   "title": "The four questions we hear most",
