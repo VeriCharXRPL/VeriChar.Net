@@ -147,11 +147,12 @@ describe('donate.html: donor-friendly wording, footer, and touch targets', () =>
 });
 
 describe('index.html: network status pill and API status', () => {
-  it('has the hub-style "XRPL Testnet · Mainnet off" pill, fail-closed in the markup', () => {
-    assert.match(index, /<span class="netpill" id="netPill" data-net="testnet" role="status">XRPL Testnet · Mainnet off<\/span>/);
+  it('has the "Verifiable Charity On-Chain" hero tagline, fail-closed to Testnet in the markup', () => {
+    assert.match(index, /<h1 id="netPill" data-net="testnet">Verifiable Charity On-Chain<\/h1>/);
     assert.match(index, /let siteNetwork='testnet';/);
     assert.match(index, /siteNetwork=\(value==='mainnet'&&mainnetEnabled!==false\)\?'mainnet':'testnet';/);
-    assert.match(index, /siteNetwork==='mainnet'\?'XRPL Mainnet':'XRPL Testnet · Mainnet off'/);
+    assert.match(index, /if\(pill\)\{pill\.dataset\.net=siteNetwork;\}/);
+    assert.match(index, /Public preview on XRPL Testnet \(no live mainnet donations yet\)/, 'single Testnet disclosure kept in the footer');
   });
 
   it('reads the live network from the public /v1/donor/needs endpoint, never from /v1/config', () => {
@@ -200,7 +201,7 @@ describe('index.html: navigation and reachability', () => {
 
   it('gives every interactive control a >= 44px touch target rule', () => {
     const css = styleOf(index);
-    const need = ['a.wp', '.brand', 'button.ent', '.tab', '.footer-actions>*', '.st', '#pClose', '.gbtn', '.model input[type=range]', 'footer a', '.pubnav a', '.pubnav button'];
+    const need = ['.acct', '.brand', '.iconbtn', '.tab', '.cta', '.ghost', '.acctcard', '.st', '#pClose', '.gbtn', '.model input[type=range]', 'footer a'];
     for (const s of need) {
       const ok = hasMin(css, s, 'min-height') || hasMin(css, s, 'height');
       assert.ok(ok, 'min size >= 44px for ' + s);
