@@ -1,3 +1,5 @@
+> **Retired.** This rubric is historical: under the Plan v8 own-oracle design, the need's vendor and its verified charity are the two oracles, so no outside oracle partners are selected.
+
 # VeriChar.Net — Independent Oracle Partner Selection Rubric
 
 **Document type:** Pre-engagement governance and selection rubric, plus an exploratory outreach template. This is **not** a partner agreement, a short-list, a letter of intent, or a claim that any organization has been contacted, selected, or engaged.

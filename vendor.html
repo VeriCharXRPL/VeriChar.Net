@@ -529,6 +529,7 @@ details.guidebox[open]{padding-bottom:12px}
    <label class="f" style="margin-top:12px">Notes (optional) <small>For example, who received it. Also kept on this device.</small><input id="deliveredNote" maxlength="300" autocomplete="off"></label>
    <div class="btns" style="margin-top:14px"><button class="btn gold big" type="button" id="signProof">Sign and send proof</button></div>
    <div id="proofMsg" aria-live="polite"></div>
+   <div id="proofStep" aria-live="polite"></div>
    <div id="signBox"></div>
   </div>
  </section>
@@ -631,7 +632,7 @@ details.guidebox[open]{padding-bottom:12px}
 
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-69EWXOb0jCBGQxSyM+WaoYOM82Xe/Nnvifyot1R3+ouNAjz1ex0rF9YrEJk5atl8"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-c8z/LXbINX3F7YGC3r0L/lJ/6SUid4XEPFbU8QfrXFqPysJyLfuc2qdyOWk8maIh"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
 <script id="vc-vendor">
 (function () {
@@ -1268,6 +1269,60 @@ details.guidebox[open]{padding-bottom:12px}
   });
   renderDropoff();
 
+
+  // Brianne's rule: the vendor confirms each delivery with a fresh vault unlock (passkey or
+  // vault passcode). The vault is locked first, so an earlier unlock is never reused.
+  function freshVaultUnlock() {
+    return new Promise((resolve) => {
+      (async () => {
+        const box = $('#proofStep');
+        const st = await vaultState();
+        if (st !== 'locked' && st !== 'open') {
+          showMsg($('#proofMsg'), 'warn', 'Set up your passcode and key vault in Account & Privacy Settings first, then send the proof.');
+          resolve(false); return;
+        }
+        lockVault(null, { quiet: true });
+        const passkey = Boolean(vaultInfo && vaultInfo.vault.passkeys > 0 && Vault.passkeySupported());
+        box.innerHTML = '<div class="msg ok"><form data-pf novalidate><b>Confirm it\u2019s you.</b> ' + (passkey ? 'Use Face ID or fingerprint, or enter your VeriChar passcode.' : 'Enter your VeriChar passcode.')
+          + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" data-pfpass autocomplete="current-password"></label>'
+          + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Confirm with passcode</button>' + (passkey ? '<button class="btn sm" type="button" data-pfpasskey>Use Face ID or fingerprint</button>' : '') + '<button class="btn sm" type="button" data-pfcancel>Cancel</button></div>'
+          + '<div data-pfmsg aria-live="polite"></div></form></div>';
+        const pass = box.querySelector('[data-pfpass]');
+        const msg = box.querySelector('[data-pfmsg]');
+        let done = false;
+        const finish = (ok) => { if (done) return; done = true; pass.value = ''; box.innerHTML = ''; resolve(ok); };
+        const attempt = async (how) => {
+          if (done) return undefined;
+          const passcode = pass.value;
+          if (how === 'passcode' && !passcode) return showMsg(msg, 'err', 'Enter your passcode.');
+          showMsg(msg, 'warn', how === 'passkey' ? 'Waiting for Face ID or fingerprint\u2026' : 'Checking\u2026');
+          const s = accountSessionInfo();
+          const v = await acctGet('/v1/account/vault');
+          pass.value = '';
+          if (!s || !v.ok || !v.body || !v.body.vault) return showMsg(msg, 'err', v.status === 401 || !s ? VAULT_ENDED : errorText(v.body, v.status));
+          let opened;
+          try {
+            opened = how === 'passkey'
+              ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
+              : await Vault.unlockWithPasscode(v.body.vault, passcode, { accountId: vaultInfo.account.id });
+          } catch (e) {
+            return showMsg(msg, 'err', e && e.name === 'NotAllowedError' ? 'Face ID / fingerprint was cancelled. Try again, or use your passcode.' : how === 'passkey' ? 'That passkey could not unlock your vault. Use your passcode instead.' : 'That passcode did not open your vault. Try again.');
+          }
+          Vault.wipe(opened.dek);
+          vaultOpen = { payload: opened.payload, keyId: v.body.vault.publicKeys.keyId, until: s.expiresAt };
+          vaultNote = null;
+          clearTimeout(vaultLockTimer);
+          vaultLockTimer = setTimeout(() => lockVault(VAULT_ENDED), Math.max(0, Date.parse(s.expiresAt) - Date.now()));
+          return finish(true);
+        };
+        box.querySelector('[data-pf]').addEventListener('submit', (ev) => { ev.preventDefault(); attempt('passcode'); });
+        if (passkey) box.querySelector('[data-pfpasskey]').addEventListener('click', () => attempt('passkey'));
+        box.querySelector('[data-pfcancel]').addEventListener('click', () => finish(false));
+        if (passkey) attempt('passkey'); else pass.focus();
+      })();
+    });
+  }
+
   $('#signProof').addEventListener('click', async () => {
     const gift = view && view.gifts[0];
     if (!gift) return undefined;
@@ -1277,6 +1332,7 @@ details.guidebox[open]{padding-bottom:12px}
     const missingDrop = dropoffMissing();
     if (missingDrop.length) return showMsg($('#proofMsg'), 'err', 'Before sending: ' + missingDrop.join(', ') + '.');
     if ((await geoPermission()) === 'denied') { liveGps = null; renderDropoff(); return showMsg($('#proofMsg'), 'err', GEO_ERRORS.geo_denied); }
+    if (!(await freshVaultUnlock())) return showMsg($('#proofMsg'), 'warn', 'Not sent: confirm it’s you with your fingerprint or passcode first.');
     $('#signProof').disabled = true;
     // Delivery details (where, when, notes, live location, photo details, consent) become one
     // more record whose fingerprint joins the evidence. The API also gets the location block it
