@@ -113,9 +113,9 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
     for (const label of LABELS) assert.ok(md.includes(label));
   });
 
-  it('keeps the honesty rules: Testnet prototype, no advice, no invented partners or metrics', () => {
+  it('keeps the honesty rules: in development on XRPL Testnet, no advice, no invented partners or metrics', () => {
     for (const text of [html, md]) {
-      assert.match(text, /Testnet prototype/);
+      assert.match(text, /in development on XRPL Testnet/);
       assert.match(text, /not legal, tax, financial, or investment advice/);
       assert.match(text, /No oracle partner is engaged or claimed/);
       assert.match(text, /No vendor has agreed to anything/);
