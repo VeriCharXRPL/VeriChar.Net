@@ -1,0 +1,106 @@
+/**
+ * Xaman round trip (UI spec 1.3). Pure logic; RN wiring lives in useXamanReturn.ts.
+ *  1. start() persists {kind, requestId, requestSecret, expiresAt, ctx} BEFORE leaving the app (the OS may kill it).
+ *  2. open() opens only an allowlisted Xaman sign URL.
+ *  3. Every return path (cold-start link, warm link, AppState 'active', poll, "I've signed") calls resolvePending().
+ *     The link is only a hint: it must match the stored request, or it is ignored with a neutral message.
+ *  4. Single-flight: at most one finish call in flight per request id.
+ * ctx holds routing info only (screen + ids). Never GPS, hashes, consent times or tokens.
+ */
+import { ApiError } from '../api/client.ts';
+import { assertSafeXamanSignUrl, parseXamanReturn, type XamanKind } from './xaman.ts';
+
+export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string } }
+export type Outcome =
+  | { state: 'done'; result: unknown }
+  | { state: 'pending' }
+  | { state: 'rejected' | 'expired' | 'busy' | 'error'; code: string }
+  | { state: 'step_up' }
+  | { state: 'none' }
+  | { state: 'foreign_link' };
+
+export interface XamanDeps {
+  save(rec: PendingRequest): Promise<void>;
+  load(): Promise<PendingRequest | null>;
+  clear(): Promise<void>;
+  openUrl(url: string): Promise<void>;
+  finish(rec: PendingRequest): Promise<{ pending: true } | { pending: false; [k: string]: unknown }>;
+  now?: () => number;
+}
+
+export const POLL_MS = 2_500;
+export const POLL_WINDOW_MS = 12_000;
+export const NOT_INSTALLED_MS = 1_500;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REJECTED = new Set(['xaman_rejected', 'signature_rejected', 'signature_declined', 'signature_invalid', 'wallet_proof_failed']);
+const EXPIRED = new Set(['signature_expired', 'signature_request_expired', 'xaman_expired', 'challenge_expired']);
+
+export function createXamanSession(deps: XamanDeps) {
+  const now = deps.now ?? Date.now;
+  const inflight = new Map<string, Promise<Outcome>>();
+
+  async function start(rec: PendingRequest, signUrl: string | null | undefined): Promise<void> {
+    if (!UUID.test(rec.requestId) || !/^[0-9a-f]{64}$/.test(rec.requestSecret)) throw new Error('bad_request_record');
+    if (!signUrl) throw new ApiError(503, 'xaman_busy');
+    const safe = assertSafeXamanSignUrl(signUrl);
+    await deps.save(rec);
+    await deps.openUrl(safe);
+  }
+
+  async function run(rec: PendingRequest): Promise<Outcome> {
+    if (Date.parse(rec.expiresAt) <= now()) { await deps.clear(); return { state: 'expired', code: 'expired' }; }
+    try {
+      const out = await deps.finish(rec);
+      if (out.pending) return { state: 'pending' };
+      await deps.clear();
+      return { state: 'done', result: out };
+    } catch (e) {
+      if (!(e instanceof ApiError)) return { state: 'error', code: 'network' };
+      if (e.isStepUpRequired) return { state: 'step_up' }; // keep the record: retry the SAME finish after step-up
+      if (e.status === 202) return { state: 'pending' };
+      if (e.code === 'signature_request_used' || e.code === 'xaman_request_used') { await deps.clear(); return { state: 'done', result: { alreadyUsed: true } }; }
+      if (REJECTED.has(e.code) || e.status === 401) { await deps.clear(); return { state: 'rejected', code: e.code }; }
+      if (EXPIRED.has(e.code) || e.status === 410) { await deps.clear(); return { state: 'expired', code: e.code }; }
+      if (e.status === 429 || e.code === 'xaman_unavailable') return { state: 'busy', code: e.code };
+      if (e.status >= 400 && e.status < 500) await deps.clear();
+      return { state: 'error', code: e.code };
+    }
+  }
+
+  /** reason: 'link' | 'appstate' | 'poll' | 'manual' | 'boot'. url only for 'link'. */
+  async function resolvePending(_reason: string, url?: string): Promise<Outcome> {
+    const rec = await deps.load();
+    if (url !== undefined) {
+      const hint = parseXamanReturn(url);
+      if (!hint || !rec || hint.kind !== rec.kind || hint.requestId !== rec.requestId.toLowerCase()) return { state: 'foreign_link' };
+    }
+    if (!rec) return { state: 'none' };
+    const key = rec.requestId;
+    const existing = inflight.get(key);
+    if (existing) return existing;
+    const p = run(rec).finally(() => inflight.delete(key));
+    inflight.set(key, p);
+    return p;
+  }
+
+  async function cancel(): Promise<void> { await deps.clear(); }
+  const secondsLeft = (rec: PendingRequest) => Math.max(0, Math.floor((Date.parse(rec.expiresAt) - now()) / 1000));
+
+  return { start, resolvePending, cancel, secondsLeft, load: deps.load };
+}
+export type XamanSession = ReturnType<typeof createXamanSession>;
+
+/** Plain copy for each outcome. Never a raw code. */
+export function outcomeCopy(o: Outcome): string {
+  switch (o.state) {
+    case 'done': return 'Signed. Thank you.';
+    case 'pending': return 'Waiting for Xaman…';
+    case 'rejected': return 'Signing was cancelled. You can start again.';
+    case 'expired': return 'That request expired. Start again to get a fresh one.';
+    case 'busy': return 'Signing is busy. Try again in a minute.';
+    case 'step_up': return "Confirm it's you to finish.";
+    case 'foreign_link': return "That link isn't for a request on this phone.";
+    case 'none': return 'Nothing is waiting to be signed.';
+    default: return 'Something went wrong. Nothing was sent. Try again.';
+  }
+}
