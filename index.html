@@ -411,6 +411,128 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
 }
 .acct,.mhead .acct{background:linear-gradient(180deg,#dc2626,#b91c1c);border:1px solid #b91c1c;color:#fff;font-weight:700;box-shadow:0 2px 8px rgba(127,29,29,.45),inset 0 1px 0 rgba(255,255,255,.18);min-height:44px}
 .acct:hover,.acct:active,.mhead .acct:hover,.mhead .acct:active{background:linear-gradient(180deg,#b91c1c,#991b1b);border-color:#991b1b;color:#fff}
+
+/* GB-38: hero glow, Choose your path tiles, How it works strip, XRPL trust badge */
+.hero{position:relative;isolation:isolate}
+.hero::before{content:"";position:absolute;z-index:-1;top:-30px;left:50%;width:min(560px,100%);height:300px;transform:translateX(-50%);background:radial-gradient(ellipse at 50% 42%,rgba(25,195,125,.20),rgba(47,111,237,.16) 42%,rgba(47,111,237,0) 72%);pointer-events:none}
+.herologo{filter:drop-shadow(0 14px 34px rgba(17,82,169,.45)) drop-shadow(0 0 26px rgba(25,195,125,.22))}
+.hero .view,.hero{max-width:980px}
+.paths{width:100%;margin-top:22px;text-align:left}
+.paths-label,.how-title{margin:0 0 8px;color:#9cc2ff;font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;font-weight:600;text-align:center}
+.pathgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.path{position:relative;display:flex;flex-direction:column;gap:3px;min-height:44px;padding:11px 30px 11px 13px;border:1px solid rgba(159,180,211,.22);border-radius:12px;background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.02));color:var(--ink);text-decoration:none;transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.path b{font-size:14px;font-weight:600;color:#fff;line-height:1.25}
+.path span{font-size:12.5px;line-height:1.4;color:var(--muted)}
+.path::after{content:"\2192";position:absolute;right:12px;top:10px;color:var(--vc-green);font-size:15px;transition:transform .18s ease}
+.path:hover,.path:focus-visible{transform:translateY(-2px);border-color:rgba(25,195,125,.6);box-shadow:0 8px 22px rgba(15,163,94,.16),0 0 0 1px rgba(79,142,247,.18);text-decoration:none}
+.path:hover::after,.path:focus-visible::after{transform:translateX(3px)}
+.path:nth-child(even)::after{color:#8fb4ff}
+.path:focus-visible,.fstep a:focus-visible,.pillars a:focus-visible,.xrplbadge:focus-visible{outline:2px solid #8fb4ff;outline-offset:2px}
+.how{width:100%;margin-top:18px}
+.howhead{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.howhead .how-title{margin:0}
+.xrplbadge{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 11px;border-radius:999px;border:1px solid rgba(86,200,232,.38);background:rgba(86,200,232,.06);color:#bfe6f5;font-size:12px;font-weight:600;letter-spacing:.02em;text-decoration:none}
+.xrplbadge::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--vc-green)}
+.xrplbadge:hover{border-color:rgba(25,195,125,.6);color:#fff;text-decoration:none}
+.flow{--dot:30px;list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;position:relative}
+.flow::before,.flow::after{content:"";position:absolute;top:calc(var(--dot)/2 - 1px);left:12.5%;right:12.5%;height:2px;border-radius:2px}
+.flow::before{background:rgba(159,180,211,.22)}
+.flow::after{background:linear-gradient(90deg,var(--vc-green),#4f8ef7);transform-origin:left center;animation:flowfill 7s ease-in-out infinite}
+.fstep{position:relative;min-width:0}
+.fstep a{display:flex;flex-direction:column;align-items:center;gap:3px;padding:0 6px 4px;text-align:center;color:var(--ink);text-decoration:none;border-radius:10px;cursor:pointer;transition:transform .18s ease}
+.fstep a:hover,.fstep a:focus-visible{transform:translateY(-2px);text-decoration:none}
+.fnum{position:relative;z-index:1;display:grid;place-items:center;width:var(--dot);height:var(--dot);border-radius:50%;border:1.5px solid rgba(159,180,211,.4);background:#0a2540;color:var(--soft);font:700 13px/1 var(--sans);margin-bottom:4px;animation:stepglow 7s ease-in-out infinite}
+.fnum::after{content:"\2713";position:absolute;inset:0;display:grid;place-items:center;color:#04121f;font-size:15px;opacity:0;animation:stepcheck 7s ease-in-out infinite}
+.fstep:nth-child(2) .fnum,.fstep:nth-child(2) .fnum::after{animation-delay:1.4s}
+.fstep:nth-child(3) .fnum,.fstep:nth-child(3) .fnum::after{animation-delay:2.8s}
+.fstep:nth-child(4) .fnum,.fstep:nth-child(4) .fnum::after{animation-delay:4.2s}
+.fstep b{font-size:13.5px;font-weight:600;color:#fff;line-height:1.25}
+.fstep small{font-size:12px;line-height:1.35;color:var(--muted)}
+.fstep a:hover b{color:#7fe7b6}
+@keyframes stepglow{0%,4%{border-color:rgba(159,180,211,.4);background:#0a2540;color:var(--soft);box-shadow:none}10%,90%{border-color:var(--vc-green);background:var(--vc-green);box-shadow:0 0 0 4px rgba(25,195,125,.14),0 0 18px rgba(25,195,125,.35)}97%,100%{border-color:rgba(159,180,211,.4);background:#0a2540;color:var(--soft);box-shadow:none}}
+@keyframes stepcheck{0%,4%{opacity:0}10%,90%{opacity:1}97%,100%{opacity:0}}
+@keyframes flowfill{0%{transform:scaleX(0)}12%{transform:scaleX(.12)}30%{transform:scaleX(.38)}50%{transform:scaleX(.64)}70%,90%{transform:scaleX(1)}97%,100%{transform:scaleX(0)}}
+.pillars.chips{margin-top:12px;gap:8px}
+.pillars.chips li{padding:0;border-radius:999px}
+.pillars.chips li::before{display:none}
+.pillars.chips a{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px 8px;min-height:40px;padding:7px 14px;border-radius:999px;color:var(--ink);text-decoration:none;cursor:pointer;transition:transform .18s ease}
+.pillars.chips a::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--vc-green)}
+.pillars.chips li:nth-child(2) a::before{background:var(--vc-blue)}
+.pillars.chips b{display:inline;margin:0;font-size:13px;white-space:nowrap}
+.pillars.chips span{display:inline;font-size:12.5px;line-height:1.35}
+.pillars.chips li{transition:transform .18s ease,border-color .18s ease}
+.pillars.chips li:hover,.pillars.chips li:focus-within{transform:translateY(-2px);border-color:rgba(25,195,125,.55)}
+@media (min-width:960px){
+ .herologo{max-height:132px;margin-bottom:8px}
+ .hero h1{margin:6px 0 8px;font-size:clamp(30px,4vw,44px)}
+ .hero .btns{margin-top:16px}
+ main{padding-top:18px;padding-bottom:20px}
+ .hero{padding:4px 0 8px}
+}
+@media (min-width:960px) and (max-height:720px){
+ .herologo{max-height:104px}
+ .hero .sub{font-size:16px}
+}
+@media (max-width:959px){
+ .paths{margin-top:20px}
+ .pathgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .path{padding:10px 24px 10px 11px}
+ .flow{--dot:28px;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 8px}
+ .flow::before,.flow::after{display:none}
+ .pillars.chips{grid-template-columns:minmax(0,1fr)}
+ .pillars.chips a{border-radius:12px;flex-wrap:wrap}
+ .pillars.chips li{border-radius:12px}
+}
+@media (prefers-reduced-motion:reduce){
+ .flow::after{animation:none;transform:scaleX(1)}
+ .fnum{animation:none;border-color:var(--vc-green);background:var(--vc-green);box-shadow:0 0 0 4px rgba(25,195,125,.14)}
+ .fnum::after{animation:none;opacity:1}
+ .path,.fstep a,.pillars.chips li{transition:none}
+}
+
+/* GB-38 compact desktop: keep the landing a single-screen workspace */
+@media (min-width:960px){
+ .hero{max-width:980px}
+ .herologo{max-height:118px;margin-bottom:6px}
+ .hero .tag{margin-top:2px}
+ .hero h1{margin:4px 0 6px}
+ .hero .btns{margin-top:14px}
+ .paths{margin-top:16px}
+ .paths-label{margin-bottom:6px}
+ .path{padding:9px 26px 9px 12px}
+ .how{margin-top:12px}
+ .howhead{margin-bottom:6px}
+ .flow{--dot:26px}
+ .fstep small{font-size:11.5px}
+ .pillars.chips{margin-top:10px;grid-template-columns:repeat(3,minmax(0,1fr))}
+ .pillars.chips a{min-height:36px;padding:6px 12px;gap:1px 7px;justify-content:center;border-radius:14px}
+ .pillars.chips li{border-radius:14px}
+ .pillars.chips span{flex-basis:100%;text-align:center}
+ .pillars.chips span{font-size:12px}
+ footer{padding:12px 24px 14px}
+}
+@media (min-width:960px) and (max-width:1179px){
+ .herologo{max-height:92px}
+ .hero h1{font-size:36px}
+ .hero .sub{font-size:15.5px;line-height:1.45}
+ .path span{font-size:12px}
+ .paths{margin-top:12px}
+ .how{margin-top:10px}
+}
+@media (min-width:960px) and (max-height:720px){
+ .herologo{max-height:80px;margin-bottom:4px}
+ .hero h1{font-size:34px;margin:2px 0 4px}
+ .hero .btns{margin-top:10px}
+ .hero .btns>*{min-height:42px;padding-top:8px;padding-bottom:8px}
+ .paths{margin-top:10px}
+ .path{padding-top:7px;padding-bottom:7px}
+ .how{margin-top:8px}
+ .fstep small{display:none}
+ .pillars.chips{margin-top:8px}
+ .pillars.chips span{display:none}
+ .pillars.chips li{border-radius:999px}
+ main{padding-top:12px;padding-bottom:10px}
+}
 </style>
 </head>
 <body>
@@ -464,10 +586,31 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
    <button class="cta" type="button" data-go="demo">See it in action</button>
    <a class="ghost silver" href="verichar-whitepaper.html"><span>Read whitepaper</span></a>
   </div>
-  <ul class="pillars">
-   <li><b>0% platform fee</b><span>Giving is free for donors, charities, and vendors.</span></li>
-   <li><b>Non-custodial escrow</b><span>VeriChar never holds funds or keys. Gifts lock in native XRPL escrow.</span></li>
-   <li><b>Verified delivery</b><span>Released only after the vendor proves delivery and the charity confirms.</span></li>
+  <nav class="paths" aria-label="Choose your path">
+   <p class="paths-label">Choose your path</p>
+   <div class="pathgrid">
+    <a class="path" href="/enterprise"><b>Enterprise Portal</b><span>Audit-ready CSR and ESG reporting with verifiable audit trails.</span></a>
+    <a class="path" href="/charity"><b>Charity Portal</b><span>List itemized needs with a named vendor and confirm delivery.</span></a>
+    <a class="path" href="/vendor"><b>Vendor Portal</b><span>Send proof of delivery. Evidence stays on your device; only hashes are signed.</span></a>
+    <a class="path" href="/donate"><b>Donors · Give an item</b><span>Give an item a verified charity needs. Funds release only on proven delivery, or refund.</span></a>
+   </div>
+  </nav>
+  <section class="how" aria-labelledby="howT">
+   <div class="howhead">
+    <h2 class="how-title" id="howT">How it works</h2>
+    <a class="xrplbadge" href="https://xrpl.org" target="_blank" rel="noopener noreferrer">Built on the XRP Ledger</a>
+   </div>
+   <ol class="flow">
+    <li class="fstep"><a href="#donors" data-go="donors"><span class="fnum" aria-hidden="true">1</span><b>Donor gives</b><small>The donor locks a gift from their own wallet for a listed need.</small></a></li>
+    <li class="fstep"><a href="#why" data-v="why"><span class="fnum" aria-hidden="true">2</span><b>Locked in XRPL escrow</b><small>A native XRPL conditional escrow holds the gift. VeriChar never holds funds.</small></a></li>
+    <li class="fstep"><a href="#vendors" data-v="vendors"><span class="fnum" aria-hidden="true">3</span><b>Vendor proves delivery</b><small>The vendor submits signed delivery proof.</small></a></li>
+    <li class="fstep"><a href="#what" data-v="what"><span class="fnum" aria-hidden="true">4</span><b>Charity confirms, funds release</b><small>The charity confirms receipt and funds release to the vendor. Refundable to the donor if delivery is never confirmed.</small></a></li>
+   </ol>
+  </section>
+  <ul class="pillars chips">
+   <li><a href="#biz" data-v="biz"><b>0% platform fee</b><span>Giving is free for donors, charities, and vendors.</span></a></li>
+   <li><a href="#why" data-v="why"><b>Non-custodial escrow</b><span>VeriChar never holds funds or keys. Gifts lock in native XRPL escrow.</span></a></li>
+   <li><a href="#what" data-v="what"><b>Verified delivery</b><span>Released only after the vendor proves delivery and the charity confirms.</span></a></li>
   </ul>
   </section>
   <section class="view" id="demo" hidden>
