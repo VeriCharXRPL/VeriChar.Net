@@ -3,13 +3,55 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>VeriChar Enterprise — Corporate giving analytics on the XRP Ledger</title>
-<meta name="description" content="VeriChar Enterprise: audit-ready analytics, automated giving rules, an auditable random charity chooser, IRS 501(c)(3) compliance views, and export-ready data for corporate giving on the XRP Ledger. Testnet only; Mainnet grants disabled.">
-<meta name="robots" content="index,follow">
+<title>Corporate Giving Analytics &amp; Audit Trails | VeriChar</title>
+<meta name="description" content="Audit-ready corporate giving analytics: giving rules, IRS 501(c)(3) status views, CSV and JSON audit packets. Testnet and sample data only; no live grants.">
+<link rel="canonical" href="https://verichar.net/enterprise">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VeriChar">
+<meta property="og:title" content="Corporate Giving Analytics &amp; Audit Trails | VeriChar">
+<meta property="og:description" content="Audit-ready corporate giving analytics: giving rules, IRS 501(c)(3) status views, CSV and JSON audit packets. Testnet and sample data only; no live grants.">
+<meta property="og:url" content="https://verichar.net/enterprise">
+<meta property="og:image" content="https://verichar.net/og-card-v2.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@VeriCharOnChain">
+<meta name="twitter:title" content="Corporate Giving Analytics &amp; Audit Trails | VeriChar">
+<meta name="twitter:description" content="Audit-ready corporate giving analytics: giving rules, IRS 501(c)(3) status views, CSV and JSON audit packets. Testnet and sample data only; no live grants.">
+<meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
+<meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "@id": "https://verichar.net/enterprise#app",
+  "name": "VeriChar Enterprise Analytics Portal (Testnet, sample data)",
+  "applicationCategory": "BusinessApplication",
+  "operatingSystem": "Web browser",
+  "url": "https://verichar.net/enterprise",
+  "description": "Corporate giving analytics for VeriChar: giving rules, an auditable random charity chooser, IRS 501(c)(3) status views, and an IRS / board audit packet exported as CSV and JSON with transaction hashes, EINs and the giving-policy hash. Testnet and labeled sample data only; no live grants, customers or revenue.",
+  "publisher": {
+    "@id": "https://verichar.net/#organization"
+  },
+  "isPartOf": {
+    "@id": "https://verichar.net/#website"
+  },
+  "featureList": [
+    "Giving performance dashboards",
+    "Automated giving rules with a policy hash",
+    "IRS and compliance status views",
+    "IRS / board audit packet (CSV and JSON)",
+    "Batch and policy uploads"
+  ]
+}
+</script>
 <meta name="theme-color" content="#07090d">
 <meta name="verichar-api-base-url" content="https://api.verichar.net">
 <meta name="verichar-network" content="testnet">
-<link rel="canonical" href="https://verichar.net/enterprise">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <style>
 :root{--bg:#07090d;--bg2:#0b0e14;--panel:#0f131a;--panel2:#141a23;--line:rgba(227,193,111,.10);--line2:rgba(227,193,111,.22);--ink:#e9edf3;--soft:#c3cbd8;--muted:#8592a6;--champ:#e3c16f;--champ2:#d4af37;--gold:#d4af37;--gold2:#e3c16f;--em:#3ecf8e;--cy:#56c8e8;--rose:#e77b8a;--amber:#e8b45a;--violet:#a78bfa;color-scheme:dark}
@@ -205,7 +247,7 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:rgba(231,1
 .main>.banner>span{flex:1 1 420px;min-width:0}
 .vhead{display:flex;gap:18px 28px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 22px;padding-bottom:18px;border-bottom:1px solid var(--exec-line)}
 .vhead>div:first-child{min-width:0;flex:1 1 420px}
-.vhead h1{font-size:28px}.vhead .eyebrow{margin-bottom:6px}
+.vhead h1,.vhead h2{font-size:28px}.vhead h2{line-height:1.15;margin:.67em 0}.vhead .eyebrow{margin-bottom:6px}
 .lede{color:var(--soft);max-width:68ch;margin-top:8px;font-size:14.5px}
 .vhead .guard{flex:0 1 360px}
 section.tab{padding:0 0 8px}
@@ -256,7 +298,7 @@ section.tab:focus{outline:none}
  .vhead>div:first-child{flex-basis:100%}
  .vhead .lede{margin-left:auto;margin-right:auto;font-size:13.5px}
  .vhead .guard{flex-basis:100%;justify-content:center}
- .vhead h1{font-size:24px}
+ .vhead h1,.vhead h2{font-size:24px}
  .ogrid{grid-template-columns:minmax(0,1fr)}
  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
  .kpis2{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -406,7 +448,7 @@ section.tab:focus{outline:none}
 
  <!-- VIEW 2: Analytics -->
  <section class="tab" id="tab-analytics" role="tabpanel" aria-labelledby="t-analytics" tabindex="-1" hidden>
- <div class="vhead"><div><p class="eyebrow">Analytics</p><h1>Giving performance</h1><p class="lede">Velocity, allocation, lifecycle, screening and upload batches for the records in view. Hover or focus a mark for detail; click it to filter every view.</p></div></div>
+ <div class="vhead"><div><p class="eyebrow">Analytics</p><h2>Giving performance</h2><p class="lede">Velocity, allocation, lifecycle, screening and upload batches for the records in view. Hover or focus a mark for detail; click it to filter every view.</p></div></div>
   <div class="fbanner" id="aBanner" role="region" aria-label="Active filters" hidden></div>
   <div class="kpis2" id="kpis2"></div>
   <div class="grid g2" style="margin-top:16px">
@@ -435,7 +477,7 @@ section.tab:focus{outline:none}
 
  <!-- VIEW 3: Audit trail -->
  <section class="tab" id="tab-audit" role="tabpanel" aria-labelledby="t-audit" tabindex="-1" hidden>
- <div class="vhead"><div><p class="eyebrow">Audit trail</p><h1>Search anything, find anything</h1><p class="lede">Every escrow with its gift tag, refund date, delivery proof, OFAC / IRS / SAM stamps and XRPL ledger proof. Select a record for full detail.</p></div></div>
+ <div class="vhead"><div><p class="eyebrow">Audit trail</p><h2>Search anything, find anything</h2><p class="lede">Every escrow with its gift tag, refund date, delivery proof, OFAC / IRS / SAM stamps and XRPL ledger proof. Select a record for full detail.</p></div></div>
   <section class="cmd" id="cmd" aria-label="Search and filter the portfolio">
   <div class="q"><label class="sr" for="gq">Search anything</label><input id="gq" type="search" role="searchbox" aria-describedby="gqHint" autocomplete="off" spellcheck="false" placeholder="Search anything — charity, EIN, vendor, escrow ID, tx hash, proof status, upload date, amount…"></div>
   <p class="hint" id="gqHint">Facets combine: <code>status:released</code> <code>stage:pending</code> <code>charity:"food bank"</code> <code>ein:00-0000012</code> <code>vendor:medline</code> <code>tx:A1B2</code> <code>proof:submitted</code> <code>uploaded:2026-11</code> <code>amount&gt;5000</code></p>
@@ -481,7 +523,7 @@ section.tab:focus{outline:none}
 
  <!-- TAB 2: Giving rules -->
  <section class="tab" id="tab-rules" role="tabpanel" aria-labelledby="t-rules" tabindex="-1" hidden>
- <div class="vhead"><div><p class="eyebrow">Programs</p><h1>Giving rules</h1><p class="lede">Set giving limits once. Every grant is checked against your normalized policy and its SHA-256 policy hash.</p></div></div>
+ <div class="vhead"><div><p class="eyebrow">Programs</p><h2>Giving rules</h2><p class="lede">Set giving limits once. Every grant is checked against your normalized policy and its SHA-256 policy hash.</p></div></div>
   <div class="split">
    <form class="card" id="policyForm" autocomplete="off" novalidate>
     <h3>Automated giving policy</h3><p class="sub">Limits, cadence, and eligibility. Validated live; nothing executes and no funds move.</p>
@@ -540,7 +582,7 @@ section.tab:focus{outline:none}
 
  <!-- TAB 3: Chooser -->
  <section class="tab" id="tab-chooser" role="tabpanel" aria-labelledby="t-chooser" tabindex="-1" hidden>
- <div class="vhead"><div><p class="eyebrow">Programs</p><h1>Charity chooser</h1><p class="lede">A seeded, reproducible draw over eligible charities, with a selection proof anyone can re-check.</p></div></div>
+ <div class="vhead"><div><p class="eyebrow">Programs</p><h2>Charity chooser</h2><p class="lede">A seeded, reproducible draw over eligible charities, with a selection proof anyone can re-check.</p></div></div>
   <div class="split">
    <form class="card" id="matchForm" autocomplete="off" novalidate>
     <h3>Auditable random charity chooser</h3><p class="sub">Filter the eligible pool, then draw with a published seed. Anyone can recompute the result.</p>
@@ -574,7 +616,7 @@ section.tab:focus{outline:none}
 
  <!-- TAB 4: IRS -->
  <section class="tab" id="tab-irs" role="tabpanel" aria-labelledby="t-irs" tabindex="-1" hidden>
- <div class="vhead"><div><p class="eyebrow">Compliance</p><h1>IRS &amp; compliance</h1><p class="lede">EIN checks, deductibility status, Form 990 recency, the hash-only audit memo trail and the IRS / board audit packet.</p></div></div>
+ <div class="vhead"><div><p class="eyebrow">Compliance</p><h2>IRS &amp; compliance</h2><p class="lede">EIN checks, deductibility status, Form 990 recency, the hash-only audit memo trail and the IRS / board audit packet.</p></div></div>
   <div class="grid g3">
    <div class="card"><h3>EIN format check</h3><p class="sub">Format and IRS-issued prefix. Status must then be confirmed in IRS records.</p>
     <label class="f">EIN<input id="einIn" placeholder="NN-NNNNNNN" inputmode="numeric"></label><div id="einOut" style="margin-top:8px"></div>
@@ -602,7 +644,7 @@ section.tab:focus{outline:none}
 
  <!-- TAB 6: Method -->
  <section class="tab" id="tab-method" role="tabpanel" aria-labelledby="t-method" tabindex="-1" hidden>
- <div class="vhead"><div><p class="eyebrow">Reference</p><h1>Sources &amp; method</h1><p class="lede">How every number is computed, with primary sources and the read-only API endpoints.</p></div></div>
+ <div class="vhead"><div><p class="eyebrow">Reference</p><h2>Sources &amp; method</h2><p class="lede">How every number is computed, with primary sources and the read-only API endpoints.</p></div></div>
   <div class="grid g2">
    <div class="card"><h3>How the numbers are made</h3>
     <dl class="kv" style="margin-top:12px">
@@ -632,7 +674,7 @@ section.tab:focus{outline:none}
 
  <!-- TAB 7: Batch uploads -->
  <section class="tab" id="tab-uploads" role="tabpanel" aria-labelledby="t-uploads" tabindex="-1" hidden>
- <div class="vhead"><div><p class="eyebrow">Uploads</p><h1>Batch &amp; policy uploads</h1><p class="lede">Validate corporate grant batches and giving policies in this browser, stamped with exact ISO (UTC) and local upload times.</p></div></div>
+ <div class="vhead"><div><p class="eyebrow">Uploads</p><h2>Batch &amp; policy uploads</h2><p class="lede">Validate corporate grant batches and giving policies in this browser, stamped with exact ISO (UTC) and local upload times.</p></div></div>
   <div id="importPanel" class="card" hidden style="margin-bottom:16px">
   <div class="rowh"><div><h3>Import your own ledger dataset</h3><p class="sub" style="margin:0">Analyzed entirely in your browser. Nothing is uploaded to VeriChar.</p></div>
    <div class="btns"><label class="btn" for="importFile">Choose file…</label><input class="sr" type="file" id="importFile" accept=".json,.csv,application/json,text/csv"><button class="btn" type="button" id="importTemplate">Download CSV template</button></div></div>
@@ -653,7 +695,7 @@ section.tab:focus{outline:none}
 
  <!-- TAB 8: Company profile -->
  <section class="tab" id="tab-profile" role="tabpanel" aria-labelledby="t-profile" tabindex="-1" hidden>
- <div class="vhead"><div><p class="eyebrow">Profile</p><h1>Company profile</h1><p class="lede">Your company bio, website and partner details, edited inline with a live preview.</p></div></div>
+ <div class="vhead"><div><p class="eyebrow">Profile</p><h2>Company profile</h2><p class="lede">Your company bio, website and partner details, edited inline with a live preview.</p></div></div>
   <div class="split">
    <form class="card" id="profileForm" autocomplete="off" novalidate>
     <h3>Company profile</h3><p class="sub">Your bio, website, and partner details as charities and partners will see them. Website links must use https://.</p>

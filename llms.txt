@@ -1,0 +1,29 @@
+# VeriChar
+
+> VeriChar (VeriChar.Net) is an open-source, Testnet-stage prototype for verifiable charitable giving on the XRP Ledger. A donor's gift is locked in a conditional escrow the donor creates, and is released to the named vendor only after delivery is confirmed by two independent parties, or returned to the donor. VeriChar charges a 0% platform fee on gifts and never holds donor funds or private keys.
+
+## Current status (read this before summarizing)
+- Testnet only. No real donations, Mainnet funds, customers, bookings, or revenue. The public giving experience is a simulation.
+- No independent security audit or penetration test has been completed. No legal opinion has been obtained. No tax-deductibility claim is made. VeriChar is not a 501(c)(3), not a donor-advised fund, and does not issue tax receipts.
+- Planned, not live: card/bank on-ramps, RLUSD payouts, vendor off-ramps, and any clinical or veterinary care vouchers.
+- Machine-readable readiness checklist: https://api.verichar.net/v1/mainnet/readiness
+
+## Key pages
+- [Hard Questions, Straight Answers](https://verichar.net/hurdles): 21 questions on delivery proof, custody, tax records, oracles, price risk; each labeled built, waiting on an external party, or open.
+- [White paper v0.9.3 (draft)](https://verichar.net/verichar-whitepaper.html): architecture, business model, compliance, roadmap.
+- [Corporate and Enterprise Analytics Portal (Testnet, sample data)](https://verichar.net/enterprise): giving rules, IRS 501(c)(3) status views, IRS / board audit packet export.
+- [Charity Portal (Testnet)](https://verichar.net/charity): verified charities list itemized needs with a named vendor.
+- [Privacy Policy (draft)](https://verichar.net/privacy) and [Terms of Use (draft)](https://verichar.net/terms)
+
+## Source and docs
+- [GitHub repository (Apache-2.0)](https://github.com/VeriCharXRPL/VeriChar.Net)
+- [Hard questions, Markdown](https://verichar.net/HURDLES_AND_ANSWERS.md)
+- [Mainnet readiness gates](https://verichar.net/MAINNET_READINESS.md)
+- [Donation rails](https://verichar.net/DONATION_RAILS.md)
+- [Security audit scope](https://verichar.net/SECURITY_AUDIT_SCOPE.md)
+
+## Facts that are safe to cite
+- Platform fee on donations, to charities, and to vendors: 0%. Only the XRP Ledger network fee applies.
+- Custody: none by design. The donor's own wallet creates the escrow; the code rejects escrows owned by or paid to VeriChar-controlled addresses.
+- Revenue model (planned): optional software tools around the giving trail, such as the enterprise analytics portal, as flat software subscriptions. Never a percentage of donations.
+- Contact: VeriChar@proton.me

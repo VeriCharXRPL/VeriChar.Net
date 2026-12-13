@@ -3,32 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Blockchain Charity: Hard Questions, Straight Answers | VeriChar.Net</title>
-<meta name="description" content="Straight answers on blockchain charity: delivery proof, crypto friction, tax records, custody, oracles, price risk. What is built and what is still open.">
-<meta name="author" content="Brianne Salato">
-<meta name="robots" content="index,follow,max-image-preview:large">
-<meta name="theme-color" content="#0a2540">
+<title>Blockchain Charity: Hard Questions Answered | VeriChar</title>
+<meta name="description" content="Straight answers on blockchain charity: delivery proof, crypto friction, tax records, custody, oracles, price risk. Each marked built, waiting, or open.">
 <link rel="canonical" href="https://verichar.net/hurdles">
-<link rel="icon" href="/favicon.ico" sizes="any">
-<link rel="icon" type="image/png" href="/assets/favicon.png">
-<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<meta name="robots" content="index,follow,max-image-preview:large">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="VeriChar">
-<meta property="og:title" content="Hard Questions, Straight Answers | VeriChar.Net">
-<meta property="og:description" content="Known hurdles for verifiable charity on the XRP Ledger, and how VeriChar answers each one. Built, waiting, or open, labeled honestly.">
+<meta property="og:title" content="Blockchain Charity: Hard Questions Answered | VeriChar">
+<meta property="og:description" content="Straight answers on blockchain charity: delivery proof, crypto friction, tax records, custody, oracles, price risk. Each marked built, waiting, or open.">
 <meta property="og:url" content="https://verichar.net/hurdles">
 <meta property="og:image" content="https://verichar.net/og-card-v2.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="VeriChar.Net — Proof over promises · Verifiable charity onchain">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
 <meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@VeriCharOnChain">
+<meta name="twitter:title" content="Blockchain Charity: Hard Questions Answered | VeriChar">
+<meta name="twitter:description" content="Straight answers on blockchain charity: delivery proof, crypto friction, tax records, custody, oracles, price risk. Each marked built, waiting, or open.">
+<meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
+<meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta name="author" content="Brianne Salato">
+<meta name="theme-color" content="#0a2540">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <meta property="article:published_time" content="2026-12-05">
 <meta property="article:author" content="Brianne Salato">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:site" content="@vericharonchain">
-<meta name="twitter:title" content="Hard Questions, Straight Answers | VeriChar.Net">
-<meta name="twitter:description" content="Known hurdles for verifiable charity on the XRP Ledger, and how VeriChar answers each one. Built, waiting, or open, labeled honestly.">
-<meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -230,6 +232,54 @@
       "@type": "Answer",
       "text": "Status: Addressed by design The code is open source under the Apache License 2.0 at github.com/VeriCharXRPL/VeriChar.Net. The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim. What is still open. Testnet proves the mechanics, not production safety."
      }
+    },
+    {
+     "@type": "Question",
+     "name": "Is VeriChar live? Can I donate today?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No. VeriChar is a working prototype on the XRP Ledger Testnet. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Mainnet stays closed in the code until every readiness gate is signed off by people outside the code."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Does VeriChar hold donor funds?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No. The donor creates the escrow from their own wallet and the ledger locks the funds. VeriChar never holds funds, private keys, or the release secret. Whether a regulator agrees with this software-only posture is an open question for fintech counsel; no legal opinion has been obtained."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "What does VeriChar cost, and how does it make money?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Donors, charities, and vendors pay a 0% platform fee; only the XRP Ledger network fee applies, a fraction of a penny that the ledger destroys. VeriChar is designed to be paid by optional tools such as the Corporate and Enterprise Analytics Portal. No customers, bookings, or revenue are claimed."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Is a gift through VeriChar tax-deductible?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "VeriChar makes no claim that any gift is deductible. Whether and when a gift counts is an open legal question that no counsel has answered yet, and the donor's or charity's own tax adviser decides. VeriChar produces records but does not file with the IRS or issue tax receipts."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "How does VeriChar verify that a delivery happened?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "A release needs two independent confirmations, and VeriChar operates neither. A small vendor signs hashes of its own delivery evidence and the receiving charity countersigns. If the confirmations disagree or never arrive, nothing is released and the donor's money returns at expiry. A signature proves who signed what, not that the signer told the truth."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Has the VeriChar code been independently audited?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Not yet. No independent security audit or penetration test has been started and no auditor is engaged. The code is open source under the Apache License 2.0, and the automated test suite is not presented as a substitute for an audit."
+     }
     }
    ]
   }
@@ -326,6 +376,20 @@ footer.site a:hover{text-decoration:underline}
 
 <h2 id="short-version">The short version</h2>
 <div class="box"><ul><li><strong>Nobody holds the money.</strong> A donor locks a gift in a native XRP Ledger escrow from their own wallet. VeriChar never holds funds, keys, or the release secret, and never co-signs.</li><li><strong>Proof comes before payment.</strong> The vendor is paid only after two independent confirmations agree. If they do not, nothing is released and the donor's money returns after the escrow's expiry date.</li><li><strong>Vendors are paid by completing the data.</strong> The vendor gets paid only by submitting complete, matching order and delivery data, and can see the money locked on the public ledger before it ships.</li><li><strong>VeriChar produces the records. You file them.</strong> Auditable records built for tax and audit use go to donors, charities, and their accountants. VeriChar does not file with the IRS, does not issue tax receipts, and does not give tax advice.</li></ul></div>
+
+<h2 id="quick-answers">Quick answers</h2>
+<h3>Is VeriChar live? Can I donate today?</h3>
+<p>No. VeriChar is a working prototype on the XRP Ledger Testnet. The public giving experience is a simulation, and no real donations or Mainnet funds are processed. Mainnet stays closed in the code until every readiness gate is signed off by people outside the code.</p>
+<h3>Does VeriChar hold donor funds?</h3>
+<p>No. The donor creates the escrow from their own wallet and the ledger locks the funds. VeriChar never holds funds, private keys, or the release secret. Whether a regulator agrees with this software-only posture is an open question for fintech counsel; no legal opinion has been obtained.</p>
+<h3>What does VeriChar cost, and how does it make money?</h3>
+<p>Donors, charities, and vendors pay a 0% platform fee; only the XRP Ledger network fee applies, a fraction of a penny that the ledger destroys. VeriChar is designed to be paid by optional tools such as the Corporate and Enterprise Analytics Portal. No customers, bookings, or revenue are claimed.</p>
+<h3>Is a gift through VeriChar tax-deductible?</h3>
+<p>VeriChar makes no claim that any gift is deductible. Whether and when a gift counts is an open legal question that no counsel has answered yet, and the donor&#x27;s or charity&#x27;s own tax adviser decides. VeriChar produces records but does not file with the IRS or issue tax receipts.</p>
+<h3>How does VeriChar verify that a delivery happened?</h3>
+<p>A release needs two independent confirmations, and VeriChar operates neither. A small vendor signs hashes of its own delivery evidence and the receiving charity countersigns. If the confirmations disagree or never arrive, nothing is released and the donor&#x27;s money returns at expiry. A signature proves who signed what, not that the signer told the truth.</p>
+<h3>Has the VeriChar code been independently audited?</h3>
+<p>Not yet. No independent security audit or penetration test has been started and no auditor is engaged. The code is open source under the Apache License 2.0, and the automated test suite is not presented as a substitute for an audit.</p>
 
 <h2 id="status-key">What the status labels mean</h2>
 <table class="keytable"><tbody><tr><td><span class="badge b-designed">Addressed by design</span></td><td>The mechanism is built into the architecture and has been exercised on XRP Ledger Testnet or is a published design rule.</td></tr><tr><td><span class="badge b-waiting">Path defined, waiting on an external party</span></td><td>The path is written down. The next step needs someone outside VeriChar: an auditor, an oracle partner, Ripple, an on-ramp, or a vendor.</td></tr><tr><td><span class="badge b-legal">Open, under legal review</span></td><td>This is a legal question. VeriChar makes no claim until qualified counsel has answered it in writing.</td></tr><tr><td><span class="badge b-open">Open design question</span></td><td>Not decided yet. VeriChar says so rather than guessing.</td></tr></tbody></table>

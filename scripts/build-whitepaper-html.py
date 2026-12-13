@@ -110,7 +110,7 @@ td:first-child{font-weight:600;color:var(--navy);width:18%}
 .toc ol ol{padding-left:1.2em;margin:.15em 0 .4em;font-weight:400;font-size:.94em}
 .toc ol ol li{margin:.12em 0}
 .toc a{border:0}
-.toc .toc-label{font:600 11px/1 'Instrument Sans',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--gold);margin:1em 0 .4em}
+.toc .toc-label{font:600 11px/1 'Instrument Sans',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#7a6016;margin:1em 0 .4em}
 
 /* Web page chrome */
 .topbar{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;border-bottom:2px solid var(--gold2)}
@@ -125,7 +125,7 @@ td:first-child{font-weight:600;color:var(--navy);width:18%}
 .btn.ghost{border:1px solid rgba(255,255,255,.55)!important}
 .layout{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:260px minmax(0,1fr);gap:48px;padding:32px 20px 64px}
 .layout aside.toc{position:sticky;top:70px;align-self:start;max-height:calc(100vh - 90px);overflow:auto;font-size:14px;padding-right:6px}
-.layout aside.toc h2{font-size:1.1em;border:0;padding:0;margin:0 0 .6em;color:var(--gold);text-transform:uppercase;letter-spacing:.14em;font-family:'Instrument Sans',sans-serif}
+.layout aside.toc h2{font-size:1.1em;border:0;padding:0;margin:0 0 .6em;color:#7a6016;text-transform:uppercase;letter-spacing:.14em;font-family:'Instrument Sans',sans-serif}
 article{max-width:780px}
 .web .cover{background:linear-gradient(165deg,#0a2540 0%,#0d2e52 60%,#103a66 100%);color:#e8eef7;border-radius:14px;padding:40px 32px 30px;margin-bottom:12px}
 .web .cover h1.cover-title{color:#fff}
@@ -186,19 +186,30 @@ def page(mode):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VeriChar White Paper v0.9.3 (Draft) · VeriChar.Net</title>
-<meta name="description" content="VeriChar white paper, Version 0.9.3 (Draft): non-custodial, verifiable charitable giving on the XRP Ledger. By Brianne Salato, Founder &amp; Architect, VeriChar.Net.">
-<meta name="author" content="Brianne Salato">
+<title>VeriChar White Paper v0.9.3: Verifiable Giving on XRPL</title>
+<meta name="description" content="VeriChar white paper v0.9.3 (draft): non-custodial, verifiable charitable giving on the XRP Ledger, with proof of delivery before payment. Testnet only.">
 <link rel="canonical" href="{SITE}verichar-whitepaper.html">
-<link rel="icon" type="image/png" href="assets/favicon.png">
-<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta name="robots" content="index,follow,max-image-preview:large">
 <meta property="og:type" content="article">
-<meta property="og:title" content="VeriChar White Paper v0.9.3 (Draft)">
-<meta property="og:description" content="Proof before payment: donor-created conditional escrow on the XRP Ledger that nobody holds.">
+<meta property="og:site_name" content="VeriChar">
+<meta property="og:title" content="VeriChar White Paper v0.9.3: Verifiable Giving on XRPL">
+<meta property="og:description" content="VeriChar white paper v0.9.3 (draft): non-custodial, verifiable charitable giving on the XRP Ledger, with proof of delivery before payment. Testnet only.">
 <meta property="og:url" content="{SITE}verichar-whitepaper.html">
 <meta property="og:image" content="{SITE}og-card-v2.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:site" content="@vericharonchain">
+<meta name="twitter:site" content="@VeriCharOnChain">
+<meta name="twitter:title" content="VeriChar White Paper v0.9.3: Verifiable Giving on XRPL">
+<meta name="twitter:description" content="VeriChar white paper v0.9.3 (draft): non-custodial, verifiable charitable giving on the XRP Ledger, with proof of delivery before payment. Testnet only.">
+<meta name="twitter:image" content="{SITE}og-card-v2.png">
+<meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
+<meta name="author" content="Brianne Salato">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 {'<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,500;0,600;1,500&amp;family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&amp;family=IBM+Plex+Mono:wght@500&amp;display=swap" rel="stylesheet">' if mode == "web" else ''}
 <style>{CSS}</style>
 </head>
@@ -237,6 +248,14 @@ def page(mode):
 web = page("web")
 # wrap tables for horizontal scroll on small screens (web only)
 web = web.replace("<table>", '<div class="tablewrap"><table>').replace("</table>", "</table></div>")
+# The committed web page body is maintained directly in verichar-whitepaper.html and has drifted
+# from verichar-whitepaper-v0.9.3.md (the Markdown carries later Plan v8 / hardening text that was
+# never copied into the HTML). Keep the existing <body> so a rebuild refreshes only the generated
+# <head> (SEO tags, CSS) and never silently rewrites the published page text.
+if OUT_HTML.exists():
+    prev = OUT_HTML.read_text(encoding="utf-8")
+    if "</head>" in prev and "</head>" in web:
+        web = web[:web.index("</head>")] + prev[prev.index("</head>"):]
 OUT_HTML.write_text(web, encoding="utf-8")
 OUT_PRINT.write_text(page("print"), encoding="utf-8")
 print("ok", len(front_tokens), "front-matter sections,", len(toc_tokens), "top-level paper sections")
