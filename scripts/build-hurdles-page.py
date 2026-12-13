@@ -82,7 +82,7 @@ def build_md():
     out.append("**Known hurdles for verifiable charity on the XRP Ledger, and how VeriChar addresses each one.**\n")
     out.append(f"Brianne Salato — Founder and Architect, VeriChar.Net · {C.DATE} · Draft · published at [verichar.net/hurdles]({SITE}/hurdles)\n")
     out.append("Anyone who looks hard at charity on a blockchain asks the same questions. This page states each one fairly and answers it from what VeriChar's code, tests, and documents actually show. Every answer carries a status label, so you can see what is built, what is waiting on someone else, and what is still open.\n")
-    out.append("> **VeriChar is a Testnet prototype.** The public giving experience is a simulation. No real donations or Mainnet funds are processed, and all four product doors (accept donations, mark a charity verified, issue tax receipts, submit ledger transactions) are closed in the code. This page is **not legal, tax, financial, or investment advice.**\n")
+    out.append("> **VeriChar is in development on XRPL Testnet.** No real donations or Mainnet funds are processed, and all four product doors (accept donations, mark a charity verified, issue tax receipts, submit ledger transactions) are closed in the code. This page is **not legal, tax, financial, or investment advice.**\n")
     out.append("## The short version\n")
     for s in C.SHORT_VERSION:
         out.append(f"- {s}")
@@ -281,7 +281,7 @@ def build_html():
 <h1>Hard Questions, Straight Answers</h1>
 <p class="meta">Known hurdles for verifiable charity on the XRP Ledger, and how VeriChar addresses each one · By Brianne Salato, Founder and Architect · {C.DATE}</p>
 <p class="lede">Anyone who looks hard at charity on a blockchain asks the same questions. This page states each one fairly and answers it from what VeriChar's code, tests, and documents actually show. Every answer carries a status label, so you can see what is built, what is waiting on someone else, and what is still open.</p>
-<div class="draft" role="note"><b>VeriChar is a Testnet prototype.</b> The public giving experience is a simulation. No real donations or Mainnet funds are processed, and the product doors for accepting donations, issuing tax receipts, marking a charity verified, and submitting ledger transactions are closed in the code. This page is <b>not legal, tax, financial, or investment advice</b>.</div>
+<div class="draft" role="note"><b>VeriChar is in development on XRPL Testnet.</b> No real donations or Mainnet funds are processed, and the product doors for accepting donations, issuing tax receipts, marking a charity verified, and submitting ledger transactions are closed in the code. This page is <b>not legal, tax, financial, or investment advice</b>.</div>
 
 <h2 id="short-version">The short version</h2>
 <div class="box"><ul>{short}</ul></div>
