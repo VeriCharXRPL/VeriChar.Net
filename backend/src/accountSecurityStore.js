@@ -30,6 +30,16 @@
  *   consumeRecoveryCode(id, codeHash, nowMs) -> { remaining } | null   single use under concurrency
  *   revokeAccountSessions(id, { exceptTokenHash }, nowMs) -> count
  *   resetAccount(id, nowMs)   wallet-signed recovery: wipe vault, passcode, 2FA, OTPs, sessions
+ *                             (the account's identity, role + linked address + sign-in contact, is kept)
+ *
+ * Email / phone-first accounts (migrations/019_contact_first_accounts.sql, Mobile Companion M2):
+ *   getAccountByContact(role, method, contactHash) -> account | null
+ *   createContactAccount({ id, role, contactMethod, contactHash, contactEnc }, nowMs) -> account
+ *       idempotent per role + method + contact hash; address stays null until linked. Only the
+ *       keyed hash (HMAC) and the sealed (AES-256-GCM) contact are stored, never the raw contact.
+ *   linkAddress(id, address, nowMs) -> { account } | { conflict: 'already_linked' | 'address_unavailable' | 'account_not_found' }
+ *       one conditional write: only while the account has no address and no other account of the
+ *       same role holds that address (UNIQUE (role, address) backs this up on Postgres).
  *
  *   rotatePasscodeAndVault(accountId, { expectedPasscodeVerifier, passcodeVerifier, passcodeKdf,
  *     record, expectedVersion, keepSessionTokenHash }, nowMs)
@@ -56,11 +66,14 @@ const COLUMN = {
 };
 const JSON_FIELDS = new Set(['passcodeKdf', 'totpSecretEnc', 'totpPendingEnc', 'emailEnc', 'phoneEnc', 'recoveryCodeHashes']);
 const TIME_FIELDS = new Set(['passcodeSetAt', 'lockedUntil', 'totpEnabledAt', 'emailVerifiedAt', 'phoneVerifiedAt']);
+const IDENTITY_FIELDS = Object.freeze(['contactMethod', 'contactHash', 'contactEnc', 'contactVerifiedAt', 'addressLinkedAt']);
 const iso = (v) => (v == null ? null : new Date(v).toISOString());
 const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
 
-function emptyAccount({ id, role, address }, nowMs) {
+function emptyAccount({ id, role, address = null, contactMethod = null, contactHash = null, contactEnc = null }, nowMs) {
   const a = { id, role, address, createdAt: iso(nowMs), updatedAt: iso(nowMs) };
+  for (const f of IDENTITY_FIELDS) a[f] = null;
+  if (contactHash) Object.assign(a, { contactMethod, contactHash, contactEnc: clone(contactEnc), contactVerifiedAt: iso(nowMs) });
   for (const f of ACCOUNT_FIELDS) a[f] = null;
   a.failedPasscodeAttempts = 0;
   a.recoveryCodeHashes = [];
@@ -73,6 +86,7 @@ function checkPatch(patch) {
 function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
   const accounts = new Map();
   const byRoleAddress = new Map();
+  const byContact = new Map();
   const sessions = new Map();
   const otps = new Map();
   const vaults = new Map();
@@ -87,6 +101,30 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       accounts.set(a.id, a);
       byRoleAddress.set(key, a.id);
       return clone(a);
+    },
+    async getAccountByContact(role, method, contactHash) {
+      const id = byContact.get(role + ':' + method + ':' + contactHash);
+      return id ? clone(accounts.get(id)) : null;
+    },
+    async createContactAccount(rec, nowMs = now()) {
+      if (!rec.contactHash || !['email', 'sms'].includes(rec.contactMethod)) throw new Error('contact account needs a method and a hash');
+      const key = rec.role + ':' + rec.contactMethod + ':' + rec.contactHash;
+      if (byContact.has(key)) return clone(accounts.get(byContact.get(key)));
+      const a = emptyAccount({ ...rec, address: null }, nowMs);
+      accounts.set(a.id, a);
+      byContact.set(key, a.id);
+      return clone(a);
+    },
+    async linkAddress(id, address, nowMs = now()) {
+      // Synchronous body: the checks and the write run in one event-loop turn.
+      const a = accounts.get(id);
+      if (!a) return { conflict: 'account_not_found' };
+      if (a.address) return { conflict: 'already_linked' };
+      const key = a.role + ':' + address;
+      if (byRoleAddress.has(key)) return { conflict: 'address_unavailable' };
+      a.address = address; a.addressLinkedAt = iso(nowMs); a.updatedAt = iso(nowMs);
+      byRoleAddress.set(key, a.id);
+      return { account: clone(a) };
     },
     async updateAccount(id, patch, nowMs = now()) {
       checkPatch(patch);
@@ -206,7 +244,9 @@ function rotationConflict(storedVerifier, expectedVerifier, cur, record, expecte
 }
 
 function accountFromRow(r) {
-  const a = { id: r.account_id, role: r.role, address: r.address, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) };
+  const a = { id: r.account_id, role: r.role, address: r.address ?? null, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+    contactMethod: r.contact_method ?? null, contactHash: r.contact_hash ?? null, contactEnc: r.contact_enc ?? null,
+    contactVerifiedAt: iso(r.contact_verified_at), addressLinkedAt: iso(r.address_linked_at) };
   for (const f of ACCOUNT_FIELDS) {
     const v = r[COLUMN[f]];
     a[f] = TIME_FIELDS.has(f) ? iso(v) : (f === 'totpLastStep' && v != null ? Number(v) : v ?? null);
@@ -233,6 +273,29 @@ function createPgAccountSecurityStore({ pool } = {}) {
     async createAccount(rec, nowMs = Date.now()) {
       await q('INSERT INTO account_security (account_id, role, address, created_at, updated_at) VALUES ($1, $2, $3, $4, $4) ON CONFLICT (role, address) DO NOTHING', [rec.id, rec.role, rec.address, iso(nowMs)]);
       return this.getAccount(rec.role, rec.address);
+    },
+    async getAccountByContact(role, method, contactHash) {
+      const { rows } = await q('SELECT * FROM account_security WHERE role = $1 AND contact_method = $2 AND contact_hash = $3', [role, method, contactHash]);
+      return rows[0] ? accountFromRow(rows[0]) : null;
+    },
+    async createContactAccount(rec, nowMs = Date.now()) {
+      if (!rec.contactHash || !['email', 'sms'].includes(rec.contactMethod)) throw new Error('contact account needs a method and a hash');
+      await q('INSERT INTO account_security (account_id, role, address, contact_method, contact_hash, contact_enc, contact_verified_at, created_at, updated_at) '
+        + 'VALUES ($1, $2, NULL, $3, $4, $5::jsonb, $6, $6, $6) ON CONFLICT (role, contact_method, contact_hash) WHERE contact_hash IS NOT NULL DO NOTHING',
+        [rec.id, rec.role, rec.contactMethod, rec.contactHash, rec.contactEnc ? JSON.stringify(rec.contactEnc) : null, iso(nowMs)]);
+      return this.getAccountByContact(rec.role, rec.contactMethod, rec.contactHash);
+    },
+    async linkAddress(id, address, nowMs = Date.now()) {
+      const cur = await this.getAccountById(id);
+      if (!cur) return { conflict: 'account_not_found' };
+      if (cur.address) return { conflict: 'already_linked' };
+      try {
+        const { rows } = await q('UPDATE account_security SET address = $2, address_linked_at = $3, updated_at = $3 WHERE account_id = $1 AND address IS NULL RETURNING *', [id, address, iso(nowMs)]);
+        return rows[0] ? { account: accountFromRow(rows[0]) } : { conflict: 'already_linked' };
+      } catch (e) {
+        if (e && e.code === '23505') return { conflict: 'address_unavailable' }; // UNIQUE (role, address)
+        throw e;
+      }
     },
     async updateAccount(id, patch, nowMs = Date.now()) {
       checkPatch(patch);
@@ -392,4 +455,4 @@ function createDefaultAccountSecurityStore(env = process.env) {
   return url ? createPgAccountSecurityStore() : createMemoryAccountSecurityStore();
 }
 
-module.exports = { ACCOUNT_FIELDS, createMemoryAccountSecurityStore, createPgAccountSecurityStore, createDefaultAccountSecurityStore };
+module.exports = { ACCOUNT_FIELDS, IDENTITY_FIELDS, createMemoryAccountSecurityStore, createPgAccountSecurityStore, createDefaultAccountSecurityStore };

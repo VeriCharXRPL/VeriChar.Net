@@ -3,7 +3,7 @@
 /**
  * Mobile Companion Xaman return link (additive, opt-in).
  *
- * The phone app NEVER sends a URL. It may send the flag `client: 'mobile'` on the five Xaman
+ * The phone app NEVER sends a URL. It may send the flag `client: 'mobile'` on the six Xaman
  * start routes below; the server then builds the return link from a pinned scheme, a fixed kind
  * allowlist and the server-generated request UUID. Anything else (no flag, any other value, a
  * client-supplied returnUrl / return_url) keeps the existing https web return URL byte-for-byte.
@@ -11,6 +11,7 @@
  *
  *   portal   POST /v1/charity/xaman/start                 (charityPortalApi.js)
  *   account  POST /v1/account/signin/challenge (sign-in)   (accountSecurityApi.js; reset stays web-only)
+ *   link     POST /v1/account/wallet/link/challenge        (accountSecurityApi.js; deferred linking, M2)
  *   proof    POST /v1/deliveries/escrows/:id/proofs        (deliveryApi.js)
  *   decision POST /v1/charity/deliveries/:proofId/decision (deliveryApi.js)
  *   key      POST /v1/custody/needs/:id/release-keys (via Xaman) (donorApi.js)
@@ -21,7 +22,7 @@
  */
 
 const APP_SCHEME = 'verichar'; // pinned constant, never from a request (bundle net.verichar.companion)
-const KINDS = Object.freeze(['portal', 'account', 'proof', 'decision', 'key']);
+const KINDS = Object.freeze(['portal', 'account', 'proof', 'decision', 'key', 'link']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mobileReturnUrl(kind, requestId) {

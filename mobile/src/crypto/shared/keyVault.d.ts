@@ -6,7 +6,9 @@ export interface VaultKeyEntry { keyId: string; keyVersion: number; p256: { x: s
 export interface VaultPayload { keys: VaultKeyEntry[]; [k: string]: unknown }
 declare const Vault: {
   PBKDF2_ITERATIONS: number;
+  MIN_PASSCODE_LENGTH: number;
   deriveSecrets(passcode: string, kdf: VaultKdf): Promise<{ vaultKey: CryptoKey; authVerifier: string }>;
+  newKdf(iterations?: number): VaultKdf & { alg: 'PBKDF2'; hash: 'SHA-256'; hkdf: 'HKDF-SHA-256' };
   unlockWithPasscode(record: VaultRecord, passcode: string, opts: { accountId: string }): Promise<{ payload: VaultPayload; dek: Uint8Array; authVerifier: string }>;
   releaseKeyFor(payload: VaultPayload, keyId: string): ReleaseKey;
   currentKey(payload: VaultPayload): ReleaseKey;

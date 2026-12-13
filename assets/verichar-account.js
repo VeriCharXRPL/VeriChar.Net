@@ -50,6 +50,24 @@
     prf_not_supported: 'This passkey or browser cannot unlock a vault (no WebAuthn PRF). Use your passcode, or a current browser with a synced passkey.',
     passkey_not_supported: 'This browser does not support passkeys.',
     vault_unlock_failed: 'Could not unlock the vault with that passcode or passkey.',
+    second_factor_must_differ: 'Use an authenticator app, or a different email or phone than the one you sign in with.',
+    invalid_email: 'Enter a valid email address.',
+    invalid_phone: 'Enter your mobile number with the country code, like +1 555 123 4567.',
+    email_send_failed: 'We could not send that email. Try again in a moment.',
+    sms_send_failed: 'We could not send that text. Try again in a moment, or use email.',
+    wallet_link_required: 'Link your signing account first.',
+    step_up_required: 'For your safety, confirm your passcode again, then try again.',
+    already_linked: 'This account already has a signing account linked.',
+    address_unavailable: 'That wallet address cannot be used for this account. Try a different one.',
+    invalid_address: 'Enter your XRPL wallet address (starts with r).',
+    signature_declined: 'The request was declined in Xaman. Start again when you are ready.',
+    xaman_unavailable: 'Xaman is not reachable right now. Try again in a moment.',
+  };
+  const CONTACT_ERRORS = {
+    sms_unavailable: 'Text-message codes are not available right now. Use your email instead.',
+    email_unavailable: 'Email codes are not available right now. Try again later or use your wallet.',
+    code_expired: 'That code expired. Send a new one.',
+    invalid_code: 'That code is not right. Check it and try again.',
   };
   const errText = (body, status) => (body && ERRORS[body.error]) || (body && body.error ? 'Request failed (' + body.error + ').' : status ? 'Request failed (' + status + ').' : 'Could not reach the VeriChar API.');
 
@@ -95,7 +113,9 @@
     show('#securityCards', Boolean(status));
     if (!status) return;
     const s = status;
-    $('#who').textContent = s.account.role + ' · ' + s.account.address;
+    const contact = s.account.signInContact && s.account.signInContact.sentTo;
+    $('#who').textContent = s.account.role + ' · ' + (s.account.address || contact || 'email or phone sign-in');
+    $('#stLink').textContent = s.account.walletLinked ? 'Linked' : 'Not linked yet (needed before money moves)';
     $('#stPass').textContent = s.passcode.set ? (s.session.passcodeOk ? 'Set · unlocked' : 'Set · locked') : 'Not set';
     $('#stTwo').textContent = s.secondFactor.enabled ? (s.session.secondFactorOk ? 'On · verified' : 'On · verify to continue') : (s.secondFactor.required ? 'Not set (required for ' + s.account.role + ' accounts)' : 'Not set (optional for donors)');
     $('#stVault').textContent = s.vault.present ? ('v' + s.vault.vaultVersion + ' · key ' + s.vault.keyVersion + ' · ' + s.vault.passkeys + ' passkey(s)') : 'None yet';
@@ -104,6 +124,7 @@
     show('#twoEnroll', s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk));
     show('#twoVerify', s.session.passcodeOk && s.secondFactor.enabled && !s.session.secondFactorOk);
     show('#vaultCard', s.session.passcodeOk && s.session.secondFactorOk);
+    show('#linkCard', s.session.passcodeOk && s.session.secondFactorOk && !s.account.walletLinked);
     $('#smsOpt').hidden = !s.secondFactor.smsAvailable;
     $('#emailOpt').hidden = !s.secondFactor.emailAvailable;
     $('#recoLeft').textContent = String(s.secondFactor.recoveryCodesLeft);
@@ -115,6 +136,55 @@
     show('#passkeyAdd', Boolean(unlocked) && Vault.passkeySupported());
     $('#done').hidden = !(s.passcode.set && s.secondFactor.enabled && s.session.secondFactorOk);
   }
+
+  // ---------- email / phone one-time code sign-in (no wallet needed) ----------
+  // contact code -> passcode -> a different 2nd factor -> full session. The server answers the
+  // same whether or not an account exists; the passcode and vault never leave this device.
+  function pickTab(which) {
+    const c = which === 'contact';
+    $('#tabContact').setAttribute('aria-selected', String(c)); $('#tabWallet').setAttribute('aria-selected', String(!c));
+    show('#panelContact', c); show('#panelWallet', !c);
+    say('#signinMsg', '', '');
+  }
+  $('#tabContact').addEventListener('click', () => pickTab('contact'));
+  $('#tabWallet').addEventListener('click', () => pickTab('wallet'));
+  let contactChallenge = null;
+  function contactFields() {
+    const sms = $('#contactMethod').value === 'sms';
+    $('#contactLabel').textContent = sms ? 'Mobile number (with country code)' : 'Email address';
+    const input = $('#contactValue');
+    input.type = sms ? 'tel' : 'email'; input.autocomplete = sms ? 'tel' : 'email'; input.placeholder = sms ? '+1 555 123 4567' : 'you@example.com';
+  }
+  $('#contactMethod').addEventListener('change', contactFields);
+  $('#contactStart').addEventListener('click', async () => {
+    const method = $('#contactMethod').value; const value = $('#contactValue').value.trim();
+    if (!value) return say('#signinMsg', 'err', method === 'sms' ? 'Enter your mobile number.' : 'Enter your email address.');
+    const body = { role: $('#role').value, method };
+    if (method === 'sms') body.phone = value.replace(/[\s().-]/g, ''); else body.email = value;
+    const r = await api('/v1/account/contact/start', { method: 'POST', body });
+    if (!r.ok) return say('#signinMsg', 'err', (r.body && CONTACT_ERRORS[r.body.error]) || errText(r.body, r.status));
+    contactChallenge = r.body.challengeId;
+    show('#contactStep1', false); show('#contactStep2', true);
+    $('#contactCode').value = ''; $('#contactCode').focus();
+    return say('#signinMsg', 'ok', 'Code sent to ' + r.body.sentTo + '. It expires in 10 minutes.');
+  });
+  $('#contactBack').addEventListener('click', () => {
+    contactChallenge = null; show('#contactStep2', false); show('#contactStep1', true); say('#signinMsg', '', '');
+  });
+  $('#contactFinish').addEventListener('click', async () => {
+    const code = $('#contactCode').value.trim();
+    if (!/^\d{6}$/.test(code)) return say('#signinMsg', 'err', 'Enter the 6-digit code.');
+    const r = await api('/v1/account/contact/finish', { method: 'POST', body: { challengeId: contactChallenge, code } });
+    if (!r.ok) {
+      if (r.status === 410 || (r.body && r.body.error === 'too_many_attempts')) { contactChallenge = null; show('#contactStep2', false); show('#contactStep1', true); }
+      return say('#signinMsg', 'err', (r.body && CONTACT_ERRORS[r.body.error]) || errText(r.body, r.status));
+    }
+    saveSession({ token: r.body.token, expiresAt: r.body.expiresAt });
+    contactChallenge = null; $('#contactCode').value = ''; $('#contactValue').value = '';
+    show('#contactStep2', false); show('#contactStep1', true);
+    say('#signinMsg', '', '');
+    return refresh();
+  });
 
   // ---------- wallet sign-in ----------
   let challenge = null;
@@ -304,7 +374,7 @@
   $('#passkeyAddBtn').addEventListener('click', async () => {
     if (!unlocked) return undefined;
     let pk;
-    try { pk = await Vault.registerPasskey({ rpId: RP_ID, userName: 'VeriChar ' + status.account.role + ' ' + status.account.address.slice(0, 8) }); } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || 'Could not add a passkey on this device.')); }
+    try { pk = await Vault.registerPasskey({ rpId: RP_ID, userName: 'VeriChar ' + status.account.role + ' ' + (status.account.address || status.account.id).slice(0, 8) }); } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || 'Could not add a passkey on this device.')); }
     try {
       const next = await Vault.addPrfSlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, prfOutput: pk.prfOutput, credentialId: pk.credentialId, prfSalt: pk.prfSalt, rpId: pk.rpId, label: $('#passkeyLabel').value, accountId: accountId() });
       if (!(await putVault(next, unlocked.record.vaultVersion, false))) return undefined;
@@ -357,6 +427,45 @@
     say('#vaultMsg', 'ok', 'Passcode changed. Your passkeys still work.');
     return refresh();
   });
+
+  // ---------- link a signing account (only when money moves or a release needs a signature) ----------
+  let linkChallenge = null;
+  $('#linkStart').addEventListener('click', async () => {
+    const address = $('#linkAddress').value.trim();
+    if (!CLASSIC_RE.test(address)) return say('#linkMsg', 'err', 'Enter your XRPL wallet address (starts with r).');
+    const via = $('#linkViaXaman').checked ? 'xaman' : undefined;
+    const r = await api('/v1/account/wallet/link/challenge', { method: 'POST', body: via ? { address, via } : { address } });
+    if (!r.ok) {
+      show('#linkStepUp', Boolean(r.body && r.body.error === 'step_up_required'));
+      return say('#linkMsg', 'err', errText(r.body, r.status));
+    }
+    show('#linkStepUp', false);
+    linkChallenge = r.body;
+    show('#linkManual', !via); show('#linkXaman', Boolean(via));
+    if (via) { $('#linkXamanLink').href = r.body.xaman.signUrl; $('#linkQr').src = r.body.xaman.qrUrl; }
+    else $('#linkMessage').textContent = r.body.messageHex;
+    return say('#linkMsg', 'ok', via ? 'Confirm in Xaman (a sign request, not a payment), then tap “I’ve signed”.' : 'Sign the hex message below with this wallet, then paste the public key and signature.');
+  });
+  $('#linkStepUpBtn').addEventListener('click', async () => {
+    const k = await api('/v1/account/passcode/kdf');
+    if (!k.ok) return say('#linkMsg', 'err', errText(k.body, k.status));
+    let authVerifier;
+    try { ({ authVerifier } = await Vault.deriveSecrets($('#linkPass').value, k.body.kdf)); } catch (e) { return say('#linkMsg', 'err', ERRORS[e.message] || 'That passcode is not right.'); }
+    const r = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
+    if (!r.ok) return say('#linkMsg', 'err', errText(r.body, r.status));
+    $('#linkPass').value = ''; show('#linkStepUp', false);
+    return say('#linkMsg', 'ok', 'Confirmed. Tap “Link signing account” again.');
+  });
+  async function finishLink(body) {
+    const r = await api('/v1/account/wallet/link/finish', { method: 'POST', body: Object.assign({ challengeId: linkChallenge && linkChallenge.challengeId }, body) });
+    if (r.status === 202) return say('#linkMsg', 'warn', 'Not signed yet. Finish in Xaman, then try again.');
+    if (!r.ok) return say('#linkMsg', 'err', errText(r.body, r.status));
+    linkChallenge = null; show('#linkManual', false); show('#linkXaman', false); $('#linkAddress').value = '';
+    say('#linkMsg', '', '');
+    return refresh();
+  }
+  $('#linkManualDone').addEventListener('click', () => finishLink({ publicKey: $('#linkPubKey').value.trim(), signature: $('#linkSig').value.trim() }));
+  $('#linkXamanDone').addEventListener('click', () => finishLink({ requestSecret: linkChallenge && linkChallenge.requestSecret }));
 
   refresh();
 })();

@@ -4,7 +4,9 @@
  *  - /v1/charity/* and charity-half: Authorization: Bearer vcs_<64 hex>  (charity portal session, charityPortal.js)
  *    PLUS X-VeriChar-Account-Session: vcas_... (passcode + 2FA full session and 5-minute step-up)
  *  - vendor proof / queue / need / release-kit reads: public (the Xaman signature is the auth, UI spec 2.1)
- *  - sign-in starts (charity portal Xaman start/finalize, account challenge/finish): no session yet
+ *  - sign-in starts (email / phone code start/finish, charity portal Xaman start/finalize, account challenge/finish): no session yet
+ *  - M2: email / phone sign-in first (no Xaman), then passcode + 2-step; the Xaman account is linked later, only
+ *    when a delivery / release needs a signature (POST /v1/account/wallet/link/*, client: 'mobile').
  * Every call: HTTPS to https://api.verichar.net only (no redirects, no cookies), role + route allowlist, outbound
  * hash-only / no-seed guard, and a Testnet check on any "network" field. Bodies are never logged.
  * Xaman starts send client: 'mobile' so the server builds the pinned verichar://xaman/return link (mobileReturn.js).
@@ -51,7 +53,7 @@ const PORTAL = /^vcs_[0-9a-f]{64}$/;
 type Auth = 'none' | 'account' | 'portal' | 'portal+account';
 
 export function authFor(method: string, path: string): Auth {
-  if (method === 'POST' && (path === '/v1/account/signin/challenge' || path === '/v1/account/signin/finish' || path === '/v1/charity/xaman/start' || path === '/v1/charity/xaman/finalize')) return 'none';
+  if (method === 'POST' && (path === '/v1/account/contact/start' || path === '/v1/account/contact/finish' || path === '/v1/account/signin/challenge' || path === '/v1/account/signin/finish' || path === '/v1/charity/xaman/start' || path === '/v1/charity/xaman/finalize')) return 'none';
   if (path.startsWith('/v1/account/') || path.startsWith('/v1/mobile/')) return 'account';
   if (/^\/v1\/charity\/deliveries\/[^/]+\/decision$/.test(path) || /^\/v1\/charity\/deliveries\/signatures\//.test(path) || /\/charity-half$/.test(path)) return 'portal+account';
   if (path.startsWith('/v1/charity/')) return 'portal';
@@ -113,11 +115,26 @@ export function createApiClient(opts: ClientOptions) {
     charityXamanFinalize: (requestId: string, requestSecret: string) => finish<{ session: { token: string; expiresAt: string; address: string; network: string; authMethod: string } }>('/v1/charity/xaman/finalize', { requestId, requestSecret }),
     charityLogout: () => call<unknown>('POST', '/v1/charity/session/logout'),
 
-    // ---------- account session (wallet challenge in Xaman, then passcode + 2FA)
+    // ---------- account session, M2: email or phone code first (no Xaman), then passcode + 2-step
+    contactStart: async (role: CompanionRole, contact: ContactInput) => {
+      assertCompanionRole(role);
+      return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email } : { role, method: 'sms', phone: contact.phone });
+    },
+    contactFinish: (challengeId: string, code: string) => call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code }),
+    setPasscode: (authVerifier: string, kdf: NewKdf) => call<SecurityStatus>('POST', '/v1/account/passcode', { authVerifier, kdf }),
+    enrollTotp: () => call<{ secret: string; otpauthUri: string; digits: number; period: number }>('POST', '/v1/account/2fa/totp/enroll', {}),
+    confirmTotp: (code: string) => call<{ enabled: 'totp'; recoveryCodes?: string[] }>('POST', '/v1/account/2fa/totp/confirm', { code }),
+    enrollCode: (contact: ContactInput) => call<{ challengeId: string; sentTo: string }>('POST', contact.method === 'email' ? '/v1/account/2fa/email/enroll' : '/v1/account/2fa/sms/enroll', contact.method === 'email' ? { email: contact.email } : { phone: contact.phone }),
+    confirmCode: (challengeId: string, code: string) => call<{ enabled: string; recoveryCodes?: string[] }>('POST', '/v1/account/2fa/confirm', { challengeId, code }),
+    // Deferred link: only when a delivery / release needs a signature. Full + fresh session; pinned return link.
+    linkChallenge: (address: string) => call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/wallet/link/challenge', { address, via: 'xaman', client: 'mobile' }),
+    linkFinish: (challengeId: string, requestSecret: string) => finish<{ linked: true } & SecurityStatus>('/v1/account/wallet/link/finish', { challengeId, requestSecret }),
+
+    // ---------- account session (wallet challenge in Xaman, then passcode + 2FA): accounts that already sign in with Xaman
     signInChallenge: async (role: CompanionRole, address: string) => { assertCompanionRole(role); return call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/signin/challenge', { role, address, via: 'xaman', client: 'mobile' }); },
     signInFinish: (challengeId: string, requestSecret: string) => finish<{ token: string; expiresAt: string }>('/v1/account/signin/finish', { challengeId, requestSecret }),
     logout: () => call<{ signedOut: true }>('POST', '/v1/account/session/logout'),
-    getSecurity: () => call<{ session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; steppedUpAt: string | null; stepUpFresh: boolean }; account: { id: string; role: string; address: string }; passcode: { set: boolean; lockedUntil: string | null }; secondFactor?: { methods?: string[] } }>('GET', '/v1/account/security'),
+    getSecurity: () => call<{ session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; steppedUpAt: string | null; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/security'),
     getKdf: () => call<{ kdf: { salt: string; iterations: number } }>('GET', '/v1/account/passcode/kdf'),
     getVault: () => call<{ vault: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number }>('GET', '/v1/account/vault'),
     verifyPasscode: (authVerifier: string) => call<{ passcodeOk: boolean; secondFactorRequired: boolean; steppedUp: boolean }>('POST', '/v1/account/passcode/verify', { authVerifier }),
@@ -145,6 +162,17 @@ export function createApiClient(opts: ClientOptions) {
   };
 }
 export type ApiClient = ReturnType<typeof createApiClient>;
+
+/** Email or E.164 phone, already normalised on this phone (auth/signInSteps.ts parseContact). */
+export type ContactInput = { method: 'email'; email: string } | { method: 'sms'; phone: string };
+/** The PUBLIC passcode KDF parameters (keyVault.newKdf): the server checks exactly these fields. */
+export interface NewKdf { alg: 'PBKDF2'; hash: 'SHA-256'; hkdf: 'HKDF-SHA-256'; iterations: number; salt: string }
+/** accountSecurityApi.js statusView (no secrets; contacts masked). */
+export type SecurityStatus = {
+  account: { id: string; role: string; address: string | null; walletLinked?: boolean; signInContact?: { method: 'email' | 'sms'; sentTo: string | null } | null };
+  passcode: { set: boolean; lockedUntil: string | null };
+  secondFactor?: { required?: boolean; enabled?: boolean; totp?: boolean; email?: boolean | string; sms?: boolean | string; emailAvailable?: boolean; smsAvailable?: boolean; recoveryCodesLeft?: number };
+};
 
 export interface CharityGift {
   escrow: { id: string; condition: string; amountXrp?: string; destinationTag?: number; refundWindowOpensAt?: string; status?: string };

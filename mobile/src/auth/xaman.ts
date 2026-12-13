@@ -14,10 +14,10 @@ export function assertSafeXamanSignUrl(url: unknown): string {
   return url;
 }
 
-/** The 5 return kinds the server may put in verichar://xaman/return (backend/src/mobileReturn.js). */
-export const RETURN_KINDS = ['portal', 'account', 'proof', 'decision', 'key'] as const;
+/** The 6 return kinds the server may put in verichar://xaman/return (backend/src/mobileReturn.js; 'link' = deferred account link, M2). */
+export const RETURN_KINDS = ['portal', 'account', 'proof', 'decision', 'key', 'link'] as const;
 export type XamanKind = (typeof RETURN_KINDS)[number];
-const RETURN_RE = new RegExp('^verichar://xaman/return\\?k=(portal|account|proof|decision|key)&r=(' + UUID + ')$');
+const RETURN_RE = new RegExp('^verichar://xaman/return\\?k=(portal|account|proof|decision|key|link)&r=(' + UUID + ')$');
 
 /** Strict parse of an incoming link. Anything else (extra params, other paths, long input) is null. Never a navigation target. */
 export function parseXamanReturn(url: unknown): { kind: XamanKind; requestId: string } | null {

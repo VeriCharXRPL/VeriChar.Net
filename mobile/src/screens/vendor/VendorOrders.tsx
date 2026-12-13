@@ -1,6 +1,8 @@
 /**
- * V0 + V1: the vendor's public payout address (entered once, kept on this phone) and their orders.
- * No VeriChar session is needed: proof is authorised by the vendor's own Xaman signature (UI spec 2.1).
+ * V0 + V1: the vendor's payout account and their orders, after VeriChar sign-in (email / phone, passcode, 2-step).
+ * The payout account is the one linked to the VeriChar account; the first time, it is linked here with one Xaman
+ * signature (deferred link, M2: nothing is sent, no fee). Proof itself is still authorised by the vendor's own
+ * Xaman signature (UI spec 2.1).
  */
 import { useCallback, useEffect, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -9,7 +11,11 @@ import { Body, Button, Field, Note, Row, Title, Workspace } from '../../ui/kit.t
 import { theme } from '../../ui/theme.ts';
 import { say } from '../../ui/copy.ts';
 import { dollars } from '../../ui/money.ts';
-import { deleteItem, loadItem, saveItem } from '../../storage/sessionStore.ts';
+import { loadItem, saveItem } from '../../storage/sessionStore.ts';
+import { useSigner } from '../../flows/signer.tsx';
+import { linkAccount } from '../../flows/linkAccount.ts';
+import { linkedAddress } from '../../auth/signInSteps.ts';
+import { plain } from '../../ui/copy.ts';
 
 const CLASSIC = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 type Tab = 'needs' | 'waiting' | 'confirmed' | 'done';
@@ -22,7 +28,24 @@ export function VendorOrders({ api, onProof, onSettings }: { api: ApiClient; onP
   const [gifts, setGifts] = useState<VendorGift[] | null>(null);
   const [tab, setTab] = useState<Tab>('needs');
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { void loadItem('vc.vendorAddress').then((a) => setAddress(a && CLASSIC.test(a) ? a : null)); }, []);
+  const [busy, setBusy] = useState(false);
+  const signer = useSigner();
+  useEffect(() => {
+    void api.getSecurity().then(async (s) => {
+      const linked = linkedAddress(s);
+      if (linked) { setAddress(linked); await saveItem('vc.vendorAddress', linked); return; }
+      const cached = await loadItem('vc.vendorAddress'); // an M1 address typed on this phone: offered, never trusted
+      if (cached && CLASSIC.test(cached)) setDraft(cached);
+    }).catch((e) => setErr(say(e)));
+  }, [api]);
+  const link = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const r = await linkAccount(api, signer, draft, { screen: 'vendor-orders' });
+      if (r.state === 'linked') { await saveItem('vc.vendorAddress', r.address); setAddress(r.address); }
+      else setErr(r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code));
+    } finally { setBusy(false); }
+  };
   const load = useCallback(async () => {
     if (!address) return;
     try { setGifts((await api.releaseQueue(address)).gifts); setErr(null); } catch (e) { setErr(say(e)); }
@@ -32,10 +55,11 @@ export function VendorOrders({ api, onProof, onSettings }: { api: ApiClient; onP
   if (!address) {
     return (
       <Workspace subtitle="Vendor" footer={<Button label="Settings" kind="ghost" onPress={onSettings} />}>
-        <Title>Your payout address</Title>
-        <Body>Paste the public Xaman account address you use for VeriChar orders (starts with “r”). It is kept on this phone only.</Body>
+        <Title>Your payout account</Title>
+        <Body>Paste the public Xaman account address you use for VeriChar orders (starts with “r”), then link it once with a quick signature in Xaman. Nothing is sent and there is no fee.</Body>
         <Field label="Payout address" value={draft} onChangeText={(t) => setDraft(t.trim())} autoCapitalize="none" autoCorrect={false} />
-        <Button label="Save" disabled={!CLASSIC.test(draft)} onPress={() => { void saveItem('vc.vendorAddress', draft).then(() => setAddress(draft)); }} />
+        <Button label="Link in Xaman" disabled={!CLASSIC.test(draft)} busy={busy} onPress={() => { void link(); }} />
+        {err ? <Note kind="err">{err}</Note> : null}
       </Workspace>
     );
   }
@@ -60,7 +84,6 @@ export function VendorOrders({ api, onProof, onSettings }: { api: ApiClient; onP
           </Pressable>
         )}
       />
-      <Button label="Forget this address" kind="ghost" onPress={() => { void deleteItem('vc.vendorAddress').then(() => { setAddress(null); setGifts(null); }); }} />
     </Workspace>
   );
 }
