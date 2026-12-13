@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import { Modal, StyleSheet, View } from 'react-native';
 import type { ApiClient } from '../api/client.ts';
-import { Body, Button, Field, Note, Row, Title } from '../ui/kit.tsx';
+import { Body, Button, Check, Field, Note, Row, Title } from '../ui/kit.tsx';
 import { theme } from '../ui/theme.ts';
 import { say } from '../ui/copy.ts';
 import { deriveAuthVerifier, isVaultOpen, openVaultWithPasscode, setOpen, wipe } from '../crypto/vault.ts';
@@ -25,6 +25,7 @@ export function StepUpSheet(p: StepUpProps) {
   const [challengeId, setChallengeId] = useState<string | undefined>();
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [useBio, setUseBio] = useState(false);
   const reset = () => { setPasscode(''); setCode(''); setChallengeId(undefined); setMsg(null); setMode('passcode'); };
   const fresh = async () => (await p.api.getSecurity()).session.stepUpFresh;
 
@@ -36,7 +37,8 @@ export function StepUpSheet(p: StepUpProps) {
       let verifier: string;
       if (p.accountId && acct && !isVaultOpen()) {
         const v = await p.api.getVault().catch(() => null);
-        verifier = v ? await openVaultWithPasscode(v.vault, passcode, { accountId: p.accountId, sessionExpiresAt: acct.expiresAt }) : await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
+        const accountId = p.accountId; const hw = p.hardware;
+        verifier = v ? await openVaultWithPasscode(v.vault, passcode, { accountId, sessionExpiresAt: acct.expiresAt, beforeWipe: useBio && hw ? (dek, payload) => hw.enable(v.vault, accountId, dek, payload) : undefined }) : await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
       } else verifier = await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
       await p.api.verifyPasscode(verifier);
       if (!(await fresh())) throw Object.assign(new Error(), { code: 'step_up_required' });
@@ -79,6 +81,7 @@ export function StepUpSheet(p: StepUpProps) {
             <>
               <Field label="Your VeriChar passcode" value={passcode} onChangeText={setPasscode} secureTextEntry autoComplete="current-password" textContentType="password" onSubmitEditing={() => { void withPasscode(); }} />
               <Button label="Confirm" onPress={() => { void withPasscode(); }} busy={busy} />
+              {p.hardware ? <Check label="Use Face ID / fingerprint on this phone next time" value={useBio} onChange={setUseBio} /> : null}
               {p.hardware ? <Button label="Use Face ID / fingerprint" kind="ghost" onPress={() => { void biometric(); }} disabled={busy} /> : null}
               <Button label="Use a 2-step code instead" kind="ghost" onPress={() => { setMsg(null); setMode('totp'); }} disabled={busy} />
             </>

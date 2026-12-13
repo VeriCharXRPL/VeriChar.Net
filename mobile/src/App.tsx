@@ -1,6 +1,7 @@
 /**
  * VeriChar Companion root: fonts (web Newsreader + Instrument Sans) -> fail-closed Testnet boot gate -> role ->
- * charity (sign-in, passcode, 2-step, deliveries, confirm, hand-off) or vendor (orders, proof).
+ * VeriChar sign-in (M2: email / phone code, passcode, 2-step; no Xaman) ->
+ * charity (connect charity in Xaman + one-time link, deliveries, confirm, hand-off) or vendor (link payout once, orders, proof).
  * Auto-lock: backgrounded > 60 s locks the vault and drops any open workspace (GPS / photo hashes are in memory only).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -26,6 +27,7 @@ import { SignerProvider } from './flows/signer.tsx';
 import { Body, Button, Title, Workspace } from './ui/kit.tsx';
 import { theme } from './ui/theme.ts';
 import { RoleScreen } from './screens/RoleScreen.tsx';
+import { AccountSignIn } from './screens/AccountSignIn.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { CharitySignIn } from './screens/charity/CharitySignIn.tsx';
 import { CharityQueue, type QueueItem } from './screens/charity/CharityQueue.tsx';
@@ -40,7 +42,7 @@ const fetchImpl: FetchLike = (url, init) => fetch(url, init as RequestInit) as u
 const hardware = createHardwareSlot(expoSecureSlotStore, sha256Hex);
 
 type Route =
-  | { at: 'role' } | { at: 'settings' }
+  | { at: 'role' } | { at: 'settings' } | { at: 'signin' }
   | { at: 'charity-signin' } | { at: 'charity-queue' } | { at: 'charity-confirm'; item: QueueItem } | { at: 'charity-handoff'; item: QueueItem }
   | { at: 'vendor-orders' } | { at: 'vendor-proof'; gift: VendorGift };
 
@@ -53,7 +55,9 @@ export default function App() {
   const [bioOk, setBioOk] = useState(false);
   const bgAt = useRef<number | null>(null);
   const api = useMemo(() => createApiClient({ config, fetchImpl, getAccountToken: () => sessions.account()?.token ?? null, getPortalToken: () => sessions.portal()?.token ?? null, getRole: () => role }), [role]);
-  const home = (r: CompanionRole): Route => (r === 'charity' ? (sessions.portal() && sessions.account() ? { at: 'charity-queue' } : { at: 'charity-signin' }) : { at: 'vendor-orders' });
+  // Every start goes through VeriChar sign-in: it checks the server and moves straight on for a full session.
+  const home = (_r: CompanionRole): Route => ({ at: 'signin' });
+  const afterSignIn = (r: CompanionRole): Route => (r === 'charity' ? { at: 'charity-signin' } : { at: 'vendor-orders' });
 
   const runBoot = async () => {
     setBoot(null);
@@ -66,7 +70,7 @@ export default function App() {
   };
   useEffect(() => { void runBoot(); void hardware.available().then(setBioOk).catch(() => setBioOk(false)); }, []);
   useEffect(() => {
-    if (role === 'charity' && boot?.ok && sessions.account() && !accountId) void api.getSecurity().then((s) => setAccountId(s.account.id)).catch(() => undefined);
+    if (role && boot?.ok && sessions.account() && !accountId) void api.getSecurity().then((s) => setAccountId(s.account.id)).catch(() => undefined);
   }, [role, boot, api, accountId]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
@@ -93,7 +97,8 @@ export default function App() {
   else switch (route.at) {
     case 'role': screen = <RoleScreen onPick={(r) => { void saveItem('vc.role', r); setRole(r); setRoute(home(r)); }} />; break;
     case 'settings': screen = <SettingsScreen role={role ?? 'vendor'} onBack={() => setRoute(home(role ?? 'vendor'))} onSignOut={() => { void signOut(); }} />; break;
-    case 'charity-signin': screen = <CharitySignIn api={api} hardware={bioOk ? hardware : null} onAccount={setAccountId} onReady={() => setRoute({ at: 'charity-queue' })} onSettings={() => setRoute({ at: 'settings' })} />; break;
+    case 'signin': screen = <AccountSignIn key={role ?? 'none'} api={api} role={role ?? 'vendor'} onAccount={setAccountId} onReady={() => setRoute(afterSignIn(role ?? 'vendor'))} onSettings={() => setRoute({ at: 'settings' })} />; break;
+    case 'charity-signin': screen = <CharitySignIn api={api} onReady={() => setRoute({ at: 'charity-queue' })} onSettings={() => setRoute({ at: 'settings' })} />; break;
     case 'charity-queue': screen = <CharityQueue api={api} onOpen={(item) => setRoute({ at: 'charity-confirm', item })} onHandoff={(item) => setRoute({ at: 'charity-handoff', item })} onSettings={() => setRoute({ at: 'settings' })} />; break;
     case 'charity-confirm': screen = <ConfirmWorkspace api={api} item={route.item} onBack={() => setRoute({ at: 'charity-queue' })} onConfirmed={() => setRoute({ at: 'charity-handoff', item: route.item })} />; break;
     case 'charity-handoff': screen = <Handoff api={api} item={route.item} onDone={() => setRoute({ at: 'charity-queue' })} />; break;

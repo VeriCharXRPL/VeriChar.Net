@@ -1,4 +1,4 @@
-# VeriChar Companion (mobile) — M1
+# VeriChar Companion (mobile) — M1 + M2
 
 React Native + Expo (TypeScript) companion for **verified charities and vendors**. **Testnet only. Zero custody.**
 Donations stay in the browser; this app collects no funds, holds no seed, key to funds or balance, and has no donor,
@@ -20,16 +20,17 @@ clinician or Care Voucher flow. Brief: `verichar-mobile-companion-mvp-brief.md` 
 > current consent version. Anywhere else GPS is rejected. Raw EXIF is hashed and discarded, never sent.
 
 ## Auth shapes (match the backend on `main`)
-- `/v1/account/*`, `/v1/mobile/*`: `Authorization: Bearer vcas_<64 hex>` (account session: Xaman sign-in, then passcode + 2-step)
+- `/v1/account/*`, `/v1/mobile/*`: `Authorization: Bearer vcas_<64 hex>` (account session, M2: email / phone code first, no Xaman; then passcode + 2-step; the Xaman account is linked once, later, only when a delivery or release needs it: `/v1/account/wallet/link/*`, return kind `link`)
 - `/v1/charity/*`: `Authorization: Bearer vcs_<64 hex>` (charity portal session: EIN + Xaman)
 - charity decision / signature finish / charity-half: **both** (`Bearer vcs_` + `X-VeriChar-Account-Session: vcas_`) and a fresh 5-minute step-up
 - vendor proof, release queue, release-kit reads: public (the vendor's own Xaman signature is the auth)
 - every Xaman start sends `client: 'mobile'`; the server builds `verichar://xaman/return?k=<kind>&r=<uuid>` (`backend/src/mobileReturn.js`). The app never sends a URL, and treats the link only as a hint (AppState resume + poll is the main path).
 
-## M1 flows
+## M1 + M2 flows
+- **M2 sign-in (both roles):** email or mobile number → 6-digit code → passcode (created here the first time, derived on the phone) → 2-step (turned on here the first time: authenticator app, or a different email / number; recovery codes shown once) → full session. "I already sign in with Xaman" stays as a secondary path for existing accounts.
 - **Boot gate (fail-closed):** `/healthz` ok **and** `/v1/mainnet/readiness` `active_network === 'testnet'`, else a blocking screen. Permanent "Testnet only" badge.
-- **Flow B, vendor proof:** payout address (public, kept on the phone) → orders → files (hashed, deleted) → consent + live photo (hashed, deleted) + live location (sealed server-side, never shown) → sign in Xaman. No payout button: EscrowFinish stays on the vendor's release engine / computer.
-- **Flow C, charity confirm:** EIN + Xaman → VeriChar sign-in (Xaman) → passcode (also opens the vault) → 2-step → deliveries → review → consent + photo + location → green slider → confirm it's you (server step-up) → Xaman → hand-off (verify vendor key, re-lock, upload).
+- **Flow B, vendor proof:** VeriChar sign-in → payout account (linked once in Xaman; the account's linked address after that) → orders → files (hashed, deleted) → consent + live photo (hashed, deleted) + live location (sealed server-side, never shown) → sign in Xaman. No payout button: EscrowFinish stays on the vendor's release engine / computer.
+- **Flow C, charity confirm:** VeriChar sign-in (email / phone, passcode, 2-step) → EIN + Xaman (charity sign-in; the first time, one more Xaman signature links that account) → deliveries → review → consent + photo + location → green slider → confirm it's you (server step-up) → Xaman → hand-off (verify vendor key, re-lock, upload).
 - **Vault:** byte-identical copies of `keyVault.js` / `releaseKit.js` / `verichar-pq.js` in `src/crypto/shared/` (drift test). Optional Face ID / fingerprint is phone-only (`src/crypto/hardwareSlot.ts`); it never replaces the passcode + 2-step step-up.
 - **Look and feel:** web tokens, fonts (Newsreader + Instrument Sans) and `logo-mark.png` from the live hubs (tests fail on drift). One centered card per step, ≥ 44 pt targets.
 

@@ -746,6 +746,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   const STATUS_LABEL = { submitted: 'Submitted', in_review: 'In review', verified: 'Verified', rejected: 'Not verified', draft: 'Draft (private)', open: 'Open', withdrawn: 'Withdrawn', expired: 'Expired' };
 
   const ERRORS = {
+    vendor_key_unverified: 'This device could not confirm the vendor’s release key, so nothing was handed over. Ask the vendor to register their key again, then try once more.',
     location_consent_required: 'Please tick “I agree” to share your location and photo details. Confirming a delivery needs it.',
     gps_required: 'We need your live location. Allow location for this site, then slide again.',
     photo_metadata_required: 'Take the photo of what arrived again, then slide again.',
@@ -2168,6 +2169,15 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       const reg = keys.body.charity;
       // The vendor key as registered, including its ML-KEM-768 part, so the hand-off stays post-quantum.
       const vendorKey = { publicKeyJwk: keys.body.vendor.publicKeyJwk, mlKemPublicKey: keys.body.vendor.mlKemPublicKey };
+      // D-7 (same check as the phone app, mobile/src/crypto/vault.ts): this device verifies BOTH
+      // registered release keys (H2: the vendor's against the vendor named on this delivery) before
+      // the charity half is re-locked, so a swapped key is never handed anything.
+      const vendorAddress = (p && p.vendorAddress) || (g.need && g.need.vendor && g.need.vendor.address) || '';
+      let verified = null;
+      if (vendorAddress) {
+        try { verified = await Kit.verifyPartyKeys({ vendor: keys.body.vendor, charity: reg }, { need: { id: kit.gift.needId, vendorAddress }, network: keys.body.network === 'mainnet' ? 'mainnet' : 'testnet' }); } catch { verified = null; }
+      }
+      if (!verified || verified.charity.keyId !== reg.keyId) return showMsg(out, 'err', ERRORS.vendor_key_unverified);
       let half;
       if (reg.keyProtection === 'zk_vault') {
         if (!isVaultOpen()) {

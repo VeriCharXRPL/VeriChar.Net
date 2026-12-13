@@ -18,12 +18,12 @@ const { createFakeApplicationStore } = require('./helpers/fakeApplicationStore')
 const { createFakeXamanClient } = require('./helpers/xamanFake');
 
 const UUID = '3F1C2A9E-8B7D-4C6A-9E51-2D4F6A8B0C1D';
-const LINK = /^verichar:\/\/xaman\/return\?k=(portal|account|proof|decision|key)&r=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const LINK = /^verichar:\/\/xaman\/return\?k=(portal|account|proof|decision|key|link)&r=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 describe('mobileReturn helper', () => {
-  it('builds exactly verichar://xaman/return?k=<kind>&r=<uuid> for the 5 kinds only', () => {
+  it('builds exactly verichar://xaman/return?k=<kind>&r=<uuid> for the 6 kinds only', () => {
     assert.equal(m.APP_SCHEME, 'verichar');
-    assert.deepEqual([...m.KINDS], ['portal', 'account', 'proof', 'decision', 'key']);
+    assert.deepEqual([...m.KINDS], ['portal', 'account', 'proof', 'decision', 'key', 'link']);
     for (const k of m.KINDS) assert.equal(m.mobileReturnUrl(k, UUID), 'verichar://xaman/return?k=' + k + '&r=' + UUID.toLowerCase());
     assert.ok(Object.isFrozen(m.KINDS));
   });
@@ -54,12 +54,13 @@ describe('mobileReturn helper', () => {
   });
 });
 
-describe('the 5 Xaman start sites are wired, with the original web URL as the fallback', () => {
+describe('the 6 Xaman start sites are wired, with the original web URL as the fallback', () => {
   const src = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
   const D = '$';
   const sites = [
     ['charityPortalApi.js', "xamanReturnUrl(body, 'portal', requestId, `" + D + "{portalUrl}?xaman=" + D + "{requestId}`)"],
     ['accountSecurityApi.js', "xamanReturnUrl(body, 'account', id, 'https://' + domain + '/account')"],
+    ['accountSecurityApi.js', "xamanReturnUrl(body, 'link', id, 'https://' + domain + '/account')"],
     ['deliveryApi.js', "xamanReturnUrl(body, 'proof', requestId, `" + D + "{vendorPortalUrl}?need=" + D + "{escrow.needId}&sign=" + D + "{requestId}`)"],
     ['deliveryApi.js', "xamanReturnUrl(body, 'decision', requestId, `" + D + "{charityPortalUrl}?decision=" + D + "{requestId}`)"],
     ['donorApi.js', "xamanReturnUrl(body, 'key', id, back.toString())"],
@@ -68,7 +69,7 @@ describe('the 5 Xaman start sites are wired, with the original web URL as the fa
   it('every returnUrl passed to Xaman in these four files goes through xamanReturnUrl, except donor routes', () => {
     for (const f of ['charityPortalApi.js', 'accountSecurityApi.js', 'deliveryApi.js']) {
       const lines = src(f).split('\n').filter((l) => /returnUrl:/.test(l) && !/returnUrl \}/.test(l));
-      for (const l of lines) assert.match(l, /xamanReturnUrl\(body, '(portal|account|proof|decision)'/, f + ': ' + l.trim());
+      for (const l of lines) assert.match(l, /xamanReturnUrl\(body, '(portal|account|proof|decision|link)'/, f + ': ' + l.trim());
     }
     assert.match(src('donorApi.js'), /XAMAN_KEY_FIELDS = \[[^\]]*'client'\]/);
   });

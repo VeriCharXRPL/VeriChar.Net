@@ -6,7 +6,7 @@
  * - The DEK is wiped right after open (as the web does); the opened payload lives in memory only,
  *   until lockVault(), the account session ends, or the app is backgrounded > 60 s.
  * - Before re-locking, the vendor's registered release key is verified (verifyPartyKeys, H2) and the
- *   re-lock fails closed with vendor_key_unverified. The web page does not do this yet (UI spec D-7).
+ *   re-lock fails closed with vendor_key_unverified. The web page does the same check (charity.html, UI spec D-7).
  * - No seed or XRPL signing key exists here. Signing happens only in the user's own Xaman.
  */
 import Vault, { type VaultKdf, type VaultPayload, type VaultRecord } from './shared/keyVault.js';
@@ -20,6 +20,15 @@ export class VaultError extends Error {
 interface OpenVault { payload: VaultPayload; keyId: string; until: number }
 let opened: OpenVault | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
+
+export const MIN_PASSCODE_LENGTH: number = Vault.MIN_PASSCODE_LENGTH;
+
+/** First-time passcode (M2): fresh public KDF parameters + the authVerifier for POST /v1/account/passcode. */
+export async function newPasscodeVerifier(passcode: string): Promise<{ authVerifier: string; kdf: ReturnType<typeof Vault.newKdf> }> {
+  const kdf = Vault.newKdf();
+  const { authVerifier } = await Vault.deriveSecrets(passcode, kdf);
+  return { authVerifier, kdf };
+}
 
 /** authVerifier for POST /v1/account/passcode/verify. The vault key never leaves this function. */
 export async function deriveAuthVerifier(passcode: string, kdf: VaultKdf): Promise<string> {

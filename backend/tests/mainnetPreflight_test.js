@@ -523,7 +523,10 @@ describe('Mainnet preflight: database (injected read-only query)', () => {
     const m = find(checks, 'db_migrations_applied');
     assert.equal(m.status, 'fail');
     assert.match(m.detail, /tracking_ciphertext/);
-    assert.match(m.detail, /including latest 018/);
+    const latest = find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_security.contact_hash' }).query }), 'db_migrations_applied');
+    assert.equal(latest.status, 'fail');
+    assert.match(latest.detail, /contact_hash/);
+    assert.match(latest.detail, /including latest 019/);
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'carrier_webhook_replays' }).query }), 'db_migrations_applied').status, 'fail');
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'vendor_profiles' }).query }), 'db_migrations_applied').status, 'fail');
   });
