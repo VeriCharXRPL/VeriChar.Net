@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VeriCare by VeriChar — Clinical, Dentistry and Veterinary care, zero custody (pre-launch)</title>
+<meta name="description" content="VeriCare by VeriChar: per-need XRPL escrow for clinical, dental and veterinary care. Zero custody, 0% platform fee, Zero-PHI. Pre-launch scaffold; Clinical Services and Dentistry are fail-closed pending healthcare counsel sign-off.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#07090d">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07090d;--bg2:#0b0e14;--panel:#0f131a;--panel2:#141a23;--line:rgba(227,193,111,.10);--line2:rgba(227,193,111,.22);--ink:#e9edf3;--soft:#c3cbd8;--muted:#8592a6;--champ:#e3c16f;--champ2:#d4af37;--gold2:#e3c16f;--em:#3ecf8e;--cy:#56c8e8;--rose:#e77b8a;--amber:#e8b45a;--exec-line:rgba(227,193,111,.16);color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html{background:var(--bg);overflow-x:hidden}
+body{min-height:100vh;max-width:100%;overflow-x:hidden;background:radial-gradient(1200px 600px at 85% -10%,rgba(212,175,55,.11),transparent 58%),radial-gradient(900px 500px at -10% 10%,rgba(86,200,232,.04),transparent 60%),var(--bg);color:var(--ink);font:400 15px/1.55 "Instrument Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-font-smoothing:antialiased}
+a{color:var(--cy);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3{font-family:"Newsreader","Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:500;letter-spacing:.005em}
+h1{font-size:32px;line-height:1.15}h2{font-size:22px}h3{font-size:17px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none}
+.brand:hover{text-decoration:none}
+.brand img{height:30px;width:auto;filter:drop-shadow(0 0 10px rgba(227,193,111,.28))}
+.brand b{font:500 20px/1 "Newsreader",Georgia,serif;letter-spacing:.02em}
+.brand small{display:block;font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--champ)}
+.eyebrow{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--champ);margin-bottom:10px}
+.guard{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;font-size:11.5px;color:var(--soft);background:rgba(255,255,255,.02)}
+.chip.em{border-color:rgba(62,207,142,.35);color:#9fe9c6}.chip.ch{border-color:rgba(227,193,111,.35);color:var(--champ)}.chip.cy{border-color:rgba(86,200,232,.35);color:#a6e3f4}.chip.ro{border-color:rgba(231,123,138,.4);color:#f2b3bd}.chip.am{border-color:rgba(232,180,90,.4);color:#f0d6a4}
+.banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:11px 16px;border-radius:12px;border:1px solid rgba(227,193,111,.35);background:linear-gradient(90deg,rgba(227,193,111,.10),rgba(227,193,111,.03));font-size:13.5px;color:var(--soft)}
+.banner b{color:var(--champ);letter-spacing:.02em}
+.card{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid rgba(212,175,55,.24);border-radius:16px;padding:18px 20px;box-shadow:0 0 0 1px rgba(227,193,111,.04),0 12px 32px rgba(0,0,0,.32),inset 0 1px 0 rgba(227,193,111,.12);min-width:0}
+.card h3{margin-bottom:4px}.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:12px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:rgba(212,175,55,.22);border:1px solid rgba(212,175,55,.32);border-radius:16px;overflow:hidden;margin-bottom:12px}
+.kpi{background:var(--panel);padding:14px 16px 12px;min-width:0}
+.kpi span{display:block;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.kpi b{display:block;font:500 22px/1.2 "Newsreader",Georgia,serif;margin-top:6px;color:var(--ink);font-variant-numeric:tabular-nums}
+.kpi small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.kpi.em b{color:#9fe9c6}.kpi.ch b{color:var(--champ)}.kpi.ro b{color:#f2b3bd}.kpi.cy b{color:#a6e3f4}
+.note{font-size:12px;color:var(--muted)}.mt8{margin-top:8px}
+ul.plain{padding-left:18px;color:var(--soft);font-size:13.5px;display:grid;gap:5px}
+ul.plain b{color:var(--ink);font-weight:600}
+button.btn,a.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:500 13px/1.2 inherit;font-family:inherit;padding:9px 14px;border-radius:10px;cursor:pointer;text-decoration:none;min-height:44px;min-width:44px}
+button.btn:hover,a.btn:hover{border-color:rgba(227,193,111,.45);text-decoration:none}
+button.btn:disabled,button.btn[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+button.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
+button.btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.skip{position:absolute;left:12px;top:-80px;z-index:100;display:inline-flex;align-items:center;min-height:44px;min-width:44px;background:var(--champ);color:#14110a;padding:8px 12px;border-radius:8px;font-weight:600}.skip:focus{top:12px;text-decoration:none}
+/* ---------- Hub shell (same design system as enterprise.html / charity.html / vendor.html): 244px sidepanel + centered single-view workspace, one view at a time ---------- */
+.app{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:16px;padding:20px 14px 14px;border-right:1px solid var(--exec-line);background:linear-gradient(180deg,#0a0d13,#07090d);scrollbar-width:thin}
+.sidetop{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px}
+.side .brand img{height:28px}.side .brand b{font-size:19px}
+.snav{display:grid;gap:2px}
+.snav [role=tab]{position:relative;display:flex;align-items:center;gap:11px;width:100%;min-height:44px;padding:7px 10px;border:0;border-radius:10px;background:none;color:var(--soft);font:500 13.5px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:left;cursor:pointer;transition:background .15s,color .15s}
+.snav [role=tab] svg,.iconbtn svg,.more svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.snav [role=tab] svg{opacity:.75}
+.snav [role=tab]:hover{background:rgba(255,255,255,.035);color:var(--ink)}
+.snav [role=tab][aria-selected="true"]{background:rgba(227,193,111,.09);color:var(--gold2)}
+.snav [role=tab][aria-selected="true"] svg{opacity:1}
+.snav [role=tab][aria-selected="true"]::before{content:"";position:absolute;left:-14px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--champ2)}
+.nb{margin-left:auto;text-align:center;font-size:10.5px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:1px 7px;white-space:nowrap}
+.nb.lk{color:#f2b3bd;border-color:rgba(231,123,138,.4)}
+.sidefoot{margin-top:auto;display:grid;gap:7px;padding:12px 4px 0;border-top:1px solid var(--exec-line)}
+.slabel{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.schips{display:flex;flex-wrap:wrap;gap:6px}
+.back{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;color:var(--soft);font-size:12px;border:1px solid rgba(212,175,55,.32);padding:6px 10px;border-radius:10px}
+.back:hover{border-color:var(--champ);text-decoration:none;color:var(--ink)}
+.iconbtn{display:inline-grid;place-items:center;width:44px;height:44px;flex:none;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--ink);cursor:pointer}
+.iconbtn:hover{border-color:rgba(227,193,111,.45)}
+#navClose{display:none}
+.mhead,.mtabsbar,.navscrim{display:none}
+.main{min-width:0;width:100%;max-width:1100px;margin:0 auto;padding:20px 40px 16px}
+.main:focus{outline:none}
+.main>.banner{margin:0 0 18px;padding:9px 14px;font-size:12.5px;gap:4px 10px;line-height:1.5}
+.main>.banner>span{flex:1 1 420px;min-width:0}
+.vhead{display:flex;gap:14px 28px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 16px;padding-bottom:14px;border-bottom:1px solid var(--exec-line)}
+.vhead>div:first-child{min-width:0;flex:1 1 420px}
+.vhead h1,.vhead h2{font-size:27px;line-height:1.15}.vhead .eyebrow{margin-bottom:6px}
+.lede{color:var(--soft);max-width:70ch;margin-top:6px;font-size:14px}
+.vhead .guard{flex:0 1 340px}
+section.tab{padding:0 0 6px}
+section.tab:focus{outline:none}
+.ogrid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;align-items:start}
+.ogrid>*{min-width:0}
+.stack{display:grid;gap:14px;align-content:start}
+/* ---------- VeriCare extras: three wings, inner single-screen sub-views, fail-closed gates ---------- */
+.wings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:12px}
+.wing{display:grid;gap:8px;align-content:start;border:1px solid var(--line2);border-radius:16px;padding:16px 18px;background:linear-gradient(180deg,var(--panel2),var(--panel));min-width:0}
+.wing h3{font-size:18px}
+.wing p{color:var(--soft);font-size:13px}
+.wing .btn{justify-self:start}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.flow div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:12.5px;color:var(--muted);background:rgba(255,255,255,.015);min-width:0}
+.flow b{display:block;color:var(--soft);font-weight:600;margin-bottom:2px}.flow span{display:block}
+.flow i{font-style:normal;color:var(--champ);font-weight:600;margin-right:4px}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.seg [role=tab]{flex:1 1 auto;min-height:44px;min-width:44px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 13px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}
+.seg [role=tab]:hover{color:var(--ink);border-color:rgba(227,193,111,.45)}
+.seg [role=tab][aria-selected="true"]{background:rgba(227,193,111,.13);border-color:rgba(227,193,111,.6);color:var(--gold2)}
+.sp{display:grid;gap:10px;min-height:186px;align-content:start}
+.sp:focus{outline:none}.sp:focus-visible{outline:2px solid var(--cy);outline-offset:4px;border-radius:8px}
+.gate{border:1px solid rgba(231,123,138,.45);background:linear-gradient(90deg,rgba(231,123,138,.10),rgba(231,123,138,.02));border-radius:14px;padding:12px 14px;display:grid;gap:8px}
+.gate.pre{border-color:rgba(232,180,90,.45);background:linear-gradient(90deg,rgba(232,180,90,.10),rgba(232,180,90,.02))}
+.gate .badge{display:inline-flex;align-items:center;gap:6px;justify-self:start;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:#f2b3bd}
+.gate.pre .badge{color:#f0d6a4}
+.gate p{font-size:12.5px;color:var(--soft)}
+.zerophi{list-style:none;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.zerophi li{font-size:12px;color:#f2b3bd;border:1px dashed rgba(231,123,138,.35);border-radius:10px;padding:5px 9px;min-width:0}
+.zerophi li::before{content:"\2715  ";color:var(--rose)}
+.allowed{list-style:none;padding:0;display:grid;gap:5px}
+.allowed li{font-size:12.5px;color:#9fe9c6}
+.allowed li::before{content:"\2713  ";color:var(--em)}
+.sgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.sg{border:1px solid var(--line2);border-radius:14px;padding:13px 15px;background:linear-gradient(180deg,var(--panel2),var(--panel));min-width:0}
+.sg h3{font-size:16px;margin-bottom:4px;color:var(--champ)}
+.sg p{font-size:12.5px;color:var(--soft)}.swipe{display:none}@media (max-width:960px){.swipe{display:inline}}
+.main footer.foot{border-top:1px solid var(--exec-line);margin-top:14px;padding:8px 0 0;font-size:12px;line-height:1.5;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:0 12px}.foot .fline{flex:1 1 360px;min-width:0}
+.foot nav{display:flex;flex-wrap:wrap;gap:0 2px}
+.foot nav a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0 8px}
+/* mobile: compact header, horizontal tab switcher, slide-over sidepanel drawer, centered single column */
+@media (max-width:960px){
+ .app{display:block}
+ .mhead{display:flex;position:sticky;top:0;z-index:40;align-items:center;gap:10px;min-height:60px;padding:8px 12px;background:rgba(7,9,13,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line)}
+ .mhead .brand{flex:1;min-width:0;min-height:44px}.mhead .brand img{height:26px}.mhead .brand b{font-size:18px}
+ .mpill{flex:none;font-size:11.5px;color:var(--champ);border:1px solid rgba(227,193,111,.4);border-radius:999px;padding:5px 10px;white-space:nowrap}
+ .mtabsbar{display:flex;align-items:center;position:sticky;top:60px;z-index:39;background:rgba(7,9,13,.96);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line);max-width:100vw}
+ .mtabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 6px 8px 12px;flex:1;min-width:0;scroll-padding:0 12px}
+ .mtabs::-webkit-scrollbar{display:none}
+ .mtabs [role=tab]{flex:none;min-height:44px;min-width:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 13.5px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;white-space:nowrap;cursor:pointer}
+ .mtabs [role=tab][aria-selected="true"]{background:rgba(227,193,111,.13);border-color:rgba(227,193,111,.6);color:var(--gold2)}
+ .more{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0 10px 0 4px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--soft);cursor:pointer}
+ .side{position:fixed;top:0;left:0;bottom:0;z-index:60;width:min(304px,86vw);height:auto;transform:translateX(-105%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s;box-shadow:30px 0 60px rgba(0,0,0,.55);padding-top:16px;overscroll-behavior:contain}
+ .side.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+ #navClose{display:inline-grid}
+ .side .brand{min-height:44px}
+ .snav [role=tab]{min-height:46px}
+ .navscrim{display:block;position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.55);opacity:0;transition:opacity .2s}.navscrim.open{opacity:1}.navscrim[hidden]{display:none}
+ body.navlock{overflow:hidden}
+ .main{max-width:680px;padding:16px 14px 22px}
+ .main>.banner{margin-bottom:14px;font-size:12px;padding:9px 12px;display:block}.main>.banner b{display:block;margin-bottom:2px}
+ .vhead{margin-bottom:14px;padding-bottom:12px;text-align:center;justify-content:center}
+ .vhead>div:first-child{flex-basis:100%}
+ .vhead .lede{margin-left:auto;margin-right:auto;font-size:13.5px}
+ .vhead .guard{flex-basis:100%;justify-content:center}
+ .vhead h1,.vhead h2{font-size:23px}
+ .ogrid,.wings,.sgrid{grid-template-columns:minmax(0,1fr)}
+ .flow{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .wing .btn{justify-self:stretch}
+ .sp{min-height:0}
+ .vhead .guard,.wing p,.flow span,.foot .fline{display:none}
+ .vhead{padding-bottom:10px;margin-bottom:12px}
+ .vhead .lede{font-size:13px;margin-top:4px}
+ .wings{gap:8px;margin-bottom:12px}
+ .wing{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:10px 12px}
+ .wing .chip{grid-column:1;grid-row:2;justify-self:start}
+ .wing h3{grid-column:1;grid-row:1;font-size:17px}
+ .wing .btn{grid-column:2;grid-row:1/3;justify-self:end;font-size:0;gap:0;padding:0;width:44px}
+ .wing .btn::after{content:"\2192";font-size:18px}
+ .flow{gap:6px}.flow div{padding:8px 10px}.flow b{margin:0;font-size:12.5px}
+ .kpis{margin-bottom:12px}.kpi{padding:10px 12px}.kpi small{display:none}
+ .gate{padding:10px 12px}.gate .btns{gap:6px}.gate .btn{flex:1 1 auto;padding:6px 10px;font-size:12.5px}
+ .stack{gap:10px}.ogrid{gap:10px}
+ ul.plain{font-size:13px;gap:4px}
+ .main footer.foot{margin-top:10px;justify-content:center}
+ .seg{flex-wrap:nowrap;gap:5px;margin-bottom:10px}.seg [role=tab]{flex:1 1 0;min-width:44px;padding:0 6px;font-size:12.5px;line-height:1.15}
+ .seg .lg{display:none}
+ .sgrid{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;padding-bottom:6px;scrollbar-width:thin}
+ .sgrid .sg{flex:0 0 86%;scroll-snap-align:start}
+ .zerophi{gap:4px}.mt8{display:none}
+ .card{padding:15px 15px}
+ .main footer.foot{text-align:center}.foot nav{justify-content:center}
+}
+@media (max-width:420px){.zerophi li{font-size:11.5px;padding:3px 7px}.kpi b{font-size:19px}.seg [role=tab]{padding:0 10px;font-size:12.5px}}
+@media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mhead" id="mhead">
+ <button class="iconbtn" type="button" id="navOpen" aria-label="Open navigation" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+ <a class="brand" href="/"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>VeriCare</small></span></a>
+ <span class="mpill">VeriCare · Pre-launch</span>
+</header>
+<div class="mtabsbar" id="mtabsbar">
+ <div class="mtabs" role="tablist" aria-label="VeriCare views" id="mtabs">
+  <button role="tab" type="button" id="mt-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0">Overview</button>
+  <button role="tab" type="button" id="mt-clinical" data-tab="clinical" aria-controls="tab-clinical" aria-selected="false" tabindex="-1">Clinical</button>
+  <button role="tab" type="button" id="mt-dentistry" data-tab="dentistry" aria-controls="tab-dentistry" aria-selected="false" tabindex="-1">Dentistry</button>
+  <button role="tab" type="button" id="mt-veterinary" data-tab="veterinary" aria-controls="tab-veterinary" aria-selected="false" tabindex="-1">Veterinary</button>
+  <button role="tab" type="button" id="mt-safeguards" data-tab="safeguards" aria-controls="tab-safeguards" aria-selected="false" tabindex="-1">Safeguards</button>
+ </div>
+ <button class="more" type="button" id="navMore" aria-label="All views and status" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
+</div>
+<div class="navscrim" id="navScrim" hidden></div>
+<div class="app">
+<aside class="side" id="side" aria-label="VeriCare navigation">
+ <div class="sidetop">
+  <a class="brand" href="/"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>VeriCare</small></span></a>
+  <button class="iconbtn" type="button" id="navClose" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+ </div>
+ <div class="snav" role="tablist" aria-orientation="vertical" aria-label="VeriCare views" id="snav">
+   <button role="tab" type="button" id="t-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/></svg><span class="tl">Overview</span></button>
+   <button role="tab" type="button" id="t-clinical" data-tab="clinical" aria-controls="tab-clinical" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg><span class="tl">Clinical Services</span><span class="nb lk" aria-hidden="true">Locked</span></button>
+   <button role="tab" type="button" id="t-dentistry" data-tab="dentistry" aria-controls="tab-dentistry" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4c-2.2 0-3.5 1.8-3.5 4.2 0 2.3 1 3.6 1.6 5.6.6 2 .8 6.2 2.6 6.2 1.6 0 1.6-4.8 4.3-4.8s2.7 4.8 4.3 4.8c1.8 0 2-4.2 2.6-6.2.6-2 1.6-3.3 1.6-5.6C20.5 5.8 19.2 4 17 4c-1.9 0-3 1-5 1S8.9 4 7 4z"/></svg><span class="tl">Dentistry</span><span class="nb lk" aria-hidden="true">Locked</span></button>
+   <button role="tab" type="button" id="t-veterinary" data-tab="veterinary" aria-controls="tab-veterinary" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="6" cy="10" r="1.8"/><circle cx="10" cy="6" r="1.8"/><circle cx="14" cy="6" r="1.8"/><circle cx="18" cy="10" r="1.8"/><path d="M12 11c-2.8 0-5.5 3.7-5.5 6.2 0 1.6 1.2 2.3 2.6 2.3 1.2 0 1.8-.6 2.9-.6s1.7.6 2.9.6c1.4 0 2.6-.7 2.6-2.3 0-2.5-2.7-6.2-5.5-6.2z"/></svg><span class="tl">Veterinary Services</span><span class="nb" aria-hidden="true">Pre-launch</span></button>
+   <button role="tab" type="button" id="t-safeguards" data-tab="safeguards" aria-controls="tab-safeguards" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.6-3.4 7.9-8 9-4.6-1.1-8-4.4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="tl">Zero-PHI &amp; XRPL Safeguards</span></button>
+ </div>
+ <div class="sidefoot">
+  <span class="slabel">Gate posture</span>
+  <div class="schips"><span class="chip cy">XRPL Testnet</span><span class="chip ro">Mainnet off</span><span class="chip ro">Clinical · locked</span><span class="chip ro">Dentistry · locked</span><span class="chip am">Veterinary · pre-launch</span></div>
+  <a class="back" href="/index.html">← verichar.net</a>
+ </div>
+</aside>
+
+<main class="main" id="main" tabindex="-1">
+ <div class="banner" role="note"><span><b>Pre-launch scaffold. Nothing here is live.</b> Clinical Services and Dentistry are fail-closed pending healthcare counsel sign-off. Zero-PHI, zero custody, 0% platform fee, no release-condition pool. Mainnet is disabled.</span></div>
+
+ <section class="tab" id="tab-overview" role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
+  <div class="vhead"><div><p class="eyebrow">VeriCare · Three wings</p><h1>Care that is funded per need, never held.</h1><p class="lede">VeriCare brings VeriChar's per-need escrow to care providers. A donor locks a gift on the XRP Ledger for one need, the provider delivers, the charity confirms, and the provider's own wallet releases it. No one, including VeriChar, ever holds the funds.</p></div><div class="guard">
+   <span class="chip cy">Network · XRPL Testnet</span><span class="chip ro">Mainnet disabled</span><span class="chip em">VeriChar custody · none</span><span class="chip ch">0% platform fee</span>
+  </div></div>
+  <div class="kpis" aria-label="Live gate posture">
+   <div class="kpi ch"><span>Platform fee</span><b>0%</b><small>Network fee burned by the ledger</small></div>
+   <div class="kpi em"><span>Custody</span><b>None</b><small>Zero custody, no pool</small></div>
+   <div class="kpi ro"><span>Clinical · Dentistry</span><b>Locked</b><small>Fail-closed, Zero-PHI</small></div>
+   <div class="kpi cy"><span>Veterinary</span><b>Pre-launch</b><small>No human-PHI drag</small></div>
+  </div>
+  <div class="wings">
+   <div class="wing"><span class="chip ro">Fail-closed · counsel sign-off</span><h3>Clinical Services</h3><p>Participating hospitals and the Doctor Portal (Dr. Portal), which is the attestation view inside the clinician hub (<a href="/clinician">/clinician</a>). Strict Zero-PHI.</p><button class="btn" type="button" data-goto-tab="clinical">Open Clinical Services →</button></div>
+   <div class="wing"><span class="chip ro">Fail-closed · counsel sign-off</span><h3>Dentistry</h3><p>Dental professionals and tooth-care services. Human PHI scope, so strict Zero-PHI. Its own gate, separate from Clinical.</p><button class="btn" type="button" data-goto-tab="dentistry">Open Dentistry →</button></div>
+   <div class="wing"><span class="chip am">Pre-launch · fast track</span><h3>Veterinary Services</h3><p>Vet care, pet vaccinations, groomers and related pet care. No HIPAA or human-PHI drag.</p><button class="btn" type="button" data-goto-tab="veterinary">Open Veterinary Services →</button></div>
+  </div>
+  <div class="flow" role="list" aria-label="Plan v8 escrow, one need at a time">
+   <div role="listitem"><b><i>1</i>Donor seals the vault</b><span>The donor's browser creates the <code>PREIMAGE-SHA-256</code> condition and seals the fulfillment into the off-ledger vault.</span></div>
+   <div role="listitem"><b><i>2</i>One escrow per need</b><span>One <code>EscrowCreate</code> per need, with its own non-zero <code>DestinationTag</code> and <code>CancelAfter</code>.</span></div>
+   <div role="listitem"><b><i>3</i>Provider delivers, charity confirms</b><span>The provider delivers and the charity confirms. Both halves of the vault key are needed.</span></div>
+   <div role="listitem"><b><i>4</i>Provider's wallet releases</b><span>The provider's release engine or “Release now” submits <code>EscrowFinish</code> from its own wallet.</span></div>
+  </div>
+ </section>
+
+ <section class="tab" id="tab-clinical" role="tabpanel" aria-labelledby="t-clinical" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Wing 1 · Clinical Services</p><h2>Hospitals and the Dr. Portal.</h2><p class="lede">Locked until healthcare counsel signs off. Zero-PHI: VeriCare collects, stores and transmits zero Protected Health Information (PHI).</p></div><div class="guard"><span class="chip ro">Fail-closed</span><span class="chip em">Zero-PHI</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
+  <div class="ogrid">
+   <div class="card">
+    <div class="seg" role="tablist" aria-label="Clinical Services sub-views" data-seg="clin"><button role="tab" type="button" id="s-clin-hospitals" aria-controls="p-clin-hospitals" aria-selected="true" tabindex="0"><span class="lg">Participating </span>Hospitals</button><button role="tab" type="button" id="s-clin-drportal" aria-controls="p-clin-drportal" aria-selected="false" tabindex="-1"><span class="lg">Doctor Portal (</span>Dr. Portal<span class="lg">)</span></button></div>
+    <div class="sp" role="tabpanel" id="p-clin-hospitals" aria-labelledby="s-clin-hospitals" tabindex="0"><h3>Participating Hospitals</h3><ul class="plain"><li>Hospitals join as participating providers with their own XRPL address and their own release key.</li><li>They are paid by <code>EscrowFinish</code> from their own wallet after the charity confirms. VeriChar never co-signs and never holds funds.</li><li>Participation stays closed until counsel signs off on the clinical gates.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-clin-drportal" aria-labelledby="s-clin-drportal" tabindex="0" hidden><h3>Doctor Portal (Dr. Portal) — the clinician hub’s attestation view</h3><ul class="plain"><li><b>One hub, no duplicate.</b> Dr. Portal is the attestation view inside the existing clinician hub at <a href="/clinician">/clinician</a>. VeriCare adds no clinician forms and no second attestation code.</li><li><b>Order-free.</b> No clinical orders, referrals or prescriptions pass through it.</li><li><b>Zero-PHI service-completion attestation.</b> The doctor attests only that the funded service for voucher reference X was completed.</li><li><b>Paired with charity confirmation.</b> Both halves are needed before the doctor's wallet can submit <code>EscrowFinish</code>.</li><li>Zero custody and a 0% fee, like every VeriChar need.</li></ul><div class="btns"><a class="btn" href="/clinician">Open the clinician hub →</a></div></div>
+   </div>
+   <div class="stack">
+    <div class="gate" id="gate-clinical" data-gate="clinical" data-gate-state="closed">
+     <span class="badge"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Fail-Closed — Pending Healthcare Counsel Sign-Off</span>
+     <p>Clinical Services is locked. Nothing can be submitted until healthcare counsel signs off in writing and the feature gate is explicitly enabled. Mainnet stays off.</p>
+     <div class="btns"><button class="btn" type="button" disabled aria-disabled="true" data-locked="clinical" title="Locked until healthcare counsel signs off"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Clinical intake</button><button class="btn" type="button" disabled aria-disabled="true" data-locked="clinical" title="Locked until healthcare counsel signs off"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Dr. Portal</button></div>
+    </div>
+    <div class="card"><h3>Zero-PHI: never enters VeriChar</h3><ul class="zerophi" aria-label="Information VeriCare never receives in Clinical Services"><li>Patient names</li><li>Dates of birth</li><li>Diagnoses</li><li>Medical record numbers</li><li>Lab results</li><li>Clinical notes</li><li>ICD-10 / CPT codes</li><li>Photos, GPS, location</li></ul><p class="note mt8">Only: opaque voucher or need references, participating provider XRPL addresses and Plan v8 escrow parameters.</p></div>
+    <div class="card"><h3>Not offered in VeriCare</h3><p class="note">Laboratory testing, diagnostic testing and imaging are excluded. VeriCare funds no test orders and no results for any person.</p></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="tab" id="tab-dentistry" role="tabpanel" aria-labelledby="t-dentistry" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Wing 2 · Dentistry</p><h2>Dental professionals and tooth-care services.</h2><p class="lede">Dental care involves human PHI and HIPAA scope, so Dentistry stays fail-closed behind healthcare counsel sign-off with strict Zero-PHI, exactly like Clinical Services.</p></div><div class="guard"><span class="chip ro">Fail-closed</span><span class="chip em">Zero-PHI</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
+  <div class="ogrid">
+   <div class="card">
+    <div class="seg" role="tablist" aria-label="Dentistry sub-views" data-seg="dent"><button role="tab" type="button" id="s-dent-pros" aria-controls="p-dent-pros" aria-selected="true" tabindex="0"><span class="lg">Dental </span>Professionals</button><button role="tab" type="button" id="s-dent-care" aria-controls="p-dent-care" aria-selected="false" tabindex="-1">Tooth-Care<span class="lg"> Services</span></button><button role="tab" type="button" id="s-dent-phi" aria-controls="p-dent-phi" aria-selected="false" tabindex="-1">Zero-PHI Rule</button></div>
+    <div class="sp" role="tabpanel" id="p-dent-pros" aria-labelledby="s-dent-pros" tabindex="0"><h3>Dental Professionals</h3><ul class="plain"><li>Licensed dentists, dental hygienists and dental clinics join as participating providers with their own XRPL address.</li><li>License checks run in the provider's onboarding, never against a patient.</li><li>Closed on its own dental-care gate, independent of Clinical Services, until counsel signs off on the dental gates.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-dent-care" aria-labelledby="s-dent-care" tabindex="0" hidden><h3>Tooth-Care Services</h3><ul class="plain"><li>Cleanings and exams, fillings, extractions, and urgent dental relief, funded as blocks before anyone is chosen.</li><li>One block, one escrow, its own <code>DestinationTag</code> and <code>CancelAfter</code>. No pool.</li><li>The dentist attests only that the funded block for voucher reference X was delivered.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-dent-phi" aria-labelledby="s-dent-phi" tabindex="0" hidden><h3>What never enters VeriChar</h3><ul class="zerophi" aria-label="Information VeriCare never receives in Dentistry"><li>Dental charts</li><li>Radiographs (X-rays)</li><li>Patient names</li><li>Dates of birth</li><li>CDT treatment codes</li><li>Clinical notes</li><li>Intraoral photos</li><li>Insurance member IDs</li></ul></div>
+   </div>
+   <div class="stack">
+    <div class="gate" id="gate-dentistry" data-gate="dentistry" data-gate-state="closed">
+     <span class="badge"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Fail-Closed — Pending Healthcare Counsel Sign-Off</span>
+     <p>Dentistry is locked on its own dental-care gate, separate from Clinical Services and from Care Vouchers, so each wing can open on its own sign-off. Nothing can be submitted until healthcare counsel signs off in writing and the dental gate is explicitly enabled. Mainnet stays off.</p>
+     <div class="btns"><button class="btn" type="button" disabled aria-disabled="true" data-locked="dentistry" title="Locked until healthcare counsel signs off"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Dental intake</button><button class="btn" type="button" disabled aria-disabled="true" data-locked="dentistry" title="Locked until healthcare counsel signs off"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Tooth-care block</button><button class="btn" type="button" disabled aria-disabled="true" data-locked="dentistry" title="Locked until healthcare counsel signs off"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Dentist attestation</button></div>
+    </div>
+    <div class="card"><h3>The only data VeriCare handles</h3><ul class="allowed" aria-label="The only data VeriCare handles"><li>Opaque voucher / need reference</li><li>Participating provider's XRPL address</li><li>Plan v8 escrow parameters: amount, <code>DestinationTag</code>, <code>CancelAfter</code>, <code>Condition</code></li></ul></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="tab" id="tab-veterinary" role="tabpanel" aria-labelledby="t-veterinary" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Wing 3 · Veterinary Services</p><h2>Vet care, vaccinations and grooming.</h2><p class="lede">No HIPAA or human-PHI drag, so this wing can launch sooner. It keeps the same zero custody, 0% fee, no pool and Plan v8 per-need escrow.</p></div><div class="guard"><span class="chip am">Pre-launch scaffold</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
+  <div class="ogrid">
+   <div class="card">
+    <div class="seg" role="tablist" aria-label="Veterinary Services sub-views" data-seg="vet"><button role="tab" type="button" id="s-vet-cats" aria-controls="p-vet-cats" aria-selected="true" tabindex="0"><span class="lg">Service </span>Categories</button><button role="tab" type="button" id="s-vet-onboard" aria-controls="p-vet-onboard" aria-selected="false" tabindex="-1"><span class="lg">Provider </span>Onboarding<span class="lg"> Preview</span></button><button role="tab" type="button" id="s-vet-escrow" aria-controls="p-vet-escrow" aria-selected="false" tabindex="-1"><span class="lg">How </span>Plan v8 Escrow<span class="lg"> Works for Pet Care</span></button></div>
+    <div class="sp" role="tabpanel" id="p-vet-cats" aria-labelledby="s-vet-cats" tabindex="0"><h3>Service Categories</h3><ul class="plain"><li><b>Vet Services:</b> exams, treatment and emergency stabilization.</li><li><b>Pet Vaccinations:</b> core, lifestyle and rabies vaccines, given by licensed vet clinics only.</li><li><b>Groomers:</b> grooming, bathing and coat or nail care. Never medical or vaccination services, and never boarding or day care.</li><li><b>Boarding and day care facilities:</b> a separate provider type that needs its own state kennel or day care operator license (for example the Illinois Department of Agriculture license).</li><li><b>Related Pet Care:</b> spay/neuter, dental and recovery care.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-vet-onboard" aria-labelledby="s-vet-onboard" tabindex="0" hidden><h3>Provider Onboarding Preview</h3><ul class="plain"><li>The provider brings its own XRPL wallet and release key. VeriChar never holds either.</li><li><b>Vet clinics (Tier 1):</b> state veterinary license check (number, issuing state, active, not expired), plus standard vendor onboarding and OFAC sanctions screening.</li><li><b>Groomers (Tier 2):</b> standard vendor onboarding and OFAC sanctions screening. No state veterinary license, no medical or rabies vaccination services, and no boarding or day care.</li><li><b>Boarding and day care facilities (Tier 2):</b> the same onboarding and screening, plus an active state facility license (kennel operator or day care operator) that covers each service listed. Vet clinics in a state that exempts veterinary hospitals are the only exception.</li><li>Preview only: nothing is sent or saved.</li></ul><div class="btns"><button class="btn" type="button" disabled aria-disabled="true" data-locked="veterinary"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Start onboarding (opens at launch)</button></div></div>
+    <div class="sp" role="tabpanel" id="p-vet-escrow" aria-labelledby="s-vet-escrow" tabindex="0" hidden><h3>How Plan v8 escrow works for pet care</h3><ul class="plain"><li>The donor's browser creates the <code>PREIMAGE-SHA-256</code> condition and seals the fulfillment into the off-ledger vault.</li><li>One escrow per need, with a unique non-zero <code>DestinationTag</code> and its own <code>CancelAfter</code>.</li><li>The provider delivers, the charity confirms, and the provider's own wallet submits <code>EscrowFinish</code>.</li><li>If it is never finished, after <code>CancelAfter</code> anyone can submit <code>EscrowCancel</code> and the gift returns to the donor.</li></ul></div>
+   </div>
+   <div class="stack">
+    <div class="gate pre" id="gate-veterinary" data-gate="veterinary" data-gate-state="pre-launch"><span class="badge">Pre-Launch Scaffold</span><p>Why sooner: veterinary records are about animals, not people, so there is no HIPAA or human-PHI regulatory drag. VeriCare still collects no pet-owner data in the escrow flow. It has its own dedicated veterinary flag, closed by default and separate from vendor Testnet gates and healthcare counsel gates, and launch still needs Brianne's approval. Mainnet stays off.</p></div>
+    <div class="card"><h3>Same invariants as every wing</h3><ul class="plain"><li><b>Zero custody.</b> No one ever holds funds.</li><li><b>0% platform fee.</b> Only the XRPL network fee, burned by the ledger.</li><li><b>No release-condition pool, ever.</b></li></ul></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="tab" id="tab-safeguards" role="tabpanel" aria-labelledby="t-safeguards" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Zero-PHI &amp; XRPL Safeguards</p><h2>The rules every wing keeps.</h2><p class="lede">These hold for Clinical Services, Dentistry and Veterinary Services alike. Figures match xrpl.org.<span class="swipe"> Swipe for all six.</span></p></div></div>
+  <div class="sgrid" role="region" aria-label="Six safeguards" tabindex="0">
+   <div class="sg"><h3>Zero custody</h3><p>No one ever holds funds, and VeriChar can never touch funds. Each gift sits in the donor's own escrow on the XRP Ledger until it is finished or cancelled.</p></div>
+   <div class="sg"><h3>0% platform fee</h3><p>VeriChar charges 0%. A conditional <code>EscrowFinish</code> costs ~0.00035 XRP (350 drops: 330 + 10 per 16 bytes of the 32-byte preimage at the 0.00001 XRP base fee), burned by the ledger.</p></div>
+   <div class="sg"><h3>Reserves</h3><p>1 XRP base reserve per account, plus a 0.2 XRP owner reserve per open escrow on the donor's account, freed when the escrow is finished or cancelled.</p></div>
+   <div class="sg"><h3>No release-condition pool, ever</h3><p>Each need keeps its own escrow, its own unique non-zero <code>DestinationTag</code> and its own <code>CancelAfter</code>.</p></div>
+   <div class="sg"><h3>Plan v8 off-ledger vault</h3><p>The donor's browser seals the fulfillment: an AES-256-GCM envelope plus 2-of-2 encrypted key halves. It holds data, never funds, and is not an XRPL <code>SingleAssetVault</code> (XLS-65).</p></div>
+   <div class="sg"><h3>Zero-PHI · fail-closed gates</h3><p>Clinical Services and Dentistry stay locked, each on its own gate, until healthcare counsel signs off. Veterinary has its own flag. No patient names, DOBs, diagnoses, MRNs, dental charts, radiographs, lab results or notes ever enter VeriChar.</p></div>
+  </div>
+ </section>
+
+ <footer class="foot"><div class="fline">VeriCare by VeriChar · pre-launch, XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys and never receives patient information.</div><nav aria-label="Footer"><a href="/index.html">verichar.net</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Use</a><a href="mailto:VeriChar@proton.me?subject=VeriCare">VeriChar@proton.me</a></nav></footer>
+</main>
+</div>
+<script id="vc-vericare">
+(function () {
+  'use strict';
+  // Fail-closed by construction: these gates are constants in source. No query string, hash,
+  // storage or API response can open them. Opening a wing needs a reviewed code change after
+  // healthcare counsel sign-off (Clinical, Dentistry) or Brianne's launch approval (Veterinary).
+  // Each wing has its own backend flag (backend/src/vericareGates.js): clinical = Care Vouchers door,
+  // dentistry = VERICARE_DENTAL_TESTNET, veterinary = VERICARE_VET_TESTNET. They never share a gate.
+  var VERICARE_GATES = Object.freeze({ clinical: false, dentistry: false, veterinary: false, mainnet: false });
+  var TABS = ['overview', 'clinical', 'dentistry', 'veterinary', 'safeguards'];
+  var side = document.getElementById('side');
+  var scrim = document.getElementById('navScrim');
+  var openBtns = [document.getElementById('navOpen'), document.getElementById('navMore')];
+
+  Array.prototype.forEach.call(document.querySelectorAll('[data-locked]'), function (b) {
+    var id = b.getAttribute('data-locked');
+    if (VERICARE_GATES[id] !== true) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }
+  });
+
+  function setDrawer(open) {
+    side.classList.toggle('open', open);
+    scrim.hidden = !open;
+    scrim.classList.toggle('open', open);
+    document.body.classList.toggle('navlock', open);
+    openBtns.forEach(function (b) { if (b) b.setAttribute('aria-expanded', String(open)); });
+    if (open) { var sel = side.querySelector('[role=tab][aria-selected="true"]'); if (sel) sel.focus(); }
+  }
+
+  function show(name, focusPanel) {
+    if (TABS.indexOf(name) < 0) name = 'overview';
+    TABS.forEach(function (t) {
+      var on = t === name;
+      document.getElementById('tab-' + t).hidden = !on;
+      ['t-', 'mt-'].forEach(function (p) {
+        var b = document.getElementById(p + t);
+        b.setAttribute('aria-selected', String(on));
+        b.tabIndex = on ? 0 : -1;
+      });
+    });
+    var mt = document.getElementById('mt-' + name);
+    if (mt && mt.scrollIntoView) mt.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (history.replaceState) history.replaceState(null, '', '#' + name);
+    window.scrollTo(0, 0);
+    if (focusPanel) document.getElementById('tab-' + name).focus({ preventScroll: true });
+  }
+
+  function arrowNav(list, vertical, activate) {
+    list.addEventListener('keydown', function (e) {
+      var tabs = Array.prototype.slice.call(list.querySelectorAll('[role=tab]'));
+      var i = tabs.indexOf(document.activeElement);
+      if (i < 0) return;
+      var next = vertical ? { ArrowDown: 1, ArrowUp: -1 } : { ArrowRight: 1, ArrowLeft: -1 };
+      var j = -1;
+      if (e.key in next) j = (i + next[e.key] + tabs.length) % tabs.length;
+      else if (e.key === 'Home') j = 0;
+      else if (e.key === 'End') j = tabs.length - 1;
+      if (j < 0) return;
+      e.preventDefault();
+      tabs[j].focus();
+      activate(tabs[j]);
+    });
+  }
+
+  ['snav', 'mtabs'].forEach(function (id) {
+    var list = document.getElementById(id);
+    list.addEventListener('click', function (e) {
+      var b = e.target.closest('[role=tab]');
+      if (!b) return;
+      show(b.getAttribute('data-tab'), false);
+      if (id === 'snav' && side.classList.contains('open')) setDrawer(false);
+    });
+    arrowNav(list, id === 'snav', function (b) { show(b.getAttribute('data-tab'), false); });
+  });
+
+  // Inner single-screen sub-views inside each wing.
+  Array.prototype.forEach.call(document.querySelectorAll('[data-seg]'), function (list) {
+    function pick(b) {
+      Array.prototype.forEach.call(list.querySelectorAll('[role=tab]'), function (t) {
+        var on = t === b;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+      });
+    }
+    list.addEventListener('click', function (e) { var b = e.target.closest('[role=tab]'); if (b) pick(b); });
+    arrowNav(list, false, pick);
+  });
+
+  document.addEventListener('click', function (e) {
+    var g = e.target.closest('[data-goto-tab]');
+    if (g) { e.preventDefault(); show(g.getAttribute('data-goto-tab'), true); }
+  });
+  openBtns.forEach(function (b) { if (b) b.addEventListener('click', function () { setDrawer(true); }); });
+  document.getElementById('navClose').addEventListener('click', function () { setDrawer(false); });
+  scrim.addEventListener('click', function () { setDrawer(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && side.classList.contains('open')) setDrawer(false); });
+
+  show((location.hash || '').replace('#', ''), false);
+})();
+</script>
+</body>
+</html>
