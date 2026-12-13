@@ -122,3 +122,17 @@ describe('own-oracle party tool and the manual release fallback', () => {
     assert.throws(() => fulfillmentCustody.unsealFulfillment({ v: 2, alg: 'AES-256-GCM' }, Buffer.alloc(32), {}), /unsupported envelope/);
   });
 });
+
+describe('oracle:keys CLI: key files are retired', () => {
+  it('keygen and register refuse and point to the account key vault (Settings & Privacy)', () => {
+    const { spawnSync } = require('node:child_process');
+    const tool = path.join(__dirname, '..', 'src', 'oracleKeys.js');
+    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vc-retired-')), 'k');
+    for (const args of [['keygen', '--out', out], ['register', '--role', 'vendor', '--need', NEED.id, '--public-key', 'x.json']]) {
+      const r = spawnSync(process.execPath, [tool, ...args], { encoding: 'utf8' });
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /account key vault \(Account, then Settings & Privacy\)/);
+    }
+    assert.equal(fs.existsSync(out), false, 'no key file is written');
+  });
+});

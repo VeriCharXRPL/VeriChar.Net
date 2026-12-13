@@ -72,7 +72,7 @@ describe(`donor API (${label})`, { skip }, () => {
   /** What a party's machine does: sign a key statement for one need (oracleKeys.js register). */
   const keyBody = (needId, role, pair, wallet) => {
     const statement = partyKeys.keyStatement({ needId, role, address: wallet.classicAddress, publicKeyJwk: pair.publicKeyJwk });
-    return { role, publicKeyJwk: pair.publicKeyJwk, ...partyKeys.signStatement(statement, wallet) };
+    return { role, keyProtection: 'zk_vault', publicKeyJwk: pair.publicKeyJwk, ...partyKeys.signStatement(statement, wallet) };
   };
   const registerKeys = async (need) => {
     for (const [role, pair, wallet] of [['vendor', vendorKey, vendor], ['charity', charityKey, charity]]) {
@@ -209,6 +209,19 @@ describe(`donor API (${label})`, { skip }, () => {
       await backend.verify(charityAppId, charity.classicAddress);
     }
     assert.equal((await listed()).givingPausedReason, null);
+  });
+
+  it('wallet-signed route: a new release key must be an account-vault key (zk_vault); software, device_webauthn and a missing value are refused', async () => {
+    const need = await publishNeed({}, { keys: false });
+    const path = `/v1/custody/needs/${need.id}/release-keys`;
+    const base = keyBody(need.id, 'vendor', vendorKey, vendor);
+    const { keyProtection, ...missing } = base;
+    for (const body of [missing, { ...base, keyProtection: 'software' }, { ...base, keyProtection: 'device_webauthn' }]) {
+      const r = await call('POST', path, { body });
+      assert.deepEqual([r.status, r.body.error], [400, 'invalid_key_protection'], JSON.stringify(r.body));
+    }
+    assert.equal((await call('POST', path, { body: base })).status, 201);
+    assert.equal((await call('GET', path)).body.vendor.keyProtection, 'zk_vault');
   });
 
   it('registers a need\'s vendor key and charity key only with a valid statement from the right account (R10, R16)', async () => {

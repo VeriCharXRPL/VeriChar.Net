@@ -36,9 +36,13 @@ const path = require('node:path');
 const kitLib = require('./releaseKit');
 const partyKeys = require('./partyKeys');
 
+const RETIRED = 'Retired: release keys are kept only in your account key vault (Account, then Settings & Privacy), unlocked with a passkey or your vault passcode. No release key is kept in a file on a machine. Create and register your key there, and release from the vendor page with "Release now".';
+
 const writeSecretJson = (file, value) => fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
 
 async function keygen({ out }) {
+  if (require.main === module) throw new Error(RETIRED);
+
   if (!out) throw new Error('pass --out <new directory>');
   if (fs.existsSync(out)) throw new Error('the output directory already exists; choose a new one');
   fs.mkdirSync(out, { recursive: true, mode: 0o700 });
@@ -94,6 +98,7 @@ function parseArgs(argv) {
 if (require.main === module) {
   (async () => {
     const opts = parseArgs(process.argv.slice(2));
+    if (opts.command === 'register') throw new Error(RETIRED);
     if (opts.command === 'keygen') {
       const r = await keygen({ out: opts.out });
       process.stdout.write([
@@ -134,3 +139,4 @@ if (require.main === module) {
 }
 
 module.exports = { keygen, registrationBody, charityHalfBody, parseArgs };
+module.exports.RETIRED = RETIRED;
