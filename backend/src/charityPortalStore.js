@@ -34,7 +34,7 @@ const { allocateDestinationTag, isDestinationTag, toClassicAddress } = require('
 const TAG_ATTEMPTS = 32;
 
 const NEED_COLUMNS = `id, application_id, status, item, quantity, unit_price_drops::text AS unit_price_drops,
-  total_drops::text AS total_drops, currency, vendor_name, vendor_address, vendor_destination_tag,
+  total_drops::text AS total_drops, amount_usd_cents::text AS amount_usd_cents, currency, vendor_name, vendor_address, vendor_destination_tag,
   destination_tag, destination_tag_source, destination_tag_assigned_at, description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at, published_at`;
 
 const NEED_COLUMNS_N = NEED_COLUMNS.split(',').map((c) => `n.${c.trim()}`).join(', ');
@@ -60,6 +60,7 @@ function needFromRow(row) {
     quantity: Number(row.quantity),
     unitPriceDrops: String(row.unit_price_drops),
     totalDrops: String(row.total_drops),
+    amountUsdCents: row.amount_usd_cents == null ? null : Number(row.amount_usd_cents),
     currency: row.currency,
     vendorName: row.vendor_name,
     vendorAddress: row.vendor_address,
@@ -98,7 +99,7 @@ function xamanRequestFromRow(row) {
 }
 
 // The destination tag is never editable: it is the need's stable identity on the ledger.
-const EDITABLE = ['item', 'quantity', 'unitPriceDrops', 'totalDrops', 'currency', 'vendorName',
+const EDITABLE = ['item', 'quantity', 'unitPriceDrops', 'totalDrops', 'amountUsdCents', 'currency', 'vendorName',
   'vendorAddress', 'description', 'listingExpiresAt', 'cancelAfterDays'];
 
 /**
@@ -171,6 +172,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       if (destinationTag === null) throw new Error('could not allocate a destination tag');
       const stored = {
         vendorDestinationTag: null,
+        amountUsdCents: null,
         ...record,
         destinationTag,
         destinationTagSource: 'assigned',
@@ -402,14 +404,14 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
           `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops,
              currency, vendor_name, vendor_address, description,
              listing_expires_at, cancel_after_days, created_at, updated_at, status, published_at,
-             destination_tag, destination_tag_source, destination_tag_assigned_at)
+             destination_tag, destination_tag_source, destination_tag_assigned_at, amount_usd_cents)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14,
-             CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13)
+             CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13, $16)
            RETURNING ${NEED_COLUMNS}`,
           [record.id, record.applicationId, record.item, record.quantity, record.unitPriceDrops,
             record.totalDrops, record.currency, record.vendorName, record.vendorAddress,
             record.description, record.listingExpiresAt,
-            record.cancelAfterDays, at, draft ? 'draft' : 'open', destinationTag]
+            record.cancelAfterDays, at, draft ? 'draft' : 'open', destinationTag, record.amountUsdCents ?? null]
         );
         await client.query(
           `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
@@ -436,12 +438,12 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         const { rows } = await client.query(
           `UPDATE charity_needs SET item = $3, quantity = $4, unit_price_drops = $5, total_drops = $6,
              currency = $7, vendor_name = $8, vendor_address = $9,
-             description = $10, listing_expires_at = $11, cancel_after_days = $12, updated_at = $13
+             description = $10, listing_expires_at = $11, cancel_after_days = $12, updated_at = $13, amount_usd_cents = $14
            WHERE id = $1 AND application_id = $2
            RETURNING ${NEED_COLUMNS}`,
           [id, applicationId, fields.item, fields.quantity, fields.unitPriceDrops, fields.totalDrops,
             fields.currency, fields.vendorName, fields.vendorAddress,
-            fields.description, fields.listingExpiresAt, fields.cancelAfterDays, at]
+            fields.description, fields.listingExpiresAt, fields.cancelAfterDays, at, fields.amountUsdCents ?? null]
         );
         await client.query(
           `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
