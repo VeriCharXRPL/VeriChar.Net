@@ -375,7 +375,7 @@ Please report suspected vulnerabilities privately to **VeriChar@proton.me**, or 
 
 ## License
 
-Apache License 2.0. See [LICENSE](./LICENSE).
+VeriChar is open-core. The backend (the `backend/` directory) is licensed under the [Business Source License 1.1](./backend/LICENSE) (`BUSL-1.1`), which converts to the Apache License 2.0 on 2029-12-13. The client-side crypto files `backend/src/releaseKit.js`, `backend/src/keyVault.js`, and `backend/src/vendor/verichar-pq.js` are excluded and stay under Apache-2.0, as does everything outside `backend/`, including the frontend and documentation, under the [Apache License 2.0](./LICENSE). Versions published before the split remain available under Apache-2.0. See [LICENSING.md](./LICENSING.md) for the directory-by-directory map.
 
 ## Links
 

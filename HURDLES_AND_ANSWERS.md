@@ -381,7 +381,7 @@ The two tiers are built for this. Large vendors that already have digital order 
 
 **The concern.** Claims about transparency should be checkable by the people they are made to.
 
-The code is open source under the Apache License 2.0 at [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net). The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim.
+The code is public and open-core: the backend is under the Business Source License 1.1, and everything else is under the Apache License 2.0 (see [LICENSING.md](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LICENSING.md)). The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim.
 
 **What is still open.** Testnet proves the mechanics, not production safety.
 
