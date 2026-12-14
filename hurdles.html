@@ -230,7 +230,7 @@
      "name": "How can I check any of this instead of taking VeriChar's word for it?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Status: Addressed by design The code is open source under the Apache License 2.0 at github.com/VeriCharXRPL/VeriChar.Net. The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim. What is still open. Testnet proves the mechanics, not production safety."
+      "text": "Status: Addressed by design The code is public and open-core: the backend is under the Business Source License 1.1, and everything else is under the Apache License 2.0 (see LICENSING.md). The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim. What is still open. Testnet proves the mechanics, not production safety."
      }
     },
     {
@@ -278,7 +278,7 @@
      "name": "Has the VeriChar code been independently audited?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Not yet. No independent security audit or penetration test has been started and no auditor is engaged. The code is open source under the Apache License 2.0, and the automated test suite is not presented as a substitute for an audit."
+      "text": "Not yet. No independent security audit or penetration test has been started and no auditor is engaged. The code is public and open-core (Business Source License 1.1 for the backend, Apache License 2.0 elsewhere; see LICENSING.md), and the automated test suite is not presented as a substitute for an audit."
      }
     }
    ]
@@ -389,7 +389,7 @@ footer.site a:hover{text-decoration:underline}
 <h3>How does VeriChar verify that a delivery happened?</h3>
 <p>A release needs two independent confirmations, and VeriChar operates neither. A small vendor signs hashes of its own delivery evidence and the receiving charity countersigns. If the confirmations disagree or never arrive, nothing is released and the donor&#x27;s money returns at expiry. A signature proves who signed what, not that the signer told the truth.</p>
 <h3>Has the VeriChar code been independently audited?</h3>
-<p>Not yet. No independent security audit or penetration test has been started and no auditor is engaged. The code is open source under the Apache License 2.0, and the automated test suite is not presented as a substitute for an audit.</p>
+<p>Not yet. No independent security audit or penetration test has been started and no auditor is engaged. The code is public and open-core (Business Source License 1.1 for the backend, Apache License 2.0 elsewhere; see LICENSING.md), and the automated test suite is not presented as a substitute for an audit.</p>
 
 <h2 id="status-key">What the status labels mean</h2>
 <table class="keytable"><tbody><tr><td><span class="badge b-designed">Addressed by design</span></td><td>The mechanism is built into the architecture and has been exercised on XRP Ledger Testnet or is a published design rule.</td></tr><tr><td><span class="badge b-waiting">Path defined, waiting on an external party</span></td><td>The path is written down. The next step needs someone outside VeriChar: an auditor, a vendor or charity pilot partner, Ripple, an on-ramp, or a vendor.</td></tr><tr><td><span class="badge b-legal">Open, under legal review</span></td><td>This is a legal question. VeriChar makes no claim until qualified counsel has answered it in writing.</td></tr><tr><td><span class="badge b-open">Open design question</span></td><td>Not decided yet. VeriChar says so rather than guessing.</td></tr></tbody></table>
@@ -561,7 +561,7 @@ footer.site a:hover{text-decoration:underline}
 <article class="h" id="verify-it-yourself">
 <h3>How can I check any of this instead of taking VeriChar&#x27;s word for it?</h3>
 <p class="concern"><b>The concern.</b> Claims about transparency should be checkable by the people they are made to.</p>
-<div class="ans"><p class="stat"><b>Status:</b> <span class="badge b-designed">Addressed by design</span></p><p>The code is open source under the Apache License 2.0 at <a href="https://github.com/VeriCharXRPL/VeriChar.Net">github.com/VeriCharXRPL/VeriChar.Net</a>. The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim.</p><div class="open"><p><b>What is still open.</b> Testnet proves the mechanics, not production safety.</p></div></div>
+<div class="ans"><p class="stat"><b>Status:</b> <span class="badge b-designed">Addressed by design</span></p><p>The code is public and open-core: the backend is under the Business Source License 1.1, and everything else is under the Apache License 2.0 (see <a href="https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LICENSING.md">LICENSING.md</a>). The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim.</p><div class="open"><p><b>What is still open.</b> Testnet proves the mechanics, not production safety.</p></div></div>
 <p class="src">Where to check: <a href="https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/OPS_DRILL_EVIDENCE_2026-12-01.md">December 1, 2026 Testnet drill record</a> · <a href="/MAINNET_READINESS.md">Mainnet readiness checklist</a> · <a href="https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/README.md">README</a></p>
 </article>
 

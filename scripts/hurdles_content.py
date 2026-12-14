@@ -46,7 +46,7 @@ QUICK_ANSWERS = [
  ("How does VeriChar verify that a delivery happened?",
   "A release needs two independent confirmations, and VeriChar operates neither. A small vendor signs hashes of its own delivery evidence and the receiving charity countersigns. If the confirmations disagree or never arrive, nothing is released and the donor's money returns at expiry. A signature proves who signed what, not that the signer told the truth."),
  ("Has the VeriChar code been independently audited?",
-  "Not yet. No independent security audit or penetration test has been started and no auditor is engaged. The code is open source under the Apache License 2.0, and the automated test suite is not presented as a substitute for an audit."),
+  "Not yet. No independent security audit or penetration test has been started and no auditor is engaged. The code is public and open-core (Business Source License 1.1 for the backend, Apache License 2.0 elsewhere; see LICENSING.md), and the automated test suite is not presented as a substitute for an audit."),
 ]
 
 SECTIONS = [
@@ -303,7 +303,7 @@ The readiness checklist has 34 gates: 24 Core Goods gates and ten Phase 2 Care V
     "q": "How can I check any of this instead of taking VeriChar's word for it?",
     "concern": "Claims about transparency should be checkable by the people they are made to.",
     "status": "designed",
-    "answer": """The code is open source under the Apache License 2.0 at [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net). The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim.""",
+    "answer": """The code is public and open-core: the backend is under the Business Source License 1.1, and everything else is under the Apache License 2.0 (see [LICENSING.md](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LICENSING.md)). The test suite runs against the live Testnet. The readiness checklist is served by the API, so the numbers on this page can be compared to it. The December 1, 2026 drill lists the Testnet transaction hashes for the escrow, the blocked payment, and the third-party cancel, and every one can be looked up on a public explorer. The README lists what VeriChar explicitly does not claim.""",
     "open": "Testnet proves the mechanics, not production safety.",
     "sources": ["{{doc:OPS_DRILL_EVIDENCE_2026-12-01.md}}", "{{doc:MAINNET_READINESS.md}}", "{{doc:README.md}}"],
    },
