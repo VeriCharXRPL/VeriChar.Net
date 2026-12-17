@@ -38,8 +38,10 @@ test('theme: colors are exactly the live web tokens (charity.html :root)', () =>
     assert.ok(m, 'token --' + k + ' exists on the web');
     assert.equal(m![1]!.trim(), v, '--' + k);
   }
-  assert.match(html, /family=Newsreader[^"]*Instrument\+Sans/);
-  assert.equal(theme.font.heading, 'Newsreader_500Medium'); assert.equal(theme.font.body, 'InstrumentSans_400Regular');
+  // charity.html / vendor.html load Instrument Sans only since 488557c (Polish/landing fortune500, #45)
+  assert.match(html, /family=Instrument\+Sans/);
+  assert.doesNotMatch(html, /family=Newsreader/);
+  assert.equal(theme.font.heading, 'InstrumentSans_500Medium'); assert.equal(theme.font.body, 'InstrumentSans_400Regular');
 });
 
 import { LOGO_MARK_BASE64 } from '../src/assets/logoMark.ts';
