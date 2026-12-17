@@ -352,6 +352,55 @@ services:
       - type: redirect
         source: /whitepaper/
         destination: /verichar-whitepaper.html
+    # Archived white paper drafts (v0.7–v0.9.2) are kept in git but no longer published
+    # (scripts/publish-static-site.sh). Their old Markdown/PDF URLs 301-redirect to the
+    # current paper: Markdown and archive index paths to /verichar-whitepaper.html, PDFs to
+    # /verichar-whitepaper-v0.9.3.pdf. Render redirect rules answer with 301.
+      - type: redirect
+        source: /verichar-whitepaper-v0.7.md
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /verichar-whitepaper-v0.8.md
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /verichar-whitepaper-v0.9.md
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /verichar-whitepaper-v0.9.1.md
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /verichar-whitepaper-v0.9.2.md
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /archive/whitepapers
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /archive/whitepapers/
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /archive/whitepapers/README.md
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /archive/whitepapers/verichar-whitepaper-v0.7.md
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /archive/whitepapers/verichar-whitepaper-v0.8.md
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /archive/whitepapers/verichar-whitepaper-v0.9.md
+        destination: /verichar-whitepaper.html
+      - type: redirect
+        source: /verichar-whitepaper-v0.7.pdf
+        destination: /verichar-whitepaper-v0.9.3.pdf
+      - type: redirect
+        source: /verichar-whitepaper-v0.9.1.pdf
+        destination: /verichar-whitepaper-v0.9.3.pdf
+      - type: redirect
+        source: /verichar-whitepaper-v0.9.2.pdf
+        destination: /verichar-whitepaper-v0.9.3.pdf
+      - type: redirect
+        source: /archive/whitepapers/verichar-whitepaper-v0.7.pdf
+        destination: /verichar-whitepaper-v0.9.3.pdf
 
   - type: web
     name: verichar-api
