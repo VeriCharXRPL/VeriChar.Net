@@ -42,7 +42,7 @@ clinician or Care Voucher flow. Brief: `verichar-mobile-companion-mvp-brief.md` 
 - **Flow B, vendor proof:** VeriChar sign-in → payout account (linked once in Xaman; the account's linked address after that) → orders → files (hashed, deleted) → consent + live photo (hashed, deleted) + live location (sealed server-side, never shown) → sign in Xaman. No payout button: EscrowFinish stays on the vendor's release engine / computer.
 - **Flow C, charity confirm:** VeriChar sign-in (email / phone, passcode, 2-step) → EIN + Xaman (charity sign-in; the first time, one more Xaman signature links that account) → deliveries → review → consent + photo + location → green slider → confirm it's you (server step-up) → Xaman → hand-off (verify vendor key, re-lock, upload).
 - **Vault:** byte-identical copies of `keyVault.js` / `releaseKit.js` / `verichar-pq.js` in `src/crypto/shared/` (drift test). Optional Face ID / fingerprint is phone-only (`src/crypto/hardwareSlot.ts`); it never replaces the passcode + 2-step step-up.
-- **Look and feel:** web tokens, fonts (Newsreader + Instrument Sans) and `logo-mark.png` from the live hubs (tests fail on drift). One centered card per step, ≥ 44 pt targets.
+- **Look and feel:** web tokens, fonts (Instrument Sans) and `logo-mark.png` from the live hubs (tests fail on drift). One centered card per step, ≥ 44 pt targets.
 
 ## Layout
 ```
