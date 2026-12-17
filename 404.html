@@ -6,6 +6,10 @@
 <title>Page not found — VeriChar.Net</title>
 <meta name="description" content="This page could not be found. Return to the VeriChar.Net home page.">
 <meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests">
+<!-- Same policy as the /404.html header. Render matches header rules on the requested path, so unknown URLs
+     that fall back to this page get no CSP header; this meta tag covers them. (frame-ancestors is ignored in
+     a meta tag; X-Frame-Options: DENY on /* already blocks framing.) -->
 <meta name="theme-color" content="#0a2540">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
