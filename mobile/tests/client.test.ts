@@ -38,13 +38,23 @@ test('client: dual headers: account Bearer vcas; charity Bearer vcs; decision/fi
     assert.equal(c.init.redirect, 'error'); assert.equal(c.init.credentials, 'omit');
   }
 });
-test('client: vendor proof, queue and release-kit reads are public (no session header at all)', async () => {
+test('client: vendor queue and signature finish are public (no session header at all)', async () => {
   const v = make('vendor', { status: 201, body: { network: 'testnet', requestId: UUID_A, requestSecret: 'a'.repeat(64), xaman: null, expiresAt: 'x' } }, { account: null, portal: null });
   await v.client.releaseQueue('rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh');
-  await v.client.submitProof(UUID_A, { evidence: [{ kind: 'invoice', sha256: 'a'.repeat(64) }, { kind: 'photo', sha256: 'b'.repeat(64) }], deliveredAt: '2026-12-12T20:00:00Z', location: LOCATION as never });
   await v.client.finishVendorSignature(UUID_A, 'a'.repeat(64));
   for (const c of v.calls) { assert.equal(c.init.headers.authorization, undefined); assert.equal(c.init.headers['x-verichar-account-session'], undefined); }
   assert.equal(v.calls[0]!.url, 'https://api.verichar.net/v1/custody/release-queue?vendor=rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh');
+});
+test('client: a vendor proof start carries the account session (single-use step-up), never a Bearer', async () => {
+  const proof = { evidence: [{ kind: 'invoice' as const, sha256: 'a'.repeat(64) }, { kind: 'photo' as const, sha256: 'b'.repeat(64) }], deliveredAt: '2026-12-12T20:00:00Z', location: LOCATION as never };
+  const v = make('vendor', { status: 201, body: { network: 'testnet', requestId: UUID_A, requestSecret: 'a'.repeat(64), xaman: null, expiresAt: 'x' } });
+  await v.client.submitProof(UUID_A, proof);
+  assert.equal(v.calls[0]!.init.headers['x-verichar-account-session'], TOKEN);
+  assert.equal(v.calls[0]!.init.headers.authorization, undefined);
+  // Fail closed on the phone too: no account session, no request.
+  const none = make('vendor', { status: 201 }, { account: null, portal: null });
+  await assert.rejects(() => none.client.submitProof(UUID_A, proof), (e: unknown) => e instanceof ApiError && e.status === 401 && e.code === 'account_session_required');
+  assert.equal(none.calls.length, 0);
 });
 test('client: every Xaman start sends client:"mobile" and never a URL', async () => {
   const c = make('charity', { status: 201, body: { network: 'testnet', challengeId: UUID_A } }, { account: null, portal: null });
@@ -94,6 +104,8 @@ test('authFor: the header model per route', () => {
   assert.equal(authFor('GET', '/v1/charity/deliveries'), 'portal');
   assert.equal(authFor('POST', `/v1/custody/release-kits/${COND}/charity-half`), 'portal+account');
   assert.equal(authFor('GET', `/v1/custody/release-kits/${COND}`), 'none');
+  assert.equal(authFor('POST', `/v1/deliveries/escrows/${UUID_A}/proofs`), 'account-session');
+  assert.equal(authFor('POST', `/v1/deliveries/signatures/${UUID_A}/finish`), 'none');
 });
 test('client: M0 device-token stubs hit the spec routes (direct APNs / FCM only)', async () => {
   const a = make('vendor', { status: 200, body: { devices: [] } });

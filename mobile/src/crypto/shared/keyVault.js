@@ -283,14 +283,38 @@
     }
     return true;
   }
+  // The passkey routes (/v1/account/security/webauthn/*) take the standard WebAuthn response at
+  // credential.response.* and nowhere else (the server applies the same rule); no PRF output, ever.
+  const WEBAUTHN_RESPONSE_KEYS = new Set(['clientDataJSON', 'attestationObject', 'authenticatorData', 'signature', 'userHandle', 'transports', 'publicKey', 'publicKeyAlgorithm']);
+  function assertWebAuthnSafe(body) {
+    const cred = body && body.credential;
+    const rest = { ...body };
+    delete rest.credential;
+    assertServerSafe(rest);
+    if (cred === undefined) return true;
+    if (!cred || typeof cred !== 'object' || Array.isArray(cred)) throw new Error('refusing to upload credential');
+    const { response, ...outer } = cred;
+    assertServerSafe(outer, 'credential');
+    if (response === undefined) return true;
+    if (!response || typeof response !== 'object' || Array.isArray(response)) throw new Error('refusing to upload credential.response');
+    for (const k of Object.keys(response)) {
+      if (!WEBAUTHN_RESPONSE_KEYS.has(k)) throw new Error('refusing to upload credential.response.' + k);
+      const v = response[k];
+      const ok = v === null || typeof v === 'string' || typeof v === 'number' || (k === 'transports' && Array.isArray(v) && v.every((t) => typeof t === 'string'));
+      if (!ok) throw new Error('refusing to upload credential.response.' + k);
+    }
+    return true;
+  }
 
   // ---------- WebAuthn PRF (browser) ----------
   /** navigator.credentials.create() options for a synced passkey with PRF. */
-  function prfCreationOptions({ rpId, rpName = 'VeriChar', userId, userName, challenge, prfSalt }) {
+  function prfCreationOptions({ rpId, rpName = 'VeriChar', userId, userName, challenge, prfSalt, excludeCredentials }) {
+    const bytes = (v) => (typeof v === 'string' ? unb64u(v) : v);
     return { publicKey: {
-      challenge: challenge || rand(32),
+      challenge: challenge ? bytes(challenge) : rand(32),
       rp: rpId ? { id: rpId, name: rpName } : { name: rpName },
-      user: { id: userId || rand(16), name: userName || 'VeriChar key vault', displayName: userName || 'VeriChar key vault' },
+      user: { id: userId ? bytes(userId) : rand(16), name: userName || 'VeriChar key vault', displayName: userName || 'VeriChar key vault' },
+      ...(Array.isArray(excludeCredentials) && excludeCredentials.length ? { excludeCredentials: excludeCredentials.map((c) => ({ type: 'public-key', id: unb64u(c.id) })) } : {}),
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
       authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' },
       attestation: 'none',
@@ -303,7 +327,7 @@
     const evalByCredential = {};
     for (const s of slots) evalByCredential[s.credentialId] = { first: unb64u(s.prfSalt) };
     return { publicKey: {
-      challenge: challenge || rand(32), rpId, timeout: 120000, userVerification: 'required',
+      challenge: challenge ? (typeof challenge === 'string' ? unb64u(challenge) : challenge) : rand(32), rpId, timeout: 120000, userVerification: 'required',
       allowCredentials: slots.map((s) => ({ type: 'public-key', id: unb64u(s.credentialId) })),
       extensions: { prf: { evalByCredential } },
     } };
@@ -317,14 +341,43 @@
     if (out.length !== 32) throw new Error('prf_not_supported');
     return out;
   }
+  // ---------- server-verified WebAuthn (one tap): what the API may receive ----------
+  // Only the standard WebAuthn response fields, base64url. NEVER getClientExtensionResults() (the PRF output
+  // lives there): the PRF output stays in this file, opens the vault, and is wiped.
+  const bufB64u = (v) => (v ? b64u(new Uint8Array(v instanceof ArrayBuffer ? v : v.buffer ? v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) : v)) : null);
+  /** navigator.credentials.create() result -> the JSON the server verifies (attestationObject + clientDataJSON). */
+  function registrationJSON(created) {
+    const r = created.response;
+    const id = b64u(new Uint8Array(created.rawId));
+    let spki = null; let alg = null; let transports = [];
+    try { spki = typeof r.getPublicKey === 'function' ? bufB64u(r.getPublicKey()) : null; } catch (e) { spki = null; }
+    try { alg = typeof r.getPublicKeyAlgorithm === 'function' ? r.getPublicKeyAlgorithm() : null; } catch (e) { alg = null; }
+    try { transports = typeof r.getTransports === 'function' ? r.getTransports() : []; } catch (e) { transports = []; }
+    return { id, rawId: id, type: 'public-key', response: { clientDataJSON: bufB64u(r.clientDataJSON), attestationObject: bufB64u(r.attestationObject), transports, ...(spki ? { publicKey: spki } : {}), ...(alg !== null ? { publicKeyAlgorithm: alg } : {}) } };
+  }
+  /** navigator.credentials.get() result -> the JSON the server verifies (signature over authenticatorData || SHA-256(clientDataJSON)). */
+  function assertionJSON(got) {
+    const r = got.response;
+    const id = b64u(new Uint8Array(got.rawId));
+    return { id, rawId: id, type: 'public-key', response: { clientDataJSON: bufB64u(r.clientDataJSON), authenticatorData: bufB64u(r.authenticatorData), signature: bufB64u(r.signature), userHandle: bufB64u(r.userHandle) } };
+  }
+
   const passkeySupported = () => typeof globalThis.PublicKeyCredential !== 'undefined' && !!(globalThis.navigator && globalThis.navigator.credentials);
 
-  /** Register a passkey and get its PRF output (two ceremonies: some authenticators only return PRF on get()). */
-  async function registerPasskey({ rpId, userName } = {}) {
+  /**
+   * Register a passkey and get its PRF output (two ceremonies: some authenticators only return PRF on get()).
+   * server: the publicKey options from POST /v1/account/security/webauthn/register/options; then the same
+   * create() also returns { registration } for /register/verify, so VeriChar can verify later taps itself.
+   */
+  async function registerPasskey({ rpId, userName, server = null } = {}) {
     if (!passkeySupported()) throw new Error('passkey_not_supported');
     const prfSalt = rand(PRF_SALT_BYTES);
-    const created = await globalThis.navigator.credentials.create(prfCreationOptions({ rpId, userName, prfSalt }));
+    const created = await globalThis.navigator.credentials.create(prfCreationOptions({
+      rpId, userName, prfSalt,
+      ...(server ? { challenge: server.challenge, userId: server.user && server.user.id, rpName: server.rp && server.rp.name, excludeCredentials: server.excludeCredentials } : {}),
+    }));
     const credentialId = b64u(new Uint8Array(created.rawId));
+    const registration = server ? registrationJSON(created) : null;
     let output = null;
     try { output = prfOutputOf(created); } catch (e) { output = null; }
     if (!output) {
@@ -332,7 +385,7 @@
       if (!(new Uint8Array(got.response.authenticatorData)[32] & 0x04)) throw new Error('user_not_verified');
       output = prfOutputOf(got);
     }
-    return { credentialId, prfSalt: b64u(prfSalt), prfOutput: output, rpId };
+    return { credentialId, prfSalt: b64u(prfSalt), prfOutput: output, rpId, registration };
   }
   /** Unlock a vault with any of its passkeys (Face ID / fingerprint / device PIN). */
   async function unlockWithPasskey(record, { rpId, accountId }) {
@@ -347,10 +400,33 @@
     } finally { wipe(prfOutput); }
   }
 
+  /**
+   * ONE tap for a step-up: a single navigator.credentials.get() carrying the SERVER's one-time challenge
+   * (POST /v1/account/security/webauthn/step-up/options) AND the PRF extension. It opens the vault here and
+   * returns { payload, dek, assertion } for /step-up/verify. The PRF output never leaves this function and is
+   * wiped; the biometric check never leaves the authenticator. Only vault passkeys the server also knows are
+   * offered; none -> Error('no_server_passkey') so the page falls back to passcode / 2-step.
+   */
+  async function passkeyStepUp(record, { rpId, accountId, server }) {
+    if (!passkeySupported()) throw new Error('passkey_not_supported');
+    const known = new Set(((server && server.allowCredentials) || []).map((c) => c.id));
+    const slots = record.slots.filter((s) => s.kind === 'webauthn_prf' && (!rpId || s.rpId === rpId) && known.has(s.credentialId));
+    if (!slots.length || !server || typeof server.challenge !== 'string') throw new Error('no_server_passkey');
+    const got = await globalThis.navigator.credentials.get(prfAssertionOptions({ rpId: server.rpId || rpId, slots, challenge: server.challenge }));
+    if (!(new Uint8Array(got.response.authenticatorData)[32] & 0x04)) throw new Error('user_not_verified');
+    const prfOutput = prfOutputOf(got);
+    let opened;
+    try {
+      opened = await unlockWithPrf(record, { prfOutput, credentialId: b64u(new Uint8Array(got.rawId)), accountId });
+    } finally { wipe(prfOutput); }
+    return { payload: opened.payload, dek: opened.dek, assertion: assertionJSON(got) };
+  }
+
   return {
     VAULT_VERSION, PBKDF2_ITERATIONS, MIN_PASSCODE_LENGTH, INFO_VAULT_KEY, INFO_AUTH_VERIFIER, INFO_PRF_KEK,
     checkPasscode, deriveSecrets, newKdf, createVault, unlockWithPasscode, unlockWithPrf, addPrfSlot, removePrfSlot,
     resealVault, changePasscode, rotateReleaseKey, releaseKeyFor, currentKey, assertServerSafe,
     prfCreationOptions, prfAssertionOptions, prfOutputOf, passkeySupported, registerPasskey, unlockWithPasskey, wipe,
+    registrationJSON, assertionJSON, passkeyStepUp, assertWebAuthnSafe,
   };
 }));

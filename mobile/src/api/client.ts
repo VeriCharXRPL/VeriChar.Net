@@ -50,7 +50,7 @@ export interface ClientOptions {
 
 const ACCOUNT = /^vcas_[0-9a-f]{64}$/;
 const PORTAL = /^vcs_[0-9a-f]{64}$/;
-type Auth = 'none' | 'account' | 'portal' | 'portal+account';
+type Auth = 'none' | 'account' | 'portal' | 'portal+account' | 'account-session';
 
 export function authFor(method: string, path: string): Auth {
   if (method === 'POST' && (path === '/v1/account/contact/start' || path === '/v1/account/contact/finish' || path === '/v1/account/signin/challenge' || path === '/v1/account/signin/finish' || path === '/v1/charity/xaman/start' || path === '/v1/charity/xaman/finalize')) return 'none';
@@ -58,7 +58,10 @@ export function authFor(method: string, path: string): Auth {
   if (/^\/v1\/charity\/deliveries\/[^/]+\/decision$/.test(path) || /^\/v1\/charity\/deliveries\/signatures\//.test(path) || /\/charity-half$/.test(path)) return 'portal+account';
   if (path.startsWith('/v1/charity/')) return 'portal';
   if (path.startsWith('/v1/vendor/')) return 'account';
-  return 'none'; // public delivery / custody reads, vendor proof (signed in Xaman)
+  // Vendor proof start: the API spends one fresh step-up per proof (single use), from the vendor's
+  // account session in X-VeriChar-Account-Session. The Xaman signature finish stays public.
+  if (method === 'POST' && /^\/v1\/deliveries\/escrows\/[^/]+\/proofs$/.test(path)) return 'account-session';
+  return 'none'; // public delivery / custody reads, vendor signature finish (signed in Xaman)
 }
 
 export function createApiClient(opts: ClientOptions) {
@@ -74,7 +77,7 @@ export function createApiClient(opts: ClientOptions) {
     const headers: Record<string, string> = { accept: 'application/json', 'x-verichar-client': 'companion/0.1' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     const auth = authFor(method, path);
-    if (auth === 'account' || auth === 'portal+account') {
+    if (auth === 'account' || auth === 'portal+account' || auth === 'account-session') {
       const t = opts.getAccountToken();
       if (!t || !ACCOUNT.test(t)) throw new ApiError(401, 'account_session_required');
       if (auth === 'account') headers.authorization = 'Bearer ' + t; else headers['x-verichar-account-session'] = t;
@@ -151,7 +154,7 @@ export function createApiClient(opts: ClientOptions) {
     getReleaseKeys: (needId: string) => call<{ vendor: Record<string, unknown>; charity: Record<string, unknown> }>('GET', `/v1/custody/needs/${needId}/release-keys`),
     postCharityHalf: (condition: string, half: Record<string, unknown>) => call<{ release: { state: string } }>('POST', `/v1/custody/release-kits/${condition}/charity-half`, { half }),
 
-    // ---------- vendor proof (Flow B; public routes, the Xaman signature is the auth)
+    // ---------- vendor proof (Flow B; the start carries the account session for the single-use step-up, the Xaman signature is the auth)
     releaseQueue: (vendor: string) => call<{ gifts: VendorGift[] }>('GET', '/v1/custody/release-queue', undefined, { vendor }),
     submitProof: (escrowId: string, p: { evidence: readonly EvidenceCommitment[]; deliveredAt: string; location: LocationBlock }) => call<StartedSignature>('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { ...p, client: 'mobile' }),
     finishVendorSignature: (requestId: string, requestSecret: string) => finish<{ proof: unknown }>(`/v1/deliveries/signatures/${requestId}/finish`, { requestSecret }),
