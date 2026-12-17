@@ -141,7 +141,7 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
     assert.match(html, /href="\/terms"/);
   });
 
-  it('white paper v0.9.3 is current and v0.9.1 / v0.9.2 stay published', () => {
+  it('white paper v0.9.3 is current and v0.9.1 / v0.9.2 stay in git as archive', () => {
     const wp = read('verichar-whitepaper.html');
     assert.match(wp, /v0\.9\.3/);
     for (const f of ['verichar-whitepaper-v0.9.1.md', 'verichar-whitepaper-v0.9.2.md', 'verichar-whitepaper-v0.9.3.md',
@@ -149,12 +149,12 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
       assert.ok(fs.existsSync(path.join(ROOT, f)), f);
     }
     const xml = read('sitemap.xml');
-    // SEO: the sitemap submits only the current PDF; v0.9.1 / v0.9.2 stay published at their URLs (files checked above, publish script checked below).
+    // SEO: the sitemap submits only the current PDF; v0.9.1 / v0.9.2 stay in git (checked above) but are no longer published (publish script checked below).
     assert.match(xml, /verichar-whitepaper-v0\.9\.3\.pdf/);
     for (const v of ['0.9.1', '0.9.2']) assert.doesNotMatch(xml, new RegExp('verichar-whitepaper-v' + v.replace(/\./g, '\\.') + '\\.pdf'));
   });
 
-  it('the publish script outputs /hurdles/, the Markdown twin, and all three white paper PDFs', () => {
+  it('the publish script outputs /hurdles/, the Markdown twin, and the current white paper PDF only', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-hurdles-'));
     const repo = path.join(tmp, 'repo');
     fs.mkdirSync(path.join(repo, 'scripts'), { recursive: true });
@@ -174,10 +174,12 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
     for (const f of ['hurdles/index.html', 'hurdles.html', 'HURDLES_AND_ANSWERS.md', 'verichar-whitepaper-v0.9.3.md']) {
       assert.ok(fs.existsSync(path.join(out, f)), f);
     }
-    for (const v of ['0.9.1', '0.9.2', '0.9.3']) {
-      const pdf = fs.readFileSync(path.join(out, `verichar-whitepaper-v${v}.pdf`));
-      assert.equal(pdf.subarray(0, 5).toString(), '%PDF-', `v${v} is a real PDF`);
-    }
+    const pdf = fs.readFileSync(path.join(out, 'verichar-whitepaper-v0.9.3.pdf'));
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-', 'v0.9.3 is a real PDF');
+    assert.ok(fs.existsSync(path.join(out, 'verichar-whitepaper.html')), 'current white paper page is published');
+    // Archived drafts v0.7-v0.9.2 are not published, so their old URLs fall through to the 301 redirects.
+    const archived = fs.readdirSync(out, { recursive: true }).filter((f) => /(^|\/)verichar-whitepaper-v0\.(7|8|9|9\.1|9\.2)\.(md|pdf)$/.test(String(f)) || String(f).startsWith('archive'));
+    assert.deepEqual(archived, [], 'no v0.7-v0.9.2 white paper files are published');
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 });

@@ -11,8 +11,6 @@ cp "$root/index.html" \
   "$root/robots.txt" \
   "$root/sitemap.xml" \
   "$root/llms.txt" \
-  "$root/verichar-whitepaper-v0.9.1.md" \
-  "$root/verichar-whitepaper-v0.9.2.md" \
   "$root/verichar-whitepaper-v0.9.3.md" \
   "$root/HURDLES_AND_ANSWERS.md" \
   "$root/verichar-whitepaper.html" \
@@ -41,24 +39,12 @@ base64 -d "$root/og-card-v2.png.b64" > "$dest/og-card-v2.png"
 # v3 is the same artwork recompressed losslessly to under 300 KB. v2 stays published for crawler caches;
 # switch og:image / twitter:image URLs to v3 once the head blocks are merged.
 base64 -d "$root/og-card-v3.png.b64" > "$dest/og-card-v3.png"
-# White paper PDFs are stored as base64 text (GitHub MCP file tools accept UTF-8 only)
-# and decoded at publish time. v0.9.1 and v0.9.2 stay at their original URLs so earlier outreach links keep working.
+# White paper PDF (current v0.9.3) is stored as base64 text (GitHub MCP file tools accept
+# UTF-8 only) and decoded at publish time. Older drafts (v0.7–v0.9.2, including
+# archive/whitepapers/) stay in git as a historical record but are no longer published;
+# render.yaml 301-redirects their old URLs to the current paper (Render only applies a
+# redirect when no file exists at that path).
 base64 -d "$root/verichar-whitepaper-v0.9.3.pdf.b64" > "$dest/verichar-whitepaper-v0.9.3.pdf"
-base64 -d "$root/verichar-whitepaper-v0.9.2.pdf.b64" > "$dest/verichar-whitepaper-v0.9.2.pdf"
-base64 -d "$root/verichar-whitepaper-v0.9.1.pdf.b64" > "$dest/verichar-whitepaper-v0.9.1.pdf"
-# Historical drafts live in archive/whitepapers/. Copies are also placed at the
-# original site-root paths so existing links to v0.7–v0.9 keep working.
-mkdir -p "$dest/archive/whitepapers"
-cp "$root/archive/whitepapers/README.md" \
-  "$root/archive/whitepapers/verichar-whitepaper-v0.7.md" \
-  "$root/archive/whitepapers/verichar-whitepaper-v0.8.md" \
-  "$root/archive/whitepapers/verichar-whitepaper-v0.9.md" \
-  "$dest/archive/whitepapers/"
-base64 -d "$root/archive/whitepapers/verichar-whitepaper-v0.7.pdf.b64" > "$dest/archive/whitepapers/verichar-whitepaper-v0.7.pdf"
-cp "$dest/archive/whitepapers/verichar-whitepaper-v0.7.md" "$dest/verichar-whitepaper-v0.7.md"
-cp "$dest/archive/whitepapers/verichar-whitepaper-v0.7.pdf" "$dest/verichar-whitepaper-v0.7.pdf"
-cp "$dest/archive/whitepapers/verichar-whitepaper-v0.8.md" "$dest/verichar-whitepaper-v0.8.md"
-cp "$dest/archive/whitepapers/verichar-whitepaper-v0.9.md" "$dest/verichar-whitepaper-v0.9.md"
 # Privacy Policy and Terms of Use: clean URLs /privacy and /terms (directory index),
 # plus /privacy.html and /terms.html.
 for page in privacy terms; do
