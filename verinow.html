@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VeriNow by VeriChar — Emergency Relief, zero custody (pre-launch)</title>
+<meta name="description" content="VeriNow by VeriChar: the Emergency Relief branch. Per-need XRPL escrow for linemen, debris removal, temporary housing, emergency construction and skilled trades, and disaster response, released to the vendor only after proof of delivery. Zero custody, 0% platform fee. Pre-launch scaffold.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#07090d">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07090d;--bg2:#0b0e14;--panel:#0f131a;--panel2:#141a23;--line:rgba(227,193,111,.10);--line2:rgba(227,193,111,.22);--ink:#e9edf3;--soft:#c3cbd8;--muted:#8592a6;--champ:#e3c16f;--champ2:#d4af37;--gold2:#e3c16f;--em:#3ecf8e;--cy:#56c8e8;--rose:#e77b8a;--amber:#e8b45a;--exec-line:rgba(227,193,111,.16);color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html{background:var(--bg);overflow-x:hidden}
+body{min-height:100vh;max-width:100%;overflow-x:hidden;background:radial-gradient(1200px 600px at 85% -10%,rgba(212,175,55,.11),transparent 58%),radial-gradient(900px 500px at -10% 10%,rgba(86,200,232,.04),transparent 60%),var(--bg);color:var(--ink);font:400 15px/1.55 "Instrument Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);-webkit-font-smoothing:antialiased}
+a{color:var(--cy);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3{font-family:"Newsreader","Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:500;letter-spacing:.005em}
+h1{font-size:32px;line-height:1.15}h2{font-size:22px}h3{font-size:17px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none}
+.brand:hover{text-decoration:none}
+.brand img{height:30px;width:auto;filter:drop-shadow(0 0 10px rgba(227,193,111,.28))}
+.brand b{font:500 20px/1 "Newsreader",Georgia,serif;letter-spacing:.02em}
+.brand small{display:block;font-size:10.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--champ)}
+.eyebrow{font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--champ);margin-bottom:10px}
+.guard{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;font-size:11.5px;color:var(--soft);background:rgba(255,255,255,.02)}
+.chip.em{border-color:rgba(62,207,142,.35);color:#9fe9c6}.chip.ch{border-color:rgba(227,193,111,.35);color:var(--champ)}.chip.cy{border-color:rgba(86,200,232,.35);color:#a6e3f4}.chip.ro{border-color:rgba(231,123,138,.4);color:#f2b3bd}.chip.am{border-color:rgba(232,180,90,.4);color:#f0d6a4}
+.banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:11px 16px;border-radius:12px;border:1px solid rgba(227,193,111,.35);background:linear-gradient(90deg,rgba(227,193,111,.10),rgba(227,193,111,.03));font-size:13.5px;color:var(--soft)}
+.banner b{color:var(--champ);letter-spacing:.02em}
+.card{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid rgba(212,175,55,.24);border-radius:16px;padding:18px 20px;box-shadow:0 0 0 1px rgba(227,193,111,.04),0 12px 32px rgba(0,0,0,.32),inset 0 1px 0 rgba(227,193,111,.12);min-width:0}
+.card h3{margin-bottom:4px}.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:12px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:rgba(212,175,55,.22);border:1px solid rgba(212,175,55,.32);border-radius:16px;overflow:hidden;margin-bottom:12px}
+.kpi{background:var(--panel);padding:14px 16px 12px;min-width:0}
+.kpi span{display:block;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.kpi b{display:block;font:500 22px/1.2 "Newsreader",Georgia,serif;margin-top:6px;color:var(--ink);font-variant-numeric:tabular-nums}
+.kpi small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.kpi.em b{color:#9fe9c6}.kpi.ch b{color:var(--champ)}.kpi.ro b{color:#f2b3bd}.kpi.cy b{color:#a6e3f4}
+.note{font-size:12px;color:var(--muted)}.mt8{margin-top:8px}
+ul.plain{padding-left:18px;color:var(--soft);font-size:13.5px;display:grid;gap:5px}
+ul.plain b{color:var(--ink);font-weight:600}
+button.btn,a.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);font:500 13px/1.2 inherit;font-family:inherit;padding:9px 14px;border-radius:10px;cursor:pointer;text-decoration:none;min-height:44px;min-width:44px}
+button.btn:hover,a.btn:hover{border-color:rgba(227,193,111,.45);text-decoration:none}
+button.btn:disabled,button.btn[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+button.btn.gold{background:linear-gradient(135deg,#efe0b5,var(--champ2));color:#1a1407;border-color:transparent;font-weight:600}
+button.btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.skip{position:absolute;left:12px;top:-80px;z-index:100;display:inline-flex;align-items:center;min-height:44px;min-width:44px;background:var(--champ);color:#14110a;padding:8px 12px;border-radius:8px;font-weight:600}.skip:focus{top:12px;text-decoration:none}
+/* ---------- Hub shell (same design system as enterprise.html / charity.html / vendor.html): 244px sidepanel + centered single-view workspace, one view at a time ---------- */
+.app{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:16px;padding:20px 14px 14px;border-right:1px solid var(--exec-line);background:linear-gradient(180deg,#0a0d13,#07090d);scrollbar-width:thin}
+.sidetop{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 8px}
+.side .brand img{height:28px}.side .brand b{font-size:19px}
+.snav{display:grid;gap:2px}
+.snav [role=tab]{position:relative;display:flex;align-items:center;gap:11px;width:100%;min-height:44px;padding:7px 10px;border:0;border-radius:10px;background:none;color:var(--soft);font:500 13.5px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:left;cursor:pointer;transition:background .15s,color .15s}
+.snav [role=tab] svg,.iconbtn svg,.more svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.snav [role=tab] svg{opacity:.75}
+.snav [role=tab]:hover{background:rgba(255,255,255,.035);color:var(--ink)}
+.snav [role=tab][aria-selected="true"]{background:rgba(227,193,111,.09);color:var(--gold2)}
+.snav [role=tab][aria-selected="true"] svg{opacity:1}
+.snav [role=tab][aria-selected="true"]::before{content:"";position:absolute;left:-14px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--champ2)}
+.nb{margin-left:auto;text-align:center;font-size:10.5px;color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:1px 7px;white-space:nowrap}
+.nb.lk{color:#f2b3bd;border-color:rgba(231,123,138,.4)}
+.sidefoot{margin-top:auto;display:grid;gap:7px;padding:12px 4px 0;border-top:1px solid var(--exec-line)}
+.slabel{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.schips{display:flex;flex-wrap:wrap;gap:6px}
+.back{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;color:var(--soft);font-size:12px;border:1px solid rgba(212,175,55,.32);padding:6px 10px;border-radius:10px}
+.back:hover{border-color:var(--champ);text-decoration:none;color:var(--ink)}
+.iconbtn{display:inline-grid;place-items:center;width:44px;height:44px;flex:none;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--ink);cursor:pointer}
+.iconbtn:hover{border-color:rgba(227,193,111,.45)}
+#navClose{display:none}
+.mhead,.mtabsbar,.navscrim{display:none}
+.main{min-width:0;width:100%;max-width:1100px;margin:0 auto;padding:20px 40px 16px}
+.main:focus{outline:none}
+.main>.banner{margin:0 0 18px;padding:9px 14px;font-size:12.5px;gap:4px 10px;line-height:1.5}
+.main>.banner>span{flex:1 1 420px;min-width:0}
+.vhead{display:flex;gap:14px 28px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 16px;padding-bottom:14px;border-bottom:1px solid var(--exec-line)}
+.vhead>div:first-child{min-width:0;flex:1 1 420px}
+.vhead h1,.vhead h2{font-size:27px;line-height:1.15}.vhead .eyebrow{margin-bottom:6px}
+.lede{color:var(--soft);max-width:70ch;margin-top:6px;font-size:14px}
+.vhead .guard{flex:0 1 340px}
+section.tab{padding:0 0 6px}
+section.tab:focus{outline:none}
+.ogrid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;align-items:start}
+.ogrid>*{min-width:0}
+.stack{display:grid;gap:14px;align-content:start}
+/* ---------- VeriNow extras: three wings, inner single-screen sub-views, fail-closed gates ---------- */
+.wings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:12px}
+.wing{display:grid;gap:8px;align-content:start;border:1px solid var(--line2);border-radius:16px;padding:16px 18px;background:linear-gradient(180deg,var(--panel2),var(--panel));min-width:0}
+.wing h3{font-size:18px}
+.wing p{color:var(--soft);font-size:13px}
+.wing .btn{justify-self:start}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.flow div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:12.5px;color:var(--muted);background:rgba(255,255,255,.015);min-width:0}
+.flow b{display:block;color:var(--soft);font-weight:600;margin-bottom:2px}.flow span{display:block}
+.flow i{font-style:normal;color:var(--champ);font-weight:600;margin-right:4px}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.seg [role=tab]{flex:1 1 auto;min-height:44px;min-width:44px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 13px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}
+.seg [role=tab]:hover{color:var(--ink);border-color:rgba(227,193,111,.45)}
+.seg [role=tab][aria-selected="true"]{background:rgba(227,193,111,.13);border-color:rgba(227,193,111,.6);color:var(--gold2)}
+.sp{display:grid;gap:10px;min-height:186px;align-content:start}
+.sp:focus{outline:none}.sp:focus-visible{outline:2px solid var(--cy);outline-offset:4px;border-radius:8px}
+.gate{border:1px solid rgba(231,123,138,.45);background:linear-gradient(90deg,rgba(231,123,138,.10),rgba(231,123,138,.02));border-radius:14px;padding:12px 14px;display:grid;gap:8px}
+.gate.pre{border-color:rgba(232,180,90,.45);background:linear-gradient(90deg,rgba(232,180,90,.10),rgba(232,180,90,.02))}
+.gate .badge{display:inline-flex;align-items:center;gap:6px;justify-self:start;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:#f2b3bd}
+.gate.pre .badge{color:#f0d6a4}
+.gate p{font-size:12.5px;color:var(--soft)}
+.zerophi{list-style:none;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.zerophi li{font-size:12px;color:#f2b3bd;border:1px dashed rgba(231,123,138,.35);border-radius:10px;padding:5px 9px;min-width:0}
+.zerophi li::before{content:"\2715  ";color:var(--rose)}
+.allowed{list-style:none;padding:0;display:grid;gap:5px}
+.allowed li{font-size:12.5px;color:#9fe9c6}
+.allowed li::before{content:"\2713  ";color:var(--em)}
+.sgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.sg{border:1px solid var(--line2);border-radius:14px;padding:13px 15px;background:linear-gradient(180deg,var(--panel2),var(--panel));min-width:0}
+.sg h3{font-size:16px;margin-bottom:4px;color:var(--champ)}
+.sg p{font-size:12.5px;color:var(--soft)}.swipe{display:none}@media (max-width:960px){.swipe{display:inline}}
+.main footer.foot{border-top:1px solid var(--exec-line);margin-top:14px;padding:8px 0 0;font-size:12px;line-height:1.5;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:0 12px}.foot .fline{flex:1 1 360px;min-width:0}
+.foot nav{display:flex;flex-wrap:wrap;gap:0 2px}
+.foot nav a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0 8px}
+/* mobile: compact header, horizontal tab switcher, slide-over sidepanel drawer, centered single column */
+@media (max-width:960px){
+ .app{display:block}
+ .mhead{display:flex;position:sticky;top:0;z-index:40;align-items:center;gap:10px;min-height:60px;padding:8px 12px;background:rgba(7,9,13,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line)}
+ .mhead .brand{flex:1;min-width:0;min-height:44px}.mhead .brand img{height:26px}.mhead .brand b{font-size:18px}
+ .mpill{flex:none;font-size:11.5px;color:var(--champ);border:1px solid rgba(227,193,111,.4);border-radius:999px;padding:5px 10px;white-space:nowrap}
+ .mtabsbar{display:flex;align-items:center;position:sticky;top:60px;z-index:39;background:rgba(7,9,13,.96);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--exec-line);max-width:100vw}
+ .mtabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:8px 6px 8px 12px;flex:1;min-width:0;scroll-padding:0 12px}
+ .mtabs::-webkit-scrollbar{display:none}
+ .mtabs [role=tab]{flex:none;min-height:44px;min-width:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 13.5px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;white-space:nowrap;cursor:pointer}
+ .mtabs [role=tab][aria-selected="true"]{background:rgba(227,193,111,.13);border-color:rgba(227,193,111,.6);color:var(--gold2)}
+ .more{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0 10px 0 4px;border:1px solid var(--line2);border-radius:12px;background:var(--panel);color:var(--soft);cursor:pointer}
+ .side{position:fixed;top:0;left:0;bottom:0;z-index:60;width:min(304px,86vw);height:auto;transform:translateX(-105%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s;box-shadow:30px 0 60px rgba(0,0,0,.55);padding-top:16px;overscroll-behavior:contain}
+ .side.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+ #navClose{display:inline-grid}
+ .side .brand{min-height:44px}
+ .snav [role=tab]{min-height:46px}
+ .navscrim{display:block;position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.55);opacity:0;transition:opacity .2s}.navscrim.open{opacity:1}.navscrim[hidden]{display:none}
+ body.navlock{overflow:hidden}
+ .main{max-width:680px;padding:16px 14px 22px}
+ .main>.banner{margin-bottom:14px;font-size:12px;padding:9px 12px;display:block}.main>.banner b{display:block;margin-bottom:2px}
+ .vhead{margin-bottom:14px;padding-bottom:12px;text-align:center;justify-content:center}
+ .vhead>div:first-child{flex-basis:100%}
+ .vhead .lede{margin-left:auto;margin-right:auto;font-size:13.5px}
+ .vhead .guard{flex-basis:100%;justify-content:center}
+ .vhead h1,.vhead h2{font-size:23px}
+ .ogrid,.wings,.sgrid{grid-template-columns:minmax(0,1fr)}
+ .flow{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .wing .btn{justify-self:stretch}
+ .sp{min-height:0}
+ .vhead .guard,.wing p,.flow span,.foot .fline{display:none}
+ .vhead{padding-bottom:10px;margin-bottom:12px}
+ .vhead .lede{font-size:13px;margin-top:4px}
+ .wings{gap:8px;margin-bottom:12px}
+ .wing{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:10px 12px}
+ .wing .chip{grid-column:1;grid-row:2;justify-self:start}
+ .wing h3{grid-column:1;grid-row:1;font-size:17px}
+ .wing .btn{grid-column:2;grid-row:1/3;justify-self:end;font-size:0;gap:0;padding:0;width:44px}
+ .wing .btn::after{content:"\2192";font-size:18px}
+ .flow{gap:6px}.flow div{padding:8px 10px}.flow b{margin:0;font-size:12.5px}
+ .kpis{margin-bottom:12px}.kpi{padding:10px 12px}.kpi small{display:none}
+ .gate{padding:10px 12px}.gate .btns{gap:6px}.gate .btn{flex:1 1 auto;padding:6px 10px;font-size:12.5px}
+ .stack{gap:10px}.ogrid{gap:10px}
+ ul.plain{font-size:13px;gap:4px}
+ .main footer.foot{margin-top:10px;justify-content:center}
+ .seg{flex-wrap:nowrap;gap:5px;margin-bottom:10px}.seg [role=tab]{flex:1 1 0;min-width:44px;padding:0 6px;font-size:12.5px;line-height:1.15}
+ .seg .lg{display:none}
+ .sgrid{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;padding-bottom:6px;scrollbar-width:thin}
+ .sgrid .sg{flex:0 0 86%;scroll-snap-align:start}
+ .zerophi{gap:4px}.mt8{display:none}
+ .card{padding:15px 15px}
+ .main footer.foot{text-align:center}.foot nav{justify-content:center}
+}
+@media (max-width:420px){.zerophi li{font-size:11.5px;padding:3px 7px}.kpi b{font-size:19px}.seg [role=tab]{padding:0 10px;font-size:12.5px}}
+@media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mhead" id="mhead">
+ <button class="iconbtn" type="button" id="navOpen" aria-label="Open navigation" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+ <a class="brand" href="/"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>VeriNow</small></span></a>
+ <span class="mpill">VeriNow · Pre-launch</span>
+</header>
+<div class="mtabsbar" id="mtabsbar">
+ <div class="mtabs" role="tablist" aria-label="VeriNow views" id="mtabs">
+  <button role="tab" type="button" id="mt-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0">Overview</button>
+  <button role="tab" type="button" id="mt-applicants" data-tab="applicants" aria-controls="tab-applicants" aria-selected="false" tabindex="-1">Applicants</button>
+  <button role="tab" type="button" id="mt-categories" data-tab="categories" aria-controls="tab-categories" aria-selected="false" tabindex="-1">Relief Categories</button>
+  <button role="tab" type="button" id="mt-verification" data-tab="verification" aria-controls="tab-verification" aria-selected="false" tabindex="-1">Verification</button>
+  <button role="tab" type="button" id="mt-safeguards" data-tab="safeguards" aria-controls="tab-safeguards" aria-selected="false" tabindex="-1">Safeguards</button>
+ </div>
+ <button class="more" type="button" id="navMore" aria-label="All views and status" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
+</div>
+<div class="navscrim" id="navScrim" hidden></div>
+<div class="app">
+<aside class="side" id="side" aria-label="VeriNow navigation">
+ <div class="sidetop">
+  <a class="brand" href="/"><img src="/assets/logo-mark.png" alt=""><span><b>VeriChar</b><small>VeriNow</small></span></a>
+  <button class="iconbtn" type="button" id="navClose" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+ </div>
+ <div class="snav" role="tablist" aria-orientation="vertical" aria-label="VeriNow views" id="snav">
+   <button role="tab" type="button" id="t-overview" data-tab="overview" aria-controls="tab-overview" aria-selected="true" tabindex="0"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/></svg><span class="tl">Overview</span></button>
+   <button role="tab" type="button" id="t-applicants" data-tab="applicants" aria-controls="tab-applicants" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3.2 3.2 0 0 1 0 7M18 14.4c1.8.9 3 2.7 3 5.6"/></svg><span class="tl">Eligible Applicants</span></button>
+   <button role="tab" type="button" id="t-categories" data-tab="categories" aria-controls="tab-categories" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg><span class="tl">Relief Categories</span></button>
+   <button role="tab" type="button" id="t-verification" data-tab="verification" aria-controls="tab-verification" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg><span class="tl">Applicant Verification</span><span class="nb lk" aria-hidden="true">Locked</span></button>
+   <button role="tab" type="button" id="t-safeguards" data-tab="safeguards" aria-controls="tab-safeguards" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.6-3.4 7.9-8 9-4.6-1.1-8-4.4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="tl">Delivery Proof &amp; XRPL Safeguards</span></button>
+ </div>
+ <div class="sidefoot">
+  <span class="slabel">Gate posture</span>
+  <div class="schips"><span class="chip cy">XRPL Testnet</span><span class="chip ro">Mainnet off</span><span class="chip am">Emergency Relief · pre-launch</span></div>
+  <a class="back" href="/index.html">← verichar.net</a>
+ </div>
+</aside>
+
+<main class="main" id="main" tabindex="-1">
+ <div class="banner" role="note"><span><b>Pre-launch scaffold. Nothing here is live.</b> VeriNow (Emergency Relief) stays fail-closed until Brianne approves launch. Zero custody, 0% platform fee, no release-condition pool. Mainnet is disabled.</span></div>
+
+ <section class="tab" id="tab-overview" role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
+  <div class="vhead"><div><p class="eyebrow">VeriNow · Emergency Relief</p><h1>Emergency relief, paid only when it is delivered.</h1><p class="lede">VeriNow is VeriChar's Emergency Relief branch. It uses the same core: a donor locks a gift on the XRP Ledger for one relief need, the vendor delivers, the verified applicant confirms, and the vendor's own wallet releases it. No one, including VeriChar, ever holds the funds.</p></div><div class="guard">
+   <span class="chip cy">Network · XRPL Testnet</span><span class="chip ro">Mainnet disabled</span><span class="chip em">VeriChar custody · none</span><span class="chip ch">0% platform fee</span>
+  </div></div>
+  <div class="kpis" aria-label="Live gate posture">
+   <div class="kpi ch"><span>Platform fee</span><b>0%</b><small>Network fee burned by the ledger</small></div>
+   <div class="kpi em"><span>Custody</span><b>None</b><small>Zero custody, no pool</small></div>
+   <div class="kpi cy"><span>Applicants</span><b>Verified</b><small>Public records + official email</small></div>
+   <div class="kpi ro"><span>Emergency Relief</span><b>Pre-launch</b><small>Fail-closed gate</small></div>
+  </div>
+  <div class="wings">
+   <div class="wing"><span class="chip cy">Public officials · agencies · charities</span><h3>Eligible Applicants</h3><p>Public officials, emergency managers, FEMA and state, county or municipal emergency agencies, and disaster-relief 501(c)(3) charities.</p><button class="btn" type="button" data-goto-tab="applicants">Open Eligible Applicants →</button></div>
+   <div class="wing"><span class="chip ch">Disaster response</span><h3>Relief Categories</h3><p>Linemen and power restoration, debris removal, temporary housing and shelter, emergency supplies, emergency construction and skilled trades, and related disaster-response vendor services.</p><button class="btn" type="button" data-goto-tab="categories">Open Relief Categories →</button></div>
+   <div class="wing"><span class="chip am">Pre-launch · fail-closed</span><h3>Applicant Verification</h3><p>Public government records and directories are cross-checked, and the applicant's official government or agency email is verified.</p><button class="btn" type="button" data-goto-tab="verification">Open Applicant Verification →</button></div>
+  </div>
+  <div class="flow" role="list" aria-label="Plan v8 escrow, one relief need at a time">
+   <div role="listitem"><b><i>1</i>Donor seals the vault</b><span>The donor's browser creates the <code>PREIMAGE-SHA-256</code> condition and seals the fulfillment into the off-ledger vault.</span></div>
+   <div role="listitem"><b><i>2</i>One escrow per need</b><span>One <code>EscrowCreate</code> per relief need, with its own non-zero <code>DestinationTag</code> and <code>CancelAfter</code>.</span></div>
+   <div role="listitem"><b><i>3</i>Vendor delivers, applicant confirms</b><span>The vendor sends an itemized invoice, a live photo and GPS/photo metadata; the verified applicant confirms. Both halves of the vault key are needed.</span></div>
+   <div role="listitem"><b><i>4</i>Vendor's wallet releases</b><span>The vendor's release engine or “Release now” submits <code>EscrowFinish</code> from its own wallet, paying only the named vendor.</span></div>
+  </div>
+ </section>
+
+ <section class="tab" id="tab-applicants" role="tabpanel" aria-labelledby="t-applicants" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Eligible Applicants</p><h2>Who can apply for emergency relief.</h2><p class="lede">Only verified public officials, emergency agencies and disaster-relief charities can apply. Every applicant is checked against public records and confirmed through an official email.</p></div><div class="guard"><span class="chip am">Pre-launch</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
+  <div class="ogrid">
+   <div class="card">
+    <div class="seg" role="tablist" aria-label="Eligible Applicants sub-views" data-seg="app"><button role="tab" type="button" id="s-app-officials" aria-controls="p-app-officials" aria-selected="true" tabindex="0"><span class="lg">Public </span>Officials</button><button role="tab" type="button" id="s-app-agencies" aria-controls="p-app-agencies" aria-selected="false" tabindex="-1"><span class="lg">Emergency </span>Agencies</button><button role="tab" type="button" id="s-app-charities" aria-controls="p-app-charities" aria-selected="false" tabindex="-1"><span class="lg">Relief </span>Charities</button></div>
+    <div class="sp" role="tabpanel" id="p-app-officials" aria-labelledby="s-app-officials" tabindex="0"><h3>Public Officials and Emergency Managers</h3><ul class="plain"><li>Elected or appointed public officials and emergency managers who request relief for their jurisdiction.</li><li>Listed in a public government roster or directory, such as a state or municipal official roster.</li><li>Confirmed through their official government email.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-app-agencies" aria-labelledby="s-app-agencies" tabindex="0" hidden><h3>FEMA and State, County or Municipal Emergency Agencies</h3><ul class="plain"><li>FEMA, state emergency management agencies, and county or municipal emergency management offices.</li><li>Matched to a public government directory entry for the agency.</li><li>Confirmed through the agency's official government email.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-app-charities" aria-labelledby="s-app-charities" tabindex="0" hidden><h3>Disaster-Relief 501(c)(3) Charities</h3><ul class="plain"><li>Disaster-relief charities recognized as 501(c)(3) organizations.</li><li>Matched to the IRS exempt-organization registry, using the same public-registry checks VeriChar already runs for charities.</li><li>Confirmed through the charity's official organization email.</li></ul></div>
+   </div>
+   <div class="stack">
+    <div class="card"><h3>Same role as the charity in VeriChar</h3><ul class="plain"><li>The verified applicant lists the relief need and names the vendor.</li><li>The applicant confirms delivery with the same account vault and one-tap passkey or passcode flow.</li><li>The applicant never holds the funds and never receives them: escrow pays only the named vendor.</li></ul></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="tab" id="tab-categories" role="tabpanel" aria-labelledby="t-categories" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Relief Categories</p><h2>What emergency relief can fund.</h2><p class="lede">Each category is a vendor service delivered to a disaster area. One relief need, one escrow, its own <code>DestinationTag</code> and <code>CancelAfter</code>. No pool.</p></div><div class="guard"><span class="chip am">Pre-launch</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
+  <div class="ogrid">
+   <div class="card">
+    <div class="seg" role="tablist" aria-label="Relief Categories sub-views" data-seg="cat"><button role="tab" type="button" id="s-cat-restore" aria-controls="p-cat-restore" aria-selected="true" tabindex="0"><span class="lg">Power </span>Restoration</button><button role="tab" type="button" id="s-cat-shelter" aria-controls="p-cat-shelter" aria-selected="false" tabindex="-1"><span class="lg">Debris &amp; </span>Housing</button><button role="tab" type="button" id="s-cat-supplies" aria-controls="p-cat-supplies" aria-selected="false" tabindex="-1"><span class="lg">Supplies &amp; </span>Response</button><button role="tab" type="button" id="s-cat-trades" aria-controls="p-cat-trades" aria-selected="false" tabindex="-1"><span class="lg">Emergency </span>Construction</button></div>
+    <div class="sp" role="tabpanel" id="p-cat-restore" aria-labelledby="s-cat-restore" tabindex="0"><h3>Linemen and Utility / Power Restoration</h3><ul class="plain"><li>Line crews and utility contractors who restore power after a disaster.</li><li>Paid only when the restoration work is delivered and confirmed.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-cat-shelter" aria-labelledby="s-cat-shelter" tabindex="0" hidden><h3>Debris Removal and Temporary Housing / Shelter</h3><ul class="plain"><li><b>Debris removal:</b> clearing roads, lots and public areas after a disaster.</li><li><b>Temporary housing and shelter:</b> temporary lodging and shelter for displaced residents.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-cat-supplies" aria-labelledby="s-cat-supplies" tabindex="0" hidden><h3>Emergency Supplies and Related Response Services</h3><ul class="plain"><li><b>Emergency supplies:</b> fuel, generators, water and other disaster supplies.</li><li><b>Related disaster-response vendor services:</b> other vendor services that support the response.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-cat-trades" aria-labelledby="s-cat-trades" tabindex="0" hidden><h3>Emergency Construction and Skilled Trades</h3><ul class="plain"><li>Roofing and tarping, electrical, plumbing, HVAC, and carpentry or structural stabilization.</li><li>Heavy equipment and excavation for emergency repairs.</li><li>Paid only when the work is delivered and confirmed. Relief vendors onboard and are screened like every VeriChar vendor.</li></ul></div>
+   </div>
+   <div class="stack">
+    <div class="card"><h3>Vendors use the existing vendor flow</h3><ul class="plain"><li>Relief vendors onboard and are screened like every VeriChar vendor.</li><li>The vendor brings its own XRPL wallet and release key. VeriChar never holds either.</li><li>Amounts are shown in plain USD, with the XRP conversion on hover or tap.</li></ul></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="tab" id="tab-verification" role="tabpanel" aria-labelledby="t-verification" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Applicant Verification</p><h2>Public records plus an official email.</h2><p class="lede">An applicant is verified only when both checks pass: a match in public government records or directories, and a verified official email. Anything unknown or missing fails closed.</p></div><div class="guard"><span class="chip ro">Fail-closed</span><span class="chip am">Pre-launch</span><span class="chip em">Zero custody</span></div></div>
+  <div class="ogrid">
+   <div class="card">
+    <div class="seg" role="tablist" aria-label="Applicant Verification sub-views" data-seg="ver"><button role="tab" type="button" id="s-ver-records" aria-controls="p-ver-records" aria-selected="true" tabindex="0"><span class="lg">Public </span>Records</button><button role="tab" type="button" id="s-ver-email" aria-controls="p-ver-email" aria-selected="false" tabindex="-1"><span class="lg">Official </span>Email</button><button role="tab" type="button" id="s-ver-preview" aria-controls="p-ver-preview" aria-selected="false" tabindex="-1"><span class="lg">Application </span>Preview</button></div>
+    <div class="sp" role="tabpanel" id="p-ver-records" aria-labelledby="s-ver-records" tabindex="0"><h3>Public Records Cross-Check</h3><ul class="plain"><li>Government applicants: FEMA, state emergency management, <code>.gov</code> / <code>.mil</code> and municipal public rosters.</li><li>Relief charities: the IRS exempt-organization registry and public charity registries.</li><li>The record must match the applicant and the agency or organization it names.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-ver-email" aria-labelledby="s-ver-email" tabindex="0" hidden><h3>Official Email Verification</h3><ul class="plain"><li>Government applicants confirm from an official <code>.gov</code> or <code>.mil</code> email address on the agency's own domain, as named in its public record.</li><li>Relief charities confirm from the official email domain listed for the organization.</li><li>Personal mailboxes are never accepted as an official email.</li><li>The applicant proves control of the mailbox by answering a challenge sent to it; a typed-in address alone never counts.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-ver-preview" aria-labelledby="s-ver-preview" tabindex="0" hidden><h3>Application Preview</h3><ul class="plain"><li>The applicant also passes standard onboarding and a current OFAC sanctions screening.</li><li>Preview only: nothing is sent or saved.</li></ul><div class="btns"><button class="btn" type="button" disabled aria-disabled="true" data-locked="relief"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Apply for emergency relief (opens at launch)</button></div></div>
+   </div>
+   <div class="stack">
+    <div class="gate pre" id="gate-relief" data-gate="relief" data-gate-state="pre-launch"><span class="badge">Pre-Launch Scaffold</span><p>VeriNow has its own dedicated flag, closed by default and separate from vendor, care and healthcare counsel gates. Launch needs Brianne's approval. Mainnet stays off.</p><div class="btns"><button class="btn" type="button" disabled aria-disabled="true" data-locked="relief"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Relief intake</button></div></div>
+    <div class="card"><h3>The only data VeriNow handles</h3><ul class="allowed" aria-label="The only data VeriNow handles"><li>Applicant type, agency or organization name and public-record reference</li><li>Official email domain (the verification result, not a mailbox)</li><li>Relief category and the named vendor's XRPL address</li><li>Plan v8 escrow parameters: amount, <code>DestinationTag</code>, <code>CancelAfter</code>, <code>Condition</code></li></ul></div>
+   </div>
+  </div>
+ </section>
+
+ <section class="tab" id="tab-safeguards" role="tabpanel" aria-labelledby="t-safeguards" tabindex="-1" hidden>
+  <div class="vhead"><div><p class="eyebrow">Delivery Proof &amp; XRPL Safeguards</p><h2>The rules emergency relief keeps.</h2><p class="lede">These are the same rules every VeriChar need keeps. Figures match xrpl.org.<span class="swipe"> Swipe for all six.</span></p></div></div>
+  <div class="sgrid" role="region" aria-label="Six safeguards" tabindex="0">
+   <div class="sg"><h3>Zero custody</h3><p>No one ever holds funds, and VeriChar can never touch funds. Each gift sits in the donor's own escrow on the XRP Ledger until it is finished or cancelled.</p></div>
+   <div class="sg"><h3>0% platform fee</h3><p>VeriChar charges 0%. A conditional <code>EscrowFinish</code> costs ~0.00035 XRP (350 drops: 330 + 10 per 16 bytes of the 32-byte preimage at the 0.00001 XRP base fee), burned by the ledger.</p></div>
+   <div class="sg"><h3>Reserves</h3><p>1 XRP base reserve per account, plus a 0.2 XRP owner reserve per open escrow on the donor's account, freed when the escrow is finished or cancelled.</p></div>
+   <div class="sg"><h3>No release-condition pool, ever</h3><p>Each relief need keeps its own escrow, its own unique non-zero <code>DestinationTag</code> and its own <code>CancelAfter</code>.</p></div>
+   <div class="sg"><h3>Plan v8 off-ledger vault</h3><p>The donor's browser seals the fulfillment: an AES-256-GCM envelope plus 2-of-2 encrypted key halves. It holds data, never funds, and is not an XRPL <code>SingleAssetVault</code> (XLS-65).</p></div>
+   <div class="sg"><h3>Proof before payment</h3><p>Escrow pays only the named vendor, and only after an itemized invoice, a live photo and GPS/photo metadata, and 2-of-2 confirmation by the vendor and the verified applicant through the account vault and one-tap passkey or passcode flow.</p></div>
+  </div>
+ </section>
+
+ <footer class="foot"><div class="fline">VeriNow by VeriChar · pre-launch, XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys.</div><nav aria-label="Footer"><a href="/index.html">verichar.net</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Use</a><a href="mailto:VeriChar@proton.me?subject=VeriNow">VeriChar@proton.me</a></nav></footer>
+</main>
+</div>
+<script id="vc-verinow">
+(function () {
+  'use strict';
+  // Fail-closed by construction: these gates are constants in source. No query string, hash,
+  // storage or API response can open them. Opening VeriNow needs a reviewed code change after
+  // Brianne's launch approval.
+  // VeriNow has its own backend flag (backend/src/verinowGates.js): relief = VERINOW_TESTNET. It shares no gate.
+  var VERINOW_GATES = Object.freeze({ relief: false, mainnet: false });
+  var TABS = ['overview', 'applicants', 'categories', 'verification', 'safeguards'];
+  var side = document.getElementById('side');
+  var scrim = document.getElementById('navScrim');
+  var openBtns = [document.getElementById('navOpen'), document.getElementById('navMore')];
+
+  Array.from(document.querySelectorAll('[data-locked]'), function (b) {
+    var id = b.getAttribute('data-locked');
+    if (VERINOW_GATES[id] !== true) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); }
+  });
+
+  function setDrawer(open) {
+    side.classList.toggle('open', open);
+    scrim.hidden = !open;
+    scrim.classList.toggle('open', open);
+    document.body.classList.toggle('navlock', open);
+    openBtns.forEach(function (b) { if (b) b.setAttribute('aria-expanded', String(open)); });
+    if (open) { var sel = side.querySelector('[role=tab][aria-selected="true"]'); if (sel) sel.focus(); }
+  }
+
+  function show(name, focusPanel) {
+    if (TABS.indexOf(name) < 0) name = 'overview';
+    TABS.forEach(function (t) {
+      var on = t === name;
+      document.getElementById('tab-' + t).hidden = !on;
+      ['t-', 'mt-'].forEach(function (p) {
+        var b = document.getElementById(p + t);
+        b.setAttribute('aria-selected', String(on));
+        b.tabIndex = on ? 0 : -1;
+      });
+    });
+    var mt = document.getElementById('mt-' + name);
+    if (mt && mt.scrollIntoView) mt.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (history.replaceState) history.replaceState(null, '', '#' + name);
+    window.scrollTo(0, 0);
+    if (focusPanel) document.getElementById('tab-' + name).focus({ preventScroll: true });
+  }
+
+  function arrowNav(list, vertical, activate) {
+    list.addEventListener('keydown', function (e) {
+      var tabs = Array.from(list.querySelectorAll('[role=tab]'));
+      var i = tabs.indexOf(document.activeElement);
+      if (i < 0) return;
+      var next = vertical ? { ArrowDown: 1, ArrowUp: -1 } : { ArrowRight: 1, ArrowLeft: -1 };
+      var j = -1;
+      if (e.key in next) j = (i + next[e.key] + tabs.length) % tabs.length;
+      else if (e.key === 'Home') j = 0;
+      else if (e.key === 'End') j = tabs.length - 1;
+      if (j < 0) return;
+      e.preventDefault();
+      tabs[j].focus();
+      activate(tabs[j]);
+    });
+  }
+
+  ['snav', 'mtabs'].forEach(function (id) {
+    var list = document.getElementById(id);
+    list.addEventListener('click', function (e) {
+      var b = e.target.closest('[role=tab]');
+      if (!b) return;
+      show(b.getAttribute('data-tab'), false);
+      if (id === 'snav' && side.classList.contains('open')) setDrawer(false);
+    });
+    arrowNav(list, id === 'snav', function (b) { show(b.getAttribute('data-tab'), false); });
+  });
+
+  // Inner single-screen sub-views inside each view.
+  Array.from(document.querySelectorAll('[data-seg]'), function (list) {
+    function pick(b) {
+      Array.from(list.querySelectorAll('[role=tab]'), function (t) {
+        var on = t === b;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+      });
+    }
+    list.addEventListener('click', function (e) { var b = e.target.closest('[role=tab]'); if (b) pick(b); });
+    arrowNav(list, false, pick);
+  });
+
+  document.addEventListener('click', function (e) {
+    var g = e.target.closest('[data-goto-tab]');
+    if (g) { e.preventDefault(); show(g.getAttribute('data-goto-tab'), true); }
+  });
+  openBtns.forEach(function (b) { if (b) b.addEventListener('click', function () { setDrawer(true); }); });
+  document.getElementById('navClose').addEventListener('click', function () { setDrawer(false); });
+  scrim.addEventListener('click', function () { setDrawer(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && side.classList.contains('open')) setDrawer(false); });
+
+  show((location.hash || '').replace('#', ''), false);
+})();
+</script>
+</body>
+</html>
+
