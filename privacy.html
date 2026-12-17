@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>VeriChar Privacy Policy (Draft): What We Collect, Why</title>
-<meta name="description" content="How VeriChar collects, uses, protects and deletes personal data. Draft policy pending legal review, for a Testnet-only prototype with no real donations.">
+<meta name="description" content="How VeriChar collects, uses, protects and deletes personal data. Draft policy pending legal review. VeriChar runs on XRPL Testnet only and accepts no real donations.">
 <link rel="canonical" href="https://verichar.net/privacy">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VeriChar">
 <meta property="og:title" content="VeriChar Privacy Policy (Draft): What We Collect, Why">
-<meta property="og:description" content="How VeriChar collects, uses, protects and deletes personal data. Draft policy pending legal review, for a Testnet-only prototype with no real donations.">
+<meta property="og:description" content="How VeriChar collects, uses, protects and deletes personal data. Draft policy pending legal review. VeriChar runs on XRPL Testnet only and accepts no real donations.">
 <meta property="og:url" content="https://verichar.net/privacy">
 <meta property="og:image" content="https://verichar.net/og-card-v2.png">
 <meta property="og:image:width" content="1200">
@@ -21,7 +21,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@VeriCharOnChain">
 <meta name="twitter:title" content="VeriChar Privacy Policy (Draft): What We Collect, Why">
-<meta name="twitter:description" content="How VeriChar collects, uses, protects and deletes personal data. Draft policy pending legal review, for a Testnet-only prototype with no real donations.">
+<meta name="twitter:description" content="How VeriChar collects, uses, protects and deletes personal data. Draft policy pending legal review. VeriChar runs on XRPL Testnet only and accepts no real donations.">
 <meta name="twitter:image" content="https://verichar.net/og-card-v2.png">
 <meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
 <meta name="theme-color" content="#0a2540">
@@ -87,7 +87,7 @@ footer.site a:hover{text-decoration:underline}
 <p>This policy explains what personal information VeriChar collects at <b>verichar.net</b> and through its API (<code>api.verichar.net</code>), why, how long we keep it, who can see it, and how you can ask us to correct or delete it. VeriChar is founded by Brianne Salato, Island Lake, Illinois. Questions or requests: <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a>.</p>
 
 <div class="box"><p><b>The short version</b></p><ul>
-<li>VeriChar is an early-stage prototype. It runs on the XRP Ledger <b>Testnet</b> only. It does not accept real donations or hold anyone’s money or keys.</li>
+<li>VeriChar is in development. It runs on the XRP Ledger <b>Testnet</b> only. It does not accept real donations or hold anyone’s money or keys.</li>
 <li>The <b>early-access waitlist</b> is the only public form that sends us personal information (signed-in account and clinician steps are described below). Contact details and tax ID are encrypted before they are stored.</li>
 <li>We do not sell your information, and we do not use it for advertising.</li>
 <li><b>Delivery tracking numbers are encrypted.</b> A carrier tracking number can reveal where a parcel went, which matters for domestic violence shelters, so new tracking numbers are stored only as AES-256-GCM ciphertext. Charities and funders see only the last 4 characters.</li>
@@ -128,7 +128,7 @@ footer.site a:hover{text-decoration:underline}
 <p>If you email <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a>, we keep the message and your address so we can reply.</p>
 <h3>What stays in your browser</h3>
 <ul>
-<li><b>Simulation (demo) page.</b> The sample charity onboarding form is a simulation. What you type is handled in your browser and is not sent to us. Please use sample information only.</li>
+<li><b>Demo page.</b> The sample charity onboarding form is a demo. What you type is handled in your browser and is not sent to us. Please use sample information only.</li>
 <li><b>Enterprise portal.</b> In Sandbox mode the data is fictional. If you import your own JSON or CSV file, it is analyzed in your browser and is not uploaded. In Live Testnet mode, the policy and charity-matching settings you enter are sent to our Testnet API to be evaluated; please do not put personal information in those fields. When you are signed in to an enterprise account (passcode and 2-step verification) in Live mode, the portal asks our Testnet API for your organization’s own gift records: loading the trail, searching it, and exporting it (<code>GET /v1/enterprise/trail/export</code> and <code>GET /v1/enterprise/trail/search</code>). Those requests include the search words and date filters you enter, so please do not put personal information in the search box. The portal also keeps a few things in your browser’s local storage, and none of them are sent to VeriChar: your chosen mode (sandbox, live, or import) under the name <code>vc-ent-mode</code>; an optional corporate profile under <code>vc-ent-profile.v1</code> (company name, tagline, bio, website, headquarters, giving focus, partner contact email, visibility choice, and when you saved it); and your batch and policy upload history under <code>vc-ent-uploads.v1</code> (up to 100 entries with the file name, file size, SHA-256 fingerprint, upload times, kind of upload, row counts, result, and for policies the policy hash). The uploaded files themselves are not kept, and accepted batch rows stay only for the current session. All of this stays on your device, and you can clear it at any time in your browser’s settings.</li>
 <li><b>Delivery proof (Testnet).</b> When a vendor adds an invoice or delivery record, or a charity checks a file it received, the file is read in your browser to compute its fingerprint (SHA-256). The file itself is never uploaded. Only the fingerprint, the kind of record you choose (for example, invoice or receipt), the delivery time, and public wallet addresses are sent and kept as part of that gift’s public record. File names are not sent. While a wallet signature is in progress, the page keeps the one-time request for up to 10 minutes: on the vendor page in that tab’s session storage (<code>verichar.vendorProof.v1</code>, cleared when the tab closes, because it also holds your delivery details), and on the charity page in your browser’s local storage (<code>verichar.deliveryDecision.v1</code>).</li>
 <li><b>Giving to a need (Testnet).</b> On the donor page you give from your own wallet; we never receive your XRP, keys, or secret. If you type your XRPL address, or once your gift is on the ledger, we keep that public address with the gift’s details (the need, amount, gift tag, and ledger transaction IDs). Gifts are public on the XRP Ledger, and anyone who knows an address can look up its gifts on the “My gifts” view, just as they could on a ledger explorer. We do not ask for your name or email. Your browser keeps the address you used (<code>verichar.donorAccount.v1</code>) and the gift you are signing (<code>verichar.donorGift.v1</code>) in local storage so you can follow it; you can clear them at any time.</li>
@@ -201,7 +201,7 @@ footer.site a:hover{text-decoration:underline}
 <li><b>VeriChar.</b> Brianne Salato and any reviewer she authorizes.</li>
 <li><b>Render</b> (Render Services, Inc.) hosts the website, the API, and the database. It holds your encrypted record and request logs.</li>
 <li><b>Cloudflare</b> acts as a network proxy in front of our services and runs the Turnstile bot check on the waitlist form. It sees your IP address and request details, plus the browser signals Turnstile uses. See <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noopener noreferrer">Cloudflare’s Turnstile privacy terms</a>.</li>
-<li><b>Google Fonts.</b> Our pages load fonts from Google, so your browser contacts Google when a page loads. The demo page also loads a style library from cdn.tailwindcss.com.</li>
+<li><b>Google Fonts.</b> Our pages load fonts from Google, so your browser contacts Google when a page loads.</li>
 <li><b>YouTube.</b> The home page has an embedded video that loads only if you press play. YouTube then sees your visit under its own terms.</li>
 <li><b>Xaman</b> (XRPL Labs), only for charities, vendors, and donors that choose to sign with Xaman (Charity Portal sign-in, delivery proof, confirming a delivery, or giving to a need and taking a gift back), and only once we switch that option on. We send Xaman a sign-in request that contains a random one-time number and the time, a delivery statement made of ids, fingerprints, and public wallet addresses, or an unsigned gift or refund transaction (vendor address, gift tag, amount, and a need id), never your EIN, name, or email. When you sign a gift, Xaman sends it to the ledger from your app. Your browser loads the sign-in QR code from Xaman, so Xaman sees your IP address. Inside the Xaman app, Xaman’s own terms apply.</li>
 <li><b>Our email provider</b> (Cloudflare Email Sending), only if a charity asks for an email sign-in code, or you sign in to your account or verify with an email code, and only once we switch that option on. It receives the email address and the message with the code.</li>

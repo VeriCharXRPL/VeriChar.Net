@@ -25,7 +25,7 @@
 | Signing seeds | No endpoint accepts or returns a seed. `POST /v1/networks/testnet/credentials` answers `405` |
 | Test suite | **392 / 392** backend tests passing (`XRPL_WS_URL=wss://testnet.xrpl-labs.com npm test`) |
 | Legal opinion | **None obtained. None claimed. No counsel is engaged.** |
-| Public site | Simulation only. No real donations, no Mainnet funds, no live yield, no dust sweeps. |
+| Public site | In development, Testnet only. No real donations, no Mainnet funds, no live yield, no dust sweeps. |
 
 This packet exists so tax/nonprofit counsel and fintech/money-transmission counsel can start from the actual architecture, the live Testnet evidence, and a precise question list instead of burning hours on basic plumbing. It does not close any gate. Gates `non_custodial_legal_opinion`, `charity_verification_signoff`, counsel review of `sanctions_screening`, and `privacy_review` stay **pending sign-off** until a written opinion or review exists.
 
@@ -100,11 +100,11 @@ Please treat these as the core of a written opinion or memorandum. Additional fi
 
 ### 2.3 State charitable solicitation and commercial co-venturer registration
 
-**Facts:** the public site lists charitable needs and invites gifts; the giving flow is still a simulation; VeriChar charges a 0% platform fee and never holds donated principal; VeriChar is associated with a sole-proprietorship legal name for tax setup (EIN is not published). See [`SECURITY.md`](SECURITY.md) ("Illinois gates") and [`PUBLIC-IDENTITY.md`](PUBLIC-IDENTITY.md).
+**Facts:** the public site lists charitable needs and invites gifts; the giving flow is still in development and runs on Testnet only; VeriChar charges a 0% platform fee and never holds donated principal; VeriChar is associated with a sole-proprietorship legal name for tax setup (EIN is not published). See [`SECURITY.md`](SECURITY.md) ("Illinois gates") and [`PUBLIC-IDENTITY.md`](PUBLIC-IDENTITY.md).
 
 **Questions:**
 
-1. Does operating [verichar.net](https://verichar.net) — even as a Testnet simulation that lists needs and invites future gifts — already trigger charitable-solicitation registration in Illinois (Solicitation for Charity Act, 225 ILCS 460; Ill. Admin. Code tit. 14, § 400.30) or the Charitable Trust Act (760 ILCS 55)? If not now, what act would?
+1. Does operating [verichar.net](https://verichar.net) — even while in development on Testnet, listing needs and inviting future gifts — already trigger charitable-solicitation registration in Illinois (Solicitation for Charity Act, 225 ILCS 460; Ill. Admin. Code tit. 14, § 400.30) or the Charitable Trust Act (760 ILCS 55)? If not now, what act would?
 2. Is VeriChar, or would it become, a professional fundraiser, professional solicitor, or **commercial co-venturer** under Illinois law, or under other states' CCV / fundraising-counsel statutes, despite a 0% take-rate and a non-custodial architecture? If yes, what registrations, contracts, and disclosures are required, and when?
 3. Which other states should be first in line once any real solicitation begins? What consumer-protection review is needed for words such as "verified," "proof," and "tracked"?
 4. What is the tax and solicitation treatment of the public "Support VeriChar" platform-support path (gifts *to the project*, not through the escrow-to-vendor flow)?
