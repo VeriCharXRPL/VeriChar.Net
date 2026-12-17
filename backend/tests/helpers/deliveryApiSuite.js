@@ -13,6 +13,7 @@ const { createMemoryAccountSecurityStore } = require('../../src/accountSecurityS
 const partyKeys = require('../../src/partyKeys');
 const sec = require('../../src/accountSecurity');
 const Vault = require('../../src/keyVault');
+const { createSoftAuthenticator } = require('./softAuthenticator');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
@@ -637,6 +638,186 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       const ch2 = await asAccount('POST', '/v1/account/signin/challenge', { role: 'charity', address: other.classicAddress });
       acct = (await fetch(base2 + '/v1/account/signin/finish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challengeId: ch2.body.challengeId, ...partyKeys.signStatement(ch2.body.statement, other) }) }).then((r) => r.json())).token;
       assert.equal((await finish()).body.error, 'second_factor_required');
+    } finally {
+      await new Promise((resolve) => enforced.close(resolve));
+    }
+  });
+
+  it('vendor delivery proof: a fresh, SINGLE-USE vendor step-up when account security is enforced (Brianne: every time)', async () => {
+    const accounts = createMemoryAccountSecurityStore();
+    const enforced = createApiServer({
+      tokenRecords: [], corsOrigins: ['https://verichar.net'], applicationStore: backend.applicationStore, applicationDataKey: DATA_KEY,
+      verifyApplication: async () => true, walletProofNonces: backend.walletProofNonces, charityPortalStore: backend.charityPortalStore,
+      rateLimiter: null, railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: '[]' }, resolveCharity: (id) => backend.applicationStore.getForReview(id),
+      xamanClient: xaman, emailSender: { name: 'test', send: async (m) => { sentMail.push(m); } }, verifyEmailChallenge: async (t) => t === 'human',
+      portalUrl: 'https://verichar.net/charity', now: () => clock, codeHash: CODE_HASH, vendorTrust: { trustedReceivers: new Set() },
+      deliveryStore: backend.deliveryStore, deliveryLedger: ledger, accountSecurityStore: accounts, accountSecurityEnforced: true, screeningGate: null,
+    });
+    await new Promise((resolve) => enforced.listen(0, '127.0.0.1', resolve));
+    const base2 = `http://127.0.0.1:${enforced.address().port}`;
+    let acct = null;
+    const json = (r) => r.json().then((body) => ({ status: r.status, body }));
+    const proofBody = (o = {}) => ({ evidence, deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock), ...o });
+    // The vendor page's api(): the account session rides in X-VeriChar-Account-Session.
+    const propose = (escrowId, body = proofBody(), session = acct) => fetch(base2 + '/v1/deliveries/escrows/' + escrowId + '/proofs', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(session ? { 'x-verichar-account-session': session } : {}) }, body: JSON.stringify(body),
+    }).then(json);
+    const asAccount = (method, path, body, session = acct) => fetch(base2 + path, {
+      method, headers: { ...(session ? { authorization: 'Bearer ' + session } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).then(json);
+    // A full vendor session (wallet sign-in, passcode, TOTP) for this wallet.
+    async function fullSession(wallet, role = 'vendor') {
+      const ch = await asAccount('POST', '/v1/account/signin/challenge', { role, address: wallet.classicAddress }, null);
+      const fin = await fetch(base2 + '/v1/account/signin/finish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) }) }).then(json);
+      assert.equal(fin.status, 201, JSON.stringify(fin.body));
+      const token = fin.body.token;
+      const kdf = Vault.newKdf();
+      const { authVerifier } = await Vault.deriveSecrets('vendor passcode 42', kdf);
+      assert.equal((await asAccount('POST', '/v1/account/passcode', { authVerifier, kdf }, token)).status, 200);
+      const en = await asAccount('POST', '/v1/account/2fa/totp/enroll', {}, token);
+      assert.equal((await asAccount('POST', '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) }, token)).status, 200);
+      return { token, authVerifier, totpSecret: en.body.secret };
+    }
+    const proofsFor = (escrowId) => backend.deliveryStore.listProofsForEscrows([escrowId]);
+    try {
+      const g1 = (await fundedGift(61)).escrow;
+      const g2 = (await fundedGift(62)).escrow;
+      const g3 = (await fundedGift(63)).escrow;
+      const g4 = (await fundedGift(64)).escrow;
+
+      // 1. Fail closed: no account session at all (a direct API call) is refused, nothing stored.
+      const bare = await propose(g1.id);
+      assert.deepEqual([bare.status, bare.body.error], [403, 'account_security_required']);
+      assert.equal((await proofsFor(g1.id)).length, 0);
+
+      const me = await fullSession(vendor);
+      acct = me.token;
+
+      // 4. Another wallet's full, freshly stepped-up vendor session, or the right wallet in the
+      // wrong role, cannot prove for this vendor's escrow.
+      const other = await fullSession(xrpl.Wallet.generate());
+      const theirs = await propose(g1.id, proofBody(), other.token);
+      assert.deepEqual([theirs.status, theirs.body.error, theirs.body.expectedRole], [403, 'account_mismatch', 'vendor']);
+      const asCharity = await fullSession(vendor, 'charity');
+      assert.equal((await propose(g1.id, proofBody(), asCharity.token)).body.error, 'account_mismatch');
+      assert.equal((await proofsFor(g1.id)).length, 0);
+
+      // 2. Stale: the last passcode / 2-step check is more than 5 minutes old.
+      clock += 6 * 60_000;
+      const stale = await propose(g1.id);
+      assert.deepEqual([stale.status, stale.body.error, stale.body.maxAgeSeconds], [403, 'step_up_required', 300]);
+      assert.equal((await proofsFor(g1.id)).length, 0);
+
+      // 5a. Valid (passcode path): the vendor page re-checks the passcode after the vault unlock.
+      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier: me.authVerifier })).body.steppedUp, true);
+      const ok1 = await propose(g1.id);
+      assert.equal(ok1.status, 201, JSON.stringify(ok1.body));
+      assert.equal((await proofsFor(g1.id)).length, 1);
+      assert.equal((await asAccount('GET', '/v1/account/security')).body.session.stepUpFresh, false, 'the check was spent');
+
+      // 3. Replay: the same unlock cannot send a second proof, for another gift or the same one.
+      const replay = await propose(g2.id);
+      assert.deepEqual([replay.status, replay.body.error], [403, 'step_up_required']);
+      assert.equal((await propose(g1.id)).body.error, 'step_up_required', 'checked before the live-proof 409');
+      assert.equal((await proofsFor(g2.id)).length, 0);
+
+      // A refused proof (bad evidence) does not burn the check; the next valid one uses it.
+      clock += 30_000;
+      assert.equal((await asAccount('POST', '/v1/account/2fa/verify', { method: 'totp', code: sec.totpCode(me.totpSecret, clock) })).status, 200);
+      const bad = await propose(g2.id, proofBody({ evidence: [] }));
+      assert.equal(bad.status, 400);
+      // 5b. Valid (2-step code path, e.g. after Face ID / fingerprint opened the vault).
+      const ok2 = await propose(g2.id);
+      assert.equal(ok2.status, 201, JSON.stringify(ok2.body));
+      assert.equal((await propose(g3.id)).body.error, 'step_up_required');
+
+      // Parallel replay: two proofs racing on ONE check; exactly one is stored.
+      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier: me.authVerifier })).body.steppedUp, true);
+      const race = await Promise.all([propose(g3.id), propose(g4.id)]);
+      assert.deepEqual(race.map((r) => r.status).sort(), [201, 403], JSON.stringify(race.map((r) => r.body)));
+      const lost = race.find((r) => r.status === 403);
+      assert.equal(lost.body.error, 'step_up_required');
+      assert.equal((await proofsFor(g3.id)).length + (await proofsFor(g4.id)).length, 1);
+
+      // A signed-out (revoked) session can never prove again.
+      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier: me.authVerifier })).body.steppedUp, true);
+      await accounts.revokeSession(createHash('sha256').update(acct).digest('hex'), clock);
+      const lastGift = race[0].status === 201 ? g4 : g3;
+      assert.equal((await propose(lastGift.id)).body.error, 'account_security_required');
+
+      // The vendor's signature finish still works with the request secret (no second check needed).
+      const signed = signStatement(ok1.body.statement, vendor.seed);
+      const f = await fetch(base2 + '/v1/deliveries/signatures/' + ok1.body.requestId + '/finish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requestSecret: ok1.body.requestSecret, signature: signed }) }).then(json);
+      assert.equal(f.status, 200, JSON.stringify(f.body));
+    } finally {
+      await new Promise((resolve) => enforced.close(resolve));
+    }
+  });
+
+  it('one passkey tap (server-verified WebAuthn) satisfies the charity confirmation AND the vendor proof, which still spends it single use', async () => {
+    const accounts = createMemoryAccountSecurityStore();
+    const enforced = createApiServer({
+      tokenRecords: [], corsOrigins: ['https://verichar.net'], applicationStore: backend.applicationStore, applicationDataKey: DATA_KEY,
+      verifyApplication: async () => true, walletProofNonces: backend.walletProofNonces, charityPortalStore: backend.charityPortalStore,
+      rateLimiter: null, railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: '[]' }, resolveCharity: (id) => backend.applicationStore.getForReview(id),
+      xamanClient: xaman, emailSender: { name: 'test', send: async (m) => { sentMail.push(m); } }, verifyEmailChallenge: async (t) => t === 'human',
+      portalUrl: 'https://verichar.net/charity', now: () => clock, codeHash: CODE_HASH, vendorTrust: { trustedReceivers: new Set() },
+      deliveryStore: backend.deliveryStore, deliveryLedger: ledger, accountSecurityStore: accounts, accountSecurityEnforced: true, screeningGate: null,
+    });
+    await new Promise((resolve) => enforced.listen(0, '127.0.0.1', resolve));
+    const base2 = `http://127.0.0.1:${enforced.address().port}`;
+    const json = (r) => r.json().then((body) => ({ status: r.status, body }));
+    const post = (path, body, headers = {}) => fetch(base2 + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(json);
+    const asAccount = (token, path, body) => post(path, body, { authorization: 'Bearer ' + token });
+    async function fullSession(wallet, role) {
+      const ch = await asAccount(null, '/v1/account/signin/challenge', { role, address: wallet.classicAddress });
+      const fin = await post('/v1/account/signin/finish', { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) });
+      const kdf = Vault.newKdf();
+      const { authVerifier } = await Vault.deriveSecrets('passkey test 42', kdf);
+      assert.equal((await asAccount(fin.body.token, '/v1/account/passcode', { authVerifier, kdf })).status, 200);
+      const en = await asAccount(fin.body.token, '/v1/account/2fa/totp/enroll', {});
+      assert.equal((await asAccount(fin.body.token, '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) })).status, 200);
+      return fin.body.token;
+    }
+    async function addPasskey(token, a) {
+      const o = await asAccount(token, '/v1/account/security/webauthn/register/options', {});
+      const r = await asAccount(token, '/v1/account/security/webauthn/register/verify', { challengeId: o.body.challengeId, credential: a.register({ challenge: o.body.publicKey.challenge }) });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+    }
+    async function tap(token, a) {
+      const o = await asAccount(token, '/v1/account/security/webauthn/step-up/options', {});
+      const v = await asAccount(token, '/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: a.assert({ challenge: o.body.publicKey.challenge }) });
+      assert.equal(v.status, 200, JSON.stringify(v.body));
+    }
+    try {
+      const { escrow: e1 } = await fundedGift(81);
+      const { escrow: e2 } = await fundedGift(82);
+      const proof = await provenProof((await fundedGift(83)).escrow.id);
+
+      // Vendor: ES256 passkey; RS256 for the charity.
+      const vendorKey = createSoftAuthenticator({ alg: -7 });
+      const vendorAcct = await fullSession(vendor, 'vendor');
+      await addPasskey(vendorAcct, vendorKey);
+      const propose = (escrowId) => post('/v1/deliveries/escrows/' + escrowId + '/proofs', { evidence, deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }, { 'x-verichar-account-session': vendorAcct });
+      clock += 6 * 60_000;
+      assert.equal((await propose(e1.id)).body.error, 'step_up_required', 'stale');
+      await tap(vendorAcct, vendorKey);
+      const p1 = await propose(e1.id);
+      assert.equal(p1.status, 201, JSON.stringify(p1.body));
+      assert.equal((await propose(e2.id)).body.error, 'step_up_required', 'the tap was spent on one proof');
+      await tap(vendorAcct, vendorKey);
+      assert.equal((await propose(e2.id)).status, 201, 'a new tap, a new proof');
+
+      const charityKey = createSoftAuthenticator({ alg: -257 });
+      const charityAcct = await fullSession(charity, 'charity');
+      await addPasskey(charityAcct, charityKey);
+      const decide = () => post('/v1/charity/deliveries/' + proof.id + '/decision', { decision: 'confirm', location: locationBody(clock) }, { authorization: 'Bearer ' + walletToken, 'x-verichar-account-session': charityAcct });
+      clock += 6 * 60_000;
+      assert.equal((await decide()).body.error, 'step_up_required');
+      await tap(charityAcct, charityKey);
+      const d = await decide();
+      assert.equal(d.status, 201, JSON.stringify(d.body));
     } finally {
       await new Promise((resolve) => enforced.close(resolve));
     }
