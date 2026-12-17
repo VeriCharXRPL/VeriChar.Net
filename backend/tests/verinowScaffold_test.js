@@ -194,7 +194,10 @@ describe('VeriNow page security (hooks 4.1 and 4.2), publishing and accessibilit
 
   it('the page is still not published, not in the sitemap, llms.txt or robots.txt, and not linked (hooks 4.3 to 4.5 stay unapplied)', () => {
     assert.doesNotMatch(read('scripts/publish-static-site.sh'), /verinow/i);
-    for (const f of ['sitemap.xml', 'llms.txt', 'robots.txt', 'index.html', 'enterprise.html', 'charity.html', 'vendor.html']) if (fs.existsSync(path.join(ROOT, f))) assert.doesNotMatch(read(f), /verinow/i, f);
+    for (const f of ['sitemap.xml', 'llms.txt', 'robots.txt', 'enterprise.html', 'charity.html', 'vendor.html']) if (fs.existsSync(path.join(ROOT, f))) assert.doesNotMatch(read(f), /verinow/i, f);
+    // index.html may name VeriNow in the 3-pillar Services card, but must not link or route to the unpublished page.
+    const index = read('index.html');
+    for (const re of [/href\s*=\s*["'][^"']*verinow/i, /\/verinow\b/i, /verinow\.html/i]) assert.doesNotMatch(index, re, 'index.html ' + re);
   });
 
   it('brand links have no aria-label that hides the visible text (axe label-content-name-mismatch)', () => {
