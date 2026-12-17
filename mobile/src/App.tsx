@@ -1,5 +1,5 @@
 /**
- * VeriChar Companion root: fonts (web Newsreader + Instrument Sans) -> fail-closed Testnet boot gate -> role ->
+ * VeriChar Companion root: fonts (web Instrument Sans) -> fail-closed Testnet boot gate -> role ->
  * VeriChar sign-in (M2: email / phone code, passcode, 2-step; no Xaman) ->
  * charity (connect charity in Xaman + one-time link, deliveries, confirm, hand-off) or vendor (link payout once, orders, proof).
  * Auto-lock: backgrounded > 60 s locks the vault and drops any open workspace (GPS / photo hashes are in memory only).
@@ -9,7 +9,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, SafeAreaView, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
-import { Newsreader_500Medium } from '@expo-google-fonts/newsreader/500Medium';
 import { InstrumentSans_400Regular } from '@expo-google-fonts/instrument-sans/400Regular';
 import { InstrumentSans_500Medium } from '@expo-google-fonts/instrument-sans/500Medium';
 import { InstrumentSans_600SemiBold } from '@expo-google-fonts/instrument-sans/600SemiBold';
@@ -54,7 +53,7 @@ type Route =
   | { at: 'vendor-orders' } | { at: 'vendor-proof'; gift: VendorGift };
 
 export default function App() {
-  const [fontsLoaded] = useFonts({ Newsreader_500Medium, InstrumentSans_400Regular, InstrumentSans_500Medium, InstrumentSans_600SemiBold });
+  const [fontsLoaded] = useFonts({ InstrumentSans_400Regular, InstrumentSans_500Medium, InstrumentSans_600SemiBold });
   const [boot, setBoot] = useState<BootResult | null>(null);
   const [role, setRole] = useState<CompanionRole | null>(null);
   const [route, setRoute] = useState<Route>({ at: 'role' });
