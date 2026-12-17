@@ -55,14 +55,13 @@ const API = 'https://api.verichar.net';
 const TURNSTILE = 'https://challenges.cloudflare.com';
 const XUMM_IMG = 'https://xumm.app';
 const XUMM_WS = 'wss://xumm.app';
-const TAILWIND = 'https://cdn.tailwindcss.com';
 const YT = ['https://www.youtube.com', 'https://www.youtube-nocookie.com'];
 
 /** Every public HTML page, its URL paths, and the third parties it really uses. */
 const PAGES = [
   { file: 'index.html', paths: ['/', '/index.html'], api: true, turnstile: true, youtube: true },
   { file: 'enterprise.html', paths: ['/enterprise', '/enterprise.html', '/enterprise/*'], api: true },
-  { file: 'demo.html', paths: ['/demo', '/demo.html', '/demo/*'], tailwind: true },
+  { file: 'demo.html', paths: ['/demo', '/demo.html', '/demo/*'] },
   { file: 'charity.html', paths: ['/charity', '/charity.html', '/charity/*'], api: true, turnstile: true, xaman: true, sensors: true },
   { file: 'vendor.html', paths: ['/vendor', '/vendor.html', '/vendor/*'], api: true, xaman: true, sensors: true },
   { file: 'clinician.html', paths: ['/clinician', '/clinician.html', '/clinician/*'], api: true },
@@ -107,7 +106,6 @@ function inlineScriptHashes(html) {
 function cspFor(page, html) {
   const script = ["'self'", ...inlineScriptHashes(html)];
   if (page.turnstile) script.push(TURNSTILE);
-  if (page.tailwind) script.push(TAILWIND);
   const connect = ["'self'"];
   if (page.api) connect.push(API);
   if (page.turnstile) connect.push(TURNSTILE);
