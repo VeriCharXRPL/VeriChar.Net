@@ -795,7 +795,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-c8z/LXbINX3F7YGC3r0L/lJ/6SUid4XEPFbU8QfrXFqPysJyLfuc2qdyOWk8maIh"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-DnNEiKH4Bto+uvIGhsGJIQzLiqiXwItJgKYRv9ugyycv+hoOpcTRCbTJOI1k0YqE"></script>
 <script id="vc-charity">
 (function () {
   'use strict';
@@ -1904,7 +1904,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
           const passcode = pass.value;
           if (how === 'passcode' && !passcode) return showMsg(msg, 'err', 'Enter your passcode.');
           showMsg(msg, 'warn', how === 'passkey' ? 'Waiting for Face ID or fingerprint…' : 'Checking…');
-          const problem = await openVault(how, passcode);
+          const problem = await openVault(how, passcode, { serverStepUp: true });
           pass.value = '';
           if (problem) return showMsg(msg, 'err', problem);
           if (how === 'passcode') {
@@ -2143,15 +2143,39 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#vaultRecheck').addEventListener('click', () => { vaultNote = null; onVaultChange(); });
     return st;
   }
-  /** Open the vault right now (passcode or passkey). Returns null on success, or a plain message. */
-  async function openVault(how, passcode) {
+  /**
+   * ONE Face ID / fingerprint tap for a step-up: VeriChar's one-time challenge and the vault's PRF ride the
+   * same navigator.credentials.get(). The vault opens on this device and VeriChar verifies the signed WebAuthn
+   * assertion (a fresh step-up, single use for a proof). Only the standard assertion is sent: never the PRF
+   * output, never anything biometric (BIPA). Returns { opened, steppedUp }, or null when this account has no
+   * passkey registered with VeriChar (or the server check is unavailable): the old unlock + re-check path.
+   */
+  async function passkeyOneTap(vault) {
+    const o = await acctPost('/v1/account/security/webauthn/step-up/options', {});
+    if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return null;
+    let r;
+    try {
+      r = await Vault.passkeyStepUp(vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id, server: o.body.publicKey });
+    } catch (e) {
+      if (e && e.message === 'no_server_passkey') return null;
+      throw e;
+    }
+    const ok = await acctPost('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: r.assertion });
+    return { opened: { payload: r.payload, dek: r.dek }, steppedUp: Boolean(ok.ok && ok.body && ok.body.steppedUp) };
+  }
+  /**
+   * Open the vault right now (passcode or passkey). Returns null on success, or a plain message.
+   * serverStepUp: a passkey registered with VeriChar does the server step-up in the same tap.
+   */
+  async function openVault(how, passcode, { serverStepUp = false } = {}) {
     const s = accountSessionInfo();
     if (!s || !vaultInfo) return VAULT_ENDED;
     const v = await acctGet('/v1/account/vault');
     if (!v.ok || !v.body || !v.body.vault) return v.status === 401 ? VAULT_ENDED : errorText(v.body, v.status);
     let opened;
     try {
-      opened = how === 'passkey'
+      const tap = serverStepUp && how === 'passkey' ? await passkeyOneTap(v.body.vault) : null;
+      opened = tap ? tap.opened : how === 'passkey'
         ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
         : await Vault.unlockWithPasscode(v.body.vault, passcode, { accountId: vaultInfo.account.id });
     } catch (e) {
