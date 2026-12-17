@@ -1,0 +1,232 @@
+'use strict';
+
+// Server-side passkey (WebAuthn) step-up, end to end over HTTP with the in-memory store and a software
+// authenticator holding real ES256 / RS256 keys. One fingerprint / Face ID tap = one server step-up.
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const xrpl = require('xrpl');
+const { createApiServer } = require('../src/api');
+const { createMemoryAccountSecurityStore } = require('../src/accountSecurityStore');
+const partyKeys = require('../src/partyKeys');
+const sec = require('../src/accountSecurity');
+const Vault = require('../src/keyVault');
+const { createSoftAuthenticator, FLAGS } = require('./helpers/softAuthenticator');
+
+const DATA_KEY = Buffer.alloc(32, 9).toString('hex');
+
+describe('Account passkeys: server-side WebAuthn registration and one-tap step-up', () => {
+  let server; let base; let clock = Date.parse('2026-12-17T18:00:00Z');
+  const store = createMemoryAccountSecurityStore();
+  const call = async (method, path, { body, token } = {}) => {
+    const h = {};
+    if (body !== undefined) h['content-type'] = 'application/json';
+    if (token) h.authorization = 'Bearer ' + token;
+    const res = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+    let json = null; try { json = await res.json(); } catch { json = null; }
+    return { status: res.status, body: json };
+  };
+  /** A full session (wallet sign-in, passcode verifier, TOTP) for a new wallet. */
+  async function fullSession(role = 'vendor') {
+    const wallet = xrpl.Wallet.generate();
+    const ch = await call('POST', '/v1/account/signin/challenge', { body: { role, address: wallet.classicAddress } });
+    const fin = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) } });
+    const token = fin.body.token;
+    const kdf = Vault.newKdf();
+    const { authVerifier } = await Vault.deriveSecrets('correct horse 42', kdf);
+    assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
+    const en = await call('POST', '/v1/account/2fa/totp/enroll', { token, body: {} });
+    assert.equal((await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } })).status, 200);
+    return { token, accountId: fin.body.account.id, authVerifier, wallet };
+  }
+  const regOptions = (token) => call('POST', '/v1/account/security/webauthn/register/options', { token, body: {} });
+  const regVerify = (token, challengeId, credential, label) => call('POST', '/v1/account/security/webauthn/register/verify', { token, body: { challengeId, credential, ...(label ? { label } : {}) } });
+  const stepOptions = (token) => call('POST', '/v1/account/security/webauthn/step-up/options', { token, body: {} });
+  const stepVerify = (token, challengeId, credential) => call('POST', '/v1/account/security/webauthn/step-up/verify', { token, body: { challengeId, credential } });
+  const security = async (token) => (await call('GET', '/v1/account/security', { token })).body;
+  async function register(s, a, label) {
+    const o = await regOptions(s.token);
+    assert.equal(o.status, 200, JSON.stringify(o.body));
+    const r = await regVerify(s.token, o.body.challengeId, a.register({ challenge: o.body.publicKey.challenge, publicKey: a.publicKeySpki, publicKeyAlgorithm: a.alg }), label);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return r.body.credential;
+  }
+  /** Make the session stale (> 5 minutes since the last check). */
+  const stale = () => { clock += 6 * 60_000; };
+
+  before(async () => {
+    server = createApiServer({
+      tokenRecords: [], corsOrigins: ['https://verichar.net'], rateLimiter: null, applicationDataKey: DATA_KEY,
+      accountSecurityStore: store, now: () => clock, screeningGate: null,
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = 'http://127.0.0.1:' + server.address().port;
+  });
+  after(() => server.close());
+
+  it('registration: fresh full session only; options carry RP, user handle, ES256 + RS256, UV required, attestation none', async () => {
+    const s = await fullSession();
+    const o = await regOptions(s.token);
+    assert.equal(o.status, 200);
+    const pk = o.body.publicKey;
+    assert.equal(pk.rp.id, 'verichar.net');
+    assert.deepEqual(pk.pubKeyCredParams.map((p) => p.alg), [-7, -257]);
+    assert.equal(pk.authenticatorSelection.userVerification, 'required');
+    assert.equal(pk.attestation, 'none');
+    assert.equal(Buffer.from(pk.challenge, 'base64url').length, 32);
+    assert.equal(Buffer.from(pk.user.id, 'base64url').length, 16);
+    assert.doesNotMatch(JSON.stringify(o.body), new RegExp(s.wallet.classicAddress), 'no wallet address in the user handle');
+    stale();
+    assert.deepEqual([(await regOptions(s.token)).status, (await regOptions(s.token)).body.error], [403, 'step_up_required']);
+    const ch = await call('POST', '/v1/account/signin/challenge', { body: { role: 'vendor', address: s.wallet.classicAddress } });
+    const fin = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, s.wallet) } });
+    assert.equal((await regOptions(fin.body.token)).body.error, 'passcode_verification_required', 'a wallet-only session cannot add a passkey');
+  });
+
+  for (const alg of [-7, -257]) {
+    it((alg === -7 ? 'ES256' : 'RS256') + ': register, then one tap steps up the session (stepped_up_at set); the challenge is single use', async () => {
+      const s = await fullSession();
+      const a = createSoftAuthenticator({ alg });
+      const cred = await register(s, a, 'My phone');
+      assert.deepEqual([cred.algorithm, cred.label, cred.credentialId], [alg === -7 ? 'ES256' : 'RS256', 'My phone', a.credentialId]);
+      const stored = await store.getWebauthnCredential(a.credentialId);
+      assert.deepEqual(Object.keys(stored).sort(), ['aaguid', 'accountId', 'algorithm', 'backedUp', 'backupEligible', 'createdAt', 'credentialId', 'label', 'lastUsedAt', 'publicKeySpki', 'revokedAt', 'signCount', 'transports']);
+      assert.equal((await security(s.token)).webauthn.credentials.length, 1);
+      stale();
+      assert.equal((await security(s.token)).session.stepUpFresh, false);
+      const o = await stepOptions(s.token);
+      assert.equal(o.status, 200, JSON.stringify(o.body));
+      assert.deepEqual(o.body.publicKey.allowCredentials.map((c) => c.id), [a.credentialId]);
+      assert.equal(o.body.publicKey.userVerification, 'required');
+      const assertion = a.assert({ challenge: o.body.publicKey.challenge });
+      const v = await stepVerify(s.token, o.body.challengeId, assertion);
+      assert.equal(v.status, 200, JSON.stringify(v.body));
+      assert.equal(v.body.steppedUp, true);
+      const after1 = await security(s.token);
+      assert.equal(after1.session.stepUpFresh, true);
+      assert.equal(after1.session.steppedUpAt, new Date(clock).toISOString());
+      assert.equal((await store.getWebauthnCredential(a.credentialId)).signCount, 1);
+      // Replay the same challenge + assertion: the challenge is gone.
+      assert.deepEqual([(await stepVerify(s.token, o.body.challengeId, assertion)).body.error], ['webauthn_challenge_invalid']);
+    });
+  }
+
+  it('registration failures: replayed / expired challenge, bad origin, bad rpIdHash, UV=0, UP=0; a failed attempt burns the challenge', async () => {
+    const s = await fullSession();
+    const a = createSoftAuthenticator();
+    for (const [o, want] of [[{ origin: 'https://evil.example' }, 'origin_mismatch'], [{ rp: 'evil.example' }, 'rp_id_mismatch'], [{ flags: FLAGS.UP }, 'user_not_verified'], [{ flags: FLAGS.UV }, 'user_not_present']]) {
+      const opt = await regOptions(s.token);
+      const bad = await regVerify(s.token, opt.body.challengeId, a.register({ challenge: opt.body.publicKey.challenge, ...o }));
+      assert.deepEqual([bad.status, bad.body.error, bad.body.reason], [400, 'passkey_registration_failed', want]);
+      const retry = await regVerify(s.token, opt.body.challengeId, a.register({ challenge: opt.body.publicKey.challenge }));
+      assert.equal(retry.body.error, 'webauthn_challenge_invalid', 'the failed attempt consumed it');
+    }
+    const opt = await regOptions(s.token);
+    clock += 2 * 60_000 + 1;
+    assert.equal((await regVerify(s.token, opt.body.challengeId, a.register({ challenge: opt.body.publicKey.challenge }))).body.error, 'webauthn_challenge_invalid', 'expired');
+    assert.equal((await security(s.token)).webauthn.credentials.length, 0);
+    // A challenge issued to one session cannot be used from another session of another account.
+    const other = await fullSession();
+    const o2 = await regOptions(s.token);
+    assert.equal((await regVerify(other.token, o2.body.challengeId, a.register({ challenge: o2.body.publicKey.challenge }))).body.error, 'webauthn_challenge_invalid');
+    // The same credential can never be registered twice (any account).
+    await register(s, a);
+    const o3 = await regOptions(other.token);
+    assert.equal((await regVerify(other.token, o3.body.challengeId, a.register({ challenge: o3.body.publicKey.challenge }))).body.error, 'credential_exists');
+  });
+
+  it('step-up failures: wrong / expired / replayed challenge, wrong origin, wrong rpId, UV=0, UP=0, tampered signature, unknown or other account credential, signCount rollback', async () => {
+    const s = await fullSession();
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    const other = await fullSession();
+    const b = createSoftAuthenticator();
+    await register(other, b);
+    stale();
+    const failWith = async (make, want) => {
+      const o = await stepOptions(s.token);
+      const r = await stepVerify(s.token, o.body.challengeId, make(o.body.publicKey.challenge));
+      assert.deepEqual([r.status, r.body.error, r.body.reason], [403, 'passkey_verification_failed', want]);
+      assert.equal((await security(s.token)).session.stepUpFresh, false, want + ' never steps up');
+    };
+    await failWith(() => a.assert({ challenge: Buffer.alloc(32, 7).toString('base64url'), signCount: 100 }), 'challenge_mismatch');
+    await failWith((c) => a.assert({ challenge: c, origin: 'https://evil.example', signCount: 100 }), 'origin_mismatch');
+    await failWith((c) => a.assert({ challenge: c, rp: 'evil.example', signCount: 100 }), 'rp_id_mismatch');
+    await failWith((c) => a.assert({ challenge: c, flags: FLAGS.UP, signCount: 100 }), 'user_not_verified');
+    await failWith((c) => a.assert({ challenge: c, flags: FLAGS.UV, signCount: 100 }), 'user_not_present');
+    await failWith((c) => a.assert({ challenge: c, tamper: true, signCount: 100 }), 'bad_signature');
+    await failWith((c) => b.assert({ challenge: c }), 'unknown_credential');
+    await failWith((c) => createSoftAuthenticator().assert({ challenge: c }), 'unknown_credential');
+    // A good tap moves the counter to 1; a cloned authenticator replaying counter 1 (or 0) is refused.
+    let o = await stepOptions(s.token);
+    assert.equal((await stepVerify(s.token, o.body.challengeId, a.assert({ challenge: o.body.publicKey.challenge }))).status, 200);
+    stale();
+    await failWith((c) => a.assert({ challenge: c, signCount: 1 }), 'counter_rollback');
+    await failWith((c) => a.assert({ challenge: c, signCount: 0 }), 'counter_rollback');
+    // Expired challenge.
+    o = await stepOptions(s.token);
+    clock += 2 * 60_000 + 1;
+    assert.equal((await stepVerify(s.token, o.body.challengeId, a.assert({ challenge: o.body.publicKey.challenge }))).body.error, 'webauthn_challenge_invalid');
+    // A revoked passkey no longer works (revoking needs a fresh check: passcode here).
+    assert.equal((await call('POST', '/v1/account/passcode/verify', { token: s.token, body: { authVerifier: s.authVerifier } })).body.steppedUp, true);
+    assert.equal((await call('POST', '/v1/account/security/webauthn/credentials/revoke', { token: s.token, body: { credentialId: a.credentialId } })).status, 200);
+    assert.equal((await stepOptions(s.token)).body.error, 'no_passkey_registered');
+  });
+
+  it('a synced passkey (signCount 0 -> 0) steps up every time', async () => {
+    const s = await fullSession();
+    const a = createSoftAuthenticator({ synced: true });
+    await register(s, a);
+    for (let i = 0; i < 3; i += 1) {
+      stale();
+      const o = await stepOptions(s.token);
+      const v = await stepVerify(s.token, o.body.challengeId, a.assert({ challenge: o.body.publicKey.challenge }));
+      assert.equal(v.status, 200, JSON.stringify(v.body));
+      assert.equal((await security(s.token)).session.stepUpFresh, true);
+    }
+    const stored = await store.getWebauthnCredential(a.credentialId);
+    assert.deepEqual([stored.signCount, stored.backedUp, stored.backupEligible], [0, true, true]);
+  });
+
+  it('zero knowledge: raw WebAuthn fields only at credential.response.* on passkey routes; PRF output, passcodes, extension results refused', async () => {
+    const s = await fullSession();
+    const a = createSoftAuthenticator();
+    const o = await regOptions(s.token);
+    const cred = a.register({ challenge: o.body.publicKey.challenge });
+    const withPrf = { ...cred, response: { ...cred.response, prfOutput: 'AAAA' } };
+    assert.equal((await regVerify(s.token, o.body.challengeId, withPrf)).body.error, 'forbidden_field');
+    assert.equal((await call('POST', '/v1/account/security/webauthn/register/verify', { token: s.token, body: { challengeId: o.body.challengeId, credential: cred, passcode: 'x' } })).body.error, 'forbidden_field');
+    assert.equal((await call('POST', '/v1/account/security/webauthn/register/verify', { token: s.token, body: { challengeId: o.body.challengeId, credential: cred, clientDataJSON: 'x' } })).body.error, 'forbidden_field', 'only at credential.response');
+    assert.equal((await regVerify(s.token, o.body.challengeId, { ...cred, clientExtensionResults: { prf: { enabled: true } } })).body.error, 'unknown_field');
+    // Elsewhere the raw WebAuthn fields are still refused outright.
+    assert.equal((await call('POST', '/v1/account/passcode/verify', { token: s.token, body: { authVerifier: s.authVerifier, clientDataJSON: 'x' } })).body.error, 'forbidden_field');
+    // The challenge is still unused (refused before verification), so it works now.
+    assert.equal((await regVerify(s.token, o.body.challengeId, cred)).status, 201);
+    const view = await security(s.token);
+    assert.doesNotMatch(JSON.stringify(view), /publicKeySpki|signCount/, 'status shows only id + label');
+  });
+
+  it('fails closed when the relying-party config is unusable (503 webauthn_unavailable)', async () => {
+    const bad = createApiServer({ tokenRecords: [], corsOrigins: [], rateLimiter: null, applicationDataKey: DATA_KEY, accountSecurityStore: store, now: () => clock, screeningGate: null,
+      webauthnConfig: { rpId: 'verichar.net', origins: ['http://verichar.net'] } });
+    await new Promise((resolve) => bad.listen(0, '127.0.0.1', resolve));
+    try {
+      const s = await fullSession();
+      const r = await fetch('http://127.0.0.1:' + bad.address().port + '/v1/account/security/webauthn/step-up/options', { method: 'POST', headers: { authorization: 'Bearer ' + s.token, 'content-type': 'application/json' }, body: '{}' });
+      assert.deepEqual([r.status, (await r.json()).error], [503, 'webauthn_unavailable']);
+    } finally { await new Promise((resolve) => bad.close(resolve)); }
+  });
+
+  it('account reset and deletion erase passkeys', async () => {
+    const s = await fullSession();
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    await store.resetAccount(s.accountId, clock);
+    assert.equal(await store.getWebauthnCredential(a.credentialId), null);
+    const t = await fullSession();
+    const b = createSoftAuthenticator();
+    await register(t, b);
+    await store.deleteAccount(t.accountId, {}, clock);
+    assert.equal(await store.getWebauthnCredential(b.credentialId), null);
+  });
+});
