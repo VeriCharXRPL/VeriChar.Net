@@ -1,5 +1,7 @@
 'use strict';
 
+const { isTestnetSandboxEin, TESTNET_SANDBOX_NOTE } = require('./testnetSandboxEin');
+
 /**
  * The VeriChar Verified checklist a reviewer must complete before a charity application
  * can move to `verified`. Every item comes from the published standard
@@ -180,7 +182,9 @@ function iso(value) {
  * @param {Object<string, { result, evidenceUrl, note?, reviewerId, createdAt }>} input.manualChecks latest per item
  * @param {number} input.nowMs
  */
-function evaluateChecklist({ screening, walletProof, applicationAccount, manualChecks = {}, nowMs }) {
+function evaluateChecklist({ screening, walletProof, applicationAccount, manualChecks = {}, nowMs, ein = null, network = undefined }) {
+  // Testnet-only sandbox EIN: the four automatic registry checks pass on Testnet only.
+  const sandbox = isTestnetSandboxEin(ein, network);
   const screeningAgeDays = screening?.createdAt ? (nowMs - new Date(screening.createdAt).getTime()) / 86_400_000 : null;
   let screeningState = 'ok';
   if (!screening) screeningState = 'screening_required';
@@ -192,6 +196,9 @@ function evaluateChecklist({ screening, walletProof, applicationAccount, manualC
   const items = CHECKLIST.map((item) => {
     const base = { key: item.key, kind: item.kind, label: item.label, standard: item.standard };
     if (item.kind === 'registry') {
+      if (sandbox) {
+        return { ...base, status: 'complete', detail: 'testnet_sandbox', sandboxNote: TESTNET_SANDBOX_NOTE, recordedAt: iso(screening?.createdAt) };
+      }
       if (screeningState !== 'ok') return { ...base, status: 'incomplete', detail: screeningState, recordedAt: iso(screening?.createdAt) };
       const hits = (screening.reasons || []).filter((r) => item.reasons.includes(r));
       return {

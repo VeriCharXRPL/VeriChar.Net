@@ -30,6 +30,7 @@
  */
 
 const { NETWORK } = require('./config');
+const { isTestnetSandboxEin, TESTNET_SANDBOX_NOTE } = require('./testnetSandboxEin');
 const { xamanReturnUrl } = require('./mobileReturn');
 const { CharityBioError, normalizeBio, publicBioView } = require('./charityBio');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
@@ -664,8 +665,19 @@ function createCharityPortalRoutes({
     let registryCheck = null;
     if (typeof applicationStore.getIrsEoBmfRecordByEin === 'function') {
       try {
-        const record = await applicationStore.getIrsEoBmfRecordByEin(ctx.privateData.taxId);
-        registryCheck = { ...record, label: 'Public IRS EO BMF data snapshot. Not an IRS determination letter.' };
+        if (isTestnetSandboxEin(ctx.privateData.taxId, NETWORK)) {
+          registryCheck = {
+            source: 'VeriChar Testnet sandbox',
+            status: 'testnet_sandbox',
+            checkedAt: null,
+            record: null,
+            sandbox: true,
+            label: TESTNET_SANDBOX_NOTE + '. Not an IRS record or determination.',
+          };
+        } else {
+          const record = await applicationStore.getIrsEoBmfRecordByEin(ctx.privateData.taxId);
+          registryCheck = { ...record, label: 'Public IRS EO BMF data snapshot. Not an IRS determination letter.' };
+        }
       } catch {
         registryCheck = null;
       }

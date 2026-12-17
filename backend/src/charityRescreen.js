@@ -17,7 +17,9 @@
  */
 
 const { hashCanonical } = require('./auditMemo');
+const { NETWORK } = require('./config');
 const { decryptPrivateData } = require('./applicationData');
+const { isTestnetSandboxEin, sandboxScreeningDetails } = require('./testnetSandboxEin');
 const { evaluatePublicRegistries } = require('./publicRegistryCheck');
 const { toClassicAddress } = require('./charityPortal');
 
@@ -26,7 +28,14 @@ const SYSTEM_REVIEWER = 'system:rescreen';
 /**
  * @returns {Promise<{ details: object, eoBmfRecord: object|null }>}
  */
-async function screenCharity({ privateData, lookup }) {
+async function screenCharity(options) {
+  const { privateData, lookup } = options;
+  // Omitted network: the server's active network. A passed network (even undefined) is used exactly.
+  const network = Object.hasOwn(options, 'network') ? options.network : NETWORK;
+  // Testnet-only sandbox EIN: passes the automatic registry checks on Testnet only.
+  if (isTestnetSandboxEin(privateData.taxId, network)) {
+    return { eoBmfRecord: null, details: sandboxScreeningDetails() };
+  }
   let registries;
   let eoBmfRecord = null;
   try {
