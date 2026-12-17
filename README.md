@@ -18,6 +18,7 @@ VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XR
 
 - [How it works](#how-it-works)
 - [System architecture](#system-architecture)
+- [VeriChar Services: one shared core](#verichar-services-one-shared-core)
 - [Trust boundaries](#trust-boundaries)
 - [Repository layout](#repository-layout)
 - [API surface](#api-surface)
@@ -44,6 +45,36 @@ VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XR
 **Status.** Testnet only. The donor's own `EscrowCreate`, per-need gift tags, the donor-device release kit, vendor proof and charity confirmation, the charity re-lock, the vendor's release from the vendor page, and the refund sweep are implemented and tested on XRPL Testnet. **No release-condition pool, ever** (migration 009 drops the Stage 5 table; its routes and scope are gone). The rule book in `oracle-rules/` is a draft and is not in force. The separate oracle verification module (`backend/src/oracle.js`) is a fail-closed stub that never approves a release.
 
 ## System architecture
+
+### VeriChar Services: one shared core
+
+VeriChar is the umbrella brand for a family of Services verticals that plug into one reusable platform engine: the single shared zero-custody XRPL Escrow & Proof-of-Delivery Core. Each vertical reuses the same core without moving any repository folders. VeriChar (charitable giving) runs on XRPL Testnet; VeriNow (emergency and disaster relief, including skilled trades such as linemen, debris removal, and emergency construction, plus emergency/temporary housing) and VeriCare (care and medical) are in development.
+
+```mermaid
+flowchart TB
+  subgraph VERTICALS["VeriChar Services"]
+    direction LR
+    VC["<b>VeriChar</b><br/>Charitable Giving<br/>Testnet live"]
+    VN["<b>VeriNow</b><br/>Emergency and Disaster Relief<br/>Skilled trades: linemen, debris removal,<br/>emergency construction<br/>Emergency/temporary housing<br/>in development"]
+    VR["<b>VeriCare</b><br/>Care & Medical<br/>in development"]
+  end
+
+  CORE["<b>Single shared zero-custody XRPL Escrow & Proof-of-Delivery Core</b><br/>PREIMAGE-SHA-256 conditional escrow<br/>Per-need DestinationTag & CancelAfter<br/>Off-ledger 2-of-2 ZK key vault<br/>Xaman signing<br/>Hash-only delivery proof"]
+
+  VC --> CORE
+  VN --> CORE
+  VR --> CORE
+
+  classDef core fill:#0a2540,stroke:#19c37d,stroke-width:2px,color:#ffffff
+  classDef live fill:#0b3a2a,stroke:#19c37d,color:#ffffff
+  classDef dev fill:#0a2540,stroke:#4f8ef7,color:#ffffff
+  class CORE core
+  class VC live
+  class VN,VR dev
+```
+
+Every vertical keeps the same rules: no one holds funds and VeriChar never touches funds, each need keeps its own escrow, gift tag (`DestinationTag`), and refund date (`CancelAfter`), and there is no release-condition pool, ever.
+
 
 ```
                          ┌─────────────────────────────────────────────┐
