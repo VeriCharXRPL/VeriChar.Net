@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { FlatList, Text, View } from 'react-native';
-import type { ApiClient, VendorGift } from '../../api/client.ts';
+import { ApiError, type ApiClient, type VendorGift } from '../../api/client.ts';
 import { Body, Button, Check, Note, Row, Steps, Title, Workspace, short, s as ks } from '../../ui/kit.tsx';
 import { say } from '../../ui/copy.ts';
 import { usePrivateScreen } from '../../platform/privacyScreen.ts';
@@ -57,7 +57,11 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
     try {
       const deliveredAt = new Date(Date.now() - daysAgo * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
       const location = buildLocationBlock({ consentAcceptedAt: consentAt, gps: fix, photoMetadataSha256: photoMeta });
-      const t = await signer.sign({ kind: 'proof', purpose: 'Sign your proof of delivery.', ctx: { screen: 'vendor-proof', id: escrowId }, start: async () => { const r = await api.submitProof(escrowId, { evidence: items, deliveredAt, location }); return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
+      // Brianne's rule: confirm it's you (Face ID / fingerprint or passcode) for EVERY proof. The API
+      // spends one fresh step-up per proof (single use); a stale or spent one is re-checked once.
+      if (!(await signer.confirmItsYou())) { setMsg({ kind: 'warn', text: 'Not sent: confirm it’s you with your fingerprint or passcode first.' }); return; }
+      const submit = () => api.submitProof(escrowId, { evidence: items, deliveredAt, location });
+      const t = await signer.sign({ kind: 'proof', purpose: 'Sign your proof of delivery.', ctx: { screen: 'vendor-proof', id: escrowId }, start: async () => { let r: Awaited<ReturnType<typeof submit>>; try { r = await submit(); } catch (e) { if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou())) throw e; r = await submit(); } return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
       clearPrivate();
       if (t.state === 'done') onSent();
       else setMsg({ kind: 'warn', text: t.state === 'busy' ? 'Signing is busy. Try again in a minute, then send the proof again.' : 'Proof not signed. Start again.' });

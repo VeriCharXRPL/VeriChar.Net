@@ -31,7 +31,10 @@
  * Step-up: when account security is enforced (ACCOUNT_SECURITY_ENFORCED / Mainnet), starting
  * and finishing a CONFIRMATION also need a full account session that re-checked the passcode
  * or second factor within the last 5 minutes (403 step_up_required). Reporting a problem is
- * never blocked by step-up. Nothing here signs, submits,
+ * never blocked by step-up. Starting a VENDOR delivery proof needs the same fresh full vendor
+ * session for the escrow Destination wallet, and the check is SINGLE USE (accountGate.consumeStepUp):
+ * one passcode / second-factor re-check authorizes exactly one proof, so every proof needs a new
+ * fresh vault unlock + re-check (403 step_up_required, singleUse). Nothing here signs, submits,
  * or receives a seed, key, preimage, or fulfillment. The compliance_closed doors in
  * compliance.js are not touched: VeriChar accepts no donation and submits no transaction.
  */
@@ -153,6 +156,26 @@ function createDeliveryRoutes({
   async function charityStepUp(request, response, address) {
     if (!accountGate || !accountGate.enforced) return true;
     return Boolean(await accountGate.requireFullSession(request, response, { role: 'charity', address, fresh: true }));
+  }
+
+  /**
+   * Fresh (stepped-up) vendor account session for a delivery proof, bound to the escrow's
+   * Destination wallet. Returns true when not enforced, the session ctx when it passed, or null
+   * after answering 403. The ctx's step-up is spent with spendVendorStepUp right before the
+   * proof is stored, so one check never covers a second proof.
+   */
+  async function vendorStepUp(request, response, address) {
+    if (!accountGate || !accountGate.enforced) return true;
+    return accountGate.requireFullSession(request, response, { role: 'vendor', address, fresh: true });
+  }
+  async function spendVendorStepUp(response, gate) {
+    if (gate === true) return true;
+    // Fail closed: an enforcing gate without single-use support never lets a proof through.
+    if (!accountGate || typeof accountGate.consumeStepUp !== 'function') {
+      sendJson(response, 503, { error: 'account_security_unavailable' });
+      return false;
+    }
+    return accountGate.consumeStepUp(response, gate);
   }
 
   function ledgerAllowed(response) {
@@ -406,6 +429,8 @@ function createDeliveryRoutes({
     const escrow = await deliveryStore.getEscrow(escrowId);
     if (!escrow) return sendJson(response, 404, { error: 'escrow_not_found' });
     if (escrow.status !== 'funded') return sendJson(response, 409, { error: 'gift_closed', status: escrow.status });
+    const gate = await vendorStepUp(request, response, escrow.destination);
+    if (!gate) return undefined;
     const loaded = await loadNeed(escrow.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     if (loaded.charity.flagged_at) return sendJson(response, 409, { error: 'charity_under_review' });
@@ -460,6 +485,9 @@ function createDeliveryRoutes({
     const requestId = randomUUID();
     const requestSecret = randomBytes(32).toString('hex');
     const expiresAt = new Date(nowMs + delivery.SIGNATURE_REQUEST_TTL_SECONDS * 1000).toISOString();
+    // Spend the vendor's fresh check last, after every validation, so a refused request does
+    // not burn it, and right before the proof is stored, so a replay can never store a second.
+    if (!(await spendVendorStepUp(response, gate))) return undefined;
     let created = null;
     try {
       await deliveryStore.createProof({

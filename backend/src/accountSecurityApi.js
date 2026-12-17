@@ -81,6 +81,19 @@
  * their SHA-256 is stored. Other routes (charity portal key registration and charity half,
  * Xaman key registration) take the same token in the X-VeriChar-Account-Session header when
  * ACCOUNT_SECURITY_ENFORCED=true (requireFullSession below).
+ *
+ * Passkeys, verified on the server (webauthn.js, migration 024). Full session required; the raw WebAuthn
+ * response fields (clientDataJSON, authenticatorData, attestationObject, userHandle) are accepted ONLY at
+ * credential.response.* on these routes; every other forbidden field is still refused:
+ *   POST /v1/account/security/webauthn/register/options   (fresh step-up) -> { challengeId, publicKey }
+ *   POST /v1/account/security/webauthn/register/verify    { challengeId, credential, label? } -> 201 { credential }
+ *   GET  /v1/account/security/webauthn/credentials        -> { credentials } (public metadata only)
+ *   POST /v1/account/security/webauthn/credentials/revoke { credentialId } (fresh step-up)
+ *   POST /v1/account/security/webauthn/step-up/options    -> { challengeId, publicKey } (allowCredentials)
+ *   POST /v1/account/security/webauthn/step-up/verify     { challengeId, credential } -> { steppedUp: true }
+ *        One fingerprint / Face ID tap records the same step-up (account_sessions.stepped_up_at) as a passcode or
+ *        2-step re-check, so it satisfies the charity confirmation and the vendor's single-use delivery proof.
+ *        Challenges: 32 random bytes, 2 minutes, bound to account + session + purpose, deleted by the first attempt.
  */
 
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
@@ -92,10 +105,15 @@ const partyKeys = require('./partyKeys');
 const { canonicalize } = require('./releaseKit');
 const { createSlidingWindow } = require('./securityHeaders');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
+const wa = require('./webauthn');
 
 const SESSION_TTL_MS = 30 * 60_000;
 const STEP_UP_TTL_MS = 5 * 60_000;
 const CHALLENGE_TTL_MS = 5 * 60_000;
+const WEBAUTHN_CHALLENGE_TTL_MS = 2 * 60_000;
+const MAX_PASSKEYS = 10;
+// The only places a raw WebAuthn response may appear (passkey routes only).
+const WEBAUTHN_RESPONSE_PATHS = new Set(['credential.response.clientDataJSON', 'credential.response.authenticatorData', 'credential.response.attestationObject', 'credential.response.userHandle']);
 const OTP_SENDS_PER_WINDOW = 3;
 const OTP_WINDOW_MS = 10 * 60_000;
 const SIGNIN_MEMO_TYPE = 'verichar/account-signin';
@@ -123,6 +141,9 @@ function createAccountSecurityRoutes({
   production = false,
   // Mobile push devices (mobilePushStore.js, M3): stopped with the session / account security that registered them.
   pushDevices = null,
+  // WebAuthn relying party: { rpId, origins, allowLocalhost }. Default: rpId = domain, origins https://domain and
+  // https://www.domain. localhost only when allowLocalhost and neither production nor Mainnet. Invalid: 503.
+  webauthn = null,
 }) {
   const limiter = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
   const secretKey = () => sec.deriveAccountSecurityKey(applicationDataKey);
@@ -224,6 +245,21 @@ function createAccountSecurityRoutes({
     if (!ctx.account.address) { err(response, 'wallet_link_required', 403, { note: 'Link your account first (Account & Privacy Settings).' }); return null; }
     return ctx;
   }
+  /**
+   * Single-use step-up (vendor delivery proofs, Brianne's "every time" rule): after
+   * requireFullSession({ fresh: true }) passed, spend this session's fresh check atomically so
+   * one passcode / second-factor re-check authorizes exactly ONE action. Only the first caller
+   * wins (compare-and-clear on steppedUpAt); a replay, a parallel request, or a check older than
+   * STEP_UP_TTL_MS gets 403 step_up_required. Returns true, or false after answering.
+   */
+  async function consumeStepUp(response, ctx) {
+    const at = ctx && ctx.session ? ctx.session.steppedUpAt : null;
+    if (!at || !stepUpFresh(ctx.session) || !(await store.consumeStepUp(ctx.tokenHash, at))) {
+      err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, singleUse: true, note: 'Each delivery proof needs its own check: unlock with Face ID / fingerprint or your passcode, re-check your passcode or 2-step code, then try again.' });
+      return false;
+    }
+    return true;
+  }
   /** A full session that proved the passcode or a second factor within STEP_UP_TTL_MS. */
   function stepUpFresh(session) {
     const at = session && session.steppedUpAt ? Date.parse(session.steppedUpAt) : NaN;
@@ -261,6 +297,8 @@ function createAccountSecurityRoutes({
       },
       vault: vault ? { present: true, vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt,
         keyId: vault.record.publicKeys.keyId, passkeys: vault.record.slots.filter((s) => s.kind === 'webauthn_prf').length } : { present: false },
+      // Server-verified passkeys (one-tap step-up): public metadata only. available=false: the server's WebAuthn config is unusable.
+      webauthn: { available: Boolean(webauthnConfig(null)), credentials: (await store.listWebauthnCredentials(account.id)).map((c) => ({ credentialId: c.credentialId, label: c.label || null })) },
       zeroKnowledge: 'VeriChar stores only ciphertext, a scrypt hash of a passcode-derived verifier, and public key metadata. It never receives your passcode, your keys, or biometric data.',
     };
   }
@@ -868,6 +906,148 @@ function createAccountSecurityRoutes({
     return sendJson(response, current ? 200 : 201, { vaultVersion: out.vault.vaultVersion, keyVersion: out.vault.keyVersion, updatedAt: out.vault.updatedAt, keyId: record.publicKeys.keyId });
   }
 
+  // ---------- passkeys: server-side WebAuthn step-up ----------
+  let webauthnConfigCache = null;
+  /** The validated relying-party config, or null after answering 503 webauthn_unavailable (fail closed). */
+  function webauthnConfig(response) {
+    if (webauthnConfigCache) return webauthnConfigCache;
+    try {
+      const w = webauthn || {};
+      webauthnConfigCache = wa.normalizeConfig({
+        rpId: w.rpId || domain,
+        origins: w.origins || ['https://' + domain, 'https://www.' + domain],
+        allowLocalhost: Boolean(w.allowLocalhost) && !production && NETWORK !== 'mainnet',
+      });
+      return webauthnConfigCache;
+    } catch {
+      if (response) err(response, 'webauthn_unavailable', 503);
+      return null;
+    }
+  }
+  /** Like readSafeBody, but the raw WebAuthn response fields are allowed at credential.response.* only. */
+  async function readWebauthnBody(request, response, allowed) {
+    const body = await readBody(request);
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) { err(response, 'invalid_json'); return null; }
+    const found = sec.findForbiddenFields(body).filter((f) => !WEBAUTHN_RESPONSE_PATHS.has(f));
+    if (found.length) { err(response, 'forbidden_field', 400, { fields: found, note: 'VeriChar never receives passcodes, private keys, seeds, vault keys, PRF outputs or biometric data.' }); return null; }
+    if (!onlyFields(body, allowed)) { err(response, 'unknown_field'); return null; }
+    if (body.credential !== undefined && (!body.credential || typeof body.credential !== 'object' || Array.isArray(body.credential)
+      || !onlyFields(body.credential, ['id', 'rawId', 'type', 'response', 'authenticatorAttachment', 'clientExtensionResults'])
+      || (body.credential.clientExtensionResults !== undefined && (typeof body.credential.clientExtensionResults !== 'object' || body.credential.clientExtensionResults === null || Object.keys(body.credential.clientExtensionResults).length > 0)))) {
+      // clientExtensionResults must be empty: a PRF result never leaves the device.
+      err(response, 'unknown_field'); return null;
+    }
+    return body;
+  }
+  const webauthnUserId = (accountId) => createHash('sha256').update('verichar/webauthn-user/v1:' + accountId).digest().subarray(0, 16).toString('base64url');
+  const presentPasskey = (c) => ({ credentialId: c.credentialId, algorithm: c.algorithm === wa.ALG_ES256 ? 'ES256' : 'RS256', label: c.label || null,
+    transports: c.transports || [], backedUp: Boolean(c.backedUp), createdAt: c.createdAt, lastUsedAt: c.lastUsedAt || null });
+  async function issueWebauthnChallenge(ctx, purpose) {
+    const nowMs = now();
+    await store.pruneWebauthnChallenges(nowMs);
+    const challenge = randomBytes(32);
+    const challengeId = randomUUID();
+    await store.createWebauthnChallenge({ id: challengeId, accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose, challengeHash: sha256(challenge), createdAt: nowMs, expiresAt: nowMs + WEBAUTHN_CHALLENGE_TTL_MS });
+    return { challengeId, challenge: challenge.toString('base64url') };
+  }
+  /** Single use: the first verification attempt deletes the challenge, valid or not. Returns its hash (Buffer) or null. */
+  async function takeWebauthnChallenge(ctx, challengeId, purpose) {
+    if (typeof challengeId !== 'string' || !UUID_RE.test(challengeId)) return null;
+    const c = await store.consumeWebauthnChallenge(challengeId.toLowerCase(), { accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose }, now());
+    return c ? Buffer.from(c.challengeHash, 'hex') : null;
+  }
+  const stepUpNeeded = (response) => err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
+
+  async function handlePasskeyRegisterOptions(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, [])) return err(response, 'unknown_field');
+    // Adding a factor that can step up needs a fresh check, so a stolen session token alone cannot add one.
+    if (!stepUpFresh(ctx.session)) return stepUpNeeded(response);
+    const cfg = webauthnConfig(response); if (!cfg) return;
+    if (!limiter.hit('wa-register:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
+    const existing = await store.listWebauthnCredentials(ctx.account.id);
+    if (existing.length >= MAX_PASSKEYS) return err(response, 'too_many_passkeys', 409, { max: MAX_PASSKEYS });
+    const { challengeId, challenge } = await issueWebauthnChallenge(ctx, 'register');
+    const name = 'VeriChar ' + ctx.account.role;
+    return sendJson(response, 200, { challengeId, publicKey: {
+      challenge, rp: { id: cfg.rpId, name: cfg.rpName }, user: { id: webauthnUserId(ctx.account.id), name, displayName: name },
+      pubKeyCredParams: wa.SUPPORTED_ALGS.map((alg) => ({ type: 'public-key', alg })), timeout: WEBAUTHN_CHALLENGE_TTL_MS, attestation: 'none',
+      authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' },
+      excludeCredentials: existing.map((c) => ({ type: 'public-key', id: c.credentialId, transports: c.transports || [] })),
+    } });
+  }
+  async function handlePasskeyRegisterVerify(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readWebauthnBody(request, response, ['challengeId', 'credential', 'label']); if (!body) return;
+    const cfg = webauthnConfig(response); if (!cfg) return;
+    if (!limiter.hit('wa-register-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
+    const challengeHash = await takeWebauthnChallenge(ctx, body.challengeId, 'register');
+    if (!challengeHash) return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Start again.' });
+    let label = null;
+    if (body.label !== undefined && body.label !== null) {
+      if (typeof body.label !== 'string') return err(response, 'invalid_label');
+      label = body.label.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64) || null;
+    }
+    let rec;
+    try { rec = wa.verifyRegistration(body.credential, { challengeHash, config: cfg }); } catch (e) {
+      if (e instanceof wa.WebAuthnError) return err(response, 'passkey_registration_failed', 400, { reason: e.reason });
+      throw e;
+    }
+    const out = await store.addWebauthnCredential({ ...rec, accountId: ctx.account.id, label }, { maxPerAccount: MAX_PASSKEYS }, now());
+    if (out.conflict) return err(response, out.conflict, 409);
+    return sendJson(response, 201, { credential: presentPasskey(out.credential) });
+  }
+  async function handlePasskeyList(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    return sendJson(response, 200, { credentials: (await store.listWebauthnCredentials(ctx.account.id)).map(presentPasskey) });
+  }
+  async function handlePasskeyRevoke(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['credentialId']) || typeof body.credentialId !== 'string') return err(response, 'unknown_field');
+    if (!stepUpFresh(ctx.session)) return stepUpNeeded(response);
+    if (!(await store.revokeWebauthnCredential(ctx.account.id, body.credentialId, now()))) return err(response, 'passkey_not_found', 404);
+    return sendJson(response, 200, { revoked: true });
+  }
+  async function handlePasskeyStepUpOptions(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, [])) return err(response, 'unknown_field');
+    const cfg = webauthnConfig(response); if (!cfg) return;
+    if (!limiter.hit('wa-step-up:' + ctx.account.id, 20).allowed) return err(response, 'rate_limited', 429);
+    const creds = await store.listWebauthnCredentials(ctx.account.id);
+    if (!creds.length) return err(response, 'no_passkey_registered', 409, { note: 'Add a passkey in Account & Privacy Settings, or confirm with your passcode or a 2-step code.' });
+    const { challengeId, challenge } = await issueWebauthnChallenge(ctx, 'step_up');
+    return sendJson(response, 200, { challengeId, publicKey: {
+      challenge, rpId: cfg.rpId, timeout: WEBAUTHN_CHALLENGE_TTL_MS, userVerification: 'required',
+      allowCredentials: creds.map((c) => ({ type: 'public-key', id: c.credentialId, transports: c.transports || [] })),
+    } });
+  }
+  async function handlePasskeyStepUpVerify(request, response) {
+    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const body = await readWebauthnBody(request, response, ['challengeId', 'credential']); if (!body) return;
+    const cfg = webauthnConfig(response); if (!cfg) return;
+    if (!limiter.hit('wa-step-up-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
+    const challengeHash = await takeWebauthnChallenge(ctx, body.challengeId, 'step_up');
+    if (!challengeHash) return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
+    const failed = (reason) => err(response, 'passkey_verification_failed', 403, { reason });
+    const credId = body.credential && typeof body.credential.id === 'string' && /^[A-Za-z0-9_-]{22,1364}$/.test(body.credential.id) ? body.credential.id : null;
+    const stored = credId ? await store.getWebauthnCredential(credId) : null;
+    // Another account's passkey, a revoked one, or an unknown id: the same answer.
+    if (!stored || stored.accountId !== ctx.account.id || stored.revokedAt) return failed('unknown_credential');
+    let out;
+    try { out = wa.verifyAssertion(body.credential, { challengeHash, config: cfg, stored }); } catch (e) {
+      if (e instanceof wa.WebAuthnError) return failed(e.reason);
+      throw e;
+    }
+    // Compare-and-set: two parallel assertions with the same counter cannot both pass.
+    const nowMs = now();
+    if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: ctx.account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) return failed('counter_conflict');
+    await store.updateSession(ctx.tokenHash, { steppedUpAt: nowMs });
+    return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000 });
+  }
+
   async function handleLogout(request, response) {
     const token = bearer(request);
     if (token) { await store.revokeSession(sha256(token), now()); await stopPush('session', sha256(token), 'logout'); }
@@ -896,6 +1076,12 @@ function createAccountSecurityRoutes({
     'POST /v1/account/reset/challenge': (q, r) => handleChallenge(q, r, 'reset'),
     'POST /v1/account/reset/finish': handleResetFinish,
     'POST /v1/account/session/logout': handleLogout,
+    'POST /v1/account/security/webauthn/register/options': handlePasskeyRegisterOptions,
+    'POST /v1/account/security/webauthn/register/verify': handlePasskeyRegisterVerify,
+    'GET /v1/account/security/webauthn/credentials': handlePasskeyList,
+    'POST /v1/account/security/webauthn/credentials/revoke': handlePasskeyRevoke,
+    'POST /v1/account/security/webauthn/step-up/options': handlePasskeyStepUpOptions,
+    'POST /v1/account/security/webauthn/step-up/verify': handlePasskeyStepUpVerify,
     'POST /v1/account/contact/start': handleContactStart,
     'POST /v1/account/contact/finish': handleContactFinish,
     'POST /v1/account/contact/attach/start': handleAttachStart,
@@ -927,6 +1113,7 @@ function createAccountSecurityRoutes({
     return true;
   }
   handleAccount.requireFullSession = requireFullSession;
+  handleAccount.consumeStepUp = consumeStepUp;
   handleAccount.requireSession = requireSession;
   handleAccount.requireRoleSession = requireRoleSession;
   handleAccount.production = production;
