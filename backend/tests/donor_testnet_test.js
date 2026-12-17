@@ -6,7 +6,7 @@
  *   RUN_LIVE_TESTNET=1 node --test tests/donor_testnet_test.js
  * Optional: DONOR_E2E_REPORT=/path/report.json writes the transaction hashes.
  *
- * The donor's wallet is simulated by signing locally with a Testnet key held only by this
+ * The test signs locally as the donor's wallet, using a Testnet key held only by this
  * test; the API never sees it. The API prepares unsigned transactions only.
  *
  * 0. Own oracle (Q1, rule book R10/R35): for each need, the vendor and the charity each make
