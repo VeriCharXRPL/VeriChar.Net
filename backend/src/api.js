@@ -379,6 +379,15 @@ function defaultCareGate(getPool, careStore, nppesClient, now) {
   });
 }
 
+function webauthnConfigFromEnv(env) {
+  if (!env.WEBAUTHN_RP_ID && !env.WEBAUTHN_ORIGINS) return null;
+  return {
+    rpId: env.WEBAUTHN_RP_ID || 'verichar.net',
+    origins: String(env.WEBAUTHN_ORIGINS || 'https://verichar.net,https://www.verichar.net').split(',').map((o) => o.trim()).filter(Boolean),
+    allowLocalhost: env.WEBAUTHN_ALLOW_LOCALHOST === 'true',
+  };
+}
+
 function createApiServer({
   tokenRecords = API_TOKENS,
   corsOrigins = API_CORS_ORIGINS,
@@ -422,6 +431,10 @@ function createApiServer({
   // Mandatory passcode + 2FA on browser key / release steps: on when ACCOUNT_SECURITY_ENFORCED=true
   // (render.yaml pins it) and always on Mainnet.
   accountSecurityEnforced = process.env.ACCOUNT_SECURITY_ENFORCED === 'true' || NETWORK === 'mainnet',
+  // Passkey relying party for server-side WebAuthn step-up (accountSecurityApi.js): WEBAUTHN_RP_ID and
+  // WEBAUTHN_ORIGINS (comma-separated exact origins). Unset: rpId verichar.net, https://verichar.net and
+  // https://www.verichar.net. WEBAUTHN_ALLOW_LOCALHOST=true allows http://localhost only off Mainnet and off production.
+  webauthnConfig = webauthnConfigFromEnv(process.env),
   screeningGate = createDefaultScreeningGate({
     env: process.env, network: NETWORK, getPool: typeof reviewStore.getPool === 'function' ? () => reviewStore.getPool() : null,
     getRegistryStatus, createRegistryLookup,
@@ -451,6 +464,7 @@ function createApiServer({
   const handleAccount = createAccountSecurityRoutes({
     sendJson, readBody, store: accountSecurityStore, applicationDataKey: accountDataKey, emailSender, smsSender, xamanClient, now, pushDevices: mobilePushStore,
     production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+    webauthn: webauthnConfig,
   });
   const pushNotifier = createMobilePushNotifier({ store: mobilePushStore, accountStore: accountSecurityStore, env: mobilePushEnv, network: NETWORK, now });
   const handleMobile = createMobilePushRoutes({
@@ -490,7 +504,7 @@ function createApiServer({
     vendorTrust,
     vendorPortalUrl: siblingPortalUrl(portalUrl, 'vendor'),
     charityPortalUrl: portalUrl,
-    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession },
+    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, consumeStepUp: handleAccount.consumeStepUp },
     pushNotifier,
   });
   const handleDonor = createDonorRoutes({
