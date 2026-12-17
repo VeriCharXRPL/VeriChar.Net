@@ -74,7 +74,8 @@ const PAGES = [
   { file: 'terms.html', paths: ['/terms', '/terms.html', '/terms/*'] },
   { file: 'hurdles.html', paths: ['/hurdles', '/hurdles.html', '/hurdles/*'] },
   { file: 'verichar-whitepaper.html', paths: ['/verichar-whitepaper.html', '/whitepaper/*'] },
-  { file: '404.html', paths: ['/404.html'] },
+  // /404 and /404/ (no .html) also serve 404.html on Render; header rules match the requested path.
+  { file: '404.html', paths: ['/404', '/404.html', '/404/*'] },
 ];
 
 /** First-party scripts pinned with SRI: page src -> source file. */
