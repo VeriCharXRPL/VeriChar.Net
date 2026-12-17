@@ -633,7 +633,7 @@ details.guidebox[open]{padding-bottom:12px}
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-c8z/LXbINX3F7YGC3r0L/lJ/6SUid4XEPFbU8QfrXFqPysJyLfuc2qdyOWk8maIh"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-DnNEiKH4Bto+uvIGhsGJIQzLiqiXwItJgKYRv9ugyycv+hoOpcTRCbTJOI1k0YqE"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -673,6 +673,7 @@ details.guidebox[open]{padding-bottom:12px}
     location_privacy_unavailable: 'Location privacy protection is unavailable right now, so nothing was saved. Please try again later.',
     account_security_required: 'Set up your account security first: open Account & Privacy Settings (/account), set your passcode, turn on 2-step verification, and unlock. Then try again in this tab.',
     second_factor_required: 'Finish 2-step verification in Account & Privacy Settings (/account), then try again.',
+    step_up_required: 'For your safety, each delivery proof needs its own check: confirm it’s you with your passcode or 2-step code, then send.',
     account_mismatch: 'Your Account & Privacy Settings session is for a different wallet or role. Sign in there with this wallet.',
     key_statement_invalid: 'The release key must be signed by your wallet. Confirm the request in Xaman.',
     screening_unavailable: 'Paused while sanctions screening data is unavailable. Please try again later.',
@@ -834,6 +835,18 @@ details.guidebox[open]{padding-bottom:12px}
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
       const res = await fetch(API + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + s.token }, signal: ctl.signal, credentials: 'omit' });
+      let data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      return { ok: res.ok, status: res.status, body: data };
+    } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(timer); }
+  }
+  async function acctPost(path, body) {
+    const s = accountSessionInfo();
+    if (!s) return { ok: false, status: 401, body: { error: 'account_session_required' } };
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const res = await fetch(API + path, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + s.token }, body: JSON.stringify(body), signal: ctl.signal, credentials: 'omit' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
@@ -1270,8 +1283,96 @@ details.guidebox[open]{padding-bottom:12px}
   renderDropoff();
 
 
+  /** Server-side re-check of the passcode (same as charity.html): only the HKDF authVerifier is sent. Returns null or a message. */
+  async function passcodeRecheck(passcode) {
+    const k = await acctGet('/v1/account/passcode/kdf');
+    if (!k.ok || !k.body || !k.body.kdf) return errorText(k.body, k.status);
+    let authVerifier;
+    try { ({ authVerifier } = await Vault.deriveSecrets(passcode, k.body.kdf)); } catch (e) { return 'That passcode did not open your vault. Try again.'; }
+    const r = await acctPost('/v1/account/passcode/verify', { authVerifier });
+    return r.ok ? null : errorText(r.body, r.status);
+  }
+  /** Is this session's step-up still fresh (and unspent)? Older APIs don't report it: treat as fresh. */
+  async function stepUpFresh() {
+    const r = await acctGet('/v1/account/security');
+    return !(r.ok && r.body && r.body.session && r.body.session.stepUpFresh === false);
+  }
+  /**
+   * ONE Face ID / fingerprint tap for a step-up: VeriChar's one-time challenge and the vault's PRF ride the
+   * same navigator.credentials.get(). The vault opens on this device and VeriChar verifies the signed WebAuthn
+   * assertion (a fresh step-up, single use for a proof). Only the standard assertion is sent: never the PRF
+   * output, never anything biometric (BIPA). Returns { opened, steppedUp }, or null when this account has no
+   * passkey registered with VeriChar (or the server check is unavailable): the old unlock + re-check path.
+   */
+  async function passkeyOneTap(vault) {
+    const o = await acctPost('/v1/account/security/webauthn/step-up/options', {});
+    if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return null;
+    let r;
+    try {
+      r = await Vault.passkeyStepUp(vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id, server: o.body.publicKey });
+    } catch (e) {
+      if (e && e.message === 'no_server_passkey') return null;
+      throw e;
+    }
+    const ok = await acctPost('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: r.assertion });
+    return { opened: { payload: r.payload, dek: r.dek }, steppedUp: Boolean(ok.ok && ok.body && ok.body.steppedUp) };
+  }
+  /**
+   * Re-check it's you on the server: passcode, or a 2-step code (same as charity.html). Shown after
+   * Face ID / fingerprint opened the vault, and when the API answers step_up_required (each proof
+   * spends one check). Resolves true when done.
+   */
+  function reCheck(box, why) {
+    return new Promise((resolve) => {
+      const sf = (vaultInfo && vaultInfo.secondFactor) || {};
+      const methods = [sf.totp && ['totp', 'Authenticator app'], sf.email && ['email', 'Email code'], sf.sms && ['sms', 'Text message code'], ['recovery', 'Recovery code']].filter(Boolean);
+      box.innerHTML = '<div class="msg warn"><form data-reform novalidate><b>' + esc(why || 'Confirm it’s you again.') + '</b>'
+        + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" data-repass autocomplete="current-password"></label>'
+        + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Continue with passcode</button><button class="btn sm" type="button" data-recancel>Cancel</button></div>'
+        + '<details style="margin-top:8px"><summary class="note" style="cursor:pointer;min-height:44px;display:inline-flex;align-items:center">Use a 2-step code instead</summary>'
+        + '<label class="f">How<select data-remethod>' + methods.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('') + '</select></label>'
+        + '<label class="f">Code<input data-recode inputmode="numeric" autocomplete="one-time-code" maxlength="20"></label>'
+        + '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-resend>Send me a code</button><button class="btn sm gold" type="button" data-recodego>Continue with code</button></div></details>'
+        + '<div data-remsg aria-live="polite"></div></form></div>';
+      const q = (sel) => box.querySelector(sel);
+      const msg = q('[data-remsg]');
+      let challengeId = null; let done = false;
+      const finish = (ok) => { if (done) return; done = true; box.innerHTML = ''; resolve(ok); };
+      q('[data-reform]').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const p = q('[data-repass]').value;
+        if (!p) return showMsg(msg, 'err', 'Enter your passcode.');
+        showMsg(msg, 'warn', 'Checking…');
+        const problem = await passcodeRecheck(p);
+        q('[data-repass]').value = '';
+        return problem ? showMsg(msg, 'err', problem) : finish(true);
+      });
+      q('[data-recancel]').addEventListener('click', () => finish(false));
+      q('[data-resend]').addEventListener('click', async () => {
+        const method = q('[data-remethod]').value;
+        if (method !== 'email' && method !== 'sms') return showMsg(msg, 'warn', 'Open your authenticator app, or use a recovery code.');
+        const r = await acctPost('/v1/account/2fa/send', { method });
+        if (!r.ok) return showMsg(msg, 'err', errorText(r.body, r.status));
+        challengeId = r.body.challengeId;
+        return showMsg(msg, 'ok', 'Code sent to ' + r.body.sentTo + '.');
+      });
+      q('[data-recodego]').addEventListener('click', async () => {
+        const method = q('[data-remethod]').value;
+        const body = { method, code: q('[data-recode]').value.trim() };
+        if (!body.code) return showMsg(msg, 'err', 'Enter the code.');
+        if (method === 'email' || method === 'sms') body.challengeId = challengeId;
+        const r = await acctPost('/v1/account/2fa/verify', body);
+        if (!r.ok) return showMsg(msg, 'err', errorText(r.body, r.status));
+        return finish(true);
+      });
+      q('[data-repass]').focus();
+    });
+  }
+
   // Brianne's rule: the vendor confirms each delivery with a fresh vault unlock (passkey or
-  // vault passcode). The vault is locked first, so an earlier unlock is never reused.
+  // vault passcode). The vault is locked first, so an earlier unlock is never reused. VeriChar
+  // also records a fresh server-side check (passcode, or a 2-step code after Face ID /
+  // fingerprint); the API spends it on this one proof (single use), so it never covers another.
   function freshVaultUnlock() {
     return new Promise((resolve) => {
       (async () => {
@@ -1302,7 +1403,9 @@ details.guidebox[open]{padding-bottom:12px}
           if (!s || !v.ok || !v.body || !v.body.vault) return showMsg(msg, 'err', v.status === 401 || !s ? VAULT_ENDED : errorText(v.body, v.status));
           let opened;
           try {
-            opened = how === 'passkey'
+            // A passkey registered with VeriChar: one tap opens the vault AND records the server step-up.
+            const tap = how === 'passkey' ? await passkeyOneTap(v.body.vault) : null;
+            opened = tap ? tap.opened : how === 'passkey'
               ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
               : await Vault.unlockWithPasscode(v.body.vault, passcode, { accountId: vaultInfo.account.id });
           } catch (e) {
@@ -1313,6 +1416,19 @@ details.guidebox[open]{padding-bottom:12px}
           vaultNote = null;
           clearTimeout(vaultLockTimer);
           vaultLockTimer = setTimeout(() => lockVault(VAULT_ENDED), Math.max(0, Date.parse(s.expiresAt) - Date.now()));
+          if (how === 'passcode') {
+            // The same passcode, re-checked on the server (only its HKDF authVerifier is sent).
+            const again = await passcodeRecheck(passcode);
+            if (again) return showMsg(msg, 'err', again);
+          } else if (!(await stepUpFresh())) {
+            // Face ID / fingerprint stays on this device (BIPA): VeriChar also needs a fresh check.
+            done = true;
+            pass.value = '';
+            const ok = await reCheck(box, 'Face ID / fingerprint worked. One more step: your passcode or a 2-step code.');
+            box.innerHTML = '';
+            resolve(ok);
+            return undefined;
+          }
           return finish(true);
         };
         box.querySelector('[data-pf]').addEventListener('submit', (ev) => { ev.preventDefault(); attempt('passcode'); });
@@ -1350,7 +1466,13 @@ details.guidebox[open]{padding-bottom:12px}
       gps: { latitude: liveGps.latitude, longitude: liveGps.longitude, accuracyMeters: liveGps.accuracyMeters, capturedAt: liveGps.capturedAt },
       photoMetadataSha256: livePhoto.metaSha256,
     };
-    const r = await api(`/v1/deliveries/escrows/${gift.escrow.id}/proofs`, { method: 'POST', body: { evidence, deliveredAt: when.toISOString(), location: locationBody } });
+    const sendProof = () => api(`/v1/deliveries/escrows/${gift.escrow.id}/proofs`, { method: 'POST', body: { evidence, deliveredAt: when.toISOString(), location: locationBody } });
+    let r = await sendProof();
+    // The API spends one fresh check per proof (single use). If it was stale or already spent,
+    // re-check once and send again; never more than one retry.
+    if (!r.ok && r.body && r.body.error === 'step_up_required') {
+      if (await reCheck($('#proofStep'), ERRORS.step_up_required)) r = await sendProof();
+    }
     renderDropoff();
     if (!r.ok) return showMsg($('#proofMsg'), 'err', errorText(r.body, r.status));
     showMsg($('#proofMsg'), '', '');

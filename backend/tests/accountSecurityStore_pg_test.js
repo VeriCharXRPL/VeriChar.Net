@@ -24,7 +24,7 @@ const URL_ENV = process.env.CHARITY_PORTAL_TEST_DATABASE_URL;
 const skip = !URL_ENV && 'set CHARITY_PORTAL_TEST_DATABASE_URL';
 const ADDRESS = 'rH1K1fcekQYN6ncdcayNY2WjHfGsB7f7ee';
 
-describe('account security store on Postgres (migrations 012, 013, 014)', { skip }, () => {
+describe('account security store on Postgres (migrations 012, 013, 014, 024)', { skip }, () => {
   let admin; let pool; let schema; let store;
   before(async () => {
     schema = 'vc_acct_test_' + randomBytes(6).toString('hex');
@@ -82,12 +82,55 @@ describe('account security store on Postgres (migrations 012, 013, 014)', { skip
     assert.equal((await store.getSession(tokenHash)).steppedUpAt, new Date(now).toISOString());
     await store.updateSession(tokenHash, { passcodeOk: true });
     assert.equal((await store.getSession(tokenHash)).steppedUpAt, new Date(now).toISOString());
+    // Single-use step-up (vendor delivery proofs): compare-and-clear, only the first caller wins.
+    assert.equal(await store.consumeStepUp(tokenHash, now - 1000), false, 'an older check is not this one');
+    const spent = await Promise.all([1, 2, 3].map(() => store.consumeStepUp(tokenHash, new Date(now).toISOString())));
+    assert.equal(spent.filter(Boolean).length, 1, 'parallel spends: exactly one wins');
+    assert.equal((await store.getSession(tokenHash)).steppedUpAt, null);
+    assert.equal(await store.consumeStepUp(tokenHash, now), false, 'replay');
+    await store.updateSession(tokenHash, { steppedUpAt: now + 1 });
     await store.revokeSession(tokenHash, now);
+    assert.equal(await store.consumeStepUp(tokenHash, now + 1), false, 'a revoked session never spends');
     assert.ok((await store.getSession(tokenHash)).revokedAt);
     const id = randomUUID();
     await store.createOtp({ id, accountId: account.id, method: 'email', purpose: 'enroll', codeHash: 'b'.repeat(64), createdAt: now, expiresAt: now + sec.OTP_TTL_MS, destinationEnc: null, destinationHash: 'c'.repeat(64) });
     assert.equal(await store.countOtpsSince(account.id, 'email', now - 1000), 1);
     await assert.rejects(pool.query("UPDATE account_otp_challenges SET code_hash = '123456' WHERE id = $1", [id]), /check constraint/);
+  });
+
+  it('passkeys (migration 024): public keys only, single-use bound challenges, counter compare-and-set, cap, revoke, reset wipes', async () => {
+    const now = Date.now();
+    const account = await store.createAccount({ id: randomUUID(), role: 'vendor', address: ADDRESS }, now);
+    const tokenHash = 'e'.repeat(64);
+    await store.createSession({ tokenHash, accountId: account.id, passcodeOk: true, secondFactorOk: true, expiresAt: now + 60_000 });
+    const ch = { id: randomUUID(), accountId: account.id, tokenHash, purpose: 'step_up', challengeHash: 'f'.repeat(64), createdAt: now, expiresAt: now + 120_000 };
+    await store.createWebauthnChallenge(ch);
+    assert.equal(await store.consumeWebauthnChallenge(ch.id, { accountId: account.id, tokenHash, purpose: 'register' }, now), null, 'wrong purpose');
+    assert.equal(await store.consumeWebauthnChallenge(ch.id, { accountId: account.id, tokenHash: 'd'.repeat(64), purpose: 'step_up' }, now), null, 'wrong session');
+    const got = await Promise.all([1, 2, 3].map(() => store.consumeWebauthnChallenge(ch.id, { accountId: account.id, tokenHash, purpose: 'step_up' }, now)));
+    assert.equal(got.filter(Boolean).length, 1, 'only the first caller wins');
+    const old = { ...ch, id: randomUUID() };
+    await store.createWebauthnChallenge(old);
+    assert.equal(await store.consumeWebauthnChallenge(old.id, { accountId: account.id, tokenHash, purpose: 'step_up' }, now + 121_000), null, 'expired');
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM account_webauthn_challenges WHERE id = $1', [old.id])).rows[0].n, 0, 'an expired attempt deletes it too');
+    await assert.rejects(store.createWebauthnChallenge({ ...ch, id: randomUUID(), expiresAt: now + 10 * 60_000 }), /check constraint/);
+    const spki = Buffer.alloc(91, 1).toString('base64url');
+    const cred = { credentialId: Buffer.alloc(32, 2).toString('base64url'), accountId: account.id, publicKeySpki: spki, algorithm: -7, signCount: 0, aaguid: '0'.repeat(32), transports: ['internal'], backupEligible: true, backedUp: true, label: 'Phone' };
+    assert.ok((await store.addWebauthnCredential(cred, { maxPerAccount: 2 }, now)).credential);
+    assert.equal((await store.addWebauthnCredential(cred, { maxPerAccount: 2 }, now)).conflict, 'credential_exists');
+    assert.ok((await store.addWebauthnCredential({ ...cred, credentialId: Buffer.alloc(32, 3).toString('base64url') }, { maxPerAccount: 2 }, now)).credential);
+    assert.equal((await store.addWebauthnCredential({ ...cred, credentialId: Buffer.alloc(32, 4).toString('base64url') }, { maxPerAccount: 2 }, now)).conflict, 'too_many_passkeys');
+    const cas = await Promise.all([1, 2].map(() => store.updateWebauthnCounter(cred.credentialId, { accountId: account.id, expected: 0, next: 1, backedUp: true }, now)));
+    assert.deepEqual(cas.filter(Boolean).length, 1, 'counter compare-and-set');
+    assert.equal((await store.getWebauthnCredential(cred.credentialId)).signCount, 1);
+    assert.equal(await store.revokeWebauthnCredential(account.id, cred.credentialId, now), true);
+    assert.equal(await store.updateWebauthnCounter(cred.credentialId, { accountId: account.id, expected: 1, next: 2 }, now), false, 'revoked');
+    assert.equal((await store.listWebauthnCredentials(account.id)).length, 1);
+    await assert.rejects(pool.query("UPDATE account_webauthn_credentials SET algorithm = -8 WHERE credential_id = $1", [cred.credentialId]), /check constraint/);
+    const row = (await pool.query('SELECT * FROM account_webauthn_credentials WHERE credential_id = $1', [cred.credentialId])).rows[0];
+    assert.deepEqual(Object.keys(row).sort(), ['aaguid', 'account_id', 'algorithm', 'backed_up', 'backup_eligible', 'created_at', 'credential_id', 'label', 'last_used_at', 'public_key_spki', 'revoked_at', 'sign_count', 'transports']);
+    await store.resetAccount(account.id, now);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM account_webauthn_credentials WHERE account_id = $1', [account.id])).rows[0].n, 0, 'reset wipes passkeys');
   });
 
   it('rotates the passcode and the re-wrapped vault in one transaction: all or nothing, never split-brain', async () => {

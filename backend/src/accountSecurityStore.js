@@ -26,6 +26,16 @@
  *   clearPasscodeFailures(id, nowMs)
  *   reserveOtpAttempt(id, { accountId, purpose, maxAttempts }, nowMs) -> otp | null
  *   consumeOtp(id, nowMs) -> otp | null              only the first caller wins
+ *   WebAuthn passkeys (migration 024; public keys only, never biometric data or a PRF output):
+ *   createWebauthnChallenge({ id, accountId, tokenHash, purpose, challengeHash, createdAt, expiresAt })
+ *   consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs) -> rec | null   single use: deleted by the first caller
+ *   pruneWebauthnChallenges(beforeMs) -> count
+ *   addWebauthnCredential(rec, { maxPerAccount }, nowMs) -> { credential } | { conflict: 'credential_exists' | 'too_many_passkeys' }
+ *   getWebauthnCredential(credentialId) / listWebauthnCredentials(accountId)   (list: not revoked)
+ *   updateWebauthnCounter(credentialId, { accountId, expected, next, backedUp }, nowMs) -> boolean   compare-and-set on sign_count
+ *   revokeWebauthnCredential(accountId, credentialId, nowMs) -> boolean
+ *   consumeStepUp(tokenHash, steppedUpAt) -> boolean  spends one fresh step-up (single use): only the
+ *       first caller holding that exact steppedUpAt wins; it is cleared, so the next action needs a new check
  *   advanceTotpStep(id, step, nowMs) -> boolean       false if this step (or a later one) was used
  *   consumeRecoveryCode(id, codeHash, nowMs) -> { remaining } | null   single use under concurrency
  *   revokeAccountSessions(id, { exceptTokenHash }, nowMs) -> count
@@ -122,6 +132,17 @@ function checkWalletChallenge(rec) {
   if (rec.secretHash != null && !/^[0-9a-f]{64}$/.test(rec.secretHash)) throw new Error('invalid wallet challenge secret hash');
 }
 const MEMORY_WALLET_CHALLENGE_CAP = 2000;
+const WEBAUTHN_PURPOSES = Object.freeze(['register', 'step_up']);
+function checkWebauthnChallenge(rec) {
+  if (!WEBAUTHN_PURPOSES.includes(rec.purpose)) throw new Error('invalid webauthn challenge purpose');
+  if (!rec.accountId || !/^[0-9a-f]{64}$/.test(rec.tokenHash || '') || !/^[0-9a-f]{64}$/.test(rec.challengeHash || '')) throw new Error('invalid webauthn challenge');
+}
+function checkWebauthnCredential(rec) {
+  if (!rec.accountId || !/^[A-Za-z0-9_-]{22,1364}$/.test(rec.credentialId || '') || !/^[A-Za-z0-9_-]{100,1500}$/.test(rec.publicKeySpki || '')) throw new Error('invalid webauthn credential');
+  if (![-7, -257].includes(rec.algorithm) || !Number.isInteger(rec.signCount) || rec.signCount < 0 || rec.signCount > 4294967295) throw new Error('invalid webauthn credential');
+  if (rec.label != null && (typeof rec.label !== 'string' || rec.label.length > 64)) throw new Error('invalid webauthn credential label');
+}
+const MEMORY_WEBAUTHN_CHALLENGE_CAP = 2000;
 function checkPatch(patch) {
   for (const k of Object.keys(patch)) if (!ACCOUNT_FIELDS.includes(k)) throw new Error('unknown account field ' + k);
 }
@@ -135,8 +156,52 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
   const vaults = new Map();
   const contactCodes = new Map();
   const walletChallenges = new Map();
+  const webauthnChallenges = new Map();
+  const webauthnCredentials = new Map();
   return {
     kind: 'memory',
+    async createWebauthnChallenge(rec) {
+      checkWebauthnChallenge(rec);
+      webauthnChallenges.set(rec.id, { ...clone(rec), createdAt: iso(rec.createdAt), expiresAt: iso(rec.expiresAt) });
+      while (webauthnChallenges.size > MEMORY_WEBAUTHN_CHALLENGE_CAP) webauthnChallenges.delete(webauthnChallenges.keys().next().value);
+    },
+    async consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs = now()) {
+      const c = webauthnChallenges.get(id);
+      if (!c || c.accountId !== accountId || c.tokenHash !== tokenHash || c.purpose !== purpose) return null;
+      webauthnChallenges.delete(id);
+      return Date.parse(c.expiresAt) > nowMs ? clone(c) : null;
+    },
+    async pruneWebauthnChallenges(beforeMs) {
+      let n = 0;
+      for (const [id, c] of webauthnChallenges) if (Date.parse(c.expiresAt) <= beforeMs) { webauthnChallenges.delete(id); n += 1; }
+      return n;
+    },
+    async addWebauthnCredential(rec, { maxPerAccount = 10 } = {}, nowMs = now()) {
+      checkWebauthnCredential(rec);
+      if (webauthnCredentials.has(rec.credentialId)) return { conflict: 'credential_exists' };
+      const live = [...webauthnCredentials.values()].filter((c) => c.accountId === rec.accountId && !c.revokedAt).length;
+      if (live >= maxPerAccount) return { conflict: 'too_many_passkeys' };
+      const row = { aaguid: null, transports: [], backupEligible: false, backedUp: false, label: null, ...clone(rec), createdAt: iso(nowMs), lastUsedAt: null, revokedAt: null };
+      webauthnCredentials.set(rec.credentialId, row);
+      return { credential: clone(row) };
+    },
+    async getWebauthnCredential(credentialId) { return clone(webauthnCredentials.get(credentialId) || null); },
+    async listWebauthnCredentials(accountId) {
+      return [...webauthnCredentials.values()].filter((c) => c.accountId === accountId && !c.revokedAt).map(clone);
+    },
+    async updateWebauthnCounter(credentialId, { accountId, expected, next, backedUp }, nowMs = now()) {
+      const c = webauthnCredentials.get(credentialId);
+      if (!c || c.accountId !== accountId || c.revokedAt || c.signCount !== expected) return false;
+      c.signCount = next; c.lastUsedAt = iso(nowMs);
+      if (typeof backedUp === 'boolean') c.backedUp = backedUp;
+      return true;
+    },
+    async revokeWebauthnCredential(accountId, credentialId, nowMs = now()) {
+      const c = webauthnCredentials.get(credentialId);
+      if (!c || c.accountId !== accountId || c.revokedAt) return false;
+      c.revokedAt = iso(nowMs);
+      return true;
+    },
     async createWalletChallenge(rec) {
       checkWalletChallenge(rec);
       walletChallenges.set(rec.id, { accountId: null, payloadUuid: null, secretHash: null, ...clone(rec), createdAt: iso(rec.createdAt), expiresAt: iso(rec.expiresAt) });
@@ -235,6 +300,8 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       }
       for (const [id, o] of otps) if (o.accountId === accountId) otps.delete(id);
       for (const [id, c] of walletChallenges) if (c.accountId === accountId) walletChallenges.delete(id);
+      for (const [id, c] of webauthnChallenges) if (c.accountId === accountId) webauthnChallenges.delete(id);
+      for (const [id, c] of webauthnCredentials) if (c.accountId === accountId) webauthnCredentials.delete(id);
       vaults.delete(accountId);
       a.address = null;
       for (const f of IDENTITY_FIELDS) a[f] = null;
@@ -289,6 +356,12 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       return clone(o);
     },
     async consumeOtp(id, nowMs = now()) { const o = otps.get(id); if (!o || o.consumedAt) return null; o.consumedAt = iso(nowMs); return clone(o); },
+    async consumeStepUp(tokenHash, steppedUpAt) {
+      const s = sessions.get(tokenHash);
+      if (!s || s.revokedAt || !s.steppedUpAt || !steppedUpAt || s.steppedUpAt !== iso(steppedUpAt)) return false;
+      s.steppedUpAt = null;
+      return true;
+    },
     async advanceTotpStep(id, step, nowMs = now()) {
       const a = accounts.get(id);
       if (!a || (a.totpLastStep !== null && a.totpLastStep !== undefined && Number(a.totpLastStep) >= step)) return false;
@@ -311,6 +384,9 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       const a = accounts.get(accountId);
       if (!a) return null;
       vaults.delete(accountId);
+      // Passkeys are a step-up factor: a reset (lost passcode AND second factor) erases them too.
+      for (const [id, c] of webauthnChallenges) if (c.accountId === accountId) webauthnChallenges.delete(id);
+      for (const [id, c] of webauthnCredentials) if (c.accountId === accountId) webauthnCredentials.delete(id);
       for (const f of ACCOUNT_FIELDS) a[f] = null;
       a.failedPasscodeAttempts = 0; a.recoveryCodeHashes = []; a.updatedAt = iso(nowMs);
       for (const o of otps.values()) if (o.accountId === accountId && !o.consumedAt) o.consumedAt = iso(nowMs);
@@ -381,6 +457,11 @@ const contactCodeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, role: r.r
   expiresAt: iso(r.expires_at), consumedAt: iso(r.consumed_at), createdAt: iso(r.created_at) } : null);
 const walletChallengeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, accountId: r.account_id ?? null, statement: r.statement, message: r.message,
   payloadUuid: r.payload_uuid ?? null, secretHash: r.secret_hash ?? null, expiresAt: iso(r.expires_at), createdAt: iso(r.created_at) } : null);
+const webauthnChallengeFromRow = (r) => (r ? { id: r.id, accountId: r.account_id, tokenHash: r.session_token_hash, purpose: r.purpose, challengeHash: r.challenge_hash,
+  expiresAt: iso(r.expires_at), createdAt: iso(r.created_at) } : null);
+const webauthnCredentialFromRow = (r) => (r ? { credentialId: r.credential_id, accountId: r.account_id, publicKeySpki: r.public_key_spki, algorithm: Number(r.algorithm),
+  signCount: Number(r.sign_count), aaguid: r.aaguid ?? null, transports: r.transports || [], backupEligible: r.backup_eligible, backedUp: r.backed_up, label: r.label ?? null,
+  createdAt: iso(r.created_at), lastUsedAt: iso(r.last_used_at), revokedAt: iso(r.revoked_at) } : null);
 const vaultFromRow = (r) => (r ? { record: r.record, vaultVersion: Number(r.vault_version), keyVersion: Number(r.key_version), createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) } : null);
 
 function createPgAccountSecurityStore({ pool } = {}) {
@@ -392,6 +473,55 @@ function createPgAccountSecurityStore({ pool } = {}) {
   const q = (sql, params) => getPool().query(sql, params);
   return {
     kind: 'pg',
+    async createWebauthnChallenge(rec) {
+      checkWebauthnChallenge(rec);
+      await q('INSERT INTO account_webauthn_challenges (id, account_id, session_token_hash, purpose, challenge_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [rec.id, rec.accountId, rec.tokenHash, rec.purpose, rec.challengeHash, iso(rec.expiresAt), iso(rec.createdAt)]);
+    },
+    async consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs = Date.now()) {
+      // One statement: the first attempt deletes the row (even an expired one), so nothing can retry it.
+      const { rows } = await q('DELETE FROM account_webauthn_challenges WHERE id = $1 AND account_id = $2 AND session_token_hash = $3 AND purpose = $4 RETURNING *',
+        [id, accountId, tokenHash, purpose]);
+      const c = webauthnChallengeFromRow(rows[0]);
+      return c && Date.parse(c.expiresAt) > nowMs ? c : null;
+    },
+    async pruneWebauthnChallenges(beforeMs) { const { rowCount } = await q('DELETE FROM account_webauthn_challenges WHERE expires_at <= $1', [iso(beforeMs)]); return rowCount; },
+    async addWebauthnCredential(rec, { maxPerAccount = 10 } = {}, nowMs = Date.now()) {
+      checkWebauthnCredential(rec);
+      const client = await getPool().connect();
+      try {
+        await client.query('BEGIN');
+        // Serialize per account (the account row lock) so two parallel registrations cannot pass the cap.
+        await client.query('SELECT 1 FROM account_security WHERE account_id = $1 FOR UPDATE', [rec.accountId]);
+        const live = await client.query('SELECT count(*)::int AS n FROM account_webauthn_credentials WHERE account_id = $1 AND revoked_at IS NULL', [rec.accountId]);
+        if (live.rows[0].n >= maxPerAccount) { await client.query('ROLLBACK'); return { conflict: 'too_many_passkeys' }; }
+        const { rows } = await client.query('INSERT INTO account_webauthn_credentials (credential_id, account_id, public_key_spki, algorithm, sign_count, aaguid, transports, backup_eligible, backed_up, label, created_at) '
+          + 'VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11) ON CONFLICT (credential_id) DO NOTHING RETURNING *',
+          [rec.credentialId, rec.accountId, rec.publicKeySpki, rec.algorithm, rec.signCount, rec.aaguid || null, JSON.stringify(rec.transports || []), Boolean(rec.backupEligible), Boolean(rec.backedUp), rec.label ?? null, iso(nowMs)]);
+        if (!rows[0]) { await client.query('ROLLBACK'); return { conflict: 'credential_exists' }; }
+        await client.query('COMMIT');
+        return { credential: webauthnCredentialFromRow(rows[0]) };
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+    async getWebauthnCredential(credentialId) { const { rows } = await q('SELECT * FROM account_webauthn_credentials WHERE credential_id = $1', [credentialId]); return webauthnCredentialFromRow(rows[0]); },
+    async listWebauthnCredentials(accountId) {
+      const { rows } = await q('SELECT * FROM account_webauthn_credentials WHERE account_id = $1 AND revoked_at IS NULL ORDER BY created_at', [accountId]);
+      return rows.map(webauthnCredentialFromRow);
+    },
+    async updateWebauthnCounter(credentialId, { accountId, expected, next, backedUp }, nowMs = Date.now()) {
+      const { rowCount } = await q('UPDATE account_webauthn_credentials SET sign_count = $4, last_used_at = $5, backed_up = COALESCE($6, backed_up) '
+        + 'WHERE credential_id = $1 AND account_id = $2 AND sign_count = $3 AND revoked_at IS NULL', [credentialId, accountId, expected, next, iso(nowMs), typeof backedUp === 'boolean' ? backedUp : null]);
+      return rowCount === 1;
+    },
+    async revokeWebauthnCredential(accountId, credentialId, nowMs = Date.now()) {
+      const { rowCount } = await q('UPDATE account_webauthn_credentials SET revoked_at = $3 WHERE credential_id = $1 AND account_id = $2 AND revoked_at IS NULL', [credentialId, accountId, iso(nowMs)]);
+      return rowCount === 1;
+    },
     async getAccount(role, address) { const { rows } = await q('SELECT * FROM account_security WHERE role = $1 AND address = $2 AND deleted_at IS NULL', [role, address]); return rows[0] ? accountFromRow(rows[0]) : null; },
     async getAccountById(id) { const { rows } = await q('SELECT * FROM account_security WHERE account_id = $1', [id]); return rows[0] ? accountFromRow(rows[0]) : null; },
     async createAccount(rec, nowMs = Date.now()) {
@@ -486,6 +616,8 @@ function createPgAccountSecurityStore({ pool } = {}) {
         }
         await client.query('DELETE FROM account_otp_challenges WHERE account_id = $1', [accountId]);
         await client.query('DELETE FROM account_wallet_challenges WHERE account_id = $1', [accountId]);
+        await client.query('DELETE FROM account_webauthn_challenges WHERE account_id = $1', [accountId]);
+        await client.query('DELETE FROM account_webauthn_credentials WHERE account_id = $1', [accountId]);
         await client.query('DELETE FROM account_key_vaults WHERE account_id = $1', [accountId]);
         const nulls = ACCOUNT_FIELDS.filter((f) => !['failedPasscodeAttempts', 'recoveryCodeHashes'].includes(f)).map((f) => COLUMN[f] + ' = NULL');
         const { rows } = await client.query('UPDATE account_security SET address = NULL, contact_method = NULL, contact_hash = NULL, contact_enc = NULL, contact_verified_at = NULL, address_linked_at = NULL, '
@@ -558,6 +690,12 @@ function createPgAccountSecurityStore({ pool } = {}) {
       const { rows } = await q('UPDATE account_otp_challenges SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING *', [id, iso(nowMs)]);
       return otpFromRow(rows[0]);
     },
+    async consumeStepUp(tokenHash, steppedUpAt) {
+      if (!steppedUpAt) return false;
+      // One statement: compare-and-clear, so two parallel requests cannot spend the same check.
+      const { rowCount } = await q('UPDATE account_sessions SET stepped_up_at = NULL WHERE token_hash = $1 AND revoked_at IS NULL AND stepped_up_at = $2', [tokenHash, iso(steppedUpAt)]);
+      return rowCount === 1;
+    },
     async advanceTotpStep(id, step, nowMs = Date.now()) {
       const { rowCount } = await q('UPDATE account_security SET totp_last_step = $2, updated_at = $3 WHERE account_id = $1 AND (totp_last_step IS NULL OR totp_last_step < $2)', [id, step, iso(nowMs)]);
       return rowCount === 1;
@@ -580,6 +718,8 @@ function createPgAccountSecurityStore({ pool } = {}) {
         const { rows } = await client.query('UPDATE account_security SET ' + nulls.join(', ') + ", failed_passcode_attempts = 0, recovery_code_hashes = '[]'::jsonb, updated_at = $2 WHERE account_id = $1 RETURNING *", [accountId, t]);
         if (!rows[0]) { await client.query('ROLLBACK'); return null; }
         await client.query('DELETE FROM account_key_vaults WHERE account_id = $1', [accountId]);
+        await client.query('DELETE FROM account_webauthn_challenges WHERE account_id = $1', [accountId]);
+        await client.query('DELETE FROM account_webauthn_credentials WHERE account_id = $1', [accountId]);
         await client.query('UPDATE account_otp_challenges SET consumed_at = $2 WHERE account_id = $1 AND consumed_at IS NULL', [accountId, t]);
         await client.query('UPDATE account_sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [accountId, t]);
         await client.query('COMMIT');

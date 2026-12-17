@@ -379,7 +379,7 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
     <div class="grid2"><label>Passcode<input type="password" id="vaultPass2" autocomplete="current-password"></label><span></span></div>
     <div class="btns"><button class="btn" type="button" id="vaultUnlockPass">Unlock with passcode</button><button class="btn" type="button" id="vaultUnlockPasskey">Unlock with passkey</button></div>
     <div id="vaultUnlocked" hidden>
-     <div id="passkeyAdd"><label>Passkey name (optional)<input id="passkeyLabel" maxlength="64"></label><div class="btns"><button class="btn gold" type="button" id="passkeyAddBtn">Add a passkey</button></div></div>
+     <div id="passkeyAdd"><label>Passkey name (optional)<input id="passkeyLabel" maxlength="64"></label><label id="passkeyPassRow" hidden>Confirm your passcode (turns on one-tap Face ID / fingerprint confirmations)<input type="password" id="passkeyPass" autocomplete="current-password"></label><p class="note" id="passkeyOneTap"></p><div class="btns"><button class="btn gold" type="button" id="passkeyAddBtn">Add a passkey</button></div></div>
      <div class="btns"><button class="btn" type="button" id="vaultRotate">Rotate my release key</button><button class="btn" type="button" id="vaultLock">Lock</button></div>
     </div>
     <details><summary>Change passcode</summary>
@@ -451,7 +451,7 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-c8z/LXbINX3F7YGC3r0L/lJ/6SUid4XEPFbU8QfrXFqPysJyLfuc2qdyOWk8maIh"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-CCldsE3OxxiEpWX4Tt/wPRZMrYcr/scbG1pGnrJJ4OjT2xdiKLqwoXxw+i3xqWZb"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-0MYxl7k8BdwGSm5sJW3kvRRn8Q0Sm32cCMelSyw4Q+HMrDMz/Rux5mZsY8wskft7"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-DnNEiKH4Bto+uvIGhsGJIQzLiqiXwItJgKYRv9ugyycv+hoOpcTRCbTJOI1k0YqE"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-fzn6OHwgF02PfKL8Y62pqkvAVlTZnUfsG9fy/ocElChvqgca1wQEzfBZc+Mp4ASA"></script>
 </body>
 </html>

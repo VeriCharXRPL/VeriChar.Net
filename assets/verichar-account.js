@@ -87,7 +87,8 @@
     const headers = { accept: 'application/json' };
     if (body !== undefined) {
       headers['content-type'] = 'application/json';
-      Vault.assertServerSafe(body); // defense in depth: the server rejects these too
+      if (path.indexOf('/v1/account/security/webauthn/') === 0) Vault.assertWebAuthnSafe(body); // response fields only at credential.response.*
+      else Vault.assertServerSafe(body); // defense in depth: the server rejects these too
     }
     if (session) headers.authorization = 'Bearer ' + session.token;
     const ctl = new AbortController();
@@ -125,6 +126,8 @@
     $('#stPass').textContent = s.passcode.set ? (s.session.passcodeOk ? 'Set · unlocked' : 'Set · locked') : 'Not set';
     $('#stTwo').textContent = s.secondFactor.enabled ? (s.session.secondFactorOk ? 'On · verified' : 'On · verify to continue') : (s.secondFactor.required ? 'Not set (required for ' + s.account.role + ' accounts)' : 'Not set (optional for donors)');
     $('#stVault').textContent = s.vault.present ? ('v' + s.vault.vaultVersion + ' · key ' + s.vault.keyVersion + ' · ' + s.vault.passkeys + ' passkey(s)') : 'None yet';
+    const oneTap = s.webauthn && s.webauthn.available ? s.webauthn.credentials.length : 0;
+    if ($('#passkeyOneTap')) $('#passkeyOneTap').textContent = oneTap ? ('One-tap confirmations are on for ' + oneTap + ' passkey(s): Face ID / fingerprint alone confirms releases and proofs.') : 'Passkeys you add here also turn on one-tap Face ID / fingerprint confirmations (passcode or 2-step stays as the fallback).';
     show('#passSet', !s.passcode.set);
     show('#passUnlock', s.passcode.set && !s.session.passcodeOk);
     show('#twoEnroll', s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk));
@@ -415,16 +418,43 @@
     say('#vaultMsg', 'ok', 'Unlocked with your passkey.');
     return render();
   });
+  /** Server registration options for a new passkey (fresh step-up needed); null = local-only passkey. */
+  async function passkeyServerOptions() {
+    let o = await api('/v1/account/security/webauthn/register/options', { method: 'POST', body: {} });
+    if (!o.ok && o.body && o.body.error === 'step_up_required') {
+      const p = $('#passkeyPass').value;
+      if (!p) { $('#passkeyPassRow').hidden = false; return 'ask'; }
+      $('#passkeyPass').value = '';
+      const k = await api('/v1/account/passcode/kdf');
+      if (!k.ok || !k.body) return 'bad';
+      let authVerifier;
+      try { ({ authVerifier } = await Vault.deriveSecrets(p, k.body.kdf)); } catch (e) { return 'bad'; }
+      const v = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
+      if (!v.ok) return 'bad';
+      o = await api('/v1/account/security/webauthn/register/options', { method: 'POST', body: {} });
+    }
+    return o.ok && o.body && o.body.publicKey ? o.body : null;
+  }
   $('#passkeyAddBtn').addEventListener('click', async () => {
     if (!unlocked) return undefined;
+    const server = await passkeyServerOptions();
+    if (server === 'ask') return say('#vaultMsg', 'warn', 'Confirm your passcode, then press Add a passkey again. (This turns on one-tap Face ID / fingerprint confirmations.)');
+    if (server === 'bad') return say('#vaultMsg', 'err', 'That passcode is not right.');
     let pk;
-    try { pk = await Vault.registerPasskey({ rpId: RP_ID, userName: 'VeriChar ' + status.account.role + ' ' + (status.account.address || status.account.id).slice(0, 8) }); } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || 'Could not add a passkey on this device.')); }
+    try { pk = await Vault.registerPasskey({ rpId: RP_ID, userName: 'VeriChar ' + status.account.role + ' ' + (status.account.address || status.account.id).slice(0, 8), server: server && server.publicKey }); } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || 'Could not add a passkey on this device.')); }
     try {
       const next = await Vault.addPrfSlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, prfOutput: pk.prfOutput, credentialId: pk.credentialId, prfSalt: pk.prfSalt, rpId: pk.rpId, label: $('#passkeyLabel').value, accountId: accountId() });
       if (!(await putVault(next, unlocked.record.vaultVersion, false))) return undefined;
       unlocked.record = next;
     } finally { Vault.wipe(pk.prfOutput); }
-    say('#vaultMsg', 'ok', 'Passkey added. Only its credential ID and a random salt were uploaded; the biometric check stays on your device.');
+    // Its PUBLIC key only (from the same create()): VeriChar can then verify one-tap step-ups itself.
+    let oneTap = false;
+    if (server && pk.registration) {
+      const r = await api('/v1/account/security/webauthn/register/verify', { method: 'POST', body: { challengeId: server.challengeId, credential: pk.registration, label: $('#passkeyLabel').value || undefined } });
+      oneTap = r.ok;
+    }
+    $('#passkeyPassRow').hidden = true;
+    say('#vaultMsg', 'ok', 'Passkey added. Only its credential ID, a random salt' + (oneTap ? ' and its public key were' : ' were') + ' uploaded; the biometric check stays on your device.' + (oneTap ? ' One-tap confirmations are on.' : ' One-tap confirmations could not be turned on; your passcode or 2-step code stays the confirmation.'));
     return refresh();
   });
   $('#vaultRotate').addEventListener('click', async () => {
