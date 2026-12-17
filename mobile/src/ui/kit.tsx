@@ -1,5 +1,5 @@
 /**
- * Shared building blocks, styled like the web hubs: brand header (logo-mark + "VeriChar" in Newsreader +
+ * Shared building blocks, styled like the web hubs: brand header (logo-mark + "VeriChar" in Instrument Sans +
  * gold small caps role line, as .brand in charity.html), one centered card per step (max 480 pt), a sticky
  * bottom action bar, gold primary button, outlined pill buttons. Every control is >= 44 x 44 pt.
  */
