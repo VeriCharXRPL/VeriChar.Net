@@ -25,6 +25,7 @@ const {
 } = require('./reviewerChecklist');
 const { screenCharity, rescreenVerifiedCharities } = require('./charityRescreen');
 const { toClassicAddress } = require('./charityPortal');
+const { NETWORK } = require('./config');
 const { normalizeDatasetList } = require('./registryDatasets');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -104,6 +105,8 @@ function createReviewerRoutes({
         applicationAccount: toClassicAddress(privateData.xrplAccount),
         manualChecks,
         nowMs: now(),
+        ein: privateData.taxId,
+        network: NETWORK,
       }),
     };
   }
