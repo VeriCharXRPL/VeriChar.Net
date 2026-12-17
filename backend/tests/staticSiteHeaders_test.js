@@ -112,7 +112,7 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
       const hashes = expectedInlineHashes(html);
       for (const h of hashes) assert.ok(d['script-src'].includes(h), cfg.file + ': inline script hash ' + h);
       const extra = d['script-src'].filter((s) => s !== "'self'" && !hashes.includes(s));
-      for (const s of extra) assert.ok(['https://challenges.cloudflare.com', 'https://cdn.tailwindcss.com'].includes(s), cfg.file + ': unexpected script source ' + s);
+      for (const s of extra) assert.ok(['https://challenges.cloudflare.com'].includes(s), cfg.file + ': unexpected script source ' + s);
       assert.doesNotMatch(html, /\son[a-z]+="/, cfg.file + ': no inline event handler attributes');
       // Every rule for this page carries the same value.
       const values = new Set(cspRules().filter((r) => cfg.paths.includes(r.path)).map((r) => r.value));
@@ -120,13 +120,26 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     }
   });
 
-  it('H3: the Tailwind CDN runs only on the demo page (not on /donate or /charity)', () => {
-    for (const f of ['donate.html', 'charity.html', 'vendor.html', 'account.html', 'index.html']) {
+  it('H3: no page loads the Tailwind CDN (demo.html uses inline, pre-built Tailwind CSS)', () => {
+    for (const f of ['donate.html', 'charity.html', 'vendor.html', 'account.html', 'index.html', 'demo.html']) {
       assert.doesNotMatch(read(f), /cdn\.tailwindcss\.com/, f);
       assert.ok(!cspDirectives(f)['script-src'].includes('https://cdn.tailwindcss.com'), f);
     }
-    assert.ok(cspDirectives('demo.html')['script-src'].includes('https://cdn.tailwindcss.com'));
+    for (const r of cspRules()) assert.ok(!r.value.includes('cdn.tailwindcss.com'), r.path + ': no Tailwind CDN in any CSP');
+    assert.doesNotMatch(read('demo.html'), /<script[^>]+src="https?:/, 'demo.html loads no external script');
     assert.ok(!cspDirectives('account.html')['script-src'].some((s) => s.startsWith("'sha256-")), 'account.html has no inline script at all');
+  });
+
+  it('404 fallback: 404.html carries the same CSP as its /404.html header in a meta tag', () => {
+    // Render matches header rules on the requested path, so unknown URLs that fall back to
+    // 404.html get no CSP header. The meta tag applies the /404.html policy to those responses.
+    const rule = cspRules().find((r) => r.path === '/404.html');
+    assert.ok(rule, '/404.html CSP rule');
+    const metas = [...read('404.html').matchAll(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/g)];
+    assert.equal(metas.length, 1, '404.html has exactly one CSP meta tag');
+    assert.equal(metas[0][1], rule.value, 'meta CSP equals the /404.html header CSP');
+    // No catch-all CSP or Permissions-Policy: Render does not document how overlapping rules combine.
+    assert.ok(!staticHeaders().some((h) => (h.path === '/*' || h.path === '/**/*') && ['Content-Security-Policy', 'Permissions-Policy'].includes(h.name)));
   });
 
   it('CSP locks framing, plugins and base/form targets on every page', () => {
