@@ -1,21 +1,21 @@
 /**
  * Design tokens copied from the live web hubs (charity.html / vendor.html :root, line 18) so the app and the
  * site look like one product. tests/theme.test.ts fails if these drift from charity.html.
- * Fonts are the web's: Newsreader (headings, brand) and Instrument Sans (body), loaded in App.tsx.
- * Contrast (WCAG AA, UI spec 3.1): ink/bg 16.96, soft/panel 11.39, muted/panel 5.90, gold button text 8.71.
+ * Fonts are the web's: Instrument Sans for headings, brand and body (charity.html / vendor.html), loaded in App.tsx.
+ * Contrast (WCAG AA, UI spec 3.1): ink/bg 15.14, soft/panel 9.52, muted/panel 4.93, green button text 9.33.
  */
 export const web = {
-  bg: '#07090d', bg2: '#0b0e14', panel: '#0f131a', panel2: '#141a23',
-  line: 'rgba(227,193,111,.10)', line2: 'rgba(227,193,111,.22)',
-  ink: '#e9edf3', soft: '#c3cbd8', muted: '#8592a6', champ: '#e3c16f', champ2: '#d4af37',
+  bg: '#08182e', bg2: '#0a1d36', panel: '#0d2443', panel2: '#122c50',
+  line: 'rgba(110,160,230,.10)', line2: 'rgba(110,160,230,.22)',
+  ink: '#e9edf3', soft: '#c3cbd8', muted: '#8592a6', champ: '#2fd27f', champ2: '#19c37d',
   em: '#3ecf8e', cy: '#56c8e8', rose: '#e77b8a', amber: '#e8b45a',
 } as const;
 
 export const theme = {
   ...web,
-  // primary button: web gradient #efe0b5 -> #d4af37 with #1a1407 text; RN has no CSS gradient, so the mid stop is used
-  btn: '#e3c16f', btnInk: '#1a1407', pillBorder: 'rgba(212,175,55,.32)',
-  font: { body: 'InstrumentSans_400Regular', medium: 'InstrumentSans_500Medium', semibold: 'InstrumentSans_600SemiBold', heading: 'Newsreader_500Medium', mono: 'Menlo' },
+  // primary button: web .btn.gold gradient #cdeedd -> #19c37d with #03180e text; RN has no CSS gradient, so the accent is used
+  btn: '#2fd27f', btnInk: '#03180e', pillBorder: 'rgba(110,160,230,.32)',
+  font: { body: 'InstrumentSans_400Regular', medium: 'InstrumentSans_500Medium', semibold: 'InstrumentSans_600SemiBold', heading: 'InstrumentSans_500Medium', mono: 'Menlo' },
   radius: { card: 14, field: 10, chip: 999, banner: 12 },
   space: { side: 16, gap: 12 },
   maxWidth: 480,

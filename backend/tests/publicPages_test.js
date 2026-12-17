@@ -227,3 +227,40 @@ describe('render.yaml: CSP for the public pages, Permissions-Policy unchanged', 
     }
   });
 });
+
+describe('index.html: VeriChar Services section', () => {
+  it('shows the 3-pillar brand umbrella: VeriChar, VeriNow (with housing and skilled trades), VeriCare; no 4th Housing card; one "in development" framing', () => {
+    const sec = index.slice(index.indexOf('<section class="services" id="services"'), index.indexOf('</section>', index.indexOf('<section class="services" id="services"')));
+    assert.match(sec, /<h2 class="services-title" id="servicesT">VeriChar Services<\/h2>/);
+    assert.deepEqual([...sec.matchAll(/<h3>([^<]+)<\/h3>/g)].map((m) => m[1]), ['VeriChar', 'VeriNow', 'VeriCare']);
+    assert.equal((sec.match(/<li class="svc/g) || []).length, 3, 'exactly 3 pillar cards');
+    assert.doesNotMatch(sec, /<h3>Housing<\/h3>/);
+    assert.doesNotMatch(index, /Upcoming Services vertical/);
+    const now = sec.slice(sec.indexOf('<h3>VeriNow</h3>'), sec.indexOf('<h3>VeriCare</h3>')).toLowerCase();
+    for (const t of ['Emergency &amp; disaster relief', 'linemen', 'debris removal', 'emergency construction', 'skilled trades', 'emergency/temporary housing', 'Pre-launch']) assert.ok(now.includes(t.toLowerCase()), 'VeriNow: ' + t);
+    const care = sec.slice(sec.indexOf('<h3>VeriCare</h3>'));
+    assert.match(care, /Care &amp; medical support/);
+    assert.match(care, /Pre-launch/);
+    assert.match(sec, /<h3>VeriChar<\/h3><span class="svcbadge on">Live on Testnet<\/span>/);
+    const css = styleOf(index);
+    assert.ok(rulesFor(css, '.svcgrid').some((b) => /grid-template-columns\s*:\s*repeat\(3,/.test(b)), 'desktop 3-column grid');
+    assert.doesNotMatch(css, /repeat\(4,minmax\(0,1fr\)\);gap:10px\}\n\.svc\{/);
+    assert.equal((sec.match(/in development/g) || []).length, 1);
+    assert.match(sec, /<a class="svc-link" href="\/donate">/);
+    assert.equal((index.match(/<h1[\s>]/g) || []).length, 1, 'single h1 preserved');
+  });
+
+  it('keeps pre-launch VeriCare, VeriNow, and clinician pages unlinked from public discovery files', () => {
+    for (const f of ['index.html', 'sitemap.xml', 'llms.txt', 'scripts/publish-static-site.sh']) {
+      assert.doesNotMatch(read(f), /href="[^"]*\/(vericare|verinow|clinician)/i, f);
+    }
+    assert.doesNotMatch(index, /verinow\.html|vericare\.html/i);
+  });
+
+  it('gives the Services link a >= 44px touch target and reaches #services on load', () => {
+    const css = styleOf(index);
+    assert.ok(hasMin(css, '.svc-link', 'min-height'), '.svc-link min-height >= 44px');
+    assert.match(index, /href="#services" data-go="home" data-anchor="services">Services<\/a>/);
+    assert.match(index, /else if\(h==='services'\)show\('home',\{anchor:'services'\}\)/);
+  });
+});

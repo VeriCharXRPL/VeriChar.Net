@@ -66,6 +66,7 @@ const PAGES = [
   { file: 'vendor.html', paths: ['/vendor', '/vendor.html', '/vendor/*'], api: true, xaman: true, sensors: true },
   { file: 'clinician.html', paths: ['/clinician', '/clinician.html', '/clinician/*'], api: true },
   { file: 'vericare.html', paths: ['/vericare', '/vericare.html', '/vericare/*'] },
+  { file: 'verinow.html', paths: ['/verinow', '/verinow.html', '/verinow/*'] },
   { file: 'donate.html', paths: ['/donate', '/donate.html', '/donate/*'], api: true, xaman: true },
   { file: 'account.html', paths: ['/account', '/account.html', '/account/*'], api: true, xaman: true },
   { file: 'review.html', paths: ['/review', '/review.html', '/review/*'], api: true },
