@@ -47,6 +47,20 @@ Commit `c904805` adds, on Testnet: Account & Privacy Settings (`/v1/account/*`, 
 
 Settled for storage and consent: the GPS fix and photo-metadata fingerprint live only in a private AES-256-GCM record on VeriChar's server, and the consent version and time are kept as the consent record. Still open: how long the private location records are kept (no retention or deletion period is set yet), and counsel review of the consent, privacy, and terms wording, which is still a draft.
 
+### Server-side passkey verification (WebAuthn, Testnet)
+
+The charity's confirm-to-release step-up and each vendor delivery proof's fresh step-up can be met with one Face ID / fingerprint tap. A passkey added in Account & Privacy Settings is also registered with VeriChar (`POST /v1/account/security/webauthn/register|step-up/options|verify`). One `navigator.credentials.get()` call carries the server's one-time challenge (32 random bytes, 2-minute TTL, bound to the account, session, and purpose, deleted on the first attempt) together with the vault's PRF extension, so the same tap opens the account vault on the device and yields a signed assertion. `backend/src/webauthn.js` verifies it with `node:crypto` only, with no third-party WebAuthn library: strict CBOR / COSE / authenticator-data parsing, ES256 (-7) and RS256 (-257, at least 2048-bit) keys only, the origin allow-list with `crossOrigin` refused, the RP ID hash, user present AND user verified (`userVerification: 'required'`), the signature over authenticatorData || SHA-256(clientDataJSON), and a compare-and-set sign counter that refuses rollback (0 -> 0 is allowed for synced passkeys). Registration accepts attestation `none` or packed self-attestation only. Migration `024_webauthn_credentials.sql` keeps only the public half: credential ID, SPKI public key, algorithm, sign counter, AAGUID, transports, backup flags, an optional label, and timestamps. No biometric, PRF output, passcode, vault key, or attestation certificate ever reaches the server, so at the code level nothing biometric exists on VeriChar's side (Illinois BIPA); counsel review of that position is still open. The passcode / 2-step path stays the fallback (and is the mobile app's path today), registering a passkey needs a fresh passcode / 2-step step-up, and a misconfigured RP ID or origin list fails closed (`503 webauthn_unavailable`). Details and honest limits: [SECURITY.md](SECURITY.md), item 15.
+
+### One escrow core: VeriChar, VeriNow, and VeriCare
+
+VeriChar is the umbrella name. Every branch uses the same Plan v8 zero-custody escrow core above, unchanged: the donor's own wallet locks each gift, no one ever holds the funds and VeriChar can never touch them, the platform fee is 0%, there is no release-condition pool, and each need keeps its own escrow, unique non-zero `DestinationTag`, and `CancelAfter`. Only the parameters change: who lists and confirms a need, how they are verified, and what may be funded.
+
+| Branch | Scope | Status |
+|---|---|---|
+| **VeriChar** | Charitable giving for goods (Core Goods): a charity lists a need, the vendor delivers, the charity confirms. | Built on XRPL Testnet; Mainnet closed pending the readiness gates. |
+| **VeriNow** | Emergency relief (power-restoration crews, debris removal, temporary housing, emergency supplies), requested by verified public agencies and disaster-relief charities. | Pre-launch scaffold on an unmerged branch; fail-closed behind its own flag; Testnet-only. |
+| **VeriCare** | Care giving in three wings: Clinical Services (participating hospitals and the Doctor Portal inside `/clinician`; lab and diagnostic testing excluded), Dentistry, and Veterinary Services. | Pre-launch scaffold (`vericare.html` is noindex and not yet published); each wing has its own closed gate in `backend/src/vericareGates.js` that opens only for a Testnet pilot flag; Clinical Services and Dentistry are strict Zero-PHI and wait on healthcare counsel; every Mainnet path is closed. See [VERICARE_PLAN.md](VERICARE_PLAN.md). |
+
 ### Key XRPL references
 
 - Escrow concepts: https://xrpl.org/docs/concepts/payment-types/escrow
@@ -57,6 +71,7 @@ Settled for storage and consent: the GPS fix and photo-metadata fingerprint live
 - Transaction Cost (`EscrowFinish` with a fulfillment: 10 drops × (33 + fulfillment bytes ÷ 16), fulfillment bytes only, condition bytes not counted; `escrow.js` rounds the division down: `10 × (33 + floor(bytes / 16))`; "The transaction cost is not paid to any party: the XRP is irrevocably destroyed"): https://xrpl.org/docs/concepts/transactions/transaction-cost
 - Reserves (Mainnet: 1 XRP base, 0.2 XRP per owned object; each open escrow counts toward the donor's owner reserve): https://xrpl.org/docs/concepts/accounts/reserves
 - Smart Escrows (future programmability; `SmartEscrow` is not enabled on Mainnet): XLS-0100
+- Token Escrow (XLS-85, `TokenEscrow` enabled on Mainnet): issued tokens can be escrowed only when the issuer allows it. Ripple's RLUSD issuer had `allowTrustLineLocking: false` at validated Mainnet ledger 109,056,442 (December 17, 2026), so VeriChar escrows XRP only: https://xrpl.org/docs/concepts/payment-types/escrow
 - Mainnet RPC: use a dedicated or paid node. Ripple's public servers are not for sustained or business use (https://xrpl.org/docs/tutorials/public-servers), and public clusters such as `xrplcluster.com` are rate-limited (10,000 units per 60 seconds, per the error returned on December 11, 2026).
 
 ### What stays the same
