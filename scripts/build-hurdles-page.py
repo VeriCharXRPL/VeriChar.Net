@@ -37,6 +37,8 @@ LABELS = {
     "ORACLE_PARTNER_SELECTION_RUBRIC.md": "Oracle partner selection rubric",
     "OPS_DRILL_EVIDENCE_2026-12-01.md": "December 1, 2026 Testnet drill record",
     "README.md": "README",
+    "SECURITY.md": "Security policy",
+    "VERICARE_PLAN.md": "VeriCare plan",
 }
 
 def source_link(tok, target):

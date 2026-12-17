@@ -137,7 +137,7 @@ Three more things work in the vendor's favor:
 
 - **The money is locked before the vendor ships.** The vendor can see on the public ledger that the funds exist and are payable only to it.
 - **No chargebacks.** After the escrow is finished there is no card-style chargeback.
-- **0% platform fee.** Vendors pay only the network fee, a fraction of a penny. The network fee is a tiny amount of XRP (usually 0.00001 XRP) that the XRP Ledger destroys (burns); it is not paid to VeriChar or anyone else.""",
+- **0% platform fee.** Vendors pay only the network fee to release, a fraction of a penny: about 0.00035 XRP (350 drops) for the conditional `EscrowFinish` with a 36-byte fulfillment, under xrpl.org's 10 drops × (33 + fulfillment bytes ÷ 16) before load scaling (0.00001 XRP for most other transactions). The XRP Ledger destroys (burns) the fee; it is not paid to VeriChar or anyone else.""",
     "open": "This is an incentive design, not a track record. No vendor has agreed to anything, and no vendor relationship is claimed. The first vendor integration is on the roadmap.",
     "sources": ["{{wp}}", "{{doc:ARCHITECTURAL_STATEMENT.md}}"],
    },
@@ -197,6 +197,23 @@ A draft Privacy Policy and Terms of Use are published at [verichar.net/privacy](
     "open": "The Privacy Policy and Terms are drafts pending legal review. No GDPR or CCPA review has been obtained, and the privacy readiness gate stays pending.",
     "sources": ["{{doc:PRIVACY_DATA_MAP.md}}", "{{wp}}"],
    },
+   {
+    "id": "passkeys-and-biometrics",
+    "q": "Does VeriChar collect fingerprints or Face ID data when charities and vendors confirm?",
+    "concern": "Biometric privacy laws, such as Illinois' Biometric Information Privacy Act (BIPA), put strict duties on anyone who collects fingerprints or face scans. A giving platform that collected them would carry that risk, and so would the charities and vendors using it.",
+    "status": "designed",
+    "answer": """No. The fingerprint or face check happens inside the person's own device, in the passkey's authenticator, and never leaves it. VeriChar never receives a fingerprint, a face scan, or any biometric template.
+
+- **One tap, checked on the server.** A charity confirming a delivery, or a vendor submitting delivery proof, must prove "it's you" right before that step. With a passkey added in Account & Privacy Settings, one Face ID or fingerprint tap does it: a single `navigator.credentials.get()` call carries the server's one-time challenge (32 random bytes, valid for 2 minutes, bound to the account, the signed-in session, and the purpose, and deleted on the first attempt) together with the vault's WebAuthn PRF extension. The same tap opens the account vault on the device and returns a signed assertion for the server to check.
+- **Verified with Node.js's built-in `node:crypto`, with no third-party WebAuthn library** (`backend/src/webauthn.js`). The server checks the challenge, the origin against an allow-list (cross-origin use is refused), the relying-party ID hash, that the user was both present and verified, and the signature over the authenticator data and the hash of the client data. Only ES256 and RS256 passkey keys are accepted, and their data is parsed strictly. The signature counter is updated compare-and-set, so a counter that goes backwards is refused.
+- **What VeriChar stores.** Only the public half of each passkey (migration `024_webauthn_credentials.sql`): the credential ID, the public key, its algorithm, the signature counter, the authenticator model ID (AAGUID), the transports, the backup flags, an optional label, and timestamps. Never a biometric, a PRF output, a passcode, a vault key, or an attestation certificate.
+- **A fresh unlock for every vendor delivery proof.** After the vendor page's fresh vault unlock, each proof needs its own fresh step-up, spent once: one check covers exactly one proof, so a replayed or parallel request is refused (`403 step_up_required`).
+- **Passcode fallback.** A device or browser without passkeys or PRF uses the vault passcode and 2-step verification instead, and the mobile app keeps that path today. Adding a passkey itself needs a fresh passcode or 2-step check, so a stolen session alone cannot add one.
+
+At the code level this keeps biometric data out of VeriChar's systems entirely: there is nothing biometric on VeriChar's side to collect, store, or share.""",
+    "open": "Legal counsel has not yet reviewed this BIPA position, and counsel's sign-off governs the policy. Synced passkeys (iCloud Keychain, Google Password Manager) usually report a signature counter of 0, so cloned-authenticator detection works only for authenticators that count. Attestation is `none` or packed self-attestation with no authenticator allow-list, so VeriChar does not prove an authenticator's make or certification. Passkeys added before one-tap must be added again to get it, and live-device testing of the one-tap flow across browsers is still open.",
+    "sources": ["{{doc:SECURITY.md}}", "{{doc:PRIVACY_DATA_MAP.md}}"],
+   },
   ],
  },
  {
@@ -231,7 +248,7 @@ The tradeoff is that while an escrow is open, the money is committed. Nobody, in
     "status": "designed",
     "answer": """Under Plan v8 the two parties who confirm a delivery are the people closest to it: the vendor who delivers and the charity that receives. There is no shared release account and no release-condition pool. Each need keeps its own escrow, gift tag (`DestinationTag`), and refund date (`CancelAfter`). The donor's own browser creates each gift's release condition and seals the fulfillment automatically into the vault, and the key that opens it is split in two (2-of-2): one half for the need's vendor, one half for the charity. VeriChar never holds a fulfillment, a readable key half, or any funds.
 
-The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity and the vendor each confirm delivery with their fingerprint or passcode. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. If a device is lost, or you want to use the web, the key stays encrypted in the account vault, so you sign in on the new device or in a browser and unlock it with biometrics or the vault passcode (see [If a device is lost, or you want to use the web](MAINNET_READINESS.md#if-a-device-is-lost-or-you-want-to-use-the-web)). One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.""",
+The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity and the vendor each confirm delivery with their fingerprint or passcode. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. If a device is lost, or you want to use the web, the key stays encrypted in the account vault, so you sign in on the new device or in a browser and unlock it with biometrics or the vault passcode (see [If a device is lost, or you want to use the web](/MAINNET_READINESS.md#if-a-device-is-lost-or-you-want-to-use-the-web)). One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.""",
     "open": "Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional independent delivery oracles for large enterprise vendors are a roadmap item. No oracle partner is engaged or claimed.",
     "sources": ["{{doc:KEY_CEREMONY_PROTOCOL.md}}", "{{doc:INCIDENT_RESPONSE_RUNBOOK.md}}"],
    },
@@ -242,7 +259,7 @@ The vendor proves delivery with a live photo and live GPS location taken at drop
     "status": "waiting",
     "answer": """Today the escrow holds native XRP, so the dollar value of a gift can move between the day it is locked and the day the vendor is paid. Donors who start from dollars convert to XRP in their own wallet just before they sign, through a conversion that is bounded by a maximum spend and a 5% slippage cap.
 
-The fix is to keep the gift in RLUSD, Ripple's dollar stablecoin, for the whole lock. The XRP Ledger's token escrow feature (XLS-85) has been live on Mainnet since February 12, 2026. It only works for a token whose issuer allows trust-line locking, and **Ripple's RLUSD issuer has that setting off.** It was off when checked against the validated Mainnet ledger on December 5, 2026. VeriChar cannot change it. Once Ripple turns it on, and after VeriChar builds and tests issuer-flag checks, vendors can be paid in dollars with no price swing.""",
+The fix is to keep the gift in RLUSD, Ripple's dollar stablecoin, for the whole lock. The XRP Ledger's token escrow feature (XLS-85) has been live on Mainnet since February 12, 2026. It only works for a token whose issuer allows trust-line locking, and **Ripple's RLUSD issuer has that setting off.** It was still off (`allowTrustLineLocking: false`) when checked against the validated Mainnet ledger on December 17, 2026 (ledger 109,056,442). VeriChar cannot change it. Once Ripple turns it on, and after VeriChar builds and tests issuer-flag checks, vendors can be paid in dollars with no price swing.""",
     "open": "VeriChar has not implemented token escrow yet. The timing of Ripple's setting is not VeriChar's to promise.",
     "sources": ["{{doc:DONATION_RAILS.md}}", "{{wp}}"],
    },
@@ -265,7 +282,7 @@ The fix is to keep the gift in RLUSD, Ripple's dollar stablecoin, for the whole 
     "q": "What does VeriChar cost, and how does it make money?",
     "concern": "A free platform has to be paid for somehow, and the answer can change how it treats donors, charities, and vendors.",
     "status": "designed",
-    "answer": """Donors, charities, and vendors pay a **0% platform fee**. Only the network fee applies, a fraction of a penny. The network fee is a tiny amount of XRP (usually 0.00001 XRP) that the XRP Ledger destroys (burns); it is not paid to VeriChar or anyone else. VeriChar is designed to be paid by the optional tools around the giving trail: the Corporate & Enterprise Analytics Portal for audit-ready CSR and ESG reporting, and donations to VeriChar itself. A default percentage fee on vendor payouts and any pooling of donor funds were considered and rejected. Yield for Good remains a roadmap idea that would turn on only after a safety record and independent audit and legal sign-off, and VeriChar promises no yield.""",
+    "answer": """Donors, charities, and vendors pay a **0% platform fee**. Only the network fee applies, a fraction of a penny: 0.00001 XRP for most transactions, such as a donor's `EscrowCreate`, and about 0.00035 XRP for the vendor's conditional `EscrowFinish`. The XRP Ledger destroys (burns) the fee; it is not paid to VeriChar or anyone else. VeriChar is designed to be paid by the optional tools around the giving trail: the Corporate & Enterprise Analytics Portal for audit-ready CSR and ESG reporting, and donations to VeriChar itself. A default percentage fee on vendor payouts and any pooling of donor funds were considered and rejected. Yield for Good remains a roadmap idea that would turn on only after a safety record and independent audit and legal sign-off, and VeriChar promises no yield.""",
     "open": "The portal is built and live at [verichar.net/enterprise](/enterprise) with labeled sample data. No customers, bookings, or revenue are claimed.",
     "sources": ["{{wp}}", "{{doc:enterprise}}"],
    },
@@ -279,6 +296,23 @@ The fix is to keep the gift in RLUSD, Ripple's dollar stablecoin, for the whole 
 The readiness checklist has 34 gates: 24 Core Goods gates and ten Phase 2 Care Voucher counsel gates. **8 of 34 are verified and 26 are pending sign-off** by people outside the code, covering security audit, key ceremony, penetration test, legal opinion, privacy review, sanctions cadence, monitoring, the own-oracle pilot, healthcare counsel for the care-voucher design, and founder sign-off. The checklist is served live at `api.verichar.net/v1/mainnet/readiness` and reports `ready_for_mainnet: false`. Turning Mainnet on takes a deliberate, reviewed change to the source code, never a setting.""",
     "open": "Every pending gate is listed by name in the readiness checklist.",
     "sources": ["{{doc:MAINNET_READINESS.md}}", "{{wp}}"],
+   },
+   {
+    "id": "verinow-and-vericare",
+    "q": "What are VeriNow and VeriCare, and do they follow the same rules?",
+    "concern": "New product names can hide new risks. If emergency relief or care giving ran on different rules, the guarantees on this page would not carry over.",
+    "status": "waiting",
+    "answer": """They are planned branches under the one VeriChar name, and they share one escrow core with the same rules. Nothing about custody, fees, or release changes.
+
+- **VeriChar** is charitable giving for goods (Core Goods): a charity lists a need, a donor locks a gift for it, the vendor delivers, and the charity confirms.
+- **VeriNow** is emergency relief, such as power-restoration crews, debris removal, temporary housing, and emergency supplies, requested by verified public agencies and disaster-relief charities. It is a pre-launch scaffold that is not merged or deployed.
+- **VeriCare** is care giving in three wings: Clinical Services (participating hospitals and the Doctor Portal, which is the attestation view inside the clinician hub; lab and diagnostic testing is excluded), Dentistry, and Veterinary Services (vet care, pet vaccinations, and groomers). It is a pre-launch scaffold: its page is kept out of search engines and is not yet published. Clinical Services and Dentistry follow strict Zero-PHI rules (no patient health information is collected, stored, or sent) and stay closed until healthcare counsel signs off.
+
+The shared core, for all three: zero custody (no one ever holds the funds, and VeriChar can never touch them), a 0% platform fee, proof before payment, and no release-condition pool, ever. Each need keeps its own escrow, its own unique non-zero `DestinationTag`, and its own `CancelAfter`. The donor's own browser makes the `PREIMAGE-SHA-256` condition and seals the fulfillment automatically into the vault, an off-ledger encrypted record that holds data, never money (it is not the XRP Ledger's `SingleAssetVault`, which is not enabled on Mainnet). The vendor delivers, the receiving party confirms, and the vendor's own wallet submits `EscrowFinish`.
+
+**Both branches are fail-closed and Testnet-only.** Each VeriCare wing has its own gate, closed in the source code, that opens only for a Testnet pilot with its own flag; every Mainnet path stays closed. VeriNow is built the same way, with its own closed flag. Mainnet stays closed for everything until the readiness gates are signed off.""",
+    "open": "VeriNow exists only on an unmerged branch. VeriCare's Clinical Services and Dentistry wait on healthcare counsel, and Veterinary Services waits on launch approval and its own counsel sign-offs before any Mainnet use. No hospital, care provider, or relief agency has agreed to take part.",
+    "sources": ["{{doc:VERICARE_PLAN.md}}", "{{doc:MAINNET_READINESS.md}}"],
    },
    {
     "id": "security-audit",
@@ -322,6 +356,6 @@ PAPER_ROWS = [
  ("Money transmitter or custodian?", "legal", "Designed so VeriChar holds no funds, keys, or release secrets. No legal opinion yet."),
  ("Fake charities and sanctions?", "waiting", "Fail-closed IRS-registry and OFAC checks are built. The production schedule and counsel review of it are pending."),
  ("Oracles, collusion, and compromised keys?", "waiting", "2-of-2 with disabled master key and independence rules are built. No partner is engaged and no key ceremony has been performed."),
- ("Price moves while funds are locked?", "waiting", "XRP escrow today. RLUSD escrow waits on Ripple enabling trust-line locking, which was off on December 5, 2026."),
+ ("Price moves while funds are locked?", "waiting", "XRP escrow today. RLUSD escrow waits on Ripple enabling trust-line locking, which was still off on December 17, 2026."),
  ("Live? Audited? Scale?", "waiting", "Testnet only. 8 of 34 readiness gates verified, 26 pending. No audit started. No vendor relationship claimed."),
 ]
