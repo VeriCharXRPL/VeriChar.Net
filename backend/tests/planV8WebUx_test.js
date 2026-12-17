@@ -60,6 +60,32 @@ describe('/whitepaper clean URL', () => {
   });
 });
 
+describe('archived white papers (v0.7-v0.9.2): old URLs redirect to the current paper', () => {
+  const toHtml = ['/verichar-whitepaper-v0.7.md', '/verichar-whitepaper-v0.8.md', '/verichar-whitepaper-v0.9.md',
+    '/verichar-whitepaper-v0.9.1.md', '/verichar-whitepaper-v0.9.2.md',
+    '/archive/whitepapers', '/archive/whitepapers/', '/archive/whitepapers/README.md',
+    '/archive/whitepapers/verichar-whitepaper-v0.7.md', '/archive/whitepapers/verichar-whitepaper-v0.8.md',
+    '/archive/whitepapers/verichar-whitepaper-v0.9.md'];
+  const toPdf = ['/verichar-whitepaper-v0.7.pdf', '/verichar-whitepaper-v0.9.1.pdf', '/verichar-whitepaper-v0.9.2.pdf',
+    '/archive/whitepapers/verichar-whitepaper-v0.7.pdf'];
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  for (const file of ['render.yaml', 'render-static.yaml']) {
+    it(`${file} 301-redirects every old white paper Markdown/archive URL to /verichar-whitepaper.html and every old PDF URL to /verichar-whitepaper-v0.9.3.pdf`, () => {
+      const yaml = read(file);
+      for (const [sources, destination] of [[toHtml, '/verichar-whitepaper.html'], [toPdf, '/verichar-whitepaper-v0.9.3.pdf']]) {
+        for (const source of sources) {
+          assert.match(yaml, new RegExp('- type: redirect\\n\\s+source: ' + esc(source) + '\\n\\s+destination: ' + esc(destination) + '\\n'), `${file}: ${source}`);
+        }
+      }
+      // The current paper and its PDF are never redirect sources.
+      for (const current of ['/verichar-whitepaper.html', '/verichar-whitepaper-v0.9.3.pdf', '/verichar-whitepaper-v0.9.3.md']) {
+        assert.doesNotMatch(yaml, new RegExp('source: ' + esc(current) + '\\n'), `${file}: ${current}`);
+      }
+    });
+  }
+});
+
 describe('donor page (donate.html): Plan v8 giving copy and Xaman Testnet flow', () => {
   const html = read('donate.html');
   const script = inlineScript(html, 'vc-donate');
