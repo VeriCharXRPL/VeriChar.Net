@@ -533,6 +533,24 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
  .pillars.chips li{border-radius:999px}
  main{padding-top:12px;padding-bottom:10px}
 }
+
+/* VeriChar Services: brand umbrella over one shared zero-custody core */
+.services{width:100%;margin-top:26px;text-align:left}
+.services-title{margin:0 0 6px;color:#9cc2ff;font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;font-weight:600;text-align:center}
+.services-lead{margin:0 auto 12px;max-width:62ch;color:var(--soft);font-size:13.5px;line-height:1.45;text-align:center;text-wrap:pretty}
+.svcgrid{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.svc{display:flex;flex-direction:column;gap:4px;min-width:0;padding:12px 13px;border:1px solid rgba(159,180,211,.22);border-radius:12px;background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.02))}
+.svc.live{border-color:rgba(25,195,125,.45)}
+.svchead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.svc h3{margin:0;font-size:15px;font-weight:600;color:#fff;line-height:1.25;letter-spacing:-.01em}
+.svcbadge{flex:none;display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid currentColor;font:600 10.5px/1.3 var(--sans);letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;color:#8fb4ff}
+.svcbadge.on{color:#7fe7b6}
+.svc-kind{margin:0;color:#9cc2ff;font-size:12.5px;font-weight:600;line-height:1.3}
+.svc p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.4;overflow-wrap:anywhere}
+.svc-link{margin-top:auto;align-self:flex-start;display:inline-flex;align-items:center;gap:6px;min-height:44px;min-width:44px;padding:0 2px;color:#7fe7b6;font:600 13px var(--sans);text-decoration:none}
+.svc-link:hover{text-decoration:underline}
+.svc-link:focus-visible{outline:2px solid #8fb4ff;outline-offset:2px;border-radius:6px}
+@media (max-width:959px){.svcgrid{grid-template-columns:minmax(0,1fr);gap:8px}.svchead{flex-direction:row;align-items:center;justify-content:space-between;gap:6px}}
 </style>
 </head>
 <body>
@@ -549,6 +567,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
    <button class="tab" data-go="home" aria-current="page">Home</button>
    <button class="tab" data-v="who">Who we are</button>
    <button class="tab" data-v="what">What we do</button>
+   <a class="tab" href="#services" data-go="home" data-anchor="services">Services</a>
    <button class="tab" data-v="why">Why Ripple &amp; XRPL</button>
    <button class="tab" data-go="demo">Interactive demo</button>
    <p class="slabel">Portals</p>
@@ -612,6 +631,15 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
    <li><a href="#why" data-v="why"><b>Non-custodial escrow</b><span>VeriChar never holds funds or keys. Gifts lock in native XRPL escrow.</span></a></li>
    <li><a href="#what" data-v="what"><b>Verified delivery</b><span>Released only after the vendor proves delivery and the charity confirms.</span></a></li>
   </ul>
+  <section class="services" id="services" aria-labelledby="servicesT">
+   <h2 class="services-title" id="servicesT">VeriChar Services</h2>
+   <p class="services-lead">One brand, one shared zero-custody XRPL escrow and proof-of-delivery core. Charitable giving is live on XRPL Testnet; the other services are in development.</p>
+   <ul class="svcgrid">
+    <li class="svc live"><div class="svchead"><h3>VeriChar</h3><span class="svcbadge on">Live on Testnet</span></div><p class="svc-kind">Charitable giving</p><p>Give an item a verified charity needs. Funds release only on proven delivery, or refund.</p><a class="svc-link" href="/donate">Give an item <span aria-hidden="true">&rarr;</span></a></li>
+    <li class="svc"><div class="svchead"><h3>VeriNow</h3><span class="svcbadge">Pre-launch</span></div><p class="svc-kind">Emergency &amp; disaster relief</p><p>Linemen, debris removal, emergency construction, skilled trades, and emergency/temporary housing for disaster-affected communities.</p></li>
+    <li class="svc"><div class="svchead"><h3>VeriCare</h3><span class="svcbadge">Pre-launch</span></div><p class="svc-kind">Care &amp; medical support</p><p>Verified support for care and medical needs, on the same core.</p></li>
+   </ul>
+  </section>
   </section>
   <section class="view" id="demo" hidden>
    <div class="card">
@@ -1616,7 +1644,7 @@ $$('[data-track]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();
 const joinHash=/^#join-(charity|vendor|donor|enterprise)$/.exec(location.hash);
 if(joinHash)joinTrack(joinHash[1]);
 if(location.hash==='#crypto-dust')show('donors',{anchor:'crypto-dust'});
-function showPublicHash(){const h=location.hash.slice(1);if(h==='trans'||h==='sec')show(h)}
+function showPublicHash(){const h=location.hash.slice(1);if(h==='trans'||h==='sec')show(h);else if(h==='services')show('home',{anchor:'services'})}
 showPublicHash();
 window.addEventListener('hashchange',showPublicHash);
   document.addEventListener('keydown',e=>{
