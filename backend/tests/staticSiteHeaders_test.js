@@ -142,6 +142,30 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     assert.ok(!staticHeaders().some((h) => (h.path === '/*' || h.path === '/**/*') && ['Content-Security-Policy', 'Permissions-Policy'].includes(h.name)));
   });
 
+  it('404 clean URLs: /404 and /404/* carry the same CSP and Permissions-Policy headers as /404.html', () => {
+    // Live verichar.net: /404 and /404/ serve 404.html with status 200 but matched no header rule,
+    // so they had no CSP or Permissions-Policy header. Render matches rules on the requested path.
+    const headers = staticHeaders();
+    const pick = (p, name) => headers.filter((h) => h.path === p && h.name === name);
+    for (const name of ['Content-Security-Policy', 'Permissions-Policy']) {
+      const base = pick('/404.html', name);
+      assert.equal(base.length, 1, '/404.html ' + name);
+      for (const p of ['/404', '/404/*']) {
+        const got = pick(p, name);
+        assert.equal(got.length, 1, p + ' has exactly one ' + name + ' rule');
+        assert.equal(got[0].value, base[0].value, p + ' ' + name + ' equals /404.html');
+      }
+    }
+    const csp = pick('/404', 'Content-Security-Policy')[0].value;
+    assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/, '404 script-src stays hash/self only');
+    assert.match(csp, /frame-ancestors 'none'/);
+    // The new rules only touch the /404 namespace, so they cannot overlap another page's rules.
+    for (const h of headers.filter((x) => ['Content-Security-Policy', 'Permissions-Policy'].includes(x.name))) {
+      if (/^\/404(\.html|\/\*)?$/.test(h.path)) continue;
+      assert.ok(!h.path.startsWith('/404'), h.path + ' unexpected 404-namespace rule');
+    }
+  });
+
   it('CSP locks framing, plugins and base/form targets on every page', () => {
     for (const cfg of pageSecurity.PAGES) {
       const d = cspDirectives(cfg.file);
