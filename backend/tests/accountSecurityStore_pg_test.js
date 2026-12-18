@@ -99,38 +99,44 @@ describe('account security store on Postgres (migrations 012, 013, 014, 024)', {
   });
 
   it('passkeys (migration 024): public keys only, single-use bound challenges, counter compare-and-set, cap, revoke, reset wipes', async () => {
-    const now = Date.now();
-    const account = await store.createAccount({ id: randomUUID(), role: 'vendor', address: ADDRESS }, now);
     const tokenHash = 'e'.repeat(64);
-    await store.createSession({ tokenHash, accountId: account.id, passcodeOk: true, secondFactorOk: true, expiresAt: now + 60_000 });
-    const ch = { id: randomUUID(), accountId: account.id, tokenHash, purpose: 'step_up', challengeHash: 'f'.repeat(64), createdAt: now, expiresAt: now + 120_000 };
-    await store.createWebauthnChallenge(ch);
-    assert.equal(await store.consumeWebauthnChallenge(ch.id, { accountId: account.id, tokenHash, purpose: 'register' }, now), null, 'wrong purpose');
-    assert.equal(await store.consumeWebauthnChallenge(ch.id, { accountId: account.id, tokenHash: 'd'.repeat(64), purpose: 'step_up' }, now), null, 'wrong session');
-    const got = await Promise.all([1, 2, 3].map(() => store.consumeWebauthnChallenge(ch.id, { accountId: account.id, tokenHash, purpose: 'step_up' }, now)));
-    assert.equal(got.filter(Boolean).length, 1, 'only the first caller wins');
-    const old = { ...ch, id: randomUUID() };
-    await store.createWebauthnChallenge(old);
-    assert.equal(await store.consumeWebauthnChallenge(old.id, { accountId: account.id, tokenHash, purpose: 'step_up' }, now + 121_000), null, 'expired');
-    assert.equal((await pool.query('SELECT count(*)::int AS n FROM account_webauthn_challenges WHERE id = $1', [old.id])).rows[0].n, 0, 'an expired attempt deletes it too');
-    await assert.rejects(store.createWebauthnChallenge({ ...ch, id: randomUUID(), expiresAt: now + 10 * 60_000 }), /check constraint/);
-    const spki = Buffer.alloc(91, 1).toString('base64url');
-    const cred = { credentialId: Buffer.alloc(32, 2).toString('base64url'), accountId: account.id, publicKeySpki: spki, algorithm: -7, signCount: 0, aaguid: '0'.repeat(32), transports: ['internal'], backupEligible: true, backedUp: true, label: 'Phone' };
-    assert.ok((await store.addWebauthnCredential(cred, { maxPerAccount: 2 }, now)).credential);
-    assert.equal((await store.addWebauthnCredential(cred, { maxPerAccount: 2 }, now)).conflict, 'credential_exists');
-    assert.ok((await store.addWebauthnCredential({ ...cred, credentialId: Buffer.alloc(32, 3).toString('base64url') }, { maxPerAccount: 2 }, now)).credential);
-    assert.equal((await store.addWebauthnCredential({ ...cred, credentialId: Buffer.alloc(32, 4).toString('base64url') }, { maxPerAccount: 2 }, now)).conflict, 'too_many_passkeys');
-    const cas = await Promise.all([1, 2].map(() => store.updateWebauthnCounter(cred.credentialId, { accountId: account.id, expected: 0, next: 1, backedUp: true }, now)));
-    assert.deepEqual(cas.filter(Boolean).length, 1, 'counter compare-and-set');
-    assert.equal((await store.getWebauthnCredential(cred.credentialId)).signCount, 1);
-    assert.equal(await store.revokeWebauthnCredential(account.id, cred.credentialId, now), true);
-    assert.equal(await store.updateWebauthnCounter(cred.credentialId, { accountId: account.id, expected: 1, next: 2 }, now), false, 'revoked');
-    assert.equal((await store.listWebauthnCredentials(account.id)).length, 1);
-    await assert.rejects(pool.query("UPDATE account_webauthn_credentials SET algorithm = -8 WHERE credential_id = $1", [cred.credentialId]), /check constraint/);
-    const row = (await pool.query('SELECT * FROM account_webauthn_credentials WHERE credential_id = $1', [cred.credentialId])).rows[0];
-    assert.deepEqual(Object.keys(row).sort(), ['aaguid', 'account_id', 'algorithm', 'backed_up', 'backup_eligible', 'created_at', 'credential_id', 'label', 'last_used_at', 'public_key_spki', 'revoked_at', 'sign_count', 'transports']);
-    await store.resetAccount(account.id, now);
-    assert.equal((await pool.query('SELECT count(*)::int AS n FROM account_webauthn_credentials WHERE account_id = $1', [account.id])).rows[0].n, 0, 'reset wipes passkeys');
+    try {
+      const now = Date.now();
+      const account = await store.createAccount({ id: randomUUID(), role: 'vendor', address: ADDRESS }, now);
+      await store.createSession({ tokenHash, accountId: account.id, passcodeOk: true, secondFactorOk: true, expiresAt: now + 60_000 });
+      const ch = { id: randomUUID(), accountId: account.id, tokenHash, purpose: 'step_up', challengeHash: 'f'.repeat(64), createdAt: now, expiresAt: now + 120_000 };
+      await store.createWebauthnChallenge(ch);
+      assert.equal(await store.consumeWebauthnChallenge(ch.id, { accountId: account.id, tokenHash, purpose: 'register' }, now), null, 'wrong purpose');
+      assert.equal(await store.consumeWebauthnChallenge(ch.id, { accountId: account.id, tokenHash: 'd'.repeat(64), purpose: 'step_up' }, now), null, 'wrong session');
+      const got = await Promise.all([1, 2, 3].map(() => store.consumeWebauthnChallenge(ch.id, { accountId: account.id, tokenHash, purpose: 'step_up' }, now)));
+      assert.equal(got.filter(Boolean).length, 1, 'only the first caller wins');
+      const old = { ...ch, id: randomUUID() };
+      await store.createWebauthnChallenge(old);
+      assert.equal(await store.consumeWebauthnChallenge(old.id, { accountId: account.id, tokenHash, purpose: 'step_up' }, now + 121_000), null, 'expired');
+      assert.equal((await pool.query('SELECT count(*)::int AS n FROM account_webauthn_challenges WHERE id = $1', [old.id])).rows[0].n, 0, 'an expired attempt deletes it too');
+      await assert.rejects(store.createWebauthnChallenge({ ...ch, id: randomUUID(), expiresAt: now + 10 * 60_000 }), /check constraint/);
+      const spki = Buffer.alloc(91, 1).toString('base64url');
+      const cred = { credentialId: Buffer.alloc(32, 2).toString('base64url'), accountId: account.id, publicKeySpki: spki, algorithm: -7, signCount: 0, aaguid: '0'.repeat(32), transports: ['internal'], backupEligible: true, backedUp: true, label: 'Phone' };
+      assert.ok((await store.addWebauthnCredential(cred, { maxPerAccount: 2 }, now)).credential);
+      assert.equal((await store.addWebauthnCredential(cred, { maxPerAccount: 2 }, now)).conflict, 'credential_exists');
+      assert.ok((await store.addWebauthnCredential({ ...cred, credentialId: Buffer.alloc(32, 3).toString('base64url') }, { maxPerAccount: 2 }, now)).credential);
+      assert.equal((await store.addWebauthnCredential({ ...cred, credentialId: Buffer.alloc(32, 4).toString('base64url') }, { maxPerAccount: 2 }, now)).conflict, 'too_many_passkeys');
+      const cas = await Promise.all([1, 2].map(() => store.updateWebauthnCounter(cred.credentialId, { accountId: account.id, expected: 0, next: 1, backedUp: true }, now)));
+      assert.deepEqual(cas.filter(Boolean).length, 1, 'counter compare-and-set');
+      assert.equal((await store.getWebauthnCredential(cred.credentialId)).signCount, 1);
+      assert.equal(await store.revokeWebauthnCredential(account.id, cred.credentialId, now), true);
+      assert.equal(await store.updateWebauthnCounter(cred.credentialId, { accountId: account.id, expected: 1, next: 2 }, now), false, 'revoked');
+      assert.equal((await store.listWebauthnCredentials(account.id)).length, 1);
+      await assert.rejects(pool.query("UPDATE account_webauthn_credentials SET algorithm = -8 WHERE credential_id = $1", [cred.credentialId]), /check constraint/);
+      const row = (await pool.query('SELECT * FROM account_webauthn_credentials WHERE credential_id = $1', [cred.credentialId])).rows[0];
+      assert.deepEqual(Object.keys(row).sort(), ['aaguid', 'account_id', 'algorithm', 'backed_up', 'backup_eligible', 'created_at', 'credential_id', 'label', 'last_used_at', 'public_key_spki', 'revoked_at', 'sign_count', 'transports']);
+      await store.resetAccount(account.id, now);
+      assert.equal((await pool.query('SELECT count(*)::int AS n FROM account_webauthn_credentials WHERE account_id = $1', [account.id])).rows[0].n, 0, 'reset wipes passkeys');
+    } finally {
+      // resetAccount only revokes sessions, and a failure above skips it entirely, so the 'e' session row would
+      // stay and the next test's insert of the same token hash would fail with a duplicate key. Remove it here.
+      await pool.query('DELETE FROM account_sessions WHERE token_hash = $1', [tokenHash]);
+    }
   });
 
   it('rotates the passcode and the re-wrapped vault in one transaction: all or nothing, never split-brain', async () => {
@@ -422,5 +428,80 @@ describe('a database that already ran the OLD 012 ({1579}) is repaired by 017', 
     await assert.rejects(insertKey(db.pool, needId, 'charity', withChar(b64u(KEM_CHARS), 3, '/')), (e) => e.code === '23514');
     const { rows } = await db.pool.query(CONSTRAINT_SQL, [db.schema]);
     assert.match(rows[0].def, /char_length\(ml_kem_public_key\) = 1579/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Passkey credential CHECK constraints (account_webauthn_credentials, migration 024).
+//
+// 024 first used CHECK (credential_id ~ '^[A-Za-z0-9_-]{22,1364}$') and the same form with {100,1500} for
+// public_key_spki. Postgres regular expressions allow bounds only up to 255, so that form passed CREATE TABLE
+// but failed every passkey insert (SQLSTATE 2201B). 024 now uses char_length(...) BETWEEN ... plus a plain
+// base64url class, and drops + re-adds both constraints (same names) so databases that already ran the old
+// 024 are repaired on the next boot.
+// ---------------------------------------------------------------------------------------------------
+
+const WEBAUTHN_CONSTRAINTS_SQL = "SELECT c.conname, pg_get_constraintdef(c.oid) AS def FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = $1 AND t.relname = 'account_webauthn_credentials' AND c.contype = 'c' ORDER BY c.conname";
+
+/** 024 exactly as it first shipped (repetition form), to model a database that already ran it. */
+function legacy024(name, sql) {
+  if (!name.startsWith('024_')) return sql;
+  const a = "CHECK (char_length(credential_id) BETWEEN 22 AND 1364 AND credential_id ~ '^[A-Za-z0-9_-]+$')";
+  const b = "CHECK (char_length(public_key_spki) BETWEEN 100 AND 1500 AND public_key_spki ~ '^[A-Za-z0-9_-]+$')";
+  assert.ok(sql.includes(a) && sql.includes(b), 'the 024 checks are where the test expects them');
+  const repair = sql.indexOf('\n-- Repair for databases');
+  assert.ok(repair > 0, 'the 024 repair block is where the test expects it');
+  return sql.slice(0, repair)
+    .replace(a, () => "CHECK (credential_id ~ '^[A-Za-z0-9_-]{22,1364}$')")
+    .replace(b, () => "CHECK (public_key_spki ~ '^[A-Za-z0-9_-]{100,1500}$')") + '\n';
+}
+
+describe('passkey CHECK constraints on Postgres (migration 024)', { skip }, () => {
+  let db; let accountId;
+  const insert = (credentialId, spki) => db.pool.query(
+    'INSERT INTO account_webauthn_credentials (credential_id, account_id, public_key_spki, algorithm) VALUES ($1, $2, $3, -7)',
+    [credentialId, accountId, spki]);
+  before(async () => {
+    db = await memberSchema('vc_webauthn_legacy_');
+    const old = migrationsDirectory(() => true, legacy024);
+    try { await runMigrations({ pool: db.pool, migrationsDirectory: old, log: () => {} }); } finally { fs.rmSync(old, { recursive: true, force: true }); }
+    accountId = randomUUID();
+    await db.pool.query("INSERT INTO account_security (account_id, role, address) VALUES ($1, 'vendor', $2)", [accountId, ADDRESS]);
+  });
+  after(async () => { if (db) await db.close(); });
+
+  it('the old 024 reproduces the bug: every passkey insert fails with 2201B', async () => {
+    const { rows } = await db.pool.query(WEBAUTHN_CONSTRAINTS_SQL, [db.schema]);
+    assert.ok(rows.some((r) => /\{22,1364\}/.test(r.def)) && rows.some((r) => /\{100,1500\}/.test(r.def)));
+    await assert.rejects(insert(b64u(43), b64u(122)), (e) => e.code === '2201B');
+  });
+
+  it('re-running the current 024 repairs both constraints; a second run changes nothing', async () => {
+    await runMigrations({ pool: db.pool, log: () => {} });
+    const first = (await db.pool.query(WEBAUTHN_CONSTRAINTS_SQL, [db.schema])).rows;
+    await runMigrations({ pool: db.pool, log: () => {} });
+    assert.deepEqual((await db.pool.query(WEBAUTHN_CONSTRAINTS_SQL, [db.schema])).rows, first);
+    const defs = Object.fromEntries(first.map((r) => [r.conname, r.def]));
+    assert.match(defs.account_webauthn_credentials_credential_id_check, /char_length\(credential_id\) >= 22.*char_length\(credential_id\) <= 1364/);
+    assert.match(defs.account_webauthn_credentials_public_key_spki_check, /char_length\(public_key_spki\) >= 100.*char_length\(public_key_spki\) <= 1500/);
+    for (const def of Object.values(defs)) assert.doesNotMatch(def, /\{\d{3,}|,\s*\d{3,}\}/);
+    assert.equal((await insert(b64u(43), b64u(122))).rowCount, 1);
+  });
+
+  it('keeps the same lengths: bounds are accepted, one character outside is refused (23514)', async () => {
+    for (const [idLen, keyLen] of [[22, 100], [1364, 1500], [22, 1500], [1364, 100]]) {
+      assert.equal((await insert(b64u(idLen), b64u(keyLen))).rowCount, 1, idLen + '/' + keyLen);
+    }
+    for (const [idLen, keyLen] of [[21, 122], [1365, 122], [43, 99], [43, 1501], [0, 122], [43, 0]]) {
+      await assert.rejects(insert(idLen ? b64u(idLen) : '', keyLen ? b64u(keyLen) : ''), (e) => e.code === '23514', idLen + '/' + keyLen);
+    }
+  });
+
+  it('keeps the same characters: +, /, =, space, newline, dot and non-ASCII are refused (23514)', async () => {
+    for (const ch of ['+', '/', '=', ' ', '\n', '.', '\u00e9']) {
+      await assert.rejects(insert(withChar(b64u(43), 5, ch), b64u(122)), (e) => e.code === '23514', 'id ' + JSON.stringify(ch));
+      await assert.rejects(insert(b64u(43), withChar(b64u(122), 5, ch)), (e) => e.code === '23514', 'key ' + JSON.stringify(ch));
+    }
+    await assert.rejects(db.pool.query("UPDATE account_webauthn_credentials SET public_key_spki = $1 WHERE account_id = $2", [b64u(99), accountId]), (e) => e.code === '23514', 'UPDATE is held to the same rule');
   });
 });
