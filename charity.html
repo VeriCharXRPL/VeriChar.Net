@@ -481,6 +481,60 @@ details.guidebox[open]{padding-bottom:12px}
  #side footer.foot{display:block;margin:14px 0 0;padding:10px 2px 4px;border-top:1px solid var(--exec-line);font-size:11.5px;line-height:1.5;text-align:left;color:var(--muted)}
  #side footer.foot a{display:inline-flex;align-items:center;min-height:32px;padding:0 2px}
 }
+
+/* Sidebar and phone drawer fit one screen: two-column link groups and compact spacing. Legal footer stays in the drawer on phones and in the workspace on desktop. */
+@media (min-width:961px){
+ .side{gap:8px;padding:12px 12px 8px}
+ .side .snav [role=tab]{min-height:34px;padding-top:5px;padding-bottom:5px}
+ .side .pswitch{padding-top:6px}
+ .side .sidefoot{padding-top:8px;gap:5px}
+}
+@media (max-width:960px){
+ #side{width:min(360px,100vw);gap:6px;padding:10px 12px 6px}
+ #side .snav{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+ #side .snav [role=tab]{min-height:44px;padding:4px 8px;gap:8px}
+ #side .pswitch{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px;padding-top:6px}
+ #side .pswitch .pslabel{grid-column:1/-1}
+ #side .sidefoot{padding-top:6px;gap:4px}
+ #side footer.foot{margin-top:4px;padding-top:4px;line-height:1.35}
+ #side footer.foot a{min-height:28px}
+}
+
+/* Sidebars and drawers fit one screen: two- and three-column groups, 44px targets, full labels, no internal scrolling. */
+#side .health>span{white-space:normal;overflow:visible;text-overflow:clip}
+#side .brand{min-height:44px}
+@media (min-width:961px){
+ .app{grid-template-columns:340px minmax(0,1fr)}
+ #side{gap:4px;padding:6px 10px 4px}
+ #side .snav{grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+ #side .snavsep{grid-column:1/-1;margin:0;padding:0}
+ #side .snav [role=tab]{min-height:44px;padding:4px 8px;font-size:12.5px;gap:6px}
+ #side .pswitch{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 4px;padding-top:4px}
+ #side .pswitch .pslabel{grid-column:1/-1}
+ #side .pswitch a{min-height:44px;padding:3px 6px;font-size:12px}
+ #side .sidefoot{margin-top:0;padding-top:4px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px 4px}
+ #side .sidefoot > p.slabel, #side .sidefoot > .vseg, #side .sidefoot > .schips{grid-column:1/-1}
+ #side .sidefoot .vseg{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #side .sidefoot .vseg button{min-height:44px;font-size:12px;padding:4px;justify-content:center;text-align:center;white-space:normal}
+ #side .health, #side .back, #side .sbtn{min-height:44px;padding:3px 6px;font-size:11.5px}
+ #side footer.foot{margin-top:2px;padding-top:3px;font-size:10.5px;line-height:1.3}
+ #side footer.foot a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0 3px}
+ #side .sidetop{min-height:44px}
+}
+@media (max-width:960px){
+ #side{gap:4px;padding:6px 10px 4px}
+ #side .snav{gap:3px}
+ #side .snavsep{grid-column:1/-1;margin:0;padding:0}
+ #side .pswitch{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 4px;padding-top:4px;padding-bottom:0}
+ #side .pswitch a{min-height:44px;padding:3px 6px;font-size:12px}
+ #side .sidefoot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px 4px;margin-top:0;padding-top:4px}
+ #side .sidefoot > p.slabel, #side .sidefoot > .vseg, #side .sidefoot > .schips{grid-column:1/-1}
+ #side .sidefoot .vseg{grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+ #side .sidefoot .vseg button{min-height:44px;font-size:12px;padding:3px 4px;justify-content:center;text-align:center;white-space:normal}
+ #side .sidefoot .health, #side .sidefoot .back, #side .sidefoot .sbtn{min-height:44px;font-size:11.5px;padding:3px 6px}
+ #side footer.foot{margin-top:2px;padding-top:2px;font-size:10.5px;line-height:1.3}
+ #side footer.foot a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0 3px}
+}
 </style>
 </head>
 <body>
@@ -1707,7 +1761,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
        <p class="note">Delivered ${fmtDateTime(p.deliveredAt)} · vendor <span class="mono">${esc(short(p.vendorAddress))}</span></p>
        <p class="note">${p.evidence.some((e) => e.kind === 'photo') ? 'Includes a live delivery photo and the vendor’s location-stamped delivery record. ' : ''}The exact drop-off location is encrypted and kept private. It is never shown on your public page, to donors, or on shelter pages.</p>`;
       if (p.status === 'confirmed' && p.releasePackage && g.escrow.status === 'funded') {
-        body += `<div class="msg ok">Confirmed. To release the gift, unlock with your passcode or Face ID / fingerprint. Your charity’s sealed part is then handed to the vendor, and the vendor’s system releases the gift automatically. VeriChar cannot move the funds and never sees the release secret.</div>
+        body += `<div class="msg ok">Confirmed. To release the gift, unlock with your passcode or Face ID / fingerprint. Your charity’s sealed part is then handed to the vendor, and the vendor releases the gift with “Release now” on the vendor page. VeriChar cannot move the funds and never sees the release secret.</div>
          <div id="${id}-release" aria-live="polite"></div>
          <div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-release="${id}">Unlock and release</button>
          <button class="btn sm" type="button" data-download="${id}">Download the release package</button></div>`;
@@ -2138,7 +2192,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     showMsg($('#deliveriesMsg'), '', '');
     toast(r.body.decision === 'confirm' ? 'Delivery confirmed' : 'Problem reported');
     await loadDeliveries();
-    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. If release unlock is on in this tab, your charity’s sealed part goes to the vendor right away; otherwise unlock at the top of this page and tap “Unlock and release”. The vendor’s system then releases the gift automatically. VeriChar never holds the release secret.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
+    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. If release unlock is on in this tab, your charity’s sealed part goes to the vendor right away; otherwise unlock at the top of this page and tap “Unlock and release”. The vendor then releases the gift with “Release now” on the vendor page. VeriChar never holds the release secret.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
     if (r.body.decision === 'confirm') {
       const pair = ($('#deliveriesList').__gifts || []).find((x) => x && x[1] && x[1].proof && r.body.proof && x[1].proof.id === r.body.proof.id);
       const g = pair ? pair[1] : null;
@@ -2398,7 +2452,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (!kitRes.ok) return quiet ? undefined : showMsg(out, 'err', errorText(kitRes.body, kitRes.status));
       const kit = kitRes.body;
       if (kit.release.state !== 'waiting_for_charity_half') {
-        return quiet ? undefined : showMsg(out, kit.release.state === 'ready' || kit.release.state === 'released' ? 'ok' : 'warn', kit.release.state === 'ready' ? 'Already handed to the vendor. The vendor’s system releases it automatically.' : kit.release.state === 'released' ? 'Released to the vendor.' : 'Not ready yet (' + kit.release.state + ').');
+        return quiet ? undefined : showMsg(out, kit.release.state === 'ready' || kit.release.state === 'released' ? 'ok' : 'warn', kit.release.state === 'ready' ? 'Already handed to the vendor. The vendor releases it with “Release now” on the vendor page.' : kit.release.state === 'released' ? 'Released to the vendor.' : 'Not ready yet (' + kit.release.state + ').');
       }
       const keys = await api(`/v1/custody/needs/${encodeURIComponent(kit.gift.needId)}/release-keys`);
       if (!keys.ok || !keys.body.vendor || !keys.body.charity) return quiet ? undefined : showMsg(out, 'err', 'This need has no registered release unlock.');
@@ -2437,7 +2491,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       }
       if (!r.ok) return showMsg(out, 'err', errorText(r.body, r.status));
       toast('Handed to the vendor');
-      return showMsg(out, 'ok', 'Done. Your charity’s part is now sealed to the vendor. The vendor’s system releases the gift automatically; you can close this page.');
+      return showMsg(out, 'ok', 'Done. Your charity’s part is now sealed to the vendor. The vendor releases the gift with “Release now” on the vendor page; you can close this page.');
     } catch (e) {
       if (quiet) return undefined;
       return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The unlock was cancelled. Tap “Unlock and release” to try again.' : 'Could not finish the release here. Unlock again and try once more.');

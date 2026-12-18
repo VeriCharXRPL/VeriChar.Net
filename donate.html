@@ -777,7 +777,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   }
 
   function renderSign(p) {
-    const held = `<p class="note">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
+    const held = `<p class="note">Reserved for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {
       $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
         <ol class="nums"><li class="only-desktop">Scan this code with the Xaman app on your phone.</li><li class="only-mobile">Tap “Open Xaman”.</li><li>Check the amount, the vendor, and the gift tag, then slide to sign. Xaman sends it to the ledger from your phone.</li></ol>

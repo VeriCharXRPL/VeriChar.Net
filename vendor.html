@@ -471,6 +471,63 @@ details.guidebox[open]{padding-bottom:12px}
  #side footer.foot{display:block;margin:14px 0 0;padding:10px 2px 4px;border-top:1px solid var(--exec-line);font-size:11.5px;line-height:1.5;text-align:left;color:var(--muted)}
  #side footer.foot a{display:inline-flex;align-items:center;min-height:32px;padding:0 2px}
 }
+
+/* Sidebar and phone drawer fit one screen: two-column link groups and compact spacing. Legal footer stays in the drawer on phones and in the workspace on desktop. */
+@media (min-width:961px){
+ .side{gap:8px;padding:12px 12px 8px}
+ .side .snav [role=tab]{min-height:34px;padding-top:5px;padding-bottom:5px}
+ .side .pswitch{padding-top:6px}
+ .side .sidefoot{padding-top:8px;gap:5px}
+}
+@media (max-width:960px){
+ #side{width:min(360px,100vw);gap:6px;padding:10px 12px 6px}
+ #side .snav{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+ #side .snav [role=tab]{min-height:44px;padding:4px 8px;gap:8px}
+ #side .pswitch{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px;padding-top:6px}
+ #side .pswitch .pslabel{grid-column:1/-1}
+ #side .sidefoot{padding-top:6px;gap:4px}
+ #side footer.foot{margin-top:4px;padding-top:4px;line-height:1.35}
+ #side footer.foot a{min-height:28px}
+}
+
+/* Key vault fits 360px */
+@media (max-width:360px){ #tab-security .card{padding-top:8px;padding-bottom:8px} }
+
+/* Sidebars and drawers fit one screen: two- and three-column groups, 44px targets, full labels, no internal scrolling. */
+#side .health>span{white-space:normal;overflow:visible;text-overflow:clip}
+#side .brand{min-height:44px}
+@media (min-width:961px){
+ .app{grid-template-columns:340px minmax(0,1fr)}
+ #side{gap:4px;padding:6px 10px 4px}
+ #side .snav{grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+ #side .snavsep{grid-column:1/-1;margin:0;padding:0}
+ #side .snav [role=tab]{min-height:44px;padding:4px 8px;font-size:12.5px;gap:6px}
+ #side .pswitch{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 4px;padding-top:4px}
+ #side .pswitch .pslabel{grid-column:1/-1}
+ #side .pswitch a{min-height:44px;padding:3px 6px;font-size:12px}
+ #side .sidefoot{margin-top:0;padding-top:4px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px 4px}
+ #side .sidefoot > p.slabel, #side .sidefoot > .vseg, #side .sidefoot > .schips{grid-column:1/-1}
+ #side .sidefoot .vseg{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #side .sidefoot .vseg button{min-height:44px;font-size:12px;padding:4px;justify-content:center;text-align:center;white-space:normal}
+ #side .health, #side .back, #side .sbtn{min-height:44px;padding:3px 6px;font-size:11.5px}
+ #side footer.foot{margin-top:2px;padding-top:3px;font-size:10.5px;line-height:1.3}
+ #side footer.foot a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0 3px}
+ #side .sidetop{min-height:44px}
+}
+@media (max-width:960px){
+ #side{gap:4px;padding:6px 10px 4px}
+ #side .snav{gap:3px}
+ #side .snavsep{grid-column:1/-1;margin:0;padding:0}
+ #side .pswitch{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 4px;padding-top:4px;padding-bottom:0}
+ #side .pswitch a{min-height:44px;padding:3px 6px;font-size:12px}
+ #side .sidefoot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px 4px;margin-top:0;padding-top:4px}
+ #side .sidefoot > p.slabel, #side .sidefoot > .vseg, #side .sidefoot > .schips{grid-column:1/-1}
+ #side .sidefoot .vseg{grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+ #side .sidefoot .vseg button{min-height:44px;font-size:12px;padding:3px 4px;justify-content:center;text-align:center;white-space:normal}
+ #side .sidefoot .health, #side .sidefoot .back, #side .sidefoot .sbtn{min-height:44px;font-size:11.5px;padding:3px 6px}
+ #side footer.foot{margin-top:2px;padding-top:2px;font-size:10.5px;line-height:1.3}
+ #side footer.foot a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0 3px}
+}
 </style>
 </head>
 <body>
@@ -797,7 +854,7 @@ details.guidebox[open]{padding-bottom:12px}
     invalid_request_secret: 'Please start again in the browser where you began.',
     key_statement_invalid: 'The Xaman signature did not check out. Please try again with the wallet this order pays.',
     invoice_required: 'Add your itemized invoice and mark it “Itemized invoice”.',
-    delivery_evidence_required: 'Add at least one delivery record: take the live delivery photo, or add a receipt, tracking record, or signed delivery note.',
+    delivery_evidence_required: 'Take the live delivery photo at the drop-off. A receipt, tracking record, or signed delivery note can be added as an extra record.',
     missing_evidence: 'Add your files first.',
     gift_has_live_proof: 'Proof for this gift was already sent and is waiting for the charity.',
     gift_disputed: 'The charity reported a problem with this gift, so new proof cannot be sent. Contact the charity.',
@@ -884,7 +941,7 @@ details.guidebox[open]{padding-bottom:12px}
       html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
       html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
-        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
+        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your legacy auto-release engine can also submit it, only for vendor keys registered earlier). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
       }
       if (gift.escrow.status === 'funded') html += '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="checkLedger">Check the ledger for payout</button></div><div id="checkMsg" aria-live="polite"></div>';
     }
@@ -1087,12 +1144,12 @@ details.guidebox[open]{padding-bottom:12px}
       const both = r.body.charity ? ' The charity is set up too, so donors can give to this order.' : ' Waiting for the charity to set up before donors can give.';
       if (v.keyProtection === 'zk_vault') {
         const elsewhere = isVaultOpen() && !vaultReleaseKey(v.keyId);
-        return showMsg($('#keyStatus'), elsewhere ? 'warn' : 'ok', elsewhere ? 'This order’s release key is in a different VeriChar account’s vault. Release payouts with that account, or with your auto-release engine.' : 'Registered from your encrypted key vault (post-quantum).' + both);
+        return showMsg($('#keyStatus'), elsewhere ? 'warn' : 'ok', elsewhere ? 'This order’s release key is in a different VeriChar account’s vault. Release payouts with that account, or, for a vendor key registered earlier, with your legacy auto-release engine.' : 'Registered from your encrypted key vault (post-quantum).' + both);
       }
       let mine = null;
       if (vendorDeviceReady()) { try { mine = await Kit.vendorDevice.info(); } catch (e) { mine = null; } }
       if (mine && mine.keyId === v.keyId) return showMsg($('#keyStatus'), 'ok', 'Registered on this device (older setup).' + both);
-      return showMsg($('#keyStatus'), 'warn', 'Your release key for this order is registered on another device (or as a key file). Release payouts from there, or with your auto-release engine.');
+      return showMsg($('#keyStatus'), 'warn', 'Your release key for this order is registered on another device (or as a key file). Release payouts from there, or, for a vendor key registered earlier, with your legacy auto-release engine.');
     }
     showMsg($('#keyStatus'), 'warn', 'Not registered yet. Donors cannot give to this order until you register your release key.');
     const pending = readKeySign();
@@ -1193,11 +1250,11 @@ details.guidebox[open]{padding-bottom:12px}
     if (reg.keyProtection === 'zk_vault') {
       if (!isVaultOpen()) { focusVault(); return showMsg(out, 'warn', 'Unlock your key vault first (Security tab, under “Your release key”), then come back and tap “Release now” again.'); }
       const entry = vaultReleaseKey(reg.keyId);
-      if (!entry) return showMsg(out, 'err', 'This payout is locked to a release key in a different VeriChar account’s vault. Release it with that account, or with your auto-release engine.');
+      if (!entry) return showMsg(out, 'err', 'This payout is locked to a release key in a different VeriChar account’s vault. Release it with that account, or, for a vendor key registered earlier, with your legacy auto-release engine.');
       key = entry.privateKeyJwk;
     } else {
       const info = vendorDeviceReady() ? await Kit.vendorDevice.info() : null;
-      if (!info || reg.keyId !== info.keyId) return showMsg(out, 'err', 'This gift is locked to your release key on another device (or a key file). Release it there, or with your auto-release engine.');
+      if (!info || reg.keyId !== info.keyId) return showMsg(out, 'err', 'This gift is locked to your release key on another device (or a key file). Release it there, or, for a vendor key registered earlier, with your legacy auto-release engine.');
     }
     let fulfillment;
     try {
@@ -1205,7 +1262,7 @@ details.guidebox[open]{padding-bottom:12px}
       fulfillment = await Kit.recoverFulfillmentAsVendor({ kit: g, charityHalf: g.charityHalf, vendorPrivateKeyJwk: key,
         expectedBinding: { condition: g.condition, needId: g.gift.needId, destination: g.gift.destination, destinationTag: g.gift.destinationTag, amountDrops: g.gift.amountDrops } });
     } catch (e) {
-      return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The unlock was cancelled. Tap “Release now” to try again.' : 'Could not open this payout here. Unlock again and try once more, or use your auto-release engine.');
+      return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The unlock was cancelled. Tap “Release now” to try again.' : 'Could not open this payout here. Unlock again and try once more, or, for a vendor key registered earlier, use your legacy auto-release engine.');
     }
     // xrpl.org EscrowFinish fee with a fulfillment: reference fee × (33 + fulfillment bytes ÷ 16), burned by the ledger.
     const minFee = 10 * (33 + Math.floor(fulfillment.length / 2 / 16));
