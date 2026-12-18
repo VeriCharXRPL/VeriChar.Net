@@ -11,11 +11,17 @@
 --   the first verification attempt DELETEs the row in one statement (only the first caller wins), so a failed
 --   attempt cannot retry the same challenge. Expired rows are pruned on every new challenge.
 -- Idempotent: safe to run on every boot.
+--
+-- The credential_id and public_key_spki checks use char_length() plus a plain base64url class, not {22,1364} or
+-- {100,1500} repetitions: Postgres regular expressions allow bounds only up to 255, so the old form passed
+-- CREATE TABLE but failed (SQLSTATE 2201B) on every passkey insert. Same allowed characters and lengths.
+-- CREATE TABLE IF NOT EXISTS leaves an existing table's constraints alone, so the drop + add at the end
+-- re-applies the working form (same constraint names) to databases that already ran the old 024.
 
 CREATE TABLE IF NOT EXISTS account_webauthn_credentials (
-  credential_id   TEXT PRIMARY KEY CHECK (credential_id ~ '^[A-Za-z0-9_-]{22,1364}$'),
+  credential_id   TEXT PRIMARY KEY CHECK (char_length(credential_id) BETWEEN 22 AND 1364 AND credential_id ~ '^[A-Za-z0-9_-]+$'),
   account_id      UUID NOT NULL REFERENCES account_security(account_id) ON DELETE CASCADE,
-  public_key_spki TEXT NOT NULL CHECK (public_key_spki ~ '^[A-Za-z0-9_-]{100,1500}$'),
+  public_key_spki TEXT NOT NULL CHECK (char_length(public_key_spki) BETWEEN 100 AND 1500 AND public_key_spki ~ '^[A-Za-z0-9_-]+$'),
   algorithm       INTEGER NOT NULL CHECK (algorithm IN (-7, -257)),
   sign_count      BIGINT NOT NULL DEFAULT 0 CHECK (sign_count BETWEEN 0 AND 4294967295),
   aaguid          TEXT CHECK (aaguid IS NULL OR aaguid ~ '^[0-9a-f]{32}$'),
@@ -41,3 +47,12 @@ CREATE TABLE IF NOT EXISTS account_webauthn_challenges (
 );
 CREATE INDEX IF NOT EXISTS account_webauthn_challenges_expiry_idx ON account_webauthn_challenges (expires_at);
 CREATE INDEX IF NOT EXISTS account_webauthn_challenges_account_idx ON account_webauthn_challenges (account_id);
+
+-- Repair for databases that already created account_webauthn_credentials with the old repetition form.
+-- Runs on every boot after the CREATE TABLE above, so the working form always wins. Re-running changes nothing.
+ALTER TABLE account_webauthn_credentials DROP CONSTRAINT IF EXISTS account_webauthn_credentials_credential_id_check;
+ALTER TABLE account_webauthn_credentials ADD CONSTRAINT account_webauthn_credentials_credential_id_check
+  CHECK (char_length(credential_id) BETWEEN 22 AND 1364 AND credential_id ~ '^[A-Za-z0-9_-]+$');
+ALTER TABLE account_webauthn_credentials DROP CONSTRAINT IF EXISTS account_webauthn_credentials_public_key_spki_check;
+ALTER TABLE account_webauthn_credentials ADD CONSTRAINT account_webauthn_credentials_public_key_spki_check
+  CHECK (char_length(public_key_spki) BETWEEN 100 AND 1500 AND public_key_spki ~ '^[A-Za-z0-9_-]+$');
