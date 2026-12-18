@@ -137,7 +137,7 @@ describe('vendor verification: Tier 1 oracle_integrated', () => {
       'fulfillment_condition_mismatch');
   });
 
-  it('fails closed when only one oracle confirms', () => {
+  it('fails closed when only one registered oracle key confirms', () => {
     const result = gate('oracle_integrated', { attestations: [bothAttestations()[0]] });
     assert.equal(result.release_authorized, false);
     assert.equal(result.reason, 'missing_required_oracle_role');
@@ -151,7 +151,7 @@ describe('vendor verification: Tier 1 oracle_integrated', () => {
     assert.equal(gate('oracle_integrated', { attestations: [tampered, b] }).reason, 'bad_signature');
   });
 
-  it('rejects the wrong signer and unregistered oracles', () => {
+  it('rejects the wrong signer and unregistered oracle keys', () => {
     const forged = attestation('vendor-feed.example', 'vendor_fulfillment', rogueOracle);
     assert.equal(gate('oracle_integrated', { attestations: [forged, bothAttestations()[1]] }).reason, 'oracle_key_mismatch');
     const unknown = attestation('rogue.example', 'vendor_fulfillment', rogueOracle);
@@ -180,7 +180,7 @@ describe('vendor verification: Tier 1 oracle_integrated', () => {
     assert.equal(gate('oracle_integrated', { attestations: [bothAttestations()[0], otherOrder] }).reason, 'order_ref_mismatch');
   });
 
-  it('rejects the same oracle counted twice and extra fields', () => {
+  it('rejects the same oracle key counted twice and extra fields', () => {
     const a = bothAttestations()[0];
     assert.equal(gate('oracle_integrated', { attestations: [a, a] }).reason, 'duplicate_oracle');
     const extra = { ...a, attestation: { ...a.attestation, customer_name: 'Jane' } };

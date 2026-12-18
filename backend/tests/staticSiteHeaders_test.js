@@ -59,9 +59,9 @@ function expectedInlineHashes(html) {
 const origin = (url) => new URL(url).origin;
 
 describe('verichar.net static-site security headers (render.yaml)', () => {
-  it('sets HSTS, anti-framing, nosniff and Referrer-Policy on every path, and Permissions-Policy per page', () => {
+  it('sets HSTS, anti-framing, nosniff, Referrer-Policy and COOP on every path, and Permissions-Policy per page', () => {
     const byName = Object.fromEntries(staticHeaders().filter((h) => h.path === '/*').map((h) => [h.name, h]));
-    for (const name of ['Strict-Transport-Security', 'X-Frame-Options', 'X-Content-Type-Options', 'Referrer-Policy']) {
+    for (const name of ['Strict-Transport-Security', 'X-Frame-Options', 'X-Content-Type-Options', 'Referrer-Policy', 'Cross-Origin-Opener-Policy']) {
       assert.ok(byName[name], name);
     }
     assert.ok(!byName['Permissions-Policy'], 'no catch-all Permissions-Policy: it would overlap the per-page rules');
@@ -69,6 +69,9 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     assert.equal(byName['X-Frame-Options'].value, 'DENY');
     assert.equal(byName['X-Content-Type-Options'].value, 'nosniff');
     assert.equal(byName['Referrer-Policy'].value, 'strict-origin-when-cross-origin');
+    // COOP same-origin (MDN / HTML Standard 7.1.3): one /* rule, so it never overlaps another COOP rule.
+    assert.equal(byName['Cross-Origin-Opener-Policy'].value, 'same-origin');
+    assert.equal(staticHeaders().filter((h) => h.name === 'Cross-Origin-Opener-Policy').length, 1, 'exactly one COOP rule');
     const pps = staticHeaders().filter((h) => h.name === 'Permissions-Policy');
     const ppPaths = pps.map((h) => h.path);
     assert.equal(new Set(ppPaths).size, ppPaths.length, 'one Permissions-Policy per path');
@@ -338,6 +341,9 @@ describe('render-static.yaml: static-only Blueprint mirrors the render.yaml veri
     assert.equal(count(webBlockOf(staticYaml), /^      - path: /gm), count(expected, /^      - path: /gm));
     assert.ok(count(expected, /name: Content-Security-Policy/g) > 0);
     assert.ok(count(expected, /name: Permissions-Policy/g) > 0);
+    for (const yaml of [webBlockOf(staticYaml), expected]) {
+      assert.equal(count(yaml, /- path: \/\*\n\s+name: Cross-Origin-Opener-Policy\n\s+value: same-origin\n/g), 1, 'one /* Cross-Origin-Opener-Policy: same-origin rule');
+    }
   });
 
   it('update-page-security.js keeps render-static.yaml in sync (no drift)', () => {
