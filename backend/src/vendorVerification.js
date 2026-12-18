@@ -10,7 +10,7 @@
  *
  *   Tier 1 `oracle_integrated` (large vendors with digitized order and delivery data):
  *     signed fulfillment attestations from registered oracle keys. By default BOTH
- *     roles are required, from two different oracles with two different keys:
+ *     roles are required, from two different registered oracle keys:
  *     `vendor_fulfillment` (the vendor's own order/delivery feed) and
  *     `delivery_confirmation` (an independent feed such as carrier tracking).
  *   Tier 2 `proof_of_delivery` (small vendors): a proof-of-delivery bundle of SHA-256

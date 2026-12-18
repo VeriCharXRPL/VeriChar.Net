@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Live XRPL Testnet: double-oracle multi-signed release with sealed fulfillment custody.
+ * Live XRPL Testnet: 2-of-2 multi-signed release with sealed fulfillment custody.
  * Runs only when RUN_LIVE_TESTNET=1 (set in GitHub Actions). Uses XRPL_WS_URL, which
  * config.js restricts to xrpl.org-listed Testnet hosts.
  *   RUN_LIVE_TESTNET=1 node --test tests/multisig_custody_testnet_test.js
@@ -31,7 +31,7 @@ const custody = require('../src/fulfillmentCustody');
 const CODE_HASH = 'c'.repeat(40);
 const LIVE = process.env.RUN_LIVE_TESTNET === '1';
 
-describe('double-oracle multisig release on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1' }, () => {
+describe('2-of-2 multisig release on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1' }, () => {
   let client;
   let donor;
   let vendor;
@@ -87,7 +87,7 @@ describe('double-oracle multisig release on live Testnet', { skip: !LIVE && 'set
     assert.equal(createLookup.valid, true);
     console.log('Testnet EscrowCreate:', createHash);
 
-    // 3. Seal the fulfillment and split the sealing key between the two oracles.
+    // 3. Seal the fulfillment and split the sealing key between the two signers.
     const binding = { owner: donor.address, offerSequence: created.sequence, condition: pair.condition };
     const { envelope, keyShares } = custody.sealAndSplitForCustodians({ fulfillmentHex: pair.fulfillment, ...binding });
     pair.fulfillment = null; // the generator keeps nothing in plaintext
@@ -96,7 +96,7 @@ describe('double-oracle multisig release on live Testnet', { skip: !LIVE && 'set
     const fulfillment = custody.recoverFulfillment({ envelope, keyShares: [shareA, shareB], ...binding });
     assert.equal(custody.verifyFulfillmentMatchesCondition(fulfillment, created.condition), true);
 
-    // 4. Both oracles confirm -> build, prepare, sign individually, combine, submit.
+    // 4. Both signers confirm -> build, prepare, sign individually, combine, submit.
     const finishTx = buildMultisigEscrowFinishTx({
       account: release.address, ...binding, fulfillment, audit: { codeHash: CODE_HASH },
     });

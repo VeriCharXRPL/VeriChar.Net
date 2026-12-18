@@ -3,7 +3,7 @@
 /**
  * Permissionless donor refund: find escrows past CancelAfter and cancel them.
  *
- * Whitepaper v0.9: if both oracle confirmations never arrive, CancelAfter returns the
+ * Whitepaper v0.9: if both confirmations never arrive, CancelAfter returns the
  * funds to the donor. On XRPL any account may submit EscrowCancel, and the XRP always
  * goes back to the escrow's Owner, never to the submitter. So anyone (the donor, the
  * charity, a volunteer, or an independent sweeper) can run this sweep; it cannot

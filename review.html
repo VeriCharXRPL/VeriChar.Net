@@ -193,7 +193,7 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
     <div class="rowh"><div><h3>Public datasets</h3><p class="sub" style="margin:0">Official IRS and U.S. Treasury downloads, stored in Postgres with the SHA-256 of the exact bytes. A failed download keeps the previous snapshot.</p></div>
      <button class="btn gold" type="button" id="syncAll">Refresh all datasets</button></div>
     <div class="tablewrap"><table><thead><tr><th>Dataset</th><th>State</th><th>Loaded</th><th class="n">Records</th><th>Source last modified</th><th>Last attempt</th><th></th></tr></thead><tbody id="dataRows"></tbody></table></div>
-    <p class="note" style="margin-top:10px">Stale after: OFAC 7 days, IRS files 45 days. A full refresh takes about a minute or two; this page updates itself while it runs. After a successful refresh, every verified charity is re-screened automatically.</p>
+    <p class="note" style="margin-top:10px">Stale after: OFAC and SAM.gov exclusions 7 days, IRS files 45 days. A full refresh takes about a minute or two; this page updates itself while it runs. After a successful refresh, every verified charity is re-screened automatically.</p>
     <div id="dataMsg" class="msg" hidden></div>
    </div>
   </div>
@@ -532,7 +532,11 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
       h('td', {}, d.label, h('small', {}, ...d.sourceUrls.map((u, i) => [i ? ' · ' : '', safeLink(u, new URL(u).pathname.split('/').pop())]))),
       h('td', {}, h('span', { class: `st ${d.state === 'fresh' ? 'verified' : d.state === 'stale' ? 'expired' : 'rejected'}`, text: d.running ? 'refreshing…' : d.state.replace('_', ' ') })),
       h('td', {}, when(d.fetchedAt), h('small', { text: d.ageDays !== null ? `${d.ageDays} days old` : '' })),
-      h('td', { class: 'n', text: d.recordCount !== null ? d.recordCount.toLocaleString() : '—' }),
+      h('td', { class: 'n' },
+        d.recordCount !== null ? d.recordCount.toLocaleString() : '—',
+        d.recordCounts && d.recordCounts.entityCount != null && d.recordCounts.indexedNameCount != null && d.recordCounts.xrpAddressCount != null
+          ? h('small', { text: `${d.recordCounts.entityCount.toLocaleString()} entities · ${d.recordCounts.indexedNameCount.toLocaleString()} names · ${d.recordCounts.xrpAddressCount.toLocaleString()} XRP` })
+          : ''),
       h('td', {}, Object.values(d.sourceLastModified || {}).filter(Boolean)[0] || '—'),
       h('td', {}, d.lastAttempt ? `${d.lastAttempt.status}${d.lastAttempt.errorCode ? ` (${d.lastAttempt.errorCode})` : ''}` : '—', h('small', { text: d.lastAttempt ? when(d.lastAttempt.startedAt) : '' })),
       h('td', {}, h('button', { class: 'btn sm', type: 'button', disabled: reg.syncRunning, onclick: () => startSync([d.key]) }, 'Refresh')))));

@@ -271,7 +271,7 @@ async function finishRun(pool, id, now, fields) {
   await pool.query(
     `UPDATE registry_sync_runs
      SET status = $2, finished_at = $3, record_count = $4, source_urls = $5,
-         last_modified = $6, checksums = $7, error_code = $8
+         last_modified = $6, checksums = $7, error_code = $8, record_counts = $9
      WHERE id = $1`,
     [
       id,
@@ -282,6 +282,7 @@ async function finishRun(pool, id, now, fields) {
       fields.lastModified || {},
       fields.checksums || {},
       fields.errorCode || null,
+      fields.recordCounts || {},
     ]
   );
 }
@@ -435,12 +436,19 @@ async function syncOfac({ pool, fetchImpl, now, syncId }) {
   const distinctEntities = new Set();
   for (const ids of check.ofac.names.values()) for (const id of ids) distinctEntities.add(id);
   for (const ids of check.ofac.xrpAddresses.values()) for (const id of ids) distinctEntities.add(id);
-  return {
-    // Count distinct OFAC SDN entities across SDN.CSV, ALT.CSV, and SDN_COMMENTS.CSV
-    // (not only the labeled XRP address count); also expose indexedNameCount and xrpAddressCount.
-    recordCount: distinctEntities.size,
+  const recordCounts = {
+    entityCount: distinctEntities.size,
     indexedNameCount: check.ofac.names.size,
     xrpAddressCount: synced.sync.xrpAddressCount,
+  };
+  return {
+    // Count distinct OFAC SDN entities across SDN.CSV, ALT.CSV, and SDN_COMMENTS.CSV
+    // (not only the labeled XRP address count); also store and expose entity,
+    // distinct normalized name, and XRP address counts separately.
+    recordCount: recordCounts.entityCount,
+    indexedNameCount: recordCounts.indexedNameCount,
+    xrpAddressCount: recordCounts.xrpAddressCount,
+    recordCounts,
     sourceUrls: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sourceUrl])),
     lastModified: {},
     checksums: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sha256])),
@@ -559,7 +567,12 @@ async function syncRegistryDatasets({
         try {
           const out = await SYNCERS[dataset]({ pool, fetchImpl, now, syncId: runId, sam });
           await finishRun(pool, runId, now, { status: 'success', ...out });
-          results.push({ dataset, status: 'success', recordCount: out.recordCount });
+          results.push({
+            dataset,
+            status: 'success',
+            recordCount: out.recordCount,
+            ...(out.recordCounts ? { recordCounts: out.recordCounts } : {}),
+          });
         } catch (error) {
           const code = errorCode(error);
           logDatasetSyncFailure(dataset, error, Date.now() - startedMs, logError);
@@ -587,7 +600,7 @@ function freshness(fetchedAt, staleAfterDays, nowMs) {
 async function getRegistryStatus(pool, nowMs = Date.now()) {
   const latest = await pool.query(
     `SELECT DISTINCT ON (dataset, status = 'success') dataset, status, started_at, finished_at,
-            record_count, source_urls, last_modified, checksums, error_code
+            record_count, record_counts, source_urls, last_modified, checksums, error_code
      FROM registry_sync_runs
      ORDER BY dataset, status = 'success', started_at DESC`
   );
@@ -622,6 +635,9 @@ async function getRegistryStatus(pool, nowMs = Date.now()) {
       loaded: Boolean(loaded),
       fetchedAt: loaded ? new Date(loaded.finished_at).toISOString() : null,
       recordCount: loaded ? Number(loaded.record_count) : null,
+      recordCounts: loaded && loaded.record_counts && typeof loaded.record_counts === 'object' && Object.keys(loaded.record_counts).length
+        ? loaded.record_counts
+        : null,
       sourceLastModified: loaded ? loaded.last_modified || {} : {},
       checksums: loaded ? loaded.checksums || {} : {},
       ...freshness(loaded?.finished_at, source.staleAfterDays, nowMs),
