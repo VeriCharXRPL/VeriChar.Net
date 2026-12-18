@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 const {
   BATCH_SIZE, IRS_EO_BMF_REGIONS, makeUnnestUpsert, syncEoBmfRegistry,
 } = require('../src/irsRegistry');
-const { errorCode, syncRegistryDatasets } = require('../src/registryDatasets');
+const { errorCode, syncRegistryDatasets , getRegistryStatus } = require('../src/registryDatasets');
 const { makeZip } = require('./helpers/zip');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -215,7 +215,7 @@ function recordingPool({ failOn } = {}) {
       if (text.includes('INSERT INTO registry_sync_runs')) runs.push({ id: values[0], dataset: values[1] });
       if (text.includes('UPDATE registry_sync_runs')) {
         const run = runs.find((r) => r.id === values[0]);
-        if (run) Object.assign(run, { status: values[1], errorCode: values[7] });
+        if (run) Object.assign(run, { status: values[1], finishedAt: values[2], recordCount: values[3], sourceUrls: values[4], lastModified: values[5], checksums: values[6], errorCode: values[7], recordCounts: values[8] });
       }
       return { rows: [] };
     },
@@ -308,7 +308,57 @@ describe('registry sync failure logging', () => {
     assert.equal(entry.causeName, 'TimeoutError');
   });
 
-  it('a failing logger never breaks the sync result', async () => {
+  it('stores and returns separate OFAC entity, normalized-name, and XRP address counts', async () => {
+    const pool = recordingPool();
+    const origQuery = pool.query;
+    pool.query = async (text, values) => {
+      if (text.includes('SELECT DISTINCT ON (dataset, status =')) {
+        return {
+          rows: pool.runs.filter((r) => r.status === 'success').map((r) => ({
+            dataset: r.dataset, status: r.status, started_at: new Date(), finished_at: r.finishedAt,
+            record_count: r.recordCount, record_counts: r.recordCounts, source_urls: r.sourceUrls,
+            last_modified: r.lastModified, checksums: r.checksums, error_code: r.errorCode,
+          })),
+        };
+      }
+      if (text.includes('SELECT DISTINCT ON (dataset)')) {
+        return {
+          rows: pool.runs.map((r) => ({
+            dataset: r.dataset, status: r.status, started_at: new Date(), finished_at: r.finishedAt, error_code: r.errorCode,
+          })),
+        };
+      }
+      return origQuery(text, values);
+    };
+    const sdn = [
+      '101,"ENTITY ONE","Entity","-0- ","-0- ","-0- ","-0- ","-0- ","-0- ","-0- ","-0- ","Digital Currency Address - XRP rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe;"',
+      '102,"ENTITY TWO","Individual","-0- ","-0- ","-0- ","-0- ","-0- ","-0- ","-0- ","-0- ","-0- "',
+    ].join('\n');
+    const alt = '101,1,"aka","ENTITY ONE ALIAS"\n';
+    const comments = '101,""\n';
+    const result = await syncRegistryDatasets({
+      pool,
+      datasets: ['ofac_sdn'],
+      trigger: 'test',
+      fetchImpl: async (url) => {
+        const body = url.endsWith('SDN.CSV') ? sdn : url.endsWith('ALT.CSV') ? alt : comments;
+        const buf = Buffer.from(body, 'utf8'); return { ok: true, status: 200, url, headers: { get: () => null }, text: async () => body, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+      },
+    });
+    assert.deepEqual(result.results, [{
+      dataset: 'ofac_sdn',
+      status: 'success',
+      recordCount: 2,
+      recordCounts: { entityCount: 2, indexedNameCount: 3, xrpAddressCount: 1 },
+    }]);
+    assert.deepEqual(pool.runs[0].recordCounts, { entityCount: 2, indexedNameCount: 3, xrpAddressCount: 1 });
+    const status = await getRegistryStatus(pool);
+    const ofac = status.datasets.find((d) => d.key === 'ofac_sdn');
+    assert.equal(ofac.recordCount, 2);
+    assert.deepEqual(ofac.recordCounts, { entityCount: 2, indexedNameCount: 3, xrpAddressCount: 1 });
+  });
+
+    it('a failing logger never breaks the sync result', async () => {
     const pool = recordingPool();
     const result = await syncRegistryDatasets({
       pool,

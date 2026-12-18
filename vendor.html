@@ -333,21 +333,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 .usd.tip-l:hover::after,.usd.tip-l:focus::after,.usd.tip-l.open::after{left:0;transform:none}
 .usd.tip-r:hover::after,.usd.tip-r:focus::after,.usd.tip-r.open::after{left:auto;right:0;transform:none}
 .kpi b .usd{display:inline-block;font:inherit;color:inherit;letter-spacing:inherit;text-transform:none;line-height:inherit}
-@media (min-width:961px){
-  html,body{height:100%;height:100dvh;overflow:hidden}
-  .app{height:100dvh;overflow:hidden}
-  .side{height:100dvh;overflow-y:auto;overscroll-behavior:contain}
-  .main{height:100dvh;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 32px 20px}
-  .main>.banner{margin:0 0 14px;padding:8px 12px}
-  .vhead{margin:0 0 14px;padding-bottom:12px}
-  .vhead h1,.vhead h2{font-size:25px}
-  .lede{margin-top:5px;font-size:14px}
-  .kpis{margin-bottom:14px}
-  .kpi{padding:12px 14px}
-  .card{padding:16px 18px}
-  .ogrid{margin-top:12px;gap:14px}
-  .foot{padding:12px 32px 16px}
-}
+
 
 /* ---------- VeriChar unified portal shell (Dec 2026): same obsidian sidebar + emerald edge, emerald/cobalt palette and sans-serif type as index.html ---------- */
 :root{--vc-green:#19c37d;--vc-green2:#0fa35e;--vc-blue:#4f8ef7;--exec-line:rgba(159,180,211,.16)}
@@ -415,6 +401,75 @@ details.guidebox[open]{padding-bottom:12px}
  .mhead .brand b{font-size:19px}
  .mhead .brand small{font-size:9.5px;letter-spacing:.08em}
  .mhead .mpill{padding-inline:8px;font-size:11px}
+}
+
+/* Sub-view segmented tabs (.subseg: desktop+mobile; .mseg: mobile-only) */
+.subseg{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.subseg [role=tab]{flex:1 1 auto;min-height:36px;min-width:44px;padding:5px 10px;border-radius:999px;border:1px solid var(--line2);background:rgba(255,255,255,.02);color:var(--soft);font:500 12.5px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;text-align:center;white-space:normal;line-height:1.15}
+.subseg [role=tab][aria-selected="true"]{background:rgba(15,163,94,.16);border-color:rgba(15,163,94,.6);color:var(--ink)}
+.subseg.mseg{display:none}
+.sub-hide{display:none!important}
+@media (min-width:961px){
+  html,body{height:100%;height:100dvh;overflow:hidden}
+  .app{height:100dvh;overflow:hidden}
+  .side{height:100dvh;overflow-y:auto;overscroll-behavior:contain}
+  .main{height:100dvh;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px 26px 6px}
+  .main>.banner{margin:0 0 8px;padding:5px 12px;font-size:11.5px;line-height:1.35}
+  .vhead{margin:0 0 8px;padding-bottom:6px;gap:8px 20px}
+  .vhead h1,.vhead h2{font-size:21px;margin:0}
+  .vhead .eyebrow{margin-bottom:2px}
+  .lede{margin-top:2px;font-size:13px;line-height:1.35}
+  .kpis,.kpis2{margin-bottom:8px}
+  .kpi{padding:8px 12px}
+  .card{padding:11px 14px}
+  .ogrid,.grid,.split{gap:10px}
+  .ogrid{margin-top:8px}
+  .tablewrap{max-height:310px;overflow-y:auto}
+  .foot{padding:6px 0 4px;margin-top:6px;font-size:11px}
+}
+@media (max-width:960px){
+  html,body{height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none}
+  body{display:flex;flex-direction:column}
+  .mhead{flex:none;min-height:46px;padding:3px 10px}
+  .mtabsbar{display:flex!important;flex:none;align-items:center;position:relative;top:0;z-index:39;background:rgba(6,18,36,.96);border-bottom:1px solid var(--exec-line);max-width:100vw}
+  body.hub-out .mtabsbar{display:none!important}
+  .mtabs{display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr));overflow-x:visible!important;gap:4px;padding:5px 6px 5px 10px;flex:1;min-width:0}
+  .mtabs [role=tab]{grid-column:span 2;min-width:0;min-height:36px;padding:3px 5px;border-radius:999px;white-space:normal;line-height:1.12;text-align:center;font-size:12px}
+  .mtabs [role=tab]:nth-child(n+4){grid-column:span 3}
+  .more{width:36px;height:36px;margin:0 8px 0 4px}
+  .app{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+  .main{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;width:100%;padding:6px 12px 4px;overflow-y:auto;overscroll-behavior:contain}
+  .main>.banner{flex:none;margin:0 0 6px;padding:4px 8px;font-size:11px;line-height:1.3}
+  .main>.banner span{display:none}
+  .vhead{flex:none;margin:0 0 6px;padding-bottom:5px;gap:4px}
+  .vhead h1,.vhead h2{font-size:18px;margin:0}
+  .vhead .eyebrow{margin-bottom:2px;font-size:10.5px}
+  .vhead .lede,.vhead .guard{display:none}
+  .subseg.mseg{display:flex;flex:none;margin-bottom:6px}
+  .subseg [role=tab]{min-height:34px;padding:4px 8px;font-size:12px}
+  .sub-mhide{display:none!important}
+  .kpis,.kpis2{margin-bottom:6px}
+  .kpi{padding:7px 10px}
+  .kpi b{font-size:20px}
+  .card{padding:10px 12px}
+  .ogrid,.grid,.split{gap:8px;margin-top:0}
+  .tablewrap{max-height:260px;overflow-y:auto}
+  .foot{flex:none;padding:5px 0 4px;margin-top:auto;font-size:10.5px;line-height:1.35}
+  #tab-shipping .callout{padding:6px 10px;font-size:11.5px;line-height:1.3;margin:0 0 6px}
+  #tab-shipping .card .sub{font-size:12px;margin-bottom:6px}
+  #shipForm{gap:6px}
+  #shipForm label.f{font-size:12px;gap:3px}
+  #shipForm input,#shipForm select{min-height:44px;padding:6px 10px}
+  #shipForm .btns{margin-top:4px}
+  #tab-shipping .card{padding:8px 10px}
+  #tab-shipping .empty{padding:14px 10px}
+  #tab-shipping .rowh{margin-bottom:4px}
+}
+
+/* Phones: the legal footer and its links move into the navigation drawer so each view fits one screen. Text and links stay available from the menu. */
+@media (max-width:960px){
+ #side footer.foot{display:block;margin:14px 0 0;padding:10px 2px 4px;border-top:1px solid var(--exec-line);font-size:11.5px;line-height:1.5;text-align:left;color:var(--muted)}
+ #side footer.foot a{display:inline-flex;align-items:center;min-height:32px;padding:0 2px}
 }
 </style>
 </head>
@@ -1968,6 +2023,95 @@ details.guidebox[open]{padding-bottom:12px}
       if (p && p.requestId === returned) { showSign(p); finish(false, { auto: true, attempts: 4 }); } else showMsg($('#findMsg'), 'warn', 'Please open this page in the same browser where you started signing, or send the proof again.');
     });
   }
+
+  // Accessible sub-view switchers so dense tabs fit cleanly in one screen on desktop and phones.
+  function attachSubTabs(container, groups, opts) {
+    if (!container || !groups || groups.length < 2) return;
+    const mobileOnly = !!(opts && opts.mobileOnly);
+    const hideClass = mobileOnly ? 'sub-mhide' : 'sub-hide';
+    const bar = document.createElement('div');
+    bar.className = 'subseg' + (mobileOnly ? ' mseg' : '');
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', (opts && opts.label) || 'Section views');
+    const btns = groups.map((g, idx) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+      b.tabIndex = idx === 0 ? 0 : -1;
+      b.textContent = g.label;
+      b.addEventListener('click', () => activate(idx));
+      bar.appendChild(b);
+      return b;
+    });
+    const activate = (idx) => {
+      btns.forEach((b, i) => { b.setAttribute('aria-selected', i === idx ? 'true' : 'false'); b.tabIndex = i === idx ? 0 : -1; });
+      const all = new Set();
+      groups.forEach((g) => { (g.els || []).forEach((e) => e && all.add(e)); (g.hideEls || []).forEach((e) => e && all.add(e)); });
+      const active = groups[idx];
+      const showSet = new Set(active.els || []);
+      all.forEach((el) => el.classList.toggle(hideClass, !showSet.has(el)));
+      if (opts && typeof opts.onChange === 'function') opts.onChange(idx);
+    };
+    const anchor = (opts && opts.after) || container.querySelector('.vhead');
+    if (anchor && anchor.parentNode === container) anchor.insertAdjacentElement('afterend', bar);
+    else container.insertAdjacentElement('afterbegin', bar);
+    activate(0);
+  }
+  (function initVendorSubTabs() {
+    const ov = document.getElementById('tab-overview');
+    if (ov) {
+      const kpis = document.getElementById('anaKpis');
+      const og = ov.querySelector('.ogrid');
+      if (kpis && og && og.children.length >= 2) {
+        attachSubTabs(ov, [
+          { label: 'Find order', els: [og.children[0]] },
+          { label: 'Summary', els: [kpis] },
+          { label: 'Your numbers', els: [og.children[1]] },
+        ], { mobileOnly: true, label: 'Overview sections' });
+      }
+    }
+    const sh = document.getElementById('tab-shipping');
+    if (sh) {
+      const og = sh.querySelector('.ogrid');
+      if (og && og.children.length >= 2) {
+        attachSubTabs(sh, [
+          { label: 'Attach tracking', els: [og.children[0]] },
+          { label: 'Your shipments', els: [og.children[1]] },
+        ], { mobileOnly: true, label: 'Shipping sections' });
+      }
+    }
+    const sec = document.getElementById('tab-security');
+    if (sec) {
+      const kv = document.getElementById('keyView');
+      const ke = document.getElementById('keyEmpty');
+      const og = sec.querySelector('.ogrid');
+      if (og && og.children.length >= 2) {
+        attachSubTabs(sec, [
+          { label: 'Release key', els: [kv, ke] },
+          { label: 'Account', els: [og, og.children[0]], hideEls: [og.children[1]] },
+          { label: 'Key vault', els: [og, og.children[1]], hideEls: [og.children[0]] },
+        ], { mobileOnly: true, label: 'Security sections' });
+      }
+    }
+  })();
+
+})();
+</script>
+
+<script id="vc-footdrawer">
+(function () {
+  var foot = document.querySelector('footer.foot');
+  var side = document.getElementById('side');
+  if (!foot || !side) return;
+  var home = foot.parentNode, next = foot.nextSibling;
+  var mq = window.matchMedia('(max-width:960px)');
+  function place() {
+    if (mq.matches) { if (foot.parentNode !== side) side.appendChild(foot); }
+    else if (foot.parentNode !== home) home.insertBefore(foot, next);
+  }
+  if (mq.addEventListener) mq.addEventListener('change', place); else mq.addListener(place);
+  place();
 })();
 </script>
 </body>
