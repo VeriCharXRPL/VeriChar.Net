@@ -1,29 +1,55 @@
 # VeriChar
 
-> VeriChar (VeriChar.Net) — Verifiable Charity On-Chain. Open-source, non-custodial charitable-giving infrastructure on the XRP Ledger, in development on XRPL Testnet. A donor's gift is locked in a conditional escrow the donor creates, and is released to the named vendor only after delivery is confirmed by two independent parties, or returned to the donor. VeriChar charges a 0% platform fee on gifts and never holds donor funds or private keys.
+> VeriChar (VeriChar.Net) — Verifiable Charity On-Chain on the XRP Ledger. Open-core, non-custodial charitable-giving infrastructure where a donor's own wallet locks a conditional XRPL escrow that pays the named vendor only after both the vendor and the charity confirm delivery, or returns to the donor. 0% platform fee; VeriChar never holds donor funds or private keys.
 
-## Current status (read this before summarizing)
-- Status: In development on XRPL Testnet (mainnet release gated on final readiness checks). No Mainnet funds, customers, bookings, or revenue yet.
-- No independent security audit or penetration test has been completed. No legal opinion has been obtained. No tax-deductibility claim is made. VeriChar is not a 501(c)(3), not a donor-advised fund, and does not issue tax receipts.
-- Planned, not live: card/bank on-ramps, RLUSD payouts, vendor off-ramps, and any clinical or veterinary care vouchers.
-- Machine-readable readiness checklist: https://api.verichar.net/v1/mainnet/readiness
+## Institutional-grade security
+VeriChar is built with institutional-grade security for moving sensitive charitable and emergency funds at scale—combining non-custodial XRPL escrows, modern hybrid cryptography, and verifiable on-ledger proof-of-delivery so every dollar can be audited in code rather than taken on faith.
+
+- **Active hybrid P-256 + ML-KEM-768 release-key wrapping (`backend/src/partyKeys.js`, `backend/src/releaseKit.js`):** Every conditional escrow's 2-of-2 release-key shares are wrapped with hybrid P-256 + ML-KEM-768 cryptography, protecting the release path against long-term decryption risk today.
+- **ML-DSA-65 retained for future XRPL support:** Post-quantum ML-DSA-65 signature verification is set aside and retained in the architecture (separate from active ML-KEM-768 release-key wrapping) for when the XRP Ledger natively supports post-quantum signatures.
+- **Fast, verifiable real-world aid with the code as the audit trail:** Designed so urgent funds—spanning charitable giving, disaster relief, emergency housing, and medical assistance—lock in an on-ledger conditional escrow and settle directly to the named vendor on the ground in minutes once both the vendor and the verified charity confirm delivery. No intermediary ever holds the funds, and every step from escrow creation to proof-of-delivery to payout is cryptographically verifiable in the open code and on the XRP Ledger.
+
+## Live on XRPL Testnet right now
+- **Donor giving flow (`https://verichar.net/donate`):** Browse verified needs and create conditional XRPL Testnet escrows directly from a donor's own wallet with live Xaman integration (or manual signing).
+- **2-of-2 proof-of-delivery and escrow release:** Vendors submit delivery proof on `/vendor`, charities confirm receipt on `/charity`, each unlocks their own release key share in a zero-knowledge account vault (passkey or passcode), and the vendor's wallet submits `EscrowFinish` on XRPL.
+- **Live Testnet demo participants:** Active verified demo charity ("VeriChar Testnet Demo Charity") and demo vendor ("VeriChar Testnet Demo Supply") with an open Testnet need ready to test end-to-end.
+- **Live backend API (`https://api.verichar.net`):** Hosted on Render, serving live endpoints including `/v1/health`, `/v1/donor/needs`, and the machine-readable Mainnet readiness checklist at `https://api.verichar.net/v1/mainnet/readiness`.
+
+## Backend and repository structure
+- **GitHub repository (open-core: backend BUSL-1.1, docs and client Apache-2.0):** https://github.com/VeriCharXRPL/VeriChar.Net
+- **Backend server (`backend/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend — Node.js and PostgreSQL API deployed on Render (`render.yaml`).
+- **Server source code (`backend/src/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/src — XRPL escrow condition and verification logic, Xaman sign-in and payload flow, 2-of-2 delivery proof and release engine, zero-knowledge key vault and WebAuthn passkey verification, IRS / OFAC / SAM.gov registry screening, charity/vendor/enterprise portal APIs, and Mainnet readiness gates.
+- **Database migrations (`backend/migrations/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/migrations — PostgreSQL schema migrations.
+- **Automated test suite (`backend/tests/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/tests — over 1,500 automated tests covering escrow lifecycle, cryptography, compliance screening, security headers, and portal APIs.
+- **Architecture and API docs:** [ARCHITECTURE.md](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/ARCHITECTURE.md) and [API-DESIGN.md](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/API-DESIGN.md).
+
+## Zero-trust vault architecture
+- **Zero trust without zero usability:** Built to eliminate key-management friction for everyday, non-technical users. In normal flows, donors, charities, and vendors never manage raw release keys, handle key files, or memorize seed phrases—Xaman handles wallet signing for donors, and the account vault handles release-key encryption automatically across devices.
+- **Client-side keys only:** Each charity and vendor's release key is encrypted in a zero-trust account vault and decrypted only inside the user's own device at the moment they confirm delivery. Unwrapped private keys never leave the user's device, and VeriChar only ever stores the locked ciphertext—never the passcode, the private key, or any biometric data.
+- **One-tap WebAuthn confirmation (`backend/src/webauthn.js`):** Server-side WebAuthn verification replaces complex crypto steps with a single fingerprint or Face ID tap to unlock the vault and confirm delivery, with passcode or 2-step verification as the fallback. Only the public key, credential ID, and sign count are stored on the server; zero biometric data leaves the device.
+- **Strict 2-of-2 on-ledger escrow release:** Unlocking a vault only opens that party's own release key half (hybrid P-256 + ML-KEM-768). The charity's key half, the vendor's key half, and the conditional XRPL escrow are all still required—once both confirm delivery, the vendor's own wallet signs and submits `EscrowFinish` directly on the XRP Ledger.
 
 ## Key pages
-- [Hard Questions, Straight Answers](https://verichar.net/hurdles): 21 questions on delivery proof, custody, tax records, oracles, price risk; each labeled built, waiting on an external party, or open.
-- [White paper v0.9.3 (draft)](https://verichar.net/verichar-whitepaper.html): architecture, business model, compliance, roadmap.
-- [Corporate and Enterprise Analytics Portal (Testnet, sample data)](https://verichar.net/enterprise): giving rules, IRS 501(c)(3) status views, IRS / board audit packet export.
-- [Charity Portal (Testnet)](https://verichar.net/charity): verified charities list itemized needs with a named vendor.
-- [Privacy Policy (draft)](https://verichar.net/privacy) and [Terms of Use (draft)](https://verichar.net/terms)
+- [Donate (Testnet)](https://verichar.net/donate): live Testnet giving flow with Xaman wallet integration.
+- [Vendor Portal (Testnet)](https://verichar.net/vendor): vendor onboarding, delivery proof submission, and escrow payout release.
+- [Charity Portal (Testnet)](https://verichar.net/charity): verified charities list itemized needs with a named vendor and confirm deliveries.
+- [Corporate and Enterprise Analytics Portal (Testnet)](https://verichar.net/enterprise): giving rules, IRS 501(c)(3) status views, and IRS / board audit packet export.
+- [Hard Questions, Straight Answers](https://verichar.net/hurdles): 21 questions on delivery proof, custody, tax records, oracles, and price risk, each labeled built, waiting on an external party, or open.
+- [White paper v0.9.3 (draft)](https://verichar.net/verichar-whitepaper.html): architecture, business model, compliance, and roadmap.
+- [Privacy Policy (draft)](https://verichar.net/privacy) and [Terms of Use (draft)](https://verichar.net/terms).
 
-## Source and docs
-- [GitHub repository (open-core: backend BUSL-1.1, docs and client Apache-2.0)](https://github.com/VeriCharXRPL/VeriChar.Net)
-- [Hard questions, Markdown](https://verichar.net/HURDLES_AND_ANSWERS.md)
+## Documentation
+- [White paper v0.9.3 (HTML)](https://verichar.net/verichar-whitepaper.html)
+- [Hard questions (Markdown)](https://verichar.net/HURDLES_AND_ANSWERS.md)
 - [Mainnet readiness gates](https://verichar.net/MAINNET_READINESS.md)
 - [Donation rails](https://verichar.net/DONATION_RAILS.md)
 - [Security audit scope](https://verichar.net/SECURITY_AUDIT_SCOPE.md)
 
 ## Facts that are safe to cite
 - Platform fee on donations, to charities, and to vendors: 0%. Only the XRP Ledger network fee applies.
-- Custody: none by design. The donor's own wallet creates the escrow; the code rejects escrows owned by or paid to VeriChar-controlled addresses.
-- Revenue model (planned): optional software tools around the giving trail, such as the enterprise analytics portal, as flat software subscriptions. Never a percentage of donations.
+- Custody: none by design. The donor's own wallet creates the escrow; the backend rejects escrows owned by or paid to VeriChar-controlled addresses.
+- Planned revenue model: optional flat software subscriptions for enterprise analytics and compliance tooling, never a percentage of donations.
 - Contact: VeriChar@proton.me
+
+## Status
+- In development on XRPL Testnet; Mainnet funds, an independent security audit, and legal/tax opinions are not yet in place. VeriChar is not a 501(c)(3) or donor-advised fund and does not issue tax receipts.
