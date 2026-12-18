@@ -33,6 +33,7 @@ const END = '      # END generated per-page CSP';
 // render-static.yaml = STATIC_HEADER + the verichar-web block of render.yaml, byte for byte
 // (from its "  - type: web" line through the blank line before the verichar-api service).
 const STATIC_BLUEPRINT = 'render-static.yaml';
+const WORKER_FILE = 'cloudflare/trim-trailing-whitespace-worker.mjs';
 const WEB_START = '  - type: web\n    name: verichar-web\n';
 const API_START = '\n  - type: web\n    name: verichar-api\n';
 const STATIC_HEADER = [
@@ -188,6 +189,12 @@ function updatedPage(html) {
   });
 }
 
+function updatedWorker(src, indexCsp) {
+  const re = /^const INDEX_CSP = "([^"]*)";$/m;
+  if (!re.test(src)) throw new Error(WORKER_FILE + ' is missing const INDEX_CSP = "..."');
+  return src.replace(re, 'const INDEX_CSP = "' + indexCsp + '";');
+}
+
 function run({ check = false } = {}) {
   const stale = [];
   // SRI first: it changes the pages, and so the inline-hash inputs never change from it
@@ -207,6 +214,15 @@ function run({ check = false } = {}) {
     stale.push(STATIC_BLUEPRINT + ' (verichar-web block)');
     if (!check) fs.writeFileSync(path.join(ROOT, STATIC_BLUEPRINT), nextStatic);
   }
+  const worker = readIfExists(WORKER_FILE);
+  if (worker !== null) {
+    const indexPage = PAGES.find((p) => p.file === 'index.html');
+    const nextWorker = updatedWorker(worker, cspFor(indexPage, read('index.html')));
+    if (nextWorker !== worker) {
+      stale.push(WORKER_FILE + ' (INDEX_CSP)');
+      if (!check) fs.writeFileSync(path.join(ROOT, WORKER_FILE), nextWorker);
+    }
+  }
   return stale;
 }
 
@@ -217,4 +233,4 @@ if (require.main === module) {
   console.log(stale.length ? (check ? '' : 'Updated: ' + stale.join(', ')) : 'Page security (CSP hashes + SRI) is up to date.');
 }
 
-module.exports = { PAGES, SRI_SOURCES, inlineScriptHashes, cspFor, permissionsFor, cspBlock, run, BEGIN, END, webBlock, staticBlueprintFor, STATIC_BLUEPRINT, STATIC_HEADER };
+module.exports = { PAGES, SRI_SOURCES, inlineScriptHashes, cspFor, permissionsFor, cspBlock, run, BEGIN, END, webBlock, staticBlueprintFor, STATIC_BLUEPRINT, STATIC_HEADER, WORKER_FILE, updatedWorker };
