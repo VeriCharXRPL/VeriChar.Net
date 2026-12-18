@@ -162,6 +162,11 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
     const status = await getRegistryStatus(pool);
     assert.equal(status.allLoaded, false);
     assert.ok(status.datasets.every((d) => d.state === 'not_loaded' && d.loaded === false));
+    const emptyOfac = status.datasets.find((d) => d.key === 'ofac_sdn');
+    assert.equal(emptyOfac.entityCount, null);
+    assert.equal(emptyOfac.indexedNameCount, null);
+    assert.equal(emptyOfac.xrpAddressCount, null);
+    assert.deepEqual(emptyOfac.counts, {});
     const { registries } = await createRegistryLookup(pool).forEin(EIN);
     assert.ok(registries.problems.includes('dataset_missing:pub78'));
     assert.ok(registries.problems.includes('dataset_missing:eoBmf'));
@@ -180,7 +185,13 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
     assert.equal(byKey.pub78.checksums['data-download-pub78.txt'], sha(fx.pub78));
     assert.equal(byKey.auto_revocation.recordCount, 1);
     assert.equal(byKey.eo_bmf.recordCount, 4);
+    const ofacResult = result.results.find((r) => r.dataset === 'ofac_sdn');
+    assert.deepEqual(ofacResult.counts, { entityCount: 2, indexedNameCount: 3, xrpAddressCount: 1 });
     assert.equal(byKey.ofac_sdn.recordCount, 2, 'two distinct SDN entities (one with an ALT alias)');
+    assert.equal(byKey.ofac_sdn.entityCount, 2);
+    assert.equal(byKey.ofac_sdn.indexedNameCount, 3, 'two primary SDN names plus one ALT alias');
+    assert.equal(byKey.ofac_sdn.xrpAddressCount, 1, 'one labeled XRP address in SDN remarks');
+    assert.deepEqual(byKey.ofac_sdn.counts, { entityCount: 2, indexedNameCount: 3, xrpAddressCount: 1 });
     assert.equal(byKey.ofac_sdn.checksums.ofacSdn, sha(fx.SDN));
     assert.equal(byKey.sam_exclusions.recordCount, 1);
     assert.doesNotMatch(JSON.stringify(byKey.sam_exclusions), /api_key|test-sam-api-key/, 'the SAM.gov API key is never recorded');

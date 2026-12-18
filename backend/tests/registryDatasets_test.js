@@ -3,7 +3,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { Readable } = require('node:stream');
-const { forEachPipeRecord, normalizeDatasetList, einFromInt, SOURCES } = require('../src/registryDatasets');
+const { forEachPipeRecord, normalizeDatasetList, einFromInt, SOURCES, getRegistryStatus } = require('../src/registryDatasets');
 const {
   loadPublicRegistries, registriesFromLookups, evaluatePublicRegistries, loadOfacSnapshots, sha256Hex, parsePub78, parseAutoRevocation,
 } = require('../src/publicRegistryCheck');
@@ -102,5 +102,46 @@ describe('registry datasets in Postgres: parsing and screening equivalence', () 
     assert.equal(record.tenantId, 'reviewer-founder');
     assert.equal(JSON.stringify(entry).includes(token), false);
     assert.throws(() => createReviewerToken('bad id with spaces'));
+  });
+
+  it('exposes OFAC entityCount, indexedNameCount, and xrpAddressCount separately in status', async () => {
+    const nowMs = Date.parse('2026-12-18T05:00:00Z');
+    const mockPool = (counts) => ({
+      async query(sql) {
+        if (sql.includes("status = 'success'")) {
+          return {
+            rows: [{
+              dataset: 'ofac_sdn',
+              status: 'success',
+              started_at: '2026-12-18T04:55:00Z',
+              finished_at: '2026-12-18T04:56:00Z',
+              record_count: '15420',
+              counts,
+              source_urls: {},
+              last_modified: {},
+              checksums: { ofacSdn: 'a'.repeat(64) },
+              error_code: null,
+            }],
+          };
+        }
+        return { rows: [] };
+      },
+    });
+    const populated = await getRegistryStatus(mockPool({ entityCount: 15420, indexedNameCount: 38901, xrpAddressCount: 1 }), nowMs);
+    const ofac = populated.datasets.find((d) => d.key === 'ofac_sdn');
+    assert.equal(ofac.recordCount, 15420);
+    assert.equal(ofac.entityCount, 15420);
+    assert.equal(ofac.indexedNameCount, 38901);
+    assert.equal(ofac.xrpAddressCount, 1);
+    assert.deepEqual(ofac.counts, { entityCount: 15420, indexedNameCount: 38901, xrpAddressCount: 1 });
+
+    // Pre-migration row with empty counts still returns recordCount cleanly and nulls for breakdown fields.
+    const legacy = await getRegistryStatus(mockPool({}), nowMs);
+    const legacyOfac = legacy.datasets.find((d) => d.key === 'ofac_sdn');
+    assert.equal(legacyOfac.recordCount, 15420);
+    assert.equal(legacyOfac.entityCount, null);
+    assert.equal(legacyOfac.indexedNameCount, null);
+    assert.equal(legacyOfac.xrpAddressCount, null);
+    assert.deepEqual(legacyOfac.counts, {});
   });
 });

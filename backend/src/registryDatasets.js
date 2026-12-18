@@ -271,7 +271,7 @@ async function finishRun(pool, id, now, fields) {
   await pool.query(
     `UPDATE registry_sync_runs
      SET status = $2, finished_at = $3, record_count = $4, source_urls = $5,
-         last_modified = $6, checksums = $7, error_code = $8
+         last_modified = $6, checksums = $7, error_code = $8, counts = $9
      WHERE id = $1`,
     [
       id,
@@ -282,6 +282,7 @@ async function finishRun(pool, id, now, fields) {
       fields.lastModified || {},
       fields.checksums || {},
       fields.errorCode || null,
+      fields.counts || {},
     ]
   );
 }
@@ -435,12 +436,18 @@ async function syncOfac({ pool, fetchImpl, now, syncId }) {
   const distinctEntities = new Set();
   for (const ids of check.ofac.names.values()) for (const id of ids) distinctEntities.add(id);
   for (const ids of check.ofac.xrpAddresses.values()) for (const id of ids) distinctEntities.add(id);
+  const entityCount = distinctEntities.size;
+  const indexedNameCount = check.ofac.names.size;
+  const xrpAddressCount = synced.sync.xrpAddressCount;
   return {
     // Count distinct OFAC SDN entities across SDN.CSV, ALT.CSV, and SDN_COMMENTS.CSV
-    // (not only the labeled XRP address count); also expose indexedNameCount and xrpAddressCount.
-    recordCount: distinctEntities.size,
-    indexedNameCount: check.ofac.names.size,
-    xrpAddressCount: synced.sync.xrpAddressCount,
+    // (not only the labeled XRP address count); also persist and expose entityCount,
+    // indexedNameCount, and xrpAddressCount separately.
+    recordCount: entityCount,
+    entityCount,
+    indexedNameCount,
+    xrpAddressCount,
+    counts: { entityCount, indexedNameCount, xrpAddressCount },
     sourceUrls: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sourceUrl])),
     lastModified: {},
     checksums: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sha256])),
@@ -559,7 +566,12 @@ async function syncRegistryDatasets({
         try {
           const out = await SYNCERS[dataset]({ pool, fetchImpl, now, syncId: runId, sam });
           await finishRun(pool, runId, now, { status: 'success', ...out });
-          results.push({ dataset, status: 'success', recordCount: out.recordCount });
+          results.push({
+            dataset,
+            status: 'success',
+            recordCount: out.recordCount,
+            ...(out.counts ? { counts: out.counts } : {}),
+          });
         } catch (error) {
           const code = errorCode(error);
           logDatasetSyncFailure(dataset, error, Date.now() - startedMs, logError);
@@ -583,11 +595,23 @@ function freshness(fetchedAt, staleAfterDays, nowMs) {
   return { state: ageDays > staleAfterDays ? 'stale' : 'fresh', ageDays: Math.round(ageDays * 10) / 10 };
 }
 
+function normalizeOfacCounts(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  for (const key of ['entityCount', 'indexedNameCount', 'xrpAddressCount']) {
+    if (raw[key] !== undefined && raw[key] !== null) {
+      const n = Number(raw[key]);
+      if (Number.isInteger(n) && n >= 0) out[key] = n;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 /** Freshness of every dataset for the reviewer. Never throws for an empty database. */
 async function getRegistryStatus(pool, nowMs = Date.now()) {
   const latest = await pool.query(
     `SELECT DISTINCT ON (dataset, status = 'success') dataset, status, started_at, finished_at,
-            record_count, source_urls, last_modified, checksums, error_code
+            record_count, counts, source_urls, last_modified, checksums, error_code
      FROM registry_sync_runs
      ORDER BY dataset, status = 'success', started_at DESC`
   );
@@ -622,6 +646,15 @@ async function getRegistryStatus(pool, nowMs = Date.now()) {
       loaded: Boolean(loaded),
       fetchedAt: loaded ? new Date(loaded.finished_at).toISOString() : null,
       recordCount: loaded ? Number(loaded.record_count) : null,
+      ...(key === 'ofac_sdn' ? (() => {
+        const c = normalizeOfacCounts(loaded?.counts);
+        return {
+          entityCount: c?.entityCount ?? null,
+          indexedNameCount: c?.indexedNameCount ?? null,
+          xrpAddressCount: c?.xrpAddressCount ?? null,
+          counts: c || {},
+        };
+      })() : {}),
       sourceLastModified: loaded ? loaded.last_modified || {} : {},
       checksums: loaded ? loaded.checksums || {} : {},
       ...freshness(loaded?.finished_at, source.staleAfterDays, nowMs),
