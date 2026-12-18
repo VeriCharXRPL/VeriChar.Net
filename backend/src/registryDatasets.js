@@ -74,7 +74,7 @@ const UEI_RE = /^[A-Z0-9]{12}$/;
 const MAX_SCREEN_NAMES = 20;
 const SYNC_TRIGGERS = new Set(['reviewer', 'cron', 'test']);
 const ADVISORY_LOCK_KEY = 784210531; // arbitrary constant: "registry sync" lock
-const BATCH_SIZE = 1000;
+const BATCH_SIZE = 4_000; // rows per UNNEST insert (a few array parameters, whatever the size)
 const MAX_ZIP_BYTES = 200 * 1024 * 1024;
 const MAX_LINE_LENGTH = 16_384;
 const RUNNING_STALE_MS = 2 * 60 * 60 * 1000;
@@ -87,12 +87,86 @@ class RegistrySyncError extends Error {
   }
 }
 
+const PG_ERROR_CODES = Object.freeze({
+  '53100': 'database_disk_full', // disk_full
+  '53200': 'database_out_of_memory', // out_of_memory
+  '53300': 'database_too_many_connections', // too_many_connections
+  '57014': 'database_timeout', // query_canceled (statement_timeout)
+  '57P01': 'database_shutdown', // admin_shutdown
+  '08000': 'database_connection_error',
+  '08003': 'database_connection_error',
+  '08006': 'database_connection_error',
+  '08001': 'database_connection_error',
+  '40001': 'database_serialization_failure',
+  '40P01': 'database_deadlock',
+});
+const PG_CODE_RE = /^(?:[0-9][0-9A-Z]{4})$/;
+
+function pgCodeOf(error) {
+  for (const e of [error, error?.cause]) {
+    if (e && typeof e.code === 'string' && PG_CODE_RE.test(e.code)) return e.code;
+  }
+  return null;
+}
+
+function isTimeout(error) {
+  for (const e of [error, error?.cause]) {
+    if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) return true;
+  }
+  return false;
+}
+
 function errorCode(error) {
+  const pgCode = pgCodeOf(error);
+  if (pgCode) return PG_ERROR_CODES[pgCode] || 'database_error';
   const code = typeof error?.code === 'string' && /^[a-z0-9_]{1,80}$/.test(error.code) ? error.code : null;
   if (code) return code;
+  if (isTimeout(error)) return 'dataset_timeout';
   const message = typeof error?.message === 'string' ? error.message : '';
   if (/^[a-z0-9_]{1,80}$/.test(message)) return message;
+  if (typeof error?.code === 'string' && PG_CODE_RE.test(error.code)) return 'database_error';
   return 'sync_failed';
+}
+
+/** One safe token or short text for logs: never URLs, connection strings, or free-form data. */
+function safeToken(value, max = 80) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value);
+  return /^[A-Za-z0-9_.:-]{1,80}$/.test(text) ? text.slice(0, max) : null;
+}
+
+/**
+ * Safe failure message: our own snake_case codes, Node system error codes (ECONNRESET...),
+ * or a fixed label. Anything else (which could echo URLs, SQL, or data) is not logged.
+ */
+function safeMessage(error) {
+  const message = typeof error?.message === 'string' ? error.message : '';
+  if (/^[a-z0-9_]{1,80}$/.test(message)) return message;
+  if (/^(?:fetch failed|terminated|other side closed)$/i.test(message)) return message.toLowerCase().replace(/ /g, '_');
+  return null;
+}
+
+/** One structured, non-secret line per failed dataset so Render logs show the real cause. */
+function logDatasetSyncFailure(dataset, error, elapsedMs, log = console.error) {
+  const cause = error instanceof AggregateError && Array.isArray(error.errors) ? error.errors[0] : error;
+  const entry = {
+    event: 'registry_dataset_sync_failed',
+    dataset,
+    phase: safeToken(cause?.phase),
+    region: safeToken(cause?.region),
+    rowsProcessed: Number.isFinite(cause?.rowsProcessed) ? cause.rowsProcessed : null,
+    elapsedMs: Math.max(0, Math.round(elapsedMs)),
+    errorName: safeToken(cause?.name),
+    code: safeToken(typeof cause?.code === 'string' && !PG_CODE_RE.test(cause.code) ? cause.code : null),
+    pgCode: pgCodeOf(cause) || (typeof cause?.code === 'string' && PG_CODE_RE.test(cause.code) && /^[0-9]/.test(cause.code) ? cause.code : null),
+    causeName: safeToken(cause?.cause?.name),
+    causeCode: safeToken(cause?.cause?.code),
+    message: safeMessage(cause),
+    errorCode: errorCode(error),
+  };
+  try {
+    log(JSON.stringify(entry));
+  } catch { /* logging must never break the sync */ }
 }
 
 /**
@@ -139,7 +213,13 @@ async function downloadZip(fetchImpl, url) {
   let response;
   try {
     response = await fetchImpl(url, { signal: AbortSignal.timeout(300_000), redirect: 'follow' });
-  } catch {
+  } catch (error) {
+    if (isTimeout(error)) {
+      // Keep timeouts distinguishable from other download failures in the run log.
+      const timeout = new RegistrySyncError('irs_download_timeout');
+      timeout.cause = error;
+      throw timeout;
+    }
     throw new RegistrySyncError('irs_download_failed');
   }
   if (!response || response.status !== 200) throw new RegistrySyncError('irs_http_error');
@@ -194,62 +274,97 @@ async function finishRun(pool, id, now, fields) {
   );
 }
 
+const UNNEST_TYPES = Object.freeze({ ein: 'int', deductibility_status: 'text', revocation_date: 'text', reinstatement_date: 'text' });
+
+/** Multi-row insert of `rows` through UNNEST (one array parameter per column). */
+async function insertRowsUnnest(client, table, columns, rows, { upsert = false } = {}) {
+  if (!rows.length) return;
+  const params = columns.map((_, c) => `$${c + 1}::${UNNEST_TYPES[columns[c]]}[]`);
+  const conflict = upsert
+    ? ` ON CONFLICT (ein) DO UPDATE SET ${columns.slice(1).map((c) => `${c} = EXCLUDED.${c}`).join(', ')}`
+    : '';
+  await client.query(
+    `INSERT INTO ${table} (${columns.join(', ')})
+     SELECT * FROM UNNEST(${params.join(', ')}) AS u(${columns.join(', ')})${conflict}`,
+    columns.map((_, c) => rows.map((row) => row[c]))
+  );
+}
+
 /** Load one IRS pipe-delimited ZIP into a table, atomically. */
 async function syncIrsPipeZip({ pool, fetchImpl, dataset, columns, table, tableColumns, toRow, dedupe }) {
+  const progress = { dataset, phase: 'download', region: null, rowsProcessed: 0 };
   const url = SOURCES[dataset].urls[0];
-  const { raw, lastModified } = await downloadZip(fetchImpl, url);
-  const { entry, stream } = openSingleEntryStream(raw);
+  let raw;
+  let lastModified;
+  try {
+    ({ raw, lastModified } = await downloadZip(fetchImpl, url));
+  } catch (error) {
+    throw attachProgress(error, progress);
+  }
   const digest = createHash('sha256');
   const client = await pool.connect();
   let count = 0;
+  let entry = null;
   try {
+    progress.phase = 'unzip';
+    const opened = openSingleEntryStream(raw);
+    entry = opened.entry;
+    const { stream } = opened;
+    progress.phase = 'begin';
     await client.query('BEGIN');
-    await client.query(`CREATE TEMP TABLE registry_import (LIKE ${table} INCLUDING DEFAULTS) ON COMMIT DROP`);
+    // TRUNCATE first (transactional: ROLLBACK restores the old snapshot), then write the new
+    // rows straight into the live table. No staging copy, so a refresh holds at most the old
+    // copy plus the new copy on disk.
+    progress.phase = 'truncate';
+    await client.query(`TRUNCATE ${table}`);
     let batch = dedupe ? new Map() : [];
     const flush = async () => {
       const rows = dedupe ? [...batch.values()] : batch;
-      if (dedupe && rows.length) {
-        // Last record wins for a repeated EIN, as in publicRegistryCheck.parsePub78.
-        const values = [];
-        const tuples = rows.map((row, r) => {
-          values.push(...row);
-          return `(${row.map((_, c) => `$${r * row.length + c + 1}`).join(', ')})`;
-        });
-        await client.query(
-          `INSERT INTO registry_import (${tableColumns.join(', ')}) VALUES ${tuples.join(', ')}
-           ON CONFLICT (ein) DO UPDATE SET ${tableColumns.slice(1).map((c) => `${c} = EXCLUDED.${c}`).join(', ')}`,
-          values
-        );
-      } else {
-        await insertBatch(client, 'registry_import', tableColumns, rows);
-      }
+      progress.phase = 'insert';
+      // Last record wins for a repeated EIN, as in publicRegistryCheck.parsePub78.
+      await insertRowsUnnest(client, table, tableColumns, rows, { upsert: dedupe });
       batch = dedupe ? new Map() : [];
     };
-    if (dedupe) await client.query('ALTER TABLE registry_import ADD PRIMARY KEY (ein)');
+    progress.phase = 'parse';
     count = await forEachPipeRecord(stream, columns, async (fields) => {
       const row = toRow(fields);
       if (dedupe) batch.set(row[0], row); else batch.push(row);
+      progress.rowsProcessed += 1;
       if ((dedupe ? batch.size : batch.length) >= BATCH_SIZE) await flush();
+      progress.phase = 'parse';
     }, (chunk) => digest.update(chunk));
     await flush();
     if (count === 0) throw new RegistrySyncError(`empty_${dataset}`);
-    const staged = await client.query('SELECT COUNT(*)::bigint AS count FROM registry_import');
-    // TRUNCATE frees the old snapshot's space at once (it is transactional in Postgres).
-    await client.query(`TRUNCATE ${table}`);
-    await client.query(`INSERT INTO ${table} (${tableColumns.join(', ')}) SELECT ${tableColumns.join(', ')} FROM registry_import`);
+    progress.phase = 'finalize';
+    const stored = await client.query(`SELECT COUNT(*)::bigint AS count FROM ${table}`);
     await client.query('COMMIT');
     return {
-      recordCount: Number(staged.rows[0].count),
+      recordCount: Number(stored.rows[0].count),
       sourceUrls: { [entry.name]: url },
       lastModified: { [entry.name]: lastModified },
       checksums: { [entry.name]: digest.digest('hex') },
     };
   } catch (error) {
     try { await client.query('ROLLBACK'); } catch { /* connection already failed */ }
-    throw error;
+    throw attachProgress(error, progress);
   } finally {
     client.release();
   }
+}
+
+/** Attach safe progress details to an error for the failure log (never throws). */
+function attachProgress(error, progress) {
+  if (error && typeof error === 'object' && error.dataset === undefined) {
+    try {
+      Object.assign(error, {
+        dataset: progress.dataset,
+        phase: error.phase || progress.phase,
+        region: error.region || progress.region,
+        rowsProcessed: Number.isFinite(error.rowsProcessed) ? error.rowsProcessed : progress.rowsProcessed,
+      });
+    } catch { /* frozen error */ }
+  }
+  return error;
 }
 
 function syncPub78({ pool, fetchImpl }) {
@@ -394,7 +509,7 @@ function normalizeDatasetList(datasets) {
  */
 async function syncRegistryDatasets({
   pool, datasets, trigger = 'reviewer', fetchImpl = globalThis.fetch, now = Date.now, onProgress = () => {},
-  sam = samOptionsFromEnv(),
+  sam = samOptionsFromEnv(), logError = console.error,
 } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new RegistrySyncError('database_pool_required');
   if (!SYNC_TRIGGERS.has(trigger)) throw new RegistrySyncError('invalid_trigger');
@@ -408,12 +523,14 @@ async function syncRegistryDatasets({
       for (const dataset of list) {
         onProgress({ dataset, status: 'running' });
         const runId = await startRun(pool, dataset, trigger, now);
+        const startedMs = Date.now();
         try {
           const out = await SYNCERS[dataset]({ pool, fetchImpl, now, syncId: runId, sam });
           await finishRun(pool, runId, now, { status: 'success', ...out });
           results.push({ dataset, status: 'success', recordCount: out.recordCount });
         } catch (error) {
           const code = errorCode(error);
+          logDatasetSyncFailure(dataset, error, Date.now() - startedMs, logError);
           await finishRun(pool, runId, now, { status: 'failed', errorCode: code });
           results.push({ dataset, status: 'failed', errorCode: code });
         }
@@ -610,6 +727,8 @@ module.exports = {
   DATASET_KEYS,
   ADVISORY_LOCK_KEY,
   RegistrySyncError,
+  errorCode,
+  logDatasetSyncFailure,
   forEachPipeRecord,
   einFromInt,
   normalizeDatasetList,
