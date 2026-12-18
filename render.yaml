@@ -509,9 +509,9 @@ services:
         sync: false
       - key: TWILIO_FROM
         sync: false
-      # SAM.gov Exclusions sync (backend/src/samExclusionsSync.js, npm run sam:sync): a SAM.gov
-      # Public API Key, sent only to api.sam.gov and never logged. Unset = SAM data is not
-      # refreshed and screening fails closed once the stored data is stale (M4).
+      # SAM.gov Exclusions sync (backend/src/samExclusionsSync.js, npm run sam:sync): downloads the
+      # public extract from sam.gov/data-services without an API key (December 2026). This key is
+      # no longer used by the sync; it is kept only so a Blueprint sync does not drop it.
       - key: SAM_GOV_API_KEY
         sync: false
 
