@@ -10,9 +10,9 @@
  *
  *   Tier 1 `oracle_integrated` (large vendors with digitized order and delivery data):
  *     signed fulfillment attestations from registered oracle keys. By default BOTH
- *     roles are required, from two different registered oracle keys:
- *     `vendor_fulfillment` (the vendor's own order/delivery feed) and
- *     `delivery_confirmation` (an independent feed such as carrier tracking).
+ *     roles are required, each from a different registered key of VeriChar's own oracle:
+ *     `vendor_fulfillment` (signed fulfillment attestation from the vendor's fulfillment system) and
+ *     `delivery_confirmation` (signed delivery confirmation bound to the escrow under Plan v8).
  *   Tier 2 `proof_of_delivery` (small vendors): a proof-of-delivery bundle of SHA-256
  *     evidence hashes (receipt, photo, carrier tracking, ...) signed by the vendor's
  *     wallet key (it must derive to the escrow Destination) AND countersigned by the
@@ -334,7 +334,8 @@ function verifyOracleAttestation(signed, { registry, escrow, nowMs = Date.now(),
 
 /**
  * Tier 1 decision: every attestation valid, every required role covered, distinct
- * oracles and keys, and all of them about the same order.
+ * registered oracle ids and keys of VeriChar's own oracle, and all of them about the
+ * same order.
  */
 function verifyOracleTier(attestations, { registry, escrow, nowMs, seen, requiredRoles = DEFAULT_REQUIRED_ORACLE_ROLES } = {}) {
   if (!Array.isArray(attestations) || attestations.length === 0) {
