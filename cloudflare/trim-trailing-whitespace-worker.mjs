@@ -96,6 +96,7 @@ const BASELINE_SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Cross-Origin-Opener-Policy': 'same-origin',
 });
 
 /**
@@ -111,7 +112,8 @@ export function withMissingSecurityHeaders(request, response) {
   const isHtml = type.includes('text/html');
   const is404 = response.status === 404;
   const isRedirect = REDIRECT_STATUSES.has(response.status);
-  if (!isHtml && !is404 && !isRedirect) return response;
+  // 304 Not Modified responses stay unchanged.
+  if (response.status === 304) return response;
   const pathname = new URL(request.url).pathname;
   let decodedPath = pathname;
   try { decodedPath = decodeURIComponent(pathname); } catch { /* malformed escape; keep raw */ }
@@ -122,6 +124,8 @@ export function withMissingSecurityHeaders(request, response) {
   if (is404 || isRedirect) csp = BASIC_CSP;
   else if (decodedPath === '/index/') csp = INDEX_CSP;
   else if (decodedPath === '/verichar-whitepaper/') csp = BASIC_CSP;
+  // Non-HTML files such as /robots.txt, /llms.txt, /sitemap.xml, and /favicon.ico.
+  else if (!isHtml) csp = BASIC_CSP;
 
   const headers = new Headers(response.headers);
   let changed = false;
