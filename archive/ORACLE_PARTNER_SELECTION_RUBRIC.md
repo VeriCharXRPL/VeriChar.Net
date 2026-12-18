@@ -1,4 +1,4 @@
-> **Retired.** This rubric is historical: under the Plan v8 own-oracle design, each need's two release keys are one vendor key and one charity key, so no outside oracle partner is selected.
+> **Retired.** This rubric is historical: under the Plan v8 own-oracle design, VeriChar's own oracle uses each need's two release keys: one vendor key, one charity key. No outside partner is selected for delivery verification.
 
 # VeriChar.Net — Outside Oracle Partner Selection Rubric
 
