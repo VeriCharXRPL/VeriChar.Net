@@ -2,7 +2,7 @@
 
 /**
  * Own-oracle party tool (Testnet): run on the VENDOR's or the CHARITY's OWN machine, never
- * on VeriChar's. The two oracles of a need are its vendor and its charity (Q1).
+ * on VeriChar's. Each need's two release keys (the own oracle): one vendor key, one charity key (Q1).
  *
  *   npm run oracle:keys -- keygen --out ./my-release-key
  *   PARTY_SEED=sEd... npm run oracle:keys -- register --role vendor|charity --need <needId> \

@@ -1,7 +1,7 @@
 /*
  * VeriChar release kit: the donor-side release lock for a conditional escrow, own-oracle
  * model (Q1, decided December 2026): the need's registered VENDOR key and CHARITY key are
- * the two oracles. One file, two homes: the donor's browser loads it as
+ * the own oracle's two release keys. One file, two homes: the donor's browser loads it as
  * /assets/verichar-release-kit.js (scripts/publish-static-site.sh copies it), and Node
  * (tests, the party key tool, the vendor's auto-release engine) loads it with require().
  * It uses only the Web Crypto API (globalThis.crypto), which browsers and Node 22 both

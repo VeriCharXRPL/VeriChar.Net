@@ -236,7 +236,7 @@ const STANDARDS = deepFreeze({
         tier: 1,
         title: 'Tier 1 — Large vendors: oracle-integrated',
         status: 'implemented_testnet',
-        summary: 'Direct integration with the vendor\'s fulfillment data plus an independent delivery / carrier feed. Both must sign an attestation bound to the escrow (2 of 2 independent oracles, neither run by VeriChar).',
+        summary: 'Direct integration with the vendor\'s fulfillment data plus an independent delivery / carrier feed. Both must sign an attestation bound to the escrow (own-oracle confirmation, Plan v8).',
         required_oracle_roles: ORACLE_ROLES,
         config: 'VENDOR_ORACLE_REGISTRY_JSON (fail-closed until populated)',
         module: 'backend/src/vendorVerification.js',
