@@ -7,13 +7,18 @@
  * .parseSamExclusionsCsv), so the gift-start gate and the reviewer can never disagree on
  * what the file says. registryDatasets.js loads the result into Postgres.
  *
- * Source (GSA, checked December 2026: https://open.gsa.gov/api/sam-entity-extracts-api/):
- *   GET https://api.sam.gov/data-services/v1/extracts?api_key=KEY&fileName=SAM_Exclusions_Public_Extract_V2_YYDDD.ZIP
+ * Source: the public download that the official SAM.gov Data Services page (sam.gov/data-services)
+ * uses for this file, checked December 17, 2026:
+ *   GET https://sam.gov/api/prod/fileextractservices/v1/api/download/Exclusions/Public%20V2/SAM_Exclusions_Public_Extract_V2_YYDDD.ZIP?privacy=Public
+ *   - no API key is sent or needed; an available file answers HTTP 303 to GSA's official extract
+ *     storage bucket https://falextracts.s3.amazonaws.com/Exclusions/Public%20V2/<same file>;
+ *   - a daily file that is not published yet answers HTTP 204 (no content);
  *   - the Public Exclusions extract is produced every day (after 7 AM Eastern) and holds
- *     every party with a currently ACTIVE exclusion; YYDDD is the Julian date;
- *   - a SAM.gov "Public API Key" (personal or system account) is required. It is read from
- *     SAM_GOV_API_KEY, sent only to api.sam.gov, and never logged or stored (the recorded
- *     source URL has it removed).
+ *     every party with a currently ACTIVE exclusion; YYDDD is the Julian date.
+ * This replaced GSA's Extracts Download API (https://api.sam.gov/data-services/v1/extracts,
+ * documented at https://open.gsa.gov/api/sam-entity-extracts-api/), which needs a SAM.gov
+ * "Public API Key" and answered HTTP 429 (request limit) on December 17, 2026. No API key is
+ * sent anywhere now; SAM_GOV_API_KEY is not used by this sync.
  * Or, for an operator who downloads the extract by hand (or an offline test): a local file
  * (SAM_EXCLUSIONS_FILE / --sam-file), the ZIP or the CSV inside it.
  *
@@ -33,9 +38,14 @@ const { parseCsvRecord } = require('./irsRegistry');
 const { normalizeName } = require('./publicRegistryCheck');
 
 const SAM_EXTRACTS_API = 'https://api.sam.gov/data-services/v1/extracts';
-// api.sam.gov is the only request host. A redirect is followed only to GSA's official extract
-// storage bucket (below); any other host fails closed with sam_redirect_not_allowed.
-const ALLOWED_SAM_HOSTS = Object.freeze(new Set(['api.sam.gov']));
+// Public download used by sam.gov/data-services (no API key).
+const SAM_PUBLIC_DOWNLOAD = 'https://sam.gov/api/prod/fileextractservices/v1/api/download/Exclusions/Public%20V2/';
+const SAM_PUBLIC_HOST = 'sam.gov';
+const SAM_PUBLIC_PATH = '/api/prod/fileextractservices/v1/api/download/Exclusions/Public V2/';
+const SAM_PUBLIC_FILE_RE = /^SAM_Exclusions_Public_Extract_V2_\d{5}\.ZIP$/;
+// sam.gov (public download path only) is the only request host. A redirect is followed only to
+// GSA's official extract storage bucket (below); any other host fails closed with
+// sam_redirect_not_allowed.
 // The Extracts Download API answers an available file with HTTP 302 to GSA's official extract
 // storage bucket. Only that https host, and only under the Public V2 exclusions folder, is an
 // allowed redirect target. The API key is never sent there.
@@ -50,7 +60,6 @@ const MAX_BYTES = 200 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 300_000;
 // Today's file appears after 7 AM Eastern; weekends and holidays can skip a day.
 const LOOKBACK_DAYS = 4;
-const API_KEY_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const SAM_REQUIRED_HEADERS = Object.freeze([
   'Classification', 'Name', 'First', 'Middle', 'Last', 'Unique Entity ID', 'Exclusion Type', 'Cross-Reference',
 ]);
@@ -81,6 +90,12 @@ function redactedUrl(url) {
   return u.toString();
 }
 
+/** Public SAM.gov download URL for one daily Public V2 exclusions file (no API key). */
+function samPublicDownloadUrl(fileName) {
+  if (!SAM_PUBLIC_FILE_RE.test(fileName)) throw new SamSyncError('sam_url_invalid');
+  return SAM_PUBLIC_DOWNLOAD + fileName + '?privacy=Public';
+}
+
 /** Raw path still percent-encoded: no encoded dot, slash, backslash, or NUL (traversal tricks). */
 function hasEncodedPathTrick(rawPath) {
   return /%(?:2e|2f|5c|00)/i.test(rawPath);
@@ -91,18 +106,31 @@ function hasTraversal(decodedPath) {
 }
 
 /**
- * Official hosts only. api.sam.gov over https for the request itself; a redirect may also land
- * on https://falextracts.s3.amazonaws.com under /Exclusions/Public V2/ (percent-encoded or not).
+ * Official hosts only. https://sam.gov over the exact public download path of one daily Public V2
+ * exclusions file, with only privacy=Public; a redirect may also land on
+ * https://falextracts.s3.amazonaws.com under /Exclusions/Public V2/ (percent-encoded or not).
  * Anything else (http, credentials, a non-default port, another host or path, traversal) is
  * rejected with sam_redirect_not_allowed.
  */
+function isPublicDownloadUrl(parsed) {
+  if (parsed.hostname !== SAM_PUBLIC_HOST) return false;
+  const rawPath = parsed.pathname;
+  if (hasEncodedPathTrick(rawPath)) return false;
+  let decoded;
+  try { decoded = decodeURIComponent(rawPath); } catch { return false; }
+  if (hasTraversal(decoded) || !decoded.startsWith(SAM_PUBLIC_PATH)) return false;
+  if (!SAM_PUBLIC_FILE_RE.test(decoded.slice(SAM_PUBLIC_PATH.length))) return false;
+  const keys = [...parsed.searchParams.keys()];
+  return keys.length === 1 && keys[0] === 'privacy' && parsed.searchParams.get('privacy') === 'Public' && !parsed.hash;
+}
+
 function assertSamUrl(url, { redirect = false } = {}) {
   let parsed;
   try { parsed = new URL(url); } catch { throw new SamSyncError('sam_url_invalid'); }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
     throw new SamSyncError('sam_redirect_not_allowed');
   }
-  if (ALLOWED_SAM_HOSTS.has(parsed.hostname)) return parsed;
+  if (isPublicDownloadUrl(parsed)) return parsed;
   if (redirect && parsed.hostname === SAM_EXTRACT_STORAGE_HOST) {
     const rawPath = parsed.pathname;
     if (hasEncodedPathTrick(rawPath)) throw new SamSyncError('sam_redirect_not_allowed');
@@ -198,7 +226,8 @@ function parseOrFail(csv) {
 
 async function download(fetchImpl, url, timeoutMs, sink = null) {
   const signal = AbortSignal.timeout(timeoutMs);
-  let current = url;
+  // The request itself must be the official public download URL.
+  let current = assertSamUrl(url).toString();
   let onStorageHost = false;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     let response;
@@ -224,9 +253,11 @@ async function download(fetchImpl, url, timeoutMs, sink = null) {
       continue;
     }
     if (status === 404) return null;
+    // The public download answers a not-yet-published daily file with HTTP 204 (no content).
+    if (status === 204 && !onStorageHost) return null;
     if (status === 400 && !onStorageHost && isMissingFileBody(await readSmallText(response))) return null;
     if (status !== 200) {
-      throw httpError(status === 401 || status === 403 ? 'sam_api_key_rejected' : 'sam_http_error', status);
+      throw httpError('sam_http_error', status);
     }
     // A fetch implementation that followed redirects itself reports the final URL here.
     if (response.url) {
@@ -257,7 +288,7 @@ async function download(fetchImpl, url, timeoutMs, sink = null) {
  *   sourceUrl: string, sha256: string, bytes: number, lastModified: string|null }>}
  */
 async function fetchSamExclusions({
-  fetchImpl = globalThis.fetch, apiKey, filePath, readFile = fs.readFile, now = Date.now, timeoutMs = DEFAULT_TIMEOUT_MS,
+  fetchImpl = globalThis.fetch, filePath, readFile = fs.readFile, now = Date.now, timeoutMs = DEFAULT_TIMEOUT_MS,
 } = {}) {
   let raw; let fileName; let sourceUrl; let lastModified = null;
   if (typeof filePath === 'string' && filePath.trim()) {
@@ -267,13 +298,12 @@ async function fetchSamExclusions({
     fileName = path.basename(filePath.trim());
     sourceUrl = 'file:' + fileName;
   } else {
-    if (typeof apiKey !== 'string' || !API_KEY_RE.test(apiKey.trim())) throw new SamSyncError('sam_api_key_missing');
     if (typeof fetchImpl !== 'function') throw new SamSyncError('sam_fetch_unavailable');
     for (let back = 0; back <= LOOKBACK_DAYS && !raw; back += 1) {
       const name = samExtractFileName(now() - back * 86_400_000);
-      const url = SAM_EXTRACTS_API + '?' + new URLSearchParams({ api_key: apiKey.trim(), fileName: name }).toString();
+      const url = samPublicDownloadUrl(name);
       const got = await download(fetchImpl, url, timeoutMs);
-      if (got) { raw = got.raw; lastModified = got.lastModified; fileName = name; sourceUrl = redactedUrl(url); }
+      if (got) { raw = got.raw; lastModified = got.lastModified; fileName = name; sourceUrl = url; }
     }
     if (!raw) throw new SamSyncError('sam_extract_not_found');
   }
@@ -362,7 +392,7 @@ async function* fileChunks(filePath) {
  * The caller must call source.cleanup() when done. Same fail-closed rules as fetchSamExclusions.
  */
 async function stageSamExclusions({
-  fetchImpl = globalThis.fetch, apiKey, filePath, readFile, now = Date.now, timeoutMs = DEFAULT_TIMEOUT_MS,
+  fetchImpl = globalThis.fetch, filePath, readFile, now = Date.now, timeoutMs = DEFAULT_TIMEOUT_MS,
 } = {}) {
   const dir = await makeTempDir();
   try {
@@ -405,14 +435,13 @@ async function stageSamExclusions({
         if (bytes === 0) throw new SamSyncError('sam_dataset_empty');
       }
     } else {
-      if (typeof apiKey !== 'string' || !API_KEY_RE.test(apiKey.trim())) throw new SamSyncError('sam_api_key_missing');
       if (typeof fetchImpl !== 'function') throw new SamSyncError('sam_fetch_unavailable');
       let got = null;
       for (let back = 0; back <= LOOKBACK_DAYS && !got; back += 1) {
         const name = samExtractFileName(now() - back * 86_400_000);
-        const url = SAM_EXTRACTS_API + '?' + new URLSearchParams({ api_key: apiKey.trim(), fileName: name }).toString();
+        const url = samPublicDownloadUrl(name);
         got = await download(fetchImpl, url, timeoutMs, { path: staged, hash });
-        if (got) { lastModified = got.lastModified; fileName = name; sourceUrl = redactedUrl(url); }
+        if (got) { lastModified = got.lastModified; fileName = name; sourceUrl = url; }
       }
       if (!got) throw new SamSyncError('sam_extract_not_found');
       bytes = got.bytes;
@@ -606,7 +635,7 @@ async function streamSamExclusionKeys(source, onKeys, { batchSize = 4_000 } = {}
 }
 
 module.exports = {
-  SAM_EXTRACTS_API, ALLOWED_SAM_HOSTS, SAM_EXTRACT_STORAGE_HOST, SamSyncError, samExtractFileName, redactedUrl,
+  SAM_EXTRACTS_API, SAM_PUBLIC_DOWNLOAD, SAM_EXTRACT_STORAGE_HOST, samPublicDownloadUrl, SamSyncError, samExtractFileName, redactedUrl,
   assertSamUrl, isMissingFileBody, fetchSamExclusions,
   stageSamExclusions, streamSamExclusionKeys,
 };
