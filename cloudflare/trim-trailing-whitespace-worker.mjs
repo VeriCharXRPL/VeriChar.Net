@@ -84,10 +84,41 @@ export function trailingWhitespaceRedirect(request) {
   });
 }
 
+// Policies copied from the live responses of /index, /verichar-whitepaper and /404.html.
+const INDEX_CSP = "default-src 'self'; script-src 'self' 'sha256-qgqjjj0SYG2Rt9GlqYxCt2ErIW6w3GOcR1eVsuP9D5g=' https://challenges.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com https://www.youtube.com https://www.youtube-nocookie.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
+const BASIC_CSP = "default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
+const RESTRICTED_PERMISSIONS = "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()";
+
+/**
+ * Adds Content-Security-Policy and Permissions-Policy to HTML responses that Render returned
+ * without them: /index/, /verichar-whitepaper/, and the branded 404 page served for missing
+ * paths. Responses that already carry either header are returned unchanged.
+ */
+export function withMissingSecurityHeaders(request, response) {
+  const type = response.headers.get('Content-Type') || '';
+  if (!type.toLowerCase().includes('text/html')) return response;
+  if (response.headers.has('Content-Security-Policy') && response.headers.has('Permissions-Policy')) return response;
+  const pathname = new URL(request.url).pathname;
+  let csp = null;
+  if (pathname === '/index/') csp = INDEX_CSP;
+  else if (pathname === '/verichar-whitepaper/') csp = BASIC_CSP;
+  else if (response.status === 404) csp = BASIC_CSP;
+  if (csp === null) return response;
+  const headers = new Headers(response.headers);
+  if (!headers.has('Content-Security-Policy')) headers.set('Content-Security-Policy', csp);
+  if (!headers.has('Permissions-Policy')) headers.set('Permissions-Policy', RESTRICTED_PERMISSIONS);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request) {
     const redirect = trailingWhitespaceRedirect(request);
     if (redirect) return redirect;
-    return fetch(request);
+    const response = await fetch(request);
+    return withMissingSecurityHeaders(request, response);
   },
 };

@@ -1,8 +1,9 @@
 # Encoded trailing-whitespace paths serve pages without CSP or Permissions-Policy
 
-Status: open on the live site. A fix is prepared in this repository but **not applied**:
-`cloudflare/trim-trailing-whitespace-worker.mjs`. Not fixable reliably in `render.yaml`. No Cloudflare
-or Render setting was changed, and the Worker has not been deployed.
+Status: fixed on the live site on Dec 17, 2026. The Cloudflare Worker
+`cloudflare/trim-trailing-whitespace-worker.mjs` is deployed on the routes `verichar.net/*` and
+`www.verichar.net/*`, and the Cloudflare proxy is on for `verichar.net` and `www.verichar.net`
+(`api.verichar.net` stays DNS only). The record below describes the gap as it was before that.
 Checked against live `https://verichar.net` on Thu Dec 17, 2026, about 8:05-8:15 PM CT, and
 rechecked about 8:29-8:45 PM CT, with `main`
 including PR #60 (`fix/404-csp-headers`). Local base: `origin/main` `78afd73`.
@@ -92,7 +93,7 @@ match "any string starting at that position", not "ends with". A rewrite would n
 serves other content at the original path, the original path is what the header rules see, and it
 is skipped when a resource exists. `render.yaml` and `render-static.yaml` are therefore unchanged.
 
-## Prepared fix: Cloudflare Worker (not applied)
+## Fix: Cloudflare Worker (deployed)
 
 Cloudflare sits in front of verichar.net (`server: cloudflare`), so a Worker there sees each
 request before Render does. `www.verichar.net` 301-redirects to `verichar.net` and keeps the path,
@@ -101,7 +102,7 @@ including `%20`, so the apex is where the gap is reached.
 Files:
 
 - `cloudflare/trim-trailing-whitespace-worker.mjs`: the Worker.
-- `cloudflare/wrangler.toml`: routes `verichar.net/*` and `www.verichar.net/*`. Review only.
+- `cloudflare/wrangler.toml`: routes `verichar.net/*` and `www.verichar.net/*`.
 - `backend/tests/encodedWhitespaceRedirect_test.js`: runs the Worker locally with a stubbed origin.
 
 What it does, for `GET` and `HEAD` only:
@@ -169,12 +170,33 @@ published page's extensionless, trailing-slash and `/page/index` forms found no 
 that serves a page without these headers. This does not change the encoded trailing-whitespace
 gap above, which still needs the Worker.
 
-### To apply (outside this repository, not done)
+### Live result after deployment, Dec 17, 2026
 
-Deploying the Worker and attaching its routes is a Cloudflare change. It needs Brianne's explicit
-approval. Nothing has been deployed, and no Cloudflare or Render setting has been changed. After a
-deploy, recheck `/charity.html%20`, `/vendor.html%20` and `/%20`: each should answer 308 to the
-canonical path, and the canonical response should carry that page's CSP and Permissions-Policy.
+The Worker was deployed and its routes attached on Dec 17, 2026. At first the routes had no
+effect because the DNS records for `verichar.net` and `www.verichar.net` were DNS only, so
+requests did not pass through this Cloudflare account. After the proxy was turned on for those
+two records, a live check at 9:26 PM CT showed `/charity.html%20`, `/vendor.html%20`, `/%20`,
+`/charity.html%09`, `/index.html%20` and `/donate.html%C2%A0` each answering 308 to the path
+without the trailing whitespace. The page reached by following the redirect carried
+`Content-Security-Policy` and `Permissions-Policy`.
+
+PR #66 added Render header rules for `/index`, `/index/`, `/verichar-whitepaper` and
+`/verichar-whitepaper/`, and that commit was deployed to the static site at 9:23 PM CT.
+Afterward `/index` and `/verichar-whitepaper` had both headers, but `/index/` and
+`/verichar-whitepaper/` still returned HTTP 200 without either header. HTML 404 responses for
+missing paths, such as `/does-not-exist-xyz` and `/charity.html/`, also lacked both headers.
+
+The deployed Worker was then updated to add `Content-Security-Policy` and `Permissions-Policy`
+to those HTML responses when Render returns them without the headers:
+
+- `/index/` gets the same policy as `/index`.
+- `/verichar-whitepaper/` gets the same policy as `/verichar-whitepaper`.
+- HTML responses with status 404 get the same policy as `/404.html`.
+
+Responses that already have the headers are unchanged, and non-HTML responses are unchanged.
+A live check at 9:31 PM CT showed both headers on `/index/`, `/verichar-whitepaper/`,
+`/does-not-exist-xyz`, `/charity.html/`, `/donate.html/`, `/index.html/`,
+`/verichar-whitepaper.html/`, `/404.html/`, `/account.html/`, `/assets/` and `/manifest.json`.
 
 ## Partial in-repo mitigation (not applied)
 
