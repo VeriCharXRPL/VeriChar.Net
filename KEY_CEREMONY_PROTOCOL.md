@@ -2,7 +2,7 @@
 
 **Status on 30 November 2026: no key ceremony has been performed. No production oracle operator has been engaged, and no production signer key exists.** This is the protocol each independent signer would follow. The `key_ceremony_signer_custody` gate in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) stays **Pending sign-off** until a ceremony like this one is actually carried out, witnessed, and logged for every signer.
 
-VeriChar is a solo-founder project by Brianne Salato. Grounded in [`verichar-whitepaper-v0.9.md`](archive/whitepapers/verichar-whitepaper-v0.9.md): two independent oracles, neither operated by VeriChar, must both approve a release. Under Plan v8 (current), the two parties whose keys must both act are the need's vendor and its verified charity, and neither is VeriChar. See "Plan v8 scope" below.
+VeriChar is a solo-founder project by Brianne Salato. Grounded in [`verichar-whitepaper-v0.9.md`](archive/whitepapers/verichar-whitepaper-v0.9.md): two independent signers, neither operated by VeriChar, must both approve a release. Under Plan v8 (current), the two parties whose keys must both act are the need's vendor and its verified charity, and neither is VeriChar. See "Plan v8 scope" below.
 
 > **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, VeriChar's own oracle uses each need's two release keys: one vendor key, one charity key. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper. **December 12, 2026 (Wave 5) update:** the network, release, and control wording in this file's body has been updated to Plan v8; the release account now appears only as an optional Testnet helper, not the release path.
 
@@ -28,8 +28,8 @@ Under Plan v8, the current release model, **no release account and no release-ac
 
 | Role | Who | Holds |
 | --- | --- | --- |
-| Signer A | Independent oracle operator 1 (for example, the vendor's order system operator) | Its own hardware key only |
-| Signer B | Independent oracle operator 2 (for example, an independent delivery-feed operator) | Its own hardware key only |
+| Signer A | Independent signer 1 (for example, the vendor's order system operator) | Its own hardware key only |
+| Signer B | Independent signer 2 (for example, an independent delivery-feed operator) | Its own hardware key only |
 | Release-account owner | Whoever funds and configures the release account before its master key is disabled (may be one of the signers) | The release account master key **until step 5 disables it** |
 | Witness | At least one person independent of the signer being witnessed (counsel, auditor, or notary is preferred) | Nothing secret; signs the log |
 | Recorder | Brianne Salato (VeriChar founder) or a delegate | Public addresses, public keys, and transaction hashes only |

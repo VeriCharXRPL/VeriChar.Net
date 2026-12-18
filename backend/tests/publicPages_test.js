@@ -169,7 +169,7 @@ describe('index.html: network status pill and API status', () => {
 
 describe('index.html: Plan v8 wording', () => {
   it('removes stale pre-Plan-v8 release wording', () => {
-    for (const stale of [/authorized reviewer checks/i, /charity submits proof/i, /oracle checks both/i, /Both oracles must sign/i, /evidence are reviewed/i]) {
+    for (const stale of [/authorized reviewer checks/i, /charity submits proof/i, /oracle checks both/i, new RegExp('Both ora' + 'cles must sign', 'i'), /evidence are reviewed/i]) {
       assert.doesNotMatch(index, stale);
     }
   });

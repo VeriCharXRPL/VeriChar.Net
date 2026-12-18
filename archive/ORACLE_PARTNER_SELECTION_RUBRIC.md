@@ -1,6 +1,6 @@
-> **Retired.** This rubric is historical: under the Plan v8 own-oracle design, the need's vendor and its verified charity are the two oracles, so no outside oracle partners are selected.
+> **Retired.** This rubric is historical: under the Plan v8 own-oracle design, each need's two release keys are one vendor key and one charity key, so no outside oracle partners are selected.
 
-# VeriChar.Net — Independent Oracle Partner Selection Rubric
+# VeriChar.Net — Outside Oracle Partner Selection Rubric
 
 **Document type:** Pre-engagement governance and selection rubric, plus an exploratory outreach template. This is **not** a partner agreement, a short-list, a letter of intent, or a claim that any organization has been contacted, selected, or engaged.
 
@@ -9,7 +9,7 @@
 **Code base:** `github.com/VeriCharXRPL/VeriChar.Net`, branch `main` at `468bf6b` (merge of PR #23)  
 **Contact:** [VeriChar@proton.me](mailto:VeriChar@proton.me) · [verichar.net](https://verichar.net) · [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net)
 
-> **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, the two oracles are now the need's vendor and its verified charity. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper.
+> **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, VeriChar's own oracle uses each need's two release keys: one vendor key, one charity key. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper.
 
 
 **No oracle partner, vendor, audit firm, carrier, or other organization is named as a candidate or partner in this document.** Bracketed `[PLACEHOLDER]` fields in the email template are to be filled only when the founder actually selects a recipient. Nothing here has been sent. Weights, passing scores, and archetypes below are a proposed framework for the founder to apply; they are not a signed policy and they close no readiness gate.
@@ -26,18 +26,18 @@
 | Oracle partners | **None engaged. None claimed. No production signer key exists. No key ceremony has been performed.** |
 | Test suite | **392 / 392** backend tests passing, including live Testnet coverage of 2-of-2 release and single-signer rejection (`tefBAD_QUORUM`) in `backend/tests/multisig_custody_testnet_test.js` |
 
-The architecture **requires two independent oracle partners**. Either missing partner, or any partner that is VeriChar or under VeriChar's common control, means the dual-oracle release path must not be used with real funds.
+The architecture **requires two outside oracle partners**. Either missing partner, or any partner that is VeriChar or under VeriChar's common control, means the 2-of-2 release path must not be used with real funds.
 
 ---
 
-## 1. Governance rule: two independent oracles, never VeriChar
+## 1. Governance rule: two independent signers, never VeriChar
 
 VeriChar's release path is a native XRPL 2-of-2. Both signatures are required. The master key of the release account is disabled. The escrow fulfillment is sealed and the sealing key is split 2-of-2. These mechanics are specified in [`ARCHITECTURAL_STATEMENT.md`](ARCHITECTURAL_STATEMENT.md), [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md), whitepaper v0.9.1, and `backend/src/multisig.js` (`DOUBLE_ORACLE_POLICY = { signerCount: 2, signerQuorum: 2, signerWeight: 1 }`).
 
 **Non-negotiable independence rules (proposed for every future agreement):**
 
 1. **Neither oracle may be VeriChar, an employee or contractor of VeriChar, or an entity under common control with VeriChar.** "Common control" here means overlapping ownership, overlapping directors or officers with signatory authority, or any arrangement in which Brianne Salato or VeriChar can direct the oracle's attestation or key use.
-2. **The two oracles must be independent of each other** on the same terms. No person may control both signer keys. No shared HSM, shared seed, or shared operational wallet.
+2. **The two outside oracle partners must be independent of each other** on the same terms. No person may control both signer keys. No shared HSM, shared seed, or shared operational wallet.
 3. **VeriChar never holds a signer key, seed, private key, key share, backup, or "temporary" copy.** VeriChar receives only each signer's classic address and public key. This is rule 1 of [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md).
 4. **Quorum stays 2-of-2 and is never lowered.** A single signature must continue to be rejected by the ledger (`tefBAD_QUORUM`).
 5. **Attestations are bound to one escrow** (owner, sequence, and condition), expire within 24 hours, carry only hashes of order or delivery references (never customer personal data), and cannot be reused on a different escrow.
@@ -57,7 +57,7 @@ The integration is vendor-agnostic: any party that can sign with an Ed25519 or s
 | **Signer A — `vendor_fulfillment`** | The named vendor's order was fulfilled as invoiced for *this* escrow (item, quantity, destination hash, order-reference hash). | The vendor's own order and delivery system, operated so that its signing key is organizationally independent of VeriChar; or an independent invoice / procurement attestation provider acting for that vendor |
 | **Signer B — `delivery_confirmation`** | Independent confirmation that delivery occurred (carrier scan, receiving-charity countersignature, or equivalent). | An independent logistics or tracking attestation provider, a CPA / assurance firm performing agreed-upon procedures, or an independent nonprofit verification organization |
 
-Tier 2 (small-vendor proof of delivery) is a related pilot path: the vendor hashes evidence on its own device and signs; the receiving charity or an independent verifier listed in `VENDOR_POD_TRUSTED_RECEIVERS_JSON` countersigns. A complete Mainnet-quality program still needs at least one Tier 1 dual-oracle arrangement **and** one Tier 2 pilot, signed off, as stated in [`MAINNET_READINESS.md`](MAINNET_READINESS.md). No vendor relationship is claimed today.
+Tier 2 (small-vendor proof of delivery) is a related pilot path: the vendor hashes evidence on its own device and signs; the receiving charity or an independent verifier listed in `VENDOR_POD_TRUSTED_RECEIVERS_JSON` countersigns. A complete Mainnet-quality program still needs at least one Tier 1 2-of-2 arrangement **and** one Tier 2 pilot, signed off, as stated in [`MAINNET_READINESS.md`](MAINNET_READINESS.md). No vendor relationship is claimed today.
 
 Reference helpers (run on the partner's machine, with the partner's key): `createOracleAttestation` and `signOracleAttestation` in `backend/src/vendorVerification.js`. Registration with VeriChar is **public key + role + `independent_of_verichar: true` only**, via `VENDOR_ORACLE_REGISTRY_JSON`.
 

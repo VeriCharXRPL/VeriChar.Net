@@ -31,11 +31,11 @@ First hour, every severity:
 3. Capture evidence without copying secrets: transaction hashes, ledger indexes, `GET /v1/monitoring/status` output, the screening report and its `reportHash`, Render deploy IDs, and the commit (`RENDER_GIT_COMMIT`).
 4. Decide the playbook below and start it.
 
-Roles (today one person; listed so they can be handed off later): **incident owner** (Brianne Salato), **independent signers** (the two oracle operators named in the release account's signer list, never VeriChar), **affected parties** (charity, vendor, donor), **counsel** (once engaged).
+Roles (today one person; listed so they can be handed off later): **incident owner** (Brianne Salato), **independent signers** (the two signers named in the release account's signer list, never VeriChar), **affected parties** (charity, vendor, donor), **counsel** (once engaged).
 
 ## 2. Oracle key compromise
 
-**Why the damage is bounded.** Release needs both oracles. The release account's signer list is 2-of-2 (`DOUBLE_ORACLE_POLICY = { signerCount: 2, signerQuorum: 2, signerWeight: 1 }` in `backend/src/multisig.js`) and its master key is disabled, so one key alone is rejected by the ledger (`tefBAD_QUORUM`, proven live in `backend/tests/multisig_custody_testnet_test.js`). The fulfillment's sealing key is split 2-of-2 (`sealAndSplitForCustodians` in `backend/src/fulfillmentCustody.js`), so one share reveals nothing. The Tier 1 release gate (`evaluateVendorReleaseGate` in `backend/src/vendorVerification.js`) requires both oracle roles from two different registered keys. A single stolen oracle key can still sign false attestations, so treat it as SEV-1.
+**Why the damage is bounded.** Release needs both signers. The release account's signer list is 2-of-2 (`DOUBLE_ORACLE_POLICY = { signerCount: 2, signerQuorum: 2, signerWeight: 1 }` in `backend/src/multisig.js`) and its master key is disabled, so one key alone is rejected by the ledger (`tefBAD_QUORUM`, proven live in `backend/tests/multisig_custody_testnet_test.js`). The fulfillment's sealing key is split 2-of-2 (`sealAndSplitForCustodians` in `backend/src/fulfillmentCustody.js`), so one share reveals nothing. The Tier 1 release gate (`evaluateVendorReleaseGate` in `backend/src/vendorVerification.js`) requires both oracle roles from two different registered keys. A single stolen oracle key can still sign false attestations, so treat it as SEV-1.
 
 **Contain (minutes).**
 
@@ -43,7 +43,7 @@ Roles (today one person; listed so they can be handed off later): **incident own
 2. **Disable the oracle in the API trust anchors.** Remove its entry from `VENDOR_ORACLE_REGISTRY_JSON` on the `Api.VeriChar.Net` Render service, then save and redeploy. `readVendorTrustConfig` reads only public keys from that variable. With a role missing, `verifyOracleTier` fails closed and every Tier 1 release is denied. If the compromised party was a Tier 2 receiver or verifier, remove its address from `VENDOR_POD_TRUSTED_RECEIVERS_JSON` the same way.
 3. Check `GET /v1/monitoring/status`: `config.vendor_oracle_registry` turns `false` if the list is now empty. That is expected, because releases fail closed.
 
-**Rotate the signer list (hours).** Per xrpl.org [SignerListSet](https://xrpl.org/docs/references/protocol/transactions/types/signerlistset), a successful `SignerListSet` replaces the account's whole list, and it can be signed by "the current signer list". With the master key disabled and no regular key, the replacement must be multi-signed by the current quorum, which means both current oracles.
+**Rotate the signer list (hours).** Per xrpl.org [SignerListSet](https://xrpl.org/docs/references/protocol/transactions/types/signerlistset), a successful `SignerListSet` replaces the account's whole list, and it can be signed by "the current signer list". With the master key disabled and no regular key, the replacement must be multi-signed by the current quorum, which means both current signers.
 
 1. The affected operator generates a new key pair on its own hardware (section 4), and both operators agree on the new list: the honest oracle plus the replacement, `SignerQuorum: 2`, weight 1 each. Pass VeriChar's operational addresses as `excludedAccounts` to `validateSignerList` so the builder refuses to list them.
 2. Build the replacement with `buildSignerListSetTx` (it attaches a hash-only `verichar/signer-list-set` memo of addresses and weights) and fix every field with `prepareMultisigTx(client, tx, 2)`.
@@ -130,7 +130,7 @@ A `critical` signer-list alert is a SEV-1: go to section 2 at once.
 Rules that do not change:
 
 - **Quorum.** Release accounts use 2-of-2 (weight 1 each, `SignerQuorum: 2`). `validateSignerList` rejects a quorum above total weight (`temBAD_QUORUM`), duplicate signers, the account itself, and any excluded VeriChar address. Never lower the quorum to 1 "temporarily".
-- **Master key disabled.** `disableMasterKey` (`AccountSet` `asfDisableMaster`) must be signed by the master key and only after the signer list exists (otherwise `tecNO_ALTERNATIVE_KEY`). After that, xrpl.org says the master key can be re-enabled only with an `AccountSet` `ClearFlag` signed by the remaining method, which here means both oracles. Re-enabling it would recreate a single key that could act alone. Do not do it. Rotate the list instead.
+- **Master key disabled.** `disableMasterKey` (`AccountSet` `asfDisableMaster`) must be signed by the master key and only after the signer list exists (otherwise `tecNO_ALTERNATIVE_KEY`). After that, xrpl.org says the master key can be re-enabled only with an `AccountSet` `ClearFlag` signed by the remaining method, which here means both signers. Re-enabling it would recreate a single key that could act alone. Do not do it. Rotate the list instead.
 - **No seeds on VeriChar servers.** Render environment variables hold only public keys and addresses (`VENDOR_ORACLE_REGISTRY_JSON`, `VENDOR_POD_TRUSTED_RECEIVERS_JSON`). No seed, key share, or fulfillment is ever set as an environment variable, committed, logged, or pasted into chat. `.gitignore` and `assertNoSecretKeys` are backstops, not permission.
 
 Planned rotation (yearly, when an operator changes, or after any SEV-1):
@@ -151,7 +151,7 @@ Commitment: never waver from transparency, integrity, and honesty. Disclose what
 | When | What |
 | --- | --- |
 | T+0 | Incident logged privately; releases frozen |
-| T+24 h (SEV-1) | Short public notice on verichar.net and the GitHub repo: what is affected (for example, "Tier 1 releases paused"), what is not (for example, "no donor funds can move without both oracles; expired escrows return to donors"), and the next update time |
+| T+24 h (SEV-1) | Short public notice on verichar.net and the GitHub repo: what is affected (for example, "Tier 1 releases paused"), what is not (for example, "no donor funds can move without both signers; expired escrows return to donors"), and the next update time |
 | As each fix lands | Transaction hashes of every incident transaction (`SignerListSet`, `CredentialDelete`, `EscrowCancel`), each with its `verichar/*` memo |
 | T+7 days | Post-mortem (template below) |
 
