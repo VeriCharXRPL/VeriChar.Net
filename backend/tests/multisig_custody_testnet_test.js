@@ -101,7 +101,7 @@ describe('2-of-2 multisig release on live Testnet', { skip: !LIVE && 'set RUN_LI
       account: release.address, ...binding, fulfillment, audit: { codeHash: CODE_HASH },
     });
 
-    // One oracle alone cannot authorize the release account.
+    // One signer of VeriChar's own oracle alone cannot authorize the release account.
     const lone = await prepareMultisigTx(client, finishTx, 1);
     const loneBlob = combineMultisigTxs([signMultisigTx(oracleA, lone).tx_blob]).tx_blob;
     const loneResult = await client.submit(loneBlob);

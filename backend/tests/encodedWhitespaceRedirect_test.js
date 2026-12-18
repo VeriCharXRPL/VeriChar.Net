@@ -242,6 +242,7 @@ test('308 redirects carry full baseline security headers, CSP, and Permissions-P
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(res.headers.get('x-frame-options'), 'DENY');
   assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin');
   assert.match(res.headers.get('content-security-policy'), /script-src 'self'/);
   assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
 });
@@ -258,6 +259,7 @@ test('HEAD and text/plain 404 responses without headers also get full security h
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
     assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin');
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -268,16 +270,19 @@ test('non-HTML 200 responses get missing CSP and Permissions-Policy, while other
   assert.match(text.headers.get('content-security-policy'), /default-src 'self'/);
   assert.equal(text.headers.get('permissions-policy'), RESTRICTED);
   assert.equal(text.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(text.headers.get('cross-origin-opener-policy'), 'same-origin');
   for (const [path, type] of [['/llms.txt', 'text/plain'], ['/sitemap.xml', 'application/xml'], ['/favicon.ico', 'image/vnd.microsoft.icon']]) {
     const res = await runWithOrigin(path, new Response('x', { status: 200, headers: { 'Content-Type': type } }));
     assert.match(res.headers.get('content-security-policy'), /default-src 'self'/, path);
     assert.equal(res.headers.get('permissions-policy'), RESTRICTED, path);
+    assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin', path);
   }
   const other = await runWithOrigin('/some-other-page', htmlResponse(200));
   assert.equal(other.headers.get('content-security-policy'), null);
   assert.equal(other.headers.get('permissions-policy'), null);
   assert.equal(other.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
   assert.equal(other.headers.get('x-frame-options'), 'DENY');
+  assert.equal(other.headers.get('cross-origin-opener-policy'), 'same-origin');
 });
 
 test('origin 301/302/307/308 redirects (including www -> apex) get full security headers', async () => {
@@ -303,6 +308,7 @@ test('origin 301/302/307/308 redirects (including www -> apex) get full security
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
     assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin');
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -315,11 +321,13 @@ test('bodyless 302 redirect gets full security headers and 304 Not Modified is l
   assert.match(r302.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
   assert.equal(r302.headers.get('permissions-policy'), RESTRICTED);
   assert.equal(r302.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(r302.headers.get('cross-origin-opener-policy'), 'same-origin');
 
   const r304 = await runWithOrigin('/styles.css', new Response(null, { status: 304 }));
   assert.equal(r304.status, 304);
   assert.equal(r304.headers.get('content-security-policy'), null);
   assert.equal(r304.headers.get('strict-transport-security'), null);
+  assert.equal(r304.headers.get('cross-origin-opener-policy'), null);
 
   const r301Index = await runWithOrigin('/index/', new Response(null, { status: 301, headers: { Location: 'https://verichar.net/' } }));
   assert.equal(r301Index.status, 301);
@@ -354,4 +362,9 @@ test('percent-encoded /index/ and /verichar-whitepaper/ get CSP and Permissions-
   assert.equal(bad.status, 404);
   assert.match(bad.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
   assert.equal(bad.headers.get('permissions-policy'), RESTRICTED);
+});
+
+test('COOP: an origin Cross-Origin-Opener-Policy is kept as sent, never overridden', async () => {
+  const res = await runWithOrigin('/charity.html', htmlResponse(200, { 'Cross-Origin-Opener-Policy': 'same-origin-allow-popups' }));
+  assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
 });
