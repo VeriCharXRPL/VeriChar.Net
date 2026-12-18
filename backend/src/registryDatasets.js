@@ -34,7 +34,7 @@ const { normalizeEin, syncEoBmfRegistry, IRS_EO_BMF_REGIONS } = require('./irsRe
 const { syncOfacLegacyDatasets } = require('./ofacDatasetSync');
 const { loadOfacSnapshots, registriesFromLookups, screenOfac } = require('./publicRegistryCheck');
 const { openSingleEntryStream } = require('./zipEntry');
-const { fetchSamExclusions, SAM_EXTRACTS_API } = require('./samExclusionsSync');
+const { stageSamExclusions, streamSamExclusionKeys, SAM_EXTRACTS_API } = require('./samExclusionsSync');
 const { normalizeName } = require('./publicRegistryCheck');
 
 const IRS_BULK_BASE = 'https://apps.irs.gov/pub/epostcard/';
@@ -455,41 +455,54 @@ async function syncEoBmf({ pool, fetchImpl, now }) {
  * and leaves the previous snapshot in place.
  */
 async function syncSamExclusions({ pool, fetchImpl, now, sam = {} }) {
-  const got = await fetchSamExclusions({
-    fetchImpl, now, apiKey: sam.apiKey, filePath: sam.filePath, ...(sam.readFile ? { readFile: sam.readFile } : {}),
-  });
-  const rows = [];
-  for (const [value, rowNos] of got.parsed.names) {
-    if (!value || value.length > 400) continue;
-    for (const r of rowNos) rows.push(['name', value, r]);
-  }
-  for (const [value, rowNos] of got.parsed.ueis) {
-    if (!UEI_RE.test(value)) continue;
-    for (const r of rowNos) rows.push(['uei', value, r]);
-  }
-  if (got.parsed.rows === 0 || rows.length === 0) throw new RegistrySyncError('empty_sam_exclusions');
-  const client = await pool.connect();
+  const progress = { dataset: 'sam_exclusions', phase: 'download', region: null, rowsProcessed: 0 };
+  let source;
   try {
-    await client.query('BEGIN');
-    await client.query('CREATE TEMP TABLE sam_import (LIKE sam_exclusion_keys INCLUDING DEFAULTS) ON COMMIT DROP');
-    for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-      await insertBatch(client, 'sam_import', ['kind', 'value', 'row_no'], rows.slice(i, i + BATCH_SIZE));
-    }
-    await client.query('TRUNCATE sam_exclusion_keys');
-    await client.query('INSERT INTO sam_exclusion_keys (kind, value, row_no) SELECT DISTINCT kind, value, row_no FROM sam_import');
-    await client.query('COMMIT');
+    source = await stageSamExclusions({
+      fetchImpl, now, apiKey: sam.apiKey, filePath: sam.filePath, ...(sam.readFile ? { readFile: sam.readFile } : {}),
+    });
   } catch (error) {
-    try { await client.query('ROLLBACK'); } catch { /* connection already failed */ }
-    throw error;
-  } finally {
-    client.release();
+    throw attachProgress(error, progress);
   }
-  return {
-    recordCount: got.parsed.rows,
-    sourceUrls: { [got.fileName]: got.sourceUrl },
-    lastModified: { [got.fileName]: got.lastModified },
-    checksums: { [got.fileName]: got.sha256 },
-  };
+  try {
+    const client = await pool.connect();
+    let parsed;
+    try {
+      progress.phase = 'begin';
+      await client.query('BEGIN');
+      await client.query('CREATE TEMP TABLE sam_import (LIKE sam_exclusion_keys INCLUDING DEFAULTS) ON COMMIT DROP');
+      progress.phase = 'parse';
+      parsed = await streamSamExclusionKeys(source, async (batch) => {
+        progress.phase = 'insert';
+        try {
+          await insertBatch(client, 'sam_import', ['kind', 'value', 'row_no'], batch);
+        } catch (dbError) {
+          // Keep database errors distinct from dataset format problems.
+          throw Object.assign(new Error('sam_loader_failed'), { loaderError: dbError });
+        }
+        progress.rowsProcessed += batch.length;
+        progress.phase = 'parse';
+      }, { batchSize: BATCH_SIZE });
+      if (parsed.keys === 0) throw new RegistrySyncError('empty_sam_exclusions');
+      progress.phase = 'swap';
+      await client.query('TRUNCATE sam_exclusion_keys');
+      await client.query('INSERT INTO sam_exclusion_keys (kind, value, row_no) SELECT DISTINCT kind, value, row_no FROM sam_import');
+      await client.query('COMMIT');
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch { /* connection already failed */ }
+      throw attachProgress(error, progress);
+    } finally {
+      client.release();
+    }
+    return {
+      recordCount: parsed.rows,
+      sourceUrls: { [parsed.entryName]: source.sourceUrl },
+      lastModified: { [parsed.entryName]: source.lastModified },
+      checksums: { [parsed.entryName]: source.sha256 },
+    };
+  } finally {
+    await source.cleanup();
+  }
 }
 
 const SYNCERS = Object.freeze({
