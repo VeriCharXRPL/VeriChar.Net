@@ -66,14 +66,14 @@ Anyone who looks hard at charity on a blockchain asks the same questions. This p
 
 That is correct, and VeriChar does not pretend otherwise. It does not release money on one party's word. A release needs **two independent confirmations**, and VeriChar operates neither of them.
 
-- **Larger vendors (Tier 1).** The vendor's own order and delivery system, and an independent delivery feed such as carrier tracking, each sign a short statement that this order, for this escrow, was delivered.
+- **Larger vendors (Tier 1).** The vendor provides a signed fulfillment attestation, and the charity provides a signed delivery confirmation.
 - **Small and local vendors (Tier 2).** The vendor hashes its own delivery evidence (invoice, receipt, delivery confirmation) on its own device and signs the list of hashes with its XRPL wallet. The receiving charity, or an independent verifier, countersigns that the goods arrived. The raw files never leave the vendor.
 
 Each statement is tied to one escrow, expires within 24 hours, and cannot be reused. If the two confirmations disagree, or never arrive, nothing is released and the donor's money returns after the escrow's expiry date. Each step leaves a hash-only record on the public ledger.
 
 Human trust does not disappear. It shrinks: from "trust the charity with the whole gift" to "two separate parties would have to collude, and leave a public trail, to push a false delivery through."
 
-**What is still open.** A valid signature proves who signed what. It does not prove the signer told the truth. Production oracle operators are not yet chosen (see "How does VeriChar's own oracle work?" below), and invoice and delivery verification against real vendors is not live.
+**What is still open.** A valid signature proves who signed what. It does not prove the signer told the truth. No real-world proof-of-delivery pilot with a verified charity and a vendor has been signed off yet (see "How does VeriChar's own oracle work?" below), and invoice and delivery verification against real vendors is not live.
 
 *Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Architectural Statement](ARCHITECTURAL_STATEMENT.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
 
@@ -308,7 +308,7 @@ Under Plan v8 the two parties who confirm a delivery are the people closest to i
 
 The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity and the vendor each confirm delivery with their fingerprint or passcode. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. If a device is lost, or you want to use the web, the key stays encrypted in the account vault, so you sign in on the new device or in a browser and unlock it with biometrics or the vault passcode (see [If a device is lost, or you want to use the web](https://verichar.net/MAINNET_READINESS.md#if-a-device-is-lost-or-you-want-to-use-the-web)). One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.
 
-**What is still open.** Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional Tier 1 large-vendor and carrier-feed attestations are a roadmap item. No oracle partner is engaged or claimed.
+**What is still open.** Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional Tier 1 signed fulfillment attestations and delivery confirmations are a roadmap item. No oracle partner is engaged or claimed.
 
 *Where to check:* [Key ceremony protocol](KEY_CEREMONY_PROTOCOL.md), [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md)
 
