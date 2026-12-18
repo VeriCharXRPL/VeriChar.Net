@@ -79,7 +79,9 @@ export function trailingWhitespaceRedirect(request) {
     headers: {
       Location: location,
       'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
+      ...BASELINE_SECURITY_HEADERS,
+      'Content-Security-Policy': BASIC_CSP,
+      'Permissions-Policy': RESTRICTED_PERMISSIONS,
     },
   });
 }
@@ -88,25 +90,42 @@ export function trailingWhitespaceRedirect(request) {
 const INDEX_CSP = "default-src 'self'; script-src 'self' 'sha256-qgqjjj0SYG2Rt9GlqYxCt2ErIW6w3GOcR1eVsuP9D5g=' https://challenges.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com https://www.youtube.com https://www.youtube-nocookie.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
 const BASIC_CSP = "default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
 const RESTRICTED_PERMISSIONS = "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()";
+const BASELINE_SECURITY_HEADERS = Object.freeze({
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+});
 
 /**
- * Adds Content-Security-Policy and Permissions-Policy to HTML responses that Render returned
- * without them: /index/, /verichar-whitepaper/, and the branded 404 page served for missing
- * paths. Responses that already carry either header are returned unchanged.
+ * Adds missing security headers to responses that Render returned without them:
+ * - /index/, /verichar-whitepaper/, and any 404 response (including HEAD 404s where Render
+ *   returns text/plain without CSP, Permissions-Policy, HSTS, XFO, or Referrer-Policy).
+ * - Backfills baseline headers (HSTS, nosniff, XFO, Referrer-Policy) on HTML responses when
+ *   absent, without overwriting any header Render already set (preserving camera=(self) and
+ *   geolocation=(self) on /charity and /vendor).
  */
 export function withMissingSecurityHeaders(request, response) {
-  const type = response.headers.get('Content-Type') || '';
-  if (!type.toLowerCase().includes('text/html')) return response;
-  if (response.headers.has('Content-Security-Policy') && response.headers.has('Permissions-Policy')) return response;
+  const type = (response.headers.get('Content-Type') || '').toLowerCase();
+  const isHtml = type.includes('text/html');
+  const is404 = response.status === 404;
+  if (!isHtml && !is404) return response;
   const pathname = new URL(request.url).pathname;
   let csp = null;
   if (pathname === '/index/') csp = INDEX_CSP;
   else if (pathname === '/verichar-whitepaper/') csp = BASIC_CSP;
-  else if (response.status === 404) csp = BASIC_CSP;
-  if (csp === null) return response;
+  else if (is404) csp = BASIC_CSP;
+
   const headers = new Headers(response.headers);
-  if (!headers.has('Content-Security-Policy')) headers.set('Content-Security-Policy', csp);
-  if (!headers.has('Permissions-Policy')) headers.set('Permissions-Policy', RESTRICTED_PERMISSIONS);
+  let changed = false;
+  if (csp !== null) {
+    if (!headers.has('Content-Security-Policy')) { headers.set('Content-Security-Policy', csp); changed = true; }
+    if (!headers.has('Permissions-Policy')) { headers.set('Permissions-Policy', RESTRICTED_PERMISSIONS); changed = true; }
+  }
+  for (const [name, value] of Object.entries(BASELINE_SECURITY_HEADERS)) {
+    if (!headers.has(name)) { headers.set(name, value); changed = true; }
+  }
+  if (!changed) return response;
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
