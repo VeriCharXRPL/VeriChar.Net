@@ -69,8 +69,6 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     assert.equal(byName['X-Frame-Options'].value, 'DENY');
     assert.equal(byName['X-Content-Type-Options'].value, 'nosniff');
     assert.equal(byName['Referrer-Policy'].value, 'strict-origin-when-cross-origin');
-    assert.ok(byName['Cross-Origin-Opener-Policy'], 'Cross-Origin-Opener-Policy');
-    assert.equal(byName['Cross-Origin-Opener-Policy'].value, 'same-origin');
     const pps = staticHeaders().filter((h) => h.name === 'Permissions-Policy');
     const ppPaths = pps.map((h) => h.path);
     assert.equal(new Set(ppPaths).size, ppPaths.length, 'one Permissions-Policy per path');

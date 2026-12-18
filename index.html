@@ -633,9 +633,9 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
   </ul>
   <section class="services" id="services" aria-labelledby="servicesT">
    <h2 class="services-title" id="servicesT">VeriChar Services</h2>
-   <p class="services-lead">One brand, one shared zero-custody XRPL escrow and proof-of-delivery core. Charitable giving runs on XRPL Testnet; the other services are in development.</p>
+   <p class="services-lead">One brand, one shared zero-custody XRPL escrow and proof-of-delivery core. Charitable giving is live on XRPL Testnet; the other services are in development.</p>
    <ul class="svcgrid">
-    <li class="svc live"><div class="svchead"><h3>VeriChar</h3><span class="svcbadge on">On Testnet</span></div><p class="svc-kind">Charitable giving</p><p>Give an item a verified charity needs. Funds release only on proven delivery, or refund.</p><a class="svc-link" href="/donate">Give an item <span aria-hidden="true">&rarr;</span></a></li>
+    <li class="svc live"><div class="svchead"><h3>VeriChar</h3><span class="svcbadge on">Live on Testnet</span></div><p class="svc-kind">Charitable giving</p><p>Give an item a verified charity needs. Funds release only on proven delivery, or refund.</p><a class="svc-link" href="/donate">Give an item <span aria-hidden="true">&rarr;</span></a></li>
     <li class="svc"><div class="svchead"><h3>VeriNow</h3><span class="svcbadge">Pre-launch</span></div><p class="svc-kind">Emergency &amp; disaster relief</p><p>Linemen, debris removal, emergency construction, skilled trades, and emergency/temporary housing for disaster-affected communities.</p></li>
     <li class="svc"><div class="svchead"><h3>VeriCare</h3><span class="svcbadge">Pre-launch</span></div><p class="svc-kind">Care &amp; medical support</p><p>Verified support for care and medical needs, on the same core.</p></li>
    </ul>
@@ -673,7 +673,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <li><b>The settlement is public.</b> XRPL records the escrow transactions and settlement. The invoice and delivery evidence remain off-chain; the ledger records the transaction, but does not independently prove that goods arrived.</li>
     </ol>
     <h3>How verification works</h3>
-    <p>Vendors are paid only when delivery is confirmed: the vendor proves delivery with an itemized invoice, a live photo and live GPS location taken at drop-off, plus signed delivery metadata, and the charity reviews the proof and confirms receipt with the green slider and a step-up check (Face ID, fingerprint, or passcode). A carrier tracking scan only notifies the charity; it never releases a gift. Funds stay in conditional escrow until that confirmation, so the vendor’s only incentive is to fill the order. The ledger adds the lock, the release rules, and a public audit trail. It does not invent a new source of truth about delivery. Private evidence stays off-chain; only hashes are recorded. Verification ends when the goods or services reach the charity.</p>
+    <p>Vendors are paid only when delivery is confirmed, using records they already trust: an invoice or order number, plus carrier or receiving proof of delivery. Funds stay in conditional escrow until that confirmation, so the vendor’s only incentive is to fill the order. The ledger adds the lock, the release rules, and a public audit trail. It does not invent a new source of truth about delivery. Private evidence stays off-chain; only hashes are recorded. Verification ends when the goods or services reach the charity.</p>
     <ol>
      <li>A donor locks funds in a conditional escrow payable to the vendor, with a required expiry.</li>
      <li>The vendor fulfills the listed need and produces the invoice plus proof of delivery.</li>
@@ -706,7 +706,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <div class="video-frame" id="bgFrame"></div>
     </div>
 
-    <p><b>VeriChar has domain-linked accounts on XRPL Mainnet and Testnet.</b> XRPL provides a public settlement record and native conditional escrow; on XRPL Testnet, integration tests exercise the escrow lifecycle: donors sign <code>EscrowCreate</code> from their own wallets, the vendor’s own wallet submits <code>EscrowFinish</code>, and anyone can submit <code>EscrowCancel</code> after <code>CancelAfter</code>. VeriChar does not sign or submit these for users.</p>
+    <p><b>VeriChar has domain-linked accounts on XRPL Mainnet and Testnet.</b> XRPL provides a public settlement record and native conditional escrow; the backend creates, finishes, and cancels XRP escrows on Testnet, with integration tests exercising those ledger flows.</p>
     <p>The intended model uses a separate escrow for each need, created from the donor’s own wallet, with the vendor fixed as the destination and its own gift tag and refund date. Release uses a crypto-condition fulfillment that the donor’s browser made and sealed: the vendor proves delivery, the charity confirms it, and only then can the vendor’s key open it. XRPL records the transaction and settlement trail for public audit; evidence review remains an operational responsibility.</p>
     <p>This design makes fund movement and release conditions directly verifiable, reducing reliance on opaque internal records. Charity qualification and applicable legal and compliance requirements remain part of deployment.</p>
     <p class="honest">Donors can give in RLUSD or other currencies and need not hold XRP. XRP is only a liquidity and cross-currency bridge. Today each gift locks in native XRP conditional escrow. Once the RLUSD issuer enables trust line locking, the gift itself can stay in RLUSD, avoiding price moves during the lock.</p>
@@ -863,8 +863,8 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <ul>
       <li><b>Native XRPL Conditional Escrow (<code>PREIMAGE-SHA-256</code>):</b> Donors sign <code>EscrowCreate</code> transactions directly from self-custody wallets, locking capital on-ledger payable exclusively to the verified vendor, with each need’s own non-zero <code>DestinationTag</code> and a mandatory <code>CancelAfter</code> expiry.</li>
       <li><b>Zero-Custody Fulfillment Vault &amp; 2-of-2 Key Split (Plan v8):</b> The donor’s own browser creates each gift’s <code>PREIMAGE-SHA-256</code> condition and seals the fulfillment automatically into an off-ledger cryptographic vault: an AES-256-GCM envelope, bound to that gift’s terms, whose key is split 2-of-2 over GF(256) between the need’s vendor key and the charity’s key: account-bound release keys, each kept in that party’s zero-knowledge key vault (mandatory passcode and 2-step verification) and wrapped with Hybrid ML-KEM-768 + P-256 post-quantum key encapsulation. The vault holds data, never funds, and is not an XRPL <code>SingleAssetVault</code>. The vendor proves delivery, the charity confirms it, and only then can the vendor open it, so no single party — and never VeriChar — can act alone. There is no release-condition pool, ever: every need keeps its own escrow, gift tag (<code>DestinationTag</code>), and refund date (<code>CancelAfter</code>). <code>SignerListSet</code> quorum enforcement with <code>asfDisableMaster</code> remains available as an additional Testnet governance helper.</li>
-      <li><b>Permissioned Protocol Gating (<code>DepositAuth</code>, <code>DepositPreauth</code>, &amp; Permissioned Domains):</b> A recipient can turn on Deposit Authorization and preauthorize credentials with DepositPreauth, and Permissioned Domain membership can be checked on the ledger (built and checked on Testnet). Every vendor proves delivery with an itemized invoice, a live photo and live GPS location taken at drop-off, plus signed delivery metadata, and the charity confirms receipt with a step-up check. Optional independent delivery oracles for large vendors are a roadmap item.</li>
-      <li><b>Deterministic Settlement &amp; Permissionless Recovery:</b> Once the vendor’s delivery proof and the charity’s confirmation are verified, the vendor opens “Release now” on the vendor page, unlocks the account vault once with a passkey or the vault passcode, and the vendor’s own wallet signs and submits <code>EscrowFinish</code> (VeriChar never submits it; the legacy auto-release engine works only for vendor keys registered earlier). It settles directly to the vendor in 3–5 seconds at sub-cent network cost (XRPL transaction costs are destroyed by the protocol and paid to no one), with 0% VeriChar platform fees for donors, charities, and vendors. If confirmation never arrives, permissionless <code>EscrowCancel</code> returns capital directly to the donor after expiry.</li>
+      <li><b>Permissioned Protocol Gating (<code>DepositAuth</code>, <code>DepositPreauth</code>, &amp; Permissioned Domains):</b> Settlement accounts enforce ledger-native deposit gating and cryptographic credential checks alongside two-tier delivery verification (independent delivery oracles for enterprise vendors; vendor-signed, charity-countersigned proof of delivery for local vendors).</li>
+      <li><b>Deterministic Settlement &amp; Permissionless Recovery:</b> Once the vendor’s delivery proof and the charity’s confirmation are verified, the vendor’s own release engine automatically submits <code>EscrowFinish</code> from the vendor’s wallet (VeriChar never submits it), and it settles directly to the vendor in 3–5 seconds at sub-cent network cost (XRPL transaction costs are destroyed by the protocol and paid to no one), with 0% VeriChar platform fees for donors and charities. If confirmation never arrives, permissionless <code>EscrowCancel</code> returns capital directly to the donor after expiry.</li>
       <li><b>Cross-Currency Liquidity &amp; Hash-Only Auditability:</b> Native XRPL path-finding bridges currencies into settlement without VeriChar touching funds, while structured hash-only <code>verichar/*</code> on-chain memos create a permanent, publicly verifiable audit trail with zero personal data on-ledger.</li>
      </ul>
      <p>Every layer of the protocol, verification logic, and compliance architecture is open-source and inspectable by donors, charities, corporate boards, auditors, and regulators at <a href="https://verichar.net/" target="_blank" rel="noopener noreferrer">verichar.net</a> and <a href="https://github.com/VeriCharXRPL/VeriChar.Net" target="_blank" rel="noopener noreferrer">github.com/VeriCharXRPL/VeriChar.Net</a>.</p>
@@ -985,15 +985,15 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
       <p class="sim"><span class="stat built">Built · Testnet</span> Automated, fail-closed check with unit tests.</p>
      </div>
     </div>
-    <h3>How delivery is proven</h3>
+    <h3>Two ways to prove delivery</h3>
     <div class="tier-grid">
      <div class="tier">
-      <h3>Every vendor</h3>
-      <p><b>Live proof at drop-off.</b> The vendor proves delivery with an itemized invoice, a live photo and live GPS location taken at drop-off, plus signed delivery metadata. Release needs no third-party oracle, and VeriChar never releases a gift.</p>
+      <h3>Tier 1 · Large vendors</h3>
+      <p><b>Delivery or carrier feed.</b> Your fulfillment data plus a delivery or carrier feed as supporting evidence. As with every need, the vendor proves delivery and the charity confirms it before the vendor is paid. Release needs no third-party oracle, and VeriChar never releases a gift.</p>
      </div>
      <div class="tier">
-      <h3>The receiving charity</h3>
-      <p><b>Confirmation of receipt.</b> The charity reviews the proof and confirms receipt with the green slider and a step-up check (Face ID, fingerprint, or passcode). A carrier tracking scan only notifies the charity; it never releases a gift.</p>
+      <h3>Tier 2 · Small &amp; local vendors</h3>
+      <p><b>Proof of delivery.</b> SHA-256 hashes of the invoice, receipt, and delivery confirmation — never the documents or personal data — signed by your verified wallet and countersigned by the receiving charity before release.</p>
      </div>
     </div>
     <p class="honest">A valid signature proves who signed what, not that they told the truth. That is why two independent confirmations are required, and why an unconfirmed escrow returns to the donor.</p>
@@ -1091,11 +1091,11 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
   <section class="view" id="verify" hidden>
    <div class="card">
     <h2>Early-Access Waitlist</h2>
-    <p>Charities, vendors, corporations, and donors can join this early-access waitlist for customized progress updates as VeriChar moves from XRPL Testnet verification to a delivery-verification pilot and, only after legal and security review, toward launch. Wallet-based giving is not live yet. Joining the waitlist is not an IRS certification, a tax receipt, or a commitment to a launch date.</p>
+    <p>Charities, vendors, corporations, and donors can join this early-access waitlist for customized progress updates as VeriChar moves from XRPL Testnet verification to an independent oracle pilot and, only after legal and security review, toward launch. Wallet-based giving is not live yet. Joining the waitlist is not an IRS certification, a tax receipt, or a commitment to a launch date.</p>
     <p id="waitlistCurrent" class="sim"><strong>Current stage: XRPL Testnet verification.</strong> Core ledger flows have been exercised on Testnet. Product donation doors remain closed, and a waitlist signup does not enable live donations.</p>
     <ol class="waitlist-roadmap" id="waitlistRoadmap">
      <li><b>XRPL Testnet verification (current).</b> Architecture checks on Testnet only.</li>
-     <li><b>Delivery-verification pilot (upcoming).</b> Vendors prove delivery before release, and the receiving charity confirms it.</li>
+     <li><b>Independent oracle pilot (upcoming).</b> Large vendors may use their own oracle or fulfillment feed; smaller vendors would prove delivery before release.</li>
      <li><b>Pre-launch review (upcoming).</b> Legal, security, and compliance gates.</li>
      <li><b>Mainnet readiness (upcoming).</b> Live product use only after those gates are signed off and product doors are deliberately opened. That has not happened.</li>
     </ol>

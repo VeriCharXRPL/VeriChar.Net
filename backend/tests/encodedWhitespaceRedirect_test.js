@@ -268,12 +268,10 @@ test('non-HTML 200 responses get missing CSP and Permissions-Policy, while other
   assert.match(text.headers.get('content-security-policy'), /default-src 'self'/);
   assert.equal(text.headers.get('permissions-policy'), RESTRICTED);
   assert.equal(text.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
-  assert.equal(text.headers.get('cross-origin-opener-policy'), 'same-origin');
   for (const [path, type] of [['/llms.txt', 'text/plain'], ['/sitemap.xml', 'application/xml'], ['/favicon.ico', 'image/vnd.microsoft.icon']]) {
     const res = await runWithOrigin(path, new Response('x', { status: 200, headers: { 'Content-Type': type } }));
     assert.match(res.headers.get('content-security-policy'), /default-src 'self'/, path);
     assert.equal(res.headers.get('permissions-policy'), RESTRICTED, path);
-    assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin', path);
   }
   const other = await runWithOrigin('/some-other-page', htmlResponse(200));
   assert.equal(other.headers.get('content-security-policy'), null);

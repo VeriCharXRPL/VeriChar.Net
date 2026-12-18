@@ -586,7 +586,7 @@ details.guidebox[open]{padding-bottom:12px}
 
  <!-- VIEW 1: Overview / active jobs -->
  <section class="tab" id="tab-overview" data-hub role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
-  <div class="vhead"><div><p class="eyebrow">Vendor · Active jobs</p><h1>Delivered an order? Send your proof.</h1><p class="lede">Add your itemized invoice, a live delivery photo taken at the drop-off, and your live location. Files never leave your device: only their fingerprints are shared, and you sign them with the wallet the gift is payable to.</p></div><div class="guard">
+  <div class="vhead"><div><p class="eyebrow">Vendor · Active jobs</p><h1>Delivered an order? Send your proof.</h1><p class="lede">Add your itemized invoice and a delivery record (a receipt, photo, tracking record, or signed delivery note). Files never leave your device: only their fingerprints are shared, and you sign them with the wallet the gift is payable to.</p></div><div class="guard">
    <span class="chip cy">Network · XRPL Testnet</span>
    <span class="chip ro">Mainnet disabled</span>
    <span class="chip em">VeriChar custody · none</span>
@@ -672,7 +672,7 @@ details.guidebox[open]{padding-bottom:12px}
    <div id="queueList"></div>
   </div>
  </section>
- <p class="note" style="margin:4px 0 0">The charity then checks the delivery and confirms it. When it does, its half of the release key is sealed to your key, and the payout can be released to you from this page. The legacy auto-release engine works only for vendor keys registered earlier. VeriChar prepares it but never holds the release secret, cannot sign it, and cannot move the funds.</p>
+ <p class="note" style="margin:4px 0 0">The charity then checks the delivery and confirms it. When it does, its half of the release key is sealed to your key, and the payout can be released to you from this page (or by your own auto-release engine). VeriChar prepares it but never holds the release secret, cannot sign it, and cannot move the funds.</p>
 
  </section>
 
@@ -748,7 +748,7 @@ details.guidebox[open]{padding-bottom:12px}
      <li>Opens only with your passcode or a passkey (Face ID, fingerprint or device PIN), in this tab only.</li>
      <li>Locks by itself when your 30-minute session ends, when you tap <b>Lock now</b>, or when you close the tab.</li>
      <li>Post-quantum hybrid release key (ML-KEM-768 + P-256). Only its public part is registered; raw keys are never shown.</li>
-     <li>Zero custody: no person or company, including VeriChar, holds the funds. The XRP Ledger locks each gift in the donor’s own escrow until it is paid to the vendor or returned to the donor.</li>
+     <li>Zero custody: no one, including VeriChar, ever holds the funds. Each gift stays locked on the XRP Ledger until it is paid to the vendor or returned to the donor.</li>
     </ul>
    </div>
   </div>
@@ -854,7 +854,7 @@ details.guidebox[open]{padding-bottom:12px}
     invalid_request_secret: 'Please start again in the browser where you began.',
     key_statement_invalid: 'The Xaman signature did not check out. Please try again with the wallet this order pays.',
     invoice_required: 'Add your itemized invoice and mark it “Itemized invoice”.',
-    delivery_evidence_required: 'Take the live delivery photo at the drop-off. A receipt, tracking record, or signed delivery note can be added as an extra record.',
+    delivery_evidence_required: 'Add at least one delivery record: take the live delivery photo, or add a receipt, tracking record, or signed delivery note.',
     missing_evidence: 'Add your files first.',
     gift_has_live_proof: 'Proof for this gift was already sent and is waiting for the charity.',
     gift_disputed: 'The charity reported a problem with this gift, so new proof cannot be sent. Contact the charity.',
@@ -941,7 +941,7 @@ details.guidebox[open]{padding-bottom:12px}
       html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
       html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
-        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your legacy auto-release engine can also submit it, only for vendor keys registered earlier). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
+        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
       }
       if (gift.escrow.status === 'funded') html += '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="checkLedger">Check the ledger for payout</button></div><div id="checkMsg" aria-live="polite"></div>';
     }
@@ -1144,12 +1144,12 @@ details.guidebox[open]{padding-bottom:12px}
       const both = r.body.charity ? ' The charity is set up too, so donors can give to this order.' : ' Waiting for the charity to set up before donors can give.';
       if (v.keyProtection === 'zk_vault') {
         const elsewhere = isVaultOpen() && !vaultReleaseKey(v.keyId);
-        return showMsg($('#keyStatus'), elsewhere ? 'warn' : 'ok', elsewhere ? 'This order’s release key is in a different VeriChar account’s vault. Release payouts with that account, or, for a vendor key registered earlier, with your legacy auto-release engine.' : 'Registered from your encrypted key vault (post-quantum).' + both);
+        return showMsg($('#keyStatus'), elsewhere ? 'warn' : 'ok', elsewhere ? 'This order’s release key is in a different VeriChar account’s vault. Release payouts with that account, or with your auto-release engine.' : 'Registered from your encrypted key vault (post-quantum).' + both);
       }
       let mine = null;
       if (vendorDeviceReady()) { try { mine = await Kit.vendorDevice.info(); } catch (e) { mine = null; } }
       if (mine && mine.keyId === v.keyId) return showMsg($('#keyStatus'), 'ok', 'Registered on this device (older setup).' + both);
-      return showMsg($('#keyStatus'), 'warn', 'Your release key for this order is registered on another device (or as a key file). Release payouts from there, or, for a vendor key registered earlier, with your legacy auto-release engine.');
+      return showMsg($('#keyStatus'), 'warn', 'Your release key for this order is registered on another device (or as a key file). Release payouts from there, or with your auto-release engine.');
     }
     showMsg($('#keyStatus'), 'warn', 'Not registered yet. Donors cannot give to this order until you register your release key.');
     const pending = readKeySign();
@@ -1250,11 +1250,11 @@ details.guidebox[open]{padding-bottom:12px}
     if (reg.keyProtection === 'zk_vault') {
       if (!isVaultOpen()) { focusVault(); return showMsg(out, 'warn', 'Unlock your key vault first (Security tab, under “Your release key”), then come back and tap “Release now” again.'); }
       const entry = vaultReleaseKey(reg.keyId);
-      if (!entry) return showMsg(out, 'err', 'This payout is locked to a release key in a different VeriChar account’s vault. Release it with that account, or, for a vendor key registered earlier, with your legacy auto-release engine.');
+      if (!entry) return showMsg(out, 'err', 'This payout is locked to a release key in a different VeriChar account’s vault. Release it with that account, or with your auto-release engine.');
       key = entry.privateKeyJwk;
     } else {
       const info = vendorDeviceReady() ? await Kit.vendorDevice.info() : null;
-      if (!info || reg.keyId !== info.keyId) return showMsg(out, 'err', 'This gift is locked to your release key on another device (or a key file). Release it there, or, for a vendor key registered earlier, with your legacy auto-release engine.');
+      if (!info || reg.keyId !== info.keyId) return showMsg(out, 'err', 'This gift is locked to your release key on another device (or a key file). Release it there, or with your auto-release engine.');
     }
     let fulfillment;
     try {
@@ -1262,7 +1262,7 @@ details.guidebox[open]{padding-bottom:12px}
       fulfillment = await Kit.recoverFulfillmentAsVendor({ kit: g, charityHalf: g.charityHalf, vendorPrivateKeyJwk: key,
         expectedBinding: { condition: g.condition, needId: g.gift.needId, destination: g.gift.destination, destinationTag: g.gift.destinationTag, amountDrops: g.gift.amountDrops } });
     } catch (e) {
-      return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The unlock was cancelled. Tap “Release now” to try again.' : 'Could not open this payout here. Unlock again and try once more, or, for a vendor key registered earlier, use your legacy auto-release engine.');
+      return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The unlock was cancelled. Tap “Release now” to try again.' : 'Could not open this payout here. Unlock again and try once more, or use your auto-release engine.');
     }
     // xrpl.org EscrowFinish fee with a fulfillment: reference fee × (33 + fulfillment bytes ÷ 16), burned by the ledger.
     const minFee = 10 * (33 + Math.floor(fulfillment.length / 2 / 16));
