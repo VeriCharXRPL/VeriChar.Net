@@ -178,15 +178,15 @@ describe('SAM.gov Exclusions low-memory sync: streamed download keeps PR #62 beh
     const calls = [];
     const fetchImpl = async (url) => {
       calls.push(url);
-      if (new URL(url).hostname === 'api.sam.gov') {
-        const name = new URL(url).searchParams.get('fileName');
+      if (new URL(url).hostname === 'sam.gov') {
+        const name = decodeURIComponent(new URL(url).pathname.split('/').pop());
         return name === TODAY ? streamReply(400, { body: MISSING_BODY }) : streamReply(302, { location: s3 });
       }
       assert.equal(url, s3);
       return streamReply(200, { body: zip });
     };
     const before = await tempDirs();
-    const source = await stageSamExclusions({ fetchImpl, apiKey: KEY, now: () => NOW });
+    const source = await stageSamExclusions({ fetchImpl, now: () => NOW });
     try {
       assert.equal(calls.length, 3);
       assert.equal(source.sha256, createHash('sha256').update(zip).digest('hex'));
@@ -208,20 +208,20 @@ describe('SAM.gov Exclusions low-memory sync: streamed download keeps PR #62 beh
   it('fails closed on a blocked redirect, an empty body, and a body over the size cap, leaving no temporary file', async () => {
     const before = await tempDirs();
     const blocked = async () => streamReply(302, { location: 'https://evil.example.com/Exclusions/Public%20V2/' + TODAY });
-    await assert.rejects(stageSamExclusions({ fetchImpl: blocked, apiKey: KEY, now: () => NOW }), { code: 'sam_redirect_not_allowed' });
+    await assert.rejects(stageSamExclusions({ fetchImpl: blocked, now: () => NOW }), { code: 'sam_redirect_not_allowed' });
     const empty = async () => streamReply(200, { body: '' });
-    await assert.rejects(stageSamExclusions({ fetchImpl: empty, apiKey: KEY, now: () => NOW }), { code: 'sam_dataset_empty' });
+    await assert.rejects(stageSamExclusions({ fetchImpl: empty, now: () => NOW }), { code: 'sam_dataset_empty' });
     const broken = async () => ({
       status: 200, headers: { get: () => null },
       body: new ReadableStream({ start(c) { c.enqueue(new Uint8Array([1, 2, 3])); c.error(new Error('connection reset')); } }),
     });
-    await assert.rejects(stageSamExclusions({ fetchImpl: broken, apiKey: KEY, now: () => NOW }), { code: 'sam_download_failed' });
+    await assert.rejects(stageSamExclusions({ fetchImpl: broken, now: () => NOW }), { code: 'sam_download_failed' });
     const big = async (url) => {
       const r = streamReply(200, { body: 'x' });
       r.headers = { get: (n) => (n.toLowerCase() === 'content-length' ? String(201 * 1024 * 1024) : null) };
       return r;
     };
-    await assert.rejects(stageSamExclusions({ fetchImpl: big, apiKey: KEY, now: () => NOW }), { code: 'sam_dataset_too_large' });
+    await assert.rejects(stageSamExclusions({ fetchImpl: big, now: () => NOW }), { code: 'sam_dataset_too_large' });
     assert.deepEqual(await tempDirs(), before);
   });
 });
