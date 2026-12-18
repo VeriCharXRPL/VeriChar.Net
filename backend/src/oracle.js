@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Dual-layer oracle.
+ * VeriChar's own oracle, with two verification layers.
  * Releases fulfillment only if BOTH pass:
  *   (1) itemized invoice verification (OCR vs listed need)
  *   (2) proof of delivery (EXIF/GPS/timestamp or carrier confirmation)

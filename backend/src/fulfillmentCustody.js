@@ -9,7 +9,7 @@
  * the fulfillment and split the sealing key 2-of-2 (own-oracle model: the need's vendor
  * key and charity key; see releaseKit.js), so:
  * - the sealed envelope can be stored anywhere (it reveals nothing without the key);
- * - no single oracle can recover the fulfillment (threshold shares, default 2-of-2);
+ * - neither release key of VeriChar's own oracle can recover the fulfillment alone (threshold shares, default 2-of-2);
  * - an envelope is bound to one escrow (owner, offerSequence, condition) by AES-GCM AAD,
  *   so it cannot be tampered with or replayed against another escrow;
  * - every recovered fulfillment is checked against the on-chain Condition before release.

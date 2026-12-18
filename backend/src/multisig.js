@@ -4,8 +4,9 @@
  * VeriChar 2-of-2 release account (XRPL multi-signing). Testnet helpers.
  *
  * Whitepaper v0.9 model: the donor creates the conditional escrow from their own
- * wallet; two independent signers, neither operated by VeriChar, must both confirm
- * before EscrowFinish is submitted. This module lets those two signers authorize
+ * wallet; the two signers of VeriChar's own oracle (the vendor and the charity), neither
+ * operated by VeriChar, must both confirm before EscrowFinish is submitted. This
+ * module lets those two signers authorize
  * EscrowFinish together from a release account whose only signing method is their
  * signer list. VeriChar's own addresses can be excluded from that list, so VeriChar
  * never co-signs. Important: EscrowFinish can be sent by any account; the control
@@ -45,7 +46,7 @@ const MAX_SIGNER_ENTRIES = 32;
 const MAX_SIGNER_WEIGHT = 65535;
 const MAX_UINT32 = 4294967295;
 
-/** Whitepaper v0.9 default: two independent signers, both required. */
+/** VeriChar's own oracle, 2-of-2 default: the vendor signer and the charity signer, both required. */
 const DOUBLE_ORACLE_POLICY = Object.freeze({ signerCount: 2, signerQuorum: 2, signerWeight: 1 });
 
 function assertAddress(address, field) {
