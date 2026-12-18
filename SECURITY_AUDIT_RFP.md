@@ -58,7 +58,7 @@ Use this list, and the file-by-file map in [`SECURITY_AUDIT_SCOPE.md`](SECURITY_
 - Two-tier vendor verification and the fail-closed unsigned `EscrowFinish` gate (`backend/src/vendorVerification.js`).
 - Hash-only `verichar/*` audit memos and `assertNoSecretKeys` (`backend/src/auditMemo.js`).
 
-No production oracle operator has been engaged and no production signer key exists. Review the protocol and the Testnet helpers against [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md); do not expect a live production release account.
+No production signer has been engaged and no production signer key exists. Review the protocol and the Testnet helpers against [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md); do not expect a live production release account.
 
 ### 2.2 Wallet-ownership proof and `DepositAuth` enforcement
 
@@ -129,7 +129,7 @@ Please answer these in the proposal. They are selection questions, not a claim t
 
 1. **XRPL / ledger experience.** Have you previously reviewed or tested applications that use native XRPL escrow, multi-signing (`SignerListSet`, `asfDisableMaster`), `DepositAuth`, or XLS-70 credentials? If not, what closest digital-asset or non-custodial work can you share (redacted is fine)?
 2. **Team.** Named reviewers/testers, years of relevant experience, and whether any work will be subcontracted.
-3. **Independence.** Any current or recent relationship with Ripple, listed XRPL infrastructure providers, or parties that might later bid to be a VeriChar oracle partner?
+3. **Independence.** Any current or recent relationship with Ripple, listed XRPL infrastructure providers, or parties that might later bid to be a VeriChar vendor or pilot partner?
 4. **Commercial terms.** Fixed-fee preferred. If time-and-materials is required, give a capped estimate, rate card, and what would trigger overages. Include the retest window in the price or price it as a clear option.
 5. **Timeline.** Earliest start, estimated calendar duration for review, live test, report, and retest, and any blackout dates.
 6. **Methodology.** Mapping to a recognized standard (for example OWASP ASVS / WSTG, a smart-contract or ledger-specific checklist, PTES) and how you will cover both the Node.js API and the ledger helpers.
