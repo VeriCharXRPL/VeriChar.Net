@@ -16,7 +16,7 @@
 - [Privacy Policy (draft)](https://verichar.net/privacy) and [Terms of Use (draft)](https://verichar.net/terms)
 
 ## Source and docs
-- [GitHub repository (open-core: backend BUSL-1.1, docs and client Apache-2.0)](https://github.com/VeriCharXRPL/VeriChar.Net)
+- [GitHub repository (Apache-2.0)](https://github.com/VeriCharXRPL/VeriChar.Net)
 - [Hard questions, Markdown](https://verichar.net/HURDLES_AND_ANSWERS.md)
 - [Mainnet readiness gates](https://verichar.net/MAINNET_READINESS.md)
 - [Donation rails](https://verichar.net/DONATION_RAILS.md)
