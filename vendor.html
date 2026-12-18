@@ -327,9 +327,27 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 @media (max-width:560px){.minis{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
 /* M6: a need's stored dollar amount; its XRP total shows on hover or keyboard focus (no row clutter) */
-.usd{position:relative;cursor:help;border-bottom:1px dotted currentColor;border-radius:2px}
+.usd{position:relative;display:inline-block;cursor:help;border-bottom:1px dotted currentColor;border-radius:2px;touch-action:manipulation}
 .usd:focus-visible{outline:2px solid var(--champ);outline-offset:2px}
-.usd:hover::after,.usd:focus::after{content:attr(data-xrp);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);white-space:nowrap;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);font-size:12px;font-weight:500;line-height:1.3;letter-spacing:0;padding:5px 9px;border-radius:7px;box-shadow:0 6px 18px rgba(0,0,0,.45);z-index:30;pointer-events:none}
+.usd:hover::after,.usd:focus::after,.usd.open::after{content:attr(data-xrp);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);white-space:nowrap;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);font-size:12px;font-weight:500;line-height:1.3;letter-spacing:0;padding:5px 9px;border-radius:7px;box-shadow:0 6px 18px rgba(0,0,0,.45);z-index:50;pointer-events:none}
+.usd.tip-l:hover::after,.usd.tip-l:focus::after,.usd.tip-l.open::after{left:0;transform:none}
+.usd.tip-r:hover::after,.usd.tip-r:focus::after,.usd.tip-r.open::after{left:auto;right:0;transform:none}
+.kpi b .usd{display:inline-block;font:inherit;color:inherit;letter-spacing:inherit;text-transform:none;line-height:inherit}
+@media (min-width:961px){
+  html,body{height:100%;height:100dvh;overflow:hidden}
+  .app{height:100dvh;overflow:hidden}
+  .side{height:100dvh;overflow-y:auto;overscroll-behavior:contain}
+  .main{height:100dvh;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 32px 20px}
+  .main>.banner{margin:0 0 14px;padding:8px 12px}
+  .vhead{margin:0 0 14px;padding-bottom:12px}
+  .vhead h1,.vhead h2{font-size:25px}
+  .lede{margin-top:5px;font-size:14px}
+  .kpis{margin-bottom:14px}
+  .kpi{padding:12px 14px}
+  .card{padding:16px 18px}
+  .ogrid{margin-top:12px;gap:14px}
+  .foot{padding:12px 32px 16px}
+}
 
 /* ---------- VeriChar unified portal shell (Dec 2026): same obsidian sidebar + emerald edge, emerald/cobalt palette and sans-serif type as index.html ---------- */
 :root{--vc-green:#19c37d;--vc-green2:#0fa35e;--vc-blue:#4f8ef7;--exec-line:rgba(159,180,211,.16)}
@@ -661,10 +679,47 @@ details.guidebox[open]{padding-bottom:12px}
     const label = usdLabel(usd);
     if (!label) return xrpFmt(xrp);
     const tip = 'Settles as ' + xrpFmt(xrp);
-    return `<span class="usd" tabindex="0" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
+    return `<span class="usd" role="button" tabindex="0" aria-expanded="false" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
   };
   // A gift shows the need's dollars only when it locks exactly the need's XRP total.
   const giftAmt = (need, xrp) => (need && Number(xrp) === Number(need.totalXrp) ? amtHtml(need.amountUsd, xrp) : xrpFmt(xrp));
+  // Plain USD amounts: hover/focus on web, tap/press toggle on mobile, edge-clamped so tooltips never clip.
+  const placeUsdTip = (el) => {
+    el.classList.remove('tip-l', 'tip-r');
+    const r = el.getBoundingClientRect();
+    if (r.left < 95) el.classList.add('tip-l');
+    else if (window.innerWidth - r.right < 95) el.classList.add('tip-r');
+  };
+  const closeUsdTips = (except) => {
+    document.querySelectorAll('.usd.open').forEach((u) => {
+      if (u !== except) { u.classList.remove('open'); u.setAttribute('aria-expanded', 'false'); }
+    });
+  };
+  document.addEventListener('pointerenter', (e) => {
+    const u = e.target && e.target.closest && e.target.closest('.usd');
+    if (u) placeUsdTip(u);
+  }, true);
+  document.addEventListener('focusin', (e) => {
+    const u = e.target && e.target.closest && e.target.closest('.usd');
+    if (u) placeUsdTip(u);
+  });
+  document.addEventListener('click', (e) => {
+    const u = e.target && e.target.closest && e.target.closest('.usd');
+    if (!u) { closeUsdTips(null); return; }
+    e.stopPropagation();
+    const open = !u.classList.contains('open');
+    closeUsdTips(u);
+    placeUsdTip(u);
+    u.classList.toggle('open', open);
+    u.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeUsdTips(null); return; }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.classList && e.target.classList.contains('usd')) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
   const ERRORS = {
     location_consent_required: 'Please tick “I agree” to share your location and photo details. Delivery proof needs it.',
     gps_required: 'We need your live location. Tap “Capture my live location” again, then send.',
@@ -1161,7 +1216,7 @@ details.guidebox[open]{padding-bottom:12px}
     if (!r.ok) return showMsg($('#candidates'), 'err', errorText(r.body, r.status));
     const refusedHtml = (r.body.refused || []).length ? `<p class="note" style="margin-top:10px">Gifts for this amount that cannot be used for this need:</p><ul class="ev">${r.body.refused.map((x) => `<li><span>From <span class="mono">${esc(short(x.owner))}</span>: ${esc(ERRORS[x.reason] || x.reason)}</span> <a href="${esc(x.createTxUrl)}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a></li>`).join('')}</ul>` : '';
     if (!r.body.candidates.length) { showMsg($('#candidates'), 'warn', `No matching gift is locked on the ledger yet. A gift must be for exactly this amount, payable to you, with gift tag ${r.body.destinationTag}.`); $('#candidates').insertAdjacentHTML('beforeend', refusedHtml); return undefined; }
-    $('#candidates').innerHTML = '<ul class="ev" style="margin-top:12px">' + r.body.candidates.map((c, i) => `<li><span>${xrpFmt(Number(c.amountDrops) / 1e6)} from <span class="mono">${esc(short(c.owner))}</span> · ${c.matchMethod === 'legacy_pre_tag' ? 'locked before gift tags (no tag)' : `gift tag ${esc(c.destinationTag)}`} · refund window opens ${fmtDateTime(c.refundWindowOpensAt)}</span> <a href="${esc(c.createTxUrl)}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a> <button class="btn sm" type="button" data-c="${i}">Use this gift</button></li>`).join('') + '</ul>' + refusedHtml;
+    $('#candidates').innerHTML = '<ul class="ev" style="margin-top:12px">' + r.body.candidates.map((c, i) => `<li><span>${giftAmt(view && view.need, Number(c.amountDrops) / 1e6)} from <span class="mono">${esc(short(c.owner))}</span> · ${c.matchMethod === 'legacy_pre_tag' ? 'locked before gift tags (no tag)' : `gift tag ${esc(c.destinationTag)}`} · refund window opens ${fmtDateTime(c.refundWindowOpensAt)}</span> <a href="${esc(c.createTxUrl)}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a> <button class="btn sm" type="button" data-c="${i}">Use this gift</button></li>`).join('') + '</ul>' + refusedHtml;
     $('#candidates').querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => link(r.body.candidates[Number(b.dataset.c)].owner, r.body.candidates[Number(b.dataset.c)].sequence)));
     return undefined;
   });
@@ -1696,11 +1751,11 @@ details.guidebox[open]{padding-bottom:12px}
   }
 
   // Overview: active jobs and earnings (GET /v1/vendor/analytics).
-  const kpiHtml = (cls, label, value, sub) => '<div class="kpi ' + cls + '"><span>' + esc(label) + '</span><b>' + esc(value) + '</b><small>' + esc(sub) + '</small></div>';
+  const kpiHtml = (cls, label, value, sub, isHtml) => '<div class="kpi ' + cls + '"><span>' + esc(label) + '</span><b>' + (isHtml ? value : esc(value)) + '</b><small>' + esc(sub) + '</small></div>';
   function renderKpis(a) {
     $('#anaKpis').innerHTML = [
       kpiHtml('ch', 'Active jobs', a ? String(a.awaitingDelivery + a.pendingConfirmations) : '—', a ? a.awaitingDelivery + ' to deliver · ' + a.pendingConfirmations + ' with the charity' : 'Gifts waiting on you or the charity'),
-      kpiHtml('em', 'Paid to you', a ? a.releasedPayouts.totalXrp + ' XRP' : '—', a ? plural(a.releasedPayouts.count, 'payout') + ' released' : 'Straight from the XRP Ledger'),
+      kpiHtml('em', 'Paid to you', a ? (a.releasedPayouts.totalUsd != null && Number(a.releasedPayouts.totalUsd) > 0 ? amtHtml(a.releasedPayouts.totalUsd, a.releasedPayouts.totalXrp) : esc(a.releasedPayouts.totalXrp + ' XRP')) : '—', a ? plural(a.releasedPayouts.count, 'payout') + ' released' : 'Straight from the XRP Ledger', true),
       kpiHtml('cy', 'Avg. time to payout', a ? a.averageReleaseTime.label : '—', a && a.averageReleaseTime.basedOn ? 'From proof to payout · ' + plural(a.averageReleaseTime.basedOn, 'gift') : 'From delivery proof to payout'),
       kpiHtml('', 'Orders delivered', a ? String(a.totalDeliveries) : '—', a ? plural(a.totalGifts, 'gift') + ' in total' : 'Proofs you signed'),
     ].join('');

@@ -180,7 +180,7 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
     assert.equal(byKey.pub78.checksums['data-download-pub78.txt'], sha(fx.pub78));
     assert.equal(byKey.auto_revocation.recordCount, 1);
     assert.equal(byKey.eo_bmf.recordCount, 4);
-    assert.equal(byKey.ofac_sdn.recordCount, 1, 'one listed XRP address');
+    assert.equal(byKey.ofac_sdn.recordCount, 2, 'two distinct SDN entities (one with an ALT alias)');
     assert.equal(byKey.ofac_sdn.checksums.ofacSdn, sha(fx.SDN));
     assert.equal(byKey.sam_exclusions.recordCount, 1);
     assert.doesNotMatch(JSON.stringify(byKey.sam_exclusions), /api_key|test-sam-api-key/, 'the SAM.gov API key is never recorded');

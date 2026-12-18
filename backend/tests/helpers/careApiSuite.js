@@ -500,7 +500,7 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
 
     const finishUrl = '/v1/clinician/attestations/' + a.body.attestation.id + '/finish';
     const wrong = vv.signPodBundleAsVendor({ ...a.body.bundle }, clinician);
-    assert.equal((await call('POST', finishUrl, asClinician({ body: { signature: { ...wrong, signature: wrong.signature.replace(/^../, '00') } } }))).body.error, 'bad_signature');
+    assert.equal((await call('POST', finishUrl, asClinician({ body: { signature: { ...wrong, signature: (wrong.signature.slice(0, 2) === '00' ? '01' : '00') + wrong.signature.slice(2) } } }))).body.error, 'bad_signature');
     // The zero-custody CLI helper (npm run care:sign) signs what the page restored; the server accepts it.
     const helper = signCareMessage(restored.body.signMessageHex, clinician.seed);
     const vendorSig = { public_key: helper.public_key, signature: helper.signature };

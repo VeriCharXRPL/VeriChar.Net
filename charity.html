@@ -340,9 +340,27 @@ aside#drawer{z-index:80}#scrim{z-index:75}
 @media (max-width:560px){.minis{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
 /* M6: a need's stored dollar amount; its XRP total shows on hover or keyboard focus (no row clutter) */
-.usd{position:relative;cursor:help;border-bottom:1px dotted currentColor;border-radius:2px}
+.usd{position:relative;display:inline-block;cursor:help;border-bottom:1px dotted currentColor;border-radius:2px;touch-action:manipulation}
 .usd:focus-visible{outline:2px solid var(--champ);outline-offset:2px}
-.usd:hover::after,.usd:focus::after{content:attr(data-xrp);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);white-space:nowrap;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);font-size:12px;font-weight:500;line-height:1.3;letter-spacing:0;padding:5px 9px;border-radius:7px;box-shadow:0 6px 18px rgba(0,0,0,.45);z-index:30;pointer-events:none}
+.usd:hover::after,.usd:focus::after,.usd.open::after{content:attr(data-xrp);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);white-space:nowrap;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);font-size:12px;font-weight:500;line-height:1.3;letter-spacing:0;padding:5px 9px;border-radius:7px;box-shadow:0 6px 18px rgba(0,0,0,.45);z-index:50;pointer-events:none}
+.usd.tip-l:hover::after,.usd.tip-l:focus::after,.usd.tip-l.open::after{left:0;transform:none}
+.usd.tip-r:hover::after,.usd.tip-r:focus::after,.usd.tip-r.open::after{left:auto;right:0;transform:none}
+.kpi b .usd{display:inline-block;font:inherit;color:inherit;letter-spacing:inherit;text-transform:none;line-height:inherit}
+@media (min-width:961px){
+  html,body{height:100%;height:100dvh;overflow:hidden}
+  .app{height:100dvh;overflow:hidden}
+  .side{height:100dvh;overflow-y:auto;overscroll-behavior:contain}
+  .main{height:100dvh;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 32px 20px}
+  .main>.banner{margin:0 0 14px;padding:8px 12px}
+  .vhead{margin:0 0 14px;padding-bottom:12px}
+  .vhead h1,.vhead h2{font-size:25px}
+  .lede{margin-top:5px;font-size:14px}
+  .kpis{margin-bottom:14px}
+  .kpi{padding:12px 14px}
+  .card{padding:16px 18px}
+  .ogrid{margin-top:12px;gap:14px}
+  .foot{padding:12px 32px 16px}
+}
 
 /* ---------- VeriChar unified portal shell (Dec 2026): same obsidian sidebar + emerald edge, emerald/cobalt palette and sans-serif type as index.html ---------- */
 :root{--vc-green:#19c37d;--vc-green2:#0fa35e;--vc-blue:#4f8ef7;--exec-line:rgba(159,180,211,.16)}
@@ -573,8 +591,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
      </div>
     </div>
 
-    <div class="card">
-     <h3>Good to know</h3>
+    <div class="card" style="padding:12px 16px">
+     <details class="guidebox" style="margin-top:0"><summary>Good to know (wallet, verification &amp; sessions)</summary>
      <ul class="plain" style="margin-top:10px">
       <li>Your wallet is your sign-in key, like a signature pen. Donations never go to it: every gift goes straight to the vendor you name.</li>
       <li>Your wallet can stay empty. Signing in needs only the wallet’s key, not XRP. You do not need to buy or receive crypto.</li>
@@ -584,6 +602,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       <li>VeriChar verification is a reviewer check of dated public records. It is not an IRS determination, a tax receipt, or a legal sanctions clearance.</li>
       <li>Not on the list yet? <a href="/#join-charity">Join the charity early-access waitlist</a>.</li>
      </ul>
+     </details>
     </div>
    </div>
 
@@ -835,10 +854,47 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const label = usdLabel(usd);
     if (!label) return xrpFmt(xrp);
     const tip = 'Settles as ' + xrpFmt(xrp);
-    return `<span class="usd" tabindex="0" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
+    return `<span class="usd" role="button" tabindex="0" aria-expanded="false" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
   };
   // A gift shows the need's dollars only when it locks exactly the need's XRP total.
   const giftAmt = (need, xrp) => (need && Number(xrp) === Number(need.totalXrp) ? amtHtml(need.amountUsd, xrp) : xrpFmt(xrp));
+  // Plain USD amounts: hover/focus on web, tap/press toggle on mobile, edge-clamped so tooltips never clip.
+  const placeUsdTip = (el) => {
+    el.classList.remove('tip-l', 'tip-r');
+    const r = el.getBoundingClientRect();
+    if (r.left < 95) el.classList.add('tip-l');
+    else if (window.innerWidth - r.right < 95) el.classList.add('tip-r');
+  };
+  const closeUsdTips = (except) => {
+    document.querySelectorAll('.usd.open').forEach((u) => {
+      if (u !== except) { u.classList.remove('open'); u.setAttribute('aria-expanded', 'false'); }
+    });
+  };
+  document.addEventListener('pointerenter', (e) => {
+    const u = e.target && e.target.closest && e.target.closest('.usd');
+    if (u) placeUsdTip(u);
+  }, true);
+  document.addEventListener('focusin', (e) => {
+    const u = e.target && e.target.closest && e.target.closest('.usd');
+    if (u) placeUsdTip(u);
+  });
+  document.addEventListener('click', (e) => {
+    const u = e.target && e.target.closest && e.target.closest('.usd');
+    if (!u) { closeUsdTips(null); return; }
+    e.stopPropagation();
+    const open = !u.classList.contains('open');
+    closeUsdTips(u);
+    placeUsdTip(u);
+    u.classList.toggle('open', open);
+    u.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeUsdTips(null); return; }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.classList && e.target.classList.contains('usd')) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
   const STATUS_LABEL = { submitted: 'Submitted', in_review: 'In review', verified: 'Verified', rejected: 'Not verified', draft: 'Draft (private)', open: 'Open', withdrawn: 'Withdrawn', expired: 'Expired' };
 
   const ERRORS = {
@@ -1322,7 +1378,13 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#kStatus').textContent = STATUS_LABEL[charity.status] || charity.status;
     $('#kOpen').textContent = String(open.length);
     $('#kOpenSub').textContent = `of 50 allowed · ${drafts} draft${drafts === 1 ? '' : 's'}`;
-    $('#kTotal').textContent = xrpFmt(Number(totalDrops) / 1e6);
+    const allUsd = open.length > 0 && open.every((n) => Number(n.amountUsd) > 0);
+    if (allUsd) {
+      const totalUsd = open.reduce((sumUsd, n) => sumUsd + Number(n.amountUsd), 0);
+      $('#kTotal').innerHTML = amtHtml(totalUsd, Number(totalDrops) / 1e6);
+    } else {
+      $('#kTotal').textContent = xrpFmt(Number(totalDrops) / 1e6);
+    }
     $('#kPublic').textContent = charity.publicDirectory ? 'Listed' : 'Not listed';
     $('#kPublicSub').textContent = charity.publicDirectory ? 'Needs are visible to donors' : 'Needs stay private until listed';
     $('#profile').innerHTML = profileRows();
@@ -1420,7 +1482,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     };
     $('#needsTable').innerHTML = `<div class="tablewrap"><table class="stack"><caption class="sr">Your needs</caption><thead><tr><th scope="col">Item</th><th scope="col" class="n">Qty</th><th scope="col" class="n">Unit</th><th scope="col" class="n">Total</th><th scope="col">Vendor</th><th scope="col">Open until</th><th scope="col">Refund window</th><th scope="col">Status</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${needs.map((n) => `
       <tr><td data-label="Item">${esc(n.item)}<small>${esc(n.description.length > 80 ? n.description.slice(0, 80) + '…' : n.description)}</small></td>
-      <td class="n" data-label="Quantity">${n.quantity.toLocaleString('en-US')}</td><td class="n" data-label="Unit price">${xrpFmt(n.unitPriceXrp)}</td><td class="n" data-label="Total"><b>${amtHtml(n.amountUsd, n.totalXrp)}</b>${usdLabel(n.amountUsd) ? '' : `<small>${esc(n.totalDrops)} drops</small>`}</td>
+      <td class="n" data-label="Quantity">${n.quantity.toLocaleString('en-US')}</td><td class="n" data-label="Unit price">${Number(n.amountUsd) > 0 && n.quantity > 0 ? amtHtml(Number(n.amountUsd) / n.quantity, n.unitPriceXrp) : xrpFmt(n.unitPriceXrp)}</td><td class="n" data-label="Total"><b>${amtHtml(n.amountUsd, n.totalXrp)}</b>${usdLabel(n.amountUsd) ? '' : `<small>${esc(n.totalDrops)} drops</small>`}</td>
       <td data-label="Vendor">${esc(n.vendor.name)}<small class="mono" title="${esc(n.vendor.address)}">${esc(short(n.vendor.address))}</small><small>Gift tag <span class="mono">${esc(n.destinationTag)}</span></small></td>
       <td data-label="Open until">${fmtDate(n.listingExpiresAt)}</td><td data-label="Refund window">${n.cancelAfterDays} days</td>
       <td data-label="Status"><span class="st ${esc(n.status)}">${esc(STATUS_LABEL[n.status] || n.status)}</span></td>
@@ -1555,7 +1617,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
        <h4>${esc(n.quantity.toLocaleString('en-US'))} × ${esc(n.item)}</h4>
        <p>${esc(n.description)}</p>
        <div class="amt">${amtHtml(n.amountUsd, n.totalXrp)}</div>
-       <p class="note">${xrpFmt(n.unitPriceXrp)} each · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span> · gift tag <span class="mono">${esc(n.destinationTag)}</span></p>
+       <p class="note">${Number(n.amountUsd) > 0 && n.quantity > 0 ? amtHtml(Number(n.amountUsd) / n.quantity, n.unitPriceXrp) : xrpFmt(n.unitPriceXrp)} each · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span> · gift tag <span class="mono">${esc(n.destinationTag)}</span></p>
        <div class="meta"><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span><span class="chip ch">Returns to donor if undelivered after ${n.cancelAfterDays} days</span></div>
       </article>`).join('') + '</div>';
   }

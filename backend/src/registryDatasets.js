@@ -35,7 +35,7 @@ const { normalizeEin, syncEoBmfRegistry, IRS_EO_BMF_REGIONS } = require('./irsRe
 const { syncOfacLegacyDatasets } = require('./ofacDatasetSync');
 const { loadOfacSnapshots, registriesFromLookups, screenOfac } = require('./publicRegistryCheck');
 const { openSingleEntryStream } = require('./zipEntry');
-const { stageSamExclusions, streamSamExclusionKeys, SAM_EXTRACTS_API } = require('./samExclusionsSync');
+const { stageSamExclusions, streamSamExclusionKeys, SAM_PUBLIC_DOWNLOAD } = require('./samExclusionsSync');
 const { normalizeName } = require('./publicRegistryCheck');
 
 const IRS_BULK_BASE = 'https://apps.irs.gov/pub/epostcard/';
@@ -66,7 +66,7 @@ const SOURCES = Object.freeze({
   }),
   sam_exclusions: Object.freeze({
     label: 'SAM.gov Exclusions (Public V2 extract: debarred, suspended, or excluded parties)',
-    urls: [`${SAM_EXTRACTS_API}?fileName=SAM_Exclusions_Public_Extract_V2_YYDDD.ZIP`],
+    urls: [`${SAM_PUBLIC_DOWNLOAD}SAM_Exclusions_Public_Extract_V2_YYDDD.ZIP?privacy=Public`],
     staleAfterDays: 7,
   }),
 });
@@ -432,8 +432,15 @@ async function syncOfac({ pool, fetchImpl, now, syncId }) {
     client.release();
   }
   const files = synced.sync.files;
+  const distinctEntities = new Set();
+  for (const ids of check.ofac.names.values()) for (const id of ids) distinctEntities.add(id);
+  for (const ids of check.ofac.xrpAddresses.values()) for (const id of ids) distinctEntities.add(id);
   return {
-    recordCount: synced.sync.xrpAddressCount,
+    // Count distinct OFAC SDN entities across SDN.CSV, ALT.CSV, and SDN_COMMENTS.CSV
+    // (not only the labeled XRP address count); also expose indexedNameCount and xrpAddressCount.
+    recordCount: distinctEntities.size,
+    indexedNameCount: check.ofac.names.size,
+    xrpAddressCount: synced.sync.xrpAddressCount,
     sourceUrls: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sourceUrl])),
     lastModified: {},
     checksums: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sha256])),

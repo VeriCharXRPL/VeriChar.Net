@@ -1,4 +1,4 @@
-// Tests for the prepared (not deployed) Cloudflare Worker that redirects paths ending in
+// Tests for the deployed Cloudflare Worker that redirects paths ending in
 // encoded trailing whitespace to the canonical path. See docs/security/encoded-path-csp-gap.md.
 'use strict';
 
@@ -181,4 +181,95 @@ test('canonicalPathFor edge cases', async () => {
   assert.equal(worker.canonicalPathFor('charity.html%20'), null);
   assert.equal(worker.canonicalPathFor('/%20'), '/');
   assert.ok(worker.TRAILING_WHITESPACE.includes('%20'));
+});
+
+// Adds Content-Security-Policy and Permissions-Policy where Render's response lacks them.
+async function runWithOrigin(pathname, originResponse) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => originResponse;
+  try {
+    return await worker.default.fetch(new Request(ORIGIN + pathname, { redirect: 'manual' }));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+const htmlResponse = (status, headers = {}) => new Response('<!doctype html><title>page</title>', {
+  status,
+  headers: { 'Content-Type': 'text/html; charset=utf-8', ...headers },
+});
+const RESTRICTED = 'camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()';
+
+test('/index/ without headers gets the home page CSP and Permissions-Policy', async () => {
+  const res = await runWithOrigin('/index/', htmlResponse(200));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-security-policy'), /'sha256-qgqjjj0SYG2Rt9GlqYxCt2ErIW6w3GOcR1eVsuP9D5g='/);
+  assert.match(res.headers.get('content-security-policy'), /frame-src https:\/\/challenges\.cloudflare\.com https:\/\/www\.youtube\.com/);
+  assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
+  assert.equal(await res.text(), '<!doctype html><title>page</title>');
+});
+
+test('/verichar-whitepaper/ without headers gets the white paper CSP and Permissions-Policy', async () => {
+  const res = await runWithOrigin('/verichar-whitepaper/', htmlResponse(200));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
+  assert.match(res.headers.get('content-security-policy'), /frame-src 'none'/);
+  assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
+});
+
+test('HTML 404 responses without headers get the 404 page CSP and Permissions-Policy', async () => {
+  for (const p of ['/does-not-exist-xyz', '/charity.html/', '/donate.html/', '/index.html/', '/assets/']) {
+    const res = await runWithOrigin(p, htmlResponse(404));
+    assert.equal(res.status, 404, p);
+    assert.match(res.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/, p);
+    assert.equal(res.headers.get('permissions-policy'), RESTRICTED, p);
+  }
+});
+
+test('responses that already have both headers keep them unchanged', async () => {
+  const res = await runWithOrigin('/charity.html', htmlResponse(200, {
+    'Content-Security-Policy': "default-src 'self'; existing",
+    'Permissions-Policy': 'camera=(self), geolocation=(self)',
+  }));
+  assert.equal(res.headers.get('content-security-policy'), "default-src 'self'; existing");
+  assert.equal(res.headers.get('permissions-policy'), 'camera=(self), geolocation=(self)');
+});
+
+test('308 redirects carry full baseline security headers, CSP, and Permissions-Policy', async () => {
+  const { res } = await run('/charity.html%20');
+  assert.equal(res.status, 308);
+  assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('x-frame-options'), 'DENY');
+  assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.match(res.headers.get('content-security-policy'), /script-src 'self'/);
+  assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
+});
+
+test('HEAD and text/plain 404 responses without headers also get full security headers', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(null, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  try {
+    const res = await worker.default.fetch(new Request(ORIGIN + '/does-not-exist-xyz', { method: 'HEAD', redirect: 'manual' }));
+    assert.equal(res.status, 404);
+    assert.match(res.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
+    assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('non-HTML 200 responses are left unchanged, while other HTML 200 pages get baseline headers without inventing a CSP', async () => {
+  const text = await runWithOrigin('/robots.txt', new Response('User-agent: *', { status: 200, headers: { 'Content-Type': 'text/plain' } }));
+  assert.equal(text.headers.get('content-security-policy'), null);
+  assert.equal(text.headers.get('strict-transport-security'), null);
+  const other = await runWithOrigin('/some-other-page', htmlResponse(200));
+  assert.equal(other.headers.get('content-security-policy'), null);
+  assert.equal(other.headers.get('permissions-policy'), null);
+  assert.equal(other.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(other.headers.get('x-frame-options'), 'DENY');
 });
