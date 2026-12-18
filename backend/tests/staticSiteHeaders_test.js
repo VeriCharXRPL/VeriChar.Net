@@ -166,6 +166,45 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     }
   });
 
+  it('alias URLs: /index, /index/, /verichar-whitepaper and /verichar-whitepaper/ carry the same CSP and Permissions-Policy as their page', () => {
+    // Live verichar.net (checked Dec 17, 2026): these extensionless aliases serve index.html or
+    // verichar-whitepaper.html with status 200 but matched no header rule, so they had no CSP or
+    // Permissions-Policy header. Render matches header rules on the requested path.
+    const headers = staticHeaders();
+    const pick = (p, name) => headers.filter((h) => h.path === p && h.name === name);
+    const aliases = [
+      ['/index.html', ['/index', '/index/']],
+      ['/verichar-whitepaper.html', ['/verichar-whitepaper', '/verichar-whitepaper/']],
+    ];
+    for (const [page, paths] of aliases) {
+      for (const name of ['Content-Security-Policy', 'Permissions-Policy']) {
+        const base = pick(page, name);
+        assert.equal(base.length, 1, page + ' ' + name);
+        for (const p of paths) {
+          const got = pick(p, name);
+          assert.equal(got.length, 1, p + ' has exactly one ' + name + ' rule');
+          assert.equal(got[0].value, base[0].value, p + ' ' + name + ' equals ' + page);
+        }
+      }
+    }
+    const index = pick('/index', 'Content-Security-Policy')[0].value;
+    assert.doesNotMatch(index, /script-src[^;]*'unsafe-inline'/, 'index alias script-src stays hash-based');
+    assert.match(index, /frame-ancestors 'none'/);
+    // Exact alias rules only: no /index/* or /verichar-whitepaper/* glob that could overlap them.
+    for (const h of headers.filter((x) => ['Content-Security-Policy', 'Permissions-Policy'].includes(x.name))) {
+      assert.ok(!h.path.startsWith('/index/') || h.path === '/index/', h.path + ' unexpected /index/ rule');
+      assert.ok(!h.path.startsWith('/verichar-whitepaper/') || h.path === '/verichar-whitepaper/', h.path + ' unexpected /verichar-whitepaper/ rule');
+    }
+    // render-static.yaml carries the same alias rules (it mirrors the render.yaml verichar-web block).
+    const staticYaml = read('render-static.yaml');
+    for (const p of ['/index', '/index/', '/verichar-whitepaper', '/verichar-whitepaper/']) {
+      for (const name of ['Content-Security-Policy', 'Permissions-Policy']) {
+        const re = new RegExp('- path: ' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\n\\s+name: ' + name + '\n', 'g');
+        assert.equal((staticYaml.match(re) || []).length, 1, 'render-static.yaml ' + p + ' ' + name);
+      }
+    }
+  });
+
   it('CSP locks framing, plugins and base/form targets on every page', () => {
     for (const cfg of pageSecurity.PAGES) {
       const d = cspDirectives(cfg.file);
