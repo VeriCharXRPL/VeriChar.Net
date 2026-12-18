@@ -461,9 +461,6 @@ details.guidebox[open]{padding-bottom:12px}
   #shipForm label.f{font-size:12px;gap:3px}
   #shipForm input,#shipForm select{min-height:44px;padding:6px 10px}
   #shipForm .btns{margin-top:4px}
-  #tab-shipping .card{padding:8px 10px}
-  #tab-shipping .empty{padding:14px 10px}
-  #tab-shipping .rowh{margin-bottom:4px}
 }
 
 /* Phones: the legal footer and its links move into the navigation drawer so each view fits one screen. Text and links stay available from the menu. */
@@ -472,26 +469,64 @@ details.guidebox[open]{padding-bottom:12px}
  #side footer.foot a{display:inline-flex;align-items:center;min-height:32px;padding:0 2px}
 }
 
-/* Sidebar and phone drawer fit one screen: two-column link groups and compact spacing. Legal footer stays in the drawer on phones and in the workspace on desktop. */
+/* Desktop: the legal footer sits at the bottom of the sidepanel so the workspace fits one screen. */
 @media (min-width:961px){
- .side{gap:8px;padding:12px 12px 8px}
- .side .snav [role=tab]{min-height:34px;padding-top:5px;padding-bottom:5px}
- .side .pswitch{padding-top:6px}
- .side .sidefoot{padding-top:8px;gap:5px}
+ #side footer.foot{display:block;margin:12px 0 0;padding:10px 2px 2px;border-top:1px solid var(--exec-line);font-size:11px;line-height:1.5;text-align:left;color:var(--muted)}
 }
+
+/* Phone drawer: two-column link groups and tighter spacing so every navigation item is visible without scrolling the drawer. */
 @media (max-width:960px){
- #side{width:min(360px,100vw);gap:6px;padding:10px 12px 6px}
+ #side{width:min(360px,100vw);gap:8px;padding:10px 12px 8px}
  #side .snav{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
- #side .snav [role=tab]{min-height:44px;padding:4px 8px;gap:8px}
- #side .pswitch{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px;padding-top:6px}
+ #side .snav button, #side .snav a{min-height:44px;padding-top:4px;padding-bottom:4px}
+ #side .pswitch{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px}
  #side .pswitch .pslabel{grid-column:1/-1}
- #side .sidefoot{padding-top:6px;gap:4px}
- #side footer.foot{margin-top:4px;padding-top:4px;line-height:1.35}
+ #side .sidefoot{gap:4px}
+ #side footer.foot{margin-top:6px;padding-top:6px;line-height:1.4}
  #side footer.foot a{min-height:28px}
 }
 
-/* Key vault fits 360px */
-@media (max-width:360px){ #tab-security .card{padding-top:8px;padding-bottom:8px} }
+@media (max-width:960px){
+ #side .sidefoot .vseg{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+ #side .sidefoot .vseg button{padding:4px 8px;font-size:12.5px;line-height:1.15}
+ #side{gap:6px}
+}
+
+@media (max-width:960px){
+ #side .sidefoot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 6px;align-items:center}
+ #side .sidefoot > p.slabel, #side .sidefoot > .vseg{grid-column:1/-1}
+ #side .sidefoot .health, #side .sidefoot .back{min-height:44px;font-size:12px}
+ #side .snavsep{padding-top:2px;padding-bottom:2px}
+ #side footer.foot{font-size:11px;line-height:1.3;margin-top:4px;padding-top:4px}
+}
+
+@media (max-width:960px){
+ #side footer.foot{line-height:1.25;margin-top:2px;padding-top:3px;padding-bottom:2px}
+ #side .sidetop{margin-bottom:0}
+ #side .snavsep{margin:0}
+}
+@media (max-width:375px){
+ #side{gap:4px;padding-top:6px;padding-bottom:4px}
+}
+
+/* Phone drawer status area: one column so data-mode buttons and status labels show their full text. */
+@media (max-width:960px){
+ #side .sidefoot{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+ #side .sidefoot .vseg{grid-template-columns:1fr}
+ #side .sidefoot .vseg button{text-align:left;justify-content:flex-start;padding:6px 10px;font-size:13px;white-space:normal}
+ #side .sidefoot .schips{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}
+ #side .health>span, #side .health, #side .back{white-space:normal;overflow:visible;text-overflow:clip}
+ #side .health{height:auto}
+}
+
+/* Phone sub-view buttons: 44px touch targets. */
+@media (max-width:960px){
+ .subseg [role=tab], .subseg.mseg [role=tab]{min-height:44px}
+}
+
+@media (max-width:960px){
+ .subseg, .subseg.mseg{margin-bottom:2px}
+}
 
 /* Sidebars and drawers fit one screen: two- and three-column groups, 44px targets, full labels, no internal scrolling. */
 #side .health>span{white-space:normal;overflow:visible;text-overflow:clip}
@@ -527,6 +562,57 @@ details.guidebox[open]{padding-bottom:12px}
  #side .sidefoot .health, #side .sidefoot .back, #side .sidefoot .sbtn{min-height:44px;font-size:11.5px;padding:3px 6px}
  #side footer.foot{margin-top:2px;padding-top:2px;font-size:10.5px;line-height:1.3}
  #side footer.foot a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0 3px}
+}
+
+/* Desktop sub-view buttons: 44px targets. */
+@media (min-width:961px){
+ .subseg [role=tab]{min-height:44px}
+}
+
+details.vc-flat > summary{display:none}
+
+/* Sidebar and drawer status labels: two columns so each label wraps at a natural point. */
+@media (min-width:961px){
+ #side .sidefoot{grid-template-columns:repeat(2,minmax(0,1fr))}
+ /* Desktop: status labels on their own full-width rows so none wraps mid-phrase. */
+ #side .sidefoot > .schips, #side .sidefoot > #health, #side .sidefoot > #sess{grid-column:1/-1}
+ #side .sidefoot > #vchip{grid-column:1}
+ #side .sidefoot > .back{grid-column:2}
+}
+@media (max-width:960px){
+ #side .sidefoot{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* Vendor Files list: no fixed-height scrolling box; files that do not fit are paged with Earlier/Later. */
+#proofView .tablewrap{max-height:none;overflow:visible}
+
+/* Vendor Files table on phones: a compact 3-column table, so the column headings "File", "What it is" and "Fingerprint" stay visible, including when no files are chosen yet, and several chosen files fit one screen. Each cell's own label repeats its heading, so it is hidden here. */
+@media (max-width:640px){
+ #proofView table.stack{display:table;width:100%;table-layout:fixed}
+ #proofView table.stack thead{position:static;width:auto;height:auto;overflow:visible;clip:auto;display:table-header-group}
+ #proofView table.stack tbody{display:table-row-group}
+ #proofView table.stack tr{display:table-row;border:0;border-radius:0;margin:0;padding:0;background:transparent}
+ #proofView table.stack th,#proofView table.stack td{display:table-cell;padding:5px 4px;border-bottom:1px solid var(--line);vertical-align:middle;overflow-wrap:anywhere}
+ #proofView table.stack th{white-space:normal;overflow-wrap:normal;font-size:11px;letter-spacing:.06em}
+ #proofView table.stack th:nth-child(1),#proofView table.stack td:nth-child(1){width:32%}
+ #proofView table.stack th:nth-child(2),#proofView table.stack td:nth-child(2){width:46%}
+ #proofView table.stack td[data-label]::before{content:none}
+ #proofView table.stack td select{width:100%;min-width:0;max-width:100%;min-height:44px;padding:4px 18px 4px 6px;font-size:12px}
+}
+
+.vc-fpager{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:6px;font-size:12.5px;color:var(--muted)}
+.vc-fpager[hidden]{display:none}
+.vc-fpager button{min-height:44px;min-width:44px}
+.vc-fpager span{min-width:0;text-align:center}
+
+/* Phone top tabs and the menu button: 44px touch targets, with tighter bar, header and main padding so views still fit one screen. */
+@media (max-width:960px){
+ .mtabs{padding-top:2px;padding-bottom:2px;gap:3px;row-gap:3px}
+ .mtabs [role=tab]{min-height:44px}
+ .more{width:44px;height:44px}
+ header.mhead{padding-top:1px;padding-bottom:1px;min-height:44px}
+ .tab{padding-bottom:2px}
+ .main{padding-top:3px}
 }
 </style>
 </head>
@@ -1354,7 +1440,76 @@ details.guidebox[open]{padding-bottom:12px}
   function renderFiles() {
     $('#fileRows').innerHTML = files.length ? files.map((f, i) => `<tr><td data-label="File">${esc(f.name)}</td><td data-label="What it is"><label class="sr" for="k${i}">What is ${esc(f.name)}?</label><select id="k${i}" data-k="${i}">${KINDS.map(([v, l]) => `<option value="${v}"${v === f.kind ? ' selected' : ''}>${l}</option>`).join('')}</select></td><td data-label="Fingerprint"><code title="${esc(f.sha256)}">${esc(shortHash(f.sha256))}</code></td></tr>`).join('') : '<tr><td colspan="3" class="note">No files yet.</td></tr>';
     $('#fileRows').querySelectorAll('[data-k]').forEach((s) => s.addEventListener('change', () => { files[Number(s.dataset.k)].kind = s.value; }));
+    fitFileRows();
   }
+  // Files list: show as many chosen files as fit on one screen and page the rest with Earlier/Later, so the list never scrolls or gets cut off.
+  const fileWin = { idx: 0, key: '', pager: null };
+  function filePager() {
+    if (fileWin.pager && fileWin.pager.isConnected) return fileWin.pager;
+    const wrap = $('#fileRows').closest('.tablewrap');
+    const p = document.createElement('div');
+    p.className = 'vc-fpager';
+    p.setAttribute('role', 'group');
+    p.setAttribute('aria-label', 'Files shown on this screen');
+    p.innerHTML = '<button class="btn sm" type="button" data-fpage="-1">← Earlier</button><span aria-live="polite"></span><button class="btn sm" type="button" data-fpage="1">Later →</button>';
+    wrap.insertAdjacentElement('afterend', p);
+    p.addEventListener('click', (ev) => { const b = ev.target.closest('[data-fpage]'); if (!b) return; fileWin.idx += Number(b.dataset.fpage); fitFileRows(); });
+    fileWin.pager = p;
+    return p;
+  }
+  function fitFileRows() {
+    const body = $('#fileRows');
+    const wrap = body && body.closest('.tablewrap');
+    const main = document.querySelector('.main');
+    if (!wrap || !main) return;
+    const rows = Array.from(body.querySelectorAll('tr'));
+    rows.forEach((r) => { r.hidden = false; });
+    const pager = filePager();
+    if (!files.length || !wrap.getClientRects().length) { pager.hidden = true; return; }
+    const key = files.length + ':' + innerWidth + 'x' + innerHeight;
+    if (fileWin.key !== key) { fileWin.key = key; fileWin.idx = 0; }
+    const limit = () => {
+      let lim = main.getBoundingClientRect().bottom - (parseFloat(getComputedStyle(main).paddingBottom) || 0) - 2;
+      const foot = main.querySelector(':scope > footer.foot');
+      if (foot && foot.getClientRects().length) lim -= foot.getBoundingClientRect().height + 2;
+      let node = wrap;
+      while (node && node !== main) {
+        let sib = node.nextElementSibling;
+        while (sib) { if (sib !== pager && sib.getClientRects().length) { const cs = getComputedStyle(sib); lim -= sib.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0); } sib = sib.nextElementSibling; }
+        if (node.parentElement) lim -= parseFloat(getComputedStyle(node.parentElement).paddingBottom) || 0;
+        node = node.parentElement;
+      }
+      return lim;
+    };
+    const top = wrap.getBoundingClientRect().top;
+    const head = wrap.querySelector('thead');
+    const headH = head ? head.getBoundingClientRect().height : 0;
+    const fits = (reserve) => {
+      let used = 0, n = 0;
+      for (const r of rows) { const h = r.getBoundingClientRect().height; if (n > 0 && top + headH + used + h > limit() - reserve) break; used += h; n++; }
+      return Math.max(1, n);
+    };
+    let per = fits(0);
+    if (per >= rows.length) { pager.hidden = true; fileWin.idx = 0; return; }
+    pager.hidden = false;
+    per = fits(pager.getBoundingClientRect().height + 8);
+    const pages = Math.ceil(rows.length / per);
+    fileWin.idx = Math.max(0, Math.min(fileWin.idx, pages - 1));
+    rows.forEach((r, i) => { r.hidden = !(i >= fileWin.idx * per && i < (fileWin.idx + 1) * per); });
+    const a = fileWin.idx * per + 1, b = Math.min(rows.length, (fileWin.idx + 1) * per);
+    pager.querySelector('span').textContent = (a === b ? 'File ' + a : 'Files ' + a + '–' + b) + ' of ' + rows.length;
+    pager.querySelector('[data-fpage="-1"]').disabled = fileWin.idx === 0;
+    pager.querySelector('[data-fpage="1"]').disabled = fileWin.idx >= pages - 1;
+  }
+  (() => {
+    let t;
+    const schedule = () => { clearTimeout(t); t = setTimeout(fitFileRows, 40); };
+    const body = $('#fileRows');
+    if (body) new MutationObserver(schedule).observe(body, { childList: true });
+    window.addEventListener('resize', schedule);
+    document.addEventListener('click', schedule, true);
+    schedule();
+  })();
   $('#files').addEventListener('change', async (ev) => {
     const chosen = Array.from(ev.target.files || []).slice(0, 20);
     showMsg($('#proofMsg'), '', 'Checking files on this device…');
@@ -2132,9 +2287,10 @@ details.guidebox[open]{padding-bottom:12px}
     if (sh) {
       const og = sh.querySelector('.ogrid');
       if (og && og.children.length >= 2) {
+        const shipNote = sh.querySelector('.callout');
         attachSubTabs(sh, [
-          { label: 'Attach tracking', els: [og.children[0]] },
-          { label: 'Your shipments', els: [og.children[1]] },
+          { label: 'Attach tracking', els: [og.children[0], shipNote] },
+          { label: 'Your shipments', els: [og.children[1]], hideEls: [shipNote] },
         ], { mobileOnly: true, label: 'Shipping sections' });
       }
     }
@@ -2148,7 +2304,52 @@ details.guidebox[open]{padding-bottom:12px}
           { label: 'Release key', els: [kv, ke] },
           { label: 'Account', els: [og, og.children[0]], hideEls: [og.children[1]] },
           { label: 'Key vault', els: [og, og.children[1]], hideEls: [og.children[0]] },
-        ], { mobileOnly: true, label: 'Security sections' });
+        ], { label: 'Security sections' });
+      }
+    }
+    // Find the gift: the manual gift-details form gets its own sub-view so opening it never scrolls.
+    const link = document.getElementById('linkView');
+    if (link) {
+      const card = link.querySelector('.card');
+      const det = card && card.querySelector('details');
+      if (card && det) {
+        det.open = true;
+        det.classList.add('vc-flat');
+        const mainBits = Array.from(card.children).filter((el) => el !== det);
+        attachSubTabs(link, [
+          { label: 'Find gifts', els: mainBits, hideEls: [det] },
+          { label: 'Gift details', els: [det], hideEls: mainBits },
+        ], { label: 'Find gift sections' });
+      }
+    }
+    // Proof: split the long form into short sub-views.
+    const proof = document.getElementById('proofView');
+    if (proof) {
+      const card = proof.querySelector('.card');
+      if (card) {
+        const kids = Array.from(card.children);
+        const drop = document.getElementById('dropoff');
+        const files = document.getElementById('files');
+        const filesLabel = files && files.closest('label.f');
+        const table = card.querySelector('.tablewrap');
+        const delivered = ['deliveredAt','deliveredWhere','deliveredNote'].map((id) => { const el = document.getElementById(id); return el && el.closest('label.f'); }).filter(Boolean);
+        const send = Array.from(card.querySelectorAll(':scope > .btns, #proofMsg, #proofStep, #signBox'));
+        const head = kids.filter((el) => el.tagName === 'H2' || el.classList.contains('sub'));
+        if (drop && filesLabel && table && delivered.length) {
+          const a = head.concat([drop]);
+          const b = [filesLabel, table].concat(Array.from(card.querySelectorAll('#photoInfo')).filter((el) => el.parentElement === card));
+          const c = delivered.concat(send);
+          const all = a.concat(b, c);
+          const dropKids = Array.from(drop.children);
+          const consent = dropKids.filter((el) => el.classList.contains('chk'));
+          const capture = dropKids.filter((el) => !el.classList.contains('chk'));
+          attachSubTabs(proof, [
+            { label: 'Consent', els: head.concat([drop], consent), hideEls: all.filter((el) => !head.includes(el) && el !== drop).concat(capture) },
+            { label: 'Photo & GPS', els: [drop].concat(capture), hideEls: all.filter((el) => el !== drop).concat(consent) },
+            { label: 'Files', els: b, hideEls: all.filter((el) => !b.includes(el)) },
+            { label: 'Delivery & send', els: c, hideEls: all.filter((el) => !c.includes(el)) },
+          ], { label: 'Proof sections' });
+        }
       }
     }
   })();
@@ -2164,8 +2365,7 @@ details.guidebox[open]{padding-bottom:12px}
   var home = foot.parentNode, next = foot.nextSibling;
   var mq = window.matchMedia('(max-width:960px)');
   function place() {
-    if (mq.matches) { if (foot.parentNode !== side) side.appendChild(foot); }
-    else if (foot.parentNode !== home) home.insertBefore(foot, next);
+    if (foot.parentNode !== side) side.appendChild(foot);
   }
   if (mq.addEventListener) mq.addEventListener('change', place); else mq.addListener(place);
   place();
