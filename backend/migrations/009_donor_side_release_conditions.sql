@@ -31,7 +31,8 @@ DROP TABLE IF EXISTS release_conditions CASCADE;
 DROP FUNCTION IF EXISTS release_conditions_assign_once() CASCADE;
 DROP FUNCTION IF EXISTS release_conditions_pool_retired() CASCADE;
 
--- 2. Each need's two release keys (the own oracle): one vendor key, one charity key. Each is
+-- 2. VeriChar's own oracle: each need has two release keys, one vendor key and one charity key,
+--    neither held by VeriChar. Each is
 --    a P-256 PUBLIC key bound to the need, the role and the key fingerprint by the party's
 --    XRPL account (the need's vendor address, or the charity's linked wallet):
 --      attestation 'wallet_signature'        : a statement signed with that account's key
