@@ -5,8 +5,6 @@
 **Verifiable charity onchain**  
 *Charity infrastructure built for transparency and proof.*
 
-**You don't have to trust us. Verifiable charity onchain. Proof over promises.**
-
 **Brianne Salato**  
 Founder & Architect, VeriChar.Net
 
@@ -183,7 +181,7 @@ Read-only and stateless APIs:
 
 The short public statement of protocol-enforced settlement is published at [https://verichar.net/ARCHITECTURAL_STATEMENT.md](https://verichar.net/ARCHITECTURAL_STATEMENT.md). In brief: conventional charitable infrastructure needs custodial licensing and manual reconciliation because an operator sits in the middle holding third-party funds. VeriChar replaces custodial discretion with protocol-level enforcement on the XRP Ledger — native conditional escrow, zero-custody fulfillment sealing and 2-of-2 multi-signature governance, permissioned deposit gating, deterministic `EscrowFinish` to the vendor (or permissionless `EscrowCancel` back to the donor), cross-currency path-finding the donor signs, and hash-only on-chain memos. The stack is open-source at [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net).
 
-**You don't have to trust us. Verifiable charity onchain. Proof over promises.**
+**You don't have to trust us—the XRP Ledger enforces every release, and VeriChar never holds the funds. Proof over promises.**
 
 ### What is still not live
 
@@ -199,8 +197,6 @@ Charitable giving still runs on trust that is hard to verify. Money moves first.
 
 The code exists to eliminate unverifiable charity flows.  
 Proof before payment. Encoded integrity.
-
-**You don't have to trust us. Verifiable charity onchain. Proof over promises.**
 
 The XRP Ledger makes this practical: deep liquidity, instant settlement, energy-efficient consensus, and fees of fractions of a penny on the dollar.
 
@@ -441,7 +437,7 @@ The pure intent remains. The structure in this version is the practical path tow
 
 No opacity. No ambiguity. No unverifiable release.
 
-**You don't have to trust us. Verifiable charity onchain. Proof over promises.**
+**You don't have to trust us—the XRP Ledger enforces every release, and VeriChar never holds the funds. Proof over promises.**
 
 **Brianne Salato**  
 Founder & Architect, VeriChar.Net

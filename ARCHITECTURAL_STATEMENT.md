@@ -18,7 +18,7 @@ Every layer of the protocol, verification logic, and compliance architecture is 
 
 *Status: Plan v8 runs on XRPL Testnet only. The release rule book is a draft, and Mainnet is closed by default (fail-closed `NETWORK` switch).*
 
-**You don't have to trust us. Verifiable charity onchain. Proof over promises.**
+**You don't have to trust us—the XRP Ledger enforces every release, and VeriChar never holds the funds. Proof over promises.**
 
 **Brianne Salato**
 Founder & Architect, VeriChar.Net

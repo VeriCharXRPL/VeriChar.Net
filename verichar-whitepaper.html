@@ -141,7 +141,6 @@ footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;t
 <section class="cover"><img class="logo" src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="582" height="380"><h1 class="cover-title">VeriChar Whitepaper</h1>
 <p><strong>Verifiable charity onchain</strong><br>
 <em>Charity infrastructure built for transparency and proof.</em></p>
-<p><strong>You don't have to trust us. Verifiable charity onchain. Proof over promises.</strong></p>
 <p><strong>Brianne Salato</strong><br>
 Founder &amp; Architect, VeriChar.Net</p>
 <p>Brianne Salato founded and built VeriChar as a solo founder to develop practical XRPL infrastructure for accountable charitable giving. Her work focuses on clear fund flows, defined release conditions, and evidence that can be reviewed. VeriChar is built and tested on XRPL Testnet, and this paper distinguishes the intended model from what is currently live.</p>
@@ -298,7 +297,7 @@ The work is implemented as Testnet helpers, read-only APIs, and automated tests 
 <p><code>POST /v1/enterprise/policy/validate</code> and <code>POST /v1/enterprise/charity-matcher</code> store nothing, sign nothing, submit nothing, and refuse any seed, secret, or private-key field. Employee matching remains a roadmap item.</p>
 <h3 id="architectural-statement">Architectural Statement</h3>
 <p>The short public statement of protocol-enforced settlement is published at <a href="https://verichar.net/ARCHITECTURAL_STATEMENT.md">https://verichar.net/ARCHITECTURAL_STATEMENT.md</a>. In brief: conventional charitable infrastructure needs custodial licensing and manual reconciliation because an operator sits in the middle holding third-party funds. VeriChar replaces custodial discretion with protocol-level enforcement on the XRP Ledger — native conditional escrow, zero-custody fulfillment sealing and 2-of-2 multi-signature governance, permissioned deposit gating, deterministic <code>EscrowFinish</code> to the vendor (or permissionless <code>EscrowCancel</code> back to the donor), cross-currency path-finding the donor signs, and hash-only on-chain memos. The stack is open-source at <a href="https://github.com/VeriCharXRPL/VeriChar.Net">github.com/VeriCharXRPL/VeriChar.Net</a>.</p>
-<p><strong>You don't have to trust us. Verifiable charity onchain. Proof over promises.</strong></p>
+<p><strong>You don't have to trust us—the XRP Ledger enforces every release, and VeriChar never holds the funds. Proof over promises.</strong></p>
 <h3 id="what-is-still-not-live">What is still not live</h3>
 <p>The public giving flow does not accept donations yet. Waitlist and organization application intake is configured in production (encrypted Postgres and Cloudflare Turnstile), but it does not accept donations. Separately, the Testnet donor page can create a Xaman sign request for a donor's own <code>EscrowCreate</code> (Testnet XRP has no value); the donor signs in Xaman and Xaman submits from the donor's app. VeriChar never signs or submits. The Privacy Policy and Terms of Use pages are published as drafts pending legal review. Reviewer "verified" status is an internal review decision, not an IRS certification. The API does not accept donations, issue tax receipts, or take signing seeds. Mainnet remains unavailable. Token escrow is not implemented. No vendor, on-ramp, oracle, or institutional partnership is claimed. Open design questions — including charity device-key recovery, dispute and return handling, issued-token escrow once the issuer flag allows it, minimum gift size, and tax-counsel review — remain listed in the appendix.</p>
 <hr></section>
@@ -307,7 +306,6 @@ The work is implemented as Testnet helpers, read-only APIs, and automated tests 
 <p><strong>VeriChar</strong> is infrastructure and software for charitable giving on the XRP Ledger. It is not a custodian, a wallet holder, or a co-signer. The goal is the <strong>gold standard</strong> — the BBB of giving: strict, transparent, cheap to use, easy to integrate, and designed for compliance without abandoning pure intent.</p>
 <p>The code exists to eliminate unverifiable charity flows.<br>
 Proof before payment. Encoded integrity.</p>
-<p><strong>You don't have to trust us. Verifiable charity onchain. Proof over promises.</strong></p>
 <p>The XRP Ledger makes this practical: deep liquidity, instant settlement, energy-efficient consensus, and fees of fractions of a penny on the dollar.</p>
 <p><strong>Core rules (non-negotiable)</strong></p>
 <ul>
@@ -545,7 +543,7 @@ Proof before payment. Encoded integrity.</p>
 <p>The answer is proof before payment on the XRP Ledger: itemized needs, a donor-created conditional escrow that nobody holds, two-party verification (vendor delivery proof and charity confirmation), and direct vendor settlement. Instant, cheap, and energy-efficient, because the ledger already works that way.</p>
 <p>The pure intent remains. The structure in this version is the practical path toward making that intent the gold standard others can integrate and trust — infrastructure, not a middleman.</p>
 <p>No opacity. No ambiguity. No unverifiable release.</p>
-<p><strong>You don't have to trust us. Verifiable charity onchain. Proof over promises.</strong></p>
+<p><strong>You don't have to trust us—the XRP Ledger enforces every release, and VeriChar never holds the funds. Proof over promises.</strong></p>
 <p><strong>Brianne Salato</strong><br>
 Founder &amp; Architect, VeriChar.Net</p>
 <hr>
