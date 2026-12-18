@@ -432,6 +432,28 @@ details.guidebox[open]{padding-bottom:12px}
  .mhead .brand small{font-size:9.5px;letter-spacing:.08em}
  .mhead .mpill{padding-inline:8px;font-size:11px}
 }
+
+.usd{position:relative;display:inline-block;cursor:help;border-bottom:1px dotted currentColor;border-radius:2px;touch-action:manipulation}
+.usd:focus-visible{outline:2px solid var(--champ);outline-offset:2px}
+.usd:hover::after,.usd:focus::after,.usd.open::after{content:attr(data-xrp);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);white-space:nowrap;background:var(--panel2);color:var(--ink);border:1px solid var(--line2);font-size:12px;font-weight:500;line-height:1.3;letter-spacing:0;padding:5px 9px;border-radius:7px;box-shadow:0 6px 18px rgba(0,0,0,.45);z-index:50;pointer-events:none}
+.usd.tip-l:hover::after,.usd.tip-l:focus::after,.usd.tip-l.open::after{left:0;transform:none}
+.usd.tip-r:hover::after,.usd.tip-r:focus::after,.usd.tip-r.open::after{left:auto;right:0;transform:none}
+.kpi b .usd{display:inline-block;font:inherit;color:inherit;letter-spacing:inherit;text-transform:none;line-height:inherit}
+@media (min-width:961px){
+  html,body{height:100%;height:100dvh;overflow:hidden}
+  .app{height:100dvh;overflow:hidden}
+  .side{height:100dvh;overflow-y:auto;overscroll-behavior:contain}
+  .main{height:100dvh;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 32px 20px}
+  .main>.banner{margin:0 0 14px;padding:8px 12px}
+  .vhead{margin:0 0 14px;padding-bottom:12px}
+  .vhead h1,.vhead h2{font-size:25px}
+  .lede{margin-top:5px;font-size:14px}
+  .kpis{margin-bottom:14px}
+  .kpi{padding:12px 14px}
+  .card{padding:16px 18px}
+  .ogrid{margin-top:12px;gap:14px}
+  .foot{padding:12px 32px 16px}
+}
 </style>
 </head>
 <body>
@@ -1995,6 +2017,51 @@ details.guidebox[open]{padding-bottom:12px}
   const num = (n, d = 0) => (fin(n) ? n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d }) : '—');
   const compact = (n) => (fin(n) ? new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n) : '—');
   const cUsd = (n) => (fin(n) ? '$' + compact(n) : '—');
+  const xrpRefRate = () => (S && S.assumptions && fin(S.assumptions.xrp_usd_reference) && S.assumptions.xrp_usd_reference > 0 ? S.assumptions.xrp_usd_reference : 2.0);
+  const xrpTip = (xrpVal, approx) => (fin(xrpVal) ? (approx ? '≈ ' : '') + num(xrpVal, xrpVal >= 100 ? 0 : 2) + ' XRP' : '');
+  const usdXrp = (label, xrpVal, approx) => {
+    const tip = xrpTip(xrpVal, approx);
+    if (!label || label === '—' || !tip) return esc(label || '—');
+    return `<span class="usd" role="button" tabindex="0" aria-expanded="false" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
+  };
+  const usdFromRef = (usdVal, label) => usdXrp(label || usd(usdVal), fin(usdVal) ? usdVal / xrpRefRate() : NaN, true);
+  // Plain USD amounts: hover/focus on web, tap/press toggle on mobile, edge-clamped so tooltips never clip.
+  const placeUsdTip = (el) => {
+    el.classList.remove('tip-l', 'tip-r');
+    const r = el.getBoundingClientRect();
+    if (r.left < 95) el.classList.add('tip-l');
+    else if (window.innerWidth - r.right < 95) el.classList.add('tip-r');
+  };
+  const closeUsdTips = (except) => {
+    document.querySelectorAll('.usd.open').forEach((u) => {
+      if (u !== except) { u.classList.remove('open'); u.setAttribute('aria-expanded', 'false'); }
+    });
+  };
+  document.addEventListener('pointerenter', (e) => {
+    const u = e.target && e.target.closest && e.target.closest('.usd');
+    if (u) placeUsdTip(u);
+  }, true);
+  document.addEventListener('focusin', (e) => {
+    const u = e.target && e.target.closest && e.target.closest('.usd');
+    if (u) placeUsdTip(u);
+  });
+  document.addEventListener('click', (e) => {
+    const u = e.target && e.target.closest && e.target.closest('.usd');
+    if (!u) { closeUsdTips(null); return; }
+    e.stopPropagation();
+    const open = !u.classList.contains('open');
+    closeUsdTips(u);
+    placeUsdTip(u);
+    u.classList.toggle('open', open);
+    u.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeUsdTips(null); return; }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.classList && e.target.classList.contains('usd')) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
   const pct = (n, d = 1) => (fin(n) ? `${n.toFixed(d)}%` : '—');
   const sum = (a, f) => a.reduce((t, x) => t + (Number(f(x)) || 0), 0);
   const median = (a) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -2370,12 +2437,12 @@ details.guidebox[open]{padding-bottom:12px}
     const empty = !V().length;
     const k = (cls, label, val, small) => `<div class="kpi ${cls}"><span>${label}</span><b>${empty ? '—' : val}</b><small>${empty ? (S.mode === 'live' ? 'no live grants' : 'no data') : small}</small></div>`;
     $('#kpis').innerHTML = [
-      k('', 'Total locked', cUsd(m.total), `${num(m.n)} escrows`),
-      k('em', 'Verified &amp; released', cUsd(m.released), `${num(m.nRel)} paid to vendors`),
-      k('cy', 'Pending escrow', cUsd(m.pending), 'awaiting proof'),
-      k('', 'Returned / canceled', cUsd(m.returned), 'back to givers'),
+      k('', 'Total locked', usdFromRef(m.total, cUsd(m.total)), `${num(m.n)} escrows`),
+      k('em', 'Verified &amp; released', usdFromRef(m.released, cUsd(m.released)), `${num(m.nRel)} paid to vendors`),
+      k('cy', 'Pending escrow', usdFromRef(m.pending, cUsd(m.pending)), 'awaiting proof'),
+      k('', 'Returned / canceled', usdFromRef(m.returned, cUsd(m.returned)), 'back to givers'),
       k('cy', 'Avg settlement', fin(m.avgSec) ? `${m.avgSec.toFixed(1)} s` : '—', `median ${fin(m.medSec) ? m.medSec.toFixed(1) : '—'} s after proof`),
-      k('ch', 'Est. fee savings', cUsd(m.savings), 'vs your legacy assumptions'),
+      k('ch', 'Est. fee savings', usdFromRef(m.savings, cUsd(m.savings)), 'vs your legacy assumptions'),
       k('em', 'IRS-verified', pct(m.irsPct), 'of committed capital'),
     ].join('');
   }
@@ -2578,7 +2645,7 @@ details.guidebox[open]{padding-bottom:12px}
     src.textContent = api ? (agrees ? 'Computed by the API · independently re-verified in your browser ✓' : 'API and browser disagree — do not rely on this draw') : `Computed in your browser · same algorithm as the API${S.mode === 'live' ? ' (API unreachable)' : ''}`;
     const maxEx = Math.max(1, ...Object.values(result.excluded_counts));
     const exRows = Object.entries(result.excluded_counts).filter(([, c]) => c).map(([k, c]) => `<div><span>${esc(k.replace(/_/g, ' '))}</span><span class="t"><i style="width:${(c / maxEx) * 100}%"></i></span><span>${c}</span></div>`).join('') || '<p class="note">Nothing excluded.</p>';
-    const cards = result.selected.length ? result.selected.map((c) => `<div class="mc"><div class="rk">${c.rank}</div><div><b>${esc(c.name)}</b><small>${esc(catLabel(c.category))} · ${esc(c.state || c.country)} · ${tierLabel(c.verification_tier)} · ${irsLabel(c.irs_status)} · EIN ${esc(c.ein || '—')}</small><small class="mono">draw ${esc(short(c.draw_hash))}</small></div><div style="text-align:right"><b>${usd(c.suggested_grant_usd)}</b><br><button class="btn sm" type="button" data-plan="${esc(c.id)}">Add to plan</button></div></div>`).join('') : '<div class="empty"><b>Empty pool</b>No charity satisfies every parameter. Loosen a filter and run again.</div>';
+    const cards = result.selected.length ? result.selected.map((c) => `<div class="mc"><div class="rk">${c.rank}</div><div><b>${esc(c.name)}</b><small>${esc(catLabel(c.category))} · ${esc(c.state || c.country)} · ${tierLabel(c.verification_tier)} · ${irsLabel(c.irs_status)} · EIN ${esc(c.ein || '—')}</small><small class="mono">draw ${esc(short(c.draw_hash))}</small></div><div style="text-align:right"><b>${usdFromRef(c.suggested_grant_usd, usd(c.suggested_grant_usd))}</b><br><button class="btn sm" type="button" data-plan="${esc(c.id)}">Add to plan</button></div></div>`).join('') : '<div class="empty"><b>Empty pool</b>No charity satisfies every parameter. Loosen a filter and run again.</div>';
     out.innerHTML = `<div class="rowh"><div><h3>Verifiable match</h3><p class="sub" style="margin:0">${esc(result.dataset.label)}</p></div><span class="chip ${result.selected.length ? 'em' : 'ro'}">${num(result.selected.length)} of ${num(result.candidate_pool_count)} eligible · ${num(result.dataset.record_count)} screened</span></div>
       <div class="match">${cards}</div>
       ${result.shortfall ? `<div class="msg warn">Pool is smaller than the requested picks (short by ${result.shortfall}).</div>` : ''}
@@ -2595,7 +2662,7 @@ details.guidebox[open]{padding-bottom:12px}
   }
   function renderPlan() {
     const total = sum(S.plan, (p) => p.amount_usd);
-    $('#planTotal').textContent = usd(total);
+    $('#planTotal').innerHTML = usdFromRef(total, usd(total));
     if (!S.plan.length) { $('#plan').innerHTML = '<p class="note">Add matched charities to build a plan. Plans are checked against your policy caps.</p>'; return; }
     const p = S.policyResult && S.policyResult.valid ? S.policyResult.normalized_policy : null;
     const checks = [];
@@ -2608,7 +2675,7 @@ details.guidebox[open]{padding-bottom:12px}
       });
       if (total > p.caps.monthly_usd) checks.push(`Plan total exceeds the monthly cap (${usd(p.caps.monthly_usd)})`);
     }
-    $('#plan').innerHTML = `<div class="tablewrap" style="max-height:260px"><table><thead><tr><th>Charity</th><th>Cause</th><th>Tier</th><th>Grant</th><th></th></tr></thead><tbody>${S.plan.map((x, i) => `<tr><td>${esc(x.name)}</td><td>${esc(catLabel(x.category))}</td><td>${tierLabel(x.tier)}</td><td class="n">${usd(x.amount_usd)}</td><td><button class="btn sm" type="button" data-unplan="${i}" aria-label="Remove">✕</button></td></tr>`).join('')}</tbody></table></div>${p ? (checks.length ? checks.map((c) => `<div class="msg warn">${esc(c)}</div>`).join('') : '<div class="msg ok">Plan is within your policy caps ✓</div>') : '<p class="note">Validate a policy to check this plan.</p>'}`;
+    $('#plan').innerHTML = `<div class="tablewrap" style="max-height:260px"><table><thead><tr><th>Charity</th><th>Cause</th><th>Tier</th><th>Grant</th><th></th></tr></thead><tbody>${S.plan.map((x, i) => `<tr><td>${esc(x.name)}</td><td>${esc(catLabel(x.category))}</td><td>${tierLabel(x.tier)}</td><td class="n">${usdFromRef(x.amount_usd, usd(x.amount_usd))}</td><td><button class="btn sm" type="button" data-unplan="${i}" aria-label="Remove">✕</button></td></tr>`).join('')}</tbody></table></div>${p ? (checks.length ? checks.map((c) => `<div class="msg warn">${esc(c)}</div>`).join('') : '<div class="msg ok">Plan is within your policy caps ✓</div>') : '<p class="note">Validate a policy to check this plan.</p>'}`;
   }
   function verifyProof() {
     const out = $('#verifyMsg');
@@ -2687,7 +2754,7 @@ details.guidebox[open]{padding-bottom:12px}
   // ---------- Tab 5: deep data explorer ----------
   const XCOLS = [
     ['created', 'When', (r) => dateOnly(r.created)], ['charity', 'Who · charity'], ['vendor', 'Who · vendor'], ['need', 'What'], ['category', 'Why', (r) => catLabel(r.category)],
-    ['state', 'Where'], ['amount_usd', 'Money (USD)', (r) => usd(r.amount_usd), 'n'], ['rail', 'Rail'], ['status', 'Status', (r) => `<span class="st ${esc(r.status)}">${esc(r.status)}</span>`, 'html'],
+    ['state', 'Where'], ['amount_usd', 'Money (USD)', (r) => (fin(r.amount_xrp) ? usdXrp(usd(r.amount_usd), r.amount_xrp, false) : usdFromRef(r.amount_usd, usd(r.amount_usd))), 'html'], ['rail', 'Rail'], ['status', 'Status', (r) => `<span class="st ${esc(r.status)}">${esc(r.status)}</span>`, 'html'],
     ['tier', 'Tier', (r) => tierLabel(r.tier)], ['settlement_seconds', 'Settle (s)', (r) => (fin(r.settlement_seconds) ? r.settlement_seconds.toFixed(1) : '—'), 'n'],
     ['delivery_days', 'Delivery (d)', (r) => (fin(r.delivery_days) ? r.delivery_days.toFixed(1) : '—'), 'n'], ['ein', 'EIN'], ['irs_status', 'IRS', (r) => irsLabel(r.irs_status)],
     ['create_tx', 'EscrowCreate', (r) => short(r.create_tx)], ['finish_tx', 'EscrowFinish', (r) => short(r.finish_tx)], ['memo_hash', 'Memo hash', (r) => short(r.memo_hash)], ['id', 'ID'],
@@ -2727,7 +2794,7 @@ details.guidebox[open]{padding-bottom:12px}
   function renderExplorer() {
     const rows = sortRows(filtered());
     const cols = XCOLS.filter(([k]) => S.x.cols.has(k));
-    const per = 50; const pages = Math.max(1, Math.ceil(rows.length / per));
+    const per = window.innerWidth <= 960 ? 10 : 50; const pages = Math.max(1, Math.ceil(rows.length / per));
     S.x.page = Math.min(S.x.page, pages - 1);
     const pageRows = rows.slice(S.x.page * per, S.x.page * per + per);
     $('#xHead').innerHTML = `<tr>${cols.map(([k, l]) => `<th data-sort="${k}" ${S.x.sort === k ? `data-dir="${S.x.dir}"` : ''}>${esc(l)}</th>`).join('')}</tr>`;
@@ -2763,7 +2830,7 @@ details.guidebox[open]{padding-bottom:12px}
     $('#drawer').innerHTML = `<div class="rowh"><div><p class="eyebrow" style="margin:0">Escrow · ${esc(r.id)}</p><h2 id="dTitle">${esc(r.need || r.id)}</h2></div><button class="btn sm" type="button" id="dClose" aria-label="Close escrow detail">✕</button></div>
       ${r.sandbox ? `<div class="msg warn">${esc(SANDBOX_LABEL)}</div>` : ''}
       <div class="dsec"><h4>Status</h4>${kv([['Lifecycle', esc(stageLabel(X.lifecycle(r)))], ['Escrow status', `<span class="st ${esc(r.status)}">${esc(r.status)}</span>`], ['Delivery proof', esc(X.PROOF_LABELS[X.proofStatus(r)])], ['Verification', esc(tierLabel(r.tier))]])}</div>
-      <div class="dsec"><h4>Escrow terms</h4>${kv([['Amount', `${usd(r.amount_usd, 2)}${fin(r.amount_xrp) ? ` · ${num(r.amount_xrp, 2)} XRP` : ''}`], ['Rail', esc(r.rail)], ['Destination (vendor)', esc(r.vendor || '—')], ['Gift tag (DestinationTag)', esc(r.destination_tag != null ? r.destination_tag : '—')], ['Condition (PREIMAGE-SHA-256)', `<span class="mono">${esc(r.condition_hash || '—')}</span>`], ['Refund date (CancelAfter)', refundWhen(r.cancel_after)], ['Funds held by', 'The giver’s own escrow on the XRP Ledger — never VeriChar']])}</div>
+      <div class="dsec"><h4>Escrow terms</h4>${kv([['Amount', fin(r.amount_xrp) ? usdXrp(usd(r.amount_usd, 2), r.amount_xrp, false) : usdFromRef(r.amount_usd, usd(r.amount_usd, 2))], ['Rail', esc(r.rail)], ['Destination (vendor)', esc(r.vendor || '—')], ['Gift tag (DestinationTag)', esc(r.destination_tag != null ? r.destination_tag : '—')], ['Condition (PREIMAGE-SHA-256)', `<span class="mono">${esc(r.condition_hash || '—')}</span>`], ['Refund date (CancelAfter)', refundWhen(r.cancel_after)], ['Funds held by', 'The giver’s own escrow on the XRP Ledger — never VeriChar']])}</div>
       <div class="dsec"><h4>Charity &amp; vendor verification</h4>${kv([['Charity', esc(r.charity_legal_name || r.charity || '—')], ['EIN', `${esc(r.ein || '—')}${einNote ? ` <span class="note">${esc(einNote)}</span>` : ''}`], ['501(c)(3)', esc(X.IRS_501C3[r.irs_status] || 'Not verified — confirm with IRS')], ['Latest Form 990', esc(r.form990_year || '—')], ['Vendor', esc(r.vendor || '—')], ['Compliance', badges(r)]])}</div>
       <div class="dsec"><h4>Timeline</h4>${kv([['Uploaded', r.uploaded_at ? `${esc(new Date(r.uploaded_at).toLocaleString())} <span class="note mono">${esc(r.uploaded_at)}</span>` : '—'], ['Upload batch', esc(r.upload_batch || '—')], ['Escrow created', esc(r.created || '—')], ['Delivery verified', esc(r.verified || '—')], ['Settled', esc(r.settled || '—')], ['Delivery cycle', fin(r.delivery_days) ? `${r.delivery_days.toFixed(1)} days` : '—'], ['Settlement after proof', fin(r.settlement_seconds) ? `${r.settlement_seconds.toFixed(1)} s` : '—']])}</div>
       <div class="dsec"><h4>XRPL ledger proof · ${esc(net)}</h4>${kv([['EscrowCreate', link(r.create_tx)], ['EscrowFinish', link(r.finish_tx)], ['EscrowCancel', link(r.cancel_tx)], ['Audit memo data hash', `<span class="mono">${esc(r.memo_hash || '—')}</span>`], ['Network fees', fin(r.network_fee_drops) ? `${num(r.network_fee_drops)} drops · destroyed by the protocol, paid to no one` : '—']])}</div>
@@ -2878,7 +2945,7 @@ details.guidebox[open]{padding-bottom:12px}
       k('', 'Avg time-to-release', hrs(t.avgHours), `median ${hrs(t.medianHours)} · p90 ${hrs(t.p90Hours)}`, 'Escrow created to validated release (EscrowFinish), released escrows only. Includes physical delivery time.'),
       k('em', 'Delivery verification rate', pct(vr.pct), `${num(vr.verified)} of ${num(vr.decided)} decided escrows`, 'Of escrows with an outcome (released or refunded), the share released on verified delivery.'),
       k('cy', 'Screening pass · all three', pct(allPass), sc.map((s) => `${s.agency} ${pct(s.pct, 0)}`).join(' · '), 'Records passing OFAC sanctions, IRS 501(c)(3) status, and SAM exclusion checks together.'),
-      k('ch', 'In view', cUsd(sum(v, (r) => r.amount_usd)), `${num(v.length)} escrows · ${num(activeFilters().length)} filters`, 'Committed capital for the records matching the current search and filters.'),
+      k('ch', 'In view', usdFromRef(sum(v, (r) => r.amount_usd), cUsd(sum(v, (r) => r.amount_usd))), `${num(v.length)} escrows · ${num(activeFilters().length)} filters`, 'Committed capital for the records matching the current search and filters.'),
     ].join('');
   }
   function renderVolume() {
@@ -2977,7 +3044,7 @@ details.guidebox[open]{padding-bottom:12px}
     box.hidden = false;
     const emptyMsg = S.mode === 'live' && !S.records.length ? 'No live grants in view yet — Mainnet grants are disabled. Switch to Sandbox or import a dataset.' : 'No records match. Try fewer words, or a facet such as status:released.';
     box.innerHTML = `<div class="rowh"><div><h3>${S.g.q ? 'Search results' : 'Audit ledger'}</h3><p class="sub" style="margin:0">${num(v.length)} of ${num(S.records.length)} records${S.g.q ? ` match “${esc(S.g.q)}”` : ' in view'} · ${usd(sum(v, (r) => r.amount_usd))}. Select a row for full escrow detail.${S.mode === 'live' && S.live.searchMsg ? ` <span class="chip cy">${esc(S.live.searchMsg)}</span>` : ''}</p></div><div class="btns" role="group" aria-label="Export the records in view"><button class="btn sm gold" type="button" data-export="irs">IRS-Ready CSV</button><button class="btn sm" type="button" data-export="csv">CSV</button><button class="btn sm" type="button" data-export="json">JSON</button></div></div>
-      <div class="tablewrap ledger"><table><thead><tr><th scope="col">Escrow</th><th scope="col">Charity · EIN</th><th scope="col">Vendor</th><th scope="col">Amount</th><th scope="col">Stage</th><th scope="col">Delivery proof</th><th scope="col">Uploaded</th><th scope="col">Compliance</th></tr></thead><tbody>${top.length ? top.map((r) => `<tr data-rec="${esc(r.id)}" tabindex="0" aria-label="Open escrow ${esc(r.id)}"><td class="mono" data-label="Escrow">${esc(r.id)}</td><td class="lead" data-label="Charity · EIN">${esc(r.charity || '—')} <span class="note">${esc(r.ein || '')}</span></td><td data-label="Vendor">${esc(r.vendor || '—')}</td><td class="n" data-label="Amount">${usd(r.amount_usd)}</td><td data-label="Stage">${esc(stageLabel(X.lifecycle(r)))}</td><td data-label="Delivery proof">${esc(X.PROOF_LABELS[X.proofStatus(r)])}</td><td data-label="Uploaded">${esc(dateOnly(r.uploaded_at) || '—')}</td><td class="wide" data-label="Compliance">${badges(r)}</td></tr>`).join('') : `<tr><td colspan="8" class="note wide" style="padding:20px">${esc(emptyMsg)}</td></tr>`}</tbody></table></div>
+      <div class="tablewrap ledger"><table><thead><tr><th scope="col">Escrow</th><th scope="col">Charity · EIN</th><th scope="col">Vendor</th><th scope="col">Amount</th><th scope="col">Stage</th><th scope="col">Delivery proof</th><th scope="col">Uploaded</th><th scope="col">Compliance</th></tr></thead><tbody>${top.length ? top.map((r) => `<tr data-rec="${esc(r.id)}" tabindex="0" aria-label="Open escrow ${esc(r.id)}"><td class="mono" data-label="Escrow">${esc(r.id)}</td><td class="lead" data-label="Charity · EIN">${esc(r.charity || '—')} <span class="note">${esc(r.ein || '')}</span></td><td data-label="Vendor">${esc(r.vendor || '—')}</td><td class="n" data-label="Amount">${fin(r.amount_xrp) ? usdXrp(usd(r.amount_usd), r.amount_xrp, false) : usdFromRef(r.amount_usd, usd(r.amount_usd))}</td><td data-label="Stage">${esc(stageLabel(X.lifecycle(r)))}</td><td data-label="Delivery proof">${esc(X.PROOF_LABELS[X.proofStatus(r)])}</td><td data-label="Uploaded">${esc(dateOnly(r.uploaded_at) || '—')}</td><td class="wide" data-label="Compliance">${badges(r)}</td></tr>`).join('') : `<tr><td colspan="8" class="note wide" style="padding:20px">${esc(emptyMsg)}</td></tr>`}</tbody></table></div>
       ${pages > 1 ? `<div class="lpager"><button class="btn sm" type="button" data-lpage="-1"${S.gPage === 0 ? ' disabled' : ''}>← Prev</button><span aria-live="polite">Page ${num(S.gPage + 1)} of ${num(pages)}</span><button class="btn sm" type="button" data-lpage="1"${S.gPage >= pages - 1 ? ' disabled' : ''}>Next →</button></div>` : ''}`;
   }
 
