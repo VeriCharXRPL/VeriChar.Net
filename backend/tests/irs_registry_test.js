@@ -126,6 +126,10 @@ describe('IRS EO BMF feed parsing', () => {
     );
 
     assert.ok(queries.includes('ROLLBACK'));
-    assert.equal(queries.includes('TRUNCATE irs_eo_bmf_records'), false);
+    assert.equal(queries.includes('COMMIT'), false);
+    // The refresh truncates first, inside the transaction, so the ROLLBACK above restores the
+    // previous snapshot (proven on real Postgres in registrySyncHardening tests).
+    const truncateAt = queries.indexOf('TRUNCATE irs_eo_bmf_records');
+    assert.ok(truncateAt > queries.indexOf('BEGIN') && truncateAt < queries.indexOf('ROLLBACK'));
   });
 });

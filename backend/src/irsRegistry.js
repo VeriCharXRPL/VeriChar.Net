@@ -10,9 +10,13 @@ const IRS_EO_BMF_REGIONS = Object.freeze([
 ]);
 
 const REQUIRED_COLUMNS = ['EIN', 'NAME', 'STATE', 'SUBSECTION', 'DEDUCTIBILITY'];
-const BATCH_SIZE = 500;
+const BATCH_SIZE = 4_000;
 const MAX_CSV_RECORD_LENGTH = 16_384;
-
+// Download guards. Neither timer runs while the sync is parsing or writing to Postgres, so a
+// slow database can never abort a download that is still healthy (the old single
+// AbortSignal.timeout(120 s) covered the inserts too and killed EO BMF region 2 on small instances).
+const HEADERS_TIMEOUT_MS = 120_000; // request sent -> response headers received
+const IDLE_TIMEOUT_MS = 120_000; // longest wait for the next body chunk from the network
 function normalizeEin(value) {
   if (typeof value !== 'string') throw new Error('invalid_ein');
   const normalized = value.trim().replace(/-/g, '');
@@ -136,6 +140,135 @@ async function parseEoBmfCsv(body, region, onRecord, onChunk) {
   return count;
 }
 
+
+class EoBmfSyncError extends Error {
+  constructor(code, details = {}) {
+    super(code);
+    this.name = 'EoBmfSyncError';
+    this.code = code;
+    Object.assign(this, details);
+  }
+}
+
+function timeoutError(region, phase) {
+  return new EoBmfSyncError(`irs_eo_bmf_download_timeout_region_${region}`, { phase, region });
+}
+
+function positiveMs(value, fallback) {
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * Guards one region download with two timers that only count time spent waiting on the
+ * network: `headersTimeoutMs` until the response headers arrive, then `idleTimeoutMs`
+ * between body chunks. The idle timer is paused while the caller parses and inserts, so
+ * database time never counts as download time. A timeout aborts the request and fails with
+ * irs_eo_bmf_download_timeout_region_<n>, even if fetch ignores the abort signal.
+ */
+function createDownloadGuard({ region, headersTimeoutMs, idleTimeoutMs }) {
+  const controller = new AbortController();
+  let timer = null;
+  let rejectAbort;
+  const aborted = new Promise((_, reject) => { rejectAbort = reject; });
+  aborted.catch(() => {});
+  const guard = {
+    signal: controller.signal,
+    timedOut: false,
+    arm(ms) {
+      guard.pause();
+      timer = setTimeout(() => {
+        guard.timedOut = true;
+        const error = timeoutError(region, guard.phase);
+        rejectAbort(error);
+        controller.abort(error);
+      }, ms);
+    },
+    pause() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    },
+    phase: 'download_headers',
+    headersTimeoutMs,
+    idleTimeoutMs,
+    /** Wait for a network promise, failing as soon as the guard times out. */
+    async wait(promise) {
+      try {
+        return await Promise.race([promise, aborted]);
+      } catch (error) {
+        if (guard.timedOut) throw timeoutError(region, guard.phase);
+        throw error;
+      }
+    },
+  };
+  return guard;
+}
+
+/** Body chunks, each awaited under the idle timer; the timer pauses between chunks. */
+async function* guardedChunks(body, guard, region) {
+  if (!body || typeof body[Symbol.asyncIterator] !== 'function') {
+    throw new Error('invalid_csv_body');
+  }
+  const iterator = body[Symbol.asyncIterator]();
+  guard.phase = 'download_body';
+  try {
+    for (;;) {
+      guard.arm(guard.idleTimeoutMs);
+      let step;
+      try {
+        step = await guard.wait(Promise.resolve().then(() => iterator.next()));
+      } finally {
+        guard.pause();
+      }
+      if (step.done) return;
+      yield step.value;
+    }
+  } finally {
+    guard.pause();
+    if (guard.timedOut && typeof iterator.return === 'function') {
+      Promise.resolve().then(() => iterator.return()).catch(() => {});
+    }
+  }
+}
+
+/** Last record wins for an EIN repeated inside one batch (ON CONFLICT cannot touch a row twice). */
+function dedupeBatch(records) {
+  if (records.length < 2) return records;
+  const byEin = new Map();
+  for (const record of records) byEin.set(record.ein, record);
+  return byEin.size === records.length ? records : [...byEin.values()];
+}
+
+/**
+ * One multi-row upsert per batch through UNNEST: six array parameters whatever the batch
+ * size, so batches can be thousands of rows without thousands of bind parameters.
+ */
+function makeUnnestUpsert(records, syncId) {
+  const rows = dedupeBatch(records);
+  return {
+    text: `INSERT INTO irs_eo_bmf_records
+      (ein, organization_name, state, subsection_code, deductibility_code, source_region, sync_id)
+     SELECT u.ein, u.organization_name, u.state, u.subsection_code, u.deductibility_code, u.source_region, $7::uuid
+     FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
+       AS u(ein, organization_name, state, subsection_code, deductibility_code, source_region)
+     ON CONFLICT (ein) DO UPDATE SET
+       organization_name = EXCLUDED.organization_name,
+       state = EXCLUDED.state,
+       subsection_code = EXCLUDED.subsection_code,
+       deductibility_code = EXCLUDED.deductibility_code,
+       source_region = EXCLUDED.source_region,
+       sync_id = EXCLUDED.sync_id`,
+    values: [
+      rows.map((r) => r.ein),
+      rows.map((r) => r.organizationName),
+      rows.map((r) => r.state),
+      rows.map((r) => r.subsectionCode),
+      rows.map((r) => r.deductibilityCode),
+      rows.map((r) => r.sourceRegion),
+      syncId,
+    ],
+  };
+}
+
 function makeInsertQuery(tableName, records) {
   const values = [];
   const tuples = records.map((record, rowIndex) => {
@@ -164,33 +297,58 @@ function makeInsertQuery(tableName, records) {
   };
 }
 
-async function syncEoBmfRegistry({ pool, fetchImpl = globalThis.fetch, now = () => new Date() }) {
+async function syncEoBmfRegistry({
+  pool,
+  fetchImpl = globalThis.fetch,
+  now = () => new Date(),
+  headersTimeoutMs = HEADERS_TIMEOUT_MS,
+  idleTimeoutMs = IDLE_TIMEOUT_MS,
+}) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('database_pool_required');
   if (typeof fetchImpl !== 'function') throw new Error('fetch_unavailable');
+  const headersMs = positiveMs(headersTimeoutMs, HEADERS_TIMEOUT_MS);
+  const idleMs = positiveMs(idleTimeoutMs, IDLE_TIMEOUT_MS);
 
   const client = await pool.connect();
   const syncId = randomUUID();
   const sourceUrls = {};
   const lastModified = {};
   const checksums = {};
-  let recordCount = 0;
+  // Safe diagnostics for registryDatasets.js if anything fails (no data rows, no secrets).
+  const progress = { dataset: 'eo_bmf', phase: 'begin', region: null, rowsProcessed: 0 };
 
   try {
     await client.query('BEGIN');
-    await client.query(`CREATE TEMP TABLE irs_eo_bmf_import (
-      ein CHAR(9) PRIMARY KEY,
-      organization_name TEXT NOT NULL,
-      state TEXT NOT NULL,
-      subsection_code TEXT NOT NULL,
-      deductibility_code TEXT NOT NULL,
-      source_region TEXT NOT NULL
-    ) ON COMMIT DROP`);
+    // No staging table: the new snapshot is written straight into irs_eo_bmf_records after a
+    // transactional TRUNCATE, so a refresh keeps at most the old copy (held until COMMIT, so a
+    // ROLLBACK still restores it) plus the new copy, instead of old + staging + new.
+    const fetchedAt = now();
+    progress.phase = 'sync_run';
+    await client.query(
+      `INSERT INTO irs_eo_bmf_sync_runs
+         (id, fetched_at, source_urls, last_modified, checksums, record_count)
+       VALUES ($1, $2, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 0)`,
+      [syncId, fetchedAt]
+    );
+    progress.phase = 'truncate';
+    // TRUNCATE (transactional) frees the old snapshot at once; DELETE would leave ~2M dead
+    // rows and roughly double the table on every sync until vacuum.
+    await client.query('TRUNCATE irs_eo_bmf_records');
 
     for (const source of IRS_EO_BMF_REGIONS) {
-      const response = await fetchImpl(source.url, {
-        signal: AbortSignal.timeout(120_000),
-        headers: { accept: 'text/csv' },
-      });
+      progress.region = source.region;
+      progress.phase = 'download_headers';
+      const guard = createDownloadGuard({ region: source.region, headersTimeoutMs: headersMs, idleTimeoutMs: idleMs });
+      let response;
+      guard.arm(headersMs);
+      try {
+        response = await guard.wait(Promise.resolve().then(() => fetchImpl(source.url, {
+          signal: guard.signal,
+          headers: { accept: 'text/csv' },
+        })));
+      } finally {
+        guard.pause();
+      }
       if (!response.ok || !response.body) {
         throw new Error(`irs_eo_bmf_download_failed_region_${source.region}`);
       }
@@ -199,52 +357,58 @@ async function syncEoBmfRegistry({ pool, fetchImpl = globalThis.fetch, now = () 
       let batch = [];
       sourceUrls[source.region] = source.url;
       lastModified[source.region] = response.headers.get('last-modified');
-      const parsedCount = await parseEoBmfCsv(
-        response.body,
-        source.region,
-        async (record) => {
-          batch.push(record);
-          if (batch.length >= BATCH_SIZE) {
-            const query = makeInsertQuery('irs_eo_bmf_import', batch);
-            await client.query(query.text, query.values);
-            batch = [];
-          }
-        },
-        (chunk) => digest.update(chunk)
-      );
-      if (parsedCount === 0) throw new Error(`empty_irs_eo_bmf_region_${source.region}`);
-      if (batch.length) {
-        const query = makeInsertQuery('irs_eo_bmf_import', batch);
+      const flush = async () => {
+        if (!batch.length) return;
+        progress.phase = 'insert';
+        const query = makeUnnestUpsert(batch, syncId);
         await client.query(query.text, query.values);
+        batch = [];
+      };
+      let parsedCount;
+      progress.phase = 'download_body';
+      try {
+        parsedCount = await parseEoBmfCsv(
+          guardedChunks(response.body, guard, source.region),
+          source.region,
+          async (record) => {
+            batch.push(record);
+            progress.rowsProcessed += 1;
+            if (batch.length >= BATCH_SIZE) await flush();
+          },
+          (chunk) => digest.update(chunk)
+        );
+        if (parsedCount === 0) throw new Error(`empty_irs_eo_bmf_region_${source.region}`);
+        await flush();
+      } catch (error) {
+        if (progress.phase !== 'insert') progress.phase = guard.phase;
+        throw error;
       }
       checksums[source.region] = digest.digest('hex');
-      recordCount += parsedCount;
     }
 
-    const stagedCount = await client.query('SELECT COUNT(*) AS count FROM irs_eo_bmf_import');
-    recordCount = Number(stagedCount.rows[0].count);
-    const fetchedAt = now();
+    progress.phase = 'finalize';
+    progress.region = null;
+    const stored = await client.query('SELECT COUNT(*) AS count FROM irs_eo_bmf_records WHERE sync_id = $1', [syncId]);
+    const recordCount = Number(stored.rows[0].count);
     await client.query(
-      `INSERT INTO irs_eo_bmf_sync_runs
-         (id, fetched_at, source_urls, last_modified, checksums, record_count)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [syncId, fetchedAt, sourceUrls, lastModified, checksums, recordCount]
-    );
-    // TRUNCATE (transactional) frees the old snapshot at once; DELETE would leave ~2M dead
-    // rows and roughly double the table on every sync until vacuum.
-    await client.query('TRUNCATE irs_eo_bmf_records');
-    await client.query(
-      `INSERT INTO irs_eo_bmf_records
-         (ein, organization_name, state, subsection_code, deductibility_code,
-          source_region, sync_id)
-       SELECT ein, organization_name, state, subsection_code, deductibility_code,
-              source_region, $1
-       FROM irs_eo_bmf_import`,
-      [syncId]
+      `UPDATE irs_eo_bmf_sync_runs
+       SET source_urls = $2, last_modified = $3, checksums = $4, record_count = $5
+       WHERE id = $1`,
+      [syncId, sourceUrls, lastModified, checksums, recordCount]
     );
     await client.query('COMMIT');
     return { syncId, fetchedAt, recordCount, sourceUrls, lastModified, checksums };
   } catch (error) {
+    if (error && typeof error === 'object' && error.dataset === undefined) {
+      try {
+        Object.assign(error, {
+          dataset: progress.dataset,
+          phase: error.phase || progress.phase,
+          region: error.region || progress.region,
+          rowsProcessed: progress.rowsProcessed,
+        });
+      } catch { /* frozen error object: diagnostics stay minimal */ }
+    }
     try {
       await client.query('ROLLBACK');
     } catch (rollbackError) {
@@ -258,7 +422,11 @@ async function syncEoBmfRegistry({ pool, fetchImpl = globalThis.fetch, now = () 
 
 module.exports = {
   IRS_EO_BMF_REGIONS,
+  BATCH_SIZE,
+  HEADERS_TIMEOUT_MS,
+  IDLE_TIMEOUT_MS,
   makeInsertQuery,
+  makeUnnestUpsert,
   normalizeEin,
   parseCsvRecord,
   parseEoBmfCsv,
