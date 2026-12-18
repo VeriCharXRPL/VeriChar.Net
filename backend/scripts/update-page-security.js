@@ -59,7 +59,8 @@ const YT = ['https://www.youtube.com', 'https://www.youtube-nocookie.com'];
 
 /** Every public HTML page, its URL paths, and the third parties it really uses. */
 const PAGES = [
-  { file: 'index.html', paths: ['/', '/index.html'], api: true, turnstile: true, youtube: true },
+  // /index and /index/ also serve index.html on Render (extensionless alias), so they get the same headers.
+  { file: 'index.html', paths: ['/', '/index.html', '/index', '/index/'], api: true, turnstile: true, youtube: true },
   { file: 'enterprise.html', paths: ['/enterprise', '/enterprise.html', '/enterprise/*'], api: true },
   { file: 'demo.html', paths: ['/demo', '/demo.html', '/demo/*'] },
   { file: 'charity.html', paths: ['/charity', '/charity.html', '/charity/*'], api: true, turnstile: true, xaman: true, sensors: true },
@@ -73,7 +74,8 @@ const PAGES = [
   { file: 'privacy.html', paths: ['/privacy', '/privacy.html', '/privacy/*'] },
   { file: 'terms.html', paths: ['/terms', '/terms.html', '/terms/*'] },
   { file: 'hurdles.html', paths: ['/hurdles', '/hurdles.html', '/hurdles/*'] },
-  { file: 'verichar-whitepaper.html', paths: ['/verichar-whitepaper.html', '/whitepaper/*'] },
+  // /verichar-whitepaper and /verichar-whitepaper/ also serve verichar-whitepaper.html on Render.
+  { file: 'verichar-whitepaper.html', paths: ['/verichar-whitepaper.html', '/whitepaper/*', '/verichar-whitepaper', '/verichar-whitepaper/'] },
   // /404 and /404/ (no .html) also serve 404.html on Render; header rules match the requested path.
   { file: '404.html', paths: ['/404', '/404.html', '/404/*'] },
 ];
