@@ -7,7 +7,7 @@ const { canonicalize } = require('./releaseKit');
  * donor's own device made, and each need's two registered release keys (migrations 008 and
  * 009). Memory (tests, local) and Postgres with one interface.
  *
- * Own-oracle model (Q1): each need's two release keys (the own oracle): one vendor key, one charity key. Holds public
+ * Own-oracle model (Q1): Each need's two release keys (the own oracle): one vendor key, one charity key. Holds public
  * data only: PREIMAGE-SHA-256 conditions, public XRPL addresses, amounts, tags, ledger
  * hashes, P-256 public release keys with their signed key statements, and each gift's
  * release kit as the donor's device sent it: a sealed envelope (AES-256-GCM; useless without

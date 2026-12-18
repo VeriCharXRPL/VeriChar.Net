@@ -26,7 +26,7 @@
 | Oracle partners | **None engaged. None claimed. No production signer key exists. No key ceremony has been performed.** |
 | Test suite | **392 / 392** backend tests passing, including live Testnet coverage of 2-of-2 release and single-signer rejection (`tefBAD_QUORUM`) in `backend/tests/multisig_custody_testnet_test.js` |
 
-The earlier architecture **required two separate outside partners, each an oracle partner**. Either missing partner, or any partner that is VeriChar or under VeriChar's common control, means the 2-of-2 release path must not be used with real funds.
+The earlier architecture **required outside oracle partners**. Either missing partner, or any partner that is VeriChar or under VeriChar's common control, means the 2-of-2 release path must not be used with real funds.
 
 ---
 
