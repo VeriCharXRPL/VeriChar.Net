@@ -38,6 +38,7 @@ export const TRAILING_WHITESPACE = Object.freeze([
 ]);
 
 const REDIRECT_METHODS = new Set(['GET', 'HEAD']);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /**
  * Returns the canonical raw path if pathname ends in encoded whitespace, otherwise null.
@@ -109,12 +110,18 @@ export function withMissingSecurityHeaders(request, response) {
   const type = (response.headers.get('Content-Type') || '').toLowerCase();
   const isHtml = type.includes('text/html');
   const is404 = response.status === 404;
-  if (!isHtml && !is404) return response;
+  const isRedirect = REDIRECT_STATUSES.has(response.status);
+  if (!isHtml && !is404 && !isRedirect) return response;
   const pathname = new URL(request.url).pathname;
+  let decodedPath = pathname;
+  try { decodedPath = decodeURIComponent(pathname); } catch { /* malformed escape; keep raw */ }
+  // Render also serves /index/ and /verichar-whitepaper/ for encoded slashes/letters
+  // (e.g. /%69ndex/, /index%2F, /%2Findex/). Match on the decoded path with repeated slashes collapsed.
+  decodedPath = decodedPath.replace(/\/{2,}/g, '/');
   let csp = null;
-  if (pathname === '/index/') csp = INDEX_CSP;
-  else if (pathname === '/verichar-whitepaper/') csp = BASIC_CSP;
-  else if (is404) csp = BASIC_CSP;
+  if (is404 || isRedirect) csp = BASIC_CSP;
+  else if (decodedPath === '/index/') csp = INDEX_CSP;
+  else if (decodedPath === '/verichar-whitepaper/') csp = BASIC_CSP;
 
   const headers = new Headers(response.headers);
   let changed = false;

@@ -543,7 +543,7 @@ describe('Mainnet preflight: database (injected read-only query)', () => {
     assert.equal(usd.status, 'fail');
     assert.match(usd.detail, /amount_usd_cents/);
     assert.doesNotMatch(usd.detail, /including latest/);
-    // Passkey step-up (024, server-side WebAuthn) is still checked; 025 (registry_sync_runs.record_counts) is now the latest migration.
+    // Passkey step-up (024, server-side WebAuthn) is still checked; 026 (registry_sync_runs.record_counts) is now the latest migration (025 is reserved for shelved ML-DSA).
     for (const artifact of ['account_webauthn_credentials', 'account_webauthn_challenges', 'account_webauthn_challenges_expiry_idx']) {
       const wa = find(await pf.checkDatabase({ query: mockDb({ dropArtifact: artifact }).query }), 'db_migrations_applied');
       assert.equal(wa.status, 'fail', artifact);
@@ -552,7 +552,7 @@ describe('Mainnet preflight: database (injected read-only query)', () => {
     const rc = find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'registry_sync_runs.record_counts' }).query }), 'db_migrations_applied');
     assert.equal(rc.status, 'fail');
     assert.match(rc.detail, /record_counts/);
-    assert.match(rc.detail, /including latest 025/);
+    assert.match(rc.detail, /including latest 026/);
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_wallet_challenges_expiry_idx' }).query }), 'db_migrations_applied').status, 'fail');
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_security.deleted_at' }).query }), 'db_migrations_applied').status, 'fail');
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'carrier_webhook_replays' }).query }), 'db_migrations_applied').status, 'fail');

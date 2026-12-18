@@ -650,7 +650,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       <li>Your wallet can stay empty. Signing in needs only the wallet’s key, not XRP. You do not need to buy or receive crypto.</li>
       <li>The EIN and wallet must match one VeriChar charity application. If they don’t, you are not signed in.</li>
       <li>Until a reviewer verifies your charity, you will see your application status. Listing needs opens after verification.</li>
-      <li>Sessions last two hours and end when you sign out or close this tab.</li>
+      <li>Your charity sign-in lasts two hours and ends when you sign out or close this tab.</li>
       <li>VeriChar verification is a reviewer check of dated public records. It is not an IRS determination, a tax receipt, or a legal sanctions clearance.</li>
       <li>Not on the list yet? <a href="/#join-charity">Join the charity early-access waitlist</a>.</li>
      </ul>
@@ -738,7 +738,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   <!-- VIEW 2: Deliveries & release -->
   <section class="tab" id="tab-deliveries" data-hub role="tabpanel" aria-labelledby="t-deliveries" tabindex="-1" hidden>
-   <div class="vhead"><div><p class="eyebrow">Deliveries &amp; release</p><h2>Check what arrived. Slide to confirm.</h2><p class="lede">Review the vendor’s proof, agree to share your live location and a photo of what arrived, slide the green bar, then confirm it’s you with Face ID, fingerprint or your passcode. That hands your sealed half of the release key to the vendor, whose system releases the gift automatically.</p></div></div>
+   <div class="vhead"><div><p class="eyebrow">Deliveries &amp; release</p><h2>Check what arrived. Slide to confirm.</h2><p class="lede">Review the vendor’s proof, agree to share your live location and a photo of what arrived, slide the green bar, then confirm it’s you with Face ID, fingerprint or your passcode. That hands your sealed half of the release key to the vendor, who opens “Release now” on the vendor page and unlocks the account vault so the vendor’s own wallet signs and submits EscrowFinish (VeriChar never submits it).</p></div></div>
    <div class="rowh">
     <div><h3>Deliveries</h3><p class="sub" style="margin:0">When a vendor delivers, check what arrived, then confirm it or report a problem. Confirming lets the gift be paid to the vendor. Nothing here moves money by itself.</p></div>
     <button class="btn sm" type="button" id="refreshDeliveries">Refresh</button>
@@ -796,7 +796,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    <div class="vhead"><div><p class="eyebrow">Security</p><h2>Passcode, 2-step check and your key vault.</h2><p class="lede">Charity accounts need a passcode and 2-step verification. Release unlock opens your encrypted vault in this tab only, for 30 minutes at most.</p></div></div>
    <div id="vaultBar" aria-live="polite"></div>
   <div class="ogrid">
-   <div class="card"><h3>Account security</h3><p class="sub">A passcode and 2-step verification are required for every charity account. Your session lasts 30 minutes in this tab only.</p>
+   <div class="card"><h3>Account security</h3><p class="sub">A passcode and 2-step verification are required for every charity account. Your account-security unlock lasts 30 minutes in this tab only.</p>
     <dl class="kv" id="secRows"></dl>
     <div class="btns" style="margin-top:14px"><a class="btn gold" href="/account">Open Account &amp; Privacy Settings</a><button class="btn" type="button" id="secRecheck">Check again</button></div>
    </div>
@@ -805,8 +805,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
      <li>Encrypted on your device before it is saved. VeriChar stores only the locked copy and can never open it.</li>
      <li>Opens only with your passcode or a passkey (Face ID, fingerprint or device PIN), in this tab only.</li>
      <li>Locks by itself when your 30-minute session ends, when you tap <b>Lock now</b>, or when you close the tab.</li>
-     <li>Post-quantum protected release key (hybrid, quantum-resistant). Only its public part is registered with your charity; raw keys are never shown.</li>
-     <li>Zero custody: no one, including VeriChar, ever holds the funds. Each gift stays locked on the XRP Ledger until it is paid to the vendor or returned to the donor.</li>
+     <li>Post-quantum hybrid release key (protects off-ledger share wrapping; XRP Ledger account signatures are not post-quantum). Only its public part is registered with VeriChar for your charity; raw keys are never shown.</li>
+     <li>Zero custody: no person or company, including VeriChar, holds the funds. The XRP Ledger locks each gift in the donor’s own escrow until it is paid to the vendor or returned to the donor. Each gift stays locked on the XRP Ledger until it is paid to the vendor or returned to the donor.</li>
     </ul>
    </div>
   </div>

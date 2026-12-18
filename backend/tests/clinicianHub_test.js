@@ -476,7 +476,7 @@ describe('clinician hub: credentials, payouts and security tabs', () => {
     assert.match(s, /30 minutes/);
     assert.match(s, /href="\/account"/);
     assert.match(s, /Raw keys are never shown here/);
-    assert.match(s, /Zero custody: no one, including VeriChar, ever holds the funds\./);
+    assert.match(s, /Zero custody: no person or company, including VeriChar, holds the funds\./);
     assert.doesNotMatch(inlineScripts(html)[0], /verichar-key-vault|VeriCharKeyVault|privateKey|secretKey/);
   });
 
