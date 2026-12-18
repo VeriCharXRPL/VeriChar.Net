@@ -22,7 +22,7 @@ Evaluated from `backend/src/mainnetReadiness.js` / `GET /v1/mainnet/readiness`, 
 | Mainnet API | `404 network_unavailable` | unchanged |
 | Signing-seed endpoints | none | none |
 
-No gate was promoted. A gate is promoted only when it is 100% satisfied and does not still need counsel, an auditor, an outside oracle partner, or founder sign-off. This drill closed none of those external requirements. Evidence strings for `sanctions_screening`, `production_monitoring`, and `incident_response_runbook` were updated to point here; their status stays `pending_signoff`.
+No gate was promoted. A gate is promoted only when it is 100% satisfied and does not still need counsel, an auditor, an outside delivery-verification partner, or founder sign-off. This drill closed none of those external requirements. Evidence strings for `sanctions_screening`, `production_monitoring`, and `incident_response_runbook` were updated to point here; their status stays `pending_signoff`.
 
 ## 2. Live OFAC SDN sync (official U.S. Treasury)
 
@@ -185,7 +185,7 @@ Document walked: [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md) 
 
 **Section 0 ground rules.** Still hold in source and on the live API: VeriChar never holds seeds or funds; builders emit unsigned transactions; memos are hash-only; fail closed; product doors stay closed (`403 compliance_closed`), config stays Testnet-only, Mainnet stays `404 network_unavailable`. No step in this drill asked anyone for a seed.
 
-**Scenario A — oracle key copied.** Tabletop only. The written contain-and-rotate path is consistent with the code (`VENDOR_ORACLE_REGISTRY_JSON` fail-closed, 2-of-2 `SignerListSet` that must be multi-signed by the *current* list, master key disabled so one stolen key cannot rotate the list alone). Not executed on a production or long-lived Testnet release account, because no production oracle operators or production signer keys exist, and VeriChar must not generate those keys itself. Prior live Testnet proof that a signature from only one signer is rejected (`tefBAD_QUORUM`) remains in `backend/tests/multisig_custody_testnet_test.js`. Cannot be completed until an outside oracle partner exists.
+**Scenario A — oracle key copied.** Tabletop only. The written contain-and-rotate path is consistent with the code (`VENDOR_ORACLE_REGISTRY_JSON` fail-closed, 2-of-2 `SignerListSet` that must be multi-signed by the *current* list, master key disabled so one stolen key cannot rotate the list alone). Not executed on a production or long-lived Testnet release account, because no production signers or production signer keys exist, and VeriChar must not generate those keys itself. Prior live Testnet proof that a signature from only one signer is rejected (`tefBAD_QUORUM`) remains in `backend/tests/multisig_custody_testnet_test.js`. Cannot be completed until custody of the vendor and charity release keys used by VeriChar's own oracle is signed off.
 
 **Scenario B — oracle key lost.** Partial live proof. If quorum can never be met, donor funds are not stuck: after `CancelAfter`, anyone may return the XRP to the donor. This drill proved that live (section 4.3, third-party `EscrowCancel`, `tesSUCCESS`, full 5 XRP refund). Retiring a production release account and standing up a replacement through the key-ceremony protocol cannot be done yet (no production release account).
 
@@ -203,7 +203,7 @@ Document walked: [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md) 
 
 Document walked: [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md).
 
-**Status is unchanged: no key ceremony has been performed. No production oracle operator has been engaged, and no production signer key exists.** This tabletop reviewed the protocol; it was not a ceremony.
+**Status is unchanged: no key ceremony has been performed. No production signer has been engaged, and no production signer key exists.** This tabletop reviewed the protocol; it was not a ceremony.
 
 Findings:
 
@@ -220,7 +220,7 @@ All 11 pending gates remain pending, including:
 
 - **Tax / legal counsel:** `non_custodial_legal_opinion`, `charity_verification_signoff`, counsel review of the sanctions cadence (`sanctions_screening`), and `privacy_review`.
 - **External security audit / pentest:** `independent_security_audit`, `penetration_test`. Packets are ready (`SECURITY_AUDIT_SCOPE.md`); no auditor or tester has been engaged.
-- **Outside oracle partner selection, retired (never VeriChar):** `oracle_partner_and_pod_pilot`, and the actual witnessed ceremony in `key_ceremony_signer_custody`.
+- **Outside partner selection for delivery verification, retired (never VeriChar):** `oracle_partner_and_pod_pilot`, and the actual witnessed ceremony in `key_ceremony_signer_custody`.
 - **Operational owners still missing for code-complete-but-not-scheduled work:** a production Render Cron Job (and IRS / SAM.gov automation) for `sanctions_screening`; an external uptime monitor, scheduled watch/cadence job with alert routing, and an on-call owner for `production_monitoring`; independent review and reviewer sign-off for `incident_response_runbook`.
 - **Founder sign-off:** `founder_signoff`, last, and only after every other gate is closed.
 
