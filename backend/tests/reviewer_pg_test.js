@@ -75,8 +75,8 @@ function createFakeFetch(fx) {
       };
     };
     if (fx[url]) return respond(fx[url]);
-    if (url.startsWith('https://api.sam.gov/data-services/v1/extracts?')) {
-      const name = new URL(url).searchParams.get('fileName');
+    if (url.startsWith('https://sam.gov/api/prod/fileextractservices/v1/api/download/Exclusions/Public%20V2/')) {
+      const name = decodeURIComponent(new URL(url).pathname.split('/').pop());
       return respond(makeZip([[name.replace(/\.ZIP$/, '.CSV'), fx.SAM]]));
     }
     if (url.endsWith('data-download-pub78.zip')) return respond(makeZip([['data-download-pub78.txt', fx.pub78]], { corruptCrc: opts.corruptPub78 }));
@@ -334,7 +334,7 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
     let admin; let pool; let schema; let lookup;
     let body = FIRST; let corrupt = false;
     const fetchImpl = async (url) => {
-      const name = new URL(url).searchParams.get('fileName');
+      const name = decodeURIComponent(new URL(url).pathname.split('/').pop());
       const buf = makeZip([[name.replace(/\.ZIP$/, '.CSV'), body]], { corruptCrc: corrupt });
       return { status: 200, url, headers: { get: () => null }, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) };
     };
@@ -378,7 +378,7 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
       assert.equal(sam.staleAfterDays, 7);
       assert.equal(Object.values(sam.checksums).length, 1);
       const run = (await pool.query("SELECT source_urls FROM registry_sync_runs WHERE dataset = 'sam_exclusions' AND status = 'success'")).rows[0];
-      assert.match(Object.values(run.source_urls)[0], /^https:\/\/api\.sam\.gov\/data-services\/v1\/extracts\?fileName=SAM_Exclusions_Public_Extract_V2_\d{5}\.ZIP$/);
+      assert.match(Object.values(run.source_urls)[0], /^https:\/\/sam\.gov\/api\/prod\/fileextractservices\/v1\/api\/download\/Exclusions\/Public%20V2\/SAM_Exclusions_Public_Extract_V2_\d{5}\.ZIP\?privacy=Public$/);
       assert.doesNotMatch(JSON.stringify(run), /api_key|test-sam-api-key/);
       const { rows } = await pool.query("SELECT kind, count(*)::int AS n FROM sam_exclusion_keys GROUP BY kind ORDER BY kind");
       assert.deepEqual(rows, [{ kind: 'name', n: 4 }, { kind: 'uei', n: 1 }]);
@@ -410,8 +410,13 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
       const invalid = await sync();
       body = FIRST;
       assert.equal(invalid.results[0].errorCode, 'sam_dataset_invalid');
-      const missingKey = await syncRegistryDatasets({ pool, datasets: ['sam_exclusions'], trigger: 'test', fetchImpl, sam: {} });
-      assert.equal(missingKey.results[0].errorCode, 'sam_api_key_missing');
+      // No API key is needed any more: the public SAM.gov download is used. A failed public
+      // download (here HTTP 503) still fails closed and keeps the previous snapshot.
+      const unavailable = await syncRegistryDatasets({
+        pool, datasets: ['sam_exclusions'], trigger: 'test', sam: {},
+        fetchImpl: async (url) => ({ status: 503, url, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0) }),
+      });
+      assert.equal(unavailable.results[0].errorCode, 'sam_http_error');
       assert.equal((await lookup.screenSamExclusions({ names: ['Debarred Supply LLC'] })).nameHits.length, 1, 'previous snapshot kept');
       const sam = (await getRegistryStatus(pool)).datasets.find((d) => d.key === 'sam_exclusions');
       assert.equal(sam.loaded, true);

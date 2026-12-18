@@ -15,9 +15,10 @@
  *   (Both from https://www.irs.gov/charities-non-profits/tax-exempt-organization-search-bulk-data-downloads)
  * - OFAC SDN legacy CSV: SDN.CSV, ALT.CSV, SDN_COMMENTS.CSV from the Treasury Sanctions List
  *   Service (ofacDatasetSync.js; https only, Treasury hosts only).
- * - SAM.gov Public Exclusions extract (daily, every currently active exclusion) from GSA's
- *   Extracts Download API (samExclusionsSync.js; https://api.sam.gov only, needs a SAM.gov
- *   Public API Key in SAM_GOV_API_KEY, or a hand-downloaded file in SAM_EXCLUSIONS_FILE).
+ * - SAM.gov Public Exclusions extract (daily, every currently active exclusion) from the public
+ *   SAM.gov download used by sam.gov/data-services (samExclusionsSync.js; https://sam.gov only,
+ *   no API key, redirected only to GSA's falextracts.s3.amazonaws.com storage), or a
+ *   hand-downloaded file in SAM_EXCLUSIONS_FILE.
  *
  * Every sync is fail-closed and atomic: a download, ZIP CRC-32, or format problem rolls
  * back and leaves the previous snapshot in place. Each attempt is logged in
@@ -513,7 +514,7 @@ const SYNCERS = Object.freeze({
   sam_exclusions: syncSamExclusions,
 });
 
-/** SAM.gov settings from the environment: the API key and the optional hand-downloaded file. */
+/** SAM.gov settings from the environment: the optional hand-downloaded file (apiKey is accepted but no longer used). */
 function samOptionsFromEnv(env = process.env) {
   return { apiKey: env.SAM_GOV_API_KEY || undefined, filePath: env.SAM_EXCLUSIONS_FILE || undefined };
 }
