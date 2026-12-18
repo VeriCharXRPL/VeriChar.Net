@@ -27,7 +27,7 @@ VeriChar is a solo-founder project by Brianne Salato, who is the incident owner 
 First hour, every severity:
 
 1. Write the start time (America/Chicago and UTC) and what was observed in a private incident log. Facts only.
-2. Freeze releases: oracle operators and key-share holders **do not** recover fulfillments or co-sign any `EscrowFinish` until the incident owner clears it. Escrows simply wait; nothing is lost.
+2. Freeze releases: the vendor and charity key-share holders **do not** recover fulfillments or co-sign any `EscrowFinish` until the incident owner clears it. Escrows simply wait; nothing is lost.
 3. Capture evidence without copying secrets: transaction hashes, ledger indexes, `GET /v1/monitoring/status` output, the screening report and its `reportHash`, Render deploy IDs, and the commit (`RENDER_GIT_COMMIT`).
 4. Decide the playbook below and start it.
 

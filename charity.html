@@ -482,22 +482,63 @@ details.guidebox[open]{padding-bottom:12px}
  #side footer.foot a{display:inline-flex;align-items:center;min-height:32px;padding:0 2px}
 }
 
-/* Sidebar and phone drawer fit one screen: two-column link groups and compact spacing. Legal footer stays in the drawer on phones and in the workspace on desktop. */
+/* Desktop: the legal footer sits at the bottom of the sidepanel so the workspace fits one screen. */
 @media (min-width:961px){
- .side{gap:8px;padding:12px 12px 8px}
- .side .snav [role=tab]{min-height:34px;padding-top:5px;padding-bottom:5px}
- .side .pswitch{padding-top:6px}
- .side .sidefoot{padding-top:8px;gap:5px}
+ #side footer.foot{display:block;margin:12px 0 0;padding:10px 2px 2px;border-top:1px solid var(--exec-line);font-size:11px;line-height:1.5;text-align:left;color:var(--muted)}
 }
+
+/* Phone drawer: two-column link groups and tighter spacing so every navigation item is visible without scrolling the drawer. */
 @media (max-width:960px){
- #side{width:min(360px,100vw);gap:6px;padding:10px 12px 6px}
+ #side{width:min(360px,100vw);gap:8px;padding:10px 12px 8px}
  #side .snav{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
- #side .snav [role=tab]{min-height:44px;padding:4px 8px;gap:8px}
- #side .pswitch{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px;padding-top:6px}
+ #side .snav button, #side .snav a{min-height:44px;padding-top:4px;padding-bottom:4px}
+ #side .pswitch{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px}
  #side .pswitch .pslabel{grid-column:1/-1}
- #side .sidefoot{padding-top:6px;gap:4px}
- #side footer.foot{margin-top:4px;padding-top:4px;line-height:1.35}
+ #side .sidefoot{gap:4px}
+ #side footer.foot{margin-top:6px;padding-top:6px;line-height:1.4}
  #side footer.foot a{min-height:28px}
+}
+
+@media (max-width:960px){
+ #side .sidefoot .vseg{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+ #side .sidefoot .vseg button{padding:4px 8px;font-size:12.5px;line-height:1.15}
+ #side{gap:6px}
+}
+
+@media (max-width:960px){
+ #side .sidefoot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 6px;align-items:center}
+ #side .sidefoot > p.slabel, #side .sidefoot > .vseg{grid-column:1/-1}
+ #side .sidefoot .health, #side .sidefoot .back{min-height:44px;font-size:12px}
+ #side .snavsep{padding-top:2px;padding-bottom:2px}
+ #side footer.foot{font-size:11px;line-height:1.3;margin-top:4px;padding-top:4px}
+}
+
+@media (max-width:960px){
+ #side footer.foot{line-height:1.25;margin-top:2px;padding-top:3px;padding-bottom:2px}
+ #side .sidetop{margin-bottom:0}
+ #side .snavsep{margin:0}
+}
+@media (max-width:375px){
+ #side{gap:4px;padding-top:6px;padding-bottom:4px}
+}
+
+/* Phone drawer status area: one column so data-mode buttons and status labels show their full text. */
+@media (max-width:960px){
+ #side .sidefoot{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+ #side .sidefoot .vseg{grid-template-columns:1fr}
+ #side .sidefoot .vseg button{text-align:left;justify-content:flex-start;padding:6px 10px;font-size:13px;white-space:normal}
+ #side .sidefoot .schips{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}
+ #side .health>span, #side .health, #side .back{white-space:normal;overflow:visible;text-overflow:clip}
+ #side .health{height:auto}
+}
+
+/* Phone sub-view buttons: 44px touch targets. */
+@media (max-width:960px){
+ .subseg [role=tab], .subseg.mseg [role=tab]{min-height:44px}
+}
+
+@media (max-width:960px){
+ .subseg, .subseg.mseg{margin-bottom:2px}
 }
 
 /* Sidebars and drawers fit one screen: two- and three-column groups, 44px targets, full labels, no internal scrolling. */
@@ -534,6 +575,51 @@ details.guidebox[open]{padding-bottom:12px}
  #side .sidefoot .health, #side .sidefoot .back, #side .sidefoot .sbtn{min-height:44px;font-size:11.5px;padding:3px 6px}
  #side footer.foot{margin-top:2px;padding-top:2px;font-size:10.5px;line-height:1.3}
  #side footer.foot a{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:0 3px}
+}
+
+details.guidebox.vc-flat > summary{display:none}
+details.guidebox.vc-flat{border:0;padding:0}
+#guidePages{margin-top:8px}
+
+/* Desktop sub-view buttons: 44px targets. */
+@media (min-width:961px){
+ .subseg [role=tab]{min-height:44px}
+}
+
+details.vc-flat > summary{display:none}
+@media (max-width:960px){
+ #signinCard .choices{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ #signinCard .choice{padding:6px 6px}
+}
+
+/* Advanced sign-in repeats its own heading, so the card title stays out of the way and each step fits one screen. */
+#signinCard:has(#manualPanel:not([hidden])) > h2,
+#signinCard:has(#manualPanel:not([hidden])) > p.sub{display:none}
+#manualPanel > p.note{margin-bottom:6px}
+#verifyForm textarea{min-height:64px;height:72px}
+#previewBox{margin-top:6px}
+#previewBox .btns{margin-bottom:6px!important}
+
+/* Sidebar and drawer status labels: two columns so each label wraps at a natural point. */
+@media (min-width:961px){
+ #side .sidefoot{grid-template-columns:repeat(2,minmax(0,1fr))}
+ /* Desktop: status labels on their own full-width rows so none wraps mid-phrase. */
+ #side .sidefoot > .schips, #side .sidefoot > #health, #side .sidefoot > #sess{grid-column:1/-1}
+ #side .sidefoot > #vchip{grid-column:1}
+ #side .sidefoot > .back{grid-column:2}
+}
+@media (max-width:960px){
+ #side .sidefoot{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* Phone top tabs and the menu button: 44px touch targets, with tighter bar, header and main padding so views still fit one screen. */
+@media (max-width:960px){
+ .mtabs{padding-top:2px;padding-bottom:2px;gap:3px;row-gap:3px}
+ .mtabs [role=tab]{min-height:44px}
+ .more{width:44px;height:44px}
+ header.mhead{padding-top:1px;padding-bottom:1px;min-height:44px}
+ .tab{padding-bottom:2px}
+ .main{padding-top:3px}
 }
 </style>
 </head>
@@ -2769,7 +2855,137 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
           { label: 'Sign in', els: [left, signinCard], hideEls: [goodCard, right] },
           { label: 'Good to know', els: [left, goodCard], hideEls: [signinCard, right] },
           { label: 'New to wallets?', els: [right], hideEls: [left] },
-        ], { mobileOnly: true, label: 'Sign-in views', after: sv.querySelector('.vhead') });
+        ], { label: 'Sign-in views', after: sv.querySelector('.vhead') });
+      }
+      // Good to know is its own sub-view, so its notes are shown directly.
+      const good = goodCard && goodCard.querySelector('details.guidebox');
+      if (good) { good.open = true; good.classList.add('vc-flat'); }
+      // Wallet setup steps are split into short pages so the opened guide fits one screen.
+      const guide = document.getElementById('walletGuide');
+      const gd = guide && guide.querySelector('details.guidebox');
+      if (guide && gd) {
+        gd.open = true;
+        gd.classList.add('vc-flat');
+        const ol = gd.querySelector('ol.guide');
+        const lis = ol ? Array.from(ol.children) : [];
+        lis.forEach((li, i) => li.setAttribute('value', String(i + 1)));
+        const warn = Array.from(gd.children).find((el) => el.classList.contains('msg'));
+        const intro = Array.from(guide.children).filter((el) => el !== gd && el.id !== 'haveWalletNote' && !el.classList.contains('btns'));
+        const btns = guide.querySelector('.btns');
+        const note = document.getElementById('haveWalletNote');
+        const pages = [
+          { label: 'Overview', show: intro.concat([btns, note].filter(Boolean)) },
+          { label: 'Steps 1–2', show: [gd, ol].concat(lis.slice(0, 2)) },
+          { label: 'Steps 3–4', show: [gd, ol].concat(lis.slice(2, 4)) },
+          { label: 'Steps 5–7', show: [gd, ol].concat(lis.slice(4), warn ? [warn] : []) },
+        ];
+        const bar = document.createElement('div');
+        bar.className = 'subseg';
+        bar.id = 'guidePages';
+        bar.setAttribute('role', 'tablist');
+        bar.setAttribute('aria-label', 'Wallet setup pages');
+        const all = new Set();
+        pages.forEach((pg) => pg.show.forEach((el) => el && all.add(el)));
+        [gd, ol, warn].concat(lis, intro, [btns, note]).forEach((el) => el && all.add(el));
+        const buttons = pages.map((pg, idx) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('role', 'tab');
+          b.textContent = pg.label;
+          b.addEventListener('click', () => activate(idx));
+          bar.appendChild(b);
+          return b;
+        });
+        function activate(idx) {
+          buttons.forEach((b, i) => { b.setAttribute('aria-selected', i === idx ? 'true' : 'false'); b.tabIndex = i === idx ? 0 : -1; });
+          const show = new Set(pages[idx].show.filter(Boolean));
+          all.forEach((el) => el.classList.toggle('sub-hide', !show.has(el)));
+        }
+        const h2 = document.getElementById('guideTitle');
+        if (h2) h2.insertAdjacentElement('afterend', bar); else guide.insertAdjacentElement('afterbegin', bar);
+        activate(0);
+      }
+      // Advanced sign-in: one step per sub-view so the panel fits one screen.
+      const manual = document.getElementById('manualPanel');
+      const stepsBox = manual && manual.querySelector('.steps');
+      if (manual && stepsBox) {
+        const steps = Array.from(stepsBox.children).filter((el) => el.classList.contains('step'));
+        const intro = Array.from(manual.children).filter((el) => el !== stepsBox);
+        if (steps.length >= 3) {
+          const helper = steps[1].querySelector('details');
+          const step2main = Array.from(steps[1].children).filter((el) => el !== helper);
+          const pages = [
+            { label: 'Step 1 · Challenge', show: intro.concat([stepsBox, steps[0]]) },
+            { label: 'Step 2 · Sign', show: [stepsBox, steps[1]].concat(step2main) },
+            { label: 'Step 2 · Helper', show: [stepsBox, steps[1], helper].filter(Boolean) },
+            { label: 'Step 3 · Verify', show: [stepsBox, steps[2]] },
+          ];
+          if (helper) { helper.open = true; helper.classList.add('vc-flat'); }
+          const bar = document.createElement('div');
+          bar.className = 'subseg';
+          bar.id = 'manualPages';
+          bar.setAttribute('role', 'tablist');
+          bar.setAttribute('aria-label', 'Advanced sign-in steps');
+          const all = new Set();
+          pages.forEach((pg) => pg.show.forEach((el) => el && all.add(el)));
+          steps.forEach((el) => all.add(el));
+          if (helper) all.add(helper);
+          step2main.forEach((el) => all.add(el));
+          const buttons = pages.map((pg, idx) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.setAttribute('role', 'tab');
+            b.textContent = pg.label;
+            b.addEventListener('click', () => activate(idx));
+            bar.appendChild(b);
+            return b;
+          });
+          function activate(idx) {
+            buttons.forEach((b, i) => { b.setAttribute('aria-selected', i === idx ? 'true' : 'false'); b.tabIndex = i === idx ? 0 : -1; });
+            const show = new Set(pages[idx].show.filter(Boolean));
+            all.forEach((el) => el.classList.toggle('sub-hide', !show.has(el)));
+          }
+          manual.insertAdjacentElement('afterbegin', bar);
+          activate(0);
+        }
+      }
+    }
+    // Profile & verification: split into short sub-views so the signed-in page fits one screen.
+    const prof = document.getElementById('tab-profile');
+    if (prof) {
+      const g2 = prof.querySelector('.grid.g2');
+      const og = prof.querySelector('.ogrid');
+      if (g2 && og && og.children.length >= 2) {
+        attachSubTabs(prof, [
+          { label: 'Organization & verification', els: [g2] },
+          { label: 'About & privacy', els: [og, og.children[0]], hideEls: [og.children[1]] },
+          { label: 'Address & save', els: [og, og.children[0]], hideEls: [og.children[1]] },
+          { label: 'Share & map preview', els: [og, og.children[1]], hideEls: [og.children[0]] },
+        ], { label: 'Profile sections', onChange: (idx) => {
+          const form = document.getElementById('bioForm');
+          if (!form) return;
+          const kids = Array.from(form.children);
+          const aboutIdx = kids.findIndex((el) => el.classList.contains('chk'));
+          kids.forEach((el, i) => {
+            const inAbout = i <= aboutIdx;
+            el.classList.toggle('sub-hide', (idx === 1 && !inAbout) || (idx === 2 && inAbout));
+          });
+          const msg = document.getElementById('bioMsg');
+          if (msg) msg.classList.toggle('sub-hide', idx === 1);
+          const card = form.closest('.card');
+          if (card) Array.from(card.children).filter((el) => el.tagName === 'P').forEach((el) => el.classList.toggle('sub-hide', idx === 2));
+        } });
+      }
+    }
+    // Security: on phones each card gets its own sub-view.
+    const csec = document.getElementById('tab-security');
+    if (csec) {
+      const og = csec.querySelector('.ogrid');
+      if (og && og.children.length >= 2) {
+        attachSubTabs(csec, [
+          { label: 'Account security', els: [og, og.children[0]], hideEls: [og.children[1]] },
+          { label: 'Key vault', els: [og, og.children[1]], hideEls: [og.children[0]] },
+        ], { mobileOnly: true, label: 'Security sections' });
       }
     }
   })();
@@ -2785,8 +3001,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   var home = foot.parentNode, next = foot.nextSibling;
   var mq = window.matchMedia('(max-width:960px)');
   function place() {
-    if (mq.matches) { if (foot.parentNode !== side) side.appendChild(foot); }
-    else if (foot.parentNode !== home) home.insertBefore(foot, next);
+    if (foot.parentNode !== side) side.appendChild(foot);
   }
   if (mq.addEventListener) mq.addEventListener('change', place); else mq.addListener(place);
   place();

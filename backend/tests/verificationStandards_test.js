@@ -75,7 +75,7 @@ describe('verification standards spec', () => {
     assert.ok(VENDOR_REASON_CODES.includes('sam_exclusion_uei_match'));
   });
 
-  it('vendor tiers match intake tiers, and Tier 1 requires both oracle roles', () => {
+  it('vendor tiers match intake tiers, and Tier 1 requires both own-oracle roles', () => {
     const tiers = s.vendor.fulfillment_tiers;
     assert.deepEqual(tiers.map((t) => t.id).sort(), [...VENDOR_TIERS].sort());
     const t1 = tiers.find((t) => t.id === 'oracle_integrated');

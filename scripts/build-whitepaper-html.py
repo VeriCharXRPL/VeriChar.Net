@@ -168,6 +168,7 @@ footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;t
 .print p,.print li{orphans:3;widows:3}
 .print a{border:0;color:var(--blue)}
 .print code{font-size:.84em}
+.print .toc .toc-label,.print .toc h2{letter-spacing:normal}
 """
 
 def page(mode):

@@ -96,13 +96,14 @@ const BASELINE_SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Cross-Origin-Opener-Policy': 'same-origin',
 });
 
 /**
  * Adds missing security headers to responses that Render returned without them:
  * - /index/, /verichar-whitepaper/, and any 404 response (including HEAD 404s where Render
  *   returns text/plain without CSP, Permissions-Policy, HSTS, XFO, or Referrer-Policy).
- * - Backfills baseline headers (HSTS, nosniff, XFO, Referrer-Policy) on HTML responses when
+ * - Backfills baseline headers (HSTS, nosniff, XFO, Referrer-Policy, COOP) on responses when
  *   absent, without overwriting any header Render already set (preserving camera=(self) and
  *   geolocation=(self) on /charity and /vendor).
  */
