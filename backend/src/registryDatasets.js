@@ -146,6 +146,15 @@ function safeMessage(error) {
   return null;
 }
 
+/** HTTP status attached by a downloader to its safe error, or null. */
+function httpStatusOf(error) {
+  for (const e of [error, error?.cause]) {
+    const status = e?.httpStatus;
+    if (Number.isInteger(status) && status >= 100 && status <= 599) return status;
+  }
+  return null;
+}
+
 /** One structured, non-secret line per failed dataset so Render logs show the real cause. */
 function logDatasetSyncFailure(dataset, error, elapsedMs, log = console.error) {
   const cause = error instanceof AggregateError && Array.isArray(error.errors) ? error.errors[0] : error;
@@ -162,6 +171,8 @@ function logDatasetSyncFailure(dataset, error, elapsedMs, log = console.error) {
     causeName: safeToken(cause?.cause?.name),
     causeCode: safeToken(cause?.cause?.code),
     message: safeMessage(cause),
+    // Upstream HTTP status (for example SAM.gov 400/403/5xx), only when it is a real status.
+    httpStatus: httpStatusOf(cause),
     errorCode: errorCode(error),
   };
   try {
