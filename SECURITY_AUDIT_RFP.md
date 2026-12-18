@@ -37,7 +37,7 @@ A finished audit does not switch Mainnet on. Opening any product door, or enabli
 
 VeriChar is requesting a written proposal for:
 
-1. An **independent security review** of the protocol design and the open-source codebase (conditional escrow helpers, zero-custody fulfillment sealing, 2-of-2 dual-oracle release, vendor-verification gate, API and static frontend hardening); and
+1. An **independent security review** of the protocol design and the open-source codebase (conditional escrow helpers, zero-custody fulfillment sealing, 2-of-2 release, vendor-verification gate, API and static frontend hardening); and
 2. An **external penetration test** of the production Testnet surfaces `https://verichar.net`, `https://www.verichar.net`, and `https://api.verichar.net`, plus authorized review of this repository.
 
 The two workstreams may be proposed as one engagement or as two sequenced phases (design/code review first, then a time-boxed test of the live surfaces). Gates `independent_security_audit` and `penetration_test` stay `pending_signoff` until the report exists, agreed findings are fixed or explicitly accepted, and a retest sign-off is delivered.
@@ -50,7 +50,7 @@ Testing starts only after a written engagement letter, signed by the tester and 
 
 Use this list, and the file-by-file map in [`SECURITY_AUDIT_SCOPE.md`](SECURITY_AUDIT_SCOPE.md) §§ 1–5, as the statement of work. Hosting is Render (static site and API, plus Render Postgres) behind Cloudflare.
 
-### 2.1 XRPL Testnet escrow helpers and dual-oracle release path
+### 2.1 XRPL Testnet escrow helpers and 2-of-2 release-account path
 
 - Conditional `EscrowCreate` / `EscrowFinish` / `EscrowCancel` with required `CancelAfter` and PREIMAGE-SHA-256 conditions (`backend/src/escrow.js`, `condition.js`, `escrowAutoCancel.js`).
 - 2-of-2 `SignerListSet`, `asfDisableMaster`, exclusion of VeriChar operational addresses, and single-signer rejection (`tefBAD_QUORUM`) (`backend/src/multisig.js`).

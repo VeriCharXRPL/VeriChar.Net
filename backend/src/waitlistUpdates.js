@@ -38,7 +38,7 @@ const PUBLIC_ROADMAP_STAGES = Object.freeze([
     title: STAGE_TITLES.testnet_verified,
     status: 'current',
     summary:
-      'Core XRPL architecture has been verified on the XRP Ledger Testnet, including on-chain audit memos, 2-of-2 double-oracle multisig, public-data credential checks, DepositAuth and Permissioned Domain gating, permissionless EscrowCancel, and wallet-ownership proof. Product donation doors remain closed. Wallet-based giving is not live. This is not an IRS determination or a legal sanctions clearance.',
+      'Core XRPL architecture has been verified on the XRP Ledger Testnet, including on-chain audit memos, 2-of-2 multisig, public-data credential checks, DepositAuth and Permissioned Domain gating, permissionless EscrowCancel, and wallet-ownership proof. Product donation doors remain closed. Wallet-based giving is not live. This is not an IRS determination or a legal sanctions clearance.',
   },
   {
     id: 'oracle_pilot',
