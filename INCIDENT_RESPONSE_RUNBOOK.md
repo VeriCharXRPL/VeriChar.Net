@@ -79,7 +79,7 @@ Steps on exit code `2`:
 
 **Effect on active escrows.** A revocation does not move, freeze, or redirect any escrow. An existing escrow keeps its `Destination` and `Condition`, and the ledger lets it finish only with the fulfillment before `CancelAfter`, or be cancelled back to the donor after. Therefore:
 
-- If the revoked party is a **vendor** (escrow `Destination`), oracles and key-share holders withhold release for every open escrow to that vendor. The escrows expire and return to donors through `EscrowCancel`.
+- If the revoked party is a **vendor** (escrow `Destination`), key-share holders withhold release for every open escrow to that vendor. The escrows expire and return to donors through `EscrowCancel`.
 - If the revoked party is a **charity**, its open needs stop accepting new escrows, and existing escrows are withheld and returned the same way.
 - Honest limit from xrpl.org [Deposit Authorization](https://xrpl.org/docs/concepts/accounts/depositauth): a destination can always finish an escrow to itself. Withholding the fulfillment, which VeriChar never holds, is the real control point.
 

@@ -189,7 +189,7 @@ Listed openly so reviewers do not need to rediscover them.
 **Non-custody and release**
 - [ ] No HTTP route can sign, submit, or receive a seed, private key, preimage, or fulfillment (`backend/src/api.js` imports only unsigned builders and read-only helpers).
 - [ ] `fulfillmentCustody.js`: envelope AAD binding, share-splitting correctness, threshold enforcement, and condition re-check before release.
-- [ ] `multisig.js`: signer-list validation, `excludedAccounts`, master-key disable, fee calculation; single-oracle signature rejected (`tefBAD_QUORUM`).
+- [ ] `multisig.js`: signer-list validation, `excludedAccounts`, master-key disable, fee calculation; signature from only one signer rejected (`tefBAD_QUORUM`).
 - [ ] `escrow.js` / `escrowAutoCancel.js`: `CancelAfter` always set (Ripple epoch); cancel only after the validated close time; refund only to the owner.
 - [ ] `condition.js`: PREIMAGE-SHA-256 only; non-canonical encodings rejected.
 - [ ] `releaseKit.js` (share v3): hybrid ML-KEM-768 + P-256 HKDF transcript binding, no-downgrade checks, `verifyPartyKeys` / `createVerifiedReleaseKit`; `backend/src/vendor/verichar-pq.js` matches the pinned `@noble/post-quantum` release.

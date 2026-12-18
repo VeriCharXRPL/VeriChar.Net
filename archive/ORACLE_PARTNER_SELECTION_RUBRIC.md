@@ -1,4 +1,4 @@
-> **Retired.** This rubric is historical: under the Plan v8 own-oracle design, each need's two release keys are one vendor key and one charity key, so no outside oracle partners are selected.
+> **Retired.** This rubric is historical: under the Plan v8 own-oracle design, each need's two release keys are one vendor key and one charity key, so no outside oracle partner is selected.
 
 # VeriChar.Net — Outside Oracle Partner Selection Rubric
 
@@ -26,7 +26,7 @@
 | Oracle partners | **None engaged. None claimed. No production signer key exists. No key ceremony has been performed.** |
 | Test suite | **392 / 392** backend tests passing, including live Testnet coverage of 2-of-2 release and single-signer rejection (`tefBAD_QUORUM`) in `backend/tests/multisig_custody_testnet_test.js` |
 
-The architecture **requires two outside oracle partners**. Either missing partner, or any partner that is VeriChar or under VeriChar's common control, means the 2-of-2 release path must not be used with real funds.
+The earlier architecture **required two separate outside partners, each an oracle partner**. Either missing partner, or any partner that is VeriChar or under VeriChar's common control, means the 2-of-2 release path must not be used with real funds.
 
 ---
 
@@ -37,7 +37,7 @@ VeriChar's release path is a native XRPL 2-of-2. Both signatures are required. T
 **Non-negotiable independence rules (proposed for every future agreement):**
 
 1. **Neither oracle may be VeriChar, an employee or contractor of VeriChar, or an entity under common control with VeriChar.** "Common control" here means overlapping ownership, overlapping directors or officers with signatory authority, or any arrangement in which Brianne Salato or VeriChar can direct the oracle's attestation or key use.
-2. **The two outside oracle partners must be independent of each other** on the same terms. No person may control both signer keys. No shared HSM, shared seed, or shared operational wallet.
+2. **The two outside partners must be independent of each other** on the same terms. No person may control both signer keys. No shared HSM, shared seed, or shared operational wallet.
 3. **VeriChar never holds a signer key, seed, private key, key share, backup, or "temporary" copy.** VeriChar receives only each signer's classic address and public key. This is rule 1 of [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md).
 4. **Quorum stays 2-of-2 and is never lowered.** A single signature must continue to be rejected by the ledger (`tefBAD_QUORUM`).
 5. **Attestations are bound to one escrow** (owner, sequence, and condition), expire within 24 hours, carry only hashes of order or delivery references (never customer personal data), and cannot be reused on a different escrow.
