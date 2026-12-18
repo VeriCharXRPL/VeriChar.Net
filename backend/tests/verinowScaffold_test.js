@@ -37,7 +37,12 @@ describe('verinow.html: page shell, robots and accessible tabs', () => {
 
   it('reuses the VeriCare hub shell byte for byte: same stylesheet (palette, typography, 244px sidepanel, mobile rules)', () => {
     const style = (s) => s.match(/<style>[\s\S]*?<\/style>/)[0].replace('VeriNow extras', 'VeriCare extras');
-    assert.equal(style(html), style(care), 'stylesheet identical to vericare.html');
+    // The shared VeriCare stylesheet stays byte for byte; VeriNow-only rules may only be appended after it.
+    const marker = '/* ---------- VeriNow frontend additions';
+    const shared = style(html).split('.sr{position:absolute;')[0];
+    assert.ok(style(html).startsWith(style(care).replace(/<\/style>$/, '')), 'shared stylesheet identical to vericare.html');
+    assert.equal(shared, style(care).replace(/<\/style>$/, ''), 'no VeriNow edits inside the shared stylesheet');
+    void shared;
     assert.match(html, /<img src="\/assets\/logo-mark\.png" alt="">/);
     assert.match(html, /\.app\{display:grid;grid-template-columns:244px minmax\(0,1fr\)/);
     assert.match(html, /\.main\{[^}]*max-width:1100px;margin:0 auto/, 'centered workspace');
@@ -52,7 +57,7 @@ describe('verinow.html: page shell, robots and accessible tabs', () => {
       }
       assert.match(html, new RegExp('<section class="tab" id="tab-' + t + '" role="tabpanel" aria-labelledby="t-' + t + '" tabindex="-1"' + (i === 0 ? '>' : ' hidden>')), 'tabpanel ' + t);
     }
-    assert.equal((html.match(/role="tabpanel"/g) || []).length, TABS.length + 10, '5 views + 10 inner sub-views');
+    assert.equal((html.match(/role="tabpanel"/g) || []).length, TABS.length + 23, '5 views + 10 inner sub-views + 3 phone-only Overview sub-views + 3 phone-only side-card sub-views + 4 phone-only steps + 3 phone-only Safeguards steps');
     assert.match(html, /ArrowDown: 1, ArrowUp: -1/, 'keyboard navigation (vertical)');
     assert.match(html, /ArrowRight: 1, ArrowLeft: -1/, 'keyboard navigation (horizontal)');
     assert.match(html, /e\.key === 'Home'/);
@@ -61,9 +66,19 @@ describe('verinow.html: page shell, robots and accessible tabs', () => {
 
   it('every inner sub-view tab controls its own tabpanel (single-screen, no long-scrolling walls)', () => {
     const tabs = [...html.matchAll(/<button role="tab" type="button" id="(s-[a-z]+-[a-z]+)" aria-controls="(p-[a-z]+-[a-z]+)"/g)];
-    assert.equal(tabs.length, 10);
+    assert.equal(tabs.length, 13, '10 inner sub-views + 3 phone-only Overview sub-views');
     for (const [, id, ctl] of tabs) assert.match(html, new RegExp('role="tabpanel" id="' + ctl + '" aria-labelledby="' + id + '"'), id);
     assert.equal((html.match(/data-seg="/g) || []).length, 3, 'one sub-view switcher per content view');
+    // Phone single-screen fit: side cards become phone-only sub-views, Official Email and Status get phone-only steps.
+    const phoneTabs = [...html.matchAll(/<button class="monly" role="tab" type="button" id="(s-[a-z]+-[a-z]+)" aria-controls="(p-[a-z]+-[a-z]+)"/g)];
+    assert.deepEqual(phoneTabs.map((m) => m[1]), ['s-app-role', 's-cat-examples', 's-ver-status']);
+    for (const [, id, ctl] of phoneTabs) assert.match(html, new RegExp('role="tabpanel" id="' + ctl + '" aria-labelledby="' + id + '"'), id);
+    assert.equal((html.match(/data-ovseg>/g) || []).length, 1, 'Overview phone sub-view switcher');
+    assert.equal((html.match(/data-msteps>/g) || []).length, 3, 'Official Email, Status and Safeguards phone steps');
+    for (const id of ['p-sg-custody', 'p-sg-limits', 'p-sg-proof']) assert.match(html, new RegExp('role="tabpanel" id="' + id + '"'), id);
+    for (const id of ['p-email-rules', 'p-email-domains', 'p-status-gate', 'p-status-data']) assert.match(html, new RegExp('class="estep" role="tabpanel" id="' + id + '"'), id);
+    assert.match(html, /@media \(max-width:960px\)\{\s*html,body\{height:100%;height:100dvh;overflow:hidden/, 'phones: page locked to the viewport');
+    assert.doesNotMatch(html, /line-clamp/, 'no clamped (truncated) text');
   });
 
   it('is CSP-clean: one inline script, no inline handlers, no style attributes, no third-party scripts, no API calls', () => {
@@ -229,5 +244,82 @@ describe('VERINOW_PLAN.md: hooks, hosting and licensing', () => {
     assert.match(plan, /Apache-2\.0/);
     for (const [f, s] of [['verinow.html', html], ['VERINOW_PLAN.md', plan]]) assert.doesNotMatch(s, FORBIDDEN_HOST, f);
     assert.match(plan, /Render/);
+  });
+});
+
+describe('verinow.html: frontend additions (example USD amounts, domain eligibility preview)', () => {
+  const cats = panel('categories');
+  it('shows six example relief needs in plain USD, each labeled Example, with the XRP equivalent for hover, focus or tap', () => {
+    const btns = [...cats.matchAll(/<button class="usd" type="button" aria-expanded="false"><span class="ex">Example<\/span>\$[\d,]+<span class="xr" aria-hidden="true">/g)];
+    assert.equal(btns.length, 6, 'one example amount per relief category');
+    for (const s of ['Linemen and power restoration', 'Debris removal', 'Temporary housing and shelter', 'Emergency supplies', 'Emergency construction and skilled trades', 'Disaster-response vendor services', 'example rate']) assert.ok(text(cats).includes(s), s);
+    assert.match(html, /\.usd:hover \.xr,\.usd:focus \.xr,\.usd\[aria-expanded="true"\] \.xr\{display:inline\}/);
+    assert.match(html, /\.usd\{[^}]*min-height:44px;min-width:44px/);
+    assert.match(html, /u\.setAttribute\('aria-expanded'/);
+  });
+
+  it('temporary housing and shelter names hotels, shelter operators and shelter suppliers, with area-only privacy for sensitive sites', () => {
+    const p = text(cats);
+    for (const s of ['hotels, temporary housing and shelter operators, and shelter suppliers', 'area only']) assert.ok(p.includes(s), s);
+  });
+
+  it('domain eligibility preview: example domain chips, live result, and rules mirroring verinowVerification.js', () => {
+    const raw = panel('verification');
+    const chips = [...raw.matchAll(/<button class="dchip" type="button" aria-pressed="false" data-kind="(government|charity)" data-domain="([^"]+)" data-official="([^"]+)"/g)];
+    assert.equal(chips.length, 7);
+    assert.match(raw, /<p class="dres" id="domainResult" role="status" aria-live="polite">/);
+    assert.match(html, /\.dchip\{[^}]*min-height:44px;min-width:44px/);
+    const v = require('../src/verinowVerification.js');
+    const listOf = (name) => v[name];
+    for (const d of [...listOf('FREE_MAIL_DOMAINS'), ...listOf('DISPOSABLE_MAIL_DOMAINS')]) assert.ok(html.includes("'" + d + "'"), 'free/disposable ' + d);
+    for (const d of listOf('SHARED_DOMAIN_SUFFIXES')) {
+      // The one hosting provider VeriChar does not use is built from pieces in the page, as in the backend.
+      const pieces = ['net', 'lify.app'];
+      const hit = d === pieces.join('') ? html.includes("['" + pieces[0] + "', '" + pieces[1] + "'].join('')") : html.includes("'" + d + "'");
+      assert.ok(hit, 'shared ' + d);
+    }
+    assert.match(html, /fails closed/);
+  });
+
+  it('the domain preview agrees with validateReliefApplicant on the official-domain rules', () => {
+    const src = html.match(/<script id="vc-verinow">([\s\S]*?)<\/script>/)[1];
+    const start = src.indexOf('  var VN_DOMAIN_RE');
+    const end = src.indexOf('  var dres =');
+    assert.ok(start > 0 && end > start);
+    const check = new Function(src.slice(start, end) + '\nreturn checkOfficialDomain;')();
+    const v = require('../src/verinowVerification.js');
+    const now = Date.parse('2026-12-17T12:00:00Z');
+    const cases = [
+      ['government', 'oem.example.gov', 'example.gov'],
+      ['government', 'usar.example.mil', 'example.mil'],
+      ['government', 'ema.other-example.gov', 'example.gov'],
+      ['government', 'county.example.us', 'county.example.us'],
+      ['government', 'gmail.com', 'example.gov'],
+      ['government', 'xn--exmple-cua.gov', 'example.gov'],
+      ['charity', 'give.relieforg.example', 'relieforg.example'],
+      ['charity', 'gmail.com', 'gmail.com'],
+      ['charity', 'relieforg.example', 'pages.dev'],
+      ['charity', 'other.example', 'relieforg.example'],
+      ['unknown', 'example.gov', 'example.gov'],
+    ];
+    for (const [kind, domain, official] of cases) {
+      const page = check(kind, domain, official).ok;
+      let backend;
+      if (kind === 'unknown') backend = false;
+      else {
+        const charity = kind === 'charity';
+        const rec = {
+          applicantType: charity ? 'relief_charity' : 'county_emergency_agency',
+          publicRecord: charity
+            ? { source: 'irs_exempt_organizations', matchResult: 'matched', recordId: 'REC-1', ein: '12-3456789', subsectionCode: '03', revoked: false, officialDomain: official }
+            : { source: 'gov_public_roster', matchResult: 'matched', recordId: 'REC-1', officialDomain: official },
+          officialEmail: { address: 'relief@' + domain, verified: true, method: 'challenge_response' },
+          onboarding: { status: 'complete' },
+          sanctionsScreening: { result: 'clear', screenedAt: '2026-12-10' },
+        };
+        backend = v.validateReliefApplicant(rec, { now }).valid;
+      }
+      assert.equal(page, backend, kind + ' ' + domain + ' / ' + official);
+    }
   });
 });

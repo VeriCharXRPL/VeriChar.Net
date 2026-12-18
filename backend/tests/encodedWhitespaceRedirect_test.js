@@ -1,4 +1,4 @@
-// Tests for the prepared (not deployed) Cloudflare Worker that redirects paths ending in
+// Tests for the deployed Cloudflare Worker that redirects paths ending in
 // encoded trailing whitespace to the canonical path. See docs/security/encoded-path-csp-gap.md.
 'use strict';
 
@@ -181,4 +181,79 @@ test('canonicalPathFor edge cases', async () => {
   assert.equal(worker.canonicalPathFor('charity.html%20'), null);
   assert.equal(worker.canonicalPathFor('/%20'), '/');
   assert.ok(worker.TRAILING_WHITESPACE.includes('%20'));
+});
+
+// Adds Content-Security-Policy and Permissions-Policy where Render's response lacks them.
+async function runWithOrigin(pathname, originResponse) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => originResponse;
+  try {
+    return await worker.default.fetch(new Request(ORIGIN + pathname, { redirect: 'manual' }));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+const htmlResponse = (status, headers = {}) => new Response('<!doctype html><title>page</title>', {
+  status,
+  headers: { 'Content-Type': 'text/html; charset=utf-8', ...headers },
+});
+const RESTRICTED = 'camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()';
+
+test('/index/ without headers gets the home page CSP and Permissions-Policy', async () => {
+  const res = await runWithOrigin('/index/', htmlResponse(200));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-security-policy'), /'sha256-qgqjjj0SYG2Rt9GlqYxCt2ErIW6w3GOcR1eVsuP9D5g='/);
+  assert.match(res.headers.get('content-security-policy'), /frame-src https:\/\/challenges\.cloudflare\.com https:\/\/www\.youtube\.com/);
+  assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
+  assert.equal(await res.text(), '<!doctype html><title>page</title>');
+});
+
+test('/verichar-whitepaper/ without headers gets the white paper CSP and Permissions-Policy', async () => {
+  const res = await runWithOrigin('/verichar-whitepaper/', htmlResponse(200));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
+  assert.match(res.headers.get('content-security-policy'), /frame-src 'none'/);
+  assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
+});
+
+test('HTML 404 responses without headers get the 404 page CSP and Permissions-Policy', async () => {
+  for (const p of ['/does-not-exist-xyz', '/charity.html/', '/donate.html/', '/index.html/', '/assets/']) {
+    const res = await runWithOrigin(p, htmlResponse(404));
+    assert.equal(res.status, 404, p);
+    assert.match(res.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/, p);
+    assert.equal(res.headers.get('permissions-policy'), RESTRICTED, p);
+  }
+});
+
+test('responses that already have both headers keep them unchanged', async () => {
+  const res = await runWithOrigin('/charity.html', htmlResponse(200, {
+    'Content-Security-Policy': "default-src 'self'; existing",
+    'Permissions-Policy': 'camera=(self), geolocation=(self)',
+  }));
+  assert.equal(res.headers.get('content-security-policy'), "default-src 'self'; existing");
+  assert.equal(res.headers.get('permissions-policy'), 'camera=(self), geolocation=(self)');
+});
+
+test('non-HTML responses and other successful pages without headers are left unchanged', async () => {
+  const text = await runWithOrigin('/robots.txt', new Response('User-agent: *', { status: 404, headers: { 'Content-Type': 'text/plain' } }));
+  assert.equal(text.headers.get('content-security-policy'), null);
+  const other = await runWithOrigin('/some-other-page', htmlResponse(200));
+  assert.equal(other.headers.get('content-security-policy'), null);
+  assert.equal(other.headers.get('permissions-policy'), null);
+});
+
+test('update-page-security.js checks Worker INDEX_CSP against index.html and catches stale hashes', () => {
+  const fs = require('node:fs');
+  const pageSecurity = require('../scripts/update-page-security.js');
+  const stale = pageSecurity.run({ check: true });
+  assert.deepEqual(stale, []);
+  const workerSrc = fs.readFileSync(path.join(__dirname, '..', '..', pageSecurity.WORKER_FILE), 'utf8');
+  const drifted = workerSrc.replace(/sha256-[A-Za-z0-9+/=]+/, 'sha256-STALEHASH0000000000000000000000000000000000=');
+  const indexPage = pageSecurity.PAGES.find((p) => p.file === 'index.html');
+  const indexHtml = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
+  const expectedCsp = pageSecurity.cspFor(indexPage, indexHtml);
+  const fixed = pageSecurity.updatedWorker(drifted, expectedCsp);
+  assert.notEqual(fixed, drifted);
+  assert.equal(fixed, workerSrc);
 });

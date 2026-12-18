@@ -84,7 +84,8 @@ describe('registry datasets in Postgres: parsing and screening equivalence', () 
       assert.throws(() => normalizeDatasetList(bad), (e) => e.code === 'invalid_datasets');
     }
     for (const source of Object.values(SOURCES)) {
-      for (const url of source.urls) assert.match(new URL(url).hostname, /(^|\.)irs\.gov$|ofac\.treas\.gov$|^api\.sam\.gov$/);
+      for (const url of source.urls) assert.match(new URL(url).hostname, /(^|\.)irs\.gov$|ofac\.treas\.gov$|^sam\.gov$/);
+    assert.match(SOURCES.sam_exclusions.urls[0], /^https:\/\/sam\.gov\/api\/prod\/fileextractservices\/v1\/api\/download\/Exclusions\/Public%20V2\/.*\?privacy=Public$/);
     }
     assert.equal(einFromInt(3154), '000003154');
     assert.deepEqual(parseArgs(['--datasets', 'pub78,ofac_sdn', '--no-rescreen']), { rescreen: false, datasets: ['ofac_sdn', 'pub78'], samFile: null });
