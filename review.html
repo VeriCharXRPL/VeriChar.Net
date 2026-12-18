@@ -532,7 +532,11 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
       h('td', {}, d.label, h('small', {}, ...d.sourceUrls.map((u, i) => [i ? ' · ' : '', safeLink(u, new URL(u).pathname.split('/').pop())]))),
       h('td', {}, h('span', { class: `st ${d.state === 'fresh' ? 'verified' : d.state === 'stale' ? 'expired' : 'rejected'}`, text: d.running ? 'refreshing…' : d.state.replace('_', ' ') })),
       h('td', {}, when(d.fetchedAt), h('small', { text: d.ageDays !== null ? `${d.ageDays} days old` : '' })),
-      h('td', { class: 'n', text: d.recordCount !== null ? d.recordCount.toLocaleString() : '—' }),
+      h('td', { class: 'n' },
+        d.recordCount !== null ? d.recordCount.toLocaleString() : '—',
+        d.recordCounts && d.recordCounts.entityCount != null && d.recordCounts.indexedNameCount != null && d.recordCounts.xrpAddressCount != null
+          ? h('small', { text: `${d.recordCounts.entityCount.toLocaleString()} entities · ${d.recordCounts.indexedNameCount.toLocaleString()} names · ${d.recordCounts.xrpAddressCount.toLocaleString()} XRP` })
+          : ''),
       h('td', {}, Object.values(d.sourceLastModified || {}).filter(Boolean)[0] || '—'),
       h('td', {}, d.lastAttempt ? `${d.lastAttempt.status}${d.lastAttempt.errorCode ? ` (${d.lastAttempt.errorCode})` : ''}` : '—', h('small', { text: d.lastAttempt ? when(d.lastAttempt.startedAt) : '' })),
       h('td', {}, h('button', { class: 'btn sm', type: 'button', disabled: reg.syncRunning, onclick: () => startSync([d.key]) }, 'Refresh')))));

@@ -439,20 +439,148 @@ details.guidebox[open]{padding-bottom:12px}
 .usd.tip-l:hover::after,.usd.tip-l:focus::after,.usd.tip-l.open::after{left:0;transform:none}
 .usd.tip-r:hover::after,.usd.tip-r:focus::after,.usd.tip-r.open::after{left:auto;right:0;transform:none}
 .kpi b .usd{display:inline-block;font:inherit;color:inherit;letter-spacing:inherit;text-transform:none;line-height:inherit}
+
+
+/* Sub-view segmented tabs (.subseg: desktop+mobile; .mseg: mobile-only) */
+.subseg{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.subseg [role=tab]{flex:1 1 auto;min-height:36px;min-width:44px;padding:5px 10px;border-radius:999px;border:1px solid var(--line2);background:rgba(255,255,255,.02);color:var(--soft);font:500 12.5px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;text-align:center;white-space:normal;line-height:1.15}
+.subseg [role=tab][aria-selected="true"]{background:rgba(15,163,94,.16);border-color:rgba(15,163,94,.6);color:var(--ink)}
+.subseg.mseg{display:none}
+.sub-hide{display:none!important}
 @media (min-width:961px){
   html,body{height:100%;height:100dvh;overflow:hidden}
   .app{height:100dvh;overflow:hidden}
   .side{height:100dvh;overflow-y:auto;overscroll-behavior:contain}
-  .main{height:100dvh;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 32px 20px}
-  .main>.banner{margin:0 0 14px;padding:8px 12px}
-  .vhead{margin:0 0 14px;padding-bottom:12px}
-  .vhead h1,.vhead h2{font-size:25px}
-  .lede{margin-top:5px;font-size:14px}
-  .kpis{margin-bottom:14px}
-  .kpi{padding:12px 14px}
-  .card{padding:16px 18px}
-  .ogrid{margin-top:12px;gap:14px}
-  .foot{padding:12px 32px 16px}
+  .main{height:100dvh;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px 26px 6px}
+  .main>.banner{margin:0 0 8px;padding:5px 12px;font-size:11.5px;line-height:1.35}
+  .vhead{margin:0 0 8px;padding-bottom:6px;gap:8px 20px}
+  .vhead h1,.vhead h2{font-size:21px;margin:0}
+  .vhead .eyebrow{margin-bottom:2px}
+  .lede{margin-top:2px;font-size:13px;line-height:1.35}
+  .kpis,.kpis2{margin-bottom:8px}
+  .kpi{padding:8px 12px}
+  .card{padding:11px 14px}
+  .ogrid,.grid,.split{gap:10px}
+  .ogrid{margin-top:8px}
+  .tablewrap{max-height:310px;overflow-y:auto}
+  .foot{padding:4px 0 2px;margin-top:4px;font-size:11px}
+  #tab-overview .card{padding:10px 14px}
+  #tab-profile textarea{min-height:36px}
+  #tab-profile .fg{gap:5px}
+  #tab-profile .card{padding:8px 12px}
+  #tab-analytics svg.chart{max-height:170px}
+  #tab-analytics .card{padding:9px 12px}
+  #tab-analytics .assump{padding:7px 10px;margin-bottom:6px}
+  #tab-method #srcLinks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #tab-method .links a{padding:6px 9px;font-size:12px}
+  #tab-rules .split,#tab-irs .grid.g3,#tab-irs .grid.g2,#tab-method .grid.g2,#tab-analytics .grid.g2{grid-template-columns:minmax(0,1fr)}
+  #tab-audit .tablewrap{max-height:460px}
+}
+@media (max-width:960px){
+  html,body{height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none}
+  body{display:flex;flex-direction:column}
+  .mhead{flex:none;min-height:46px;padding:3px 10px}
+  .mtabsbar{display:flex!important;flex:none;align-items:center;position:relative;top:0;z-index:39;background:rgba(6,18,36,.96);border-bottom:1px solid var(--exec-line);max-width:100vw}
+  body.hub-out .mtabsbar{display:none!important}
+  .mtabs{display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr));overflow-x:visible!important;gap:4px;padding:5px 6px 5px 10px;flex:1;min-width:0}
+  .mtabs [role=tab]{grid-column:span 2;min-width:0;min-height:36px;padding:3px 5px;border-radius:999px;white-space:normal;line-height:1.12;text-align:center;font-size:12px}
+  .mtabs [role=tab]:nth-child(n+4){grid-column:span 3}
+  .more{width:36px;height:36px;margin:0 8px 0 4px}
+  .app{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+  .main{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;width:100%;padding:6px 12px 4px;overflow-y:auto;overscroll-behavior:contain}
+  .main>.banner{flex:none;margin:0 0 6px;padding:4px 8px;font-size:11px;line-height:1.3}
+  .main>.banner span{display:none}
+  .vhead{flex:none;margin:0 0 6px;padding-bottom:5px;gap:4px}
+  .vhead h1,.vhead h2{font-size:18px;margin:0}
+  .vhead .eyebrow{margin-bottom:2px;font-size:10.5px}
+  .vhead .lede,.vhead .guard{display:none}
+  .subseg.mseg{display:flex;flex:none;margin-bottom:6px}
+  .subseg [role=tab]{min-height:34px;padding:4px 8px;font-size:12px}
+  .sub-mhide{display:none!important}
+  .kpis,.kpis2{margin-bottom:6px}
+  .kpi{padding:7px 10px}
+  .kpi b{font-size:20px}
+  .card{padding:10px 12px}
+  .ogrid,.grid,.split{gap:8px;margin-top:0}
+  .tablewrap{max-height:260px;overflow-y:auto}
+  .foot{flex:none;padding:4px 0 2px;margin-top:auto;font-size:10.5px;line-height:1.3}
+  .subseg{gap:4px;margin-bottom:5px}
+  .subseg [role=tab]{min-height:36px;padding:3px 7px;font-size:11.5px}
+  #tab-uploads .drop{padding:12px 10px}
+  #tab-uploads .card .sub{font-size:12px;margin-bottom:6px}
+  #tab-audit .tablewrap{max-height:360px}
+  #tab-rules fieldset{padding:8px 10px;margin:0}
+  #tab-rules .fg3{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #tab-rules label.f,#tab-profile label.f,#tab-chooser label.f{font-size:11.5px;gap:2px}
+  #tab-rules input,#tab-rules select,#tab-profile input,#tab-profile select,#tab-chooser input,#tab-chooser select{min-height:36px;padding:4px 8px;font-size:13px}
+  #tab-profile .fg{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #tab-rules .card,#tab-chooser .card{padding:8px 10px}
+  #tab-rules .fg,#tab-chooser .fg{gap:6px}
+  #tab-rules label.f,#tab-chooser label.f{gap:2px;font-size:12px}
+  #tab-analytics svg.chart{max-height:140px}
+  #tab-analytics .card{padding:8px 10px}
+  #tab-analytics .assump{padding:6px 8px;margin-bottom:6px;gap:6px}
+  #tab-analytics .bars{gap:4px}
+  #tab-analytics .bar{gap:4px;font-size:12px}
+  #tab-audit #cmd{padding:8px 10px}
+  #tab-audit #cmd .fg3{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 6px}
+  #tab-audit #cmd label.f{font-size:11px;gap:2px}
+  #tab-audit #cmd input,#tab-audit #cmd select{min-height:34px;padding:4px 7px;font-size:12px}
+  #tab-rules fieldset{padding:6px 8px;margin:4px 0}
+  #tab-rules .chips{gap:4px;margin:4px 0!important}
+  #tab-rules .chips label{padding:4px 7px;font-size:11.5px}
+  #tab-rules input,#tab-rules select{min-height:34px;padding:4px 7px;font-size:12px}
+  #tab-rules .card,#tab-irs .card,#tab-method .card{padding:8px 10px}
+  #tab-rules h3,#tab-irs h3,#tab-method h3{font-size:14.5px;margin-bottom:4px}
+  #tab-rules .sub,#tab-irs .sub,#tab-method .sub{font-size:11.5px;margin-bottom:6px}
+  #tab-irs #packetSummary{gap:3px 8px;font-size:11.5px}
+  #tab-irs #packetSummary dt,#tab-irs #packetSummary dd{padding:2px 0}
+  #tab-irs .btns{margin-top:8px!important;gap:6px}
+  #tab-irs .note{margin-top:6px!important;font-size:11px;line-height:1.3}
+  #tab-method .links{gap:4px;margin-top:6px!important}
+  #tab-method .links a{padding:5px 8px;font-size:11.5px;line-height:1.25}
+  #tab-method .links a small{display:none}
+  #tab-analytics .bars{gap:2px}
+  #tab-analytics .bar{font-size:11.5px;padding:2px 0}
+  #tab-analytics .assump .fg{gap:4px}
+  #tab-analytics .assump label.f{font-size:11px;gap:2px}
+  #tab-analytics .assump input{min-height:32px;padding:3px 6px;font-size:12px}
+  #tab-analytics h3{font-size:14px;margin-bottom:2px}
+  #tab-analytics .sub{font-size:11.5px;margin-bottom:4px}
+  #tab-audit #cmd{padding:6px 8px}
+  #tab-audit #cmd input,#tab-audit #cmd select{min-height:32px;padding:3px 6px;font-size:11.5px}
+  #tab-audit .ledger tr,#tab-audit .tablewrap.vc-cards tr{padding:6px 8px;gap:2px 8px}
+  #tab-audit .ledger td,#tab-audit .tablewrap.vc-cards td{font-size:11.5px;line-height:1.25}
+}
+
+/* Phones: the legal footer and its links move into the navigation drawer so each view fits one screen. Text and links stay available from the menu. */
+@media (max-width:960px){
+ #side footer.foot{display:block;margin:14px 0 0;padding:10px 2px 4px;border-top:1px solid var(--exec-line);font-size:11.5px;line-height:1.5;text-align:left;color:var(--muted)}
+ #side footer.foot a{display:inline-flex;align-items:center;min-height:32px;padding:0 2px}
+}
+
+/* Fit dense views: ledger cards stay readable but compact; windowed tables never scroll internally. */
+.tablewrap.vc-win{max-height:none!important;overflow:visible!important}
+.vc-wpager{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:6px;font-size:12.5px;color:var(--muted)}
+.vc-wpager button{min-height:36px;min-width:44px}
+.vc-wpager span{min-width:0;text-align:center}
+#xWrap > summary.vc-sumhide{display:none}
+@media (max-width:960px){
+ .ledger tr{gap:4px 10px;padding:9px 11px;margin-bottom:0}
+ .ledger td{font-size:12.5px;line-height:1.3}
+ .ledger td::before{display:inline;margin:0 5px 0 0}
+ .ledger td.lead::before{display:none}
+ #gResults > .rowh{align-items:center;gap:6px}
+ #gResults > .rowh .btns{flex-wrap:nowrap}
+ #gResults > .rowh .btns .btn{padding-left:10px;padding-right:10px}
+ .tablewrap.vc-cards{border:0;overflow:visible}
+ .tablewrap.vc-cards table,.tablewrap.vc-cards tbody,.tablewrap.vc-cards tr,.tablewrap.vc-cards td{display:block;width:100%}
+ .tablewrap.vc-cards thead{display:none}
+ .tablewrap.vc-cards tr{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;padding:9px 11px;margin-bottom:6px;border:1px solid var(--line2);border-radius:14px;background:rgba(255,255,255,.015)}
+ .tablewrap.vc-cards tr[hidden],.ledger tr[hidden]{display:none!important}
+ .tablewrap.vc-cards td{border:0;padding:0;white-space:normal;max-width:none;overflow:visible;word-break:break-word;font-size:12.5px;line-height:1.3;height:auto!important}
+ .tablewrap.vc-cards td::before{content:attr(data-label);display:inline;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-right:5px}
+ .tablewrap.vc-cards td.n{text-align:left}
 }
 </style>
 </head>
@@ -3390,7 +3518,325 @@ details.guidebox[open]{padding-bottom:12px}
     setInterval(checkHealth, 60000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+
+  // Accessible sub-view switchers so dense tabs fit cleanly in one screen on desktop and phones.
+  function attachSubTabs(container, groups, opts) {
+    if (!container || !groups || groups.length < 2) return;
+    const mobileOnly = !!(opts && opts.mobileOnly);
+    const hideClass = mobileOnly ? 'sub-mhide' : 'sub-hide';
+    const bar = document.createElement('div');
+    bar.className = 'subseg' + (mobileOnly ? ' mseg' : '');
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', (opts && opts.label) || 'Section views');
+    const btns = groups.map((g, idx) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+      b.tabIndex = idx === 0 ? 0 : -1;
+      b.textContent = g.label;
+      b.addEventListener('click', () => activate(idx));
+      bar.appendChild(b);
+      return b;
+    });
+    const activate = (idx) => {
+      btns.forEach((b, i) => { b.setAttribute('aria-selected', i === idx ? 'true' : 'false'); b.tabIndex = i === idx ? 0 : -1; });
+      const all = new Set();
+      groups.forEach((g) => { (g.els || []).forEach((e) => e && all.add(e)); (g.hideEls || []).forEach((e) => e && all.add(e)); });
+      const active = groups[idx];
+      const showSet = new Set(active.els || []);
+      all.forEach((el) => el.classList.toggle(hideClass, !showSet.has(el)));
+      if (opts && typeof opts.onChange === 'function') opts.onChange(idx);
+    };
+    const anchor = (opts && opts.after) || container.querySelector('.vhead');
+    if (anchor && anchor.parentNode === container) anchor.insertAdjacentElement('afterend', bar);
+    else container.insertAdjacentElement('afterbegin', bar);
+    activate(0);
+  }
+  (function initEnterpriseSubTabs() {
+    // 1. Overview (mobile-only 3-way switcher)
+    const ov = document.getElementById('tab-overview');
+    if (ov) {
+      const kpis = document.getElementById('kpis');
+      const og = ov.querySelector('.ogrid');
+      if (kpis && og && og.children.length >= 2) {
+        attachSubTabs(ov, [
+          { label: 'KPIs', els: [kpis], hideEls: [og] },
+          { label: 'Compliance', els: [og, og.children[0]], hideEls: [kpis, og.children[1]] },
+          { label: 'Exports', els: [og, og.children[1]], hideEls: [kpis, og.children[0]] },
+        ], { mobileOnly: true, label: 'Overview sections' });
+      }
+    }
+    // 2. Analytics: granular single-screen sub-views (desktop shows pairs/single; mobile shows 1 card per view)
+    const an = document.getElementById('tab-analytics');
+    if (an) {
+      const kids = Array.from(an.children).filter((el) => !el.classList.contains('vhead') && el.id !== 'aBanner');
+      if (kids.length >= 7) {
+        const gVol = kids[1], cLife = kids[2], gScr = kids[3], assump = kids[4], gCost = kids[5], cDist = kids[6];
+        const onChg = () => { if (typeof renderAnalytics === 'function') renderAnalytics(); };
+        attachSubTabs(an, [
+          { label: 'KPIs', els: [kids[0]] },
+          { label: 'Velocity', els: [gVol, gVol.children[0]], hideEls: [gVol.children[1]] },
+          { label: 'Allocation', els: [gVol, gVol.children[1]], hideEls: [gVol.children[0]] },
+          { label: 'Lifecycle', els: [cLife] },
+          { label: 'Screening', els: [gScr, gScr.children[0]], hideEls: [gScr.children[1]] },
+          { label: 'Batches', els: [gScr, gScr.children[1]], hideEls: [gScr.children[0]] },
+          { label: 'Money & Cost', els: [assump, gCost, gCost.children[0]], hideEls: [gCost.children[1]] },
+          { label: 'Settlement', els: [gCost, gCost.children[1]], hideEls: [gCost.children[0], assump] },
+          { label: 'Distribution', els: [cDist] },
+        ], { label: 'Analytics views', onChange: onChg });
+      }
+    }
+    // 3. Audit Trail: separate Search & Filters from Audit Ledger and Full Explorer so each fits cleanly
+    const au = document.getElementById('tab-audit');
+    if (au) {
+      const cmd = document.getElementById('cmd');
+      const gRes = document.getElementById('gResults');
+      const xWrap = document.getElementById('xWrap');
+      if (cmd && gRes && xWrap) {
+        attachSubTabs(au, [
+          { label: 'Audit Ledger', els: [gRes] },
+          { label: 'Search & Filters', els: [cmd] },
+          { label: 'Full Explorer', els: [xWrap] },
+        ], { label: 'Audit Trail views' });
+      }
+    }
+    // 4. Giving rules: split #policyForm's 4 fieldsets into focused sub-views + Audit Hash & Check
+    const ru = document.getElementById('tab-rules');
+    if (ru) {
+      const sp = ru.querySelector('.split');
+      const pf = document.getElementById('policyForm');
+      const right = sp && sp.children[1];
+      if (pf && right) {
+        const fss = Array.from(pf.querySelectorAll('fieldset'));
+        const nameLbl = pf.querySelector('label.f');
+        if (fss.length >= 4) {
+          attachSubTabs(ru, [
+            { label: 'Limits', els: [pf, nameLbl, fss[0]], hideEls: [fss[1], fss[2], fss[3], right] },
+            { label: 'Cadence', els: [pf, fss[1]], hideEls: [nameLbl, fss[0], fss[2], fss[3], right] },
+            { label: 'Eligibility', els: [pf, fss[2]], hideEls: [nameLbl, fss[0], fss[1], fss[3], right] },
+            { label: 'Chooser Rules', els: [pf, fss[3]], hideEls: [nameLbl, fss[0], fss[1], fss[2], right] },
+            { label: 'Audit Hash', els: [right, right.children[0]], hideEls: [pf, right.children[1]] },
+            { label: 'Policy Check', els: [right, right.children[1]], hideEls: [pf, right.children[0]] },
+          ], { label: 'Giving rules views' });
+        }
+      }
+    }
+    // 5. IRS & compliance: 5 single-card sub-views (each fits 1 screen on desktop & 360px)
+    const irs = document.getElementById('tab-irs');
+    if (irs) {
+      const g3 = irs.querySelector('.grid.g3');
+      const g2 = irs.querySelector('.grid.g2');
+      if (g3 && g3.children.length >= 3 && g2 && g2.children.length >= 2) {
+        attachSubTabs(irs, [
+          { label: 'EIN Check', els: [g3, g3.children[0]], hideEls: [g3.children[1], g3.children[2], g2] },
+          { label: 'Deductibility', els: [g3, g3.children[1]], hideEls: [g3.children[0], g3.children[2], g2] },
+          { label: 'Form 990', els: [g3, g3.children[2]], hideEls: [g3.children[0], g3.children[1], g2] },
+          { label: 'Memo Trail', els: [g2, g2.children[0]], hideEls: [g3, g2.children[1]] },
+          ...(() => {
+            const pk = g2.children[1];
+            const pkLinks = pk.querySelector('.links');
+            const pkMain = Array.from(pk.children).filter((el) => el !== pkLinks);
+            return pkLinks ? [
+              { label: 'Audit Packet', els: [g2, pk].concat(pkMain), hideEls: [g3, g2.children[0], pkLinks] },
+              { label: 'Reference Links', els: [g2, pk, pkLinks], hideEls: [g3, g2.children[0]].concat(pkMain) },
+            ] : [{ label: 'Audit Packet', els: [g2, pk], hideEls: [g3, g2.children[0]] }];
+          })(),
+        ], { label: 'IRS & compliance views', onChange: () => { if (typeof renderCompliance === 'function') renderCompliance(); } });
+      }
+    }
+    // 6. Sources & method: split definitions into 2 concise halves + Primary Sources
+    const me = document.getElementById('tab-method');
+    if (me) {
+      const g2 = me.querySelector('.grid.g2');
+      if (g2 && g2.children.length >= 2) {
+        const c1 = g2.children[0], c2 = g2.children[1];
+        const dl = c1.querySelector('dl');
+        const items = dl ? Array.from(dl.children) : [];
+        const half = Math.ceil(items.length / 2);
+        const h1 = items.slice(0, half), h2 = items.slice(half);
+        if (h1.length && h2.length) {
+          attachSubTabs(me, [
+            { label: 'Metrics 1–5', els: [c1].concat(h1), hideEls: [c2].concat(h2) },
+            { label: 'Metrics 6–9', els: [c1].concat(h2), hideEls: [c2].concat(h1) },
+            ...(() => {
+              const c2Kids = Array.from(c2.children);
+              const apiIdx = c2Kids.findIndex((el) => el.tagName === 'H3' && /API/i.test(el.textContent || ''));
+              if (apiIdx > 0) {
+                const srcPart = c2Kids.slice(0, apiIdx);
+                const apiPart = c2Kids.slice(apiIdx);
+                return [
+                  { label: 'Primary Sources', els: [c2].concat(srcPart), hideEls: [c1].concat(apiPart) },
+                  { label: 'API', els: [c2].concat(apiPart), hideEls: [c1].concat(srcPart) },
+                ];
+              }
+              return [{ label: 'Sources & API', els: [c2], hideEls: [c1] }];
+            })(),
+          ], { label: 'Sources & method views' });
+        }
+      }
+    }
+    // 7. Uploads (mobile-only 2-way)
+    const up = document.getElementById('tab-uploads');
+    if (up) {
+      const sp = up.querySelector('.split');
+      if (sp && sp.children.length >= 2) {
+        attachSubTabs(up, [
+          { label: 'Upload', els: [sp.children[0]], hideEls: [sp.children[1]] },
+          { label: 'History', els: [sp.children[1]], hideEls: [sp.children[0]] },
+        ], { mobileOnly: true, label: 'Upload sections' });
+      }
+    }
+    // 8. Profile: split form fields cleanly on mobile (Basics | Bio & Save | Preview)
+    const pr = document.getElementById('tab-profile');
+    if (pr) {
+      const sp = pr.querySelector('.split');
+      const pf = document.getElementById('profileForm');
+      const prev = sp && sp.children[1];
+      if (pf && prev) {
+        const fg = pf.querySelector('.fg');
+        const rest = Array.from(pf.children).filter((el) => el !== fg && el.tagName !== 'H3' && !el.classList.contains('sub'));
+        attachSubTabs(pr, [
+          { label: 'Basics', els: [pf, fg], hideEls: rest.concat([prev]) },
+          { label: 'Bio & Save', els: [pf].concat(rest), hideEls: [fg, prev] },
+          { label: 'Preview', els: [prev], hideEls: [pf] },
+        ], { mobileOnly: true, label: 'Profile sections' });
+      }
+    }
+    // 9. Charity chooser: split form cleanly on mobile (Causes & Region | Seed & Run | Matches & Plan)
+    const ch = document.getElementById('tab-chooser');
+    if (ch) {
+      const sp = ch.querySelector('.split');
+      const mf = document.getElementById('matchForm');
+      const right = sp && sp.children[1];
+      if (mf && right) {
+        const kids = Array.from(mf.children).filter((el) => el.tagName !== 'H3' && !el.classList.contains('sub'));
+        const part1 = kids.slice(0, 4);
+        const part2 = kids.slice(4);
+        attachSubTabs(ch, [
+          { label: 'Filters', els: [mf].concat(part1), hideEls: part2.concat([right]) },
+          { label: 'Seed & Run', els: [mf].concat(part2), hideEls: part1.concat([right]) },
+          { label: 'Matches & Plan', els: [right], hideEls: [mf] },
+        ], { mobileOnly: true, label: 'Chooser sections' });
+      }
+    }
+  })();
 }());
+</script>
+
+<script id="vc-fit">
+(function () {
+  // Shows long tables a screenful at a time (records/rows) instead of scrolling inside the table.
+  // The ledger still renders 12 records per page; this only chooses how many of them are visible at once.
+  var main = document.querySelector('.main');
+  if (!main) return;
+  var busy = false;
+  var state = new WeakMap();
+  function visible(el) { return !!(el && el.getClientRects().length); }
+  function labelCards(wrap) {
+    var heads = Array.prototype.map.call(wrap.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
+    Array.prototype.forEach.call(wrap.querySelectorAll('tbody tr'), function (tr) {
+      Array.prototype.forEach.call(tr.children, function (td, i) { if (heads[i] && !td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i]); });
+    });
+  }
+  function pagerFor(wrap) {
+    var st = state.get(wrap);
+    if (st && st.pager && st.pager.isConnected) return st.pager;
+    var p = document.createElement('div');
+    p.className = 'vc-wpager';
+    p.setAttribute('role', 'group');
+    var prev = document.createElement('button'); prev.type = 'button'; prev.className = 'btn sm'; prev.textContent = '← Earlier';
+    var lab = document.createElement('span'); lab.setAttribute('aria-live', 'polite');
+    var next = document.createElement('button'); next.type = 'button'; next.className = 'btn sm'; next.textContent = 'Later →';
+    p.appendChild(prev); p.appendChild(lab); p.appendChild(next);
+    var anchor = wrap.nextElementSibling && wrap.nextElementSibling.matches('.lpager,.pager') ? wrap.nextElementSibling : wrap;
+    anchor.insertAdjacentElement('afterend', p);
+    prev.addEventListener('click', function () { var s = state.get(wrap); s.idx = Math.max(0, s.idx - 1); schedule(); });
+    next.addEventListener('click', function () { var s = state.get(wrap); s.idx = s.idx + 1; schedule(); });
+    st = st || { idx: 0 }; st.pager = p; st.lab = lab; st.prev = prev; st.next = next; state.set(wrap, st);
+    return p;
+  }
+  function fitWrap(wrap, noun) {
+    var rows = Array.prototype.slice.call(wrap.querySelectorAll('tbody tr'));
+    var st = state.get(wrap) || { idx: 0 };
+    state.set(wrap, st);
+    rows.forEach(function (r) { r.hidden = false; });
+    wrap.classList.add('vc-win');
+    if (window.innerWidth <= 960 && !wrap.classList.contains('ledger')) { wrap.classList.add('vc-cards'); labelCards(wrap); }
+    if (rows.length <= 1) { if (st.pager) st.pager.hidden = true; return; }
+    var pager = pagerFor(wrap);
+    pager.hidden = false;
+    var key = rows.map(function (r) { return r.textContent; }).join('|').length + ':' + rows.length + ':' + window.innerWidth + 'x' + window.innerHeight;
+    if (st.key !== key) { st.key = key; st.idx = 0; st.per = 0; }
+    // find how many rows fit, leaving room for the pager
+    var mainBottom = main.getBoundingClientRect().bottom - 4;
+    var top = wrap.getBoundingClientRect().top;
+    var after = 0;
+    var sib = pager.nextElementSibling;
+    while (sib) { if (visible(sib)) after += sib.getBoundingClientRect().height + 6; sib = sib.nextElementSibling; }
+    var prevSib = wrap.nextElementSibling;
+    if (prevSib && prevSib !== pager && visible(prevSib)) after += prevSib.getBoundingClientRect().height + 6;
+    var head = wrap.querySelector('thead');
+    var headH = head && visible(head) ? head.getBoundingClientRect().height : 0;
+    var foot = main.querySelector('footer.foot');
+    var footH = foot && visible(foot) ? foot.getBoundingClientRect().height + 10 : 0;
+    var avail = mainBottom - top - headH - pager.getBoundingClientRect().height - (window.innerWidth <= 960 ? 24 : 38) - after - footH;
+    var per = 0, used = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var h = rows[i].getBoundingClientRect().height + (window.innerWidth <= 960 ? 6 : 1);
+      if (per > 0 && used + h > avail) break;
+      used += h; per++;
+    }
+    per = Math.max(1, per);
+    var pages = Math.ceil(rows.length / per);
+    st.idx = Math.max(0, Math.min(st.idx, pages - 1));
+    rows.forEach(function (r, i) { r.hidden = !(i >= st.idx * per && i < (st.idx + 1) * per); });
+    var a = st.idx * per + 1, b = Math.min(rows.length, (st.idx + 1) * per);
+    st.lab.textContent = (a === b ? noun + ' ' + a : noun + 's ' + a + '–' + b) + ' of ' + rows.length;
+    st.prev.disabled = st.idx === 0;
+    st.next.disabled = st.idx >= pages - 1;
+    if (pages === 1) pager.hidden = true;
+  }
+  function fitAll() {
+    busy = true;
+    try {
+      var xs = document.getElementById('xWrap');
+      if (xs) { var sum = xs.querySelector('summary'); if (sum) sum.classList.toggle('vc-sumhide', !xs.closest('.tab') ? false : xs.closest('.tab').querySelector('.subseg') !== null && visible(xs.closest('.tab').querySelector('.subseg'))); if (!xs.open && visible(xs)) xs.open = true; }
+      var led = document.querySelector('#gResults .tablewrap.ledger');
+      if (led && visible(led)) fitWrap(led, 'Record');
+      var xb = document.getElementById('xBody');
+      if (xb) { var xw = xb.closest('.tablewrap'); if (xw && visible(xw)) fitWrap(xw, 'Row'); }
+      var mb = document.getElementById('memoRows');
+      if (mb) { var mw = mb.closest('.tablewrap'); if (mw && visible(mw)) fitWrap(mw, 'Event'); }
+      var ub = document.getElementById('upRows');
+      if (ub) { var uw = ub.closest('.tablewrap'); if (uw && visible(uw)) fitWrap(uw, 'Upload'); }
+    } finally {
+      setTimeout(function () { busy = false; }, 0);
+    }
+  }
+  var t;
+  function schedule() { clearTimeout(t); t = setTimeout(fitAll, 40); }
+  new MutationObserver(function () { if (!busy) schedule(); }).observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'open'] });
+  window.addEventListener('resize', schedule);
+  document.addEventListener('click', function () { schedule(); }, true);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', schedule); else schedule();
+  setTimeout(schedule, 600);
+})();
+</script>
+<script id="vc-footdrawer">
+(function () {
+  var foot = document.querySelector('footer.foot');
+  var side = document.getElementById('side');
+  if (!foot || !side) return;
+  var home = foot.parentNode, next = foot.nextSibling;
+  var mq = window.matchMedia('(max-width:960px)');
+  function place() {
+    if (mq.matches) { if (foot.parentNode !== side) side.appendChild(foot); }
+    else if (foot.parentNode !== home) home.insertBefore(foot, next);
+  }
+  if (mq.addEventListener) mq.addEventListener('change', place); else mq.addListener(place);
+  place();
+})();
 </script>
 </body>
 </html>
