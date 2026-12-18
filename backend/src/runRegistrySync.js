@@ -13,10 +13,10 @@
  * 3. Re-screens every verified charity (charityRescreen.js) unless --no-rescreen. Changes
  *    are flagged for the reviewer; nothing is deleted and no status changes.
  *
- * SAM.gov Exclusions (npm run sam:sync) need SAM_GOV_API_KEY (a SAM.gov Public API Key; sent
- * only to api.sam.gov, never logged or stored) or a hand-downloaded extract in
- * SAM_EXCLUSIONS_FILE / --sam-file. Without either, that dataset fails closed
- * (sam_api_key_missing) and gift start stays blocked once the last snapshot goes stale.
+ * SAM.gov Exclusions (npm run sam:sync) come from the public SAM.gov download used by
+ * sam.gov/data-services (no API key; SAM_GOV_API_KEY is no longer used), or from a
+ * hand-downloaded extract in SAM_EXCLUSIONS_FILE / --sam-file. A failed download fails closed
+ * and gift start stays blocked once the last snapshot goes stale.
  * Needs DATABASE_URL (and DATABASE_SSL like the API). Re-screening also needs
  * APPLICATION_DATA_KEY to read each charity's EIN and legal name; without it the run
  * stops after the download with exit code 1.
