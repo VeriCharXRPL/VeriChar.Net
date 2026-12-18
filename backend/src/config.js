@@ -238,6 +238,28 @@ function readApiCorsOrigins(value = process.env.API_CORS_ORIGINS || '[]') {
   });
 }
 
+/**
+ * Post-quantum ML-KEM-768 release-key enforcement. Fail-closed on Mainnet:
+ * - Mainnet ALWAYS requires hybrid ML-KEM-768 + P-256 release keys; setting
+ *   REQUIRE_POST_QUANTUM=false on Mainnet refuses to start.
+ * - Testnet enforces it when REQUIRE_POST_QUANTUM=true (unset/false stays optional for
+ *   backward compatibility with classical test fixtures). Any other value refuses to start.
+ */
+function resolveRequirePostQuantum(env = process.env, network = resolveNetwork(env).name) {
+  const raw = env.REQUIRE_POST_QUANTUM === undefined ? '' : String(env.REQUIRE_POST_QUANTUM).trim();
+  if (raw !== '' && raw !== 'true' && raw !== 'false') {
+    throw new Error(`SECURITY: REQUIRE_POST_QUANTUM must be "true" or "false" (got ${JSON.stringify(raw)}). Refusing to start.`);
+  }
+  if (network === 'mainnet') {
+    if (raw === 'false') {
+      throw new Error('SECURITY: REQUIRE_POST_QUANTUM cannot be disabled on Mainnet. Refusing to start.');
+    }
+    return true;
+  }
+  return raw === 'true';
+}
+
+const REQUIRE_POST_QUANTUM = resolveRequirePostQuantum(process.env, NETWORK);
 const API_TOKENS = readApiTokens();
 const API_CORS_ORIGINS = readApiCorsOrigins();
 
@@ -254,6 +276,8 @@ module.exports = {
   assertNetworkUrl,
   assertTestnetUrl,
   ALLOWED_TESTNET_HOSTS,
+  REQUIRE_POST_QUANTUM,
+  resolveRequirePostQuantum,
   API_TOKENS,
   API_SCOPES,
   readApiTokens,

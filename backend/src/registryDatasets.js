@@ -432,9 +432,15 @@ async function syncOfac({ pool, fetchImpl, now, syncId }) {
     client.release();
   }
   const files = synced.sync.files;
+  const distinctEntities = new Set();
+  for (const ids of check.ofac.names.values()) for (const id of ids) distinctEntities.add(id);
+  for (const ids of check.ofac.xrpAddresses.values()) for (const id of ids) distinctEntities.add(id);
   return {
-    // Count all indexed OFAC SDN + ALT normalized names (not only labeled XRP addresses).
-    recordCount: check.ofac.names.size,
+    // Count distinct OFAC SDN entities across SDN.CSV, ALT.CSV, and SDN_COMMENTS.CSV
+    // (not only the labeled XRP address count); also expose indexedNameCount and xrpAddressCount.
+    recordCount: distinctEntities.size,
+    indexedNameCount: check.ofac.names.size,
+    xrpAddressCount: synced.sync.xrpAddressCount,
     sourceUrls: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sourceUrl])),
     lastModified: {},
     checksums: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sha256])),

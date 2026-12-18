@@ -46,7 +46,7 @@
  * donor's device registered. Nothing a browser or Xaman reports is trusted on its own.
  */
 
-const { NETWORK } = require('./config');
+const { NETWORK, REQUIRE_POST_QUANTUM } = require('./config');
 const { xamanReturnUrl, validClientField } = require('./mobileReturn');
 const { randomUUID, randomBytes, createHash, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
@@ -116,7 +116,7 @@ function createDonorRoutes({
   // and the portal charity half need a FULL account session for that role and wallet.
   accountGate = null,
   // M1: on Mainnet every gift must use hybrid ML-KEM-768 + P-256 release keys.
-  requirePostQuantum = NETWORK === 'mainnet',
+  requirePostQuantum = REQUIRE_POST_QUANTUM,
 }) {
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   /** ML-KEM-768 public key from a request body: { ok, value } (value undefined = classical key). */
@@ -549,6 +549,7 @@ function createDonorRoutes({
     }
     const mlKem = parseMlKem(body);
     if (!mlKem.ok) return sendJson(response, 400, { error: 'invalid_release_key' });
+    if (requirePostQuantum && !mlKem.value) return sendJson(response, 400, { error: 'release_key_not_post_quantum' });
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     let charityAddress;
@@ -608,6 +609,7 @@ function createDonorRoutes({
     }
     const mlKem = parseMlKem(body);
     if (!mlKem.ok) return sendJson(response, 400, { error: 'invalid_release_key' });
+    if (requirePostQuantum && !mlKem.value) return sendJson(response, 400, { error: 'release_key_not_post_quantum' });
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     let address = loaded.need.vendorAddress;
@@ -718,6 +720,7 @@ function createDonorRoutes({
     }
     const mlKem = parseMlKem(body);
     if (!mlKem.ok) return sendJson(response, 400, { error: 'invalid_release_key' });
+    if (requirePostQuantum && !mlKem.value) return sendJson(response, 400, { error: 'release_key_not_post_quantum' });
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const ctx = await charityWalletSession(request, response, loaded);

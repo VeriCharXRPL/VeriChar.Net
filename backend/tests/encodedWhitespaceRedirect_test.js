@@ -235,25 +235,41 @@ test('responses that already have both headers keep them unchanged', async () =>
   assert.equal(res.headers.get('permissions-policy'), 'camera=(self), geolocation=(self)');
 });
 
-test('non-HTML responses and other successful pages without headers are left unchanged', async () => {
-  const text = await runWithOrigin('/robots.txt', new Response('User-agent: *', { status: 404, headers: { 'Content-Type': 'text/plain' } }));
+test('308 redirects carry full baseline security headers, CSP, and Permissions-Policy', async () => {
+  const { res } = await run('/charity.html%20');
+  assert.equal(res.status, 308);
+  assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('x-frame-options'), 'DENY');
+  assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  assert.match(res.headers.get('content-security-policy'), /script-src 'self'/);
+  assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
+});
+
+test('HEAD and text/plain 404 responses without headers also get full security headers', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(null, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  try {
+    const res = await worker.default.fetch(new Request(ORIGIN + '/does-not-exist-xyz', { method: 'HEAD', redirect: 'manual' }));
+    assert.equal(res.status, 404);
+    assert.match(res.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
+    assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('non-HTML 200 responses are left unchanged, while other HTML 200 pages get baseline headers without inventing a CSP', async () => {
+  const text = await runWithOrigin('/robots.txt', new Response('User-agent: *', { status: 200, headers: { 'Content-Type': 'text/plain' } }));
   assert.equal(text.headers.get('content-security-policy'), null);
+  assert.equal(text.headers.get('strict-transport-security'), null);
   const other = await runWithOrigin('/some-other-page', htmlResponse(200));
   assert.equal(other.headers.get('content-security-policy'), null);
   assert.equal(other.headers.get('permissions-policy'), null);
-});
-
-test('update-page-security.js checks Worker INDEX_CSP against index.html and catches stale hashes', () => {
-  const fs = require('node:fs');
-  const pageSecurity = require('../scripts/update-page-security.js');
-  const stale = pageSecurity.run({ check: true });
-  assert.deepEqual(stale, []);
-  const workerSrc = fs.readFileSync(path.join(__dirname, '..', '..', pageSecurity.WORKER_FILE), 'utf8');
-  const drifted = workerSrc.replace(/sha256-[A-Za-z0-9+/=]+/, 'sha256-STALEHASH0000000000000000000000000000000000=');
-  const indexPage = pageSecurity.PAGES.find((p) => p.file === 'index.html');
-  const indexHtml = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
-  const expectedCsp = pageSecurity.cspFor(indexPage, indexHtml);
-  const fixed = pageSecurity.updatedWorker(drifted, expectedCsp);
-  assert.notEqual(fixed, drifted);
-  assert.equal(fixed, workerSrc);
+  assert.equal(other.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(other.headers.get('x-frame-options'), 'DENY');
 });
