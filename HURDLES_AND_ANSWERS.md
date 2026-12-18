@@ -44,7 +44,7 @@ Anyone who looks hard at charity on a blockchain asks the same questions. This p
 | [Does VeriChar collect fingerprints or Face ID data when charities and vendors confirm?](#passkeys-and-biometrics) | Addressed by design |
 | [What happens if the vendor never delivers, or fakes it?](#vendor-never-delivers) | Addressed by design |
 | [Can donated money get stuck?](#funds-stuck) | Addressed by design |
-| [Who are the oracles, and what if they collude or get hacked?](#who-are-the-oracles) | Addressed by design |
+| [How does VeriChar's own oracle work, and what if the vendor or charity colludes or gets hacked?](#who-are-the-oracles) | Addressed by design |
 | [What if XRP's price moves while the money is locked?](#price-volatility) | Path defined, waiting on an external party |
 | [Are small gifts practical?](#minimum-gift) | Open design question |
 | [What does VeriChar cost, and how does it make money?](#business-model) | Addressed by design |
@@ -73,7 +73,7 @@ Each statement is tied to one escrow, expires within 24 hours, and cannot be reu
 
 Human trust does not disappear. It shrinks: from "trust the charity with the whole gift" to "two separate parties would have to collude, and leave a public trail, to push a false delivery through."
 
-**What is still open.** A valid signature proves who signed what. It does not prove the signer told the truth. Production oracle operators are not yet chosen (see "Who are the oracles?" below), and invoice and delivery verification against real vendors is not live.
+**What is still open.** A valid signature proves who signed what. It does not prove the signer told the truth. Production oracle operators are not yet chosen (see "How does VeriChar's own oracle work?" below), and invoice and delivery verification against real vendors is not live.
 
 *Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Architectural Statement](ARCHITECTURAL_STATEMENT.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
 
@@ -298,7 +298,7 @@ The tradeoff is that while an escrow is open, the money is committed. Nobody, in
 *Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
 
 <a id="who-are-the-oracles"></a>
-### Who are the oracles, and what if they collude or get hacked?
+### How does VeriChar's own oracle work, and what if the vendor or charity colludes or gets hacked?
 
 **Status: Addressed by design.**
 
@@ -308,7 +308,7 @@ Under Plan v8 the two parties who confirm a delivery are the people closest to i
 
 The vendor proves delivery with a live photo and live GPS location taken at drop-off, plus signed delivery metadata. The charity and the vendor each confirm delivery with their fingerprint or passcode. The charity reviews it and confirms receipt by sliding a green bar, followed right away by Face ID, fingerprint, or its passcode. Only then does the charity's half go to the vendor, whose own wallet finishes the escrow. Each half sits in an account-bound key vault encrypted on the user's device (zero-knowledge to VeriChar) and wrapped with hybrid ML-KEM-768 + P-256 post-quantum encryption. Charity, vendor, and enterprise accounts require a passcode and 2-step verification; donor giving stays frictionless. If a device is lost, or you want to use the web, the key stays encrypted in the account vault, so you sign in on the new device or in a browser and unlock it with biometrics or the vault passcode (see [If a device is lost, or you want to use the web](https://verichar.net/MAINNET_READINESS.md#if-a-device-is-lost-or-you-want-to-use-the-web)). One stolen device, one compromised server, or one party alone cannot release a gift, and if nobody confirms, the donor can reclaim the gift after the refund date.
 
-**What is still open.** Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional independent delivery oracles for large enterprise vendors are a roadmap item. No oracle partner is engaged or claimed.
+**What is still open.** Plan v8 runs on XRP Ledger Testnet only. No independent security audit or penetration test has been completed, and a vendor and charity could still collude to report a false delivery; that would leave a signed photo, location, and confirmation trail. Optional Tier 1 large-vendor and carrier-feed attestations are a roadmap item. No oracle partner is engaged or claimed.
 
 *Where to check:* [Key ceremony protocol](KEY_CEREMONY_PROTOCOL.md), [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md)
 

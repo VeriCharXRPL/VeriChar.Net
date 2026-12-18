@@ -26,7 +26,7 @@ const owner = xrpl.Wallet.generate().address;
 const sig = (w, weight = 1) => ({ account: w.address, weight });
 
 describe('SignerListSet builder', () => {
-  it('builds a valid 2-of-2 double-oracle list with a signer-list-set memo', () => {
+  it('builds a valid 2-of-2 signer list with a signer-list-set memo', () => {
     const tx = buildSignerListSetTx({
       account: release.address,
       signerQuorum: DOUBLE_ORACLE_POLICY.signerQuorum,
@@ -243,7 +243,7 @@ describe('fulfillment custody: GF(256) threshold shares', () => {
     assert.throws(() => custody.reconstructSecret([shares[0], shares[0]]), /duplicate/);
   });
 
-  it('double-oracle default: seal, split the key 2-of-2, recover only with both', () => {
+  it('2-of-2 default: seal, split the key 2-of-2, recover only with both', () => {
     const { envelope, keyShares } = custody.sealAndSplitForCustodians({ fulfillmentHex: fulfillment, ...binding });
     assert.equal(keyShares.length, 2);
     assert.equal(custody.recoverFulfillment({ envelope, keyShares, ...binding }), fulfillment);
