@@ -273,3 +273,79 @@ test('non-HTML 200 responses are left unchanged, while other HTML 200 pages get 
   assert.equal(other.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
   assert.equal(other.headers.get('x-frame-options'), 'DENY');
 });
+
+test('origin 301/302/307/308 redirects (including www -> apex) get full security headers', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(
+    '<a href="https://verichar.net/does-not-exist-xyz">Moved Permanently</a>.\n',
+    {
+      status: 301,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        Location: 'https://verichar.net/does-not-exist-xyz',
+      },
+    },
+  );
+  try {
+    const res = await worker.default.fetch(new Request('https://www.verichar.net/does-not-exist-xyz', { redirect: 'manual' }));
+    assert.equal(res.status, 301);
+    assert.equal(res.headers.get('location'), 'https://verichar.net/does-not-exist-xyz');
+    assert.match(res.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
+    assert.doesNotMatch(res.headers.get('content-security-policy'), /challenges\.cloudflare\.com/);
+    assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('bodyless 302 redirect gets full security headers and 304 Not Modified is left unchanged', async () => {
+  const r302 = await runWithOrigin('/moved', new Response(null, { status: 302, headers: { Location: 'https://verichar.net/' } }));
+  assert.equal(r302.status, 302);
+  assert.equal(r302.headers.get('location'), 'https://verichar.net/');
+  assert.match(r302.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
+  assert.equal(r302.headers.get('permissions-policy'), RESTRICTED);
+  assert.equal(r302.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+
+  const r304 = await runWithOrigin('/styles.css', new Response(null, { status: 304 }));
+  assert.equal(r304.status, 304);
+  assert.equal(r304.headers.get('content-security-policy'), null);
+  assert.equal(r304.headers.get('strict-transport-security'), null);
+
+  const r301Index = await runWithOrigin('/index/', new Response(null, { status: 301, headers: { Location: 'https://verichar.net/' } }));
+  assert.equal(r301Index.status, 301);
+  assert.doesNotMatch(r301Index.headers.get('content-security-policy'), /challenges\.cloudflare\.com/);
+});
+
+test('percent-encoded /index/ and /verichar-whitepaper/ get CSP and Permissions-Policy', async () => {
+  const idx = await runWithOrigin('/%69ndex/', htmlResponse(200));
+  assert.equal(idx.status, 200);
+  assert.match(idx.headers.get('content-security-policy'), /'sha256-qgqjjj0SYG2Rt9GlqYxCt2ErIW6w3GOcR1eVsuP9D5g='/);
+  assert.equal(idx.headers.get('permissions-policy'), RESTRICTED);
+
+  const wp = await runWithOrigin('/%76erichar-whitepaper/', htmlResponse(200));
+  assert.equal(wp.status, 200);
+  assert.match(wp.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
+  assert.equal(wp.headers.get('permissions-policy'), RESTRICTED);
+
+  for (const p of ['/index%2F', '/index%2f', '/%69ndex%2F', '/%2Findex/', '//index/']) {
+    const res = await runWithOrigin(p, htmlResponse(200));
+    assert.equal(res.status, 200, p);
+    assert.match(res.headers.get('content-security-policy') || '', /'sha256-qgqjjj0SYG2Rt9GlqYxCt2ErIW6w3GOcR1eVsuP9D5g='/, p);
+    assert.equal(res.headers.get('permissions-policy'), RESTRICTED, p);
+  }
+  for (const p of ['/verichar-whitepaper%2F', '/%76erichar-whitepaper%2F', '/%2Fverichar-whitepaper/']) {
+    const res = await runWithOrigin(p, htmlResponse(200));
+    assert.equal(res.status, 200, p);
+    assert.match(res.headers.get('content-security-policy') || '', /script-src 'self'; script-src-attr 'none'/, p);
+    assert.equal(res.headers.get('permissions-policy'), RESTRICTED, p);
+  }
+
+  const bad = await runWithOrigin('/%ZZ', htmlResponse(404));
+  assert.equal(bad.status, 404);
+  assert.match(bad.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
+  assert.equal(bad.headers.get('permissions-policy'), RESTRICTED);
+});

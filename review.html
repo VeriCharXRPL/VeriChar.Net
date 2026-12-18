@@ -193,7 +193,7 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
     <div class="rowh"><div><h3>Public datasets</h3><p class="sub" style="margin:0">Official IRS and U.S. Treasury downloads, stored in Postgres with the SHA-256 of the exact bytes. A failed download keeps the previous snapshot.</p></div>
      <button class="btn gold" type="button" id="syncAll">Refresh all datasets</button></div>
     <div class="tablewrap"><table><thead><tr><th>Dataset</th><th>State</th><th>Loaded</th><th class="n">Records</th><th>Source last modified</th><th>Last attempt</th><th></th></tr></thead><tbody id="dataRows"></tbody></table></div>
-    <p class="note" style="margin-top:10px">Stale after: OFAC 7 days, IRS files 45 days. A full refresh takes about a minute or two; this page updates itself while it runs. After a successful refresh, every verified charity is re-screened automatically.</p>
+    <p class="note" style="margin-top:10px">Stale after: OFAC and SAM.gov exclusions 7 days, IRS files 45 days. A full refresh takes about a minute or two; this page updates itself while it runs. After a successful refresh, every verified charity is re-screened automatically.</p>
     <div id="dataMsg" class="msg" hidden></div>
    </div>
   </div>

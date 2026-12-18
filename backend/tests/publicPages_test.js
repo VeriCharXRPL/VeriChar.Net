@@ -241,7 +241,7 @@ describe('index.html: VeriChar Services section', () => {
     const care = sec.slice(sec.indexOf('<h3>VeriCare</h3>'));
     assert.match(care, /Care &amp; medical support/);
     assert.match(care, /Pre-launch/);
-    assert.match(sec, /<h3>VeriChar<\/h3><span class="svcbadge on">Live on Testnet<\/span>/);
+    assert.match(sec, /<h3>VeriChar<\/h3><span class="svcbadge on">On Testnet<\/span>/);
     const css = styleOf(index);
     assert.ok(rulesFor(css, '.svcgrid').some((b) => /grid-template-columns\s*:\s*repeat\(3,/.test(b)), 'desktop 3-column grid');
     assert.doesNotMatch(css, /repeat\(4,minmax\(0,1fr\)\);gap:10px\}\n\.svc\{/);
