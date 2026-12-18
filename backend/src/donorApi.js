@@ -6,7 +6,7 @@
  * never submits, and never holds funds, keys, or the release secret. The compliance_closed
  * doors in compliance.js are unchanged: VeriChar accepts no donation and submits no transaction.
  *
- * Each need has two oracles: its VENDOR and its CHARITY. Each registers a P-256 public
+ * Each need's two release keys (the own oracle): its VENDOR and its CHARITY. Each registers a P-256 public
  * release key for the need (from December 2026 a HYBRID key: P-256 plus an ML-KEM-768 public
  * key, FIPS 203) with a statement signed by its XRPL account (partyKeys.js). Both roles now
  * need that wallet signature (H2): the charity portal's device / vault key is signed by the

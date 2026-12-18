@@ -3,7 +3,7 @@
 /**
  * Own-oracle party statements (Q1; oracle-rules R10, R35). Pure functions, no I/O.
  *
- * The two oracles of a need are its two parties: the VENDOR (the escrow Destination) and the
+ * Each need's two release keys (the own oracle) belong to its two parties: the VENDOR (the escrow Destination) and the
  * CHARITY (its linked wallet). Each makes a P-256 release key pair on its own machine
  * (npm run oracle:keys -- keygen) and registers only the PUBLIC key for a need, with a
  * statement signed by its XRPL account:

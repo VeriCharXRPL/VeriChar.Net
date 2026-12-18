@@ -27,7 +27,7 @@ const TRACK_LABELS = Object.freeze({
 
 const STAGE_TITLES = Object.freeze({
   testnet_verified: 'XRPL Testnet verification',
-  oracle_pilot: 'Independent oracle pilot',
+  oracle_pilot: 'Own-oracle pilot',
   pre_launch: 'Pre-launch review',
   mainnet_ready: 'Mainnet readiness',
 });
@@ -45,7 +45,7 @@ const PUBLIC_ROADMAP_STAGES = Object.freeze([
     title: STAGE_TITLES.oracle_pilot,
     status: 'upcoming',
     summary:
-      'A planned independent oracle pilot: large vendors may connect their own fulfillment or oracle feeds, and smaller vendors would submit verifiable proof of delivery before escrow can release. This stage is not current and is not a live payment product.',
+      'A planned own-oracle pilot: large vendors may connect their own fulfillment or oracle feeds, and smaller vendors would submit verifiable proof of delivery before escrow can release. This stage is not current and is not a live payment product.',
   },
   {
     id: 'pre_launch',
@@ -68,7 +68,7 @@ const TRACK_STAGE_SUMMARIES = Object.freeze({
     testnet_verified:
       'Charities can join the early-access waitlist. Public-data checks (IRS EO BMF, Pub 78, auto-revocation, and OFAC) and XLS-70 credentials have been exercised on Testnet only. A waitlist signup is not an IRS certification, a 501(c)(3) determination, or approval to receive live donations.',
     oracle_pilot:
-      'When an independent oracle pilot actually opens, charities on this waitlist will be told what, if anything, they need to prepare. An oracle pilot is not Mainnet launch and not live public fundraising.',
+      'When an own-oracle pilot actually opens, charities on this waitlist will be told what, if anything, they need to prepare. An oracle pilot is not Mainnet launch and not live public fundraising.',
     pre_launch:
       'Charity onboarding for any later launch would follow legal and compliance review. This stage is not current, and waitlist membership is not a listing or a certification.',
     mainnet_ready:
@@ -78,7 +78,7 @@ const TRACK_STAGE_SUMMARIES = Object.freeze({
     testnet_verified:
       'Vendors can join on an optional oracle-integrated track (using the vendor’s own fulfillment or oracle feed) or a proof-of-delivery track (escrow releases only after verifiable delivery evidence). No live payouts are occurring.',
     oracle_pilot:
-      'A later oracle pilot would exercise those two vendor tracks. It is not current today and is not a guarantee of Mainnet timing or payment volume.',
+      'A later own-oracle pilot would exercise those two vendor tracks. It is not current today and is not a guarantee of Mainnet timing or payment volume.',
     pre_launch:
       'Vendor participation in any later launch would follow legal and security review. This stage is not current.',
     mainnet_ready:
@@ -88,7 +88,7 @@ const TRACK_STAGE_SUMMARIES = Object.freeze({
     testnet_verified:
       'Corporations can join the early-access waitlist for planned enterprise audit and reporting tooling. Sample portal figures on the public site are illustrative only. Paid enterprise services are not live.',
     oracle_pilot:
-      'A later oracle pilot may inform how corporate reporting and audit trails are designed. This stage is not current, and it does not mean enterprise SaaS has launched.',
+      'A later own-oracle pilot may inform how corporate reporting and audit trails are designed. This stage is not current, and it does not mean enterprise SaaS has launched.',
     pre_launch:
       'Enterprise access would follow legal, security, and commercial review. This stage is not current and does not reserve a seat.',
     mainnet_ready:
@@ -98,7 +98,7 @@ const TRACK_STAGE_SUMMARIES = Object.freeze({
     testnet_verified:
       'Donors can join the early-access waitlist. The intended flow is donor-created XRPL conditional escrow payable to a vendor, with unfulfilled gifts returning to the donor after expiry. That flow has been exercised on Testnet only. No real donations are being accepted.',
     oracle_pilot:
-      'A later oracle pilot would still not be a live donation product. Unfulfilled Testnet escrows already return to the donor after expiry.',
+      'A later own-oracle pilot would still not be a live donation product. Unfulfilled Testnet escrows already return to the donor after expiry.',
     pre_launch:
       'Wallet-based giving would open only after legal and compliance review. This stage is not current, and this waitlist is not a solicitation for funds.',
     mainnet_ready:
