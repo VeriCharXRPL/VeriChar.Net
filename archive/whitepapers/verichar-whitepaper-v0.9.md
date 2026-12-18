@@ -229,7 +229,7 @@ Illinois registration and other jurisdictional requirements remain in scope as t
 ## 8. Roadmap (high level)
 
 1. **Done (Testnet, 30 November 2026):** native conditional escrow; hash-only `verichar/*` audit memos (schema v1); 2-of-2 multisig and AES-256-GCM + GF(256) fulfillment sealing; public-registry XLS-70 credential issue and revoke; DepositAuth / DepositPreauth / Permissioned Domain gating; permissionless `EscrowCancel`; and wallet-ownership proof. The public site remains a simulation, and all four product doors remain closed.
-2. First vendor integration (for example, a retailer whose order and delivery data is already digitized) plus a second, independent delivery or carrier feed.
+2. First vendor integration (for example, a retailer whose order and delivery data is already digitized) plus a second, independent delivery feed such as carrier tracking.
 3. Oracle disagreement, returns, and dispute handling in the release path.
 4. Exportable audit packages suitable for substantiation.
 5. Legal, tax, and regulatory review of the completed non-custodial design.

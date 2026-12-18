@@ -355,7 +355,7 @@ PAPER_ROWS = [
  ("Doesn't item-by-item giving hurt overhead funding?", "designed", "VeriChar complements unrestricted giving. Organizational needs with a vendor and invoice are in scope. Payroll is not."),
  ("Money transmitter or custodian?", "legal", "Designed so VeriChar holds no funds, keys, or release secrets. No legal opinion yet."),
  ("Fake charities and sanctions?", "waiting", "Fail-closed IRS-registry and OFAC checks are built. The production schedule and counsel review of it are pending."),
- ("Oracles, collusion, and compromised keys?", "waiting", "2-of-2 with disabled master key and independence rules are built. No partner is engaged and no key ceremony has been performed."),
+ ("VeriChar's own oracle, collusion, and compromised keys?", "waiting", "2-of-2 with disabled master key and independence rules are built. No partner is engaged and no key ceremony has been performed."),
  ("Price moves while funds are locked?", "waiting", "XRP escrow today. RLUSD escrow waits on Ripple enabling trust-line locking, which was still off on December 17, 2026."),
  ("Live? Audited? Scale?", "waiting", "Testnet only. 8 of 34 readiness gates verified, 26 pending. No audit started. No vendor relationship claimed."),
 ]

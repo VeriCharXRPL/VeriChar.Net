@@ -94,7 +94,7 @@ These documents prepare outside reviewers. None of them is a completed review, n
 
 - [`LEGAL_COUNSEL_OUTREACH_PACKET.md`](LEGAL_COUNSEL_OUTREACH_PACKET.md): pre-engagement packet for tax/nonprofit and fintech/money-transmission counsel — executive brief, IRC §170 / FinCEN / solicitation / OFAC / Phase-2 questions, document index, and an inquiry email template with `[PLACEHOLDER]` fields only. Supports gates `non_custodial_legal_opinion`, `charity_verification_signoff`, counsel review of `sanctions_screening`, and `privacy_review`.
 - [`SECURITY_AUDIT_RFP.md`](SECURITY_AUDIT_RFP.md): pre-engagement RFP for an independent security review and Testnet penetration test, including required deliverables and vendor screening questions. Supports gates `independent_security_audit` and `penetration_test`.
-- [`archive/ORACLE_PARTNER_SELECTION_RUBRIC.md`](archive/ORACLE_PARTNER_SELECTION_RUBRIC.md): retired. It was the pre-engagement rubric for selecting two separate outside partners as oracle partners; under the Plan v8 own-oracle design each need's two release keys are one vendor key and one charity key, so it no longer supports any gate.
+- [`archive/ORACLE_PARTNER_SELECTION_RUBRIC.md`](archive/ORACLE_PARTNER_SELECTION_RUBRIC.md): retired. It was the pre-engagement rubric for selecting outside oracle partners; under the Plan v8 own-oracle design each need's two release keys are one vendor key and one charity key, so it no longer supports any gate.
 
 **Supporting technical packets:**
 
