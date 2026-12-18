@@ -704,7 +704,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       <li>Your wallet can stay empty. Signing in needs only the wallet’s key, not XRP. You do not need to buy or receive crypto.</li>
       <li>The EIN and wallet must match one VeriChar charity application. If they don’t, you are not signed in.</li>
       <li>Until a reviewer verifies your charity, you will see your application status. Listing needs opens after verification.</li>
-      <li>Your charity sign-in lasts two hours and ends when you sign out or close this tab.</li>
+      <li>Sessions last two hours and end when you sign out or close this tab.</li>
       <li>VeriChar verification is a reviewer check of dated public records. It is not an IRS determination, a tax receipt, or a legal sanctions clearance.</li>
       <li>Not on the list yet? <a href="/#join-charity">Join the charity early-access waitlist</a>.</li>
      </ul>
@@ -792,7 +792,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   <!-- VIEW 2: Deliveries & release -->
   <section class="tab" id="tab-deliveries" data-hub role="tabpanel" aria-labelledby="t-deliveries" tabindex="-1" hidden>
-   <div class="vhead"><div><p class="eyebrow">Deliveries &amp; release</p><h2>Check what arrived. Slide to confirm.</h2><p class="lede">Review the vendor’s proof, agree to share your live location and a photo of what arrived, slide the green bar, then confirm it’s you with Face ID, fingerprint or your passcode. That hands your sealed half of the release key to the vendor, who opens “Release now” on the vendor page and unlocks the account vault so the vendor’s own wallet signs and submits EscrowFinish (VeriChar never submits it).</p></div></div>
+   <div class="vhead"><div><p class="eyebrow">Deliveries &amp; release</p><h2>Check what arrived. Slide to confirm.</h2><p class="lede">Review the vendor’s proof, agree to share your live location and a photo of what arrived, slide the green bar, then confirm it’s you with Face ID, fingerprint or your passcode. That hands your sealed half of the release key to the vendor, whose system releases the gift automatically.</p></div></div>
    <div class="rowh">
     <div><h3>Deliveries</h3><p class="sub" style="margin:0">When a vendor delivers, check what arrived, then confirm it or report a problem. Confirming lets the gift be paid to the vendor. Nothing here moves money by itself.</p></div>
     <button class="btn sm" type="button" id="refreshDeliveries">Refresh</button>
@@ -850,7 +850,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    <div class="vhead"><div><p class="eyebrow">Security</p><h2>Passcode, 2-step check and your key vault.</h2><p class="lede">Charity accounts need a passcode and 2-step verification. Release unlock opens your encrypted vault in this tab only, for 30 minutes at most.</p></div></div>
    <div id="vaultBar" aria-live="polite"></div>
   <div class="ogrid">
-   <div class="card"><h3>Account security</h3><p class="sub">A passcode and 2-step verification are required for every charity account. Your account-security unlock lasts 30 minutes in this tab only.</p>
+   <div class="card"><h3>Account security</h3><p class="sub">A passcode and 2-step verification are required for every charity account. Your session lasts 30 minutes in this tab only.</p>
     <dl class="kv" id="secRows"></dl>
     <div class="btns" style="margin-top:14px"><a class="btn gold" href="/account">Open Account &amp; Privacy Settings</a><button class="btn" type="button" id="secRecheck">Check again</button></div>
    </div>
@@ -859,8 +859,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
      <li>Encrypted on your device before it is saved. VeriChar stores only the locked copy and can never open it.</li>
      <li>Opens only with your passcode or a passkey (Face ID, fingerprint or device PIN), in this tab only.</li>
      <li>Locks by itself when your 30-minute session ends, when you tap <b>Lock now</b>, or when you close the tab.</li>
-     <li>Post-quantum hybrid release key (protects off-ledger share wrapping; XRP Ledger account signatures are not post-quantum). Only its public part is registered with VeriChar for your charity; raw keys are never shown.</li>
-     <li>Zero custody: no person or company, including VeriChar, holds the funds. The XRP Ledger locks each gift in the donor’s own escrow until it is paid to the vendor or returned to the donor.</li>
+     <li>Post-quantum protected release key (hybrid, quantum-resistant). Only its public part is registered with your charity; raw keys are never shown.</li>
+     <li>Zero custody: no one, including VeriChar, ever holds the funds. Each gift stays locked on the XRP Ledger until it is paid to the vendor or returned to the donor.</li>
     </ul>
    </div>
   </div>
@@ -1761,7 +1761,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
        <p class="note">Delivered ${fmtDateTime(p.deliveredAt)} · vendor <span class="mono">${esc(short(p.vendorAddress))}</span></p>
        <p class="note">${p.evidence.some((e) => e.kind === 'photo') ? 'Includes a live delivery photo and the vendor’s location-stamped delivery record. ' : ''}The exact drop-off location is encrypted and kept private. It is never shown on your public page, to donors, or on shelter pages.</p>`;
       if (p.status === 'confirmed' && p.releasePackage && g.escrow.status === 'funded') {
-        body += `<div class="msg ok">Confirmed. To release the gift, unlock with your passcode or Face ID / fingerprint. Your charity’s sealed part is then handed to the vendor, and the vendor releases the gift with “Release now” on the vendor page. VeriChar cannot move the funds and never sees the release secret.</div>
+        body += `<div class="msg ok">Confirmed. To release the gift, unlock with your passcode or Face ID / fingerprint. Your charity’s sealed part is then handed to the vendor, and the vendor’s system releases the gift automatically. VeriChar cannot move the funds and never sees the release secret.</div>
          <div id="${id}-release" aria-live="polite"></div>
          <div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-release="${id}">Unlock and release</button>
          <button class="btn sm" type="button" data-download="${id}">Download the release package</button></div>`;
@@ -2192,7 +2192,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     showMsg($('#deliveriesMsg'), '', '');
     toast(r.body.decision === 'confirm' ? 'Delivery confirmed' : 'Problem reported');
     await loadDeliveries();
-    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. If release unlock is on in this tab, your charity’s sealed part goes to the vendor right away; otherwise unlock at the top of this page and tap “Unlock and release”. The vendor then releases the gift with “Release now” on the vendor page. VeriChar never holds the release secret.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
+    showMsg($('#deliveriesMsg'), 'ok', r.body.decision === 'confirm' ? 'Delivery confirmed and signed by your wallet. If release unlock is on in this tab, your charity’s sealed part goes to the vendor right away; otherwise unlock at the top of this page and tap “Unlock and release”. The vendor’s system then releases the gift automatically. VeriChar never holds the release secret.' : 'Problem reported and signed by your wallet. This gift is paused. If it is not paid out, the donor can be refunded when the refund window opens.');
     if (r.body.decision === 'confirm') {
       const pair = ($('#deliveriesList').__gifts || []).find((x) => x && x[1] && x[1].proof && r.body.proof && x[1].proof.id === r.body.proof.id);
       const g = pair ? pair[1] : null;
@@ -2452,7 +2452,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (!kitRes.ok) return quiet ? undefined : showMsg(out, 'err', errorText(kitRes.body, kitRes.status));
       const kit = kitRes.body;
       if (kit.release.state !== 'waiting_for_charity_half') {
-        return quiet ? undefined : showMsg(out, kit.release.state === 'ready' || kit.release.state === 'released' ? 'ok' : 'warn', kit.release.state === 'ready' ? 'Already handed to the vendor. The vendor releases it with “Release now” on the vendor page.' : kit.release.state === 'released' ? 'Released to the vendor.' : 'Not ready yet (' + kit.release.state + ').');
+        return quiet ? undefined : showMsg(out, kit.release.state === 'ready' || kit.release.state === 'released' ? 'ok' : 'warn', kit.release.state === 'ready' ? 'Already handed to the vendor. The vendor’s system releases it automatically.' : kit.release.state === 'released' ? 'Released to the vendor.' : 'Not ready yet (' + kit.release.state + ').');
       }
       const keys = await api(`/v1/custody/needs/${encodeURIComponent(kit.gift.needId)}/release-keys`);
       if (!keys.ok || !keys.body.vendor || !keys.body.charity) return quiet ? undefined : showMsg(out, 'err', 'This need has no registered release unlock.');
@@ -2491,7 +2491,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       }
       if (!r.ok) return showMsg(out, 'err', errorText(r.body, r.status));
       toast('Handed to the vendor');
-      return showMsg(out, 'ok', 'Done. Your charity’s part is now sealed to the vendor. The vendor releases the gift with “Release now” on the vendor page; you can close this page.');
+      return showMsg(out, 'ok', 'Done. Your charity’s part is now sealed to the vendor. The vendor’s system releases the gift automatically; you can close this page.');
     } catch (e) {
       if (quiet) return undefined;
       return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The unlock was cancelled. Tap “Unlock and release” to try again.' : 'Could not finish the release here. Unlock again and try once more.');

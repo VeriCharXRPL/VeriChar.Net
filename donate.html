@@ -419,7 +419,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     <input id="acct" autocomplete="off" spellcheck="false" placeholder="r…" inputmode="text"></label>
    <div class="msg" role="note" id="reserveNote" style="margin-top:14px"><b>Have a little extra XRP ready.</b> While your gift is locked, the XRP Ledger sets aside <b>0.2 XRP</b> of your own wallet as the owner reserve for this escrow (0.2 XRP for each gift that is still locked). It never leaves your wallet and is freed when the gift is paid to the vendor or returned to you. Each transaction also burns a tiny network fee (about 0.00001 XRP): the ledger destroys it, so no one, including VeriChar, receives it. VeriChar charges a 0% platform fee. So your wallet needs the gift amount, plus 0.2 XRP, plus the fee, on top of its base reserve. <a href="https://xrpl.org/docs/concepts/accounts/reserves" target="_blank" rel="noopener noreferrer">About reserves on xrpl.org<span class="sr"> (opens in a new tab)</span></a> · <a href="https://xrpl.org/docs/concepts/transactions/transaction-cost" target="_blank" rel="noopener noreferrer">About network fees<span class="sr"> (opens in a new tab)</span></a></div>
    <div class="btns" style="margin-top:14px"><button class="btn gold big" type="button" id="prepare">Prepare my gift</button></div>
-   <p class="note" style="margin-top:10px">This item is reserved for you for a few minutes while you sign, so no one else can give the same item at the same time.</p>
+   <p class="note" style="margin-top:10px">The gift is held for you for a few minutes while you sign, so no one else can give the same item at the same time.</p>
    <div id="giveMsg" aria-live="polite"></div>
    <div id="signArea"></div>
   </div>
@@ -777,7 +777,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   }
 
   function renderSign(p) {
-    const held = `<p class="note">Reserved for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
+    const held = `<p class="note">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {
       $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
         <ol class="nums"><li class="only-desktop">Scan this code with the Xaman app on your phone.</li><li class="only-mobile">Tap “Open Xaman”.</li><li>Check the amount, the vendor, and the gift tag, then slide to sign. Xaman sends it to the ledger from your phone.</li></ol>

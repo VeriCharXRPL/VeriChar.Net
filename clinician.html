@@ -410,7 +410,7 @@ aside#drawer{z-index:80}#scrim{z-index:75}
     <li>Patient names</li><li>Dates of birth</li><li>Diagnoses</li><li>ICD-10 and CPT codes</li>
     <li>Medical records</li><li>Photos</li><li>GPS and location</li><li>Free-text notes</li>
    </ul>
-   <p class="note" style="margin-top:12px"><b>Zero custody.</b> No person or company, including VeriChar, holds the funds. The XRP Ledger locks each gift in the donor’s own escrow until it is paid to the provider or returned to the donor. There is no release-condition pool: each care block is its own gift on the XRP Ledger with its own gift tag (DestinationTag) and its own refund date (CancelAfter). If the block is not completed, the gift returns to the donor.</p>
+   <p class="note" style="margin-top:12px"><b>Zero custody.</b> No one, including VeriChar, ever holds the funds. There is no release-condition pool: each care block is its own gift on the XRP Ledger with its own gift tag (DestinationTag) and its own refund date (CancelAfter). If the block is not completed, the gift returns to the donor.</p>
   </div>
 
   <div class="kpis" id="kpis" aria-live="polite"></div>
@@ -564,7 +564,7 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
      <div class="btns" style="margin-top:14px"><button class="btn gold" type="submit" id="paySave">Save preference</button></div>
      <div id="payMsg" aria-live="polite"></div>
     </form>
-    <p class="note" style="margin-top:12px">Your payee account is an XRP Ledger wallet that you alone control. VeriChar holds no payee account, fiat balance or key for you and cannot move your funds. To be paid you need your own XRP Ledger wallet; your release key is kept encrypted in your account’s zero-knowledge key vault and opens only with your passcode or passkey.</p>
+    <p class="note" style="margin-top:12px">Your payee account is an XRP Ledger wallet that you alone control. VeriChar holds no payee account, fiat balance or key for you and cannot move your funds. To be paid you need your own XRP Ledger wallet; your release key stays on your device, protected by your passcode or passkey.</p>
    </div>
    <div class="card"><div class="rowh"><div><h3>Settlements</h3><p class="sub" style="margin:0">One row per care block. Amounts and weeks only.</p></div></div>
     <div id="payBox" aria-live="polite"></div>
@@ -574,7 +574,7 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
 
  <!-- VIEW 5: Security -->
  <section class="tab" id="tab-security" data-hub role="tabpanel" aria-labelledby="t-security" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Security · Passcode, 2-step, key vault</p><h2 class="vtitle">Your account and your keys.</h2><p class="lede">Clinician accounts always need a passcode and 2-step verification. Your release key is kept encrypted in your account’s zero-knowledge key vault and opens only with your passcode or passkey. VeriChar never sees it.</p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Security · Passcode, 2-step, key vault</p><h2 class="vtitle">Your account and your keys.</h2><p class="lede">Clinician accounts always need a passcode and 2-step verification. Your release key stays encrypted on your device. VeriChar never sees it.</p></div></div>
   <div class="ogrid">
    <div class="card"><h3>Passcode and 2-step verification</h3><p class="sub">Required for every clinician account. Your session lasts 30 minutes in this tab only.</p>
     <dl class="kv" id="secRows"></dl>
@@ -587,7 +587,7 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
      <li>Encrypted on your device before it is saved. VeriChar stores only ciphertext and can never open it.</li>
      <li>Opens only with your passcode or a passkey (Face ID, fingerprint or device PIN), in memory, for up to 30 minutes.</li>
      <li>Only the public part is registered. Raw keys are never shown here.</li>
-     <li>Zero custody: no person or company, including VeriChar, holds the funds. The XRP Ledger locks each gift in the donor’s own escrow until it is paid to the vendor or returned to the donor.</li>
+     <li>Zero custody: no one, including VeriChar, ever holds the funds.</li>
     </ul>
    </div>
   </div>

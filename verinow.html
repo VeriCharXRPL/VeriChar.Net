@@ -442,7 +442,7 @@ section.tab:focus{outline:none}
    <div role="listitem"><b><i>1</i>Donor seals the vault</b><span>The donor's browser creates the <code>PREIMAGE-SHA-256</code> condition and seals the fulfillment into the off-ledger vault.</span></div>
    <div role="listitem"><b><i>2</i>One escrow per need</b><span>One <code>EscrowCreate</code> per relief need, with its own non-zero <code>DestinationTag</code> and <code>CancelAfter</code>.</span></div>
    <div role="listitem"><b><i>3</i>Vendor delivers, applicant confirms</b><span>The vendor sends an itemized invoice, a live photo and GPS/photo metadata; the verified applicant confirms. Both halves of the vault key are needed.</span></div>
-   <div role="listitem"><b><i>4</i>Vendor's wallet releases</b><span>The vendor taps “Release now” on its own page, and its own wallet submits <code>EscrowFinish</code>, paying only the named vendor.</span></div>
+   <div role="listitem"><b><i>4</i>Vendor's wallet releases</b><span>The vendor's release engine or “Release now” submits <code>EscrowFinish</code> from its own wallet, paying only the named vendor.</span></div>
   </div>
   </div>
  </section>
@@ -499,7 +499,7 @@ section.tab:focus{outline:none}
   <div class="msteps" role="tablist" aria-label="Safeguard steps" data-msteps><button role="tab" type="button" id="e-sg-custody" aria-controls="p-sg-custody" aria-selected="true" tabindex="0">Custody &amp; fees</button><button role="tab" type="button" id="e-sg-limits" aria-controls="p-sg-limits" aria-selected="false" tabindex="-1">Reserves &amp; limits</button><button role="tab" type="button" id="e-sg-proof" aria-controls="p-sg-proof" aria-selected="false" tabindex="-1">Vault &amp; proof</button></div>
   <div class="sgrid" role="region" aria-label="Six safeguards" tabindex="0">
    <div class="sggroup estep" role="tabpanel" id="p-sg-custody" aria-labelledby="e-sg-custody">
-    <div class="sg"><h3>Zero custody</h3><p>No person or company, including VeriChar, holds the funds, and VeriChar can never touch funds. Each gift sits in the donor's own escrow on the XRP Ledger until it is finished or cancelled.</p></div>
+    <div class="sg"><h3>Zero custody</h3><p>No one ever holds funds, and VeriChar can never touch funds. Each gift sits in the donor's own escrow on the XRP Ledger until it is finished or cancelled.</p></div>
     <div class="sg"><h3>0% platform fee</h3><p>VeriChar charges 0%. A conditional <code>EscrowFinish</code> costs ~0.00035 XRP (350 drops: 330 + 10 per 16 bytes of the 32-byte preimage at the 0.00001 XRP base fee), burned by the ledger.</p></div>
    </div>
    <div class="sggroup estep" role="tabpanel" id="p-sg-limits" aria-labelledby="e-sg-limits">
