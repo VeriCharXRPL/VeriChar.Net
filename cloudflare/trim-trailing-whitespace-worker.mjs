@@ -1,0 +1,93 @@
+/**
+ * VeriChar: redirect paths that end in encoded trailing whitespace to the canonical path.
+ *
+ * STATUS: PREPARED FOR REVIEW. NOT DEPLOYED. Deploying it is a Cloudflare change and needs
+ * Brianne's explicit approval. See docs/security/encoded-path-csp-gap.md.
+ *
+ * Why: Render serves e.g. /charity.html%20 with the charity.html body, but matches its header
+ * rules against the path as written, so the response has no Content-Security-Policy and no
+ * Permissions-Policy. Render redirect rules cannot fix this, because Render never applies a
+ * redirect to a path where a resource exists. This Worker runs at the Cloudflare edge in front
+ * of Render. It answers such requests with a 308 to the same path without the trailing
+ * whitespace, keeping the query string. The follow-up request is for the canonical URL, so
+ * Render's existing per-page headers apply unchanged (including camera=(self) and
+ * geolocation=(self) on /charity and /vendor). Every other request is passed to the origin
+ * unchanged.
+ *
+ * Matching works on the raw, still percent-encoded path. Only whole percent-encoded whitespace
+ * sequences at the very end are removed, so encoded slashes (%2F), "%2B", "+" and double
+ * encodings (%2520) are left exactly as sent.
+ */
+
+// Percent-encoded Unicode White_Space characters, uppercase hex. Raw invalid UTF-8 bytes such
+// as %1F or %85 are deliberately not listed: live, they return an empty 200 with no body, so
+// no page (and no script) is served there.
+export const TRAILING_WHITESPACE = Object.freeze([
+  '%09', '%0A', '%0B', '%0C', '%0D', // tab, LF, VT, FF, CR
+  '%20',                           // space
+  '%C2%85',                        // U+0085 NEXT LINE
+  '%C2%A0',                        // U+00A0 NO-BREAK SPACE
+  '%E1%9A%80',                     // U+1680 OGHAM SPACE MARK
+  '%E2%80%80', '%E2%80%81', '%E2%80%82', '%E2%80%83', '%E2%80%84', '%E2%80%85',
+  '%E2%80%86', '%E2%80%87', '%E2%80%88', '%E2%80%89', '%E2%80%8A', // U+2000..U+200A
+  '%E2%80%A8',                     // U+2028 LINE SEPARATOR
+  '%E2%80%A9',                     // U+2029 PARAGRAPH SEPARATOR
+  '%E2%80%AF',                     // U+202F NARROW NO-BREAK SPACE
+  '%E2%81%9F',                     // U+205F MEDIUM MATHEMATICAL SPACE
+  '%E3%80%80',                     // U+3000 IDEOGRAPHIC SPACE
+]);
+
+const REDIRECT_METHODS = new Set(['GET', 'HEAD']);
+
+/**
+ * Returns the canonical raw path if pathname ends in encoded whitespace, otherwise null.
+ * Leading slashes are collapsed to one, and the result never ends in encoded whitespace, so
+ * the redirect target can never match again (no loop).
+ */
+export function canonicalPathFor(pathname) {
+  if (typeof pathname !== 'string' || !pathname.startsWith('/')) return null;
+  let end = pathname.length;
+  let removed = false;
+  for (;;) {
+    const token = TRAILING_WHITESPACE.find((t) => end - t.length >= 0 &&
+      pathname.slice(end - t.length, end).toUpperCase() === t);
+    if (!token) break;
+    end -= token.length;
+    removed = true;
+  }
+  if (!removed) return null;
+  let target = pathname.slice(0, end);
+  // Never produce a protocol-relative Location ("//host/...").
+  target = target.replace(/^\/{2,}/, '/');
+  if (target === '') target = '/';
+  return target;
+}
+
+/**
+ * Returns a 308 Response when the request should be redirected, otherwise null (pass through).
+ */
+export function trailingWhitespaceRedirect(request) {
+  if (!REDIRECT_METHODS.has(request.method)) return null;
+  const url = new URL(request.url);
+  const target = canonicalPathFor(url.pathname);
+  if (target === null || target === url.pathname) return null;
+  // Absolute URL on the request's own origin. The path is copied verbatim (no decoding or
+  // re-encoding) and the query string is preserved byte for byte.
+  const location = url.origin + target + url.search;
+  return new Response(null, {
+    status: 308,
+    headers: {
+      Location: location,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
+export default {
+  async fetch(request) {
+    const redirect = trailingWhitespaceRedirect(request);
+    if (redirect) return redirect;
+    return fetch(request);
+  },
+};
