@@ -289,6 +289,7 @@ function legacy012(name, sql) {
   return sql.replace(fixed, () => legacy); // a function: the text contains "$'", which String.replace would expand
 }
 
+let nextSeedTag = 4000;
 async function seedNeed(pool) {
   const app = randomUUID();
   const need = randomUUID();
@@ -297,7 +298,7 @@ async function seedNeed(pool) {
   );
   await pool.query(
     "INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops, vendor_name, vendor_address, description, listing_expires_at, cancel_after_days, destination_tag, destination_tag_source, destination_tag_assigned_at) VALUES ($1, $2, 'Blankets', 1, 1000000, 1000000, 'Sample Vendor', $3, 'd', now() + interval '10 days', 21, $4, 'assigned', now())",
-    [need, app, NEED_ADDRESS, 4000 + Math.floor(Math.random() * 1000)]
+    [need, app, NEED_ADDRESS, nextSeedTag++]
   );
   return need;
 }

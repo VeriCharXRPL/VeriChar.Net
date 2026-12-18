@@ -179,6 +179,201 @@ section.tab:focus{outline:none}
 }
 @media (max-width:420px){.zerophi li{font-size:11.5px;padding:3px 7px}.kpi b{font-size:19px}.seg [role=tab]{padding:0 10px;font-size:12.5px}}
 @media (prefers-reduced-motion:reduce){.side,.navscrim{transition:none!important}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* ---------- VeriNow frontend additions (VeriNow only): plain USD amounts with the XRP equivalent on hover, focus or tap; category example amounts; domain eligibility preview ---------- */
+.usd{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:44px;padding:4px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--panel2);color:var(--ink);font:600 13.5px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;cursor:help;white-space:nowrap}
+.usd:hover,.usd[aria-expanded="true"]{border-color:rgba(227,193,111,.55)}
+.usd .xr{display:none;color:#a6e3f4;font-weight:500;font-size:12px}
+.usd:hover .xr,.usd:focus .xr,.usd[aria-expanded="true"] .xr{display:inline}
+.usd .ex{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--champ);font-weight:600}
+.exneeds{list-style:none;padding:0;display:grid;gap:4px}
+.exneeds li{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;font-size:12.5px;color:var(--soft)}
+.exneeds li>span{min-width:0}
+.exneed{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:12.5px;color:var(--muted)}
+.dchips{display:flex;flex-wrap:wrap;gap:6px}
+.dchip{display:inline-flex;align-items:center;min-height:44px;min-width:44px;padding:4px 11px;border:1px solid var(--line2);border-radius:999px;background:var(--panel2);color:var(--soft);font:500 12.5px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+.dchip:hover{border-color:rgba(227,193,111,.45);color:var(--ink)}
+.dchip[aria-pressed="true"]{border-color:rgba(227,193,111,.7);color:var(--gold2);background:rgba(227,193,111,.10)}
+.dres{font-size:12.5px;color:var(--soft);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0;overflow-wrap:anywhere}
+.dres.ok{color:#9fe9c6;border-color:rgba(62,207,142,.4)}
+.dres.no{color:#f2b3bd;border-color:rgba(231,123,138,.45)}
+.dres b{font-weight:600}
+.side .brand{min-height:44px}
+@media (min-width:961px){#p-ver-email ul.plain{gap:3px;font-size:13px}#p-ver-email .dcheck .note{margin-top:2px}.dcheck{display:grid;gap:8px}}
+/* ---------- VeriNow single-screen fit (VeriNow only): compact spacing on desktop; on phones the page is locked to the viewport and the side cards and the domain check become sub-views / steps ---------- */
+.monly{display:none}
+.msteps{display:none}
+.ovseg{display:none}
+.ovpart{display:contents}
+@media (min-width:961px){
+ .main{padding-top:14px;padding-bottom:8px}
+ .main>.banner{margin-bottom:10px;padding:7px 14px}
+ .vhead{margin-bottom:10px;padding-bottom:8px}
+ .kpis{margin-bottom:10px}
+ .kpi{padding-top:10px;padding-bottom:9px}
+ .wings{margin-bottom:10px}
+ .wing{padding:12px 16px;gap:6px}
+ .main footer.foot{margin-top:8px}
+ #p-ver-email ul.plain{gap:2px}
+ #p-ver-email .sp,.sp#p-ver-email{gap:8px}
+ .dcheck{gap:6px}
+ .main{padding-bottom:4px}
+ .main footer.foot{margin-top:4px}
+ .wing{padding-top:10px;padding-bottom:10px}
+ .dchips{display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
+ .dchips .dchip{flex:none}
+ .dchip{justify-content:center;padding:4px 9px;white-space:nowrap}
+ .card{padding-top:12px;padding-bottom:12px}
+ .sp{gap:6px}
+ #p-ver-email .dcheck .note{margin-top:0;margin-bottom:0}
+}
+@media (max-width:960px){
+ html,body{height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none}
+ body{display:flex;flex-direction:column}
+ .mhead,.mtabsbar{flex:none}
+ .app{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+ .main{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;width:100%;padding:8px 14px 4px}
+ .main>.banner{flex:none;margin-bottom:8px;padding:6px 10px;font-size:12px;line-height:1.4}
+ .main>.banner b{display:inline;margin:0 4px 0 0}
+ section.tab:not([hidden]){flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:0}
+ .vhead{flex:none;margin-bottom:8px;padding-bottom:6px}
+ .vhead h1,.vhead h2{font-size:21px}
+ section.tab>.ogrid,section.tab>.kpis,section.tab>.wings,section.tab>.flow,section.tab>.sgrid{min-height:0}
+ section.tab>.ogrid{flex:1 1 auto;display:flex;flex-direction:column}
+ .ogrid>.card{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:10px 12px}
+ .ogrid>.card>.seg{flex:none}
+ .ogrid>.card>.sp:not([hidden]){flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+ .ogrid>.stack{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+ .ogrid>.stack[hidden]{display:none}
+ .monly{display:inline-flex}
+ .seg .monly{display:inline-flex}
+ .ovseg{display:flex;flex:none}
+ .ovpart{display:block;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+ .ovpart[hidden]{display:none}
+ #tab-overview .vhead{margin-bottom:10px}
+ .seg[data-seg=cat]{flex-wrap:wrap}
+ .seg[data-seg=cat] [role=tab]{flex:1 1 28%;white-space:normal}
+ #example-needs .sub{font-size:12px}
+ .exneeds{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .exneeds li{flex-direction:column;align-items:stretch;gap:4px;font-size:12.5px}
+ .exneeds button.usd{width:100%}
+ #p-ver-status .gate{padding:8px 12px}
+ #p-ver-status .card{padding:10px 12px}
+ .msteps{display:flex;gap:6px;flex:none}
+ .msteps [role=tab]{flex:1 1 0;min-height:44px;min-width:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 12.5px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}
+ .msteps [role=tab][aria-selected="true"]{background:rgba(86,200,232,.12);border-color:rgba(86,200,232,.6);color:#a6e3f4}
+ #p-ver-email:not([hidden]){display:flex;flex-direction:column;gap:8px}
+ .estep:not([hidden]){flex:1 1 auto;min-height:0;overflow-y:auto}
+ .estep[hidden]{display:none}
+ .main footer.foot{flex:none;margin-top:4px;padding-top:2px;flex-wrap:nowrap}
+ .foot nav{flex-wrap:nowrap;justify-content:center;width:100%}
+ .foot nav a{padding:0 6px;font-size:12px;white-space:nowrap}
+ .kpis{margin-bottom:8px}
+ .wings{margin-bottom:8px}
+ section.tab>.sgrid{flex:1 1 auto}
+}
+@media (max-width:960px) and (max-height:700px){
+ .main>.banner{font-size:11.5px}
+}
+@media (min-width:961px) and (max-height:860px){
+ .main{padding-top:6px}
+ #p-ver-email ul.plain{gap:0}
+ .dcheck{gap:4px}
+ .vhead{margin-bottom:8px;padding-bottom:6px}
+ .wings{margin-bottom:8px}
+}
+.monlyinl{display:none}
+@media (max-width:960px){
+ .monlyinl{display:inline}
+ .donly{display:none}
+ .main>.banner{display:none}
+ body.v-overview .main>.banner{display:block}
+ .seg[data-seg=cat]{flex-wrap:nowrap}
+ .ogrid,.ogrid>.card,.seg{min-width:0;max-width:100%}
+ .seg[data-seg=cat] [role=tab]{min-width:44px;padding:0 3px}
+ .seg[data-seg=cat] [role=tab]{flex:1 1 0}
+ #p-ver-status .msteps{margin-bottom:10px}
+ .flow span{display:block}
+ #p-email-domains .dchips{display:flex;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;padding-bottom:4px;scrollbar-width:thin}
+ #p-email-domains .dchip{flex:none}
+ #p-email-domains .dchip{justify-content:center;padding:4px 6px}
+ #p-email-domains .note{font-size:12px}
+}
+@media (max-width:960px){
+ #example-needs .sub{margin-bottom:6px}
+ #example-needs{padding:10px 12px}
+ #p-ver-email h3{display:none}
+ #p-email-domains .dcheck{gap:6px}
+ #p-email-domains .note{margin:0}
+}
+@media (max-width:960px){
+ #example-needs h3{margin-bottom:2px}
+ #example-needs .sub{line-height:1.35;margin-bottom:6px}
+ .exneeds{gap:4px}
+ .exneeds li{gap:2px}
+ #example-needs{padding:6px 12px}
+ .ogrid>.stack#p-cat-examples{gap:0}
+ #example-needs h3{font-size:16px}
+ #p-email-domains .note{line-height:1.35}
+ #p-email-domains .dcheck{gap:4px}
+}
+/* ---------- VeriNow clipped-control fix (VeriNow only): example domain chips wrap instead of scrolling sideways; phone top tabs wrap onto two rows; phone safeguards split into three step sub-views so every card is fully visible ---------- */
+.dchips,.dchips .dchip,#p-email-domains .dchips,#p-email-domains .dchip{flex-wrap:wrap}
+.dchips,#p-email-domains .dchips{flex-wrap:wrap;overflow-x:visible;padding-bottom:0}
+.dchips .dchip,#p-email-domains .dchip{flex:0 1 auto;white-space:normal}
+.sggroup{display:contents}
+@media (max-width:960px){
+ .mtabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));overflow-x:visible;gap:6px;padding:6px 6px 6px 12px}
+ .mtabs [role=tab]{grid-column:span 2;min-width:0;padding:4px 6px;white-space:normal;line-height:1.15;text-align:center}
+ .mtabs [role=tab]:nth-child(n+4){grid-column:span 3}
+ .more{align-self:center}
+ #tab-safeguards>.msteps{margin-bottom:8px}
+ #tab-safeguards>.msteps [role=tab]{padding:0 4px;font-size:12.5px;line-height:1.15}
+ section.tab>.sgrid{display:flex;flex-direction:column;gap:8px;overflow:visible;padding-bottom:0}
+ .sggroup{display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-height:0}
+ .sggroup[hidden]{display:none}
+ .sgrid .sg{flex:none;padding:10px 12px}
+}
+/* compact spacing so wrapped chips and two-row phone tabs still fit one screen */
+@media (min-width:961px) and (max-height:860px){
+ #p-ver-email ul.plain{line-height:1.35}
+ #p-ver-email .dcheck{gap:4px}
+ .dchips{gap:4px 6px}
+ #domainResult{padding:6px 10px;line-height:1.35}
+ #tab-verification .vhead{margin-bottom:6px;padding-bottom:4px}
+ #p-ver-email h3{margin-bottom:0}
+}
+@media (max-width:960px){
+ #p-email-domains .dchips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ #p-email-domains .dchip{width:100%;text-align:center;white-space:normal;padding:4px 6px}
+}
+@media (max-width:960px) and (max-height:800px){
+ .mtabs{padding-top:4px;padding-bottom:4px}
+ #tab-verification>.vhead{margin-bottom:6px;padding-bottom:4px}
+ #tab-verification>.vhead .lede{font-size:12px;line-height:1.3;margin-top:2px}
+ #tab-verification>.vhead h2{font-size:19px}
+ #tab-categories>.vhead{margin-bottom:6px;padding-bottom:4px}
+ #tab-categories>.vhead .lede{font-size:12px;line-height:1.3;margin-top:2px}
+ #example-needs .sub{font-size:11.5px;line-height:1.3;margin-bottom:4px}
+ .exneeds{gap:3px}
+ #p-email-rules ul.plain{gap:2px;line-height:1.3;font-size:12.5px}
+ #p-email-domains .note{font-size:11.5px;line-height:1.3}
+ #p-email-domains .dchips{gap:4px}
+ #domainResult{padding:6px 8px;line-height:1.3;font-size:12px}
+}
+@media (min-width:961px) and (max-height:860px){
+ .main{padding-top:4px}
+ .main>.banner{margin-bottom:6px}
+ .main footer.foot{margin-top:2px}
+}
+@media (max-width:960px) and (max-height:800px){
+ #example-needs{padding-top:4px;padding-bottom:4px}
+ #tab-categories .seg,#tab-verification .seg{margin-bottom:2px}
+ #tab-categories .ogrid>.card,#tab-verification .ogrid>.card{padding-top:6px;padding-bottom:4px}
+ .main footer.foot{margin-top:0;padding-top:0}
+ #example-needs h3{margin-bottom:0}
+ #p-email-domains .dcheck{gap:3px}
+}
 </style>
 </head>
 <body>
@@ -223,6 +418,8 @@ section.tab:focus{outline:none}
  <div class="banner" role="note"><span><b>Pre-launch scaffold. Nothing here is live.</b> VeriNow (Emergency Relief) stays fail-closed until Brianne approves launch. Zero custody, 0% platform fee, no release-condition pool. Mainnet is disabled.</span></div>
 
  <section class="tab" id="tab-overview" role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
+  <div class="seg monly ovseg" role="tablist" aria-label="Overview sub-views" data-ovseg><button role="tab" type="button" id="s-ov-about" aria-controls="p-ov-about" aria-selected="true" tabindex="0">About</button><button role="tab" type="button" id="s-ov-areas" aria-controls="p-ov-areas" aria-selected="false" tabindex="-1">Areas</button><button role="tab" type="button" id="s-ov-steps" aria-controls="p-ov-steps" aria-selected="false" tabindex="-1">How it works</button></div>
+  <div class="ovpart" role="tabpanel" id="p-ov-about" aria-labelledby="s-ov-about">
   <div class="vhead"><div><p class="eyebrow">VeriNow · Emergency Relief</p><h1>Emergency relief, paid only when it is delivered.</h1><p class="lede">VeriNow is VeriChar's Emergency Relief branch. It uses the same core: a donor locks a gift on the XRP Ledger for one relief need, the vendor delivers, the verified applicant confirms, and the vendor's own wallet releases it. No one, including VeriChar, ever holds the funds.</p></div><div class="guard">
    <span class="chip cy">Network · XRPL Testnet</span><span class="chip ro">Mainnet disabled</span><span class="chip em">VeriChar custody · none</span><span class="chip ch">0% platform fee</span>
   </div></div>
@@ -232,16 +429,21 @@ section.tab:focus{outline:none}
    <div class="kpi cy"><span>Applicants</span><b>Verified</b><small>Public records + official email</small></div>
    <div class="kpi ro"><span>Emergency Relief</span><b>Pre-launch</b><small>Fail-closed gate</small></div>
   </div>
+  </div>
+  <div class="ovpart" role="tabpanel" id="p-ov-areas" aria-labelledby="s-ov-areas">
   <div class="wings">
    <div class="wing"><span class="chip cy">Public officials · agencies · charities</span><h3>Eligible Applicants</h3><p>Public officials, emergency managers, FEMA and state, county or municipal emergency agencies, and disaster-relief 501(c)(3) charities.</p><button class="btn" type="button" data-goto-tab="applicants">Open Eligible Applicants →</button></div>
    <div class="wing"><span class="chip ch">Disaster response</span><h3>Relief Categories</h3><p>Linemen and power restoration, debris removal, temporary housing and shelter, emergency supplies, emergency construction and skilled trades, and related disaster-response vendor services.</p><button class="btn" type="button" data-goto-tab="categories">Open Relief Categories →</button></div>
    <div class="wing"><span class="chip am">Pre-launch · fail-closed</span><h3>Applicant Verification</h3><p>Public government records and directories are cross-checked, and the applicant's official government or agency email is verified.</p><button class="btn" type="button" data-goto-tab="verification">Open Applicant Verification →</button></div>
   </div>
+  </div>
+  <div class="ovpart" role="tabpanel" id="p-ov-steps" aria-labelledby="s-ov-steps">
   <div class="flow" role="list" aria-label="Plan v8 escrow, one relief need at a time">
    <div role="listitem"><b><i>1</i>Donor seals the vault</b><span>The donor's browser creates the <code>PREIMAGE-SHA-256</code> condition and seals the fulfillment into the off-ledger vault.</span></div>
    <div role="listitem"><b><i>2</i>One escrow per need</b><span>One <code>EscrowCreate</code> per relief need, with its own non-zero <code>DestinationTag</code> and <code>CancelAfter</code>.</span></div>
    <div role="listitem"><b><i>3</i>Vendor delivers, applicant confirms</b><span>The vendor sends an itemized invoice, a live photo and GPS/photo metadata; the verified applicant confirms. Both halves of the vault key are needed.</span></div>
    <div role="listitem"><b><i>4</i>Vendor's wallet releases</b><span>The vendor's release engine or “Release now” submits <code>EscrowFinish</code> from its own wallet, paying only the named vendor.</span></div>
+  </div>
   </div>
  </section>
 
@@ -249,12 +451,12 @@ section.tab:focus{outline:none}
   <div class="vhead"><div><p class="eyebrow">Eligible Applicants</p><h2>Who can apply for emergency relief.</h2><p class="lede">Only verified public officials, emergency agencies and disaster-relief charities can apply. Every applicant is checked against public records and confirmed through an official email.</p></div><div class="guard"><span class="chip am">Pre-launch</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
   <div class="ogrid">
    <div class="card">
-    <div class="seg" role="tablist" aria-label="Eligible Applicants sub-views" data-seg="app"><button role="tab" type="button" id="s-app-officials" aria-controls="p-app-officials" aria-selected="true" tabindex="0"><span class="lg">Public </span>Officials</button><button role="tab" type="button" id="s-app-agencies" aria-controls="p-app-agencies" aria-selected="false" tabindex="-1"><span class="lg">Emergency </span>Agencies</button><button role="tab" type="button" id="s-app-charities" aria-controls="p-app-charities" aria-selected="false" tabindex="-1"><span class="lg">Relief </span>Charities</button></div>
+    <div class="seg" role="tablist" aria-label="Eligible Applicants sub-views" data-seg="app"><button role="tab" type="button" id="s-app-officials" aria-controls="p-app-officials" aria-selected="true" tabindex="0"><span class="lg">Public </span>Officials</button><button role="tab" type="button" id="s-app-agencies" aria-controls="p-app-agencies" aria-selected="false" tabindex="-1"><span class="lg">Emergency </span>Agencies</button><button role="tab" type="button" id="s-app-charities" aria-controls="p-app-charities" aria-selected="false" tabindex="-1"><span class="lg">Relief </span>Charities</button><button class="monly" role="tab" type="button" id="s-app-role" aria-controls="p-app-role" aria-selected="false" tabindex="-1">Role</button></div>
     <div class="sp" role="tabpanel" id="p-app-officials" aria-labelledby="s-app-officials" tabindex="0"><h3>Public Officials and Emergency Managers</h3><ul class="plain"><li>Elected or appointed public officials and emergency managers who request relief for their jurisdiction.</li><li>Listed in a public government roster or directory, such as a state or municipal official roster.</li><li>Confirmed through their official government email.</li></ul></div>
     <div class="sp" role="tabpanel" id="p-app-agencies" aria-labelledby="s-app-agencies" tabindex="0" hidden><h3>FEMA and State, County or Municipal Emergency Agencies</h3><ul class="plain"><li>FEMA, state emergency management agencies, and county or municipal emergency management offices.</li><li>Matched to a public government directory entry for the agency.</li><li>Confirmed through the agency's official government email.</li></ul></div>
     <div class="sp" role="tabpanel" id="p-app-charities" aria-labelledby="s-app-charities" tabindex="0" hidden><h3>Disaster-Relief 501(c)(3) Charities</h3><ul class="plain"><li>Disaster-relief charities recognized as 501(c)(3) organizations.</li><li>Matched to the IRS exempt-organization registry, using the same public-registry checks VeriChar already runs for charities.</li><li>Confirmed through the charity's official organization email.</li></ul></div>
    </div>
-   <div class="stack">
+   <div class="stack" role="tabpanel" id="p-app-role" aria-labelledby="s-app-role">
     <div class="card"><h3>Same role as the charity in VeriChar</h3><ul class="plain"><li>The verified applicant lists the relief need and names the vendor.</li><li>The applicant confirms delivery with the same account vault and one-tap passkey or passcode flow.</li><li>The applicant never holds the funds and never receives them: escrow pays only the named vendor.</li></ul></div>
    </div>
   </div>
@@ -264,14 +466,14 @@ section.tab:focus{outline:none}
   <div class="vhead"><div><p class="eyebrow">Relief Categories</p><h2>What emergency relief can fund.</h2><p class="lede">Each category is a vendor service delivered to a disaster area. One relief need, one escrow, its own <code>DestinationTag</code> and <code>CancelAfter</code>. No pool.</p></div><div class="guard"><span class="chip am">Pre-launch</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
   <div class="ogrid">
    <div class="card">
-    <div class="seg" role="tablist" aria-label="Relief Categories sub-views" data-seg="cat"><button role="tab" type="button" id="s-cat-restore" aria-controls="p-cat-restore" aria-selected="true" tabindex="0"><span class="lg">Power </span>Restoration</button><button role="tab" type="button" id="s-cat-shelter" aria-controls="p-cat-shelter" aria-selected="false" tabindex="-1"><span class="lg">Debris &amp; </span>Housing</button><button role="tab" type="button" id="s-cat-supplies" aria-controls="p-cat-supplies" aria-selected="false" tabindex="-1"><span class="lg">Supplies &amp; </span>Response</button><button role="tab" type="button" id="s-cat-trades" aria-controls="p-cat-trades" aria-selected="false" tabindex="-1"><span class="lg">Emergency </span>Construction</button></div>
+    <div class="seg" role="tablist" aria-label="Relief Categories sub-views" data-seg="cat"><button role="tab" type="button" id="s-cat-restore" aria-controls="p-cat-restore" aria-selected="true" tabindex="0"><span class="donly"><span class="lg">Power </span>Restoration</span><span class="monlyinl">Power</span></button><button role="tab" type="button" id="s-cat-shelter" aria-controls="p-cat-shelter" aria-selected="false" tabindex="-1"><span class="donly">Debris / Housing</span><span class="monlyinl">Housing</span></button><button role="tab" type="button" id="s-cat-supplies" aria-controls="p-cat-supplies" aria-selected="false" tabindex="-1"><span class="donly"><span class="lg">Supplies &amp; </span>Response</span><span class="monlyinl">Supplies</span></button><button role="tab" type="button" id="s-cat-trades" aria-controls="p-cat-trades" aria-selected="false" tabindex="-1"><span class="donly"><span class="lg">Emergency </span>Construction</span><span class="monlyinl">Trades</span></button><button class="monly" role="tab" type="button" id="s-cat-examples" aria-controls="p-cat-examples" aria-selected="false" tabindex="-1">Examples</button></div>
     <div class="sp" role="tabpanel" id="p-cat-restore" aria-labelledby="s-cat-restore" tabindex="0"><h3>Linemen and Utility / Power Restoration</h3><ul class="plain"><li>Line crews and utility contractors who restore power after a disaster.</li><li>Paid only when the restoration work is delivered and confirmed.</li></ul></div>
-    <div class="sp" role="tabpanel" id="p-cat-shelter" aria-labelledby="s-cat-shelter" tabindex="0" hidden><h3>Debris Removal and Temporary Housing / Shelter</h3><ul class="plain"><li><b>Debris removal:</b> clearing roads, lots and public areas after a disaster.</li><li><b>Temporary housing and shelter:</b> temporary lodging and shelter for displaced residents.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-cat-shelter" aria-labelledby="s-cat-shelter" tabindex="0" hidden><h3>Debris Removal and Temporary Housing / Shelter</h3><ul class="plain"><li><b>Debris removal:</b> clearing roads, lots and public areas after a disaster.</li><li><b>Temporary housing and shelter:</b> temporary lodging and shelter for displaced residents, from hotels, temporary housing and shelter operators, and shelter suppliers.</li><li>Location evidence for sensitive sites such as shelters is sealed privately and never written to the ledger; those sites can show area only.</li></ul></div>
     <div class="sp" role="tabpanel" id="p-cat-supplies" aria-labelledby="s-cat-supplies" tabindex="0" hidden><h3>Emergency Supplies and Related Response Services</h3><ul class="plain"><li><b>Emergency supplies:</b> fuel, generators, water and other disaster supplies.</li><li><b>Related disaster-response vendor services:</b> other vendor services that support the response.</li></ul></div>
     <div class="sp" role="tabpanel" id="p-cat-trades" aria-labelledby="s-cat-trades" tabindex="0" hidden><h3>Emergency Construction and Skilled Trades</h3><ul class="plain"><li>Roofing and tarping, electrical, plumbing, HVAC, and carpentry or structural stabilization.</li><li>Heavy equipment and excavation for emergency repairs.</li><li>Paid only when the work is delivered and confirmed. Relief vendors onboard and are screened like every VeriChar vendor.</li></ul></div>
    </div>
-   <div class="stack">
-    <div class="card"><h3>Vendors use the existing vendor flow</h3><ul class="plain"><li>Relief vendors onboard and are screened like every VeriChar vendor.</li><li>The vendor brings its own XRPL wallet and release key. VeriChar never holds either.</li><li>Amounts are shown in plain USD, with the XRP conversion on hover or tap.</li></ul></div>
+   <div class="stack" role="tabpanel" id="p-cat-examples" aria-labelledby="s-cat-examples">
+    <div class="card" id="example-needs"><h3>Example relief needs</h3><p class="sub">Example amounts only, in plain USD. Hover, focus or tap an amount to see its XRP equivalent at an example rate of $2.50 per XRP (not a live quote). Relief vendors onboard and are screened like every VeriChar vendor and bring their own XRPL wallet and release key.</p><ul class="exneeds" aria-label="Example relief needs with example amounts"><li><span>Linemen and power restoration</span><button class="usd" type="button" aria-expanded="false"><span class="ex">Example</span>$4,800<span class="xr" aria-hidden="true">≈ 1,920 XRP</span><span class="sr">, example amount, about 1,920 XRP at the example rate</span></button></li><li><span>Debris removal</span><button class="usd" type="button" aria-expanded="false"><span class="ex">Example</span>$2,400<span class="xr" aria-hidden="true">≈ 960 XRP</span><span class="sr">, example amount, about 960 XRP at the example rate</span></button></li><li><span>Temporary housing and shelter</span><button class="usd" type="button" aria-expanded="false"><span class="ex">Example</span>$3,600<span class="xr" aria-hidden="true">≈ 1,440 XRP</span><span class="sr">, example amount, about 1,440 XRP at the example rate</span></button></li><li><span>Emergency supplies</span><button class="usd" type="button" aria-expanded="false"><span class="ex">Example</span>$1,500<span class="xr" aria-hidden="true">≈ 600 XRP</span><span class="sr">, example amount, about 600 XRP at the example rate</span></button></li><li><span>Emergency construction and skilled trades</span><button class="usd" type="button" aria-expanded="false"><span class="ex">Example</span>$6,000<span class="xr" aria-hidden="true">≈ 2,400 XRP</span><span class="sr">, example amount, about 2,400 XRP at the example rate</span></button></li><li><span>Disaster-response vendor services</span><button class="usd" type="button" aria-expanded="false"><span class="ex">Example</span>$1,800<span class="xr" aria-hidden="true">≈ 720 XRP</span><span class="sr">, example amount, about 720 XRP at the example rate</span></button></li></ul></div>
    </div>
   </div>
  </section>
@@ -280,27 +482,34 @@ section.tab:focus{outline:none}
   <div class="vhead"><div><p class="eyebrow">Applicant Verification</p><h2>Public records plus an official email.</h2><p class="lede">An applicant is verified only when both checks pass: a match in public government records or directories, and a verified official email. Anything unknown or missing fails closed.</p></div><div class="guard"><span class="chip ro">Fail-closed</span><span class="chip am">Pre-launch</span><span class="chip em">Zero custody</span></div></div>
   <div class="ogrid">
    <div class="card">
-    <div class="seg" role="tablist" aria-label="Applicant Verification sub-views" data-seg="ver"><button role="tab" type="button" id="s-ver-records" aria-controls="p-ver-records" aria-selected="true" tabindex="0"><span class="lg">Public </span>Records</button><button role="tab" type="button" id="s-ver-email" aria-controls="p-ver-email" aria-selected="false" tabindex="-1"><span class="lg">Official </span>Email</button><button role="tab" type="button" id="s-ver-preview" aria-controls="p-ver-preview" aria-selected="false" tabindex="-1"><span class="lg">Application </span>Preview</button></div>
+    <div class="seg" role="tablist" aria-label="Applicant Verification sub-views" data-seg="ver"><button role="tab" type="button" id="s-ver-records" aria-controls="p-ver-records" aria-selected="true" tabindex="0"><span class="lg">Public </span>Records</button><button role="tab" type="button" id="s-ver-email" aria-controls="p-ver-email" aria-selected="false" tabindex="-1"><span class="lg">Official </span>Email</button><button role="tab" type="button" id="s-ver-preview" aria-controls="p-ver-preview" aria-selected="false" tabindex="-1"><span class="lg">Application </span>Preview</button><button class="monly" role="tab" type="button" id="s-ver-status" aria-controls="p-ver-status" aria-selected="false" tabindex="-1">Status</button></div>
     <div class="sp" role="tabpanel" id="p-ver-records" aria-labelledby="s-ver-records" tabindex="0"><h3>Public Records Cross-Check</h3><ul class="plain"><li>Government applicants: FEMA, state emergency management, <code>.gov</code> / <code>.mil</code> and municipal public rosters.</li><li>Relief charities: the IRS exempt-organization registry and public charity registries.</li><li>The record must match the applicant and the agency or organization it names.</li></ul></div>
-    <div class="sp" role="tabpanel" id="p-ver-email" aria-labelledby="s-ver-email" tabindex="0" hidden><h3>Official Email Verification</h3><ul class="plain"><li>Government applicants confirm from an official <code>.gov</code> or <code>.mil</code> email address on the agency's own domain, as named in its public record.</li><li>Relief charities confirm from the official email domain listed for the organization.</li><li>Personal mailboxes are never accepted as an official email.</li><li>The applicant proves control of the mailbox by answering a challenge sent to it; a typed-in address alone never counts.</li></ul></div>
+    <div class="sp" role="tabpanel" id="p-ver-email" aria-labelledby="s-ver-email" tabindex="0" hidden><h3>Official Email Verification</h3><div class="msteps" role="tablist" aria-label="Official Email steps" data-msteps><button role="tab" type="button" id="e-email-rules" aria-controls="p-email-rules" aria-selected="true" tabindex="0">Email rules</button><button role="tab" type="button" id="e-email-domains" aria-controls="p-email-domains" aria-selected="false" tabindex="-1">Domain check</button></div><div class="estep" role="tabpanel" id="p-email-rules" aria-labelledby="e-email-rules"><ul class="plain"><li>Government applicants confirm from an official <code>.gov</code> or <code>.mil</code> email address on the agency's own domain, as named in its public record.</li><li>Relief charities confirm from the official email domain listed for the organization.</li><li>Personal mailboxes are never accepted as an official email.</li><li>The applicant proves control of the mailbox by answering a challenge sent to it; a typed-in address alone never counts.</li><li><code>.us</code> is an open domain, so it never counts as a government domain; look-alike (punycode) domains are refused.</li></ul></div><div class="estep" role="tabpanel" id="p-email-domains" aria-labelledby="e-email-domains"><div class="dcheck" id="domain-check"><p class="note">Domain eligibility preview, with all seven example domains shown. Nothing is sent, saved or looked up. Pick a domain to see the rule it meets or fails.</p><div class="dchips" role="group" aria-label="Example official domains"><button class="dchip" type="button" aria-pressed="false" data-kind="government" data-domain="oem.example.gov" data-official="example.gov" aria-label="Government applicant: oem.example.gov">oem.example.gov</button><button class="dchip" type="button" aria-pressed="false" data-kind="government" data-domain="usar.example.mil" data-official="example.mil" aria-label="Government applicant: usar.example.mil">usar.example.mil</button><button class="dchip" type="button" aria-pressed="false" data-kind="government" data-domain="ema.other-example.gov" data-official="example.gov" aria-label="Government applicant: ema.other-example.gov">ema.other-example.gov</button><button class="dchip" type="button" aria-pressed="false" data-kind="government" data-domain="county.example.us" data-official="county.example.us" aria-label="Government applicant: county.example.us">county.example.us</button><button class="dchip" type="button" aria-pressed="false" data-kind="charity" data-domain="give.relieforg.example" data-official="relieforg.example" aria-label="Relief charity: give.relieforg.example">give.relieforg.example</button><button class="dchip" type="button" aria-pressed="false" data-kind="charity" data-domain="gmail.com" data-official="gmail.com" aria-label="Relief charity: gmail.com">gmail.com</button><button class="dchip" type="button" aria-pressed="false" data-kind="charity" data-domain="pages.dev" data-official="pages.dev" aria-label="Charity registry domain: pages.dev">pages.dev</button></div><p class="dres" id="domainResult" role="status" aria-live="polite">Choose an example domain. A domain that is not approved fails closed.</p></div></div></div>
     <div class="sp" role="tabpanel" id="p-ver-preview" aria-labelledby="s-ver-preview" tabindex="0" hidden><h3>Application Preview</h3><ul class="plain"><li>The applicant also passes standard onboarding and a current OFAC sanctions screening.</li><li>Preview only: nothing is sent or saved.</li></ul><div class="btns"><button class="btn" type="button" disabled aria-disabled="true" data-locked="relief"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Apply for emergency relief (opens at launch)</button></div></div>
    </div>
-   <div class="stack">
-    <div class="gate pre" id="gate-relief" data-gate="relief" data-gate-state="pre-launch"><span class="badge">Pre-Launch Scaffold</span><p>VeriNow has its own dedicated flag, closed by default and separate from vendor, care and healthcare counsel gates. Launch needs Brianne's approval. Mainnet stays off.</p><div class="btns"><button class="btn" type="button" disabled aria-disabled="true" data-locked="relief"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Relief intake</button></div></div>
-    <div class="card"><h3>The only data VeriNow handles</h3><ul class="allowed" aria-label="The only data VeriNow handles"><li>Applicant type, agency or organization name and public-record reference</li><li>Official email domain (the verification result, not a mailbox)</li><li>Relief category and the named vendor's XRPL address</li><li>Plan v8 escrow parameters: amount, <code>DestinationTag</code>, <code>CancelAfter</code>, <code>Condition</code></li></ul></div>
+   <div class="stack" role="tabpanel" id="p-ver-status" aria-labelledby="s-ver-status">
+    <div class="msteps" role="tablist" aria-label="Status steps" data-msteps><button role="tab" type="button" id="e-status-gate" aria-controls="p-status-gate" aria-selected="true" tabindex="0">Gate</button><button role="tab" type="button" id="e-status-data" aria-controls="p-status-data" aria-selected="false" tabindex="-1">Data handled</button></div><div class="estep" role="tabpanel" id="p-status-gate" aria-labelledby="e-status-gate"><div class="gate pre" id="gate-relief" data-gate="relief" data-gate-state="pre-launch"><span class="badge">Pre-Launch Scaffold</span><p>VeriNow has its own dedicated flag, closed by default and separate from vendor, care and healthcare counsel gates. Launch needs Brianne's approval. Mainnet stays off.</p><div class="btns"><button class="btn" type="button" disabled aria-disabled="true" data-locked="relief"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Relief intake</button></div></div>
+    </div><div class="estep" role="tabpanel" id="p-status-data" aria-labelledby="e-status-data"><div class="card"><h3>The only data VeriNow handles</h3><ul class="allowed" aria-label="The only data VeriNow handles"><li>Applicant type, agency or organization name and public-record reference</li><li>Official email domain (the verification result, not a mailbox)</li><li>Relief category and the named vendor's XRPL address</li><li>Plan v8 escrow parameters: amount, <code>DestinationTag</code>, <code>CancelAfter</code>, <code>Condition</code></li></ul></div></div>
    </div>
   </div>
  </section>
 
  <section class="tab" id="tab-safeguards" role="tabpanel" aria-labelledby="t-safeguards" tabindex="-1" hidden>
-  <div class="vhead"><div><p class="eyebrow">Delivery Proof &amp; XRPL Safeguards</p><h2>The rules emergency relief keeps.</h2><p class="lede">These are the same rules every VeriChar need keeps. Figures match xrpl.org.<span class="swipe"> Swipe for all six.</span></p></div></div>
+  <div class="vhead"><div><p class="eyebrow">Delivery Proof &amp; XRPL Safeguards</p><h2>The rules emergency relief keeps.</h2><p class="lede">These are the same rules every VeriChar need keeps. Figures match xrpl.org.</p></div></div>
+  <div class="msteps" role="tablist" aria-label="Safeguard steps" data-msteps><button role="tab" type="button" id="e-sg-custody" aria-controls="p-sg-custody" aria-selected="true" tabindex="0">Custody &amp; fees</button><button role="tab" type="button" id="e-sg-limits" aria-controls="p-sg-limits" aria-selected="false" tabindex="-1">Reserves &amp; limits</button><button role="tab" type="button" id="e-sg-proof" aria-controls="p-sg-proof" aria-selected="false" tabindex="-1">Vault &amp; proof</button></div>
   <div class="sgrid" role="region" aria-label="Six safeguards" tabindex="0">
-   <div class="sg"><h3>Zero custody</h3><p>No one ever holds funds, and VeriChar can never touch funds. Each gift sits in the donor's own escrow on the XRP Ledger until it is finished or cancelled.</p></div>
-   <div class="sg"><h3>0% platform fee</h3><p>VeriChar charges 0%. A conditional <code>EscrowFinish</code> costs ~0.00035 XRP (350 drops: 330 + 10 per 16 bytes of the 32-byte preimage at the 0.00001 XRP base fee), burned by the ledger.</p></div>
-   <div class="sg"><h3>Reserves</h3><p>1 XRP base reserve per account, plus a 0.2 XRP owner reserve per open escrow on the donor's account, freed when the escrow is finished or cancelled.</p></div>
-   <div class="sg"><h3>No release-condition pool, ever</h3><p>Each relief need keeps its own escrow, its own unique non-zero <code>DestinationTag</code> and its own <code>CancelAfter</code>.</p></div>
-   <div class="sg"><h3>Plan v8 off-ledger vault</h3><p>The donor's browser seals the fulfillment: an AES-256-GCM envelope plus 2-of-2 encrypted key halves. It holds data, never funds, and is not an XRPL <code>SingleAssetVault</code> (XLS-65).</p></div>
-   <div class="sg"><h3>Proof before payment</h3><p>Escrow pays only the named vendor, and only after an itemized invoice, a live photo and GPS/photo metadata, and 2-of-2 confirmation by the vendor and the verified applicant through the account vault and one-tap passkey or passcode flow.</p></div>
+   <div class="sggroup estep" role="tabpanel" id="p-sg-custody" aria-labelledby="e-sg-custody">
+    <div class="sg"><h3>Zero custody</h3><p>No one ever holds funds, and VeriChar can never touch funds. Each gift sits in the donor's own escrow on the XRP Ledger until it is finished or cancelled.</p></div>
+    <div class="sg"><h3>0% platform fee</h3><p>VeriChar charges 0%. A conditional <code>EscrowFinish</code> costs ~0.00035 XRP (350 drops: 330 + 10 per 16 bytes of the 32-byte preimage at the 0.00001 XRP base fee), burned by the ledger.</p></div>
+   </div>
+   <div class="sggroup estep" role="tabpanel" id="p-sg-limits" aria-labelledby="e-sg-limits">
+    <div class="sg"><h3>Reserves</h3><p>1 XRP base reserve per account, plus a 0.2 XRP owner reserve per open escrow on the donor's account, freed when the escrow is finished or cancelled.</p></div>
+    <div class="sg"><h3>No release-condition pool, ever</h3><p>Each relief need keeps its own escrow, its own unique non-zero <code>DestinationTag</code> and its own <code>CancelAfter</code>.</p></div>
+   </div>
+   <div class="sggroup estep" role="tabpanel" id="p-sg-proof" aria-labelledby="e-sg-proof">
+    <div class="sg"><h3>Plan v8 off-ledger vault</h3><p>The donor's browser seals the fulfillment: an AES-256-GCM envelope plus 2-of-2 encrypted key halves. It holds data, never funds, and is not an XRPL <code>SingleAssetVault</code> (XLS-65).</p></div>
+    <div class="sg"><h3>Proof before payment</h3><p>Escrow pays only the named vendor, and only after an itemized invoice, a live photo and GPS/photo metadata, and 2-of-2 confirmation by the vendor and the verified applicant through the account vault and one-tap passkey or passcode flow.</p></div>
+   </div>
   </div>
  </section>
 
@@ -347,6 +556,7 @@ section.tab:focus{outline:none}
     });
     var mt = document.getElementById('mt-' + name);
     if (mt && mt.scrollIntoView) mt.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    document.body.classList.toggle('v-overview', name === 'overview');
     if (history.replaceState) history.replaceState(null, '', '#' + name);
     window.scrollTo(0, 0);
     if (focusPanel) document.getElementById('tab-' + name).focus({ preventScroll: true });
@@ -402,6 +612,120 @@ section.tab:focus{outline:none}
   document.getElementById('navClose').addEventListener('click', function () { setDrawer(false); });
   scrim.addEventListener('click', function () { setDrawer(false); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && side.classList.contains('open')) setDrawer(false); });
+
+  // Plain USD amounts: the XRP equivalent shows on hover or keyboard focus (CSS) and toggles on tap.
+  document.addEventListener('click', function (e) {
+    var u = e.target.closest('button.usd');
+    Array.from(document.querySelectorAll('button.usd[aria-expanded="true"]'), function (b) { if (b !== u) b.setAttribute('aria-expanded', 'false'); });
+    if (u) u.setAttribute('aria-expanded', u.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+  });
+
+  // Domain eligibility preview. Mirrors the domain rules in backend/src/verinowVerification.js and
+  // fails closed on anything unknown. Preview only: no network, no storage, no form.
+  var VN_DOMAIN_RE = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+  var VN_FREE = ['gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com', 'aol.com', 'icloud.com', 'me.com', 'proton.me', 'protonmail.com', 'gmx.com', 'mail.com', 'yandex.com', 'zoho.com',
+    'mailinator.com', 'guerrillamail.com', 'guerrillamail.net', 'sharklasers.com', '10minutemail.com', 'tempmail.com', 'temp-mail.org', 'yopmail.com', 'trashmail.com', 'getnada.com', 'dispostable.com', 'maildrop.cc', 'throwawaymail.com', 'fakeinbox.com', 'mintemail.com',
+    'yahoo.co.uk', 'yahoo.ca', 'yahoo.co.in', 'yahoo.com.au', 'yahoo.fr', 'yahoo.de', 'yahoo.es', 'yahoo.it', 'yahoo.co.jp', 'ymail.com', 'rocketmail.com',
+    'hotmail.co.uk', 'outlook.co.uk', 'hotmail.fr', 'hotmail.de', 'hotmail.es', 'hotmail.it', 'outlook.es', 'outlook.fr', 'outlook.de', 'outlook.jp', 'live.co.uk', 'msn.com',
+    'pm.me', 'protonmail.ch', 'tutanota.com', 'tuta.io', 'tuta.com', 'fastmail.com', 'hushmail.com', 'mail.ru', 'yandex.ru', 'gmx.net', 'gmx.de', 'qq.com',
+    '163.com', '126.com', 'aol.co.uk', 'mac.com', 'inbox.com', 'rediffmail.com'];
+  var VN_SHARED = ['co.uk', 'org.uk', 'me.uk', 'ltd.uk', 'plc.uk', 'net.uk', 'ac.uk', 'gov.uk', 'sch.uk',
+    'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au', 'co.nz', 'org.nz', 'net.nz', 'govt.nz', 'co.za', 'org.za', 'co.in', 'net.in', 'org.in',
+    'gov.in', 'nic.in', 'com.br', 'org.br', 'gov.br', 'co.jp', 'or.jp', 'ne.jp', 'go.jp', 'com.mx', 'gob.mx', 'org.mx', 'com.cn', 'com.sg', 'com.tr',
+    'github.io', 'gitlab.io', 'pages.dev', 'web.app', 'firebaseapp.com', 'herokuapp.com', ['net', 'lify.app'].join(''), 'vercel.app', 'wixsite.com', 'wix.com',
+    'wordpress.com', 'blogspot.com', 'squarespace.com', 'weebly.com', 'myshopify.com', 'azurewebsites.net', 'cloudfront.net', 'appspot.com',
+    'googleusercontent.com', 'sharepoint.com', 'sites.google.com', 'godaddysites.com', 'square.site', 'carrd.co', 'notion.site', 'repl.co',
+    'onrender.com', 'fly.dev', 'glitch.me', 'surge.sh', 'neocities.org', 'jimdosite.com', 'webflow.io', 'framer.website', 'typedream.app'];
+  function vnUnder(d, list) { return list.some(function (x) { return d === x || d.slice(-(x.length + 1)) === '.' + x; }); }
+  function vnPlain(d) { return VN_DOMAIN_RE.test(d) && !d.split('.').some(function (l) { return l.indexOf('xn--') === 0; }); }
+  function vnGov(d) { return vnPlain(d) && ((d.slice(-4) === '.gov' && d.length > 4) || (d.slice(-4) === '.mil' && d.length > 4)); }
+  function vnMatch(d, o) { return d === o || d.slice(-(o.length + 1)) === '.' + o; }
+  // Returns { ok, reason } for an email domain, the applicant kind and the official domain from the public record.
+  function checkOfficialDomain(kind, domain, official) {
+    domain = String(domain || '').trim().toLowerCase();
+    official = String(official || '').trim().toLowerCase();
+    if (kind !== 'government' && kind !== 'charity') return { ok: false, reason: 'Unknown applicant type.' };
+    if (!vnPlain(domain)) return { ok: false, reason: 'Not a plain, valid domain.' };
+    if (vnUnder(domain, VN_FREE)) return { ok: false, reason: 'Personal or disposable mailboxes never count as an official email.' };
+    if (kind === 'government') {
+      if (!vnGov(official)) return { ok: false, reason: 'The public record names no official .gov or .mil domain for this agency.' };
+      if (!vnGov(domain)) return { ok: false, reason: 'Government applicants must use an official .gov or .mil domain. .us and other domains fail closed.' };
+      if (!vnMatch(domain, official)) return { ok: false, reason: 'This .gov / .mil domain belongs to a different agency than the one in the public record.' };
+      return { ok: true, reason: 'Official .gov / .mil domain on the agency named in its government directory record.' };
+    }
+    if (!vnPlain(official) || vnUnder(official, VN_FREE) || VN_SHARED.indexOf(official) >= 0) return { ok: false, reason: 'The registry lists no official domain the organization controls alone.' };
+    if (!vnMatch(domain, official)) return { ok: false, reason: 'Not on the official domain listed for this 501(c)(3) in its registry record.' };
+    return { ok: true, reason: 'On the official domain listed for this 501(c)(3) in its registry record.' };
+  }
+  var dres = document.getElementById('domainResult');
+  var dchips = Array.from(document.querySelectorAll('.dchip[data-kind]'));
+  dchips.forEach(function (c) {
+    c.addEventListener('click', function () {
+      dchips.forEach(function (o) { o.setAttribute('aria-pressed', String(o === c)); });
+      var r = checkOfficialDomain(c.getAttribute('data-kind'), c.getAttribute('data-domain'), c.getAttribute('data-official'));
+      dres.className = 'dres ' + (r.ok ? 'ok' : 'no');
+      dres.textContent = '';
+      var b = document.createElement('b');
+      b.textContent = (r.ok ? 'Approved domain: ' : 'Not approved, fails closed: ');
+      dres.appendChild(b);
+      dres.appendChild(document.createTextNode(c.getAttribute('data-domain') + ' \u2014 ' + r.reason + ' Domain check only: the public-record match, mailbox challenge, onboarding and OFAC screening are still required.'));
+    });
+  });
+
+
+  // Phone single-screen layout: side cards are extra sub-views, and Official Email has two steps.
+  // Above 960px the side cards stay beside the content and both email steps show together.
+  var vnPhone = window.matchMedia('(max-width: 960px)');
+  function vnSyncPhone() {
+    var phone = vnPhone.matches;
+    Array.from(document.querySelectorAll('.seg .monly[role=tab]'), function (t) {
+      var panel = document.getElementById(t.getAttribute('aria-controls'));
+      var card = t.closest('.card');
+      var on = t.getAttribute('aria-selected') === 'true';
+      // The sub-view switcher lives inside the card, so the card always stays; only its own panels hide.
+      panel.hidden = phone && !on;
+    });
+    Array.from(document.querySelectorAll('[data-msteps] [role=tab]'), function (t) {
+      var panel = document.getElementById(t.getAttribute('aria-controls'));
+      panel.hidden = phone && t.getAttribute('aria-selected') !== 'true';
+    });
+  }
+  Array.from(document.querySelectorAll('[data-msteps]'), function (list) {
+    function pick(b) {
+      Array.from(list.querySelectorAll('[role=tab]'), function (t) {
+        var on = t === b;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+      });
+      vnSyncPhone();
+    }
+    list.addEventListener('click', function (e) { var b = e.target.closest('[role=tab]'); if (b) pick(b); });
+    arrowNav(list, false, pick);
+  });
+  document.addEventListener('click', function (e) { if (e.target.closest('[data-seg] [role=tab]')) vnSyncPhone(); });
+  document.addEventListener('keydown', function (e) { if (e.target.closest('[data-seg]')) setTimeout(vnSyncPhone, 0); });
+  Array.from(document.querySelectorAll('[data-ovseg]'), function (list) {
+    function pick(b) {
+      Array.from(list.querySelectorAll('[role=tab]'), function (t) {
+        var on = t === b;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+      });
+      vnSyncPhone();
+    }
+    list.addEventListener('click', function (e) { var b = e.target.closest('[role=tab]'); if (b) pick(b); });
+    arrowNav(list, false, pick);
+  });
+  var vnSyncPhone0 = vnSyncPhone;
+  vnSyncPhone = function () {
+    vnSyncPhone0();
+    var phone = vnPhone.matches;
+    Array.from(document.querySelectorAll('[data-ovseg] [role=tab]'), function (t) {
+      document.getElementById(t.getAttribute('aria-controls')).hidden = phone && t.getAttribute('aria-selected') !== 'true';
+    });
+  };
+  if (vnPhone.addEventListener) vnPhone.addEventListener('change', vnSyncPhone); else vnPhone.addListener(vnSyncPhone);
+  vnSyncPhone();
 
   show((location.hash || '').replace('#', ''), false);
 })();

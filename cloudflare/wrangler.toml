@@ -1,6 +1,5 @@
-# PREPARED FOR REVIEW. NOT DEPLOYED.
-# Deploying this Worker, or adding its routes, is a Cloudflare change and needs Brianne's
-# explicit approval. Nothing in this repository deploys it.
+# DEPLOYED on Cloudflare on Dec 17, 2026, with the routes below.
+# Nothing in this repository deploys it automatically.
 #
 # Routes must cover every hostname that serves the site. www.verichar.net currently 301s to
 # verichar.net and keeps the path, so the apex route is the one that matters today.

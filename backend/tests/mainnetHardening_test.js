@@ -17,6 +17,7 @@ const assert = require('node:assert/strict');
 const xrpl = require('xrpl');
 
 const { createApiServer } = require('../src/api');
+const { resolveRequirePostQuantum } = require('../src/config');
 const {
   SECURITY_HEADERS, MAX_JSON_DEPTH, createRateLimiter, createSlidingWindow, jsonNestingDepth,
   assertJsonDepth, JsonDepthError, clientIp, rateLimitHeaders,
@@ -86,7 +87,8 @@ describe('API security headers on every response', () => {
     assert.equal(SECURITY_HEADERS['x-frame-options'], 'DENY');
     assert.equal(SECURITY_HEADERS['referrer-policy'], 'no-referrer');
     assert.equal(SECURITY_HEADERS['permissions-policy'], 'geolocation=(), microphone=(), camera=(), payment=()');
-    assert.equal(SECURITY_HEADERS['content-security-policy'], "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    assert.equal(SECURITY_HEADERS['content-security-policy'], "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    assert.equal(SECURITY_HEADERS['cross-origin-opener-policy'], 'same-origin');
   });
 
   it('success, 404, 405, 401, 403, 400, and 204 preflight responses all carry them', async () => {
@@ -712,5 +714,23 @@ describe('live XRPL Testnet: oracle liveness, signer-list drift, escrow-expiry w
     const payload = buildAlertPayload({ escrowExpiry: r });
     assert.equal(payload.severity, 'warning');
     assert.ok(!JSON.stringify(payload).includes(created.fulfillment));
+  });
+});
+
+describe('Mainnet hardening: REQUIRE_POST_QUANTUM fail-closed config', () => {
+  it('enforces ML-KEM-768 hybrid release keys on Mainnet and allows opt-in on Testnet', () => {
+    assert.equal(resolveRequirePostQuantum({}, 'testnet'), false);
+    assert.equal(resolveRequirePostQuantum({ REQUIRE_POST_QUANTUM: 'true' }, 'testnet'), true);
+    assert.equal(resolveRequirePostQuantum({ REQUIRE_POST_QUANTUM: 'false' }, 'testnet'), false);
+    assert.equal(resolveRequirePostQuantum({ NETWORK: 'mainnet', MAINNET_ENABLED: 'true' }, 'mainnet'), true);
+    assert.equal(resolveRequirePostQuantum({ NETWORK: 'mainnet', MAINNET_ENABLED: 'true', REQUIRE_POST_QUANTUM: 'true' }, 'mainnet'), true);
+    assert.throws(
+      () => resolveRequirePostQuantum({ NETWORK: 'mainnet', MAINNET_ENABLED: 'true', REQUIRE_POST_QUANTUM: 'false' }, 'mainnet'),
+      /cannot be disabled on Mainnet/
+    );
+    assert.throws(
+      () => resolveRequirePostQuantum({ REQUIRE_POST_QUANTUM: 'yes' }, 'testnet'),
+      /must be "true" or "false"/
+    );
   });
 });
