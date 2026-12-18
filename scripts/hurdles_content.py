@@ -66,7 +66,7 @@ SECTIONS = [
 Each statement is tied to one escrow, expires within 24 hours, and cannot be reused. If the two confirmations disagree, or never arrive, nothing is released and the donor's money returns after the escrow's expiry date. Each step leaves a hash-only record on the public ledger.
 
 Human trust does not disappear. It shrinks: from "trust the charity with the whole gift" to "two separate parties would have to collude, and leave a public trail, to push a false delivery through.\"""",
-    "open": "A valid signature proves who signed what. It does not prove the signer told the truth. Production oracle operators are not yet chosen (see \"Who are the oracles?\" below), and invoice and delivery verification against real vendors is not live.",
+    "open": "A valid signature proves who signed what. It does not prove the signer told the truth. Production oracle operators are not yet chosen (see \"How does VeriChar's own oracle work?\" below), and invoice and delivery verification against real vendors is not live.",
     "sources": ["{{wp}}", "{{doc:ARCHITECTURAL_STATEMENT.md}}", "{{doc:MAINNET_READINESS.md}}"],
    },
    {
@@ -243,7 +243,7 @@ The tradeoff is that while an escrow is open, the money is committed. Nobody, in
    },
    {
     "id": "who-are-the-oracles",
-    "q": "Who are the oracles, and what if they collude or get hacked?",
+    "q": "How does VeriChar's own oracle work, and what if the vendor or charity colludes or gets hacked?",
     "concern": "If the two parties that confirm delivery are compromised or secretly aligned, the safeguard fails.",
     "status": "designed",
     "answer": """Under Plan v8 the two parties who confirm a delivery are the people closest to it: the vendor who delivers and the charity that receives. There is no shared release account and no release-condition pool. Each need keeps its own escrow, gift tag (`DestinationTag`), and refund date (`CancelAfter`). The donor's own browser creates each gift's release condition and seals the fulfillment automatically into the vault, and the key that opens it is split in two (2-of-2): one half for the need's vendor, one half for the charity. VeriChar never holds a fulfillment, a readable key half, or any funds.

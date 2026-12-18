@@ -44,7 +44,7 @@ Anyone who looks hard at charity on a blockchain asks the same questions. This p
 | [Does VeriChar collect fingerprints or Face ID data when charities and vendors confirm?](#passkeys-and-biometrics) | Addressed by design |
 | [What happens if the vendor never delivers, or fakes it?](#vendor-never-delivers) | Addressed by design |
 | [Can donated money get stuck?](#funds-stuck) | Addressed by design |
-| [Who are the oracles, and what if they collude or get hacked?](#who-are-the-oracles) | Addressed by design |
+| [How does VeriChar's own oracle work, and what if the vendor or charity colludes or gets hacked?](#who-are-the-oracles) | Addressed by design |
 | [What if XRP's price moves while the money is locked?](#price-volatility) | Path defined, waiting on an external party |
 | [Are small gifts practical?](#minimum-gift) | Open design question |
 | [What does VeriChar cost, and how does it make money?](#business-model) | Addressed by design |
@@ -73,7 +73,7 @@ Each statement is tied to one escrow, expires within 24 hours, and cannot be reu
 
 Human trust does not disappear. It shrinks: from "trust the charity with the whole gift" to "two separate parties would have to collude, and leave a public trail, to push a false delivery through."
 
-**What is still open.** A valid signature proves who signed what. It does not prove the signer told the truth. Production oracle operators are not yet chosen (see "Who are the oracles?" below), and invoice and delivery verification against real vendors is not live.
+**What is still open.** A valid signature proves who signed what. It does not prove the signer told the truth. Production oracle operators are not yet chosen (see "How does VeriChar's own oracle work?" below), and invoice and delivery verification against real vendors is not live.
 
 *Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Architectural Statement](ARCHITECTURAL_STATEMENT.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
 
@@ -298,7 +298,7 @@ The tradeoff is that while an escrow is open, the money is committed. Nobody, in
 *Where to check:* [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
 
 <a id="who-are-the-oracles"></a>
-### Who are the oracles, and what if they collude or get hacked?
+### How does VeriChar's own oracle work, and what if the vendor or charity colludes or gets hacked?
 
 **Status: Addressed by design.**
 

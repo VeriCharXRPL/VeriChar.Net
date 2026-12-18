@@ -106,7 +106,7 @@ describe('vendor verification: Tier 1 oracle_integrated', () => {
     }
   });
 
-  it('authorizes release with both registered oracles and returns an unsigned EscrowFinish', () => {
+  it('authorizes release with both registered oracle keys and returns an unsigned EscrowFinish', () => {
     const result = gate('oracle_integrated', { attestations: bothAttestations() });
     assert.equal(result.release_authorized, true, result.reason);
     const tx = result.unsigned_escrow_finish;
