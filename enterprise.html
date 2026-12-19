@@ -2657,18 +2657,23 @@ details.guidebox[open]{padding-bottom:12px}
 
   // ---------- API ----------
   // Enterprise accounts need a passcode + 2-step session (Account & Privacy Settings) for the live
-  // API actions once enforcement is on. Only the opaque 30-minute token is read (sessionStorage).
+  // API actions once enforcement is on. The session token lives in an HttpOnly cookie on the API (sessionStorage: expiry only).
   function accountSession() {
-    try { const s = JSON.parse(sessionStorage.getItem('verichar.accountSession.v1') || 'null'); if (s && typeof s.token === 'string' && Date.parse(s.expiresAt) > Date.now()) return s.token; } catch (e) { /* none */ }
+    try {
+      const s = JSON.parse(sessionStorage.getItem('verichar.accountSession.v1') || 'null');
+      if (s && Date.parse(s.expiresAt) > Date.now()) {
+        if (s.token !== undefined) sessionStorage.setItem('verichar.accountSession.v1', JSON.stringify({ expiresAt: s.expiresAt }));
+        return s.expiresAt;
+      }
+    } catch (e) { /* none */ }
     return null;
   }
   const ACCOUNT_GATE = { account_security_required: 1, second_factor_required: 1, account_mismatch: 1 };
   async function fetchJson(path, opts) {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
     try {
-      const o = Object.assign({ signal: ctl.signal, headers: { accept: 'application/json' } }, opts || {});
-      const acct = accountSession();
-      if (acct && o.method === 'POST') o.headers = Object.assign({}, o.headers, { 'x-verichar-account-session': acct });
+      const o = Object.assign({ signal: ctl.signal, credentials: 'include', headers: { accept: 'application/json' } }, opts || {});
+      if (o.method && o.method !== 'GET' && o.method !== 'HEAD') o.headers = Object.assign({}, o.headers, { 'x-verichar-csrf': '1' });
       const res = await fetch(API + path, o);
       const body = await res.json().catch(() => null);
       return { ok: res.ok, status: res.status, body };
@@ -2681,7 +2686,7 @@ details.guidebox[open]{padding-bottom:12px}
     if (!acct) return { ok: false, status: 401, error: 'account_session_required' };
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
     try {
-      const res = await fetch(`${API}${path}?${new URLSearchParams(params).toString()}`, { signal: ctl.signal, headers: { accept: accept || 'application/json', 'x-verichar-account-session': acct } });
+      const res = await fetch(`${API}${path}?${new URLSearchParams(params).toString()}`, { signal: ctl.signal, credentials: 'include', headers: { accept: accept || 'application/json' } });
       const text = await res.text();
       let body = null;
       if (/json/.test(res.headers.get('content-type') || '')) { try { body = JSON.parse(text); } catch (e) { body = null; } }

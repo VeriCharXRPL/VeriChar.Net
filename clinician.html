@@ -720,19 +720,24 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
   }
   // ---------- account session (Account & Privacy Settings, /account) ----------
   function accountSessionInfo() {
-    try { const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); if (s && typeof s.token === 'string' && Date.parse(s.expiresAt) > Date.now()) return s; } catch (e) { /* none */ }
+    try {
+      const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+      if (s && Date.parse(s.expiresAt) > Date.now()) {
+        if (s.token !== undefined) sessionStorage.setItem(SESSION_KEY, JSON.stringify({ expiresAt: s.expiresAt }));
+        return { expiresAt: s.expiresAt };
+      }
+    } catch (e) { /* none */ }
     return null;
   }
   const minutesLeft = (iso) => Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 60000));
-  async function req(path, { method = 'GET', body, bearer } = {}) {
-    const s = accountSessionInfo();
+  async function req(path, { method = 'GET', body } = {}) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     const headers = { accept: 'application/json' };
+    if (method !== 'GET' && method !== 'HEAD') headers['x-verichar-csrf'] = '1';
     if (body !== undefined) headers['content-type'] = 'application/json';
-    if (s) { if (bearer) headers.authorization = 'Bearer ' + s.token; else headers['x-verichar-account-session'] = s.token; }
     try {
-      const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'omit' });
+      const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
