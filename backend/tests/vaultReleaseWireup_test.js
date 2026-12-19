@@ -93,7 +93,7 @@ for (const [file, id, role] of [['charity.html', 'vc-charity', 'charity'], ['ven
       assert.match(script, /id="vaultLockNow">Lock now</);
       assert.match(script, /addEventListener\('pagehide'/);
       assert.doesNotMatch(script, /(localStorage|sessionStorage)\.setItem\([^)]*(vault|payload|privateKey)/i, 'the opened vault is never stored');
-      assert.match(script, /credentials: 'omit'/);
+      assert.match(script, /credentials: 'include'/);
     });
     it('opens release keys from the vault by registered keyId and keeps older device-bound gifts releasable', () => {
       assert.match(script, /Vault\.releaseKeyFor\(vaultOpen\.payload, keyId\)/);

@@ -98,7 +98,8 @@ describe('vendor.html: every delivery proof carries a fresh server-side check', 
     assert.equal(body[1], '{ evidence, deliveredAt: when.toISOString(), location: locationBody }', 'no passcode, key, PRF output or biometric data in the proof');
   });
   it('the proof is sent with the account session and handles 403 step_up_required with one re-check', () => {
-    assert.match(fnSource(vendor, 'api'), /'x-verichar-account-session': acct/);
+    assert.match(fnSource(vendor, 'api'), /credentials: 'include'/);
+    assert.match(fnSource(vendor, 'api'), /x-verichar-csrf/);
     const h = signProofHandler();
     assert.ok(h.indexOf('freshVaultUnlock()') < h.indexOf("/proofs"), 'unlock before sending');
     assert.match(h, /step_up_required[\s\S]*reCheck\(\$\('#proofStep'\), ERRORS\.step_up_required\)/);
