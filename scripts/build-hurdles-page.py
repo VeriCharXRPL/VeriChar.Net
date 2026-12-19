@@ -22,7 +22,7 @@ WP_MD = f"verichar-whitepaper-v{WP_VERSION}.md"
 
 # Documents the static site publishes (see scripts/publish-static-site.sh); anything else links to GitHub.
 PUBLISHED = {"ARCHITECTURAL_STATEMENT.md", "MAINNET_READINESS.md", "DONATION_RAILS.md", "SECURITY_AUDIT_SCOPE.md",
-             "PRIVACY_DATA_MAP.md", "LEGAL_AND_AUDIT_BRIEFING.md", "KEY_CEREMONY_PROTOCOL.md",
+             "PRIVACY_DATA_MAP.md", "KEY_CEREMONY_PROTOCOL.md",
              "INCIDENT_RESPONSE_RUNBOOK.md"}
 LABELS = {
     "ARCHITECTURAL_STATEMENT.md": "Architectural Statement",
@@ -51,6 +51,9 @@ def source_link(tok, target):
         return ("Enterprise analytics portal", "/enterprise" if target == "html" else SITE + "/enterprise")
     if target == "html":
         url = ("/" + name) if name in PUBLISHED else GH + name
+    elif name == "LEGAL_AND_AUDIT_BRIEFING.md":
+        # No longer published on verichar.net; the Markdown twin links to the GitHub copy.
+        url = GH + name
     else:
         url = name
     return (LABELS[name], url)
