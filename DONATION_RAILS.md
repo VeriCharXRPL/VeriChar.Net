@@ -44,7 +44,7 @@ VeriChar's `buildXamanEscrowPayload` and `POST /v1/networks/testnet/xaman/escrow
 
 Any field named like a seed, secret, private key, mnemonic, secret numbers, preimage, fulfillment, or API secret is rejected with `400 secret_fields_not_accepted`, even when nested. VeriChar-controlled addresses (`VERICHAR_CONTROLLED_ADDRESSES_JSON`) can never own or receive a donor escrow.
 
-To send these payloads to Xaman, an app needs an Xaman API key and secret held server-side. Those are app credentials, not wallet secrets. Until `XAMAN_API_KEY` is configured, the route reports `xaman_api_status: "adapter_ready_unconfigured"` and VeriChar posts nothing to Xaman.
+To send these payloads to Xaman, an app needs a Xaman API key and secret held server-side. Those are app credentials, not wallet secrets. When `XAMAN_API_KEY` is not configured, the route reports `xaman_api_status: "adapter_ready_unconfigured"` and VeriChar posts nothing to Xaman; on VeriChar's live Testnet deployment, Xaman signing is configured and active.
 
 ## 2. Funding: MoonPay and Coinbase Onramp
 
