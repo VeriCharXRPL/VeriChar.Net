@@ -106,8 +106,9 @@ describe('vendor hub wiring', () => {
     assert.match(v, /\/v1\/vendor\/analytics/);
     assert.match(v, /\/v1\/vendor\/shipments/);
     assert.match(v, /\/v1\/vendor\/profile/);
-    assert.match(v, /x-verichar-account-session/i);
-    assert.match(fnSource(v, 'vapi'), /x-verichar-account-session/i);
+    assert.match(v, /credentials: 'include'/);
+    assert.match(fnSource(v, 'vapi'), /credentials: 'include'/);
+    assert.match(fnSource(v, 'vapi'), /x-verichar-csrf/);
   });
   it('a carrier scan never pays out by itself', () => {
     assert.match(v, /never pays out by itself/);

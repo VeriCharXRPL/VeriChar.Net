@@ -1004,9 +1004,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
 <!-- QR codes for your charity page are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
-<script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
+<script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-bf3NUBeEmxYRz6iU9AZljwx2pyCEXM5HUnWC0JnFu4HP0w4Nm7yd3jEgLVwCdil9"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-DnNEiKH4Bto+uvIGhsGJIQzLiqiXwItJgKYRv9ugyycv+hoOpcTRCbTJOI1k0YqE"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-T15qFFcEv8RkmYAnuQLpczozhr6Lyxgn4R2sqnZPOJ6dWUg1haQczK4NMys43v7S"></script>
 <script id="vc-charity">
 (function () {
   'use strict';
@@ -1202,22 +1202,27 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   // Account & Privacy Settings (/account): passcode + 2-step verification session for this tab.
   // Mandatory for sensitive actions when the API enforces it (ACCOUNT_SECURITY_ENFORCED).
-  // Only an opaque, 30-minute session token is kept (sessionStorage, this tab only).
+  // The 30-minute session token lives in an HttpOnly cookie on the API; sessionStorage keeps only non-secret expiry metadata.
   function accountSessionInfo() {
-    try { const s = JSON.parse(sessionStorage.getItem('verichar.accountSession.v1') || 'null'); if (s && typeof s.token === 'string' && Date.parse(s.expiresAt) > Date.now()) return s; } catch (e) { /* none */ }
+    try {
+      const s = JSON.parse(sessionStorage.getItem('verichar.accountSession.v1') || 'null');
+      if (s && Date.parse(s.expiresAt) > Date.now()) {
+        if (s.token !== undefined) sessionStorage.setItem('verichar.accountSession.v1', JSON.stringify({ expiresAt: s.expiresAt }));
+        return { expiresAt: s.expiresAt };
+      }
+    } catch (e) { /* none */ }
     return null;
   }
-  const accountSessionToken = () => { const s = accountSessionInfo(); return s ? s.token : null; };
+  const accountSessionToken = () => accountSessionInfo();
   async function api(path, { method = 'GET', body, auth = false } = {}) {
     const headers = { accept: 'application/json' };
-    const acct = auth ? accountSessionToken() : null;
-    if (acct) headers['x-verichar-account-session'] = acct;
+    if (method !== 'GET' && method !== 'HEAD') headers['x-verichar-csrf'] = '1';
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (auth && session) headers.authorization = 'Bearer ' + session.token;
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 15000);
     try {
-      const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+      const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       if (auth && res.status === 401) { saveSession(null); render(); }
@@ -2062,7 +2067,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const s = accountSessionInfo();
     if (!s) return { ok: false, status: 401, body: { error: 'account_session_required' } };
     try {
-      const res = await fetch(API + path, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + s.token }, body: JSON.stringify(body), credentials: 'omit' });
+      const res = await fetch(API + path, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', 'x-verichar-csrf': '1' }, body: JSON.stringify(body), credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
@@ -2326,7 +2331,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
-      const res = await fetch(API + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + s.token }, signal: ctl.signal, credentials: 'omit' });
+      const res = await fetch(API + path, { headers: { accept: 'application/json' }, signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
@@ -2337,6 +2342,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   const isVaultOpen = () => Boolean(vaultOpen && Date.parse(vaultOpen.until) > Date.now());
   const VAULT_ENDED = 'Your 30-minute account session ended, so release unlock turned off. Sign in again at Account & Privacy Settings to continue.';
   function lockVault(note, { quiet = false } = {}) {
+    if (vaultOpen && vaultOpen.payload && Vault && Vault.wipePayload) Vault.wipePayload(vaultOpen.payload);
     vaultOpen = null; // drop the only reference to the opened vault
     clearTimeout(vaultLockTimer); clearInterval(vaultTickTimer);
     vaultLockTimer = null; vaultTickTimer = null;

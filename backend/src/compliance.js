@@ -89,6 +89,8 @@ function mainnetBootEnvProblems(env = process.env) {
   const problems = [];
   const keyProblem = applicationDataKeyProblem(env.APPLICATION_DATA_KEY);
   if (keyProblem) problems.push('APPLICATION_DATA_KEY ' + keyProblem);
+  const pepperProblem = applicationDataKeyProblem(env.VAULT_VERIFIER_PEPPER);
+  if (pepperProblem) problems.push('VAULT_VERIFIER_PEPPER ' + pepperProblem);
 
   const databaseUrl = text('DATABASE_URL');
   if (databaseUrl === '') problems.push('DATABASE_URL is not set');

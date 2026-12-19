@@ -5,6 +5,7 @@
  * charity and vendor browsers and Node share (same bytes everywhere; pinned with SRI in the
  * pages). It contains only audited, pinned @noble primitives:
  *   - ml_kem768        NIST FIPS 203 ML-KEM-768 (@noble/post-quantum, pinned in package.json)
+ *   - argon2id         RFC 9106 memory-hard KDF (@noble/hashes) for zero-knowledge vault passcodes
  *   - secp256k1, ed25519, sha512, ripemd160  (@noble/curves + @noble/hashes, the exact copies
  *     xrpl.js / ripple-keypairs use) so a browser can check an XRPL account signature on a
  *     release-key statement without trusting the VeriChar API (H2).
@@ -26,6 +27,7 @@ const ENTRY = [
   "export { ed25519 } from '@noble/curves/ed25519';",
   "export { sha512 } from '@noble/hashes/sha512';",
   "export { ripemd160 } from '@noble/hashes/ripemd160';",
+  "export { argon2id, argon2idAsync } from '@noble/hashes/argon2';",
 ].join('\n');
 
 async function build() {

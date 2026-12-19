@@ -50,6 +50,11 @@ const b64uLen = (n) => Math.floor(n / 3) * 4 + [0, 2, 3][n % 3];
 
 const PBKDF2_MIN_ITERATIONS = 600_000;
 const PBKDF2_MAX_ITERATIONS = 10_000_000;
+const ARGON2ID_MIN_MEMORY_KIB = 19_456;
+const ARGON2ID_MAX_MEMORY_KIB = 262_144;
+const ARGON2ID_MIN_ITERATIONS = 2;
+const ARGON2ID_MAX_ITERATIONS = 10;
+const ARGON2ID_MAX_PARALLELISM = 4;
 const OTP_TTL_MS = 10 * 60_000;
 const OTP_MAX_ATTEMPTS = 5;
 const TOTP_STEP_SECONDS = 30;
@@ -67,7 +72,7 @@ const MAX_VAULT_CIPHERTEXT_CHARS = 9000;
  * passcodes, private or secret keys, seeds, vault keys, PRF outputs, and biometric data or
  * WebAuthn attestation/assertion internals.
  */
-const FORBIDDEN_FIELD = /^(passcode|password|passphrase|pin|newpasscode|oldpasscode|currentpasscode|privatekey|private_key|privatekeyjwk|secretkey|secret_key|seed|mnemonic|d|dek|vaultkey|kek|wrappingkey|prfoutput|prfresult|prfsecret|plaintext|mlkemseed|mlkem768seed|biometric.*|.*biometric|fingerprinttemplate|fingerprintimage|faceid|facetemplate|faceimage|template|attestationobject|attestation|clientdatajson|authenticatordata|userhandle)$/i;
+const FORBIDDEN_FIELD = /^(passcode|password|passphrase|pin|newpasscode|oldpasscode|currentpasscode|privatekey|private_key|privatekeyjwk|secretkey|secret_key|seed|mnemonic|d|dek|vaultkey|kek|wrappingkey|prfoutput|prfresult|prfsecret|plaintext|mlkemseed|mlkem768seed|recoverykey|recovery_key|recoverysecret|recovery_secret|recovery-key|recoverykit|recovery_kit|recoveryphrase|recovery_phrase|biometric.*|.*biometric|fingerprinttemplate|fingerprintimage|faceid|facetemplate|faceimage|template|attestationobject|attestation|clientdatajson|authenticatordata|userhandle)$/i;
 
 class AccountSecurityError extends Error {
   constructor(code, status = 400) {
@@ -120,8 +125,19 @@ function normalizeAddress(address) {
   return address;
 }
 
-/** Client KDF parameters for the passcode (public; the salt is random per account). */
+/** Client KDF parameters for the passcode (public; the salt is random per account). Supports Argon2id (default) and legacy PBKDF2-SHA-256. */
 function validateKdf(kdf) {
+  if (!kdf || typeof kdf !== 'object' || Array.isArray(kdf)) throw new AccountSecurityError('invalid_kdf');
+  if (kdf.alg === 'Argon2id') {
+    if (!exactKeys(kdf, ['alg', 'v', 'm', 't', 'p', 'salt', 'hkdf'])) throw new AccountSecurityError('invalid_kdf');
+    if (kdf.v !== 19 || kdf.hkdf !== 'HKDF-SHA-256') throw new AccountSecurityError('invalid_kdf');
+    const okMem = Number.isInteger(kdf.m) && kdf.m >= ARGON2ID_MIN_MEMORY_KIB && kdf.m <= ARGON2ID_MAX_MEMORY_KIB;
+    const okTime = Number.isInteger(kdf.t) && ((kdf.t >= ARGON2ID_MIN_ITERATIONS && kdf.t <= ARGON2ID_MAX_ITERATIONS) || (kdf.m >= 47_104 && kdf.t >= 1 && kdf.t <= ARGON2ID_MAX_ITERATIONS));
+    const okPar = Number.isInteger(kdf.p) && kdf.p >= 1 && kdf.p <= ARGON2ID_MAX_PARALLELISM;
+    if (!okMem || !okTime || !okPar) throw new AccountSecurityError('kdf_too_weak');
+    if (!isB64u(kdf.salt, 16)) throw new AccountSecurityError('invalid_kdf');
+    return { alg: 'Argon2id', v: 19, m: kdf.m, t: kdf.t, p: kdf.p, hkdf: 'HKDF-SHA-256', salt: kdf.salt };
+  }
   if (!exactKeys(kdf, ['alg', 'hash', 'iterations', 'salt', 'hkdf'])) throw new AccountSecurityError('invalid_kdf');
   if (kdf.alg !== 'PBKDF2' || kdf.hash !== 'SHA-256' || kdf.hkdf !== 'HKDF-SHA-256') throw new AccountSecurityError('invalid_kdf');
   if (!Number.isInteger(kdf.iterations) || kdf.iterations < PBKDF2_MIN_ITERATIONS || kdf.iterations > PBKDF2_MAX_ITERATIONS) throw new AccountSecurityError('kdf_too_weak');
@@ -153,9 +169,13 @@ function validateVaultRecord(record) {
   if (!isB64u(record.iv, 12) || !isB64u(record.tag, 16)) bad('iv');
   if (!isB64uRange(record.ciphertext, 22, MAX_VAULT_CIPHERTEXT_CHARS)) bad('ciphertext');
   try { validateKdf(record.kdf); } catch { bad('kdf'); }
-  if (!Array.isArray(record.slots) || record.slots.length < 1 || record.slots.length > 1 + MAX_PRF_SLOTS) bad('slots');
+  if (!Array.isArray(record.slots) || record.slots.length < 1 || record.slots.length > 2 + MAX_PRF_SLOTS) bad('slots');
   const passcodeSlots = record.slots.filter((s) => s && s.kind === 'passcode');
   if (passcodeSlots.length !== 1) bad('passcode_slot_required');
+  const recoverySlots = record.slots.filter((s) => s && s.kind === 'recovery');
+  if (recoverySlots.length > 1) bad('duplicate_recovery_slot');
+  const prfSlots = record.slots.filter((s) => s && s.kind === 'webauthn_prf');
+  if (prfSlots.length > MAX_PRF_SLOTS) bad('too_many_prf_slots');
   const credentialIds = new Set();
   for (const slot of record.slots) {
     if (!slot || typeof slot !== 'object') bad('slot');
@@ -169,6 +189,11 @@ function validateVaultRecord(record) {
       if (slot.createdAt !== undefined && (typeof slot.createdAt !== 'string' || !ISO_RE.test(slot.createdAt))) bad('prf_slot');
       if (credentialIds.has(slot.credentialId)) bad('duplicate_credential');
       credentialIds.add(slot.credentialId);
+    } else if (slot.kind === 'recovery') {
+      if (!exactKeys(slot, ['kind', 'id', 'recoverySalt', 'iv', 'wrappedDek', 'tag'], ['createdAt'])) bad('recovery_slot');
+      if (typeof slot.id !== 'string' || !/^[0-9a-f]{16}$/.test(slot.id)) bad('recovery_slot');
+      if (!isB64u(slot.recoverySalt, 16)) bad('recovery_slot');
+      if (slot.createdAt !== undefined && (typeof slot.createdAt !== 'string' || !ISO_RE.test(slot.createdAt))) bad('recovery_slot');
     } else bad('slot_kind');
     if (!isB64u(slot.iv, 12) || !isB64u(slot.wrappedDek, 32) || !isB64u(slot.tag, 16)) bad('slot_wrap');
   }
@@ -183,23 +208,78 @@ function validateVaultRecord(record) {
 
 // ---------- passcode verifier ----------
 const SCRYPT_MAXMEM = 256 * 1024 * 1024;
-/** Async: resolves to 'scrypt$N$r$p$salt$hash' (only this is stored, never the verifier). */
-async function hashVerifier(authVerifier) {
+const VERIFIER_PEPPER_LABEL = 'verichar/verifier-pepper/v1\u0000';
+
+/**
+ * Resolve optional server-side verifier pepper (VAULT_VERIFIER_PEPPER, 32 bytes as 64 hex chars,
+ * stored outside Postgres so a database dump alone cannot be offline brute-forced).
+ * Returns Buffer when configured, null when unset; throws 500 if set to a malformed value.
+ */
+function resolveVerifierPepper(pepper) {
+  const raw = pepper !== undefined ? pepper : process.env.VAULT_VERIFIER_PEPPER;
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (Buffer.isBuffer(raw)) {
+    if (raw.length !== 32) throw new AccountSecurityError('invalid_verifier_pepper', 500);
+    return raw;
+  }
+  if (typeof raw !== 'string' || !/^[0-9a-fA-F]{64}$/.test(raw.trim())) {
+    throw new AccountSecurityError('invalid_verifier_pepper', 500);
+  }
+  return Buffer.from(raw.trim(), 'hex');
+}
+function pepperVerifierBytes(authVerifier, pepperBuf) {
+  return createHmac('sha256', pepperBuf)
+    .update(VERIFIER_PEPPER_LABEL, 'utf8')
+    .update(Buffer.from(authVerifier, 'base64url'))
+    .digest();
+}
+
+/**
+ * Async: resolves to 'scrypt-peppered$v1$N$r$p$salt$hash' when VAULT_VERIFIER_PEPPER is configured,
+ * or 'scrypt$N$r$p$salt$hash' when unconfigured (Testnet/local dev). Never stores the raw verifier.
+ */
+async function hashVerifier(authVerifier, { pepper } = {}) {
+  const valid = validateAuthVerifier(authVerifier);
+  const pepperBuf = resolveVerifierPepper(pepper);
   const salt = randomBytes(16);
-  const hash = await scryptAsync(Buffer.from(validateAuthVerifier(authVerifier), 'base64url'), salt, SCRYPT.keyLen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, maxmem: SCRYPT_MAXMEM });
+  const input = pepperBuf ? pepperVerifierBytes(valid, pepperBuf) : Buffer.from(valid, 'base64url');
+  const hash = await scryptAsync(input, salt, SCRYPT.keyLen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, maxmem: SCRYPT_MAXMEM });
+  if (pepperBuf) {
+    return ['scrypt-peppered', 'v1', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('hex'), hash.toString('hex')].join('$');
+  }
   return ['scrypt', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('hex'), hash.toString('hex')].join('$');
 }
-/** Async, constant-time compare. Parameters come from our own stored hash, bounded anyway. */
-async function verifierMatches(authVerifier, stored) {
-  if (typeof stored !== 'string') return false;
+/** Async, constant-time compare. Supports both peppered ('scrypt-peppered$v1$...') and legacy ('scrypt$...') hashes. */
+async function verifierMatches(authVerifier, stored, { pepper } = {}) {
+  if (typeof stored !== 'string' || !isB64u(authVerifier, 32)) return false;
   const parts = stored.split('$');
-  if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
-  const [N, r, p] = parts.slice(1, 4).map(Number);
+  let peppered = false;
+  let nIdx = 1;
+  if (parts.length === 7 && parts[0] === 'scrypt-peppered' && parts[1] === 'v1') {
+    peppered = true;
+    nIdx = 2;
+  } else if (parts.length !== 6 || parts[0] !== 'scrypt') {
+    return false;
+  }
+  const [N, r, p] = parts.slice(nIdx, nIdx + 3).map(Number);
   if (!Number.isInteger(N) || N < 2 || N > 1 << 20 || !Number.isInteger(r) || r < 1 || r > 16 || !Number.isInteger(p) || p < 1 || p > 4) return false;
-  if (!isB64u(authVerifier, 32)) return false;
-  const expected = Buffer.from(parts[5], 'hex');
-  const got = await scryptAsync(Buffer.from(authVerifier, 'base64url'), Buffer.from(parts[4], 'hex'), expected.length, { N, r, p, maxmem: SCRYPT_MAXMEM });
+  let input;
+  if (peppered) {
+    const pepperBuf = resolveVerifierPepper(pepper);
+    if (!pepperBuf) return false; // fail closed: cannot verify a peppered hash without the server pepper
+    input = pepperVerifierBytes(authVerifier, pepperBuf);
+  } else {
+    input = Buffer.from(authVerifier, 'base64url');
+  }
+  const saltHex = parts[nIdx + 3];
+  const hashHex = parts[nIdx + 4];
+  const expected = Buffer.from(hashHex, 'hex');
+  const got = await scryptAsync(input, Buffer.from(saltHex, 'hex'), expected.length, { N, r, p, maxmem: SCRYPT_MAXMEM });
   return got.length === expected.length && timingSafeEqual(got, expected);
+}
+/** True when a server pepper is configured and the stored verifier is still the legacy unpeppered format. */
+function verifierNeedsPepperUpgrade(stored, { pepper } = {}) {
+  return typeof stored === 'string' && stored.startsWith('scrypt$') && resolveVerifierPepper(pepper) !== null;
 }
 
 // ---------- at-rest encryption of second-factor secrets ----------
@@ -376,7 +456,7 @@ module.exports = {
   ACCOUNT_ROLES, GATED_ROLES, secondFactorRequired, SECOND_FACTORS, FORBIDDEN_FIELD, PBKDF2_MIN_ITERATIONS, OTP_TTL_MS, OTP_MAX_ATTEMPTS, TOTP_STEP_SECONDS,
   RECOVERY_CODE_COUNT, PASSCODE_MAX_FAILURES, PASSCODE_LOCK_MS, MAX_PRF_SLOTS,
   AccountSecurityError, findForbiddenFields, assertZeroKnowledgeBody, normalizeRole, normalizeAddress, validateKdf,
-  validateAuthVerifier, validateVaultRecord, hashVerifier, verifierMatches, deriveAccountSecurityKey, sealSecret, openSecret,
+  ARGON2ID_MIN_MEMORY_KIB, ARGON2ID_MIN_ITERATIONS, validateAuthVerifier, validateVaultRecord, resolveVerifierPepper, hashVerifier, verifierMatches, verifierNeedsPepperUpgrade, deriveAccountSecurityKey, sealSecret, openSecret,
   keyedHash, safeEqualHex, base32Encode, base32Decode, generateTotpSecret, hotp, totpStep, totpCode, verifyTotp, otpauthUri,
   generateOtp, generateRecoveryCodes, normalizeRecoveryCode, normalizeEmailAddress, normalizePhone, maskEmail, maskPhone,
   createSmsSender,

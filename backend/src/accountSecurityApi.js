@@ -76,8 +76,8 @@
  * STEP_UP_TTL_MS (the page asks for slide-to-confirm, then a device unlock and a passcode /
  * code re-check: POST /v1/account/passcode/verify or /v1/account/2fa/verify on a full
  * session). Anything older is refused with 403 step_up_required.
- * Sessions are Bearer tokens the browser keeps in sessionStorage (this tab only, cleared when
- * the tab closes; never localStorage), with a 30-minute lifetime; only
+ * Browser sessions travel in a host-only HttpOnly cookie (__Host-vc_account_session on HTTPS;
+ * sessionStorage keeps only non-secret expiry metadata); API/mobile keep the Bearer token. 30-minute lifetime; only
  * their SHA-256 is stored. Other routes (charity portal key registration and charity half,
  * Xaman key registration) take the same token in the X-VeriChar-Account-Session header when
  * ACCOUNT_SECURITY_ENFORCED=true (requireFullSession below).
@@ -144,6 +144,7 @@ function createAccountSecurityRoutes({
   // WebAuthn relying party: { rpId, origins, allowLocalhost }. Default: rpId = domain, origins https://domain and
   // https://www.domain. localhost only when allowLocalhost and neither production nor Mainnet. Invalid: 503.
   webauthn = null,
+  corsOrigins = [],
 }) {
   const limiter = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
   const secretKey = () => sec.deriveAccountSecurityKey(applicationDataKey);
@@ -196,11 +197,110 @@ function createAccountSecurityRoutes({
     } catch { console.error('Mobile push device revocation failed.'); }
   }
 
-  // ---------- sessions ----------
+  // ---------- sessions (HttpOnly cookie + Bearer / X-VeriChar-Account-Session fallback) ----------
+  const HOST_SESSION_COOKIE_NAME = '__Host-vc_account_session';
+  const DEV_SESSION_COOKIE_NAME = 'vc_account_session';
+  const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+  function isSecureRequest(request) {
+    if (production) return true;
+    const proto = String((request && request.headers && request.headers['x-forwarded-proto']) || '').split(',')[0].trim().toLowerCase();
+    if (proto === 'https') return true;
+    return Boolean(request && request.socket && request.socket.encrypted);
+  }
+  function appendSetCookie(response, cookieStr) {
+    if (!response || typeof response.setHeader !== 'function') return;
+    const existing = typeof response.getHeader === 'function' ? response.getHeader('set-cookie') : undefined;
+    if (!existing) response.setHeader('set-cookie', [cookieStr]);
+    else if (Array.isArray(existing)) response.setHeader('set-cookie', existing.concat(cookieStr));
+    else response.setHeader('set-cookie', [String(existing), cookieStr]);
+  }
+  function setSessionCookie(request, response, token) {
+    const secure = isSecureRequest(request);
+    const name = secure ? HOST_SESSION_COOKIE_NAME : DEV_SESSION_COOKIE_NAME;
+    // Host-only cookie (no Domain attribute): only api.verichar.net receives it; same-site
+    // verichar.net -> api.verichar.net fetches send it with credentials: 'include'.
+    const parts = [
+      name + '=' + token,
+      'HttpOnly',
+      'Path=/',
+      'SameSite=Lax',
+      'Max-Age=' + Math.floor(SESSION_TTL_MS / 1000),
+    ];
+    if (secure) parts.push('Secure');
+    appendSetCookie(response, parts.join('; '));
+  }
+  function clearSessionCookie(request, response) {
+    const secure = isSecureRequest(request);
+    const clearOne = (name, withSecure) => {
+      const parts = [name + '=', 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=0'];
+      if (withSecure) parts.push('Secure');
+      appendSetCookie(response, parts.join('; '));
+    };
+    if (secure) {
+      clearOne(HOST_SESSION_COOKIE_NAME, true);
+      clearOne(DEV_SESSION_COOKIE_NAME, true); // also drop any stale plain cookie from an earlier build
+    } else {
+      clearOne(DEV_SESSION_COOKIE_NAME, false);
+    }
+  }
+  // Browser isolation on sign-out, account reset and account deletion: ask the browser to drop
+  // this origin's cookies and storage. Set with setHeader before sendJson, so writeHead keeps it
+  // alongside the Set-Cookie clearing headers and the CORS headers set earlier in api.js.
+  const CLEAR_SITE_DATA_VALUE = '"cookies", "storage"';
+  function clearSiteData(response) {
+    if (response && typeof response.setHeader === 'function') response.setHeader('Clear-Site-Data', CLEAR_SITE_DATA_VALUE);
+  }
+  function readSessionCookie(request) {
+    const raw = String((request && request.headers && request.headers.cookie) || '');
+    if (!raw) return null;
+    // HTTPS / production: ONLY the __Host- cookie is accepted. The plain name is ignored there, so
+    // a sibling-subdomain or plain-HTTP "cookie tossing" of vc_account_session can never sign in.
+    // The plain name is honoured ONLY on non-HTTPS local HTTP development requests.
+    // The __Host- name is accepted on every request (it cannot be tossed by a sibling subdomain);
+    // the plain dev name is accepted ONLY on non-HTTPS local HTTP requests, never over HTTPS/production.
+    const accepted = isSecureRequest(request) ? [HOST_SESSION_COOKIE_NAME] : [DEV_SESSION_COOKIE_NAME, HOST_SESSION_COOKIE_NAME];
+    for (const part of raw.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx < 0) continue;
+      if (!accepted.includes(part.slice(0, idx).trim())) continue;
+      const m = /^(vcas_[0-9a-f]{64})$/.exec(part.slice(idx + 1).trim());
+      if (m) return m[1];
+    }
+    return null;
+  }
+  function cookieCsrfAllowed(request) {
+    const method = String((request && request.method) || 'GET').toUpperCase();
+    if (SAFE_METHODS.has(method)) return true;
+    const csrf = String((request && request.headers && request.headers['x-verichar-csrf']) || '').trim();
+    if (csrf !== '1') return false;
+    const origin = request && request.headers ? request.headers.origin : undefined;
+    if (origin) {
+      if (Array.isArray(corsOrigins) && corsOrigins.length > 0 && !corsOrigins.includes(origin)) return false;
+    } else if (request && request.headers && request.headers.referer && Array.isArray(corsOrigins) && corsOrigins.length > 0) {
+      try {
+        const refOrigin = new URL(request.headers.referer).origin;
+        if (!corsOrigins.includes(refOrigin)) return false;
+      } catch { return false; }
+    } else if (Array.isArray(corsOrigins) && corsOrigins.length > 0) {
+      // Fail closed: a cookie-authenticated write with neither Origin nor Referer cannot be
+      // attributed to an allowed site, so it is refused whenever an origin allowlist is configured.
+      return false;
+    }
+    return true;
+  }
   function bearer(request, header = 'authorization') {
     const raw = String(request.headers[header] || '');
     const m = header === 'authorization' ? /^Bearer\s+(vcas_[0-9a-f]{64})$/.exec(raw) : /^(vcas_[0-9a-f]{64})$/.exec(raw.trim());
     return m ? m[1] : null;
+  }
+  function extractToken(request, header = 'authorization') {
+    const fromHeader = bearer(request, header);
+    if (fromHeader) return { token: fromHeader, viaCookie: false, csrfFailed: false };
+    const fromCookie = readSessionCookie(request);
+    if (!fromCookie) return { token: null, viaCookie: false, csrfFailed: false };
+    if (!cookieCsrfAllowed(request)) return { token: null, viaCookie: true, csrfFailed: true };
+    return { token: fromCookie, viaCookie: true, csrfFailed: false };
   }
   async function loadSession(token) {
     if (!token) return null;
@@ -211,7 +311,9 @@ function createAccountSecurityRoutes({
     return account && !account.deletedAt ? { session: s, account, tokenHash: sha256(token) } : null;
   }
   async function requireSession(request, response, level = 'wallet') {
-    const ctx = await loadSession(bearer(request));
+    const ext = extractToken(request, 'authorization');
+    if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
+    const ctx = await loadSession(ext.token);
     if (!ctx) { err(response, 'account_session_required', 401); return null; }
     if ((level === 'passcode' || level === 'full') && !ctx.session.passcodeOk) { err(response, 'passcode_verification_required', 403); return null; }
     if (level === 'full' && !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
@@ -219,10 +321,12 @@ function createAccountSecurityRoutes({
   }
   /**
    * For other route modules: a FULL session (passcode + second factor) for exactly this role
-   * and address, from the X-VeriChar-Account-Session header. Returns ctx, or null after answering.
+   * and address, from X-VeriChar-Account-Session header or HttpOnly session cookie. Returns ctx, or null after answering.
    */
   async function requireFullSession(request, response, { role, address, fresh = false }) {
-    const ctx = await loadSession(bearer(request, 'x-verichar-account-session'));
+    const ext = extractToken(request, 'x-verichar-account-session');
+    if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
+    const ctx = await loadSession(ext.token);
     if (!ctx) { err(response, 'account_security_required', 403, { note: 'Open Account & Privacy Settings: set your passcode, turn on 2-step verification, and unlock.' }); return null; }
     if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
     if (!ctx.account.address) { err(response, 'wallet_link_required', 403, { note: 'Link your account first (Account & Privacy Settings).' }); return null; }
@@ -238,7 +342,9 @@ function createAccountSecurityRoutes({
    * a FULL session for this role, whichever wallet signed in.
    */
   async function requireRoleSession(request, response, { role }) {
-    const ctx = await loadSession(bearer(request, 'x-verichar-account-session'));
+    const ext = extractToken(request, 'x-verichar-account-session');
+    if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
+    const ctx = await loadSession(ext.token);
     if (!ctx) { err(response, 'account_security_required', 403, { note: 'Open Account & Privacy Settings: set your passcode, turn on 2-step verification, and unlock.' }); return null; }
     if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
     if (ctx.account.role !== role) { err(response, 'account_mismatch', 403, { expectedRole: role }); return null; }
@@ -296,7 +402,8 @@ function createAccountSecurityRoutes({
         recoveryCodesLeft: (account.recoveryCodeHashes || []).length,
       },
       vault: vault ? { present: true, vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt,
-        keyId: vault.record.publicKeys.keyId, passkeys: vault.record.slots.filter((s) => s.kind === 'webauthn_prf').length } : { present: false },
+        keyId: vault.record.publicKeys.keyId, passkeys: vault.record.slots.filter((s) => s.kind === 'webauthn_prf').length,
+        hasRecoveryKit: vault.record.slots.some((s) => s.kind === 'recovery') } : { present: false },
       // Server-verified passkeys (one-tap step-up): public metadata only. available=false: the server's WebAuthn config is unusable.
       webauthn: { available: Boolean(webauthnConfig(null)), credentials: (await store.listWebauthnCredentials(account.id)).map((c) => ({ credentialId: c.credentialId, label: c.label || null })) },
       zeroKnowledge: 'VeriChar stores only ciphertext, a scrypt hash of a passcode-derived verifier, and public key metadata. It never receives your passcode, your keys, or biometric data.',
@@ -365,9 +472,10 @@ function createAccountSecurityRoutes({
     if (bad) { err(response, 'signin_statement_invalid', 400, { reason: bad }); return false; }
     return true;
   }
-  async function newSession(account, nowMs) {
+  async function newSession(account, nowMs, request, response) {
     const token = 'vcas_' + randomBytes(32).toString('hex');
     await store.createSession({ tokenHash: sha256(token), accountId: account.id, passcodeOk: false, secondFactorOk: false, expiresAt: nowMs + SESSION_TTL_MS });
+    if (response) setSessionCookie(request, response, token);
     return { token, expiresAt: new Date(nowMs + SESSION_TTL_MS).toISOString() };
   }
 
@@ -380,7 +488,7 @@ function createAccountSecurityRoutes({
     if (!(await consumeChallenge(body.challengeId, 'signin'))) return err(response, 'challenge_expired', 410); // single use, even under concurrency
     const nowMs = now();
     const account = await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
-    return sendJson(response, 201, { ...(await newSession(account, nowMs)), ...(await statusView(account)) });
+    return sendJson(response, 201, { ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
   }
 
   // ---------- email / phone-first sign-up and sign-in (no wallet needed) ----------
@@ -472,7 +580,7 @@ function createAccountSecurityRoutes({
     if (!account) {
       account = await store.createContactAccount({ id: rec.newAccountId, role: rec.role, contactMethod: rec.method, contactHash: rec.contactHashes[0], contactEnc: rec.contactEnc }, nowMs);
     }
-    return sendJson(response, 201, { ...(await newSession(account, nowMs)), ...(await statusView(account)) });
+    return sendJson(response, 201, { ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
   }
 
   // ---------- add an email / phone sign-in to an existing (wallet-first) account ----------
@@ -537,6 +645,8 @@ function createAccountSecurityRoutes({
     if (!out) return err(response, 'account_session_required', 401);
     // Postgres revokes the push devices in the same transaction; this also covers a separate push store.
     await stopPush('account', a.id, 'account_deleted');
+    clearSessionCookie(request, response);
+    clearSiteData(response);
     return sendJson(response, 200, { ok: true, deleted: true });
   }
 
@@ -599,7 +709,9 @@ function createAccountSecurityRoutes({
     }
     const account = await store.resetAccount(a.id, nowMs);
     await stopPush('account', a.id, 'account_reset');
-    return sendJson(response, 200, { reset: true, ...(await newSession(account, nowMs)), ...(await statusView(account)) });
+    // Intentionally NO Clear-Site-Data here: this response issues a fresh session cookie, and the
+    // browser processes Clear-Site-Data "cookies" AFTER Set-Cookie, which would wipe that new cookie.
+    return sendJson(response, 200, { reset: true, ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
   }
 
   // ---------- wallet-signed recovery reset (lost passcode AND second factor) ----------
@@ -617,7 +729,9 @@ function createAccountSecurityRoutes({
       ? await store.resetAccount(existing.id, nowMs)
       : await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
     if (existing) await stopPush('account', existing.id, 'account_reset');
-    return sendJson(response, 200, { reset: true, ...(await newSession(account, nowMs)), ...(await statusView(account)) });
+    // Intentionally NO Clear-Site-Data here: this response issues a fresh session cookie, and the
+    // browser processes Clear-Site-Data "cookies" AFTER Set-Cookie, which would wipe that new cookie.
+    return sendJson(response, 200, { reset: true, ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
   }
 
   // ---------- passcode (only the HKDF authVerifier ever arrives) ----------
@@ -634,6 +748,7 @@ function createAccountSecurityRoutes({
       if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) return err(response, 'second_factor_required', 403);
       // With a vault, the passcode slot must be re-wrapped in the same step (no split-brain).
       if (await store.getVault(a.id)) return err(response, 'vault_rewrap_required', 409, { note: 'Change the passcode with POST /v1/account/passcode/rotate, together with the re-wrapped vault.' });
+      if (a.passcodeKdf && a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
       if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) return err(response, 'passcode_incorrect', 403);
     } else if (body.currentAuthVerifier !== undefined) return err(response, 'unknown_field');
     const nowMs = now();
@@ -665,6 +780,8 @@ function createAccountSecurityRoutes({
     if (canonicalize(record.kdf) !== canonicalize(kdf)) return err(response, 'vault_kdf_mismatch', 409, { note: 'The vault must be re-wrapped with the new passcode parameters.' });
     const a = ctx.account;
     if (!a.passcodeVerifier || !a.passcodeKdf) return err(response, 'passcode_not_set', 409);
+    // Never let a rotation weaken an Argon2id passcode/vault back to PBKDF2 (mirrors the client's kdf_downgrade_refused).
+    if (a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
     if (kdf.salt === a.passcodeKdf.salt) return err(response, 'kdf_salt_must_change');
     const nowMs = now();
     if (!limiter.hit('rotate:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
@@ -715,6 +832,9 @@ function createAccountSecurityRoutes({
       return err(response, 'passcode_incorrect', 403);
     }
     await store.clearPasscodeFailures(a.id, nowMs);
+    if (sec.verifierNeedsPepperUpgrade(a.passcodeVerifier)) {
+      await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier) }, nowMs);
+    }
     // On a full session, re-checking the passcode is a step-up.
     await store.updateSession(ctx.tokenHash, { passcodeOk: true, ...(ctx.session.secondFactorOk ? { steppedUpAt: nowMs } : {}) });
     return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk) });
@@ -1049,8 +1169,11 @@ function createAccountSecurityRoutes({
   }
 
   async function handleLogout(request, response) {
-    const token = bearer(request);
-    if (token) { await store.revokeSession(sha256(token), now()); await stopPush('session', sha256(token), 'logout'); }
+    const ext = extractToken(request, 'authorization');
+    if (ext.csrfFailed) return err(response, 'csrf_check_failed', 403);
+    if (ext.token) { await store.revokeSession(sha256(ext.token), now()); await stopPush('session', sha256(ext.token), 'logout'); }
+    clearSessionCookie(request, response);
+    clearSiteData(response);
     return sendJson(response, 200, { signedOut: true });
   }
 
