@@ -18,7 +18,6 @@ cp "$root/index.html" \
   "$root/MAINNET_READINESS.md" \
   "$root/SECURITY_AUDIT_SCOPE.md" \
   "$root/PRIVACY_DATA_MAP.md" \
-  "$root/LEGAL_AND_AUDIT_BRIEFING.md" \
   "$root/ARCHITECTURAL_STATEMENT.md" \
   "$root/KEY_CEREMONY_PROTOCOL.md" \
   "$root/INCIDENT_RESPONSE_RUNBOOK.md" \

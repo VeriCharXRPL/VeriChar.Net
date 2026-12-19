@@ -22,7 +22,7 @@ WP_MD = f"verichar-whitepaper-v{WP_VERSION}.md"
 
 # Documents the static site publishes (see scripts/publish-static-site.sh); anything else links to GitHub.
 PUBLISHED = {"ARCHITECTURAL_STATEMENT.md", "MAINNET_READINESS.md", "DONATION_RAILS.md", "SECURITY_AUDIT_SCOPE.md",
-             "PRIVACY_DATA_MAP.md", "LEGAL_AND_AUDIT_BRIEFING.md", "KEY_CEREMONY_PROTOCOL.md",
+             "PRIVACY_DATA_MAP.md", "KEY_CEREMONY_PROTOCOL.md",
              "INCIDENT_RESPONSE_RUNBOOK.md"}
 LABELS = {
     "ARCHITECTURAL_STATEMENT.md": "Architectural Statement",
