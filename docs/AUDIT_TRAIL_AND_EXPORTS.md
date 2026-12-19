@@ -46,7 +46,7 @@ X-VeriChar-Account-Session: <full enterprise account session>
      ```
   4. Confirm the resulting 64-character hex SHA-256 matches `X-VeriChar-Export-Hash` byte for byte.
 - **`irs_csv` non-tax-receipt substantiation notice:**
-  - Columns cover: Charity Legal Name, Verified EIN, IRS EO BMF Subsection/Deductibility Status, Gift Created Date, Release/Completion Date, Upload/Ingest Date, Amount, Delivery Verification Status, OFAC/IRS/SAM Screening Timestamp & Status, XRPL Escrow / Settlement Transaction Hashes, and Substantiation Notice.
+  - Columns cover: Charity Legal Name, Verified EIN, IRS EO BMF Subsection/Deductibility Status, Gift Created Date, Release/Completion Date, Upload/Ingest Date, Amount, Delivery Verification Status, OFAC/IRS/SAM Screening Timestamp & Status, XRPL EscrowCreate/EscrowFinish Tx Hashes & Ledger Indexes, and Substantiation Notice.
   - Every `irs_csv` row — including a 0-row export — carries the IRC §170(f)(8) / Form 990 notice stating that the export is a factual substantiation record prepared for the taxpayer's tax advisor and is **not** a tax receipt, not tax advice, not an appraisal, and not the charity's contemporaneous written acknowledgment.
 
 ---
@@ -68,7 +68,7 @@ Any auditor or enterprise reviewer can verify an export row independently agains
 1. **Verify funding (`EscrowCreate`):**
    - Query the XRPL `tx` method with the row's funding transaction hash.
    - Confirm `validated === true` and `meta.TransactionResult === "tesSUCCESS"`.
-   - Confirm `Account` equals the enterprise/donor `escrow_owner`, `Destination` equals the verified vendor's XRPL address, `DestinationTag` equals the need's unique gift tag, `Amount` matches the exported gift amount, `Condition` is a canonical `PREIMAGE-SHA-256` condition (`A0258020` + 64 hex + `810120`), and `CancelAfter` is set.
+   - Confirm `Account` equals the enterprise/donor `escrow_owner`, `Destination` equals the verified vendor's XRPL address, `DestinationTag` is present and non-zero and equals the need's unique gift tag, `Amount` matches the exported gift amount, `Condition` is a canonical `PREIMAGE-SHA-256` condition (`A0258020` + 64 hex + `810120`), and `CancelAfter` is set.
 2. **Verify settlement or refund (`EscrowFinish` or `EscrowCancel`):**
    - Query the XRPL `tx` method with the row's close transaction hash.
    - Confirm `validated === true` and `meta.TransactionResult === "tesSUCCESS"`.
@@ -84,7 +84,7 @@ Any auditor or enterprise reviewer can verify an export row independently agains
 
 - **Public machine-readable standards:** `GET /v1/verification-standards` (`backend/src/verificationStandards.js`) publishes the exact Open and VeriChar Verified criteria for charities and Tier 1 / Tier 2 vendors.
 - **Charity verification (`backend/src/reviewerApi.js`, `reviewerChecklist.js`):**
-  - Automated registry checks screen against IRS EO BMF, IRS Publication 78, IRS Auto-Revocation List, and OFAC SDN (must be <= 7 days fresh), paired with wallet-ownership proof and reviewer checks of official state/federal records.
+  - Automated registry checks screen against IRS EO BMF, IRS Publication 78, IRS Auto-Revocation List, OFAC SDN, and SAM.gov Exclusions (IRS datasets no more than 45 days old; OFAC SDN and SAM.gov Exclusions no more than 7 days old, per `backend/src/registryDatasets.js`; the reviewer checklist in `reviewerChecklist.js` also requires the application's latest automated screening to be within 7 days), paired with wallet-ownership proof and reviewer checks of official state/federal records.
   - Every screen, checklist entry, status transition, flag, and flag clearance is written transactionally to `application_review_events` (accessible to scoped reviewers via `GET /v1/reviewer/applications/{id}/review`).
 - **Vendor verification (`backend/src/vendorRegistryCheck.js`, `vendorVerification.js`):**
-  - Screens business names, DBAs, officers/aliases, UEI, and payout wallets against OFAC SDN and SAM.gov Exclusions, and enforces fail-closed Tier 1 (two independent oracle keys) or Tier 2 (vendor-signed + charity-countersigned proof of delivery) release gates.
+  - Screens business names, DBAs, officers/aliases, UEI, and payout wallets against OFAC SDN and SAM.gov Exclusions, and enforces fail-closed Tier 1 (signed fulfillment attestation and delivery confirmation, each from a different registered key of VeriChar's own oracle) or Tier 2 (vendor-signed + charity-countersigned proof of delivery) release gates.
