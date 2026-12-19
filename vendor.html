@@ -847,9 +847,9 @@ details.vc-flat > summary{display:none}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
-<script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
+<script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-bf3NUBeEmxYRz6iU9AZljwx2pyCEXM5HUnWC0JnFu4HP0w4Nm7yd3jEgLVwCdil9"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-DnNEiKH4Bto+uvIGhsGJIQzLiqiXwItJgKYRv9ugyycv+hoOpcTRCbTJOI1k0YqE"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-TbnqzESkTrZCenv6EtHdqyzZlPGBFNVPxLFeQiJO6gMFTXpyJizBt2v6S5eidscR"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -983,18 +983,23 @@ details.vc-flat > summary{display:none}
 
   // Account & Privacy Settings (/account): passcode + 2-step verification session for this tab.
   // Mandatory for sensitive actions when the API enforces it (ACCOUNT_SECURITY_ENFORCED).
-  // Only an opaque, 30-minute session token is kept (sessionStorage, this tab only).
+  // The 30-minute session token lives in an HttpOnly cookie on the API; sessionStorage keeps only non-secret expiry metadata.
   function accountSessionInfo() {
-    try { const s = JSON.parse(sessionStorage.getItem('verichar.accountSession.v1') || 'null'); if (s && typeof s.token === 'string' && Date.parse(s.expiresAt) > Date.now()) return s; } catch (e) { /* none */ }
+    try {
+      const s = JSON.parse(sessionStorage.getItem('verichar.accountSession.v1') || 'null');
+      if (s && Date.parse(s.expiresAt) > Date.now()) {
+        if (s.token !== undefined) sessionStorage.setItem('verichar.accountSession.v1', JSON.stringify({ expiresAt: s.expiresAt }));
+        return { expiresAt: s.expiresAt };
+      }
+    } catch (e) { /* none */ }
     return null;
   }
-  const accountSessionToken = () => { const s = accountSessionInfo(); return s ? s.token : null; };
+  const accountSessionToken = () => accountSessionInfo();
   async function api(path, { method = 'GET', body } = {}) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
-    const acct = method !== 'GET' ? accountSessionToken() : null;
     try {
-      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(acct ? { 'x-verichar-account-session': acct } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...(method !== 'GET' && method !== 'HEAD' ? { 'x-verichar-csrf': '1' } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
@@ -1087,7 +1092,7 @@ details.vc-flat > summary{display:none}
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
-      const res = await fetch(API + path, { headers: { accept: 'application/json', authorization: 'Bearer ' + s.token }, signal: ctl.signal, credentials: 'omit' });
+      const res = await fetch(API + path, { headers: { accept: 'application/json' }, signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
@@ -1099,7 +1104,7 @@ details.vc-flat > summary{display:none}
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
-      const res = await fetch(API + path, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', authorization: 'Bearer ' + s.token }, body: JSON.stringify(body), signal: ctl.signal, credentials: 'omit' });
+      const res = await fetch(API + path, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', 'x-verichar-csrf': '1' }, body: JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
@@ -1110,6 +1115,7 @@ details.vc-flat > summary{display:none}
   const isVaultOpen = () => Boolean(vaultOpen && Date.parse(vaultOpen.until) > Date.now());
   const VAULT_ENDED = 'Your 30-minute account session ended, so release unlock turned off. Sign in again at Account & Privacy Settings to continue.';
   function lockVault(note, { quiet = false } = {}) {
+    if (vaultOpen && vaultOpen.payload && Vault && Vault.wipePayload) Vault.wipePayload(vaultOpen.payload);
     vaultOpen = null; // drop the only reference to the opened vault
     clearTimeout(vaultLockTimer); clearInterval(vaultTickTimer);
     vaultLockTimer = null; vaultTickTimer = null;
@@ -2005,7 +2011,7 @@ details.vc-flat > summary{display:none}
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
-      const res = await fetch(API + path, { method, headers: { accept: 'application/json', 'x-verichar-account-session': acct, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'omit' });
+      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...(method !== 'GET' && method !== 'HEAD' ? { 'x-verichar-csrf': '1' } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
