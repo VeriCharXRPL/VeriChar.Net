@@ -51,6 +51,9 @@ def source_link(tok, target):
         return ("Enterprise analytics portal", "/enterprise" if target == "html" else SITE + "/enterprise")
     if target == "html":
         url = ("/" + name) if name in PUBLISHED else GH + name
+    elif name == "LEGAL_AND_AUDIT_BRIEFING.md":
+        # No longer published on verichar.net; the Markdown twin links to the GitHub copy.
+        url = GH + name
     else:
         url = name
     return (LABELS[name], url)

@@ -114,7 +114,7 @@ The Corporate & Enterprise Analytics Portal's **IRS & Compliance** tab shows eac
 
 **What is still open.** The export schema and portal are built and exercised against Testnet, sandbox, and imported data. They have not run against live donations, because there are none yet. Whether a particular record satisfies a particular filing requirement is for the donor's or charity's tax adviser.
 
-*Where to check:* [Enterprise analytics portal](https://verichar.net/enterprise), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Legal and audit briefing](LEGAL_AND_AUDIT_BRIEFING.md)
+*Where to check:* [Enterprise analytics portal](https://verichar.net/enterprise), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Legal and audit briefing](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LEGAL_AND_AUDIT_BRIEFING.md)
 
 <a id="tax-deductibility"></a>
 ### Is a gift tax-deductible? What about "dominion and control"?
@@ -185,7 +185,7 @@ The posture VeriChar asks counsel to test is that of a software provider whose u
 
 **What is still open.** Whether a regulator agrees depends on the final control model and is a question for fintech counsel. No opinion has been obtained, no counsel is engaged, and no license or exemption is claimed. The questions are public.
 
-*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md), [Legal and audit briefing](LEGAL_AND_AUDIT_BRIEFING.md)
+*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md), [Legal and audit briefing](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LEGAL_AND_AUDIT_BRIEFING.md)
 
 <a id="charitable-solicitation"></a>
 ### Does VeriChar need charitable-solicitation registration?

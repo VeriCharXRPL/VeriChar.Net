@@ -101,7 +101,7 @@ These documents prepare outside reviewers. None of them is a completed review, n
 - [`SECURITY_AUDIT_SCOPE.md`](SECURITY_AUDIT_SCOPE.md): file-by-file codebase map, non-custodial invariants, threat model, and penetration-test rules of engagement.
 - [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md): Plan v8 scope for vendor and charity release-key custody (the keys behind the own-oracle release), plus the historical witnessed hardware ceremony for the optional Testnet release-account helper, with a witness log template.
 - [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md): every Postgres table, encryption at rest, the hash-only memo proof, sub-processors, proposed retention, and the data-request procedure.
-- [`LEGAL_AND_AUDIT_BRIEFING.md`](LEGAL_AND_AUDIT_BRIEFING.md): longer counsel and auditor briefing with function-level citations.
+- [`LEGAL_AND_AUDIT_BRIEFING.md`](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LEGAL_AND_AUDIT_BRIEFING.md): longer counsel and auditor briefing with function-level citations.
 
 ## How VeriChar's own oracle works (Plan v8)
 
