@@ -119,7 +119,7 @@ Proposals must commit to all of the following:
 5. **Scope and method statement.** Tools, test window, testers, IP ranges, and a clear list of what was out of scope or not tested (including anything blocked by the still-closed product doors or the absence of production oracle keys).
 6. **Debrief.** A call with the founder to walk the findings.
 
-Suggested disclosure clock, unless both sides agree otherwise (scope packet § 6.8): findings stay confidential until fixed or until 90 days after the report, whichever comes first. Critical findings are reported to Brianne Salato as soon as found, through the private channel named in the engagement letter. Adding a `security.txt` contact before the test window is a recommended pre-test step.
+Suggested disclosure clock, unless both sides agree otherwise (scope packet § 6.8): findings stay confidential until fixed or until 90 days after the report, whichever comes first. Critical findings are reported to Brianne Salato as soon as found, through the private channel named in the engagement letter.
 
 ---
 

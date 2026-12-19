@@ -193,7 +193,7 @@ Run on XRPL Testnet before the gate can be signed off, then yearly. Record it wi
 
 ## 7. Client-vault, verifier-pepper, and passkey security incidents
 
-VeriChar's zero-knowledge key vault (`backend/src/keyVault.js`) is encrypted client-side in the browser with AES-256-GCM. The server stores only the opaque ciphertext record and a server-side peppered verifier (`scrypt-peppered$v1` under `VAULT_VERIFIER_PEPPER`, enforced by migration `027`). VeriChar never holds a user's passcode, vault DEK, release private keys, or offline Recovery Kit (`VC-RK1-`).
+VeriChar's zero-knowledge key vault (`backend/src/keyVault.js`) is encrypted client-side in the browser with AES-256-GCM. The server stores only the opaque ciphertext record and a server-side peppered verifier (`scrypt-peppered$v1` under `VAULT_VERIFIER_PEPPER`, required on Mainnet by the `compliance.js` boot check; migration `027` widens the Postgres `CHECK` to accept the peppered format). VeriChar never holds a user's passcode, vault DEK, release private keys, or offline Recovery Kit (`VC-RK1-`).
 
 1. **Compromised user device or stolen passkey (single account):**
    - The account holder revokes the lost WebAuthn credential (`POST /v1/account/security/webauthn/credentials/revoke`), rotates their passcode (`POST /v1/account/passcode/rotate`, which revokes other active sessions and re-wraps the vault DEK under a fresh Argon2id salt), and rotates their release key (`POST /v1/account/vault/rotate`, incrementing `keyVersion` by `+1`).
