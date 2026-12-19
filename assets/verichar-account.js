@@ -31,7 +31,7 @@
     challenge_expired: 'The sign-in request expired. Start again.',
     passcode_incorrect: 'That passcode is not right.',
     passcode_locked: 'Too many wrong passcodes. Try again in 15 minutes.',
-    passcode_too_short: 'Use at least 8 characters.',
+    passcode_too_short: 'Use at least 12 characters.',
     passcode_too_simple: 'Choose a passcode that is not a simple run or a repeated character.',
     invalid_code: 'That code is not right.',
     code_expired: 'That code expired. Send a new one.',
@@ -68,6 +68,9 @@
     contact_already_attached: 'This account already has an email or phone sign-in.',
     contact_unavailable: 'This email or phone cannot be added to this account. Use a different one.',
     passcode_confirmation_required: 'Enter your passcode to confirm.',
+    csrf_check_failed: 'Security check failed. Reload this page and try again.',
+    invalid_recovery_key: 'That Recovery Key is not valid. Check for typos and try again.',
+    no_recovery_slot: 'No Recovery Kit has been set up for this vault.',
   };
   const CONTACT_ERRORS = {
     sms_unavailable: 'Text-message codes are not available right now. Use your email instead.',
@@ -77,27 +80,48 @@
   };
   const errText = (body, status) => (body && ERRORS[body.error]) || (body && body.error ? 'Request failed (' + body.error + ').' : status ? 'Request failed (' + status + ').' : 'Could not reach the VeriChar API.');
 
-  let session = null; // { token, expiresAt } — this tab only
+  // Session token lives in an HttpOnly, Secure, SameSite=Lax cookie on the API origin (never in
+  // browser web storage). sessionStorage holds ONLY non-secret { expiresAt } metadata.
+  let session = null; // { expiresAt } — UI metadata only (no secret token)
   let status = null;
-  let unlocked = null; // { payload, dek } in memory while unlocked
-  try { const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); if (s && Date.parse(s.expiresAt) > Date.now()) session = s; } catch (e) { session = null; }
-  const saveSession = (s) => { session = s; if (s) sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: s.token, expiresAt: s.expiresAt })); else sessionStorage.removeItem(SESSION_KEY); };
+  const vaultSession = Vault.createMemoryVaultSession({
+    idleMs: Vault.DEFAULT_IDLE_LOCK_MS,
+    onLock: (reason) => {
+      if (reason === 'idle' || reason === 'hidden') say('#vaultMsg', 'warn', 'Vault locked automatically after inactivity.');
+      render();
+    },
+  });
+  vaultSession.attachWindowListeners(window, document);
+  try {
+    const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+    if (s && Date.parse(s.expiresAt) > Date.now()) {
+      session = { expiresAt: s.expiresAt };
+      if (s.token !== undefined) sessionStorage.setItem(SESSION_KEY, JSON.stringify(session)); // strip any legacy token
+    } else {
+      sessionStorage.removeItem(SESSION_KEY);
+    }
+  } catch (e) { session = null; }
+  const saveSession = (s) => {
+    session = s && s.expiresAt ? { expiresAt: s.expiresAt } : null;
+    if (session) sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    else sessionStorage.removeItem(SESSION_KEY);
+  };
 
   async function api(path, { method = 'GET', body } = {}) {
     const headers = { accept: 'application/json' };
+    if (method !== 'GET' && method !== 'HEAD') headers['x-verichar-csrf'] = '1';
     if (body !== undefined) {
       headers['content-type'] = 'application/json';
       if (path.indexOf('/v1/account/security/webauthn/') === 0) Vault.assertWebAuthnSafe(body); // response fields only at credential.response.*
       else Vault.assertServerSafe(body); // defense in depth: the server rejects these too
     }
-    if (session) headers.authorization = 'Bearer ' + session.token;
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
-      const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'omit' });
+      const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
-      if (res.status === 401) { saveSession(null); status = null; render(); }
+      if (res.status === 401) { saveSession(null); vaultSession.lock('session_ended'); status = null; render(); }
       return { ok: res.ok, status: res.status, body: data };
     } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(timer); }
   }
@@ -110,9 +134,13 @@
   function show(id, on) { const el = $(id); if (el) el.hidden = !on; }
 
   async function refresh() {
-    if (!session) { status = null; return render(); }
     const r = await api('/v1/account/security');
-    status = r.ok ? r.body : null;
+    if (r.ok && r.body) {
+      status = r.body;
+      if (r.body.session && r.body.session.expiresAt) saveSession({ expiresAt: r.body.session.expiresAt });
+    } else {
+      status = null;
+    }
     return render();
   }
   function render() {
@@ -155,9 +183,13 @@
       : 'Because 2-step verification is on, a recovery code is needed, and this account has none left. Email VeriChar@proton.me for help.';
     show('#vaultCreate', !s.vault.present);
     show('#vaultHave', s.vault.present);
-    $('#vaultState').textContent = unlocked ? 'Unlocked on this device (keys in memory only). Lock when done.' : 'Locked.';
-    show('#vaultUnlocked', Boolean(unlocked));
-    show('#passkeyAdd', Boolean(unlocked) && Vault.passkeySupported());
+    $('#vaultState').textContent = vaultSession.isUnlocked() ? 'Unlocked on this device (keys in memory only). Lock when done.' : 'Locked.';
+    show('#vaultUnlocked', vaultSession.isUnlocked());
+    show('#vaultBackupPrompt', Boolean(s.vault.present && s.vault.passkeys < 2 && !s.vault.hasRecoveryKit));
+    show('#recoveryUnlockBox', Boolean(s.vault.present && s.vault.hasRecoveryKit && !vaultSession.isUnlocked()));
+    const pkBtn = $('#vaultUnlockPasskey');
+    if (pkBtn) pkBtn.className = (s.vault.passkeys > 0 && Vault.passkeySupported()) ? 'btn gold' : 'btn';
+    show('#passkeyAdd', vaultSession.isUnlocked() && Vault.passkeySupported());
     $('#done').hidden = !(s.passcode.set && s.secondFactor.enabled && s.session.secondFactorOk);
   }
 
@@ -372,7 +404,7 @@
   });
 
   // ---------- zero-knowledge key vault ----------
-  function lockVault() { if (unlocked) { Vault.wipe(unlocked.dek); unlocked = null; } }
+  function lockVault() { vaultSession.lock('manual'); }
   const accountId = () => status.account.id;
   async function fetchVault() {
     const r = await api('/v1/account/vault');
@@ -395,7 +427,7 @@
     try { made = await Vault.createVault({ passcode, accountId: accountId(), kdf: k.body.kdf }); } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'Could not create the vault on this device.'); }
     $('#vaultPass').value = '';
     if (!(await putVault(made.record, null, false))) { Vault.wipe(made.dek); return undefined; }
-    unlocked = { payload: made.payload, dek: made.dek, record: made.record };
+    vaultSession.unlock({ payload: made.payload, dek: made.dek, record: made.record });
     say('#vaultMsg', 'ok', 'Vault saved. Only ciphertext and your public key were uploaded. Add a passkey so Face ID, fingerprint or your device PIN can open it on all your devices.');
     return refresh();
   });
@@ -403,7 +435,7 @@
     const v = await fetchVault(); if (!v) return undefined;
     try {
       const u = await Vault.unlockWithPasscode(v.vault, pendingPasscode || $('#vaultPass2').value, { accountId: accountId() });
-      unlocked = { payload: u.payload, dek: u.dek, record: v.vault };
+      vaultSession.unlock({ payload: u.payload, dek: u.dek, record: v.vault });
     } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || ERRORS.vault_unlock_failed); }
     $('#vaultPass2').value = '';
     say('#vaultMsg', 'ok', 'Unlocked on this device.');
@@ -413,7 +445,7 @@
     const v = await fetchVault(); if (!v) return undefined;
     try {
       const u = await Vault.unlockWithPasskey(v.vault, { rpId: RP_ID, accountId: accountId() });
-      unlocked = { payload: u.payload, dek: u.dek, record: v.vault };
+      vaultSession.unlock({ payload: u.payload, dek: u.dek, record: v.vault });
     } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed)); }
     say('#vaultMsg', 'ok', 'Unlocked with your passkey.');
     return render();
@@ -436,6 +468,7 @@
     return o.ok && o.body && o.body.publicKey ? o.body : null;
   }
   $('#passkeyAddBtn').addEventListener('click', async () => {
+    const unlocked = vaultSession.get();
     if (!unlocked) return undefined;
     const server = await passkeyServerOptions();
     if (server === 'ask') return say('#vaultMsg', 'warn', 'Confirm your passcode, then press Add a passkey again. (This turns on one-tap Face ID / fingerprint confirmations.)');
@@ -458,6 +491,7 @@
     return refresh();
   });
   $('#vaultRotate').addEventListener('click', async () => {
+    const unlocked = vaultSession.get();
     if (!unlocked) return undefined;
     say('#vaultMsg', 'warn', 'Making a new release key on this device…');
     const out = await Vault.rotateReleaseKey(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId() });
@@ -465,6 +499,51 @@
     unlocked.record = out.record; unlocked.payload = out.payload;
     say('#vaultMsg', 'ok', 'New release key ' + out.record.publicKeys.keyId.slice(0, 16) + '… is current. Older keys stay in the vault to open gifts already locked to them.');
     return refresh();
+  });
+  if ($('#recoveryKitBtn')) $('#recoveryKitBtn').addEventListener('click', async () => {
+    const unlocked = vaultSession.get();
+    if (!unlocked) return undefined;
+    say('#vaultMsg', 'warn', 'Generating a 256-bit Vault Recovery Kit on this device…');
+    let out;
+    try {
+      out = await Vault.addRecoverySlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId() });
+    } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'Could not generate a Recovery Kit on this device.'); }
+    if (!(await putVault(out.record, unlocked.record.vaultVersion, false))) return undefined;
+    unlocked.record = out.record;
+    const kitText = Vault.formatRecoveryKitText({
+      accountId: accountId(),
+      role: status.account.role,
+      recoveryId: out.recoveryId,
+      recoveryKey: out.recoveryKey,
+      keyId: out.record.publicKeys.keyId,
+    });
+    if ($('#recoveryKitKey')) $('#recoveryKitKey').textContent = out.recoveryKey;
+    show('#recoveryKitBox', true);
+    try {
+      const blob = new Blob([kitText], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'verichar-vault-recovery-kit-' + out.recoveryId + '.txt';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { /* box above still displays the key for printing/copying */ }
+    say('#vaultMsg', 'ok', 'Recovery Kit created on this device. Only the wrapped slot was uploaded; save the downloaded file or printed key offline.');
+    return refresh();
+  });
+  if ($('#recoveryUnlockBtn')) $('#recoveryUnlockBtn').addEventListener('click', async () => {
+    const key = ($('#recoveryKeyInput') && $('#recoveryKeyInput').value || '').trim();
+    if (!key) return say('#vaultMsg', 'err', 'Enter your Recovery Key.');
+    const v = await fetchVault(); if (!v) return undefined;
+    try {
+      const u = await Vault.unlockWithRecoveryKey(v.vault, key, { accountId: accountId() });
+      vaultSession.unlock({ payload: u.payload, dek: u.dek, record: v.vault });
+    } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || ERRORS.vault_unlock_failed); }
+    $('#recoveryKeyInput').value = '';
+    say('#vaultMsg', 'ok', 'Unlocked with your Recovery Kit on this device.');
+    return render();
   });
   $('#passChangeBtn').addEventListener('click', async () => {
     const oldP = $('#passOld').value; const newP = $('#passNew').value;

@@ -102,7 +102,8 @@ describe('clinician hub shell (sidepanel + five tabs)', () => {
     const script = inlineScripts(html)[0];
     assert.match(html, /id="signinCard"/);
     assert.match(html, /href="\/account"/);
-    assert.match(script, /'x-verichar-account-session'/);
+    assert.match(script, /credentials: 'include'/);
+    assert.match(script, /'x-verichar-csrf'/);
     assert.match(script, /'verichar\.accountSession\.v1'/);
     assert.match(html, /id="pvOn"[^>]*>Preview with sample data/);
     assert.match(html, /Fictional clinic and fictional vouchers\. Nothing is sent, saved or signed\./);

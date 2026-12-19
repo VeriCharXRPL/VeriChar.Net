@@ -67,8 +67,9 @@ describe('Account & Privacy Settings page (/account)', () => {
   it('never sends a secret: bodies pass the vault server-safe check; only text is written to the DOM', () => {
     assert.match(js, /Vault\.assertServerSafe\(body\)/);
     assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
-    assert.doesNotMatch(js, /localStorage/, 'the session token lives in this tab only (sessionStorage)');
-    assert.match(js, /credentials: 'omit'/);
+    assert.doesNotMatch(js, /localStorage/, 'no secret token in browser web storage');
+    assert.match(js, /credentials: 'include'/);
+    assert.match(js, /x-verichar-csrf/);
   });
   it('is published at /account and linked from the giving, charity, vendor and enterprise pages', () => {
     const publish = read('scripts/publish-static-site.sh');
@@ -79,7 +80,8 @@ describe('Account & Privacy Settings page (/account)', () => {
   });
   it('charity and vendor pages send the account session header on sensitive calls', () => {
     for (const f of ['charity.html', 'vendor.html']) {
-      assert.match(read(f), /x-verichar-account-session/, f);
+      assert.match(read(f), /credentials: 'include'/, f);
+      assert.match(read(f), /x-verichar-csrf/, f);
       assert.match(read(f), /account_security_required:/, f);
     }
     // H2: the charity's vault key is registered with a wallet signature (Xaman), not a bare session,

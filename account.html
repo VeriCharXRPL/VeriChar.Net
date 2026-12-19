@@ -329,7 +329,7 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
   <section class="card">
    <h2>2. Passcode</h2>
    <div id="passSet" hidden>
-    <p class="note">At least 8 characters. Your passcode never leaves this device: it is stretched with PBKDF2-SHA-256 (600,000 rounds) here, and VeriChar receives only a one-way verifier.</p>
+    <p class="note">At least 12 characters. Your passcode never leaves this device: it is stretched with Argon2id here, and VeriChar receives only a one-way verifier.</p>
     <div class="grid2"><label>New passcode<input type="password" id="pass1" autocomplete="new-password"></label><label>Repeat<input type="password" id="pass2" autocomplete="new-password"></label></div>
     <div class="btns"><button class="btn gold" type="button" id="passSetBtn">Set passcode</button></div>
    </div>
@@ -376,12 +376,18 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
    </div>
    <div id="vaultHave" hidden>
     <p id="vaultState" class="note"></p>
+    <div id="vaultBackupPrompt" class="msg warn" hidden>Backup reminder: add a second passkey on another device or download a Vault Recovery Kit so losing one device cannot strand active escrows.</div>
     <div class="grid2"><label>Passcode<input type="password" id="vaultPass2" autocomplete="current-password"></label><span></span></div>
     <div class="btns"><button class="btn" type="button" id="vaultUnlockPass">Unlock with passcode</button><button class="btn" type="button" id="vaultUnlockPasskey">Unlock with passkey</button></div>
     <div id="vaultUnlocked" hidden>
      <div id="passkeyAdd"><label>Passkey name (optional)<input id="passkeyLabel" maxlength="64"></label><label id="passkeyPassRow" hidden>Confirm your passcode (turns on one-tap Face ID / fingerprint confirmations)<input type="password" id="passkeyPass" autocomplete="current-password"></label><p class="note" id="passkeyOneTap"></p><div class="btns"><button class="btn gold" type="button" id="passkeyAddBtn">Add a passkey</button></div></div>
-     <div class="btns"><button class="btn" type="button" id="vaultRotate">Rotate my release key</button><button class="btn" type="button" id="vaultLock">Lock</button></div>
+     <div class="btns"><button class="btn" type="button" id="recoveryKitBtn">Download Recovery Kit</button><button class="btn" type="button" id="vaultRotate">Rotate my release key</button><button class="btn" type="button" id="vaultLock">Lock</button></div>
+     <div id="recoveryKitBox" class="msg warn" hidden><b>Save this Vault Recovery Kit offline now.</b> VeriChar never holds a copy. It will not be shown again.<pre class="mono" id="recoveryKitKey" style="margin:8px 0 0;white-space:pre-wrap;word-break:break-all"></pre></div>
     </div>
+    <details id="recoveryUnlockBox" hidden><summary>Unlock with Recovery Kit</summary>
+     <label>Recovery Key<input id="recoveryKeyInput" autocomplete="off" spellcheck="false" placeholder="VC-RK1-…"></label>
+     <div class="btns"><button class="btn" type="button" id="recoveryUnlockBtn">Unlock with Recovery Kit</button></div>
+    </details>
     <details><summary>Change passcode</summary>
      <div class="grid2"><label>Current passcode<input type="password" id="passOld" autocomplete="current-password"></label><label>New passcode<input type="password" id="passNew" autocomplete="new-password"></label></div>
      <div class="btns"><button class="btn" type="button" id="passChangeBtn">Change passcode</button></div>
@@ -449,9 +455,9 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 
 <!-- No inline script on this page: CSP script-src 'self'. All crypto runs on this device. -->
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
-<script src="/assets/verichar-pq.js" integrity="sha384-XzglfjO5i6iq1/yq0olkVqAk/wd1TQFvK61zCbymilLBylljisML6s/n1sYFl/ga"></script>
+<script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-bf3NUBeEmxYRz6iU9AZljwx2pyCEXM5HUnWC0JnFu4HP0w4Nm7yd3jEgLVwCdil9"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-DnNEiKH4Bto+uvIGhsGJIQzLiqiXwItJgKYRv9ugyycv+hoOpcTRCbTJOI1k0YqE"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-fzn6OHwgF02PfKL8Y62pqkvAVlTZnUfsG9fy/ocElChvqgca1wQEzfBZc+Mp4ASA"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-T15qFFcEv8RkmYAnuQLpczozhr6Lyxgn4R2sqnZPOJ6dWUg1haQczK4NMys43v7S"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-+Qekl1b+aRxwX5DG9Tv/xrjt84WY06iBVyfVpqw99+wDXTBTBi1ugA3S+XckMfV/"></script>
 </body>
 </html>

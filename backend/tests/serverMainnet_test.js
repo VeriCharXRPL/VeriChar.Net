@@ -13,6 +13,7 @@ const MAINNET_ENV = Object.freeze({
   NETWORK: 'mainnet',
   MAINNET_ENABLED: 'true',
   APPLICATION_DATA_KEY: '3f9a1c7e5b2d8046a1e3c5f7092b4d6e8a0c2e4f61739b5d7f1a3c5e7092b4d6',
+  VAULT_VERIFIER_PEPPER: '7b2e9c4a1d6f8035b2e4d6f8103a5c7e9b1d3f507284a6c8e0f123456789abcd',
   DATABASE_URL: 'postgres://verichar:pw@db.example.com:5432/verichar',
   TURNSTILE_SECRET_KEY: 'turnstile-secret',
   CARRIER_WEBHOOK_SECRET: 'carrier-webhook-secret',
@@ -58,7 +59,7 @@ describe('Mainnet startup gate (M2)', () => {
     for (const off of ['false', '0', 'off', 'no', 'disable', 'disabled']) refuse({ DATABASE_SSL: off }, /DATABASE_SSL must not disable/);
     refuse({ TURNSTILE_SECRET_KEY: '' }, /TURNSTILE_SECRET_KEY is not set/);
     refuse({ CARRIER_WEBHOOK_SECRET: undefined }, /CARRIER_WEBHOOK_SECRET is not set/);
-    refuse({ APPLICATION_DATA_KEY: undefined, DATABASE_URL: undefined, TURNSTILE_SECRET_KEY: undefined, CARRIER_WEBHOOK_SECRET: undefined }, /APPLICATION_DATA_KEY is not set; DATABASE_URL is not set; TURNSTILE_SECRET_KEY is not set; CARRIER_WEBHOOK_SECRET is not set/);
+    refuse({ APPLICATION_DATA_KEY: undefined, VAULT_VERIFIER_PEPPER: undefined, DATABASE_URL: undefined, TURNSTILE_SECRET_KEY: undefined, CARRIER_WEBHOOK_SECRET: undefined }, /APPLICATION_DATA_KEY is not set; VAULT_VERIFIER_PEPPER is not set; DATABASE_URL is not set; TURNSTILE_SECRET_KEY is not set; CARRIER_WEBHOOK_SECRET is not set/);
     assert.deepEqual({ ...process.env }, before, 'the check reads only the env it is given');
     // Still fail closed on the existing gates first: unsigned readiness is reported before environment problems.
     assert.throws(() => assertMainnetStartAllowed({ env: { NETWORK: 'mainnet', MAINNET_ENABLED: 'true' } }), /readiness gates are not signed off/);
