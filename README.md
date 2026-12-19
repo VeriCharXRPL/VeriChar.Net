@@ -12,6 +12,17 @@ VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XR
 
 **Status:** In development on XRPL Testnet (mainnet release gated on final readiness checks). Details: [MAINNET_READINESS.md](./MAINNET_READINESS.md) · Audit scope: [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md).
 
+### Verify on XRPL Testnet
+
+A full donor-locked escrow and vendor release was recorded on XRPL Testnet on December 18, 2026. Anyone can inspect both transactions:
+
+- `EscrowCreate` (donor wallet locks the gift): [`CA82AB16545311A2ECAD43A2ACA3D9336868E4D14D8EFF3BC0ABCB5F1FF92448`](https://testnet.xrpl.org/transactions/CA82AB16545311A2ECAD43A2ACA3D9336868E4D14D8EFF3BC0ABCB5F1FF92448), ledger 604841, `tesSUCCESS`
+- `EscrowFinish` (vendor submits the fulfillment; funds settle to the vendor): [`9A2C3911B5A5FD9EE10C5B49B8C4E673C8AA3BECFF4F0B5DC2B14948F9AE1D87`](https://testnet.xrpl.org/transactions/9A2C3911B5A5FD9EE10C5B49B8C4E673C8AA3BECFF4F0B5DC2B14948F9AE1D87), ledger 604947, `tesSUCCESS`
+
+The test suite passes 1,777 tests, including Postgres 17 migration checks and live XRPL Testnet integration. Testnet XRP has no value, and these are not real donations.
+
+**Official links:** [verichar.net](https://verichar.net) · [GitHub: VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net) · [X: @VeriCharOnChain](https://x.com/VeriCharOnChain) · [Hard questions, straight answers](https://verichar.net/hurdles) · [Whitepaper](https://verichar.net/verichar-whitepaper.html)
+
 ---
 
 ## Contents
@@ -327,7 +338,7 @@ The vendor taps "Release now" on the vendor page: its browser recovers the fulfi
 - The vendor's machine sees the fulfillment a moment before the ledger makes it public.
 - JavaScript cannot guarantee that memory is wiped.
 - A donor who makes their own lock can only lock a gift that pays the listed vendor or comes back to them.
-- Xaman has been tested against a stub of its API, not on a phone.
+- Xaman mobile signing has been tested end to end on XRPL Testnet on a phone (December 18, 2026: live `EscrowCreate` and `EscrowFinish`, and linking a signing account).
 
 **What VeriChar does and does not do.** VeriChar's server never signs or submits a ledger transaction and never holds funds, keys, or fulfillments. With Xaman, the transaction is submitted by Xaman from the donor's app after the donor signs; the sign request itself is created with VeriChar's Xaman API key. The `compliance_closed` doors in `compliance.js` (accepting donations, submitting transactions) remain closed.
 
