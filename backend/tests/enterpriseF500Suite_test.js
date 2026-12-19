@@ -158,7 +158,7 @@ describe('enterprise suite: live trail API contract with in-browser fallback', (
     assert.equal(X.lifecycle(pending), 'pending');
   });
   it('calls the trail endpoints with the enterprise session header and falls back to in-browser search / export', () => {
-    assert.match(APP, /'x-verichar-account-session': acct \} \}\);/);
+    assert.match(APP, /credentials: 'include', headers: \{ accept: accept \|\| 'application\/json' \}/);
     assert.match(APP, /fetchTrail\('\/v1\/enterprise\/trail\/export', \{ format: 'json' \}\)/);
     assert.match(APP, /fetchTrail\('\/v1\/enterprise\/trail\/search', X\.trailParams\(S\.g, \{ limit: '200' \}\)\)/);
     assert.match(APP, /if \(await serverExport\('irs_csv'\)\) return;/);
@@ -372,7 +372,8 @@ describe('enterprise suite: printable board summary', () => {
 describe('enterprise suite: mandatory gate, Plan v8 wording, CSP and zero CDNs', () => {
   it('keeps the enterprise passcode + 2-step session gate intact and shows its status', () => {
     assert.match(APP, /sessionStorage\.getItem\('verichar\.accountSession\.v1'\)/);
-    assert.match(APP, /if \(acct && o\.method === 'POST'\) o\.headers = Object\.assign\(\{\}, o\.headers, \{ 'x-verichar-account-session': acct \}\);/);
+    assert.match(APP, /credentials: 'include'/);
+    assert.match(APP, /'x-verichar-csrf': '1'/);
     assert.match(APP, /const ACCOUNT_GATE = \{ account_security_required: 1, second_factor_required: 1, account_mismatch: 1 \};/);
     assert.match(PAGE, /<a class="health" id="sess" href="\/account"/);
     assert.match(APP, /function renderSession\(\)/);

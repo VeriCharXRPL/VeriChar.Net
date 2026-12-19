@@ -12,6 +12,7 @@ const SCRIPT = path.join(__dirname, '..', 'scripts', 'mainnetPreflight.js');
 const KEY_A = '3f9a1c7e5b2d8046a1e3c5f7092b4d6e8a0c2e4f61739b5d7f1a3c5e7092b4d6'.slice(0, 64);
 const SECRETS = {
   APPLICATION_DATA_KEY: KEY_A,
+  VAULT_VERIFIER_PEPPER: '7b2e9c4a1d6f8035b2e4d6f8103a5c7e9b1d3f507284a6c8e0f123456789abcd',
   TURNSTILE_SECRET_KEY: '0x4AAAAAAA-turnstile-secret-sentinel',
   CARRIER_WEBHOOK_SECRET: 'carrier-webhook-secret-sentinel-0123456789',
 };
