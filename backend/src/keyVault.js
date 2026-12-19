@@ -1,32 +1,37 @@
 /*
- * VeriChar account-bound ZERO-KNOWLEDGE encrypted key vault (client side), December 2026
- * hardening pass. One file, two homes like releaseKit.js: browsers load it as
+ * VeriChar account-bound ZERO-KNOWLEDGE encrypted key vault (client side).
+ * One file, two homes like releaseKit.js: browsers load it as
  * /assets/verichar-key-vault.js (scripts/publish-static-site.sh copies it, pages pin it with
- * SRI) and Node loads it with require() for the tests. Native Web Crypto only.
+ * SRI) and Node loads it with require() for the tests. Native Web Crypto + vendored @noble
+ * Argon2id (verichar-pq.js, pinned with SRI).
  *
  * What it protects: each user's release key (P-256 + ML-KEM-768, releaseKit hybrid key) and
  * any later rotated keys. The vault plaintext never leaves the device unencrypted:
  *
- *   passcode --PBKDF2-SHA-256 (600,000 iterations, 16-byte CSPRNG salt)--> 32-byte master
+ *   passcode --Argon2id (RFC 9106, m=19456 KiB, t=2, p=1, 16-byte CSPRNG salt)--> 32-byte master
+ *     (backward compatible with legacy PBKDF2-SHA-256 >= 600,000 iterations vaults)
  *   master --HKDF-SHA-256 info "verichar/vault-key/v1"-->     vaultKey      (AES-256-GCM, non-extractable; NEVER leaves the device)
- *   master --HKDF-SHA-256 info "verichar/auth-verifier/v1"--> authVerifier  (32 bytes; sent to VeriChar, which stores only scrypt(authVerifier))
+ *   master --HKDF-SHA-256 info "verichar/auth-verifier/v1"--> authVerifier  (32 bytes; sent to VeriChar, which stores only peppered scrypt(authVerifier))
  *   random 32-byte DEK --AES-256-GCM--> vault ciphertext (AAD binds account id, purpose, versions)
  *   DEK wrapped once per unlock "slot":
  *     passcode slot:      AES-256-GCM under vaultKey
  *     webauthn_prf slot:  AES-256-GCM under HKDF(PRF output, salt = prfSalt, info "verichar/vault-prf-kek/v1")
+ *     recovery slot:      AES-256-GCM under HKDF(256-bit offline Recovery Key, salt = recoverySalt, info "verichar/vault-recovery-kek/v1")
  *
  * WebAuthn PRF (H1 + M5): a synced passkey (Face ID / fingerprint / device PIN) evaluates the
  * PRF extension (extensions.prf.eval.first = 32-byte salt) inside the authenticator, with
  * userVerification 'required' and attestation 'none'. The 32-byte PRF output only exists in
  * this page's memory after a fresh, user-verified ceremony, so the key is protected
  * CRYPTOGRAPHICALLY (not by a UI check), syncs with the passkey across the user's devices and
- * survives browser wipes; the passcode slot is the fallback. VeriChar never receives the PRF
- * output, the passcode, the DEK, the vault key, a private key, or any biometric data
- * (Illinois BIPA: biometric matching happens only inside the user's own device).
+ * survives browser wipes; the passcode slot and optional offline Recovery Kit are fallbacks.
+ * VeriChar never receives the PRF output, the passcode, the Recovery Key, the DEK, the vault
+ * key, a private key, or any biometric data (Illinois BIPA: biometric matching happens only
+ * inside the user's own device).
  *
  * Honest limits: JavaScript cannot guarantee memory wiping (typed arrays are overwritten best
- * effort). A script running on the page while the vault is unlocked could use the key; the
- * per-page CSP with script hashes (render.yaml, H3) is the defense for that.
+ * effort inside try/finally blocks, and createMemoryVaultSession auto-locks on idle/pagehide).
+ * A script running on the page while the vault is unlocked could use the key; the per-page CSP
+ * with script hashes (render.yaml, H3) and HttpOnly session cookies are the defense for that.
  */
 (function (root, factory) {
   const api = factory();
@@ -37,15 +42,29 @@
 
   const VAULT_VERSION = 1;
   const PBKDF2_ITERATIONS = 600000;
+  const ARGON2ID_VERSION = 19;
+  const ARGON2ID_MEMORY_KIB = 19456;
+  const ARGON2ID_MIN_MEMORY_KIB = 19456;
+  const ARGON2ID_MAX_MEMORY_KIB = 262144;
+  const ARGON2ID_ITERATIONS = 2;
+  const ARGON2ID_MIN_ITERATIONS = 2;
+  const ARGON2ID_MAX_ITERATIONS = 10;
+  const ARGON2ID_PARALLELISM = 1;
+  const ARGON2ID_MAX_PARALLELISM = 4;
   const SALT_BYTES = 16;
   const DEK_BYTES = 32;
   const IV_BYTES = 12;
   const TAG_BYTES = 16;
   const PRF_SALT_BYTES = 32;
+  const RECOVERY_KEY_BYTES = 32;
+  const RECOVERY_SALT_BYTES = 16;
   const INFO_VAULT_KEY = 'verichar/vault-key/v1';
   const INFO_AUTH_VERIFIER = 'verichar/auth-verifier/v1';
   const INFO_PRF_KEK = 'verichar/vault-prf-kek/v1';
-  const MIN_PASSCODE_LENGTH = 8;
+  const INFO_RECOVERY_KEK = 'verichar/vault-recovery-kek/v1';
+  const MIN_PASSCODE_LENGTH = 12;
+  const LEGACY_MIN_PASSCODE_LENGTH = 8;
+  const DEFAULT_IDLE_LOCK_MS = 5 * 60 * 1000;
 
   function webCrypto() {
     const c = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
@@ -65,59 +84,149 @@
   const b64u = (bytes) => kit().toB64u(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
   const unb64u = (text) => kit().fromB64u(text);
   const canonical = (v) => kit().canonicalize(v);
+  const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
-  /** Passcode policy: at least 8 characters, not one repeated character, not a simple run. */
-  function checkPasscode(passcode) {
+  const WEAK_PASSCODES = new Set([
+    'password1234', 'password12345', 'qwertyuiopas', 'letmein12345', 'welcome12345',
+    'verichar1234', '123456789012', '000000000000',
+  ]);
+
+  /**
+   * Passcode policy: at least 12 characters for new passcodes (8 for legacy unlock),
+   * not one repeated character, not a simple run, and not a common weak passphrase.
+   */
+  function checkPasscode(passcode, { legacy = false } = {}) {
     if (typeof passcode !== 'string') throw new Error('passcode_required');
     const p = passcode.normalize('NFKC');
-    if (p.length < MIN_PASSCODE_LENGTH) throw new Error('passcode_too_short');
-    if (/^(.)\1+$/.test(p) || '0123456789abcdefghijklmnopqrstuvwxyz'.includes(p.toLowerCase()) || '9876543210'.includes(p)) throw new Error('passcode_too_simple');
+    const minLen = legacy ? LEGACY_MIN_PASSCODE_LENGTH : MIN_PASSCODE_LENGTH;
+    if (p.length < minLen) throw new Error('passcode_too_short');
+    const lower = p.toLowerCase();
+    if (/^(.)\1+$/.test(p)
+      || '0123456789abcdefghijklmnopqrstuvwxyz'.includes(lower)
+      || 'zyxwvutsrqponmlkjihgfedcba9876543210'.includes(lower)
+      || WEAK_PASSCODES.has(lower)) {
+      throw new Error('passcode_too_simple');
+    }
     return p;
   }
 
-  /** PBKDF2 -> HKDF: { vaultKey (non-extractable AES-GCM), authVerifier (base64url, 32 bytes) }. */
-  async function deriveSecrets(passcode, { salt, iterations = PBKDF2_ITERATIONS }) {
+  function pqLib() {
+    const g = typeof globalThis !== 'undefined' ? globalThis : {};
+    if (g.VeriCharPQ && g.VeriCharPQ.ml_kem768) return g.VeriCharPQ;
+    if (typeof require === 'function') return require('./vendor/verichar-pq.js');
+    throw new Error('The VeriChar post-quantum module (verichar-pq.js) is not loaded on this page.');
+  }
+
+  /**
+   * Argon2id (default, RFC 9106) or legacy PBKDF2-SHA-256 -> HKDF-SHA-256:
+   * returns { vaultKey (non-extractable AES-GCM), authVerifier (base64url, 32 bytes) }.
+   */
+  async function deriveSecrets(passcode, kdf = {}, { legacyPasscode = false } = {}) {
     const subtle = webCrypto().subtle;
-    const saltBytes = typeof salt === 'string' ? unb64u(salt) : salt;
+    const alg = kdf.alg || 'PBKDF2';
+    const saltBytes = typeof kdf.salt === 'string' ? unb64u(kdf.salt) : kdf.salt;
     if (!(saltBytes instanceof Uint8Array) || saltBytes.length !== SALT_BYTES) throw new Error('salt must be 16 bytes');
-    if (!Number.isInteger(iterations) || iterations < PBKDF2_ITERATIONS) throw new Error('kdf_too_weak');
-    const pw = utf8(checkPasscode(passcode));
-    const base = await subtle.importKey('raw', pw, 'PBKDF2', false, ['deriveBits']);
-    const master = new Uint8Array(await subtle.deriveBits({ name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' }, base, 256));
+    const pw = utf8(checkPasscode(passcode, { legacy: legacyPasscode }));
+    let master = null;
     try {
+      if (alg === 'Argon2id') {
+        const m = kdf.m; const t = kdf.t; const p = kdf.p;
+        const okMem = Number.isInteger(m) && m >= ARGON2ID_MIN_MEMORY_KIB && m <= ARGON2ID_MAX_MEMORY_KIB;
+        const okTime = Number.isInteger(t) && ((t >= ARGON2ID_MIN_ITERATIONS && t <= ARGON2ID_MAX_ITERATIONS) || (m >= 47104 && t >= 1 && t <= ARGON2ID_MAX_ITERATIONS));
+        const okPar = Number.isInteger(p) && p >= 1 && p <= ARGON2ID_MAX_PARALLELISM;
+        if (!okMem || !okTime || !okPar) throw new Error('kdf_too_weak');
+        const pq = pqLib();
+        if (typeof pq.argon2idAsync === 'function') {
+          master = await pq.argon2idAsync(pw, saltBytes, { m, t, p, dkLen: 32, asyncTick: 10 });
+        } else if (typeof pq.argon2id === 'function') {
+          master = pq.argon2id(pw, saltBytes, { m, t, p, dkLen: 32 });
+        } else {
+          throw new Error('Argon2id is not available in verichar-pq.js.');
+        }
+      } else if (alg === 'PBKDF2') {
+        const iterations = kdf.iterations === undefined ? PBKDF2_ITERATIONS : kdf.iterations;
+        if (!Number.isInteger(iterations) || iterations < PBKDF2_ITERATIONS) throw new Error('kdf_too_weak');
+        const base = await subtle.importKey('raw', pw, 'PBKDF2', false, ['deriveBits']);
+        master = new Uint8Array(await subtle.deriveBits({ name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' }, base, 256));
+      } else {
+        throw new Error('kdf_too_weak');
+      }
       const hk = await subtle.importKey('raw', master, 'HKDF', false, ['deriveKey', 'deriveBits']);
       const vaultKey = await subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: utf8(INFO_VAULT_KEY) }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
       const verifier = new Uint8Array(await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: utf8(INFO_AUTH_VERIFIER) }, hk, 256));
-      const authVerifier = b64u(verifier);
-      wipe(verifier);
+      let authVerifier;
+      try { authVerifier = b64u(verifier); } finally { wipe(verifier); }
       return { vaultKey, authVerifier };
     } finally {
       wipe(master, pw);
     }
   }
-  function newKdf(iterations = PBKDF2_ITERATIONS) {
-    return { alg: 'PBKDF2', hash: 'SHA-256', hkdf: 'HKDF-SHA-256', iterations, salt: b64u(rand(SALT_BYTES)) };
+
+  /** New KDF parameters: Argon2id by default; pass { alg: 'PBKDF2', iterations } for legacy PBKDF2. */
+  function newKdf(opts) {
+    if (typeof opts === 'number') {
+      return { alg: 'PBKDF2', hash: 'SHA-256', hkdf: 'HKDF-SHA-256', iterations: opts, salt: b64u(rand(SALT_BYTES)) };
+    }
+    if (opts && opts.alg === 'PBKDF2') {
+      return { alg: 'PBKDF2', hash: 'SHA-256', hkdf: 'HKDF-SHA-256', iterations: opts.iterations || PBKDF2_ITERATIONS, salt: b64u(rand(SALT_BYTES)) };
+    }
+    const m = (opts && opts.m) || ARGON2ID_MEMORY_KIB;
+    const t = (opts && opts.t) || ARGON2ID_ITERATIONS;
+    const p = (opts && opts.p) || ARGON2ID_PARALLELISM;
+    return { alg: 'Argon2id', v: ARGON2ID_VERSION, m, t, p, hkdf: 'HKDF-SHA-256', salt: b64u(rand(SALT_BYTES)) };
+  }
+  function newLegacyPbkdf2Kdf(iterations = PBKDF2_ITERATIONS) {
+    return newKdf({ alg: 'PBKDF2', iterations });
+  }
+
+  function cloneKdf(kdf) {
+    if (kdf.alg === 'Argon2id') {
+      return { alg: 'Argon2id', v: kdf.v || ARGON2ID_VERSION, m: kdf.m, t: kdf.t, p: kdf.p, hkdf: kdf.hkdf || 'HKDF-SHA-256', salt: kdf.salt };
+    }
+    return { alg: kdf.alg, hash: kdf.hash, hkdf: kdf.hkdf, iterations: kdf.iterations, salt: kdf.salt };
   }
 
   async function prfKek(prfOutput, prfSalt) {
     const subtle = webCrypto().subtle;
     const out = prfOutput instanceof Uint8Array ? prfOutput : new Uint8Array(prfOutput);
     if (out.length !== 32) throw new Error('prf_output_invalid');
+    const saltBytes = typeof prfSalt === 'string' ? unb64u(prfSalt) : prfSalt;
     const hk = await subtle.importKey('raw', out, 'HKDF', false, ['deriveKey']);
-    return subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: typeof prfSalt === 'string' ? unb64u(prfSalt) : prfSalt, info: utf8(INFO_PRF_KEK) }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    return subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: utf8(INFO_PRF_KEK) }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+
+  async function recoveryKek(recoveryBytes, recoverySalt) {
+    const subtle = webCrypto().subtle;
+    const raw = recoveryBytes instanceof Uint8Array ? recoveryBytes : new Uint8Array(recoveryBytes);
+    if (raw.length !== RECOVERY_KEY_BYTES) throw new Error('invalid_recovery_key');
+    const saltBytes = typeof recoverySalt === 'string' ? unb64u(recoverySalt) : recoverySalt;
+    if (!(saltBytes instanceof Uint8Array) || saltBytes.length !== RECOVERY_SALT_BYTES) throw new Error('invalid_recovery_salt');
+    const hk = await subtle.importKey('raw', raw, 'HKDF', false, ['deriveKey']);
+    return subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: utf8(INFO_RECOVERY_KEK) }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   }
 
   async function seal(key, plaintext, aadObject) {
     const iv = rand(IV_BYTES);
     const out = new Uint8Array(await webCrypto().subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8(canonical(aadObject)), tagLength: TAG_BYTES * 8 }, key, plaintext));
-    return { iv: b64u(iv), ct: b64u(out.slice(0, out.length - TAG_BYTES)), tag: b64u(out.slice(out.length - TAG_BYTES)) };
+    try {
+      return { iv: b64u(iv), ct: b64u(out.slice(0, out.length - TAG_BYTES)), tag: b64u(out.slice(out.length - TAG_BYTES)) };
+    } finally {
+      wipe(iv, out);
+    }
   }
   async function open(key, { iv, ct, tag }, aadObject) {
-    const joined = new Uint8Array([...unb64u(ct), ...unb64u(tag)]);
+    const ctBytes = unb64u(ct);
+    const tagBytes = unb64u(tag);
+    const ivBytes = unb64u(iv);
+    const joined = new Uint8Array(ctBytes.length + tagBytes.length);
+    joined.set(ctBytes, 0);
+    joined.set(tagBytes, ctBytes.length);
     try {
-      return new Uint8Array(await webCrypto().subtle.decrypt({ name: 'AES-GCM', iv: unb64u(iv), additionalData: utf8(canonical(aadObject)), tagLength: TAG_BYTES * 8 }, key, joined));
+      return new Uint8Array(await webCrypto().subtle.decrypt({ name: 'AES-GCM', iv: ivBytes, additionalData: utf8(canonical(aadObject)), tagLength: TAG_BYTES * 8 }, key, joined));
     } catch (e) {
       throw new Error('vault_unlock_failed');
+    } finally {
+      wipe(ctBytes, tagBytes, ivBytes, joined);
     }
   }
   const slotAad = (accountId, kind, credentialId) => ({ accountId, credentialId: credentialId || null, kind, purpose: 'verichar/vault-dek', v: VAULT_VERSION });
@@ -133,12 +242,6 @@
     const full = expandEntry(entry);
     return { keyId: full.keyId, p256: full.publicKeyJwk, mlKem768: full.mlKemPublicKey };
   }
-  function pqLib() {
-    const g = typeof globalThis !== 'undefined' ? globalThis : {};
-    if (g.VeriCharPQ && g.VeriCharPQ.ml_kem768) return g.VeriCharPQ;
-    if (typeof require === 'function') return require('./vendor/verichar-pq.js');
-    throw new Error('The VeriChar post-quantum module (verichar-pq.js) is not loaded on this page.');
-  }
   // Compact vault entries: only the secrets (P-256 x/y/d and the 64-byte ML-KEM-768 seed);
   // the ML-KEM public key is re-derived from the seed (FIPS 203 KeyGen is deterministic).
   // Keeps many rotated keys well under the API's 16 KiB request limit.
@@ -149,14 +252,19 @@
   }
   function expandEntry(entry) {
     const seed = unb64u(entry.mlKemSeed);
-    const kem = pqLib().ml_kem768.keygen(seed);
-    const mlKemPublicKey = b64u(kem.publicKey);
-    wipe(kem.secretKey, seed);
-    const publicKeyJwk = { crv: 'P-256', kty: 'EC', x: entry.p256.x, y: entry.p256.y };
-    return {
-      keyVersion: entry.keyVersion, keyId: entry.keyId, publicKeyJwk, mlKemPublicKey,
-      privateKeyJwk: { crv: 'P-256', d: entry.p256.d, kty: 'EC', x: entry.p256.x, y: entry.p256.y, mlkem768: mlKemPublicKey, mlkem768Seed: entry.mlKemSeed },
-    };
+    let kem;
+    try {
+      kem = pqLib().ml_kem768.keygen(seed);
+      const mlKemPublicKey = b64u(kem.publicKey);
+      const publicKeyJwk = { crv: 'P-256', kty: 'EC', x: entry.p256.x, y: entry.p256.y };
+      return {
+        keyVersion: entry.keyVersion, keyId: entry.keyId, publicKeyJwk, mlKemPublicKey,
+        privateKeyJwk: { crv: 'P-256', d: entry.p256.d, kty: 'EC', x: entry.p256.x, y: entry.p256.y, mlkem768: mlKemPublicKey, mlkem768Seed: entry.mlKemSeed },
+      };
+    } finally {
+      if (kem && kem.secretKey) wipe(kem.secretKey);
+      wipe(seed);
+    }
   }
 
   async function encryptPayload(record, dek, payload, accountId) {
@@ -169,13 +277,13 @@
 
   /**
    * Create a vault with a fresh hybrid release key. Returns { record (server-safe), authVerifier,
-   * kdf, dek, payload }. Keep dek in memory only to add a passkey slot right away, then wipe it.
+   * kdf, dek, payload }. Keep dek in memory only to add a passkey or recovery slot right away, then wipe it.
    */
-  async function createVault({ passcode, accountId, payload, iterations = PBKDF2_ITERATIONS, kdf: givenKdf } = {}) {
+  async function createVault({ passcode, accountId, payload, iterations, kdf: givenKdf } = {}) {
     if (typeof accountId !== 'string' || !accountId) throw new Error('accountId required');
     // kdf: the account's registered passcode parameters (GET /v1/account/passcode/kdf), so one
     // passcode both unlocks the account (authVerifier) and opens the vault (vaultKey).
-    const kdf = givenKdf ? { alg: givenKdf.alg, hash: givenKdf.hash, hkdf: givenKdf.hkdf, iterations: givenKdf.iterations, salt: givenKdf.salt } : newKdf(iterations);
+    const kdf = givenKdf ? cloneKdf(givenKdf) : (iterations !== undefined ? newKdf({ alg: 'PBKDF2', iterations }) : newKdf());
     const { vaultKey, authVerifier } = await deriveSecrets(passcode, kdf);
     const body = payload || { v: VAULT_VERSION, keys: [await newKeyEntry(1)] };
     const key = currentKey(body);
@@ -196,12 +304,19 @@
     const pt = await open(await aesKey(dek), { iv: record.iv, ct: record.ciphertext, tag: record.tag }, dataAad(accountId, record));
     try { return JSON.parse(fromUtf8(pt)); } finally { wipe(pt); }
   }
-  /** Unlock with the passcode. Returns { payload, dek, authVerifier }. */
+  /** Unlock with the passcode (supports both Argon2id and legacy PBKDF2 vaults). Returns { payload, dek, authVerifier, needsKdfUpgrade }. */
   async function unlockWithPasscode(record, passcode, { accountId } = {}) {
-    const { vaultKey, authVerifier } = await deriveSecrets(passcode, record.kdf);
+    const { vaultKey, authVerifier } = await deriveSecrets(passcode, record.kdf, { legacyPasscode: true });
     const slot = record.slots.find((s) => s.kind === 'passcode');
+    if (!slot) throw new Error('vault_unlock_failed');
     const dek = await open(vaultKey, { iv: slot.iv, ct: slot.wrappedDek, tag: slot.tag }, slotAad(accountId, 'passcode'));
-    return { payload: await decryptPayload(record, dek, accountId), dek, authVerifier };
+    try {
+      const payload = await decryptPayload(record, dek, accountId);
+      return { payload, dek, authVerifier, needsKdfUpgrade: Boolean(record.kdf && record.kdf.alg !== 'Argon2id') };
+    } catch (e) {
+      wipe(dek);
+      throw e;
+    }
   }
   /** Unlock with a WebAuthn PRF output for one credential. Returns { payload, dek }. */
   async function unlockWithPrf(record, { prfOutput, credentialId, accountId }) {
@@ -209,7 +324,12 @@
     if (!slot) throw new Error('passkey_not_in_vault');
     const kek = await prfKek(prfOutput, slot.prfSalt);
     const dek = await open(kek, { iv: slot.iv, ct: slot.wrappedDek, tag: slot.tag }, slotAad(accountId, 'webauthn_prf', credentialId));
-    return { payload: await decryptPayload(record, dek, accountId), dek };
+    try {
+      return { payload: await decryptPayload(record, dek, accountId), dek };
+    } catch (e) {
+      wipe(dek);
+      throw e;
+    }
   }
   const bump = (record) => Object.assign(record, { vaultVersion: record.vaultVersion + 1, updatedAt: new Date().toISOString() });
   const copy = (r) => JSON.parse(JSON.stringify(r));
@@ -239,19 +359,181 @@
     return next;
   }
 
-  /** Change the passcode: re-wrap the SAME DEK (passkey slots keep working). */
-  async function changePasscode(record, { oldPasscode, newPasscode, accountId, iterations = PBKDF2_ITERATIONS }) {
-    const { payload, dek, authVerifier: currentAuthVerifier } = await unlockWithPasscode(record, oldPasscode, { accountId });
-    const kdf = newKdf(iterations);
-    const { vaultKey, authVerifier } = await deriveSecrets(newPasscode, kdf);
+  // ---------- Client-side Vault Recovery Kit (strict zero custody) ----------
+  const RK_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 unambiguous chars (no 0/O/1/I)
+  const RK_PREFIX = 'VC-RK1-';
+
+  function encodeRecoveryBase32(bytes) {
+    let bits = 0; let val = 0; let out = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      val = (val << 8) | bytes[i];
+      bits += 8;
+      while (bits >= 5) {
+        out += RK_ALPHABET[(val >>> (bits - 5)) & 31];
+        bits -= 5;
+      }
+    }
+    if (bits > 0) out += RK_ALPHABET[(val << (5 - bits)) & 31];
+    return out;
+  }
+  function decodeRecoveryBase32(clean) {
+    let bits = 0; let val = 0; const out = [];
+    for (let i = 0; i < clean.length; i += 1) {
+      const idx = RK_ALPHABET.indexOf(clean[i]);
+      if (idx < 0) throw new Error('invalid_recovery_key');
+      val = (val << 5) | idx;
+      bits += 5;
+      if (bits >= 8) {
+        out.push((val >>> (bits - 8)) & 255);
+        bits -= 8;
+      }
+    }
+    return new Uint8Array(out);
+  }
+  const RK_CHECKSUM_BYTES = 3; // 24-bit SHA-512 checksum catches typos immediately before decryption
+  const RK_CHECKSUM_DOMAIN = utf8('verichar/recovery-key-checksum/v1\u0000');
+  function recoveryChecksum(keyBytes) {
+    const input = new Uint8Array(RK_CHECKSUM_DOMAIN.length + keyBytes.length);
+    input.set(RK_CHECKSUM_DOMAIN, 0);
+    input.set(keyBytes, RK_CHECKSUM_DOMAIN.length);
+    try {
+      const digest = pqLib().sha512(input);
+      const out = digest.slice(0, RK_CHECKSUM_BYTES);
+      wipe(digest);
+      return out;
+    } finally {
+      wipe(input);
+    }
+  }
+  /** Generate a 256-bit offline Recovery Key with 24-bit checksum (client-side only; never uploaded). */
+  function generateRecoveryKey() {
+    const bytes = rand(RECOVERY_KEY_BYTES);
+    const csum = recoveryChecksum(bytes);
+    const packed = new Uint8Array(RECOVERY_KEY_BYTES + RK_CHECKSUM_BYTES); // 35 bytes = 56 Base32 chars (14x4 groups)
+    packed.set(bytes, 0);
+    packed.set(csum, RECOVERY_KEY_BYTES);
+    try {
+      const raw = encodeRecoveryBase32(packed);
+      const groups = raw.match(/.{1,4}/g).join('-');
+      return { recoveryKey: RK_PREFIX + groups, bytes };
+    } finally {
+      wipe(csum, packed);
+    }
+  }
+  /** Parse a printable Recovery Key string, verify its 24-bit checksum, and return its 32 raw bytes. */
+  function parseRecoveryKey(text) {
+    if (typeof text !== 'string') throw new Error('invalid_recovery_key');
+    const norm = text.trim().toUpperCase().replace(/\s+/g, '');
+    if (!norm.startsWith(RK_PREFIX)) throw new Error('invalid_recovery_key');
+    const body = norm.slice(RK_PREFIX.length).replace(/-/g, '');
+    if (body.length !== 56) throw new Error('invalid_recovery_key');
+    const packed = decodeRecoveryBase32(body);
+    if (packed.length !== RECOVERY_KEY_BYTES + RK_CHECKSUM_BYTES) { wipe(packed); throw new Error('invalid_recovery_key'); }
+    const bytes = packed.slice(0, RECOVERY_KEY_BYTES);
+    const gotCsum = packed.slice(RECOVERY_KEY_BYTES);
+    const expCsum = recoveryChecksum(bytes);
+    let diff = 0;
+    for (let i = 0; i < RK_CHECKSUM_BYTES; i += 1) diff |= gotCsum[i] ^ expCsum[i];
+    wipe(packed, gotCsum, expCsum);
+    if (diff !== 0) { wipe(bytes); throw new Error('invalid_recovery_key'); }
+    return bytes;
+  }
+  /**
+   * Add (or replace) a client-side Recovery Kit slot wrapping the same DEK.
+   * Returns { record, recoveryKey, recoveryId }. The recoveryKey is returned once so the user
+   * can print or download it; VeriChar only ever receives the AES-256-GCM wrapped slot.
+   */
+  async function addRecoverySlot(record, { dek, payload, accountId, recoveryKey: givenKey } = {}) {
+    const generated = givenKey ? { recoveryKey: givenKey, bytes: parseRecoveryKey(givenKey) } : generateRecoveryKey();
+    const recoverySalt = rand(RECOVERY_SALT_BYTES);
+    const idBytes = rand(8);
+    const recoveryId = toHex(idBytes);
+    try {
+      const next = bump(copy(record));
+      next.slots = next.slots.filter((s) => s.kind !== 'recovery');
+      const kek = await recoveryKek(generated.bytes, recoverySalt);
+      const wrapped = await seal(kek, dek, slotAad(accountId, 'recovery', recoveryId));
+      next.slots.push({
+        kind: 'recovery',
+        id: recoveryId,
+        recoverySalt: b64u(recoverySalt),
+        iv: wrapped.iv,
+        wrappedDek: wrapped.ct,
+        tag: wrapped.tag,
+        createdAt: new Date().toISOString(),
+      });
+      await encryptPayload(next, dek, payload, accountId);
+      assertServerSafe(next);
+      return { record: next, recoveryKey: generated.recoveryKey, recoveryId };
+    } finally {
+      wipe(generated.bytes, recoverySalt, idBytes);
+    }
+  }
+  /** Unlock a vault using its offline Recovery Key. Returns { payload, dek }. */
+  async function unlockWithRecoveryKey(record, recoveryKey, { accountId } = {}) {
+    const slot = record && Array.isArray(record.slots) ? record.slots.find((s) => s.kind === 'recovery') : null;
+    if (!slot) throw new Error('no_recovery_slot');
+    const raw = parseRecoveryKey(recoveryKey);
+    let dek = null;
+    try {
+      const kek = await recoveryKek(raw, slot.recoverySalt);
+      dek = await open(kek, { iv: slot.iv, ct: slot.wrappedDek, tag: slot.tag }, slotAad(accountId, 'recovery', slot.id));
+      const payload = await decryptPayload(record, dek, accountId);
+      return { payload, dek };
+    } catch (e) {
+      if (dek) wipe(dek);
+      throw e;
+    } finally {
+      wipe(raw);
+    }
+  }
+  function removeRecoverySlot(record) {
     const next = bump(copy(record));
-    next.kdf = kdf;
-    const wrapped = await seal(vaultKey, dek, slotAad(accountId, 'passcode'));
-    next.slots = next.slots.map((s) => (s.kind === 'passcode' ? { kind: 'passcode', iv: wrapped.iv, wrappedDek: wrapped.ct, tag: wrapped.tag } : s));
-    await encryptPayload(next, dek, payload, accountId);
-    wipe(dek);
-    assertServerSafe(next);
-    return { record: next, authVerifier, currentAuthVerifier, kdf };
+    next.slots = next.slots.filter((s) => s.kind !== 'recovery');
+    return next; // caller re-seals with resealVault
+  }
+  /** Build a printable/downloadable plain-text Recovery Kit (generated 100% on the user's device). */
+  function formatRecoveryKitText({ accountId, role, recoveryId, recoveryKey, keyId, createdAt } = {}) {
+    return [
+      'VERICHAR ZERO-KNOWLEDGE VAULT RECOVERY KIT',
+      '==========================================',
+      'Generated on your device: ' + (createdAt || new Date().toISOString()),
+      'Account ID:               ' + (accountId || 'unknown'),
+      'Account Role:             ' + (role || 'unknown'),
+      'Release Key ID:           ' + (keyId || 'unknown'),
+      'Recovery Slot ID:         ' + (recoveryId || 'unknown'),
+      '',
+      'RECOVERY KEY (KEEP OFFLINE AND PRIVATE):',
+      recoveryKey,
+      '',
+      'IMPORTANT:',
+      '- VeriChar NEVER holds a copy of this Recovery Key or your release keys.',
+      '- Store a printed copy in a locked safe or encrypted offline password manager.',
+      '- Anyone with this Recovery Key and access to your account can unlock your vault.',
+      '- If all keys are lost, active escrows remain protected by XRPL CancelAfter donor refunds.',
+      '',
+    ].join('\n');
+  }
+
+  /** Change the passcode: re-wrap the SAME DEK under Argon2id (passkey & recovery slots keep working). Refuses downgrading an Argon2id vault to PBKDF2. */
+  async function changePasscode(record, { oldPasscode, newPasscode, accountId, kdf: givenKdf }) {
+    const { payload, dek, authVerifier: currentAuthVerifier } = await unlockWithPasscode(record, oldPasscode, { accountId });
+    try {
+      if (givenKdf && givenKdf.alg !== 'Argon2id' && record && record.kdf && record.kdf.alg === 'Argon2id') {
+        throw new Error('kdf_downgrade_refused');
+      }
+      const kdf = givenKdf ? cloneKdf(givenKdf) : newKdf();
+      const { vaultKey, authVerifier } = await deriveSecrets(newPasscode, kdf);
+      const next = bump(copy(record));
+      next.kdf = kdf;
+      const wrapped = await seal(vaultKey, dek, slotAad(accountId, 'passcode'));
+      next.slots = next.slots.map((s) => (s.kind === 'passcode' ? { kind: 'passcode', iv: wrapped.iv, wrappedDek: wrapped.ct, tag: wrapped.tag } : s));
+      await encryptPayload(next, dek, payload, accountId);
+      assertServerSafe(next);
+      return { record: next, authVerifier, currentAuthVerifier, kdf };
+    } finally {
+      wipe(dek);
+    }
   }
 
   /** Rotate the release key: a new hybrid key becomes current; older keys stay to open older gifts. */
@@ -273,8 +555,108 @@
     return expandEntry(entry);
   }
 
+  /** Best-effort wipe of an in-memory unlocked vault payload object. */
+  function wipePayload(payload) {
+    if (!payload || !Array.isArray(payload.keys)) return;
+    for (const k of payload.keys) {
+      if (k && typeof k === 'object') {
+        if (k.p256 && typeof k.p256 === 'object') { k.p256.d = ''; k.p256.x = ''; k.p256.y = ''; }
+        k.mlKemSeed = '';
+      }
+    }
+    payload.keys.length = 0;
+  }
+
+  /**
+   * Short-idle in-memory vault session manager: holds unlocked DEK/payload only in closure memory,
+   * wipes DEK and payload on idle timeout (default 5 min), tab hide, pagehide/beforeunload, or logout.
+   */
+  function createMemoryVaultSession({ idleMs = DEFAULT_IDLE_LOCK_MS, hiddenLockMs = 60 * 1000, onLock } = {}) {
+    let state = null;
+    let idleTimer = null;
+    let hiddenTimer = null;
+    let lastTouch = 0;
+
+    function clearTimers() {
+      if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
+      if (hiddenTimer !== null) { clearTimeout(hiddenTimer); hiddenTimer = null; }
+    }
+    function lock(reason = 'manual') {
+      clearTimers();
+      if (!state) return false;
+      const prev = state;
+      state = null;
+      if (prev.dek) wipe(prev.dek);
+      if (prev.payload) wipePayload(prev.payload);
+      if (typeof onLock === 'function') {
+        try { onLock(reason); } catch (e) { /* never block wipe */ }
+      }
+      return true;
+    }
+    function scheduleIdle() {
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      if (!state) return;
+      idleTimer = setTimeout(() => lock('idle'), idleMs);
+      if (idleTimer && typeof idleTimer.unref === 'function') idleTimer.unref();
+    }
+    function unlock(nextState) {
+      if (state) lock('replaced');
+      state = nextState;
+      lastTouch = Date.now();
+      scheduleIdle();
+      return state;
+    }
+    function touch() {
+      if (!state) return;
+      const nowMs = Date.now();
+      if (nowMs - lastTouch < 5000) return;
+      lastTouch = nowMs;
+      scheduleIdle();
+    }
+    function get() {
+      if (!state) return null;
+      touch();
+      return state;
+    }
+    function isUnlocked() { return Boolean(state); }
+    function attachWindowListeners(win, doc) {
+      const onHide = () => {
+        if (!state) return;
+        if (doc && doc.hidden) {
+          if (hiddenTimer !== null) clearTimeout(hiddenTimer);
+          hiddenTimer = setTimeout(() => lock('hidden'), hiddenLockMs);
+        } else if (hiddenTimer !== null) {
+          clearTimeout(hiddenTimer); hiddenTimer = null; touch();
+        }
+      };
+      const onLeave = () => lock('pagehide');
+      const onActivity = () => touch();
+      if (doc && typeof doc.addEventListener === 'function') {
+        doc.addEventListener('visibilitychange', onHide);
+        doc.addEventListener('pointerdown', onActivity, { passive: true });
+        doc.addEventListener('keydown', onActivity, { passive: true });
+      }
+      if (win && typeof win.addEventListener === 'function') {
+        win.addEventListener('pagehide', onLeave);
+        win.addEventListener('beforeunload', onLeave);
+      }
+      return () => {
+        if (doc && typeof doc.removeEventListener === 'function') {
+          doc.removeEventListener('visibilitychange', onHide);
+          doc.removeEventListener('pointerdown', onActivity);
+          doc.removeEventListener('keydown', onActivity);
+        }
+        if (win && typeof win.removeEventListener === 'function') {
+          win.removeEventListener('pagehide', onLeave);
+          win.removeEventListener('beforeunload', onLeave);
+        }
+      };
+    }
+    return { unlock, get, isUnlocked, touch, lock, attachWindowListeners, idleMs, hiddenLockMs };
+  }
+
   // Never upload anything secret: the same rule the server enforces (accountSecurity.FORBIDDEN_FIELD).
-  const FORBIDDEN = /^(passcode|password|passphrase|pin|privatekey|private_key|privatekeyjwk|secretkey|seed|mnemonic|d|dek|vaultkey|kek|prfoutput|prfsecret|plaintext|mlkemseed|mlkem768seed|.*biometric.*|template|attestationobject|attestation|clientdatajson|authenticatordata|userhandle)$/i;
+  const FORBIDDEN = /^(passcode|password|passphrase|pin|privatekey|private_key|privatekeyjwk|secretkey|seed|mnemonic|d|dek|vaultkey|kek|prfoutput|prfsecret|plaintext|mlkemseed|mlkem768seed|recoverykey|recovery_key|recoverysecret|recovery_secret|.*biometric.*|template|attestationobject|attestation|clientdatajson|authenticatordata|userhandle)$/i;
   function assertServerSafe(value, path) {
     if (value === null || typeof value !== 'object') return true;
     for (const k of Object.keys(value)) {
@@ -423,10 +805,14 @@
   }
 
   return {
-    VAULT_VERSION, PBKDF2_ITERATIONS, MIN_PASSCODE_LENGTH, INFO_VAULT_KEY, INFO_AUTH_VERIFIER, INFO_PRF_KEK,
-    checkPasscode, deriveSecrets, newKdf, createVault, unlockWithPasscode, unlockWithPrf, addPrfSlot, removePrfSlot,
-    resealVault, changePasscode, rotateReleaseKey, releaseKeyFor, currentKey, assertServerSafe,
-    prfCreationOptions, prfAssertionOptions, prfOutputOf, passkeySupported, registerPasskey, unlockWithPasskey, wipe,
-    registrationJSON, assertionJSON, passkeyStepUp, assertWebAuthnSafe,
+    VAULT_VERSION, PBKDF2_ITERATIONS, ARGON2ID_VERSION, ARGON2ID_MEMORY_KIB, ARGON2ID_ITERATIONS, ARGON2ID_PARALLELISM,
+    MIN_PASSCODE_LENGTH, LEGACY_MIN_PASSCODE_LENGTH, DEFAULT_IDLE_LOCK_MS,
+    INFO_VAULT_KEY, INFO_AUTH_VERIFIER, INFO_PRF_KEK, INFO_RECOVERY_KEK,
+    checkPasscode, deriveSecrets, newKdf, newLegacyPbkdf2Kdf, createVault, unlockWithPasscode, unlockWithPrf,
+    addPrfSlot, removePrfSlot, resealVault, changePasscode, rotateReleaseKey, releaseKeyFor, currentKey,
+    generateRecoveryKey, parseRecoveryKey, addRecoverySlot, unlockWithRecoveryKey, removeRecoverySlot, formatRecoveryKitText,
+    wipePayload, createMemoryVaultSession,
+    assertServerSafe, prfCreationOptions, prfAssertionOptions, prfOutputOf, passkeySupported, registerPasskey,
+    unlockWithPasskey, wipe, registrationJSON, assertionJSON, passkeyStepUp, assertWebAuthnSafe,
   };
 }));
