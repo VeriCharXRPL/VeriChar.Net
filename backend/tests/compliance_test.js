@@ -18,6 +18,7 @@ const {
 const GOOD_KEY = '3f9a1c7e5b2d8046a1e3c5f7092b4d6e8a0c2e4f61739b5d7f1a3c5e7092b4d6';
 const GOOD_BOOT_ENV = Object.freeze({
   APPLICATION_DATA_KEY: GOOD_KEY,
+  VAULT_VERIFIER_PEPPER: '7b2e9c4a1d6f8035b2e4d6f8103a5c7e9b1d3f507284a6c8e0f123456789abcd',
   DATABASE_URL: 'postgres://verichar:pw@db.example.com:5432/verichar',
   TURNSTILE_SECRET_KEY: 'turnstile-secret',
   CARRIER_WEBHOOK_SECRET: 'carrier-webhook-secret',
@@ -89,12 +90,15 @@ describe('compliance gates', () => {
     };
     for (const v of [undefined, '', '  ']) {
       only({ APPLICATION_DATA_KEY: v }, /APPLICATION_DATA_KEY is not set/);
+      only({ VAULT_VERIFIER_PEPPER: v }, /VAULT_VERIFIER_PEPPER is not set/);
       only({ DATABASE_URL: v }, /DATABASE_URL is not set/);
       only({ TURNSTILE_SECRET_KEY: v }, /TURNSTILE_SECRET_KEY is not set/);
       only({ CARRIER_WEBHOOK_SECRET: v }, /CARRIER_WEBHOOK_SECRET is not set/);
     }
     only({ APPLICATION_DATA_KEY: 'abc' }, /APPLICATION_DATA_KEY must be 32 bytes/);
     only({ APPLICATION_DATA_KEY: '0'.repeat(64) }, /APPLICATION_DATA_KEY looks low-entropy/);
+    only({ VAULT_VERIFIER_PEPPER: 'abc' }, /VAULT_VERIFIER_PEPPER must be 32 bytes/);
+    only({ VAULT_VERIFIER_PEPPER: '0'.repeat(64) }, /VAULT_VERIFIER_PEPPER looks low-entropy/);
     only({ APPLICATION_DATA_KEY: '0123456789abcdef'.repeat(4) }, /low-entropy/);
     only({ DATABASE_URL: 'mysql://u:sentinel-secret-value@h/db' }, /DATABASE_URL must be a postgres/);
     only({ DATABASE_URL: 'http://h.example/db' }, /DATABASE_URL must be a postgres/);
@@ -104,7 +108,7 @@ describe('compliance gates', () => {
     only({ DATABASE_URL: 'postgres://u:p@h.example/db?sslmode=DISABLE' }, /sslmode=disable/);
     for (const off of ['false', 'FALSE', '0', 'off', 'no', 'disable', 'disabled', ' Off ']) only({ DATABASE_SSL: off }, /DATABASE_SSL must not disable/);
     assert.deepEqual([...DATABASE_SSL_OFF_VALUES].sort(), ['0', 'disable', 'disabled', 'false', 'no', 'off']);
-    assert.equal(mainnetBootEnvProblems({}).length, 5);
+    assert.equal(mainnetBootEnvProblems({}).length, 6);
     assert.equal(mainnetBootEnvProblems().length >= 0, true, 'defaults to process.env without throwing');
   });
 

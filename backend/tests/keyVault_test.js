@@ -18,8 +18,10 @@ describe('zero-knowledge key vault', () => {
   let made;
   before(async () => { made = await Vault.createVault({ passcode: PASS, accountId: ACCOUNT }); });
 
-  it('derives with PBKDF2-SHA-256 (600,000 rounds, 16-byte salt) and HKDF; uploads nothing secret', async () => {
-    assert.equal(made.record.kdf.iterations, 600000);
+  it('derives with Argon2id (OWASP memory-hard, 16-byte salt) and HKDF; uploads nothing secret', async () => {
+    assert.equal(made.record.kdf.alg, 'Argon2id');
+    assert.equal(made.record.kdf.m, Vault.ARGON2ID_MEMORY_KIB);
+    assert.equal(made.record.kdf.t, Vault.ARGON2ID_ITERATIONS);
     assert.equal(Buffer.from(made.record.kdf.salt, 'base64url').length, 16);
     assert.equal(Buffer.from(made.authVerifier, 'base64url').length, 32);
     assert.doesNotThrow(() => sec.validateVaultRecord(made.record), 'the server accepts the record as is');
@@ -98,8 +100,9 @@ describe('zero-knowledge key vault', () => {
 
   it('refuses weak passcodes and weak KDF parameters; will not upload secret fields', async () => {
     assert.throws(() => Vault.checkPasscode('short'), /passcode_too_short/);
-    assert.throws(() => Vault.checkPasscode('aaaaaaaaaa'), /passcode_too_simple/);
-    assert.throws(() => Vault.checkPasscode('12345678'), /passcode_too_simple/);
+    assert.throws(() => Vault.checkPasscode('short12345'), /passcode_too_short/);
+    assert.throws(() => Vault.checkPasscode('aaaaaaaaaaaa'), /passcode_too_simple/);
+    assert.throws(() => Vault.checkPasscode('0123456789ab'), /passcode_too_simple/);
     await assert.rejects(Vault.deriveSecrets(PASS, { salt: made.record.kdf.salt, iterations: 1000 }), /kdf_too_weak/);
     assert.throws(() => Vault.assertServerSafe({ record: { publicKeys: { p256: { d: 'x' } } } }), /secret field/);
     assert.throws(() => Vault.assertServerSafe({ prfOutput: 'x' }), /secret field/);

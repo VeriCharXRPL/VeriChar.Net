@@ -332,6 +332,8 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
       if (l.result.ledger.close_time > shortWindow.CancelAfter) break;
       await sleep(4000);
     }
+    // Pad by 2s so local wall clock never trails the validated Testnet ledger close_time (~0.4s skew).
+    await sleep(2000);
     refund = (await call('GET', `/v1/donor/gifts?account=${donor.classicAddress}`)).body.gifts.find((g) => g.escrow.id === escrowId).refund;
     assert.equal(refund.available, true, JSON.stringify(refund));
     const donorBefore = await balance(client, donor.classicAddress);
