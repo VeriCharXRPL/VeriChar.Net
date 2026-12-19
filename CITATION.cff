@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use or reference VeriChar.Net, please cite it as below."
+title: "VeriChar.Net: Verifiable charity on the XRP Ledger (in development on XRPL Testnet)"
+abstract: >-
+  Open-core (backend BUSL-1.1, docs and client Apache-2.0), non-custodial
+  infrastructure for verifiable charitable giving on the XRP Ledger, in
+  development on XRPL Testnet. A donor's own wallet locks a gift in a native
+  XRPL conditional escrow payable to the named vendor; funds release to the
+  vendor only after the vendor's delivery proof and the charity's
+  confirmation, or return to the donor. VeriChar builds unsigned requests
+  only and never holds funds, keys, or fulfillments, and charges a 0%
+  platform fee.
+type: software
+authors:
+  - family-names: Salato
+    given-names: Brianne
+license:
+  - BUSL-1.1
+  - Apache-2.0
+repository-code: "https://github.com/VeriCharXRPL/VeriChar.Net"
+url: "https://verichar.net"
+keywords:
+  - xrpl
+  - xrp ledger
+  - charitable giving
+  - nonprofit
+  - escrow
+  - proof of delivery
+  - zero custody
+  - post-quantum cryptography
+  - compliance
+# version and date-released: add only when Brianne tags a release.
