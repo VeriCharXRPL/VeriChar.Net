@@ -380,3 +380,145 @@ describe('QA follow-up: __Host- cookie pinning and server-side KDF downgrade ref
     Vault.wipe(made.dek);
   });
 });
+
+describe('Browser isolation headers, cookie-write Origin/Referer requirement & widened forbidden recovery fields', () => {
+  let server;
+  let port;
+  let base;
+  const store = createMemoryAccountSecurityStore();
+  const emails = [];
+  const lastCode = (box) => /(\d{6})/.exec(box[box.length - 1].text)[1];
+  const CSD = '"cookies", "storage"';
+  const SITE = { origin: 'https://verichar.net', 'x-verichar-csrf': '1', 'x-forwarded-proto': 'https' };
+
+  before(async () => {
+    server = createApiServer({
+      accountSecurityStore: store,
+      applicationDataKey: '3f9a1c7e5b2d8046a1e3c5f7092b4d6e8a0c2e4f61739b5d7f1a3c5e7092b4d6',
+      corsOrigins: ['https://verichar.net', 'https://www.verichar.net'],
+      rateLimiter: null,
+      emailSender: { name: 'test', send: async (m) => { emails.push(m); } },
+      smsSender: { name: 'test', send: async () => {} },
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    port = server.address().port;
+    base = 'http://127.0.0.1:' + port;
+  });
+  after(async () => { await new Promise((r) => server.close(r)); });
+
+  async function walletCookie(wallet, role = 'charity') {
+    const ch = await rawReq(port, 'POST', '/v1/account/signin/challenge', { headers: SITE, body: { role, address: wallet.classicAddress } });
+    assert.equal(ch.status, 201);
+    const fin = await rawReq(port, 'POST', '/v1/account/signin/finish', {
+      headers: SITE,
+      body: { challengeId: ch.body.challengeId, publicKey: wallet.publicKey, signature: kp.sign(ch.body.messageHex, wallet.privateKey) },
+    });
+    assert.equal(fin.status, 201);
+    assert.equal(fin.headers['clear-site-data'], undefined, 'sign-in must not clear site data');
+    return { cookie: (fin.headers['set-cookie'] || [])[0].split(';')[0], body: fin.body };
+  }
+
+  it('POST /v1/account/session/logout returns Clear-Site-Data: "cookies", "storage" and keeps Set-Cookie clearing + CORS', async () => {
+    const s = await walletCookie(Wallet.generate());
+    const out = await rawReq(port, 'POST', '/v1/account/session/logout', { headers: { ...SITE, cookie: s.cookie }, body: {} });
+    assert.equal(out.status, 200);
+    assert.equal(out.headers['clear-site-data'], CSD);
+    assert.ok((out.headers['set-cookie'] || []).some((c) => /^__Host-vc_account_session=;.*Max-Age=0/.test(c)), 'cookie clearing preserved');
+    assert.equal(out.headers['access-control-allow-origin'], 'https://verichar.net');
+    assert.equal(out.headers['access-control-allow-credentials'], 'true');
+    // Logout without a session still tells the browser to clear.
+    const again = await rawReq(port, 'POST', '/v1/account/session/logout', { headers: SITE, body: {} });
+    assert.equal(again.status, 200);
+    assert.equal(again.headers['clear-site-data'], CSD);
+    // A CSRF-refused logout does not emit it.
+    const s2 = await walletCookie(Wallet.generate());
+    const refused = await rawReq(port, 'POST', '/v1/account/session/logout', { headers: { cookie: s2.cookie, 'x-verichar-csrf': '1', 'x-forwarded-proto': 'https' }, body: {} });
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers['clear-site-data'], undefined);
+  });
+
+  it('POST /v1/account/reset/finish (wallet-signed reset) omits Clear-Site-Data so the new session cookie survives', async () => {
+    const w = Wallet.generate();
+    await walletCookie(w);
+    const ch = await rawReq(port, 'POST', '/v1/account/reset/challenge', { headers: SITE, body: { role: 'charity', address: w.classicAddress } });
+    assert.equal(ch.status, 201);
+    assert.equal(ch.headers['clear-site-data'], undefined, 'reset challenge does not reset anything');
+    const partyKeys = require('../src/partyKeys');
+    const ok = await rawReq(port, 'POST', '/v1/account/reset/finish', { headers: SITE, body: { challengeId: ch.body.challengeId, confirm: 'ERASE', ...partyKeys.signStatement(ch.body.statement, w) } });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.reset, true);
+    assert.equal(ok.headers['clear-site-data'], undefined, 'reset issues a fresh session cookie; Clear-Site-Data would wipe it');
+    assert.ok((ok.headers['set-cookie'] || []).some((c) => /^__Host-vc_account_session=vcas_[0-9a-f]{64};/.test(c)), 'new session cookie issued');
+    assert.equal((await rawReq(port, 'GET', '/v1/account/security', { headers: { cookie: ok.headers['set-cookie'][0].split(';')[0], 'x-forwarded-proto': 'https' } })).status, 200, 'the new reset session works');
+  });
+
+  it('POST /v1/account/reset/contact omits Clear-Site-Data (new session cookie survives); POST /v1/account/delete returns it', async () => {
+    const start = await rawReq(port, 'POST', '/v1/account/contact/start', { headers: SITE, body: { role: 'vendor', method: 'email', email: 'csd.reset@example.com' } });
+    assert.equal(start.status, 202, JSON.stringify(start.body));
+    const fin = await rawReq(port, 'POST', '/v1/account/contact/finish', { headers: SITE, body: { challengeId: start.body.challengeId, code: lastCode(emails) } });
+    assert.equal(fin.status, 201, JSON.stringify(fin.body));
+    let cookie = (fin.headers['set-cookie'] || [])[0].split(';')[0];
+    const kdf = Vault.newKdf();
+    const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
+    assert.equal((await rawReq(port, 'POST', '/v1/account/passcode', { headers: { ...SITE, cookie }, body: { authVerifier, kdf } })).status, 200);
+
+    const reset = await rawReq(port, 'POST', '/v1/account/reset/contact', { headers: { ...SITE, cookie }, body: { confirm: 'ERASE' } });
+    assert.equal(reset.status, 200, JSON.stringify(reset.body));
+    assert.equal(reset.body.reset, true);
+    assert.equal(reset.headers['clear-site-data'], undefined, 'reset issues a fresh session cookie; Clear-Site-Data would wipe it');
+    assert.ok((reset.headers['set-cookie'] || []).some((c) => /^__Host-vc_account_session=vcas_[0-9a-f]{64};/.test(c)), 'new session cookie issued');
+    assert.equal((await rawReq(port, 'GET', '/v1/account/security', { headers: { cookie: reset.headers['set-cookie'][0].split(';')[0], 'x-forwarded-proto': 'https' } })).status, 200, 'the new reset session works');
+    // Deletion needs a FULL session (passcode + 2-step): use a wallet account taken to full.
+    const { fullSession, jsonCall } = require('./helpers/accountSession');
+    const full = await fullSession(base, 'charity', Wallet.generate(), () => Date.now(), PASS);
+    cookie = '__Host-vc_account_session=' + full.token;
+    const bad = await rawReq(port, 'POST', '/v1/account/delete', { headers: { ...SITE, cookie }, body: { confirm: 'DELETE' } });
+    assert.notEqual(bad.status, 200);
+    assert.equal(bad.headers['clear-site-data'], undefined, 'failed deletion does not clear');
+    const del = await rawReq(port, 'POST', '/v1/account/delete', { headers: { ...SITE, cookie }, body: { confirm: 'DELETE', authVerifier: full.authVerifier } });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    assert.equal(del.headers['clear-site-data'], CSD);
+    assert.ok((del.headers['set-cookie'] || []).some((c) => /^__Host-vc_account_session=;.*Max-Age=0/.test(c)), 'cookie clearing preserved');
+    assert.equal(del.headers['access-control-allow-origin'], 'https://verichar.net');
+  });
+
+  it('cookie-authenticated writes with X-VeriChar-CSRF: 1 but neither Origin nor Referer fail closed (403 csrf_check_failed)', async () => {
+    const s = await walletCookie(Wallet.generate());
+    const kdf = Vault.newKdf();
+    const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
+    const none = await rawReq(port, 'POST', '/v1/account/passcode', { headers: { cookie: s.cookie, 'x-verichar-csrf': '1', 'x-forwarded-proto': 'https' }, body: { authVerifier, kdf } });
+    assert.equal(none.status, 403);
+    assert.equal(none.body.error, 'csrf_check_failed');
+    const logoutNone = await rawReq(port, 'POST', '/v1/account/session/logout', { headers: { cookie: s.cookie, 'x-verichar-csrf': '1' }, body: {} });
+    assert.equal(logoutNone.status, 403);
+    assert.equal(logoutNone.body.error, 'csrf_check_failed');
+    // Still signed in: the refused requests did nothing.
+    assert.equal((await rawReq(port, 'GET', '/v1/account/security', { headers: { cookie: s.cookie } })).status, 200);
+    // Allowed Referer (no Origin) still works; disallowed Referer is refused.
+    const refOk = await rawReq(port, 'POST', '/v1/account/passcode', { headers: { cookie: s.cookie, 'x-verichar-csrf': '1', referer: 'https://verichar.net/account' }, body: { authVerifier, kdf } });
+    assert.equal(refOk.status, 200, JSON.stringify(refOk.body));
+    const refBad = await rawReq(port, 'POST', '/v1/account/session/logout', { headers: { cookie: s.cookie, 'x-verichar-csrf': '1', referer: 'https://evil.example/' }, body: {} });
+    assert.equal(refBad.status, 403);
+    // Bearer clients (native app, no cookies) are unaffected by the Origin/Referer rule.
+    const bearerOut = await rawReq(port, 'POST', '/v1/account/session/logout', { headers: { authorization: 'Bearer ' + s.body.token }, body: {} });
+    assert.equal(bearerOut.status, 200);
+  });
+
+  it('FORBIDDEN_FIELD also rejects recovery-key, recoveryKit, recovery_kit, recoveryPhrase, recovery_phrase (server and client)', async () => {
+    const names = ['recovery-key', 'recoveryKit', 'recovery_kit', 'recoveryPhrase', 'recovery_phrase', 'Recovery-Key', 'RECOVERYKIT', 'Recovery_Phrase'];
+    for (const n of names) {
+      assert.ok(sec.FORBIDDEN_FIELD.test(n), n);
+      assert.deepEqual(sec.findForbiddenFields({ record: { nested: [{ [n]: 'x' }] } }), ['record.nested[0].' + n]);
+      assert.throws(() => sec.assertZeroKnowledgeBody({ [n]: 'x' }), /forbidden_field/, n);
+      assert.throws(() => Vault.assertServerSafe({ outer: { [n]: 'x' } }), /secret field/, n);
+    }
+    for (const n of ['recoveryKey', 'recovery_key', 'recoverySecret', 'recovery_secret']) assert.ok(sec.FORBIDDEN_FIELD.test(n), n);
+    // Legitimate 2-step recovery-code field names and recovery slot metadata stay allowed.
+    for (const n of ['recoveryCode', 'recoveryCodes', 'recoveryId', 'recovery']) {
+      assert.equal(sec.FORBIDDEN_FIELD.test(n), false, n);
+      assert.doesNotThrow(() => Vault.assertServerSafe({ [n]: 'x' }), n);
+    }
+    const mobile = fs.readFileSync(path.join(ROOT, 'mobile', 'src', 'crypto', 'shared', 'keyVault.js'));
+    assert.ok(mobile.equals(fs.readFileSync(path.join(ROOT, 'backend', 'src', 'keyVault.js'))), 'mobile keyVault.js stays byte-identical');
+  });
+});
