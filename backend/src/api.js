@@ -465,6 +465,7 @@ function createApiServer({
     sendJson, readBody, store: accountSecurityStore, applicationDataKey: accountDataKey, emailSender, smsSender, xamanClient, now, pushDevices: mobilePushStore,
     production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
     webauthn: webauthnConfig,
+    corsOrigins,
   });
   const pushNotifier = createMobilePushNotifier({ store: mobilePushStore, accountStore: accountSecurityStore, env: mobilePushEnv, network: NETWORK, now });
   const handleMobile = createMobilePushRoutes({
@@ -621,8 +622,9 @@ function createApiServer({
     // /v1/mobile/* is for the native companion app only: no CORS allow headers, so no web page can call it.
     if (origin && corsOrigins.includes(origin) && !url.pathname.startsWith('/v1/mobile/')) {
       response.setHeader('access-control-allow-origin', origin);
+      response.setHeader('access-control-allow-credentials', 'true');
       response.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, OPTIONS');
-      response.setHeader('access-control-allow-headers', 'authorization, content-type, x-verichar-account-session');
+      response.setHeader('access-control-allow-headers', 'authorization, content-type, x-verichar-account-session, x-verichar-csrf');
       response.setHeader('access-control-expose-headers', 'x-verichar-export-hash, content-disposition');
       response.setHeader('access-control-max-age', '600');
       response.setHeader('vary', 'Origin');
