@@ -72,7 +72,7 @@ const MAX_VAULT_CIPHERTEXT_CHARS = 9000;
  * passcodes, private or secret keys, seeds, vault keys, PRF outputs, and biometric data or
  * WebAuthn attestation/assertion internals.
  */
-const FORBIDDEN_FIELD = /^(passcode|password|passphrase|pin|newpasscode|oldpasscode|currentpasscode|privatekey|private_key|privatekeyjwk|secretkey|secret_key|seed|mnemonic|d|dek|vaultkey|kek|wrappingkey|prfoutput|prfresult|prfsecret|plaintext|mlkemseed|mlkem768seed|recoverykey|recovery_key|recoverysecret|recovery_secret|biometric.*|.*biometric|fingerprinttemplate|fingerprintimage|faceid|facetemplate|faceimage|template|attestationobject|attestation|clientdatajson|authenticatordata|userhandle)$/i;
+const FORBIDDEN_FIELD = /^(passcode|password|passphrase|pin|newpasscode|oldpasscode|currentpasscode|privatekey|private_key|privatekeyjwk|secretkey|secret_key|seed|mnemonic|d|dek|vaultkey|kek|wrappingkey|prfoutput|prfresult|prfsecret|plaintext|mlkemseed|mlkem768seed|recoverykey|recovery_key|recoverysecret|recovery_secret|recovery-key|recoverykit|recovery_kit|recoveryphrase|recovery_phrase|biometric.*|.*biometric|fingerprinttemplate|fingerprintimage|faceid|facetemplate|faceimage|template|attestationobject|attestation|clientdatajson|authenticatordata|userhandle)$/i;
 
 class AccountSecurityError extends Error {
   constructor(code, status = 400) {
