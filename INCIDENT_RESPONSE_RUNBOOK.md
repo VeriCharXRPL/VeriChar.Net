@@ -191,6 +191,47 @@ Run on XRPL Testnet before the gate can be signed off, then yearly. Record it wi
 - [ ] Verify that no step asked anyone for a seed, and that every transaction was unsigned until its key holder signed it.
 - [ ] Reviewer sign-off: name, date, and findings. Only then can `incident_response_runbook` be proposed for closure.
 
+## 7. Client-vault, verifier-pepper, and passkey security incidents
+
+VeriChar's zero-knowledge key vault (`backend/src/keyVault.js`) is encrypted client-side in the browser with AES-256-GCM. The server stores only the opaque ciphertext record and a server-side peppered verifier (`scrypt-peppered$v1` under `VAULT_VERIFIER_PEPPER`, enforced by migration `027`). VeriChar never holds a user's passcode, vault DEK, release private keys, or offline Recovery Kit (`VC-RK1-`).
+
+1. **Compromised user device or stolen passkey (single account):**
+   - The account holder revokes the lost WebAuthn credential (`POST /v1/account/security/webauthn/credentials/revoke`), rotates their passcode (`POST /v1/account/passcode/rotate`, which revokes other active sessions and re-wraps the vault DEK under a fresh Argon2id salt), and rotates their release key (`POST /v1/account/vault/rotate`, incrementing `keyVersion` by `+1`).
+   - Logout (`POST /v1/account/session/logout`) and deletion (`POST /v1/account/delete`) return `Clear-Site-Data: "cookies", "storage"` to clear browser state; portal and API responses enforce `Cross-Origin-Opener-Policy: same-origin`.
+2. **Suspected `VAULT_VERIFIER_PEPPER` exposure (SEV-1):**
+   - Freeze state-changing API traffic if active compromise is suspected and rotate `VAULT_VERIFIER_PEPPER` through a controlled deployment.
+   - Because the vault DEK is wrapped client-side under Argon2id (and optional PRF passkey / `VC-RK1-` recovery slots), exposure of `VAULT_VERIFIER_PEPPER` alone does not decrypt any user vault or expose any XRPL escrow fulfillment.
+   - If both the database and `VAULT_VERIFIER_PEPPER` are suspected exposed, revoke all active `account_sessions`, notify affected accounts to rotate passcodes (re-wrapping their vault DEK with a fresh Argon2id salt), and follow section 5 for public disclosure.
+3. **Lost account credentials (passcode, passkeys, and Recovery Kit all lost):**
+   - VeriChar cannot recover or decrypt a user's vault. The account holder uses their XRPL wallet (root of trust) via `POST /v1/account/reset/challenge` and `POST /v1/account/reset/finish` to erase the old vault and enroll fresh keys for future needs.
+   - Any open escrows funded under an unrecoverable release key remain protected on-ledger by `CancelAfter` and return 100% to donors via permissionless `EscrowCancel`.
+
+## 8. Application data-key and database compromise response
+
+`APPLICATION_DATA_KEY` encrypts organization intake PII (`applications.private_data`), reviewer notes, encrypted contact/2FA secrets, private delivery-location evidence (migration `014`), and HKDF-derived carrier tracking-number encryption and blind-index keys (migration `018`).
+
+1. **Immediate containment (SEV-1):**
+   - Suspend or restrict the API service to halt further unauthorized reads or writes, and capture immutable audit evidence (deploy commit hash, timestamps, affected table scope) without copying secrets or plaintext PII into logs.
+   - Confirm zero-custody invariants remain intact: database or API compromise cannot move, redirect, or release on-ledger XRPL escrows because VeriChar servers hold no seeds, key shares, or fulfillments.
+2. **Key rotation (`APPLICATION_DATA_KEY` / `APPLICATION_DATA_KEY_PREVIOUS`):**
+   - `backend/src/applicationData.js` and `backend/src/shippingTracking.js` support zero-downtime dual-key reads via `APPLICATION_DATA_KEY_PREVIOUS` (read-only fallback) while all new writes seal under the new `APPLICATION_DATA_KEY`.
+   - Generate a fresh 32-byte (64-hex) `APPLICATION_DATA_KEY`, rotate `API_TOKENS_JSON`, `CARRIER_WEBHOOK_SECRET`, and third-party API secrets, re-seal existing rows under the new key, and retire `APPLICATION_DATA_KEY_PREVIOUS` only after verifying every encrypted table decrypts cleanly without it.
+3. **Clean rebuild and restore:**
+   - Provision fresh compute from a verified GitHub commit rather than reusing a compromised host.
+   - If database integrity is in doubt, restore from a verified, checksum-checked pre-compromise backup snapshot, re-run idempotent migrations (`001`–`027`), and verify constraint integrity (including migration `018` zero-plaintext tracking checks and migration `027` vault constraints) before reopening traffic.
+4. **Notification:** Follow section 5 for public transparency and PII-safe notification of affected organizations and counsel.
+
+## 9. Degraded-mode and fail-closed operational states
+
+VeriChar is designed to fail closed whenever a dependency, dataset, or security invariant is unhealthy:
+
+| Condition | Expected fail-closed behavior | Operator response |
+| --- | --- | --- |
+| Database unavailable or migration failure | `GET /v1/monitoring/status` returns `503` (`degraded`); `server.js` refuses boot on migration failure; nonce and replay guards fail closed (`503`) | Restore DB connectivity or clean snapshot; verify `GET /v1/monitoring/status` returns `200` with `status: "ok"` and `degraded_by: []` |
+| Missing, stale, or malformed sanctions/registry dataset (OFAC, IRS EO BMF/Pub 78/auto-revocation, SAM.gov) | `backend/src/screeningGate.js` blocks gift start and charity-half steps; `npm run screening:run` exits `1` (`failed_closed`) and revokes nothing automatically | Inspect upstream source checksum/TLS, re-run `npm run registry:sync` / `npm run screening:run`, verify clean exit before resuming |
+| XRPL RPC endpoint unavailable or misconfigured | Read probes degrade (`monitoring.js`); `config.js` and `server.js` refuse boot on disallowed hosts or mismatched Mainnet env vars; product doors remain `403 compliance_closed` | Verify `XRPL_WS_URL` / dedicated RPC health and TLS; never relax host allowlists or network gates to bypass an outage |
+| Emergency API suspension / maintenance | API writes pause; no new gift preparations or portal mutations occur | On-ledger XRPL escrows remain unaffected; after `CancelAfter`, any account can permissionlessly submit `EscrowCancel` to return 100% of escrowed XRP to the donor |
+
 ## References
 
 - Whitepaper v0.9: [`verichar-whitepaper-v0.9.md`](archive/whitepapers/verichar-whitepaper-v0.9.md) (sections 3, 6, 7)
