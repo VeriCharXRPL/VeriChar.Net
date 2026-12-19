@@ -4,7 +4,7 @@
 
 **Prepared:** 1 December 2026 (America/Chicago)  
 **Prepared by:** Brianne Salato — Founder & Architect, VeriChar.Net (solo founder; never a group project)  
-**Code base:** `github.com/VeriCharXRPL/VeriChar.Net`, branch `main` at `468bf6b` (merge of PR #23)  
+**Code base:** `github.com/VeriCharXRPL/VeriChar.Net`, branch `main` at `a04c789` (merge of PR #78)  
 **Contact:** [VeriChar@proton.me](mailto:VeriChar@proton.me) · [verichar.net](https://verichar.net) · [github.com/VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net)
 
 > **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, VeriChar's own oracle uses each need's two release keys: one vendor key, one charity key. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper.
@@ -25,7 +25,7 @@ This RFP is meant to be read together with the existing scope packet [`SECURITY_
 | Product doors | All four closed in source; endpoints answer **`403 compliance_closed`** |
 | Mainnet API paths | **`404 network_unavailable`** |
 | Signing seeds | No endpoint accepts or returns a seed. `POST /v1/networks/testnet/credentials` answers `405`. VeriChar does not hold production signer keys; **no key ceremony has been performed.** |
-| Test suite | **392 / 392** backend tests passing as of `468bf6b` (`cd backend && XRPL_WS_URL=wss://testnet.xrpl-labs.com npm test`). Live Testnet suites additionally run with `RUN_LIVE_TESTNET=1`. |
+| Test suite | **1,596 passing / 0 failing** (2 skipped, 1,598 total across 384 suites) offline as of `a04c789` (`cd backend && npm ci && npm test`). Live XRPL Testnet suites additionally run with `RUN_LIVE_TESTNET=1`. |
 | Prior audit / pentest | **None started, performed, or completed. No firm is engaged.** |
 | Public site | In development, Testnet only. No real donations and no Mainnet funds. |
 
@@ -119,7 +119,7 @@ Proposals must commit to all of the following:
 5. **Scope and method statement.** Tools, test window, testers, IP ranges, and a clear list of what was out of scope or not tested (including anything blocked by the still-closed product doors or the absence of production oracle keys).
 6. **Debrief.** A call with the founder to walk the findings.
 
-Suggested disclosure clock, unless both sides agree otherwise (scope packet § 6.8): findings stay confidential until fixed or until 90 days after the report, whichever comes first. Critical findings are reported to Brianne Salato as soon as found, through the private channel named in the engagement letter. Adding a `security.txt` contact before the test window is a recommended pre-test step.
+Suggested disclosure clock, unless both sides agree otherwise (scope packet § 6.8): findings stay confidential until fixed or until 90 days after the report, whichever comes first. Critical findings are reported to Brianne Salato as soon as found, through the private channel named in the engagement letter.
 
 ---
 
@@ -137,7 +137,7 @@ Please answer these in the proposal. They are selection questions, not a claim t
 8. **Handling of secrets and personal data.** Your incident path if a key, token, or another applicant's data is encountered.
 9. **Insurance and contracting.** Professional-liability / cyber insurance limits; governing law you can accept (Illinois preferred); and whether you can sign a short agreement that forbids Mainnet testing and forbids retaining a copy of any discovered secret.
 10. **Deliverable samples.** A redacted sample executive summary and a redacted sample finding write-up from a prior engagement.
-11. **Test suite use.** Willingness to run, and not to treat as complete coverage, the current **392 / 392** suite:
+11. **Test suite use.** Willingness to run, and not to treat as complete coverage, the current **1,596-passing (0 failing, 2 skipped)** offline suite (`npm ci && npm test`; optional live XRPL Testnet suites with `RUN_LIVE_TESTNET=1`):
 
 ```sh
 cd backend
@@ -161,7 +161,7 @@ Dear `[CONTACT_NAME]`,
 
 I am Brianne Salato, the solo founder and architect of VeriChar.Net, an open-source, non-custodial charitable-giving platform in development on the XRP Ledger Testnet. I am writing to request a written proposal for an independent security review of the protocol and codebase, and an external penetration test of verichar.net and api.verichar.net. No auditor or tester is currently engaged, and I am not claiming that any review has started.
 
-The project is XRPL Testnet only. The live readiness endpoint reports `ready_for_mainnet: false` (8 of 34 gates verified, 26 pending). All four product doors are closed (`403 compliance_closed`). The backend test suite at commit `468bf6b` is 392 / 392 passing. I am asking you to try to break the non-custodial invariants — in particular that VeriChar cannot move, freeze, or release donor funds or recover an escrow fulfillment alone — and to test the surfaces listed in the RFP.
+The project is XRPL Testnet only. The live readiness endpoint reports `ready_for_mainnet: false` (8 of 34 gates verified, 26 pending). All four product doors are closed (`403 compliance_closed`). The backend test suite at commit `a04c789` has 1,596 passing tests (0 failing, 2 skipped offline via `cd backend && npm ci && npm test`; live XRPL Testnet suites additionally run with `RUN_LIVE_TESTNET=1`). I am asking you to try to break the non-custodial invariants — in particular that VeriChar cannot move, freeze, or release donor funds or recover an escrow fulfillment alone — and to test the surfaces listed in the RFP.
 
 The RFP, the detailed scope packet, the key-ceremony protocol (unsigned; no ceremony has been performed), and the 1 December 2026 Testnet drill record (wallet-ownership proof, DepositAuth, and a third-party permissionless EscrowCancel) are in the public repository:
 
