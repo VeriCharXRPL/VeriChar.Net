@@ -656,7 +656,7 @@
   }
 
   // Never upload anything secret: the same rule the server enforces (accountSecurity.FORBIDDEN_FIELD).
-  const FORBIDDEN = /^(passcode|password|passphrase|pin|privatekey|private_key|privatekeyjwk|secretkey|seed|mnemonic|d|dek|vaultkey|kek|prfoutput|prfsecret|plaintext|mlkemseed|mlkem768seed|recoverykey|recovery_key|recoverysecret|recovery_secret|.*biometric.*|template|attestationobject|attestation|clientdatajson|authenticatordata|userhandle)$/i;
+  const FORBIDDEN = /^(passcode|password|passphrase|pin|privatekey|private_key|privatekeyjwk|secretkey|seed|mnemonic|d|dek|vaultkey|kek|prfoutput|prfsecret|plaintext|mlkemseed|mlkem768seed|recoverykey|recovery_key|recoverysecret|recovery_secret|recovery-key|recoverykit|recovery_kit|recoveryphrase|recovery_phrase|.*biometric.*|template|attestationobject|attestation|clientdatajson|authenticatordata|userhandle)$/i;
   function assertServerSafe(value, path) {
     if (value === null || typeof value !== 'object') return true;
     for (const k of Object.keys(value)) {

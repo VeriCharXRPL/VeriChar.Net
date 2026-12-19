@@ -244,6 +244,13 @@ function createAccountSecurityRoutes({
       clearOne(DEV_SESSION_COOKIE_NAME, false);
     }
   }
+  // Browser isolation on sign-out, account reset and account deletion: ask the browser to drop
+  // this origin's cookies and storage. Set with setHeader before sendJson, so writeHead keeps it
+  // alongside the Set-Cookie clearing headers and the CORS headers set earlier in api.js.
+  const CLEAR_SITE_DATA_VALUE = '"cookies", "storage"';
+  function clearSiteData(response) {
+    if (response && typeof response.setHeader === 'function') response.setHeader('Clear-Site-Data', CLEAR_SITE_DATA_VALUE);
+  }
   function readSessionCookie(request) {
     const raw = String((request && request.headers && request.headers.cookie) || '');
     if (!raw) return null;
@@ -275,6 +282,10 @@ function createAccountSecurityRoutes({
         const refOrigin = new URL(request.headers.referer).origin;
         if (!corsOrigins.includes(refOrigin)) return false;
       } catch { return false; }
+    } else if (Array.isArray(corsOrigins) && corsOrigins.length > 0) {
+      // Fail closed: a cookie-authenticated write with neither Origin nor Referer cannot be
+      // attributed to an allowed site, so it is refused whenever an origin allowlist is configured.
+      return false;
     }
     return true;
   }
@@ -635,6 +646,7 @@ function createAccountSecurityRoutes({
     // Postgres revokes the push devices in the same transaction; this also covers a separate push store.
     await stopPush('account', a.id, 'account_deleted');
     clearSessionCookie(request, response);
+    clearSiteData(response);
     return sendJson(response, 200, { ok: true, deleted: true });
   }
 
@@ -697,6 +709,8 @@ function createAccountSecurityRoutes({
     }
     const account = await store.resetAccount(a.id, nowMs);
     await stopPush('account', a.id, 'account_reset');
+    // Intentionally NO Clear-Site-Data here: this response issues a fresh session cookie, and the
+    // browser processes Clear-Site-Data "cookies" AFTER Set-Cookie, which would wipe that new cookie.
     return sendJson(response, 200, { reset: true, ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
   }
 
@@ -715,6 +729,8 @@ function createAccountSecurityRoutes({
       ? await store.resetAccount(existing.id, nowMs)
       : await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
     if (existing) await stopPush('account', existing.id, 'account_reset');
+    // Intentionally NO Clear-Site-Data here: this response issues a fresh session cookie, and the
+    // browser processes Clear-Site-Data "cookies" AFTER Set-Cookie, which would wipe that new cookie.
     return sendJson(response, 200, { reset: true, ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
   }
 
@@ -1157,6 +1173,7 @@ function createAccountSecurityRoutes({
     if (ext.csrfFailed) return err(response, 'csrf_check_failed', 403);
     if (ext.token) { await store.revokeSession(sha256(ext.token), now()); await stopPush('session', sha256(ext.token), 'logout'); }
     clearSessionCookie(request, response);
+    clearSiteData(response);
     return sendJson(response, 200, { signedOut: true });
   }
 
