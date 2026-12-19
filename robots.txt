@@ -3,47 +3,62 @@
 # (a Disallow would hide the noindex from crawlers).
 User-agent: *
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: Googlebot
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: Bingbot
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: OAI-SearchBot
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: ChatGPT-User
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: GPTBot
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: PerplexityBot
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: Perplexity-User
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: Claude-SearchBot
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: Claude-User
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: ClaudeBot
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: Google-Extended
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: Applebot
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: Applebot-Extended
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 User-agent: DuckDuckBot
 Allow: /
+Disallow: /LEGAL_AND_AUDIT_BRIEFING.md
 
 Sitemap: https://verichar.net/sitemap.xml
