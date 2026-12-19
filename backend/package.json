@@ -31,7 +31,7 @@
     "mainnet:preflight": "node scripts/mainnetPreflight.js"
   },
   "dependencies": {
-    "dotenv": "^16.4.7",
+    "dotenv": "^18.0.10",
     "five-bells-condition": "^5.0.0",
     "pg": "^8.23.1",
     "xrpl": "^4.2.3"
