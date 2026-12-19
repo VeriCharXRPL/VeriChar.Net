@@ -34,7 +34,7 @@
     "dotenv": "^16.4.7",
     "five-bells-condition": "^5.0.0",
     "pg": "^8.23.1",
-    "xrpl": "^4.2.3"
+    "xrpl": "^5.4.0"
   },
   "devDependencies": {
     "@noble/post-quantum": "0.8.0",
