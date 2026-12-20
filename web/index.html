@@ -1323,21 +1323,33 @@ if(location.protocol==='file:'&&!configuredApiBase){
   if(!['http:','https:'].includes(apiUrl.protocol)){
    apiStatus.textContent='Backend status unavailable: API URL must use HTTP(S).';
   }else{
-   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
-   fetch(apiUrl,{headers:{accept:'application/json'},cache:'no-store',credentials:'omit',signal:controller.signal})
-    .then(async response=>{
-     if(!response.ok)throw new Error(`HTTP ${response.status}`);
-     const health=await response.json();
-     if(health.status!=='ok')throw new Error('Unexpected health response');
-     apiStatus.textContent='Backend API: online';
-    })
-    .catch(error=>{
-     console.error('Backend health check failed:',error);
-     apiStatus.textContent=error.name==='AbortError'
-      ?'Backend API: unavailable · health check timed out'
-      :'Backend API: unavailable · check API URL and CORS configuration';
-    })
-    .finally(()=>clearTimeout(timeout));
+   /* Up to 3 attempts (8s each, 2s apart) so a brief deploy or cold start recovers without flashing an error. */
+   const healthAttempts=3,healthTimeoutMs=8000,healthRetryDelayMs=2000;
+   (async()=>{
+    let lastError;
+    for(let attempt=1;attempt<=healthAttempts;attempt++){
+     const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),healthTimeoutMs);
+     try{
+      const response=await fetch(apiUrl,{headers:{accept:'application/json'},cache:'no-store',credentials:'omit',signal:controller.signal});
+      if(!response.ok)throw new Error(`HTTP ${response.status}`);
+      const health=await response.json();
+      if(health.status!=='ok')throw new Error('Unexpected health response');
+      apiStatus.textContent='Backend API: online';
+      return;
+     }catch(error){
+      lastError=error;
+      console.warn(`Backend health check attempt ${attempt} of ${healthAttempts} failed:`,error);
+     }finally{
+      clearTimeout(timeout);
+     }
+     if(attempt<healthAttempts){
+      apiStatus.textContent='Backend API: connecting…';
+      await new Promise(resolve=>setTimeout(resolve,healthRetryDelayMs));
+     }
+    }
+    console.error('Backend health check failed:',lastError);
+    apiStatus.textContent='Backend API: temporarily unavailable';
+   })();
   }
 }
 const applicationForm=$('#applicationForm');
