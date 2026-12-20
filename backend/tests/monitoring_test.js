@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const {
   POLICY, classifyRpcNetwork, configPresence, createXrplProbe, evaluateOperationalStatus,
 } = require('../src/monitoring');
@@ -356,7 +357,7 @@ describe('Mainnet readiness stays honest about the new operations work', () => {
       const gate = MAINNET_GATES.find((g) => g.id === id);
       assert.equal(gate.status, 'pending_signoff', id);
       for (const file of gate.evidence.match(/(backend\/[\w/]+\.js|[A-Z_]+\.md)/g) || []) {
-        assert.ok(fs.existsSync(path.join(root, file)), `${id}: ${file}`);
+        assert.ok(fs.existsSync(repoFile(file)), `${id}: ${file}`);
       }
     }
     const readiness = evaluateMainnetReadiness();
@@ -366,7 +367,7 @@ describe('Mainnet readiness stays honest about the new operations work', () => {
 
   it('ships the incident runbook and the legal and audit briefing', () => {
     for (const doc of ['INCIDENT_RESPONSE_RUNBOOK.md', 'LEGAL_AND_AUDIT_BRIEFING.md']) {
-      const text = fs.readFileSync(path.join(root, doc), 'utf8');
+      const text = fs.readFileSync(repoFile(doc), 'utf8');
       assert.ok(text.includes('Brianne Salato'), doc);
       assert.ok(/not legal advice/i.test(text), doc);
     }

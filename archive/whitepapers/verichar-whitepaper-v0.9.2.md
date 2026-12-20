@@ -1,8 +1,8 @@
-<p align="center"><img src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
+<p align="center"><img src="../../assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
 
 # VeriChar Whitepaper
 
-**Verifiable charity on chain**  
+**Verifiable charity onchain**  
 *Charity infrastructure built for transparency and proof.*
 
 **You don't have to trust us. Verifiable charity onchain. Proof over promises.**
@@ -12,32 +12,29 @@ Founder & Architect, VeriChar.Net
 
 Brianne Salato founded and built VeriChar as a solo founder to develop practical XRPL infrastructure for accountable charitable giving. Her work focuses on clear fund flows, defined release conditions, and evidence that can be reviewed. VeriChar is a working prototype, and this paper distinguishes the intended model from what is currently live.
 
-**Version 0.9.1 (Draft)** · 21 November 2026 · updated 1 December 2026  
+**Version 0.9.2 (Draft)** · November 21, 2026 · updated December 5, 2026  
 [verichar.net](https://verichar.net) · [VeriChar@proton.me](mailto:VeriChar@proton.me) · X: [@VeriCharOnChain](https://x.com/VeriCharOnChain)
 
 ---
 
 ## Document status
 
-This is **Version 0.9.1**, a draft. It is the current paper. It builds on Version 0.9 and does not change the fully non-custodial architecture introduced there. Version 0.9 is kept as a historical record at [verichar-whitepaper-v0.9.md](verichar-whitepaper-v0.9.md). The native conditional escrow flow has **passed XRP Ledger Testnet**.
+This is **Version 0.9.2**, a draft. It is the current paper. It builds on Version 0.9.1 and does not change the fully non-custodial architecture introduced in Version 0.9. Version 0.9.1 is kept at [verichar-whitepaper-v0.9.1.md](verichar-whitepaper-v0.9.1.md), the same public URL sent with earlier outreach. Earlier drafts (v0.7, v0.8, and v0.9) are kept as historical records in [archive/whitepapers/](.). The native conditional escrow flow has **passed XRP Ledger Testnet**.
 
-**What changed from 0.9 to 0.9.1 (1 December 2026)**
+**What changed from 0.9.1 to 0.9.2 (December 5, 2026)**
 
-| Topic | v0.9 (updated 30 November 2026) | v0.9.1 (1 December 2026) |
+| Topic | v0.9.1 (December 1, 2026) | v0.9.2 (December 5, 2026) |
 |---|---|---|
-| Attribution | Brianne Salato, Founder and Product Architect | **Brianne Salato — Founder & Architect, VeriChar.Net.** Solo founder. Approved tagline included. |
-| Readiness | Testnet helpers verified; organization intake described as not turned on | Live checklist at `GET /v1/mainnet/readiness`: **8 verified / 11 pending** of 19 gates, including `live_intake_database_turnstile` verified in production. `ready_for_mainnet` remains `false`. |
-| Donation rails | Not in the paper | Non-custodial rails documented and tested on Testnet: `GET /v1/donation-rails`, `POST /v1/networks/testnet/xaman/escrow-payload`, live Testnet USD→XRP `ripple_path_find` plus Xaman `EscrowCreate` / `EscrowFinish`. Live giving stays closed. |
-| RLUSD / TokenEscrow | TokenEscrow enabled 12 February 2026; RLUSD escrows possible if the issuer permits | TokenEscrow (XLS-85) is enabled on XRPL Mainnet since 2026-02-12. Ripple's official RLUSD issuer (`rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De`) currently has `allowTrustLineLocking: false`, so VeriChar locks gifts in native XRP until that flag is enabled. Token escrow is **not implemented** in VeriChar yet. |
-| Security hardening & audit packets | Not in the paper | `securityHeaders.js`, official OFAC SDN sync with SHA-256 provenance and GovCloud redirect pinning, escrow-expiry and oracle-liveness / signer-list drift monitors, and drafted (unsigned) packets for audit, key ceremony, privacy, incident response, and legal briefing. No audit, pentest, or legal opinion is claimed. |
-| Enterprise | Named as a funding path | Corporate & Enterprise Analytics Portal is live at [verichar.net/enterprise](https://verichar.net/enterprise) (Testnet only; sandbox data is fictional). |
-| Architectural Statement | Not in the paper | Published at [verichar.net/ARCHITECTURAL_STATEMENT.md](https://verichar.net/ARCHITECTURAL_STATEMENT.md) and summarized below. |
+| Test suite | 380/380 tests passing (90 suites) | **451/451 tests passing** (106 suites) as of December 5, 2026, including live XRP Ledger Testnet checks. |
+| Public legal pages | Not published on the site; privacy material was the data map and a consent checkbox | A Privacy Policy and Terms of Use are published at [verichar.net/privacy](https://verichar.net/privacy) and [verichar.net/terms](https://verichar.net/terms). Both are marked **draft, pending legal review**. They do not close the privacy or legal Mainnet-readiness gates. |
+| Editorial | Mixed spellings of "on-chain," "onchain," and "on chain"; mixed date formats; two unnumbered sections before the Executive summary | Technical prose uses **on-chain**. The approved tagline, "Verifiable charity onchain," is unchanged. Dates use Month D, YYYY. Document status and Implementation status are front matter, not numbered chapters. |
+| Historical drafts | v0.7, v0.8, and v0.9 sat in the repository root next to the current paper | Earlier drafts moved to [archive/whitepapers/](.). The v0.9.1 Markdown and PDF URLs are unchanged. |
 
-The 0.8 → 0.9 architecture change — from a dedicated charity account under multi-signature rules to a donor-created native conditional escrow that VeriChar never holds, signs, or co-signs — is unchanged. See [verichar-whitepaper-v0.9.md](verichar-whitepaper-v0.9.md) for that comparison table.
+The 0.9 → 0.9.1 changes — founder attribution, the live readiness checklist, donation rails, RLUSD / TokenEscrow status, Mainnet hardening and unsigned audit packets, the Corporate & Enterprise Analytics Portal, the Architectural Statement, and the business-model framing already on the public site — are recorded in [verichar-whitepaper-v0.9.1.md](verichar-whitepaper-v0.9.1.md). The 0.8 → 0.9 architecture change — from a dedicated charity account under multi-signature rules to a donor-created native conditional escrow that VeriChar never holds, signs, or co-signs — is unchanged. See [archive/whitepapers/verichar-whitepaper-v0.9.md](verichar-whitepaper-v0.9.md) for that comparison table.
 
-The backend test suite at this `main` tip, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com npm test`, reports **380/380 tests passing** (90 suites), including live XRP Ledger Testnet checks.
+The backend test suite at this `main` tip, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test`, reports **451/451 tests passing** (106 suites) as of December 5, 2026, including live XRP Ledger Testnet checks.
 
-As of 1 December 2026, the Testnet helpers described in this paper — hash-only audit memos, 2-of-2 double-oracle multisig release, zero-custody fulfillment sealing, public-registry credential issue and revoke, DepositAuth and Permissioned Domain gating, permissionless `EscrowCancel`, wallet-ownership proof, two-tier vendor verification, and non-custodial donation rails — have been built and verified on XRP Ledger Testnet. Application intake with encrypted Postgres storage and Cloudflare Turnstile is configured in production. The public site and demonstration remain simulations. All four product doors stay closed. Mainnet API paths return `404 network_unavailable`. No endpoint accepts or returns a signing seed. No personal data or secrets are written on-chain or committed to git. See [Implementation & XRPL Testnet Verification Status](#implementation--xrpl-testnet-verification-status-december-1-2026) below.
+As of December 5, 2026, the Testnet helpers described in this paper — hash-only audit memos, 2-of-2 double-oracle multisig release, zero-custody fulfillment sealing, public-registry credential issue and revoke, DepositAuth and Permissioned Domain gating, permissionless `EscrowCancel`, wallet-ownership proof, two-tier vendor verification, and non-custodial donation rails — have been built and verified on XRP Ledger Testnet. Application intake with encrypted Postgres storage and Cloudflare Turnstile is configured in production. A Privacy Policy and Terms of Use are published as drafts pending legal review. The public site and demonstration remain simulations. All four product doors stay closed. Mainnet API paths return `404 network_unavailable`. No endpoint accepts or returns a signing seed. No personal data or secrets are written on-chain or committed to git. See [Implementation & XRPL Testnet Verification Status](#implementation--xrpl-testnet-verification-status-december-5-2026) below.
 
 VeriChar remains a **working prototype**. The public website and demonstration are **simulations**. No real donations or Mainnet funds are processed. This paper invents no customers, live traction, partnerships, or Mainnet launch.
 
@@ -45,19 +42,18 @@ VeriChar remains a **working prototype**. The public website and demonstration a
 
 ---
 
-## Implementation & XRPL Testnet Verification Status (December 1, 2026)
+## Implementation & XRPL Testnet Verification Status (December 5, 2026)
 
-This section records what has been built and verified as of 1 December 2026, grounded in this repository on `main`. It does not claim a live giving product, a Mainnet deployment, a legal determination, or any partnership. The public website and demonstration remain simulations. No real donations are accepted.
-
+This section records what has been built and verified as of December 5, 2026, grounded in this repository on `main`. It does not claim a live giving product, a Mainnet deployment, a legal determination, or any partnership. The public website and demonstration remain simulations. No real donations are accepted.
 The work is implemented as Testnet helpers, read-only APIs, and automated tests in this repository. `backend/src/config.js` still refuses any non-Testnet WebSocket URL. The four product doors in `backend/src/compliance.js` — accepting donations, marking a charity verified as a product action, issuing tax receipts, and submitting ledger transactions as a product — remain closed in source and return `403 compliance_closed`. Opening one requires an edit to that file after counsel, not an environment variable. Every Mainnet API path returns `404 network_unavailable`. No endpoint accepts or returns a signing seed; `POST /v1/networks/testnet/credentials` returns `405`.
 
 ### Mainnet readiness checklist
 
-The same 19-gate list is documented in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) and served live at `GET /v1/mainnet/readiness` (`backend/src/mainnetReadiness.js`). A finished checklist does not switch anything on.
+The same 19-gate list is documented in [`MAINNET_READINESS.md`](../../docs/MAINNET_READINESS.md) and served live at `GET /v1/mainnet/readiness` (`backend/src/mainnetReadiness.js`). A finished checklist does not switch anything on.
 
 | Status | Count | Meaning |
 |---|---|---|
-| Verified | **8** | Seven technical XRPL gates proven by live Testnet tests, plus `live_intake_database_turnstile` verified as production configuration on 30 November 2026 (`GET https://api.verichar.net/v1/monitoring/status` reported `database: ok`, `application_data_key_valid: true`, and `turnstile_secret_key: true`; `verichar.net` serves Turnstile site key `0x4AAAAAAGaifTetgq1SppMC`). That last gate is a configuration check, not a privacy, legal, or security sign-off. |
+| Verified | **8** | Seven technical XRPL gates proven by live Testnet tests, plus `live_intake_database_turnstile` verified as production configuration on November 30, 2026 (`GET https://api.verichar.net/v1/monitoring/status` reported `database: ok`, `application_data_key_valid: true`, and `turnstile_secret_key: true`; `verichar.net` serves Turnstile site key `0x4AAAAAAGaifTetgq1SppMC`). That last gate is a configuration check, not a privacy, legal, or security sign-off. |
 | Pending sign-off | **11** | Every legal, audit, key-ceremony, penetration-test, incident-response review, sanctions-cadence, privacy, production-monitoring, oracle-partner, and founder-sign-off gate. Code cannot give itself these sign-offs. |
 | Ready for Mainnet | **`false`** | Mainnet stays disabled in source until every gate is closed and the founder deliberately changes `config.js` and `compliance.js`. |
 
@@ -90,7 +86,7 @@ In both tiers, each statement is tied to one escrow, expires within 24 hours, an
 
 ### Multi-currency donation rails (Testnet; live giving closed)
 
-Donors can start from a card, bank account, BTC, ETH, SOL, USDC, an XRPL token such as RLUSD, or XRP, without VeriChar ever holding money or keys. The only parties in the money path are the donor, the on-ramp the donor chose (for a fiat leg), the XRP Ledger, and the vendor. VeriChar is software that prepares unsigned requests and reads the public ledger. Details: [`DONATION_RAILS.md`](DONATION_RAILS.md), `backend/src/donationRails.js`.
+Donors can start from a card, bank account, BTC, ETH, SOL, USDC, an XRPL token such as RLUSD, or XRP, without VeriChar ever holding money or keys. The only parties in the money path are the donor, the on-ramp the donor chose (for a fiat leg), the XRP Ledger, and the vendor. VeriChar is software that prepares unsigned requests and reads the public ledger. Details: [`DONATION_RAILS.md`](../../docs/DONATION_RAILS.md), `backend/src/donationRails.js`.
 
 ```
 Card / bank / BTC / ETH / SOL / USDC          XRPL tokens already held (RLUSD, USD, EUR, ...)
@@ -121,9 +117,9 @@ Card / bank / BTC / ETH / SOL / USDC          XRPL tokens already held (RLUSD, U
 These are readiness preparations. None of them is a completed audit, penetration test, legal opinion, or live Mainnet deployment.
 
 - **API hardening** (`backend/src/securityHeaders.js`): production security headers on every response, a per-IP sliding-window rate limiter (`429 rate_limited`), and a JSON depth cap (`400 invalid_json_depth`, max depth 12). Request bodies over 16 KiB are refused.
-- **OFAC SDN sync** (`backend/src/ofacDatasetSync.js`): downloads official U.S. Treasury SDN XML/CSV exports over https from Treasury hosts only, records SHA-256 provenance of the exact bytes, and pins allowed GovCloud redirect targets for the Sanctions List Service. The re-screening runner (`backend/src/scheduledScreening.js`) is report-only. The Render Cron Job command is written down in [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md) but is not created yet. IRS and SAM.gov downloads are not automated, and counsel has not reviewed the cadence. The `sanctions_screening` gate stays pending.
+- **OFAC SDN sync** (`backend/src/ofacDatasetSync.js`): downloads official U.S. Treasury SDN XML/CSV exports over https from Treasury hosts only, records SHA-256 provenance of the exact bytes, and pins allowed GovCloud redirect targets for the Sanctions List Service. The re-screening runner (`backend/src/scheduledScreening.js`) is report-only. The Render Cron Job command is written down in [`INCIDENT_RESPONSE_RUNBOOK.md`](../../docs/INCIDENT_RESPONSE_RUNBOOK.md) but is not created yet. IRS and SAM.gov downloads are not automated, and counsel has not reviewed the cadence. The `sanctions_screening` gate stays pending.
 - **Operational monitors** (`backend/src/monitoring.js`): live health probes at `GET /v1/monitoring/status` (booleans only; secrets are never returned). An escrow-expiry watchdog (`evaluateEscrowExpiries`), an oracle-liveness and signer-list drift check (`evaluateOracleAccountHealth`), and a secret-free alert payload (`buildAlertPayload`) are built and tested on live Testnet, with CLI `npm run monitor:watch`. No external uptime monitor, scheduled watch job, alert routing, or on-call owner is in place yet. The `production_monitoring` gate stays pending.
-- **External sign-off packets** (drafted, not reviewed, and not a sign-off by themselves): [`SECURITY_AUDIT_SCOPE.md`](SECURITY_AUDIT_SCOPE.md), [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md), [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md), [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md), and [`LEGAL_AND_AUDIT_BRIEFING.md`](LEGAL_AND_AUDIT_BRIEFING.md). No independent security audit, penetration test, witnessed key ceremony, tabletop exercise, or counsel review has been started or is claimed.
+- **External sign-off packets** (drafted, not reviewed, and not a sign-off by themselves): [`SECURITY_AUDIT_SCOPE.md`](../../docs/SECURITY_AUDIT_SCOPE.md), [`KEY_CEREMONY_PROTOCOL.md`](../../docs/KEY_CEREMONY_PROTOCOL.md), [`PRIVACY_DATA_MAP.md`](../../docs/PRIVACY_DATA_MAP.md), [`INCIDENT_RESPONSE_RUNBOOK.md`](../../docs/INCIDENT_RESPONSE_RUNBOOK.md), and [`LEGAL_AND_AUDIT_BRIEFING.md`](../../docs/LEGAL_AND_AUDIT_BRIEFING.md). A Privacy Policy and Terms of Use are published at [verichar.net/privacy](https://verichar.net/privacy) and [verichar.net/terms](https://verichar.net/terms) and are marked draft, pending legal review. No independent security audit, penetration test, witnessed key ceremony, tabletop exercise, or counsel review has been started or is claimed.
 
 ### Corporate & Enterprise Analytics Portal
 
@@ -150,7 +146,7 @@ The short public statement of protocol-enforced settlement is published at [http
 
 ### What is still not live
 
-The public giving flow is a simulation. Waitlist and organization application intake is configured in production (encrypted Postgres and Cloudflare Turnstile), but it does not accept donations or create Xaman signing requests. Reviewer "verified" status is an internal review decision, not an IRS certification. The API does not accept donations, issue tax receipts, or take signing seeds. Mainnet remains unavailable. Token escrow is not implemented. No vendor, on-ramp, oracle, or institutional partnership is claimed. Open design questions — including production oracle operators, dispute and return handling, issued-token escrow once the issuer flag allows it, minimum gift size, and tax-counsel review — remain listed in the appendix.
+The public giving flow is a simulation. Waitlist and organization application intake is configured in production (encrypted Postgres and Cloudflare Turnstile), but it does not accept donations or create Xaman signing requests. The Privacy Policy and Terms of Use pages are published as drafts pending legal review. Reviewer "verified" status is an internal review decision, not an IRS certification. The API does not accept donations, issue tax receipts, or take signing seeds. Mainnet remains unavailable. Token escrow is not implemented. No vendor, on-ramp, oracle, or institutional partnership is claimed. Open design questions — including production oracle operators, dispute and return handling, issued-token escrow once the issuer flag allows it, minimum gift size, and tax-counsel review — remain listed in the appendix.
 
 ---
 
@@ -253,7 +249,7 @@ This is the structural change introduced in v0.9 and carried forward here. It ke
 Key references (xrpl.org):
 - Escrow concepts and conditional escrow tutorials
 - EscrowCreate / EscrowFinish / EscrowCancel transaction references
-- TokenEscrow (XLS-85; enabled on XRPL Mainnet 12 February 2026)
+- TokenEscrow (XLS-85; enabled on XRPL Mainnet February 12, 2026)
 - Future Smart Escrows (XLS-0100) noted but not assumed
 
 ### Control model
@@ -280,9 +276,9 @@ Donor experience, charity need-listing portal, waitlist intake, and the Corporat
 
 ### Token / RLUSD path
 
-**TokenEscrow (XLS-85)** is enabled on XRPL Mainnet as of 2026-02-12 (`enabled: true` on the known-amendments list at [xrpl.org](https://xrpl.org/resources/known-amendments)). It lets trust-line tokens and MPTs be escrowed, but only if the issuer has Allow Trust Line Locking on (trust-line tokens) or Can Escrow plus Can Transfer (MPTs). The issuer can turn the trust-line flag off later, and authorization and deep-freeze rules apply.
+**TokenEscrow (XLS-85)** is enabled on XRPL Mainnet as of February 12, 2026 (`enabled: true` on the known-amendments list at [xrpl.org](https://xrpl.org/resources/known-amendments)). It lets trust-line tokens and MPTs be escrowed, but only if the issuer has Allow Trust Line Locking on (trust-line tokens) or Can Escrow plus Can Transfer (MPTs). The issuer can turn the trust-line flag off later, and authorization and deep-freeze rules apply.
 
-Ripple's official RLUSD issuer on Mainnet is `rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De` ([Ripple docs](https://docs.ripple.com/products/stablecoin/overview/token-addresses)). As of 1 December 2026 that account's `allowTrustLineLocking` flag is **`false`**, so RLUSD IOUs cannot be locked in an Escrow object today. That is why VeriChar's current flow converts a donor-held token into XRP in the donor's own wallet, then locks **native XRP** in a conditional escrow. Once the issuer enables the flag, and after VeriChar implements issuer-flag checks and tests, the gift itself can stay in RLUSD and avoid XRP price moves during the lock.
+Ripple's official RLUSD issuer on Mainnet is `rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De` ([Ripple docs](https://docs.ripple.com/products/stablecoin/overview/token-addresses)). As of December 1, 2026 that account's `allowTrustLineLocking` flag is **`false`**, so RLUSD IOUs cannot be locked in an Escrow object today. That is why VeriChar's current flow converts a donor-held token into XRP in the donor's own wallet, then locks **native XRP** in a conditional escrow. Once the issuer enables the flag, and after VeriChar implements issuer-flag checks and tests, the gift itself can stay in RLUSD and avoid XRP price moves during the lock.
 
 **VeriChar has not implemented token escrow yet.** Optional RLUSD (or similar) escrows remain the intended path for a stable gift amount, on the same ledger with the same release rules, when those conditions are met.
 
@@ -330,7 +326,7 @@ These are **design commitments**, not legal conclusions. This section is not leg
 - **Sanctions screening.** The design includes OFAC screening of relevant wallets — donors, charities, and vendors — against U.S. sanctions lists. Automated official SDN downloads and a report-only re-screening runner are built; the production cron job, remaining dataset automation, and counsel review of cadence are still pending.
 - **Oracle disagreement and disputes.** If the two oracles disagree, or if delivery is disputed (for example, a "delivered" scan on goods that did not arrive, or a return after delivery), funds are not released. The escrow remains locked until both oracles confirm, or until `CancelAfter` returns the funds to the donor. A documented dispute path is part of the design.
 - **Minimum gift size.** Owner reserve and EscrowFinish costs make very small gifts impractical. The design will set a minimum gift size based on measured XRPL costs rather than process gifts that cannot settle efficiently.
-- **Privacy.** Nothing personal is written on-chain. Intake fields are encrypted at rest with AES-256-GCM. The data map for counsel is in [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md); a GDPR / CCPA review has not been obtained.
+- **Privacy.** Nothing personal is written on-chain. Intake fields are encrypted at rest with AES-256-GCM. A public Privacy Policy and Terms of Use are published at [verichar.net/privacy](https://verichar.net/privacy) and [verichar.net/terms](https://verichar.net/terms); both are marked draft, pending legal review. The data map for counsel is in [`PRIVACY_DATA_MAP.md`](../../docs/PRIVACY_DATA_MAP.md). A GDPR / CCPA review has not been obtained, and the privacy readiness gate remains pending.
 
 Illinois registration and other jurisdictional requirements remain in scope as the project moves toward productized settlement.
 
@@ -339,16 +335,16 @@ Illinois registration and other jurisdictional requirements remain in scope as t
 ## 7. Security and risk
 
 - The fulfillment is the control point on a conditional escrow: anyone who has it can finish the escrow. VeriChar must not hold it. Independent oracles, and the rule that both must confirm, are the release path.
-- Oracle independence and integrity are operational responsibilities. A compromised or conflicted oracle is a material risk; that is why neither oracle is operated by VeriChar and why both must agree. A witnessed key ceremony and hardware custody for those keys have been specified ([`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md)) and have not been performed.
+- Oracle independence and integrity are operational responsibilities. A compromised or conflicted oracle is a material risk; that is why neither oracle is operated by VeriChar and why both must agree. A witnessed key ceremony and hardware custody for those keys have been specified ([`KEY_CEREMONY_PROTOCOL.md`](../../docs/KEY_CEREMONY_PROTOCOL.md)) and have not been performed.
 - Escrows must carry `CancelAfter` to avoid permanent lock and to return unfulfilled gifts to the donor.
 - Cryptographic and ledger records prove authenticity of records; they do not by themselves prove real-world honesty. The system makes misuse harder and more visible. Proof of delivery is not, by itself, proof of later use, which is why gifts are tied to a specific listed need and paid to the vendor rather than to the charity.
-- API hardening, OFAC sync, and monitoring watchdogs reduce operational risk. They are not a substitute for an independent security audit or penetration test, neither of which has been started. See [`SECURITY_AUDIT_SCOPE.md`](SECURITY_AUDIT_SCOPE.md) and [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md).
+- API hardening, OFAC sync, and monitoring watchdogs reduce operational risk. They are not a substitute for an independent security audit or penetration test, neither of which has been started. See [`SECURITY_AUDIT_SCOPE.md`](../../docs/SECURITY_AUDIT_SCOPE.md) and [`INCIDENT_RESPONSE_RUNBOOK.md`](../../docs/INCIDENT_RESPONSE_RUNBOOK.md).
 
 ---
 
 ## 8. Roadmap (high level)
 
-1. **Done (Testnet, through 1 December 2026):** native conditional escrow; hash-only `verichar/*` audit memos (schema v1); 2-of-2 double-oracle multisig and AES-256-GCM + GF(256) fulfillment sealing; public-registry XLS-70 credential issue and revoke; DepositAuth / DepositPreauth / Permissioned Domain gating; permissionless `EscrowCancel`; wallet-ownership proof; two-tier vendor verification; non-custodial donation rails (unsigned Xaman payloads and Testnet path finding); API hardening, OFAC SDN sync, and monitoring watchdogs; encrypted waitlist intake with Turnstile in production; the Corporate & Enterprise Analytics Portal; and the Architectural Statement. The public giving flow remains a simulation, and all four product doors remain closed.
+1. **Done (Testnet, through December 5, 2026):** native conditional escrow; hash-only `verichar/*` audit memos (schema v1); 2-of-2 double-oracle multisig and AES-256-GCM + GF(256) fulfillment sealing; public-registry XLS-70 credential issue and revoke; DepositAuth / DepositPreauth / Permissioned Domain gating; permissionless `EscrowCancel`; wallet-ownership proof; two-tier vendor verification; non-custodial donation rails (unsigned Xaman payloads and Testnet path finding); API hardening, OFAC SDN sync, and monitoring watchdogs; encrypted waitlist intake with Turnstile in production; the Corporate & Enterprise Analytics Portal; the Architectural Statement; and published draft Privacy Policy and Terms of Use (pending legal review). The public giving flow remains a simulation, and all four product doors remain closed.
 2. First vendor integration (for example, a retailer whose order and delivery data is already digitized) plus a second, independent delivery oracle such as a carrier tracking feed. No vendor relationship is claimed today.
 3. Oracle disagreement, returns, and dispute handling in the release path.
 4. Exportable audit packages for live gifts, suitable for substantiation (portal JSON / CSV exports exist today against schema and sandbox or imported data, not against live donations).
@@ -390,11 +386,12 @@ Founder & Architect, VeriChar.Net
 
 | Version | Date | Notes |
 |---|---|---|
-| v0.7 | Historical | Early draft. See [verichar-whitepaper-v0.7.md](verichar-whitepaper-v0.7.md). |
-| v0.8 | Historical | Dedicated XRPL account per verified 501(c)(3) under controlled multi-signature rules. See [verichar-whitepaper-v0.8.md](verichar-whitepaper-v0.8.md). |
-| v0.9 | 21 November 2026, updated 30 November 2026 | Fully non-custodial donor-created conditional escrow; Testnet verification of memos, 2-of-2 oracles, credentials, gating, `EscrowCancel`, and wallet proof. Kept as a historical record at [verichar-whitepaper-v0.9.md](verichar-whitepaper-v0.9.md). |
-| **v0.9.1** | **1 December 2026** | This document. No change to the v0.9 control model. Adds the approved founder attribution and tagline; the live 8-verified / 11-pending readiness checklist; multi-currency donation rails; accurate RLUSD / TokenEscrow status; Mainnet hardening, monitoring, and unsigned audit packets; the Corporate & Enterprise Analytics Portal; the Architectural Statement; and business-model / savings framing already on the public site. |
+| v0.7 | Historical | Early draft. See [archive/whitepapers/verichar-whitepaper-v0.7.md](verichar-whitepaper-v0.7.md). |
+| v0.8 | Historical | Dedicated XRPL account per verified 501(c)(3) under controlled multi-signature rules. See [archive/whitepapers/verichar-whitepaper-v0.8.md](verichar-whitepaper-v0.8.md). |
+| v0.9 | November 21, 2026, updated November 30, 2026 | Fully non-custodial donor-created conditional escrow; Testnet verification of memos, 2-of-2 oracles, credentials, gating, `EscrowCancel`, and wallet proof. Kept as a historical record at [archive/whitepapers/verichar-whitepaper-v0.9.md](verichar-whitepaper-v0.9.md). |
+| v0.9.1 | December 1, 2026 | No change to the v0.9 control model. Adds the approved founder attribution and tagline; the live 8-verified / 11-pending readiness checklist; multi-currency donation rails; accurate RLUSD / TokenEscrow status; Mainnet hardening, monitoring, and unsigned audit packets; the Corporate & Enterprise Analytics Portal; the Architectural Statement; and business-model / savings framing already on the public site. Kept at [verichar-whitepaper-v0.9.1.md](verichar-whitepaper-v0.9.1.md) and [verichar-whitepaper-v0.9.1.pdf](verichar-whitepaper-v0.9.1.pdf). |
+| **v0.9.2** | **December 5, 2026** | This document. No change to the v0.9 control model. Updates the test-suite count as of December 5, 2026; records the published draft Privacy Policy and Terms of Use; standardizes on-chain spelling and date format; treats Document status and Implementation status as front matter; and moves v0.7–v0.9 drafts into [archive/whitepapers/](.). |
 
 ---
 
-*Version 0.9.1 (Draft) · 21 November 2026 · updated 1 December 2026 · verichar.net*
+*Version 0.9.2 (Draft) · November 21, 2026 · updated December 5, 2026 · verichar.net*

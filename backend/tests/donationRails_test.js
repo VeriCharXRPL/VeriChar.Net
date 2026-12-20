@@ -13,6 +13,7 @@ const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const xrpl = require('xrpl');
 const { generateConditionPair, validateFulfillment } = require('../src/condition');
 const { decodeAuditMemo } = require('../src/auditMemo');
@@ -451,7 +452,7 @@ describe('donation rails API routes', () => {
 });
 
 describe('index.html Donors rails card', () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
+  const html = fs.readFileSync(repoFile('index.html'), 'utf8');
 
   it('keeps the Turnstile site key and adds the card inside the single Donors tab', () => {
     assert.match(html, /<meta name="turnstile-site-key" content="0x4AAAAAAGaifTetgq1SppMC">/);

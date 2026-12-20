@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
+<p align="center"><img src="../assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
 
 # Hard Questions, Straight Answers
 
@@ -114,7 +114,7 @@ The Corporate & Enterprise Analytics Portal's **IRS & Compliance** tab shows eac
 
 **What is still open.** The export schema and portal are built and exercised against Testnet, sandbox, and imported data. They have not run against live donations, because there are none yet. Whether a particular record satisfies a particular filing requirement is for the donor's or charity's tax adviser.
 
-*Where to check:* [Enterprise analytics portal](https://verichar.net/enterprise), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Legal and audit briefing](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LEGAL_AND_AUDIT_BRIEFING.md)
+*Where to check:* [Enterprise analytics portal](https://verichar.net/enterprise), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md), [Legal and audit briefing](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_AND_AUDIT_BRIEFING.md)
 
 <a id="tax-deductibility"></a>
 ### Is a gift tax-deductible? What about "dominion and control"?
@@ -185,7 +185,7 @@ The posture VeriChar asks counsel to test is that of a software provider whose u
 
 **What is still open.** Whether a regulator agrees depends on the final control model and is a question for fintech counsel. No opinion has been obtained, no counsel is engaged, and no license or exemption is claimed. The questions are public.
 
-*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md), [Legal and audit briefing](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LEGAL_AND_AUDIT_BRIEFING.md)
+*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md), [Legal and audit briefing](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_AND_AUDIT_BRIEFING.md)
 
 <a id="charitable-solicitation"></a>
 ### Does VeriChar need charitable-solicitation registration?
@@ -262,7 +262,7 @@ At the code level this keeps biometric data out of VeriChar's systems entirely: 
 
 **What is still open.** Legal counsel has not yet reviewed this BIPA position, and counsel's sign-off governs the policy. Synced passkeys (iCloud Keychain, Google Password Manager) usually report a signature counter of 0, so cloned-authenticator detection works only for authenticators that count. Attestation is `none` or packed self-attestation with no authenticator allow-list, so VeriChar does not prove an authenticator's make or certification. Passkeys added before one-tap must be added again to get it, and live-device testing of the one-tap flow across browsers is still open.
 
-*Where to check:* [Security policy](SECURITY.md), [Privacy data map](PRIVACY_DATA_MAP.md)
+*Where to check:* [Security policy](../SECURITY.md), [Privacy data map](PRIVACY_DATA_MAP.md)
 
 
 ## Delivery, risk, and the ledger
@@ -429,7 +429,7 @@ The code is public and open-core: the backend is under the Business Source Licen
 
 **What is still open.** Testnet proves the mechanics, not production safety.
 
-*Where to check:* [December 1, 2026 Testnet drill record](OPS_DRILL_EVIDENCE_2026-12-01.md), [Mainnet readiness checklist](MAINNET_READINESS.md), [README](README.md)
+*Where to check:* [December 1, 2026 Testnet drill record](OPS_DRILL_EVIDENCE_2026-12-01.md), [Mainnet readiness checklist](MAINNET_READINESS.md), [README](../README.md)
 
 ---
 

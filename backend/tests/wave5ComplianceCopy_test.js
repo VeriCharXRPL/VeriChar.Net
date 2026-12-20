@@ -8,9 +8,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const read = (file) => fs.readFileSync(repoFile(file), 'utf8');
 const privacy = read('privacy.html');
 const terms = read('terms.html');
 const clinician = read('clinician.html');

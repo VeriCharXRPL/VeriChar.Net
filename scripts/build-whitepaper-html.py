@@ -14,8 +14,8 @@ import markdown
 from markdown.extensions.toc import TocExtension
 
 REPO = Path(sys.argv[1])
-SRC = REPO / "verichar-whitepaper-v0.9.3.md"
-OUT_HTML = REPO / "verichar-whitepaper.html"
+SRC = REPO / "docs" / "verichar-whitepaper-v0.9.3.md"
+OUT_HTML = REPO / "web" / "verichar-whitepaper.html"
 OUT_PRINT = Path(sys.argv[2])  # print version (not committed)
 PDF_NAME = "verichar-whitepaper-v0.9.3.pdf"
 MD_NAME = "verichar-whitepaper-v0.9.3.md"

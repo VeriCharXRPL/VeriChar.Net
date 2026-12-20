@@ -165,10 +165,10 @@ The project is XRPL Testnet only. The live readiness endpoint reports `ready_for
 
 The RFP, the detailed scope packet, the key-ceremony protocol (unsigned; no ceremony has been performed), and the 1 December 2026 Testnet drill record (wallet-ownership proof, DepositAuth, and a third-party permissionless EscrowCancel) are in the public repository:
 
-- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/SECURITY_AUDIT_RFP.md
-- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/SECURITY_AUDIT_SCOPE.md
-- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/KEY_CEREMONY_PROTOCOL.md
-- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/OPS_DRILL_EVIDENCE_2026-12-01.md
+- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/SECURITY_AUDIT_RFP.md
+- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/SECURITY_AUDIT_SCOPE.md
+- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/KEY_CEREMONY_PROTOCOL.md
+- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/OPS_DRILL_EVIDENCE_2026-12-01.md
 
 Please include the deliverables listed in the RFP (CVSS-scored findings, reproduction sufficient to confirm and fix, retest sign-off, and a publishable redacted executive summary) and answers to the vendor screening questions (XRPL experience, fixed-fee vs. capped T&M, timeline, retest window, independence, and insurance). Testing would start only after a signed engagement letter naming testers, source IPs, and a window, and must stay on Testnet.
 

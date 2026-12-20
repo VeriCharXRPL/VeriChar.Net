@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
+<p align="center"><img src="../assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
 
 # VeriChar Legal, Security-Audit, and Pilot-Partner Briefing
 
@@ -8,7 +8,7 @@
 
 **Candid status.** VeriChar runs on **XRPL Testnet only**. No real funds move, and no Mainnet transaction can be sent by this code. Of the 34 Mainnet gates (24 Core Goods gates, including the five Goods-scope legal gates added in Wave 5, plus ten Phase 2 Care Voucher counsel gates added in Wave 4; both December 2026) in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) (served live at `GET /v1/mainnet/readiness`), 7 technical gates are proven on live Testnet, 1 operational gate (`live_intake_database_turnstile`) is verified as live production configuration, and **26 are pending sign-off** (16 core gates, the original 11 plus the five Goods-scope legal gates, plus the ten Care Voucher counsel gates), including every legal, audit, and partner gate this briefing asks you about. **No legal opinion, security audit, penetration test, key ceremony, or partner agreement has been obtained or is claimed.** This briefing is not legal advice, and nothing in it is a legal conclusion. This briefing was first written against commit `8194524` (`main`, the merge of PR #12) plus the files added on branch `feat/mainnet-ops-runbook-screening`. Every `#L` line link below (80 links, 64 unique targets) was re-verified programmatically against branch `feature/wave5-pr-candidate` (on top of `6d583a3`) on December 12, 2026: each lands on the line that defines the named function.
 
-Primary design source: [`verichar-whitepaper-v0.9.md`](archive/whitepapers/verichar-whitepaper-v0.9.md). Ledger behavior follows xrpl.org; where the code and xrpl.org disagree, xrpl.org wins.
+Primary design source: [`verichar-whitepaper-v0.9.md`](../archive/whitepapers/verichar-whitepaper-v0.9.md). Ledger behavior follows xrpl.org; where the code and xrpl.org disagree, xrpl.org wins.
 
 ---
 
@@ -39,7 +39,7 @@ Design posture stated in whitepaper v0.9, section 6, which counsel is asked to t
 3. **State money-transmitter licensing.** In Illinois (205 ILCS 731 and the state's money-transmission statute) and in the other states where donors, charities, and vendors are located, does this non-custodial escrow model need a license, qualify for an exemption, or need a no-action position? Which states should be analyzed first?
 4. **Control edge cases.** Are any of these "control" for licensing purposes: (a) VeriChar serving the SRI-pinned release-kit script and storing the ciphertext key halves and public release keys (it never holds a key, a readable half, or the fulfillment); (b) VeriChar's ability to deny a release through the fail-closed vendor release gate (`evaluateVendorReleaseGate` ([`backend/src/vendorVerification.js#L733`](backend/src/vendorVerification.js#L733))); (c) VeriChar's ability to revoke a credential (`CredentialDelete`) that gates deposits; (d) the permissionless `EscrowCancel` sweep, which can only return funds to the donor?
 
-Related items for the same engagement, already listed in [`SECURITY.md`](SECURITY.md) ("Illinois gates"): charitable solicitation registration (225 ILCS 460), the Charitable Trust Act (760 ILCS 55), consumer-protection review of words like "verified", "proof", and "tracked", and the tax treatment of the public "Support VeriChar" account link.
+Related items for the same engagement, already listed in [`SECURITY.md`](../SECURITY.md) ("Illinois gates"): charitable solicitation registration (225 ILCS 460), the Charitable Trust Act (760 ILCS 55), consumer-protection review of words like "verified", "proof", and "tracked", and the tax treatment of the public "Support VeriChar" account link.
 
 ### A4. 501(c)(3) verification disclaimer (gate `charity_verification_signoff`)
 
