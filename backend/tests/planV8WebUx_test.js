@@ -15,11 +15,12 @@ const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const { normalizeBio, publicBioView, mapsUrl, CharityBioError } = require('../src/charityBio');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
-const sri = (file) => 'sha384-' + createHash('sha384').update(fs.readFileSync(path.join(ROOT, file))).digest('base64');
+const read = (f) => fs.readFileSync(repoFile(f), 'utf8');
+const sri = (file) => 'sha384-' + createHash('sha384').update(fs.readFileSync(repoFile(file))).digest('base64');
 const inlineScript = (html, id) => {
   const m = html.match(new RegExp('<script id="' + id + '">([\\s\\S]*?)<\/script>'));
   assert.ok(m, id);
@@ -42,7 +43,7 @@ describe('/whitepaper clean URL', () => {
     fs.copyFileSync(path.join(ROOT, 'scripts', 'publish-static-site.sh'), path.join(repo, 'scripts', 'publish-static-site.sh'));
     for (const f of fs.readdirSync(ROOT)) {
       if (['.git', 'backend', 'scripts', 'node_modules', 'site-publish'].includes(f)) continue;
-      fs.cpSync(path.join(ROOT, f), path.join(repo, f), { recursive: true });
+      fs.cpSync(repoFile(f), path.join(repo, f), { recursive: true });
     }
     fs.mkdirSync(path.join(repo, 'backend', 'src'), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'backend', 'src', 'releaseKit.js'), path.join(repo, 'backend', 'src', 'releaseKit.js'));

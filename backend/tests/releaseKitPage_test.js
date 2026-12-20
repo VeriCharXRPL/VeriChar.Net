@@ -12,10 +12,11 @@ const vm = require('node:vm');
 const { createHash, webcrypto } = require('node:crypto');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const { isPreimageSha256Condition } = require('../src/condition');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const read = (f) => fs.readFileSync(repoFile(f), 'utf8');
 
 describe('donate page and the release kit it runs', () => {
   const html = read('donate.html');
@@ -60,7 +61,7 @@ describe('donate page and the release kit it runs', () => {
     assert.match(script, /t\.Condition !== kit\.condition/);
   });
   it('the charity portal loads the same pinned kit and keeps the charity key on the device (no raw keys)', () => {
-    const html = fs.readFileSync(path.join(__dirname, '..', '..', 'charity.html'), 'utf8');
+    const html = fs.readFileSync(repoFile('charity.html'), 'utf8');
     const m = html.match(/<script src="\/assets\/verichar-release-kit\.js" integrity="(sha384-[A-Za-z0-9+/=]+)"><\/script>/);
     assert.ok(m, 'charity.html pins the kit with Subresource Integrity');
     assert.equal(m[1], `sha384-${createHash('sha384').update(fs.readFileSync(path.join(__dirname, '..', 'src', 'releaseKit.js'))).digest('base64')}`);

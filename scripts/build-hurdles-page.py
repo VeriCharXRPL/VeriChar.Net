@@ -17,6 +17,17 @@ import hurdles_content as C
 REPO = Path(sys.argv[1]).resolve()
 SITE = "https://verichar.net"
 GH = "https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/"
+# Unpublished repo docs live under docs/; root files keep their original GitHub paths.
+GH_PATHS = {
+    "LEGAL_AND_AUDIT_BRIEFING.md": "docs/LEGAL_AND_AUDIT_BRIEFING.md",
+    "LEGAL_COUNSEL_OUTREACH_PACKET.md": "docs/LEGAL_COUNSEL_OUTREACH_PACKET.md",
+    "ORACLE_PARTNER_SELECTION_RUBRIC.md": "archive/ORACLE_PARTNER_SELECTION_RUBRIC.md",
+    "OPS_DRILL_EVIDENCE_2026-12-01.md": "docs/OPS_DRILL_EVIDENCE_2026-12-01.md",
+    "VERICARE_PLAN.md": "docs/VERICARE_PLAN.md",
+    "README.md": "README.md",
+    "SECURITY.md": "SECURITY.md",
+    "LICENSING.md": "LICENSING.md",
+}
 WP_VERSION = "0.9.3"
 WP_MD = f"verichar-whitepaper-v{WP_VERSION}.md"
 
@@ -49,11 +60,14 @@ def source_link(tok, target):
     name = tok[len("{{doc:"):-2]
     if name == "enterprise":
         return ("Enterprise analytics portal", "/enterprise" if target == "html" else SITE + "/enterprise")
+    gh_name = GH_PATHS.get(name, name)
     if target == "html":
-        url = ("/" + name) if name in PUBLISHED else GH + name
+        url = ("/" + name) if name in PUBLISHED else GH + gh_name
     elif name == "LEGAL_AND_AUDIT_BRIEFING.md":
         # No longer published on verichar.net; the Markdown twin links to the GitHub copy.
-        url = GH + name
+        url = GH + gh_name
+    elif name in ("README.md", "SECURITY.md", "LICENSING.md"):
+        url = "../" + name
     else:
         url = name
     return (LABELS[name], url)
@@ -82,7 +96,7 @@ all_items = [it for sec in C.SECTIONS for it in sec["items"]]
 # ------------------------------------------------------------------ Markdown
 def build_md():
     out = []
-    out.append('<p align="center"><img src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>\n')
+    out.append('<p align="center"><img src="../assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>\n')
     out.append("# Hard Questions, Straight Answers\n")
     out.append("**Known hurdles for verifiable charity on the XRP Ledger, and how VeriChar addresses each one.**\n")
     out.append(f"Brianne Salato — Founder and Architect, VeriChar.Net · {C.DATE} · Draft · published at [verichar.net/hurdles]({SITE}/hurdles)\n")
@@ -315,6 +329,6 @@ def build_html():
 """
     return page
 
-(REPO / "HURDLES_AND_ANSWERS.md").write_text(build_md(), encoding="utf-8")
-(REPO / "hurdles.html").write_text(build_html(), encoding="utf-8")
+(REPO / "docs" / "HURDLES_AND_ANSWERS.md").write_text(build_md(), encoding="utf-8")
+(REPO / "web" / "hurdles.html").write_text(build_html(), encoding="utf-8")
 print("ok", len(all_items), "hurdles")

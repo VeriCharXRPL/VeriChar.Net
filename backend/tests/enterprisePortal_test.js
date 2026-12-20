@@ -14,6 +14,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 
 const { createApiServer } = require('../src/api');
 const { SECURITY_HEADERS, createRateLimiter } = require('../src/securityHeaders');
@@ -22,7 +23,7 @@ const core = require('../src/enterpriseCore');
 const portal = require('../src/enterprisePortal');
 
 const ROOT = path.join(__dirname, '..', '..');
-const PAGE = fs.readFileSync(path.join(ROOT, 'enterprise.html'), 'utf8');
+const PAGE = fs.readFileSync(repoFile('enterprise.html'), 'utf8');
 const CORE_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'enterpriseCore.js'), 'utf8');
 const sha = (t) => createHash('sha256').update(t, 'utf8').digest('hex');
 const HEX64 = /^[a-f0-9]{64}$/;
@@ -422,7 +423,7 @@ describe('enterprise.html standalone portal', () => {
   });
 
   it('index.html links to the portal and the publish script ships it at /enterprise.html and /enterprise', () => {
-    assert.match(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), /href="\/enterprise\.html"/);
+    assert.match(fs.readFileSync(repoFile('index.html'), 'utf8'), /href="\/enterprise\.html"/);
     execFileSync('sh', [path.join(ROOT, 'scripts', 'publish-static-site.sh')]);
     const out = path.join(ROOT, 'site-publish');
     assert.equal(fs.readFileSync(path.join(out, 'enterprise.html'), 'utf8'), PAGE);

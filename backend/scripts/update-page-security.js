@@ -90,7 +90,8 @@ const SRI_SOURCES = {
   '/assets/qrcode-generator-1.4.4.js': 'assets/qrcode-generator-1.4.4.js',
 };
 
-const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const pagePath = (f) => path.join(ROOT, 'web', f);
+const read = (f) => fs.readFileSync(f === 'render.yaml' || f === STATIC_BLUEPRINT ? path.join(ROOT, f) : pagePath(f), 'utf8');
 const sri = (f) => 'sha384-' + createHash('sha384').update(fs.readFileSync(path.join(ROOT, f))).digest('base64');
 
 /** Inline executable scripts (not src=, not JSON data blocks) and their CSP hashes. */
@@ -202,7 +203,7 @@ function run({ check = false } = {}) {
   for (const page of PAGES) {
     const before = read(page.file);
     const after = updatedPage(before);
-    if (after !== before) { stale.push(page.file + ' (SRI)'); if (!check) fs.writeFileSync(path.join(ROOT, page.file), after); }
+    if (after !== before) { stale.push(page.file + ' (SRI)'); if (!check) fs.writeFileSync(pagePath(page.file), after); }
   }
   const yaml = read('render.yaml');
   const nextYaml = updatedRenderYaml(yaml);

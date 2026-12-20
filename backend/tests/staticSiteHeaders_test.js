@@ -11,10 +11,11 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const pageSecurity = require('../scripts/update-page-security');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const read = (file) => fs.readFileSync(repoFile(file), 'utf8');
 const renderYaml = read('render.yaml');
 const PAGES = ['index.html', 'enterprise.html', 'demo.html', 'charity.html', 'review.html', 'vendor.html', 'donate.html', 'account.html'];
 
@@ -97,7 +98,7 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     assert.ok(!rules.some((r) => r.path === '/*' || r.path === '/**/*'), 'no catch-all CSP rule (overlap behavior is undocumented)');
     const paths = rules.map((r) => r.path);
     assert.equal(new Set(paths).size, paths.length, 'each path has exactly one CSP rule');
-    const htmlFiles = fs.readdirSync(ROOT).filter((f) => f.endsWith('.html'));
+    const htmlFiles = fs.readdirSync(path.join(ROOT, 'web')).filter((f) => f.endsWith('.html'));
     for (const f of htmlFiles) {
       const cfg = pageConfig(f);
       assert.ok(cfg, f + ' is listed in update-page-security.js');

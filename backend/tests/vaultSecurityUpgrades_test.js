@@ -2,6 +2,7 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -288,7 +289,7 @@ describe('Vault Security Upgrades: HttpOnly __Host- Cookie Session, CORS Credent
 
   it('frontend pages never store raw account session tokens in sessionStorage', () => {
     for (const rel of ['assets/verichar-account.js', 'charity.html', 'vendor.html', 'enterprise.html', 'clinician.html']) {
-      const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      const text = fs.readFileSync(repoFile(rel), 'utf8');
       assert.doesNotMatch(text, /sessionStorage\.setItem\([^)]*token:\s*s\.token/, rel + ' must not store raw token in sessionStorage');
       assert.match(text, /credentials:\s*'include'/, rel + ' must send cookies with credentials: include');
       assert.match(text, /x-verichar-csrf/, rel + ' must send x-verichar-csrf on state-changing requests');

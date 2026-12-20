@@ -10,9 +10,10 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const read = (file) => fs.readFileSync(repoFile(file), 'utf8');
 
 const LABELS = [
   'Addressed by design',
@@ -144,10 +145,12 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
   it('white paper v0.9.3 is current and v0.9.1 / v0.9.2 stay in git as archive', () => {
     const wp = read('verichar-whitepaper.html');
     assert.match(wp, /v0\.9\.3/);
-    for (const f of ['verichar-whitepaper-v0.9.1.md', 'verichar-whitepaper-v0.9.2.md', 'verichar-whitepaper-v0.9.3.md',
-      'verichar-whitepaper-v0.9.1.pdf.b64', 'verichar-whitepaper-v0.9.2.pdf.b64', 'verichar-whitepaper-v0.9.3.pdf.b64']) {
-      assert.ok(fs.existsSync(path.join(ROOT, f)), f);
+    for (const f of ['verichar-whitepaper-v0.9.1.md', 'verichar-whitepaper-v0.9.2.md', 'verichar-whitepaper-v0.9.3.md']) {
+      assert.ok(fs.existsSync(repoFile(f)), f);
     }
+    assert.ok(fs.existsSync(path.join(ROOT, 'archive', 'whitepapers', 'verichar-whitepaper-v0.9.1.pdf')));
+    assert.ok(fs.existsSync(path.join(ROOT, 'archive', 'whitepapers', 'verichar-whitepaper-v0.9.2.pdf')));
+    assert.ok(fs.existsSync(path.join(ROOT, 'assets', 'verichar-whitepaper-v0.9.3.pdf')));
     const xml = read('sitemap.xml');
     // SEO: the sitemap submits only the current PDF; v0.9.1 / v0.9.2 stay in git (checked above) but are no longer published (publish script checked below).
     assert.match(xml, /verichar-whitepaper-v0\.9\.3\.pdf/);
@@ -161,7 +164,7 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
     fs.copyFileSync(path.join(ROOT, 'scripts', 'publish-static-site.sh'), path.join(repo, 'scripts', 'publish-static-site.sh'));
     for (const f of fs.readdirSync(ROOT)) {
       if (['.git', 'backend', 'scripts', 'node_modules', 'site-publish'].includes(f)) continue;
-      fs.cpSync(path.join(ROOT, f), path.join(repo, f), { recursive: true });
+      fs.cpSync(repoFile(f), path.join(repo, f), { recursive: true });
     }
     // The donor release kit is published from backend/src (the one file CI tests).
     fs.mkdirSync(path.join(repo, 'backend', 'src'), { recursive: true });
@@ -237,7 +240,7 @@ describe('generator scripts keep the committed SEO <head>', () => {
       execFileSync(py, ['scripts/build-hurdles-page.py', '.'], { cwd: tmp, stdio: 'ignore' });
       execFileSync(py, ['scripts/build-whitepaper-html.py', '.', path.join(tmp, 'wp-print.html')], { cwd: tmp, stdio: 'ignore' });
       for (const f of ['hurdles.html', 'verichar-whitepaper.html']) {
-        assert.equal(fs.readFileSync(path.join(tmp, f), 'utf8'), read(f), `${f} regenerated with zero diff`);
+        assert.equal(fs.readFileSync(path.join(tmp, 'web', f), 'utf8'), read(f), `${f} regenerated with zero diff`);
       }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

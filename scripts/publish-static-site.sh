@@ -1,28 +1,38 @@
 #!/bin/sh
 # Copy only the public site files for the Render static service.
 # Excludes backend source, env files, tests, and repo metadata.
+# Live URLs stay at the site root: sources live in web/, docs/, and assets/.
 set -eu
 root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
 dest="$root/site-publish"
+web="$root/web"
+docs="$root/docs"
+assets="$root/assets"
 rm -rf "$dest"
 mkdir -p "$dest"
-cp "$root/index.html" \
-  "$root/demo.html" \
-  "$root/robots.txt" \
-  "$root/sitemap.xml" \
-  "$root/llms.txt" \
-  "$root/verichar-whitepaper-v0.9.3.md" \
-  "$root/HURDLES_AND_ANSWERS.md" \
-  "$root/verichar-whitepaper.html" \
-  "$root/DONATION_RAILS.md" \
-  "$root/MAINNET_READINESS.md" \
-  "$root/SECURITY_AUDIT_SCOPE.md" \
-  "$root/PRIVACY_DATA_MAP.md" \
-  "$root/ARCHITECTURAL_STATEMENT.md" \
-  "$root/KEY_CEREMONY_PROTOCOL.md" \
-  "$root/INCIDENT_RESPONSE_RUNBOOK.md" \
+cp "$web/index.html" \
+  "$web/demo.html" \
+  "$web/robots.txt" \
+  "$web/sitemap.xml" \
+  "$web/llms.txt" \
+  "$docs/verichar-whitepaper-v0.9.3.md" \
+  "$docs/HURDLES_AND_ANSWERS.md" \
+  "$web/verichar-whitepaper.html" \
+  "$docs/DONATION_RAILS.md" \
+  "$docs/MAINNET_READINESS.md" \
+  "$docs/SECURITY_AUDIT_SCOPE.md" \
+  "$docs/PRIVACY_DATA_MAP.md" \
+  "$docs/ARCHITECTURAL_STATEMENT.md" \
+  "$docs/KEY_CEREMONY_PROTOCOL.md" \
+  "$docs/INCIDENT_RESPONSE_RUNBOOK.md" \
   "$dest/"
 cp -R "$root/assets" "$root/.well-known" "$dest/"
+# Favicon, social cards, and the current white paper PDF are stored in assets/ and published
+# at the site root, matching the live URLs. They are not also served from /assets/.
+rm -f "$dest/assets/favicon.ico" \
+  "$dest/assets/og-card-v2.png" \
+  "$dest/assets/og-card-v3.png" \
+  "$dest/assets/verichar-whitepaper-v0.9.3.pdf"
 # The donor release kit runs in the donor's browser (donate.html). One source file serves the
 # browser and the backend tests, so what donors run is exactly what CI tests. donate.html pins
 # it with Subresource Integrity (sha384); backend/tests/releaseKitPage_test.js checks the hash.
@@ -32,24 +42,21 @@ cp "$root/backend/src/releaseKit.js" "$dest/assets/verichar-release-kit.js"
 # Pages pin both with SRI; backend/scripts/update-page-security.js keeps the hashes current.
 cp "$root/backend/src/vendor/verichar-pq.js" "$dest/assets/verichar-pq.js"
 cp "$root/backend/src/keyVault.js" "$dest/assets/verichar-key-vault.js"
-# Social card is stored as base64 text (GitHub MCP file tools accept UTF-8 only)
-# and decoded to a binary 1200x630 PNG at publish time.
-base64 -d "$root/og-card-v2.png.b64" > "$dest/og-card-v2.png"
+# Social cards, current white paper PDF, and favicon are real binaries in assets/.
 # v3 is the same artwork recompressed losslessly to under 300 KB. v2 stays published for crawler caches;
 # switch og:image / twitter:image URLs to v3 once the head blocks are merged.
-base64 -d "$root/og-card-v3.png.b64" > "$dest/og-card-v3.png"
-# White paper PDF (current v0.9.3) is stored as base64 text (GitHub MCP file tools accept
-# UTF-8 only) and decoded at publish time. Older drafts (v0.7–v0.9.2, including
-# archive/whitepapers/) stay in git as a historical record but are no longer published;
-# render.yaml 301-redirects their old URLs to the current paper (Render only applies a
-# redirect when no file exists at that path).
-base64 -d "$root/verichar-whitepaper-v0.9.3.pdf.b64" > "$dest/verichar-whitepaper-v0.9.3.pdf"
+cp "$assets/og-card-v2.png" "$dest/og-card-v2.png"
+cp "$assets/og-card-v3.png" "$dest/og-card-v3.png"
+# Older drafts (v0.7–v0.9.2, including archive/whitepapers/) stay in git as a historical record
+# but are no longer published; render.yaml 301-redirects their old URLs to the current paper
+# (Render only applies a redirect when no file exists at that path).
+cp "$assets/verichar-whitepaper-v0.9.3.pdf" "$dest/verichar-whitepaper-v0.9.3.pdf"
 # Privacy Policy and Terms of Use: clean URLs /privacy and /terms (directory index),
 # plus /privacy.html and /terms.html.
 for page in privacy terms; do
-  cp "$root/$page.html" "$dest/$page.html"
+  cp "$web/$page.html" "$dest/$page.html"
   mkdir -p "$dest/$page"
-  cp "$root/$page.html" "$dest/$page/index.html"
+  cp "$web/$page.html" "$dest/$page/index.html"
 done
 # White paper clean URL: /whitepaper (render.yaml redirects it) plus this fallback page at
 # /whitepaper/ that sends readers to the canonical /verichar-whitepaper.html.
@@ -62,39 +69,37 @@ cat > "$dest/whitepaper/index.html" <<'WPEOF'
 <body><p>The VeriChar white paper is at <a href="/verichar-whitepaper.html">/verichar-whitepaper.html</a>.</p></body></html>
 WPEOF
 # Hard Questions, Straight Answers: clean URL /hurdles (directory index) plus /hurdles.html.
-cp "$root/hurdles.html" "$dest/hurdles.html"
+cp "$web/hurdles.html" "$dest/hurdles.html"
 mkdir -p "$dest/hurdles"
-cp "$root/hurdles.html" "$dest/hurdles/index.html"
+cp "$web/hurdles.html" "$dest/hurdles/index.html"
 # Branded 404: Render serves /404.html (status 404) for paths that do not exist.
-cp "$root/404.html" "$dest/404.html"
-# favicon.ico is stored as base64 text (GitHub MCP file tools accept UTF-8 only)
-# and decoded to a binary multi-size .ico at publish time.
-base64 -d "$root/favicon.ico.b64" > "$dest/favicon.ico"
+cp "$web/404.html" "$dest/404.html"
+cp "$assets/favicon.ico" "$dest/favicon.ico"
 # Enterprise portal: served at /enterprise.html and /enterprise (directory index).
-cp "$root/enterprise.html" "$dest/enterprise.html"
+cp "$web/enterprise.html" "$dest/enterprise.html"
 mkdir -p "$dest/enterprise"
-cp "$root/enterprise.html" "$dest/enterprise/index.html"
+cp "$web/enterprise.html" "$dest/enterprise/index.html"
 # Charity Portal (Testnet): served at /charity.html and /charity (directory index).
-cp "$root/charity.html" "$dest/charity.html"
+cp "$web/charity.html" "$dest/charity.html"
 mkdir -p "$dest/charity"
-cp "$root/charity.html" "$dest/charity/index.html"
+cp "$web/charity.html" "$dest/charity/index.html"
 # Vendor proof of delivery (Testnet, noindex): served at /vendor.html and /vendor (directory index).
-cp "$root/vendor.html" "$dest/vendor.html"
+cp "$web/vendor.html" "$dest/vendor.html"
 mkdir -p "$dest/vendor"
-cp "$root/vendor.html" "$dest/vendor/index.html"
+cp "$web/vendor.html" "$dest/vendor/index.html"
 # Clinician hub (Testnet, noindex): served at /clinician.html and /clinician (directory index).
-cp "$root/clinician.html" "$dest/clinician.html"
+cp "$web/clinician.html" "$dest/clinician.html"
 mkdir -p "$dest/clinician"
-cp "$root/clinician.html" "$dest/clinician/index.html"
+cp "$web/clinician.html" "$dest/clinician/index.html"
 # Donor giving and "my gifts" (Testnet, noindex): served at /donate.html and /donate (directory index).
-cp "$root/donate.html" "$dest/donate.html"
+cp "$web/donate.html" "$dest/donate.html"
 mkdir -p "$dest/donate"
-cp "$root/donate.html" "$dest/donate/index.html"
+cp "$web/donate.html" "$dest/donate/index.html"
 # Account & Privacy Settings (noindex): /account.html and /account (directory index).
-cp "$root/account.html" "$dest/account.html"
+cp "$web/account.html" "$dest/account.html"
 mkdir -p "$dest/account"
-cp "$root/account.html" "$dest/account/index.html"
+cp "$web/account.html" "$dest/account/index.html"
 # Reviewer workspace (noindex, not in the sitemap): /review.html and /review.
-cp "$root/review.html" "$dest/review.html"
+cp "$web/review.html" "$dest/review.html"
 mkdir -p "$dest/review"
-cp "$root/review.html" "$dest/review/index.html"
+cp "$web/review.html" "$dest/review/index.html"

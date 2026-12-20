@@ -2,6 +2,7 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -248,7 +249,7 @@ describe('Mainnet readiness gate', () => {
   });
 
   it('MAINNET_READINESS.md lists the same gates', () => {
-    const doc = fs.readFileSync(path.join(__dirname, '..', '..', 'MAINNET_READINESS.md'), 'utf8');
+    const doc = fs.readFileSync(repoFile('MAINNET_READINESS.md'), 'utf8');
     for (const id of ALL_GATES) assert.ok(doc.includes(`\`${id}\``), id);
   });
 
