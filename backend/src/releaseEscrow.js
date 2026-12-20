@@ -38,8 +38,9 @@ const { walletFromSeed } = require('./seedWallet');
 const EXPLORER_TX = `${NETWORK_CONFIG.explorer}transactions/`;
 // EscrowFinish fails with tecNO_PERMISSION once the ledger close time passes CancelAfter
 // (https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish), and the fee is
-// still charged. Stop submitting 5 minutes before CancelAfter so a finish never races expiry.
-const CANCEL_AFTER_SAFETY_SECONDS = 300;
+// still charged. An already-delivered gift may still be finished right up to CancelAfter.
+// The 15-minute DELIVERY_START_BUFFER_SECONDS applies only when a vendor starts a new proof.
+const CANCEL_AFTER_SAFETY_SECONDS = 0;
 
 function checkPackage(pkg) {
   if (!pkg || typeof pkg !== 'object' || pkg.version !== 1 || pkg.network !== NETWORK) throw new Error('not a VeriChar Testnet release package');
@@ -107,8 +108,8 @@ async function releaseFromPackage({ client, wallet, releasePackage, fulfillment,
     if (String(entry.result.node.Amount) !== String(releasePackage.escrow.amount_drops)) throw new Error('ledger escrow amount does not match the package');
   }
   const ledger = await client.request({ command: 'ledger', ledger_index: 'validated' });
-  if (Number.isInteger(facts.cancel_after) && ledger.result.ledger.close_time >= facts.cancel_after - CANCEL_AFTER_SAFETY_SECONDS) {
-    throw new Error(`the refund window opens within ${CANCEL_AFTER_SAFETY_SECONDS} seconds; EscrowFinish could fail (tecNO_PERMISSION) and burn the fee, so it is not submitted`);
+  if (Number.isInteger(facts.cancel_after) && ledger.result.ledger.close_time >= facts.cancel_after) {
+    throw new Error('the refund window is open; EscrowFinish cannot be submitted');
   }
   const fee = await client.request({ command: 'fee' });
   const minFee = escrowFinishFeeDrops(fulfillment, fee.result.drops.base_fee);

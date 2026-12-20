@@ -1005,8 +1005,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <!-- QR codes for your charity page are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-wmt0tT9zUt1hZ/tvB1tAj4wQjikJ3aNJyrHNgceN+ws/ViN9cA3WNTsm0cW3ovqf"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-T15qFFcEv8RkmYAnuQLpczozhr6Lyxgn4R2sqnZPOJ6dWUg1haQczK4NMys43v7S"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-x9vkg9s6b//l0xfJyASUQwenIjyHEHQ9N3313Jcp9nOy/S0ZnZ6zqUoym2P686OJ"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-fk5o1rV8PqugPLhzGR765KLR4Qq6bPvTLUcuAFk4SuOpJz4MsBtVNg/EJCv2gd9X"></script>
 <script id="vc-charity">
 (function () {
   'use strict';
@@ -1883,6 +1883,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       <h4 id="${id}-t">${esc(entry.need.quantity.toLocaleString('en-US'))} × ${esc(entry.need.item)}</h4>
       <p class="note">Gift tag <span class="mono">${esc(g.escrow.destinationTag != null ? g.escrow.destinationTag : 'none')}</span>${g.escrow.matchNote ? ` · <span class="warn-note">${esc(g.escrow.matchNote)}</span>` : ''}</p>
       <p class="note">${g.escrow.status === 'released' ? `${giftAmt(entry.need, g.escrow.amountXrp)} paid to <b>${esc(entry.need.vendor.name)}</b>` : g.escrow.status === 'refunded' ? `${giftAmt(entry.need, g.escrow.amountXrp)} returned to the donor` : `${giftAmt(entry.need, g.escrow.amountXrp)} locked for <b>${esc(entry.need.vendor.name)}</b> · refund window opens ${fmtDateTime(g.escrow.refundWindowOpensAt)}`}</p>
+      ${!p && g.escrow.status === 'funded' && Date.parse(g.escrow.refundWindowOpensAt) - Date.now() <= 15 * 60 * 1000 ? '<div class="msg warn">The refund window opens in 15 minutes or less, so the vendor cannot start a new delivery. If delivery was already sent, you can still confirm it.</div>' : ''}
       ${body}</article>`;
   }
 

@@ -72,7 +72,7 @@ const ROUTES = {
 };
 const MEDICAL_PREFIXES = ['/v1/care/', '/v1/clinician/', '/v1/reviewer/clinicians/'];
 const SIGNING_TTL_MS = 10 * 60 * 1000;
-const CANCEL_MARGIN_SECONDS = 15 * 60;
+// New attestations use delivery.DELIVERY_START_BUFFER_SECONDS (same 15-minute start buffer).
 const CODE_HASH_RE = /^[a-fA-F0-9]{40}$|^[a-fA-F0-9]{64}$/;
 const PUBLIC_KEY_RE = /^(02|03|ED)[0-9A-F]{64}$/i;
 const SIGNATURE_RE = /^([0-9A-F]{2}){8,72}$/i;
@@ -629,8 +629,8 @@ function createCareRoutes({
     await deliveryStore.expireProofs(nowMs);
     const liveProof = (await deliveryStore.listProofsForEscrows([escrow.id])).find((p) => ['pending', 'confirmed', 'disputed'].includes(p.status));
     if (liveProof) return err(response, 409, 'gift_has_live_proof');
-    const secondsLeft = escrow.cancelAfter - xrpl.unixTimeToRippleTime(nowMs) - CANCEL_MARGIN_SECONDS;
-    if (secondsLeft < 60) return err(response, 409, 'refund_window_too_close');
+    if (delivery.deliveryStartTooClose(escrow.cancelAfter, nowMs)) return err(response, 409, 'refund_window_too_close');
+    const secondsLeft = escrow.cancelAfter - xrpl.unixTimeToRippleTime(nowMs);
     const attestation = care.buildAttestation({
       need_id: needId, escrow_owner: escrow.owner, escrow_sequence: escrow.sequence, condition: escrow.condition.toUpperCase(),
       service_category: block.serviceCategory, redeemed_count: redeemed.length, vouchers_sha256: care.vouchersDigest(redeemed),

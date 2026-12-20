@@ -188,11 +188,16 @@
 
   async function prfKek(prfOutput, prfSalt) {
     const subtle = webCrypto().subtle;
-    const out = prfOutput instanceof Uint8Array ? prfOutput : new Uint8Array(prfOutput);
-    if (out.length !== 32) throw new Error('prf_output_invalid');
+    const owned = !(prfOutput instanceof Uint8Array);
+    const out = owned ? new Uint8Array(prfOutput) : prfOutput;
+    if (out.length !== 32) { if (owned) wipe(out); throw new Error('prf_output_invalid'); }
     const saltBytes = typeof prfSalt === 'string' ? unb64u(prfSalt) : prfSalt;
-    const hk = await subtle.importKey('raw', out, 'HKDF', false, ['deriveKey']);
-    return subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: utf8(INFO_PRF_KEK) }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    try {
+      const hk = await subtle.importKey('raw', out, 'HKDF', false, ['deriveKey']);
+      return subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: utf8(INFO_PRF_KEK) }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    } finally {
+      if (owned) wipe(out);
+    }
   }
 
   async function recoveryKek(recoveryBytes, recoverySalt) {
@@ -209,7 +214,7 @@
     const iv = rand(IV_BYTES);
     const out = new Uint8Array(await webCrypto().subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8(canonical(aadObject)), tagLength: TAG_BYTES * 8 }, key, plaintext));
     try {
-      return { iv: b64u(iv), ct: b64u(out.slice(0, out.length - TAG_BYTES)), tag: b64u(out.slice(out.length - TAG_BYTES)) };
+      return { iv: b64u(iv), ct: b64u(out.subarray(0, out.length - TAG_BYTES)), tag: b64u(out.subarray(out.length - TAG_BYTES)) };
     } finally {
       wipe(iv, out);
     }
@@ -398,7 +403,7 @@
     input.set(keyBytes, RK_CHECKSUM_DOMAIN.length);
     try {
       const digest = pqLib().sha512(input);
-      const out = digest.slice(0, RK_CHECKSUM_BYTES);
+      const out = new Uint8Array(digest.subarray(0, RK_CHECKSUM_BYTES));
       wipe(digest);
       return out;
     } finally {
@@ -429,12 +434,12 @@
     if (body.length !== 56) throw new Error('invalid_recovery_key');
     const packed = decodeRecoveryBase32(body);
     if (packed.length !== RECOVERY_KEY_BYTES + RK_CHECKSUM_BYTES) { wipe(packed); throw new Error('invalid_recovery_key'); }
-    const bytes = packed.slice(0, RECOVERY_KEY_BYTES);
-    const gotCsum = packed.slice(RECOVERY_KEY_BYTES);
+    const bytes = new Uint8Array(packed.subarray(0, RECOVERY_KEY_BYTES));
+    const gotCsum = packed.subarray(RECOVERY_KEY_BYTES);
     const expCsum = recoveryChecksum(bytes);
     let diff = 0;
     for (let i = 0; i < RK_CHECKSUM_BYTES; i += 1) diff |= gotCsum[i] ^ expCsum[i];
-    wipe(packed, gotCsum, expCsum);
+    wipe(packed, expCsum);
     if (diff !== 0) { wipe(bytes); throw new Error('invalid_recovery_key'); }
     return bytes;
   }
