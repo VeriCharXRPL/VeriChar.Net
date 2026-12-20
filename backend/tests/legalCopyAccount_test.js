@@ -8,9 +8,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const read = (f) => fs.readFileSync(repoFile(f), 'utf8');
 
 describe('legal copy: privacy (BIPA, zero-knowledge vault) and terms (non-custodial, 0% fee, IRC § 170)', () => {
   it('privacy discloses that no biometric data is collected (Illinois BIPA, 740 ILCS 14)', () => {

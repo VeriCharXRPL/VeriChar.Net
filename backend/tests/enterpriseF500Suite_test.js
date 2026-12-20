@@ -21,10 +21,11 @@ const vm = require('node:vm');
 const { createHash } = require('node:crypto');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const security = require('../scripts/update-page-security');
 
 const ROOT = path.join(__dirname, '..', '..');
-const PAGE = fs.readFileSync(path.join(ROOT, 'enterprise.html'), 'utf8');
+const PAGE = fs.readFileSync(repoFile('enterprise.html'), 'utf8');
 const rawBlock = (id) => { const m = new RegExp('<script id="' + id + '">([\\s\\S]*?)<\/script>').exec(PAGE); assert.ok(m, id); return m[1]; };
 const block = (id) => rawBlock(id).replace(/^\n/, '');
 
@@ -379,9 +380,9 @@ describe('enterprise suite: mandatory gate, Plan v8 wording, CSP and zero CDNs',
     assert.match(APP, /function renderSession\(\)/);
   });
   it('uses Plan v8 own-oracle wording and keeps zero-custody / 0% fee claims', () => {
-    for (const f of ['enterprise.html', 'index.html']) assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), 'utf8'), /two registered delivery oracles|dual oracle/i, f);
+    for (const f of ['enterprise.html', 'index.html']) assert.doesNotMatch(fs.readFileSync(repoFile(f), 'utf8'), /two registered delivery oracles|dual oracle/i, f);
     assert.match(PAGE, /own oracle, Plan v8/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), /release needs no third-party oracle/);
+    assert.match(fs.readFileSync(repoFile('index.html'), 'utf8'), /release needs no third-party oracle/);
     assert.match(PAGE, /Tier 1 · enterprise vendor proof/);
     assert.match(PAGE, /VeriChar custody · none/);
     assert.match(PAGE, /0% fee on giving/);

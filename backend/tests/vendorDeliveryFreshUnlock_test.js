@@ -12,10 +12,11 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const { createMemoryAccountSecurityStore } = require('../src/accountSecurityStore');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const read = (f) => fs.readFileSync(repoFile(f), 'utf8');
 const vendor = read('vendor.html');
 const deliveryApi = read('backend/src/deliveryApi.js');
 const fnSource = (src, name) => {

@@ -4,7 +4,7 @@
 
 > **Status.** VeriNow, the Emergency Relief branch of VeriChar, is **in development** on its scaffold branch (`feature/verinow-scaffold`), fail-closed behind its own `VERINOW_TESTNET` flag until Brianne approves launch. This brief describes how VeriNow will be positioned and piloted. It makes no claims about customers, deployments, or results.
 >
-> **Sources.** Grounded in [`VERINOW_PLAN.md`](../VERINOW_PLAN.md) (scaffold branch) and the Plan v8 invariants restated there and in [`VERICARE_PLAN.md`](../VERICARE_PLAN.md) §2. Where this brief proposes something the scaffold does not yet define (for example, new relief categories), it says so.
+> **Sources.** Grounded in [`VERINOW_PLAN.md`](VERINOW_PLAN.md) (scaffold branch) and the Plan v8 invariants restated there and in [`VERICARE_PLAN.md`](VERICARE_PLAN.md) §2. Where this brief proposes something the scaffold does not yet define (for example, new relief categories), it says so.
 
 ---
 

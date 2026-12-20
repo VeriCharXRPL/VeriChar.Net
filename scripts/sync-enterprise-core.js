@@ -9,7 +9,7 @@ const path = require('node:path');
 
 const root = path.join(__dirname, '..');
 const corePath = path.join(root, 'backend', 'src', 'enterpriseCore.js');
-const pagePath = path.join(root, 'enterprise.html');
+const pagePath = path.join(root, 'web', 'enterprise.html');
 const core = fs.readFileSync(corePath, 'utf8');
 if (core.includes('</script')) throw new Error('enterpriseCore.js must not contain "</script"');
 const page = fs.readFileSync(pagePath, 'utf8');

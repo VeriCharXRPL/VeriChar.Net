@@ -8,9 +8,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const read = (file) => fs.readFileSync(repoFile(file), 'utf8');
 const html = read('vericare.html');
 const plan = read('VERICARE_PLAN.md');
 const self = fs.readFileSync(__filename, 'utf8');
@@ -27,7 +28,7 @@ const TABS = ['overview', 'clinical', 'dentistry', 'veterinary', 'safeguards'];
 
 describe('vericare.html: page shell, robots and accessible tabs', () => {
   it('exists and stays noindex, nofollow until Brianne and counsel approve', () => {
-    assert.ok(fs.existsSync(path.join(ROOT, 'vericare.html')));
+    assert.ok(fs.existsSync(repoFile('vericare.html')));
     assert.match(html, /<meta name="robots" content="noindex, nofollow">/);
   });
 
@@ -137,7 +138,7 @@ describe('Brianne\'s four approved decisions (Dec 12, 2026) in vericare.html and
     assert.ok(p.includes('adds no clinician forms and no second attestation code'));
     assert.match(raw, /<a class="btn" href="\/clinician">Open the clinician hub →<\/a>/);
     assert.match(panel('overview'), /attestation view inside the clinician hub \(<a href="\/clinician">\/clinician<\/a>\)/);
-    assert.ok(fs.existsSync(path.join(ROOT, 'clinician.html')), 'the Wave 4 clinician hub exists');
+    assert.ok(fs.existsSync(repoFile('clinician.html')), 'the Wave 4 clinician hub exists');
     assert.doesNotMatch(html, /<form\b|<input\b|attestForm|care-attest/);
     assert.match(plan, /Dr\. Portal is not a second app/);
     assert.match(plan, /attestation view of the existing Wave 4 clinician hub \(\x60clinician\.html\x60, served at \x60\/clinician\x60/);
@@ -266,7 +267,7 @@ describe('VeriCare page security (hooks 4.1 and 4.2) and accessibility', () => {
   });
   it('the page is still not published, not in the sitemap and not in llms.txt (hooks 4.3 to 4.5 stay unapplied)', () => {
     assert.doesNotMatch(read('scripts/publish-static-site.sh'), /vericare/i);
-    for (const f of ['sitemap.xml', 'llms.txt', 'robots.txt']) if (fs.existsSync(path.join(ROOT, f))) assert.doesNotMatch(read(f), /vericare/i, f);
+    for (const f of ['sitemap.xml', 'llms.txt', 'robots.txt']) if (fs.existsSync(repoFile(f))) assert.doesNotMatch(read(f), /vericare/i, f);
   });
   it('brand links have no aria-label that hides the visible text (axe label-content-name-mismatch)', () => {
     const brands = [...html.matchAll(/<a class="brand"[^>]*>/g)].map((m) => m[0]);
@@ -305,7 +306,7 @@ describe('zero file overlap, hosting and post-merge hooks', () => {
 
   it('VeriCare is not published, indexed or linked yet (hooks not applied on this branch)', () => {
     assert.doesNotMatch(read('sitemap.xml'), /vericare/i);
-    if (fs.existsSync(path.join(ROOT, 'llms.txt'))) assert.doesNotMatch(read('llms.txt'), /vericare/i);
+    if (fs.existsSync(repoFile('llms.txt'))) assert.doesNotMatch(read('llms.txt'), /vericare/i);
     assert.doesNotMatch(read('robots.txt'), /vericare/i);
   });
 });

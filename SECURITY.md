@@ -49,7 +49,7 @@ We will not pursue legal action against good-faith research that:
 | | Findings that need a compromised end-user device or browser |
 | | Missing best-practice headers on non-sensitive static assets, without a demonstrated impact |
 
-Engaged auditors and penetration testers should also read [SECURITY_AUDIT_SCOPE.md](./SECURITY_AUDIT_SCOPE.md) for rules of engagement.
+Engaged auditors and penetration testers should also read [SECURITY_AUDIT_SCOPE.md](docs/SECURITY_AUDIT_SCOPE.md) for rules of engagement.
 
 ---
 
@@ -102,7 +102,7 @@ Engaged auditors and penetration testers should also read [SECURITY_AUDIT_SCOPE.
 | Wallet-ownership proofs are single use: `/challenge` records each nonce, `/verify` consumes it once and rejects replays and self-built challenges | `backend/src/walletProofNonces.js`, `backend/migrations/003_wallet_proof_nonces.sql` |
 | Per-client-IP sliding-window rate limiting: a general budget, plus one stricter **mutation** budget shared by `POST`, `PUT`, `PATCH` and `DELETE` (Wave 4; `PUT` and `PATCH` used to count only against the general read budget), keyed on the edge-supplied client IP, never on `X-Forwarded-For` (`429 rate_limited`) | `backend/src/securityHeaders.js` |
 | Domestic-violence shelter privacy (Wave 4): carrier tracking numbers are encrypted at rest. AES-256-GCM (AAD bound to the gift and carrier) plus a keyed HMAC-SHA-256 blind index under separate HKDF keys derived from `APPLICATION_DATA_KEY`; zero plaintext tracking numbers in Postgres, a `NOT VALID` check refusing new plaintext writes, legacy rows sealed by the app, fail closed if the key is missing. Back-up and migration runbook: [`docs/VERICHAR_DB_MIGRATION_RUNBOOK.md`](docs/VERICHAR_DB_MIGRATION_RUNBOOK.md) | `backend/migrations/018_dv_tracking_encryption.sql`, `backend/src/shippingTracking.js`, `backend/src/vendorStore.js` |
-| Phase 2 care vouchers (Testnet only, closed by default behind `CARE_VOUCHERS_TESTNET=enabled`): zero-PHI schema with three-layer PHI rejection, salted SHA-256 voucher commitments, one-time redemption with a lockout, fail-closed clinician screening (OFAC, SAM.gov, HHS-OIG LEIE, CMS NPPES v2.1, state license), mandatory clinician passcode and 2-step verification, fixed-template wallet-signed attestation, behavioral health closed in source. Routes: `/v1/care/*` and `/v1/clinician/*` in [`API-DESIGN.md`](API-DESIGN.md). Ten counsel gates stay pending in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) | `backend/src/careApi.js`, `careGuard.js`, `careVouchers.js`, `careScreening.js`, `careStore.js`, `compliance.js`, migration `017` |
+| Phase 2 care vouchers (Testnet only, closed by default behind `CARE_VOUCHERS_TESTNET=enabled`): zero-PHI schema with three-layer PHI rejection, salted SHA-256 voucher commitments, one-time redemption with a lockout, fail-closed clinician screening (OFAC, SAM.gov, HHS-OIG LEIE, CMS NPPES v2.1, state license), mandatory clinician passcode and 2-step verification, fixed-template wallet-signed attestation, behavioral health closed in source. Routes: `/v1/care/*` and `/v1/clinician/*` in [`API-DESIGN.md`](docs/API-DESIGN.md). Ten counsel gates stay pending in [`MAINNET_READINESS.md`](docs/MAINNET_READINESS.md) | `backend/src/careApi.js`, `careGuard.js`, `careVouchers.js`, `careScreening.js`, `careStore.js`, `compliance.js`, migration `017` |
 | 16 KiB request-body cap; JSON nesting-depth limit checked before parsing; generic error bodies | `backend/src/api.js`, `backend/src/securityHeaders.js` |
 | Cloudflare Turnstile on application intake and on Charity Portal email codes (action and hostname checked) | `backend/src/api.js` |
 | Charity Portal sign-in: Xaman `SignIn` verified server-side with xrpl.js (never trusting a client or websocket "signed" message); email codes are 6 digits, HMAC-stored, 10-minute, single-use, 5 tries, 3 per email per 15 minutes, with identical answers for unknown emails; Xaman payload creation capped per instance | `backend/src/xamanSignIn.js`, `backend/src/emailLogin.js`, `backend/src/charityPortalApi.js` |
@@ -229,12 +229,12 @@ RUN_LIVE_TESTNET=1 npm test   # adds live XRPL Testnet suites
 
 ## Required before real funds
 
-Not done. Do not market these as live. The live gate list is served at `GET https://api.verichar.net/v1/mainnet/readiness` and documented in [MAINNET_READINESS.md](./MAINNET_READINESS.md).
+Not done. Do not market these as live. The live gate list is served at `GET https://api.verichar.net/v1/mainnet/readiness` and documented in [MAINNET_READINESS.md](docs/MAINNET_READINESS.md).
 
 1. Independent security audit of release authority and fulfillment sealing, with findings resolved.
 2. Real invoice and delivery verification by the need's vendor and its verified charity (VeriChar's own oracle, Plan v8), or the product states clearly that review is manual.
-3. Key ceremony ([KEY_CEREMONY_PROTOCOL.md](./KEY_CEREMONY_PROTOCOL.md)): Plan v8 vendor and charity release keys, plus the optional Testnet release-account helper.
-4. Incident response tested ([INCIDENT_RESPONSE_RUNBOOK.md](./INCIDENT_RESPONSE_RUNBOOK.md)).
+3. Key ceremony ([KEY_CEREMONY_PROTOCOL.md](docs/KEY_CEREMONY_PROTOCOL.md)): Plan v8 vendor and charity release keys, plus the optional Testnet release-account helper.
+4. Incident response tested ([INCIDENT_RESPONSE_RUNBOOK.md](docs/INCIDENT_RESPONSE_RUNBOOK.md)).
 5. Counsel sign-off on the regulatory gates below.
 6. Close the remaining XRPL operational items in the open Known limitations 1 to 5: persisted transaction lifecycle records, Tickets and a longer signing window for multi-signed releases, redundant XRPL servers you operate or contract, a vendor-gate replay store, and a witnessed signing test before disabling a master key. (Load-aware `EscrowFinish` fees, destination-account pre-checks, a `CancelAfter` upper bound, and the master-key configuration pre-flight are done.)
 7. Counsel review of the account-security, zero-knowledge vault, and Illinois BIPA posture, the draft privacy and terms copy, and the consent wording for private GPS / photo-metadata capture, which is built on Testnet but still needs a retention and access decision (Known limitations 14 and 15). Hybrid vault-held keys on the Charity Portal and vendor page, and enterprise session enforcement, are done in this release candidate.

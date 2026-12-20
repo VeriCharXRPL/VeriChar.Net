@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
+<p align="center"><img src="../assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
 
 # VeriChar Incident Response and Revocation Runbook
 
@@ -234,7 +234,7 @@ VeriChar is designed to fail closed whenever a dependency, dataset, or security 
 
 ## References
 
-- Whitepaper v0.9: [`verichar-whitepaper-v0.9.md`](archive/whitepapers/verichar-whitepaper-v0.9.md) (sections 3, 6, 7)
+- Whitepaper v0.9: [`verichar-whitepaper-v0.9.md`](../archive/whitepapers/verichar-whitepaper-v0.9.md) (sections 3, 6, 7)
 - [SignerListSet](https://xrpl.org/docs/references/protocol/transactions/types/signerlistset), [Multi-Signing](https://xrpl.org/docs/concepts/accounts/multi-signing), [Disable Master Key Pair](https://xrpl.org/docs/tutorials/how-tos/manage-account-settings/disable-master-key-pair)
 - [CredentialDelete](https://xrpl.org/docs/references/protocol/transactions/types/credentialdelete), [Credentials](https://xrpl.org/docs/concepts/decentralized-storage/credentials), [DepositPreauth](https://xrpl.org/docs/references/protocol/transactions/types/depositpreauth), [Deposit Authorization](https://xrpl.org/docs/concepts/accounts/depositauth)
 - [EscrowCancel](https://xrpl.org/docs/references/protocol/transactions/types/escrowcancel), [Escrow](https://xrpl.org/docs/concepts/payment-types/escrow)

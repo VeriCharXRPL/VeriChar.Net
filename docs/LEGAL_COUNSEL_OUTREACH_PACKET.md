@@ -100,7 +100,7 @@ Please treat these as the core of a written opinion or memorandum. Additional fi
 
 ### 2.3 State charitable solicitation and commercial co-venturer registration
 
-**Facts:** the public site lists charitable needs and invites gifts; the giving flow is still in development and runs on Testnet only; VeriChar charges a 0% platform fee and never holds donated principal; VeriChar is associated with a sole-proprietorship legal name for tax setup (EIN is not published). See [`SECURITY.md`](SECURITY.md) ("Illinois gates") and [`PUBLIC-IDENTITY.md`](PUBLIC-IDENTITY.md).
+**Facts:** the public site lists charitable needs and invites gifts; the giving flow is still in development and runs on Testnet only; VeriChar charges a 0% platform fee and never holds donated principal; VeriChar is associated with a sole-proprietorship legal name for tax setup (EIN is not published). See [`SECURITY.md`](../SECURITY.md) ("Illinois gates") and [`PUBLIC-IDENTITY.md`](PUBLIC-IDENTITY.md).
 
 **Questions:**
 
@@ -153,7 +153,7 @@ All paths are in this repository on `main` (`468bf6b`) unless noted. Please read
 | [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md) | Every Postgres table, encryption, sub-processors, hash-only memo proof, proposed retention, data-subject procedure, and open items for counsel. **Not a privacy opinion.** |
 | [`OPS_DRILL_EVIDENCE_2026-12-01.md`](OPS_DRILL_EVIDENCE_2026-12-01.md) | Live OFAC SDN sync, monitoring probe, and Testnet DepositAuth / wallet-proof / permissionless `EscrowCancel` evidence (transaction hashes above). **Not a legal or audit sign-off.** |
 | [`MAINNET_READINESS.md`](MAINNET_READINESS.md) | The 34-gate checklist (24 Core Goods gates plus ten Phase 2 Care Voucher counsel gates). 8 of 34 verified / 26 pending; `ready_for_mainnet: false`. |
-| [`SECURITY.md`](SECURITY.md) | Operational and Illinois-gate checklist, including charitable solicitation references. |
+| [`SECURITY.md`](../SECURITY.md) | Operational and Illinois-gate checklist, including charitable solicitation references. |
 | [`PUBLIC-IDENTITY.md`](PUBLIC-IDENTITY.md) | What is published (founder name, VeriChar@proton.me, site, X, GitHub) and what is not (EIN). |
 | [`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md) / [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md) | Draft runbook and unsigned key-ceremony protocol. Tabled on 1 December 2026; neither ceremony nor independent review has occurred. |
 | Live API | `GET https://api.verichar.net/v1/mainnet/readiness` and `GET https://api.verichar.net/v1/monitoring/status` |
@@ -176,7 +176,7 @@ I am writing to inquire whether `[FIRM_NAME]` would be available to provide a wr
 
 The packet, and the underlying briefing, privacy data map, architectural statement, whitepaper v0.9.1, and 1 December 2026 Testnet drill record (including a third-party `EscrowCancel` that returned 5 XRP to the donor), are in the public repository:
 
-https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LEGAL_COUNSEL_OUTREACH_PACKET.md
+https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_COUNSEL_OUTREACH_PACKET.md
 
 The questions I most need answered are: (1) IRC §170 completed-gift and deductibility timing under a non-custodial conditional escrow that can be cancelled back to the donor; (2) FinCEN and state money-transmitter boundaries given zero custody and direct donor-to-vendor settlement; (3) Illinois and multi-state charitable solicitation / commercial co-venturer registration triggers; (4) OFAC screening cadence and record retention, plus a GDPR/CCPA review of the published data map; and (5) a clearly separated Phase 2 note on possible future opt-in dust/round-up or endowment ideas, which are **not active today**.
 

@@ -10,9 +10,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const read = (f) => fs.readFileSync(repoFile(f), 'utf8');
 const index = read('index.html');
 const donate = read('donate.html');
 const yaml = read('render.yaml');
