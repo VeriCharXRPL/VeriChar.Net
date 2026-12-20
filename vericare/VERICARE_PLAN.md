@@ -7,8 +7,8 @@ Files on this branch (net-new only; no existing file is modified — `clinician.
 
 | File | What it is |
 | --- | --- |
-| `vericare.html` | The VeriCare page: 244px sticky desktop sidepanel + centered single-screen tab workspace (Overview, Clinical Services, Dentistry, Veterinary Services, Zero-PHI & XRPL Safeguards). Static, makes no API calls, collects nothing. |
-| `VERICARE_PLAN.md` | This specification and handoff note. |
+| `vericare/vericare.html` | The VeriCare page: 244px sticky desktop sidepanel + centered single-screen tab workspace (Overview, Clinical Services, Dentistry, Veterinary Services, Zero-PHI & XRPL Safeguards). Static, makes no API calls, collects nothing. |
+| `vericare/VERICARE_PLAN.md` | This specification and handoff note. |
 | `backend/src/vericareGates.js` | Net-new fail-closed gates: `VERICARE_CLOSED`, `evaluateClinicalCareGate`, `evaluateDentalCareGate`, `evaluateVeterinaryGate`; re-exports Wave 4's `careGuard.js` Zero-PHI helpers. Not wired in yet (see §4.6). |
 | `backend/src/vericareVerification.js` | Net-new, pure two-tier veterinary provider verification: `classifyVetProviderTier`, `validateVetProviderOnboarding`, `canProviderOfferService`. Not wired in yet (see §4.6). |
 | `backend/tests/vericareScaffold_test.js` | Offline `node:test` checks for the page and this plan. |
@@ -152,7 +152,7 @@ To keep **zero file overlap** with Wave 5 and SEO Batch A/B, this branch adds on
 Add to `PAGES` (no `api`, `turnstile`, `xaman`, `sensors`: the page calls nothing and needs no camera or location):
 
 ```js
-  { file: 'vericare.html', paths: ['/vericare', '/vericare.html', '/vericare/*'] },
+  { file: 'vericare/vericare.html', paths: ['/vericare', '/vericare.html', '/vericare/*'] },
 ```
 
 Then regenerate and check:
@@ -183,9 +183,9 @@ The generated CSP matches the other hub pages: `script-src 'self' 'sha256-<hash 
 
 ```sh
 # VeriCare (pre-launch, noindex): served at /vericare.html and /vericare (directory index).
-cp "$root/vericare.html" "$dest/vericare.html"
+cp "$root/vericare/vericare.html" "$dest/vericare.html"
 mkdir -p "$dest/vericare"
-cp "$root/vericare.html" "$dest/vericare/index.html"
+cp "$root/vericare/vericare.html" "$dest/vericare/index.html"
 ```
 
 ### 4.4 Nav link (only when Brianne approves visibility)

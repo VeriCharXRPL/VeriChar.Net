@@ -23,7 +23,7 @@ GH_PATHS = {
     "LEGAL_COUNSEL_OUTREACH_PACKET.md": "docs/LEGAL_COUNSEL_OUTREACH_PACKET.md",
     "ORACLE_PARTNER_SELECTION_RUBRIC.md": "archive/ORACLE_PARTNER_SELECTION_RUBRIC.md",
     "OPS_DRILL_EVIDENCE_2026-12-01.md": "docs/OPS_DRILL_EVIDENCE_2026-12-01.md",
-    "VERICARE_PLAN.md": "docs/VERICARE_PLAN.md",
+    "VERICARE_PLAN.md": "vericare/VERICARE_PLAN.md",
     "README.md": "README.md",
     "SECURITY.md": "SECURITY.md",
     "LICENSING.md": "LICENSING.md",
@@ -68,6 +68,8 @@ def source_link(tok, target):
         url = GH + gh_name
     elif name in ("README.md", "SECURITY.md", "LICENSING.md"):
         url = "../" + name
+    elif name == "VERICARE_PLAN.md":
+        url = "../vericare/VERICARE_PLAN.md"
     else:
         url = name
     return (LABELS[name], url)
