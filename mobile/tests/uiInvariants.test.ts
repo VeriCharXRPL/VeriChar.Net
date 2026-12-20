@@ -31,7 +31,7 @@ test('copy: no "wallet", "custody", "pool" (or other crypto jargon) in any user-
 });
 
 test('theme: colors are exactly the live web tokens (charity.html :root)', () => {
-  const html = readFileSync(join(root, '..', 'charity.html'), 'utf8');
+  const html = readFileSync(join(root, '..', 'web', 'charity.html'), 'utf8');
   const rootCss = /:root\{([^}]*)\}/.exec(html)![1]!;
   for (const [k, v] of Object.entries(web)) {
     const m = new RegExp('--' + k + ':([^;]+);').exec(rootCss);
