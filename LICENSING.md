@@ -6,7 +6,7 @@ VeriChar uses an open-core license split. The source stays readable by auditors,
 |---|---|---|
 | `backend/` (the `backend/` directory, except the three client-side crypto files listed below) | Business Source License 1.1, converting to Apache License 2.0 on the Change Date | `BUSL-1.1` |
 | `backend/src/releaseKit.js`, `backend/src/keyVault.js`, `backend/src/vendor/verichar-pq.js` (client-side crypto, excluded from the Licensed Work) | Apache License 2.0 | `Apache-2.0` |
-| Everything outside `backend/` (web frontend `*.html`, `assets/`, `mobile/`, `docs/`, `scripts/`, `oracle-rules/`, `archive/`, root Markdown docs, whitepapers, configuration) | Apache License 2.0 | `Apache-2.0` |
+| Everything outside `backend/` (web frontend `web/`, `assets/`, `mobile/`, `docs/`, `scripts/`, `oracle-rules/`, `archive/`, root Markdown docs, whitepapers, configuration) | Apache License 2.0 | `Apache-2.0` |
 
 - **Backend license text:** [`backend/LICENSE`](./backend/LICENSE). Licensor: Brianne Salato d/b/a VeriChar.
 - **Change Date:** 2029-12-13. **Change License:** Apache License, Version 2.0. On the Change Date (or the fourth anniversary of first public distribution of a version, whichever comes first), that version of the backend becomes available under Apache-2.0.
