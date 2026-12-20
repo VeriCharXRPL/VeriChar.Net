@@ -12,8 +12,16 @@ const WEB_FILES = new Set([
   '404.html', 'account.html', 'charity.html', 'clinician.html', 'demo.html',
   'donate.html', 'enterprise.html', 'hurdles.html', 'index.html', 'llms.txt',
   'privacy.html', 'review.html', 'robots.txt', 'sitemap.xml', 'terms.html',
-  'vendor.html', 'vericare.html', 'verichar-whitepaper.html', 'verinow.html',
+  'vendor.html', 'verichar-whitepaper.html',
 ]);
+
+const MOVED_FILES = {
+  'vericare.html': path.join('vericare', 'vericare.html'),
+  'verinow.html': path.join('verinow', 'verinow.html'),
+  'VERICARE_PLAN.md': path.join('vericare', 'VERICARE_PLAN.md'),
+  'VERINOW_PLAN.md': path.join('verinow', 'VERINOW_PLAN.md'),
+  'VERINOW_GTM_BRIEF.md': path.join('verinow', 'VERINOW_GTM_BRIEF.md'),
+};
 
 const ARCHIVE_WHITEPAPERS = new Set([
   'verichar-whitepaper-v0.9.1.md',
@@ -25,6 +33,7 @@ const ARCHIVE_WHITEPAPERS = new Set([
 function repoFile(rel) {
   if (path.isAbsolute(rel)) return rel;
   if (WEB_FILES.has(rel)) return path.join(ROOT, 'web', rel);
+  if (MOVED_FILES[rel]) return path.join(ROOT, MOVED_FILES[rel]);
   if (ARCHIVE_WHITEPAPERS.has(rel)) return path.join(ROOT, 'archive', 'whitepapers', rel);
   if (rel.endsWith('.md') && !rel.includes('/') && !['README.md', 'LICENSE', 'LICENSING.md', 'SECURITY.md'].includes(rel)) {
     const docsPath = path.join(ROOT, 'docs', rel);

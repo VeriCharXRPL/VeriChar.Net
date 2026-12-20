@@ -2,7 +2,7 @@
 
 /**
  * VeriNow (VeriChar Emergency Relief branch) feature gate. Net-new module; not wired into
- * server.js, api.js or compliance.js yet (see VERINOW_PLAN.md section 4.6 for the wire-up hooks).
+ * server.js, api.js or compliance.js yet (see verinow/VERINOW_PLAN.md section 4.6 for the wire-up hooks).
  * Mirrors backend/src/vericareGates.js (VeriCare's dedicated Veterinary door) with the
  * VeriNow parameters swapped in:
  *   - Closed in source: VERINOW_CLOSED is frozen and emergencyRelief is false. Opening VeriNow is an

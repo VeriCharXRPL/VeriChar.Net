@@ -9,15 +9,16 @@ Files on this branch (VeriNow mirrors the VeriCare scaffold footprint; no existi
 
 | File | What it is |
 | --- | --- |
-| `verinow.html` | The VeriNow page, copied from `vericare.html`'s shell: 244px sticky desktop sidepanel + centered single-screen tab workspace (Overview, Eligible Applicants, Relief Categories, Applicant Verification, Delivery Proof & XRPL Safeguards), with the same mobile header, horizontal tab bar and slide-over drawer. Static, makes no API calls, collects nothing. |
-| `VERINOW_PLAN.md` | This specification and handoff note. |
+| `verinow/verinow.html` | The VeriNow page, copied from `vericare/vericare.html`'s shell: 244px sticky desktop sidepanel + centered single-screen tab workspace (Overview, Eligible Applicants, Relief Categories, Applicant Verification, Delivery Proof & XRPL Safeguards), with the same mobile header, horizontal tab bar and slide-over drawer. Static, makes no API calls, collects nothing. |
+| `verinow/VERINOW_PLAN.md` | This specification and handoff note. |
+| `verinow/VERINOW_GTM_BRIEF.md` | Draft outreach brief. Outreach is not authorized. |
 | `backend/src/verinowGates.js` | Net-new fail-closed gate: `VERINOW_CLOSED`, `evaluateVeriNowGate`, `VERINOW_COUNSEL_GATE_IDS`, `verinowMainnetBlockers`. Mirrors VeriCare's dedicated Veterinary door. Not wired in yet (see §4.6). |
 | `backend/src/verinowVerification.js` | Net-new, pure applicant verification: `classifyApplicantKind`, `canApplicantRequestCategory`, `validateReliefApplicant`. Mirrors `vericareVerification.js`. Not wired in yet (see §4.6). |
 | `backend/tests/verinowScaffold_test.js` | Offline `node:test` checks for the page and this plan. |
 | `backend/tests/verinowGates_test.js` | Offline `node:test` checks for the gate and applicant verification. |
-| `backend/scripts/update-page-security.js`, `render.yaml`, `render-static.yaml` | Same as VeriCare on `main` today: the `verinow.html` PAGES entry (hook 4.1, CSP + Permissions-Policy generated) and the `X-Robots-Tag` rules (hook 4.2), so the "covers every HTML page" header test stays green. |
+| `backend/scripts/update-page-security.js`, `render.yaml`, `render-static.yaml` | Same as VeriCare on `main` today: the `verinow/verinow.html` PAGES entry (hook 4.1, CSP + Permissions-Policy generated) and the `X-Robots-Tag` rules (hook 4.2), so the header checks stay green. |
 
-Licensing follows the open-core split: `backend/` is BUSL-1.1 (`backend/LICENSE`); `verinow.html` and this plan are Apache-2.0 (root `LICENSE`).
+Licensing follows the open-core split: `backend/` is BUSL-1.1 (`backend/LICENSE`); `verinow/verinow.html` and this plan are Apache-2.0 (root `LICENSE`).
 
 ---
 
@@ -51,7 +52,7 @@ Every verified applicant type may request every known category. Unknown categori
 
 ### 3.1 Non-negotiable protocol and custody invariants (unchanged core)
 
-Figures checked against xrpl.org on December 12, 2026 (same figures as `VERICARE_PLAN.md` §2).
+Figures checked against xrpl.org on December 12, 2026 (same figures as `vericare/VERICARE_PLAN.md` §2).
 
 1. **Zero custody.** No one ever holds funds, and VeriChar can never touch funds. Each gift sits in the donor's own escrow on the XRP Ledger until it is finished or cancelled. VeriChar never co-signs and never holds keys.
 2. **0% platform fee.** VeriChar charges 0%. The only costs are standard XRPL network transaction fees, which are **burned (destroyed) by the ledger**, not paid to anyone:
@@ -132,7 +133,7 @@ As with VeriCare on `main`, hooks 4.1 and 4.2 are applied so the header test sta
 ### 4.1 `backend/scripts/update-page-security.js` (PAGES entry) and the generated CSP — applied
 
 ```js
-  { file: 'verinow.html', paths: ['/verinow', '/verinow.html', '/verinow/*'] },
+  { file: 'verinow/verinow.html', paths: ['/verinow', '/verinow.html', '/verinow/*'] },
 ```
 
 ```sh
@@ -161,9 +162,9 @@ The generated CSP matches `vericare.html`: `script-src 'self' 'sha256-<hash of <
 
 ```sh
 # VeriNow (pre-launch, noindex): served at /verinow.html and /verinow (directory index).
-cp "$root/verinow.html" "$dest/verinow.html"
+cp "$root/verinow/verinow.html" "$dest/verinow.html"
 mkdir -p "$dest/verinow"
-cp "$root/verinow.html" "$dest/verinow/index.html"
+cp "$root/verinow/verinow.html" "$dest/verinow/index.html"
 ```
 
 ### 4.4 Nav link (only when Brianne approves visibility) — NOT applied

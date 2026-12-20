@@ -12,8 +12,8 @@ const { repoFile } = require('./helpers/repoFile');
 
 const ROOT = path.join(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(repoFile(file), 'utf8');
-const html = read('vericare.html');
-const plan = read('VERICARE_PLAN.md');
+const html = read('vericare/vericare.html');
+const plan = read('vericare/VERICARE_PLAN.md');
 const self = fs.readFileSync(__filename, 'utf8');
 const text = (s) => s.replace(/<style[\s\S]*?<\/style>/g, ' ').replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 const visible = text(html);
@@ -28,7 +28,7 @@ const TABS = ['overview', 'clinical', 'dentistry', 'veterinary', 'safeguards'];
 
 describe('vericare.html: page shell, robots and accessible tabs', () => {
   it('exists and stays noindex, nofollow until Brianne and counsel approve', () => {
-    assert.ok(fs.existsSync(repoFile('vericare.html')));
+    assert.ok(fs.existsSync(repoFile('vericare/vericare.html')));
     assert.match(html, /<meta name="robots" content="noindex, nofollow">/);
   });
 
@@ -291,9 +291,9 @@ describe('zero file overlap, hosting and post-merge hooks', () => {
   });
 
   it('VERICARE_PLAN.md gives the exact publish, render.yaml, security-script and nav hooks', () => {
-    assert.match(plan, /cp "\$root\/vericare\.html" "\$dest\/vericare\.html"\nmkdir -p "\$dest\/vericare"\ncp "\$root\/vericare\.html" "\$dest\/vericare\/index\.html"/);
+    assert.match(plan, /cp "\$root\/vericare\/vericare\.html" "\$dest\/vericare\.html"\nmkdir -p "\$dest\/vericare"\ncp "\$root\/vericare\/vericare\.html" "\$dest\/vericare\/index\.html"/);
     assert.match(plan, /scripts\/publish-static-site\.sh/);
-    assert.match(plan, /\{ file: 'vericare\.html', paths: \['\/vericare', '\/vericare\.html', '\/vericare\/\*'\] \}/);
+    assert.match(plan, /\{ file: 'vericare\/vericare\.html', paths: \['\/vericare', '\/vericare\.html', '\/vericare\/\*'\] \}/);
     assert.match(plan, /node backend\/scripts\/update-page-security\.js --check/);
     for (const p of ['/vericare', '/vericare.html', '/vericare/*']) {
       assert.ok(plan.includes('      - path: ' + p + '\n        name: X-Robots-Tag\n        value: noindex, nofollow, noarchive'), 'X-Robots-Tag ' + p);

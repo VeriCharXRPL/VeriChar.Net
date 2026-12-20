@@ -13,9 +13,9 @@ const { repoFile } = require('./helpers/repoFile');
 
 const ROOT = path.join(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(repoFile(file), 'utf8');
-const html = read('verinow.html');
-const care = read('vericare.html');
-const plan = read('VERINOW_PLAN.md');
+const html = read('verinow/verinow.html');
+const care = read('vericare/vericare.html');
+const plan = read('verinow/VERINOW_PLAN.md');
 const self = fs.readFileSync(__filename, 'utf8');
 const text = (s) => s.replace(/<style[\s\S]*?<\/style>/g, ' ').replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 const visible = text(html);
@@ -31,7 +31,7 @@ const TABS = ['overview', 'applicants', 'categories', 'verification', 'safeguard
 
 describe('verinow.html: page shell, robots and accessible tabs', () => {
   it('exists and stays noindex, nofollow until Brianne approves', () => {
-    assert.ok(fs.existsSync(repoFile('verinow.html')));
+    assert.ok(fs.existsSync(repoFile('verinow/verinow.html')));
     assert.match(html, /<meta name="robots" content="noindex, nofollow">/);
     assert.match(html, /<title>VeriNow by VeriChar — Emergency Relief/);
   });
@@ -225,9 +225,9 @@ describe('VeriNow page security (hooks 4.1 and 4.2), publishing and accessibilit
 
 describe('VERINOW_PLAN.md: hooks, hosting and licensing', () => {
   it('gives the exact publish, security-script and nav hooks', () => {
-    assert.match(plan, /cp "\$root\/verinow\.html" "\$dest\/verinow\.html"\nmkdir -p "\$dest\/verinow"\ncp "\$root\/verinow\.html" "\$dest\/verinow\/index\.html"/);
+    assert.match(plan, /cp "\$root\/verinow\/verinow\.html" "\$dest\/verinow\.html"\nmkdir -p "\$dest\/verinow"\ncp "\$root\/verinow\/verinow\.html" "\$dest\/verinow\/index\.html"/);
     assert.match(plan, /scripts\/publish-static-site\.sh/);
-    assert.match(plan, /\{ file: 'verinow\.html', paths: \['\/verinow', '\/verinow\.html', '\/verinow\/\*'\] \}/);
+    assert.match(plan, /\{ file: 'verinow\/verinow\.html', paths: \['\/verinow', '\/verinow\.html', '\/verinow\/\*'\] \}/);
     assert.match(plan, /node backend\/scripts\/update-page-security\.js --check/);
     for (const p of ['/verinow', '/verinow.html', '/verinow/*']) {
       assert.ok(plan.includes('      - path: ' + p + '\n        name: X-Robots-Tag\n        value: noindex, nofollow, noarchive'), 'X-Robots-Tag ' + p);
