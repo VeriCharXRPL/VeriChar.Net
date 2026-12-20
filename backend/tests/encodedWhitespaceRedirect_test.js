@@ -203,7 +203,7 @@ const RESTRICTED = 'camera=(), geolocation=(), microphone=(), payment=(), usb=()
 test('/index/ without headers gets the home page CSP and Permissions-Policy', async () => {
   const res = await runWithOrigin('/index/', htmlResponse(200));
   assert.equal(res.status, 200);
-  assert.match(res.headers.get('content-security-policy'), /'sha256-qgqjjj0SYG2Rt9GlqYxCt2ErIW6w3GOcR1eVsuP9D5g='/);
+  assert.match(res.headers.get('content-security-policy'), /'sha256-YuF0OXfl32a9rL8S2Uri0uiyeUS1wicBRpSl9Fc7ux8='/);
   assert.match(res.headers.get('content-security-policy'), /frame-src https:\/\/challenges\.cloudflare\.com https:\/\/www\.youtube\.com/);
   assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
   assert.equal(await res.text(), '<!doctype html><title>page</title>');
@@ -337,7 +337,7 @@ test('bodyless 302 redirect gets full security headers and 304 Not Modified is l
 test('percent-encoded /index/ and /verichar-whitepaper/ get CSP and Permissions-Policy', async () => {
   const idx = await runWithOrigin('/%69ndex/', htmlResponse(200));
   assert.equal(idx.status, 200);
-  assert.match(idx.headers.get('content-security-policy'), /'sha256-qgqjjj0SYG2Rt9GlqYxCt2ErIW6w3GOcR1eVsuP9D5g='/);
+  assert.match(idx.headers.get('content-security-policy'), /'sha256-YuF0OXfl32a9rL8S2Uri0uiyeUS1wicBRpSl9Fc7ux8='/);
   assert.equal(idx.headers.get('permissions-policy'), RESTRICTED);
 
   const wp = await runWithOrigin('/%76erichar-whitepaper/', htmlResponse(200));
@@ -348,7 +348,7 @@ test('percent-encoded /index/ and /verichar-whitepaper/ get CSP and Permissions-
   for (const p of ['/index%2F', '/index%2f', '/%69ndex%2F', '/%2Findex/', '//index/']) {
     const res = await runWithOrigin(p, htmlResponse(200));
     assert.equal(res.status, 200, p);
-    assert.match(res.headers.get('content-security-policy') || '', /'sha256-qgqjjj0SYG2Rt9GlqYxCt2ErIW6w3GOcR1eVsuP9D5g='/, p);
+    assert.match(res.headers.get('content-security-policy') || '', /'sha256-YuF0OXfl32a9rL8S2Uri0uiyeUS1wicBRpSl9Fc7ux8='/, p);
     assert.equal(res.headers.get('permissions-policy'), RESTRICTED, p);
   }
   for (const p of ['/verichar-whitepaper%2F', '/%76erichar-whitepaper%2F', '/%2Fverichar-whitepaper/']) {
