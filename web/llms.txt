@@ -13,14 +13,14 @@ VeriChar is built with institutional-grade security for moving sensitive charita
 - **Donor giving flow (`https://verichar.net/donate`):** Browse verified needs and create conditional XRPL Testnet escrows directly from a donor's own wallet with live Xaman integration (or manual signing).
 - **2-of-2 proof-of-delivery and escrow release:** Vendors submit delivery proof on `/vendor`, charities confirm receipt on `/charity`, each unlocks their own release key share in a zero-knowledge account vault (passkey or passcode), and the vendor's wallet submits `EscrowFinish` on XRPL.
 - **Live Testnet demo participants:** Active verified demo charity ("VeriChar Testnet Demo Charity") and demo vendor ("VeriChar Testnet Demo Supply") with an open Testnet need ready to test end-to-end.
-- **Live backend API (`https://api.verichar.net`):** Hosted on Render, serving live endpoints including `/v1/health`, `/v1/donor/needs`, and the machine-readable Mainnet readiness checklist at `https://api.verichar.net/v1/mainnet/readiness`.
+- **Live backend API (`https://api.verichar.net`):** Hosted on Render, serving live endpoints including `/healthz`, `/v1/donor/needs`, and the machine-readable Mainnet readiness checklist at `https://api.verichar.net/v1/mainnet/readiness`.
 
 ## Backend and repository structure
 - **GitHub repository (open-core: backend BUSL-1.1, docs and client Apache-2.0):** https://github.com/VeriCharXRPL/VeriChar.Net
 - **Backend server (`backend/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend — Node.js and PostgreSQL API deployed on Render (`render.yaml`).
 - **Server source code (`backend/src/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/src — XRPL escrow condition and verification logic, Xaman sign-in and payload flow, 2-of-2 delivery proof and release engine, zero-knowledge key vault and WebAuthn passkey verification, IRS / OFAC / SAM.gov registry screening, charity/vendor/enterprise portal APIs, and Mainnet readiness gates.
 - **Database migrations (`backend/migrations/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/migrations — PostgreSQL schema migrations.
-- **Automated test suite (`backend/tests/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/tests — 1,598 backend tests and 111 mobile tests covering escrow lifecycle, cryptography, compliance screening, security headers, and portal APIs.
+- **Automated test suite (`backend/tests/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/tests — 1,639 backend tests and 111 mobile tests passing covering escrow lifecycle, cryptography, compliance screening, security headers, and portal APIs.
 - **Architecture and API docs:** [ARCHITECTURE.md](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/ARCHITECTURE.md) and [API-DESIGN.md](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/API-DESIGN.md).
 
 ## Zero-trust vault architecture

@@ -8,7 +8,7 @@
 
 **Candid status.** VeriChar runs on **XRPL Testnet only**. No real funds move, and no Mainnet transaction can be sent by this code. Of the 34 Mainnet gates (24 Core Goods gates, including the five Goods-scope legal gates added in Wave 5, plus ten Phase 2 Care Voucher counsel gates added in Wave 4; both December 2026) in [`MAINNET_READINESS.md`](MAINNET_READINESS.md) (served live at `GET /v1/mainnet/readiness`), 7 technical gates are proven on live Testnet, 1 operational gate (`live_intake_database_turnstile`) is verified as live production configuration, and **26 are pending sign-off** (16 core gates, the original 11 plus the five Goods-scope legal gates, plus the ten Care Voucher counsel gates), including every legal, audit, and partner gate this briefing asks you about. **No legal opinion, security audit, penetration test, key ceremony, or partner agreement has been obtained or is claimed.** This briefing is not legal advice, and nothing in it is a legal conclusion. This briefing was first written against commit `8194524` (`main`, the merge of PR #12) plus the files added on branch `feat/mainnet-ops-runbook-screening`. Every `#L` line link below (80 links, 64 unique targets) was re-verified programmatically against branch `feature/wave5-pr-candidate` (on top of `6d583a3`) on December 12, 2026: each lands on the line that defines the named function.
 
-Primary design source: [`verichar-whitepaper-v0.9.md`](../archive/whitepapers/verichar-whitepaper-v0.9.md). Ledger behavior follows xrpl.org; where the code and xrpl.org disagree, xrpl.org wins.
+Primary design source: [`verichar-whitepaper-v0.9.3.md`](verichar-whitepaper-v0.9.3.md). Ledger behavior follows xrpl.org; where the code and xrpl.org disagree, xrpl.org wins.
 
 ---
 
@@ -30,7 +30,7 @@ A donor gives from **their own wallet** by creating a native XRPL **conditional 
 | Testnet by default, Mainnet closed: one fail-closed `NETWORK` switch (defaults to `testnet`, rejects unknown values, refuses `NETWORK=mainnet` unless `MAINNET_ENABLED=true`); `XRPL_WS_URL` must be `wss:` on the active network's allowlist; the M2 startup readiness gate refuses Mainnet boot unless `ready_for_mainnet: true`; while `NETWORK` is `testnet`, Mainnet paths answer `404 network_unavailable` | `resolveNetwork` ([`backend/src/config.js#L58`](../backend/src/config.js#L58)), `assertNetworkUrl` ([`backend/src/config.js#L99`](../backend/src/config.js#L99)), `assertTestnetUrl` ([`backend/src/config.js#L128`](../backend/src/config.js#L128)), `assertMainnetStartAllowed` ([`backend/src/server.js#L24`](../backend/src/server.js#L24)) | `backend/tests/config_test.js`, `backend/tests/mainnetReadiness_test.js` |
 | Unreleased escrows return to the donor through permissionless `EscrowCancel` | `findExpiredEscrows` ([`backend/src/escrowAutoCancel.js#L107`](../backend/src/escrowAutoCancel.js#L107)), `buildEscrowCancelTx` ([`backend/src/escrowAutoCancel.js#L157`](../backend/src/escrowAutoCancel.js#L157)) | `backend/tests/core_gating_testnet_test.js` |
 
-Design posture stated in whitepaper v0.9, section 6, which counsel is asked to test: a software provider whose users keep total independent control of the value, consistent with the approach described in FinCEN FIN-2019-G001, and a software-only role under the Illinois Digital Assets and Consumer Protection Act (205 ILCS 731) when the provider does not control transactions.
+Design posture stated in whitepaper v0.9.3, section 6, which counsel is asked to test: a software provider whose users keep total independent control of the value, consistent with the approach described in FinCEN FIN-2019-G001, and a software-only role under the Illinois Digital Assets and Consumer Protection Act (205 ILCS 731) when the provider does not control transactions.
 
 ### A3. Four questions for the money-transmitter opinion (gate `non_custodial_legal_opinion`)
 
@@ -45,7 +45,7 @@ Related items for the same engagement, already listed in [`SECURITY.md`](../SECU
 
 - What VeriChar checks, published at `GET /v1/verification-standards` (`getVerificationStandards` ([`backend/src/verificationStandards.js#L322`](../backend/src/verificationStandards.js#L322))): IRS EO BMF (subsection `03`), IRS Publication 78, the IRS Automatic Revocation list (respecting reinstatements), OFAC SDN names and XRP addresses, plus domain and wallet-ownership proofs. The check is `evaluatePublicRegistries` ([`backend/src/publicRegistryCheck.js#L278`](../backend/src/publicRegistryCheck.js#L278)).
 - **A VeriChar credential is VeriChar's dated attestation about public snapshots. It is not an IRS determination, a legal sanctions clearance, or a tax receipt.** Marking a charity verified as a product action is a closed door (`403 compliance_closed`).
-- Whitepaper v0.9: the charity, not VeriChar, issues donor acknowledgments, and should do so only after fulfillment, because an unfulfilled escrow returns to the donor.
+- Whitepaper v0.9.3: the charity, not VeriChar, issues donor acknowledgments, and should do so only after fulfillment, because an unfulfilled escrow returns to the donor.
 - Ask: is this process, the disclaimer wording, and the reviewer step adequate, and what must change before charities are described as "verified"?
 
 ### A5. OFAC screening cadence (gate `sanctions_screening`)

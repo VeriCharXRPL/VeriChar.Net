@@ -319,7 +319,7 @@ The shared core, for all three: zero custody (no one ever holds the funds, and V
     "q": "Has the code been independently audited?",
     "concern": "Escrow and signing code that handles other people's money needs outside review before anyone should trust it.",
     "status": "waiting",
-    "answer": """Not yet. No independent security audit or penetration test has been started, and no auditor is engaged. An audit scope packet and an outreach template are written so an auditor can start from the real architecture. The backend has an automated test suite of **451 of 451 tests passing (106 suites)** as of December 5, 2026, including live XRP Ledger Testnet checks. Tests are not a substitute for an independent audit, and VeriChar does not present them as one.""",
+    "answer": """Not yet. No independent security audit or penetration test has been started, and no auditor is engaged. An audit scope packet and an outreach template are written so an auditor can start from the real architecture. The backend has an automated test suite of **1,639 backend tests and 111 mobile tests passing** as of December 20, 2026, including live XRP Ledger Testnet checks. Tests are not a substitute for an independent audit, and VeriChar does not present them as one.""",
     "open": "The independent audit and the penetration test are both required before Mainnet and neither has begun.",
     "sources": ["{{doc:SECURITY_AUDIT_SCOPE.md}}", "{{doc:MAINNET_READINESS.md}}"],
    },

@@ -133,7 +133,7 @@ Until a tax attorney has answered in writing, VeriChar makes no claim that any g
 
 **What is still open.** No legal opinion has been obtained and no counsel is engaged. VeriChar will not publish a deductibility claim before one exists.
 
-*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+*Where to check:* [Legal counsel packet](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_COUNSEL_OUTREACH_PACKET.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
 
 <a id="restricted-giving-vs-overhead"></a>
 ### Charities need unrestricted money for overhead. Doesn't item-by-item giving hurt them?
@@ -185,7 +185,7 @@ The posture VeriChar asks counsel to test is that of a software provider whose u
 
 **What is still open.** Whether a regulator agrees depends on the final control model and is a question for fintech counsel. No opinion has been obtained, no counsel is engaged, and no license or exemption is claimed. The questions are public.
 
-*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md), [Legal and audit briefing](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_AND_AUDIT_BRIEFING.md)
+*Where to check:* [Legal counsel packet](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_COUNSEL_OUTREACH_PACKET.md), [Legal and audit briefing](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_AND_AUDIT_BRIEFING.md)
 
 <a id="charitable-solicitation"></a>
 ### Does VeriChar need charitable-solicitation registration?
@@ -198,7 +198,7 @@ That is an open legal question, starting with Illinois (the Solicitation for Cha
 
 **What is still open.** Counsel has not reviewed this. Which states to analyze first, and what would trigger registration, are in the packet prepared for counsel.
 
-*Where to check:* [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md)
+*Where to check:* [Legal counsel packet](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_COUNSEL_OUTREACH_PACKET.md)
 
 <a id="fake-charities"></a>
 ### How does VeriChar keep fake charities out?
@@ -226,7 +226,7 @@ The U.S. Treasury's OFAC sanctions list (SDN) is downloaded from official Treasu
 
 **What is still open.** The scheduled production job is not created yet. IRS and SAM.gov downloads are automated (`npm run registry:sync`, `npm run sam:sync`), but no schedule runs them yet. Name matching is exact on normalized tokens, so it can miss spelling variants. Counsel has not reviewed the screening schedule or the record-retention period.
 
-*Where to check:* [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md), [Legal counsel packet](LEGAL_COUNSEL_OUTREACH_PACKET.md)
+*Where to check:* [Incident response runbook](INCIDENT_RESPONSE_RUNBOOK.md), [Legal counsel packet](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_COUNSEL_OUTREACH_PACKET.md)
 
 <a id="privacy-on-chain"></a>
 ### Does anything personal go on the blockchain?
@@ -262,7 +262,7 @@ At the code level this keeps biometric data out of VeriChar's systems entirely: 
 
 **What is still open.** Legal counsel has not yet reviewed this BIPA position, and counsel's sign-off governs the policy. Synced passkeys (iCloud Keychain, Google Password Manager) usually report a signature counter of 0, so cloned-authenticator detection works only for authenticators that count. Attestation is `none` or packed self-attestation with no authenticator allow-list, so VeriChar does not prove an authenticator's make or certification. Passkeys added before one-tap must be added again to get it, and live-device testing of the one-tap flow across browsers is still open.
 
-*Where to check:* [Security policy](../SECURITY.md), [Privacy data map](PRIVACY_DATA_MAP.md)
+*Where to check:* [Security policy](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/SECURITY.md), [Privacy data map](PRIVACY_DATA_MAP.md)
 
 
 ## Delivery, risk, and the ledger
@@ -280,7 +280,7 @@ If someone tries to fake a delivery, one party's scan is not enough. Both confir
 
 **What is still open.** Procedures for returns after a confirmed delivery and for disputed deliveries in production are still open design work. Two confirmations make a false release harder and publicly visible. They cannot make it impossible.
 
-*Where to check:* [December 1, 2026 Testnet drill record](OPS_DRILL_EVIDENCE_2026-12-01.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
+*Where to check:* [December 1, 2026 Testnet drill record](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/OPS_DRILL_EVIDENCE_2026-12-01.md), [White paper (v0.9.3)](verichar-whitepaper-v0.9.3.md)
 
 <a id="funds-stuck"></a>
 ### Can donated money get stuck?
@@ -390,7 +390,7 @@ The shared core, for all three: zero custody (no one ever holds the funds, and V
 
 **What is still open.** VeriNow exists only on an unmerged branch. VeriCare's Clinical Services and Dentistry wait on healthcare counsel, and Veterinary Services waits on launch approval and its own counsel sign-offs before any Mainnet use. No hospital, care provider, or relief agency has agreed to take part.
 
-*Where to check:* [VeriCare plan](../vericare/VERICARE_PLAN.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
+*Where to check:* [VeriCare plan](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/vericare/VERICARE_PLAN.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
 
 <a id="security-audit"></a>
 ### Has the code been independently audited?
@@ -399,7 +399,7 @@ The shared core, for all three: zero custody (no one ever holds the funds, and V
 
 **The concern.** Escrow and signing code that handles other people's money needs outside review before anyone should trust it.
 
-Not yet. No independent security audit or penetration test has been started, and no auditor is engaged. An audit scope packet and an outreach template are written so an auditor can start from the real architecture. The backend has an automated test suite of **451 of 451 tests passing (106 suites)** as of December 5, 2026, including live XRP Ledger Testnet checks. Tests are not a substitute for an independent audit, and VeriChar does not present them as one.
+Not yet. No independent security audit or penetration test has been started, and no auditor is engaged. An audit scope packet and an outreach template are written so an auditor can start from the real architecture. The backend has an automated test suite of **1,639 backend tests and 111 mobile tests passing** as of December 20, 2026, including live XRP Ledger Testnet checks. Tests are not a substitute for an independent audit, and VeriChar does not present them as one.
 
 **What is still open.** The independent audit and the penetration test are both required before Mainnet and neither has begun.
 
@@ -429,11 +429,11 @@ The code is public and open-core: the backend is under the Business Source Licen
 
 **What is still open.** Testnet proves the mechanics, not production safety.
 
-*Where to check:* [December 1, 2026 Testnet drill record](OPS_DRILL_EVIDENCE_2026-12-01.md), [Mainnet readiness checklist](MAINNET_READINESS.md), [README](../README.md)
+*Where to check:* [December 1, 2026 Testnet drill record](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/OPS_DRILL_EVIDENCE_2026-12-01.md), [Mainnet readiness checklist](MAINNET_READINESS.md), [README](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/README.md)
 
 ---
 
-The backend test suite reports **462/462 tests passing** (107 suites) as of December 5, 2026, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test`, including live XRP Ledger Testnet checks. That shows the mechanics work on Testnet. It is not a security audit, a legal opinion, or Mainnet certification.
+The backend test suite reports **1,639 backend tests and 111 mobile tests passing** as of December 20, 2026, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test`, including live XRP Ledger Testnet checks. That shows the mechanics work on Testnet. It is not a security audit, a legal opinion, or Mainnet certification.
 
 This page invents no customers, partners, traction, or legal conclusions. If an answer here ever differs from the [white paper](verichar-whitepaper-v0.9.3.md) or the [Mainnet readiness checklist](MAINNET_READINESS.md), those documents and the live readiness API control, and this page will be corrected.
 
