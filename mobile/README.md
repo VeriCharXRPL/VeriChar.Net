@@ -2,7 +2,7 @@
 
 React Native + Expo (TypeScript) companion for **verified charities and vendors**. **Testnet only. Zero custody.**
 Donations stay in the browser; this app collects no funds, holds no seed, key to funds or balance, and has no donor,
-clinician or Care Voucher flow. Brief: `verichar-mobile-companion-mvp-brief.md` (Sections 1, 4, 5, 6 M0/M1).
+clinician or Care Voucher flow.
 
 ## Fail-closed by construction
 | Layer | What it enforces |
