@@ -36,6 +36,7 @@
 const { NETWORK } = require('./config');
 const { assertNoSecretKeys } = require('./auditMemo');
 const shipping = require('./shippingTracking');
+const delivery = require('./deliveryConfirmation');
 const vendorProfile = require('./vendorProfile');
 const { summarizeVendor } = require('./vendorAnalytics');
 
@@ -175,7 +176,16 @@ function createVendorPortalRoutes({
     const escrow = await ownGift(response, escrowId, address);
     if (!escrow) return undefined;
     if (escrow.status !== 'funded') return sendJson(response, 409, { error: 'gift_closed', status: escrow.status });
-    const result = await vendorStore.attachShipment({ escrowId: escrow.id, needId: escrow.needId, vendorAddress: address, ...tracking }, now());
+    const nowMs = now();
+    const cutoff = delivery.shipmentCutoffStatus(escrow.cancelAfter, nowMs);
+    if (cutoff.blocked) {
+      return sendJson(response, 409, {
+        error: 'shipment_window_too_close',
+        remainingSeconds: cutoff.remainingSeconds,
+        cutoffSeconds: cutoff.cutoffSeconds,
+      });
+    }
+    const result = await vendorStore.attachShipment({ escrowId: escrow.id, needId: escrow.needId, vendorAddress: address, ...tracking }, nowMs);
     if (result.conflict === 'tracking_number_in_use') {
       return sendJson(response, 409, { error: 'tracking_number_in_use', message: 'That carrier tracking number is already attached to another gift.' });
     }

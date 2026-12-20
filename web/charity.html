@@ -1005,7 +1005,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <!-- QR codes for your charity page are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-x9vkg9s6b//l0xfJyASUQwenIjyHEHQ9N3313Jcp9nOy/S0ZnZ6zqUoym2P686OJ"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-WtiaE1Pw0qHnuix39YQZmFK9h81mWb35Pbkk+FtmSa7k2p1SzV7Px8tgqZ6l3wX7"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-fk5o1rV8PqugPLhzGR765KLR4Qq6bPvTLUcuAFk4SuOpJz4MsBtVNg/EJCv2gd9X"></script>
 <script id="vc-charity">
 (function () {
@@ -1855,7 +1855,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
         body += `<div class="msg ok">Confirmed. To release the gift, unlock with your passcode or Face ID / fingerprint. Your charity’s sealed part is then handed to the vendor, and the vendor’s system releases the gift automatically. VeriChar cannot move the funds and never sees the release secret.</div>
          <div id="${id}-release" aria-live="polite"></div>
          <div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-release="${id}">Unlock and release</button>
-         <button class="btn sm" type="button" data-download="${id}">Download the release package</button></div>`;
+         <button class="btn sm" type="button" data-download="${id}">Download the release package</button><button class="btn sm" type="button" data-download-kit="${id}">Download release-kit backup</button></div>`;
       }
       if (g.canConfirm || g.canDispute) {
         body += `<div class="decide" id="${id}-decide">
@@ -1881,7 +1881,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     }
     return `<article class="gift" aria-labelledby="${id}-t"><span class="chip cy">Testnet</span> <span class="chip">${esc(STAGE_LABEL[entry.stage] || entry.stage)}</span>
       <h4 id="${id}-t">${esc(entry.need.quantity.toLocaleString('en-US'))} × ${esc(entry.need.item)}</h4>
-      <p class="note">Gift tag <span class="mono">${esc(g.escrow.destinationTag != null ? g.escrow.destinationTag : 'none')}</span>${g.escrow.matchNote ? ` · <span class="warn-note">${esc(g.escrow.matchNote)}</span>` : ''}</p>
+      <p class="note">Gift tag <span class="mono">${esc(g.escrow.destinationTag != null ? g.escrow.destinationTag : 'none')}</span>${g.escrow.visualCode ? ` · Delivery code <span class="mono">${esc(g.escrow.visualCode)}</span>` : ''}${g.escrow.matchNote ? ` · <span class="warn-note">${esc(g.escrow.matchNote)}</span>` : ''}</p>
       <p class="note">${g.escrow.status === 'released' ? `${giftAmt(entry.need, g.escrow.amountXrp)} paid to <b>${esc(entry.need.vendor.name)}</b>` : g.escrow.status === 'refunded' ? `${giftAmt(entry.need, g.escrow.amountXrp)} returned to the donor` : `${giftAmt(entry.need, g.escrow.amountXrp)} locked for <b>${esc(entry.need.vendor.name)}</b> · refund window opens ${fmtDateTime(g.escrow.refundWindowOpensAt)}`}</p>
       ${!p && g.escrow.status === 'funded' && Date.parse(g.escrow.refundWindowOpensAt) - Date.now() <= 15 * 60 * 1000 ? '<div class="msg warn">The refund window opens in 15 minutes or less, so the vendor cannot start a new delivery. If delivery was already sent, you can still confirm it.</div>' : ''}
       ${body}</article>`;
@@ -1954,7 +1954,22 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       rel.disabled = false;
       return;
     }
-    const dl = ev.target.closest('[data-download]');
+    const dlKit = ev.target.closest('[data-download-kit]');
+    if (dlKit) {
+      const [, g] = giftFor(dlKit.dataset.downloadKit);
+      const cond = g && g.escrow && g.escrow.condition;
+      if (cond) {
+        const res = await api(`/v1/custody/release-kits/${encodeURIComponent(cond)}/backup`);
+        if (res.ok) {
+          const blob = new Blob([JSON.stringify(res.body, null, 2) + '\n'], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob); a.download = Kit.backupFilenameForCondition(cond);
+          document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        }
+      }
+      return;
+    }
+        const dl = ev.target.closest('[data-download]');
     if (dl) {
       const [, g] = giftFor(dl.dataset.download);
       const blob = new Blob([JSON.stringify(g.proof.releasePackage, null, 2) + '\n'], { type: 'application/json' });

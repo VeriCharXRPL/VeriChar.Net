@@ -417,6 +417,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
    </div>
    <label class="f" id="acctWrap"><span data-net="address">Your XRPL Testnet address</span> <small id="acctHint">Optional with Xaman. Saved on this device so you can follow your gift.</small>
     <input id="acct" autocomplete="off" spellcheck="false" placeholder="r…" inputmode="text"></label>
+   <div class="msg warn" role="alert" id="webviewWarn" hidden style="margin-top:14px"><b>Open in Safari or Chrome before giving.</b> You appear to be in an in-app browser, which can restrict device cryptography and local backup downloads. Copy this link and open it in Safari or Chrome before generating your gift’s release lock.</div>
    <div class="msg" role="note" id="reserveNote" style="margin-top:14px"><b>Have a little extra XRP ready.</b> While your gift is locked, the XRP Ledger sets aside <b>0.2 XRP</b> of your own wallet as the owner reserve for this escrow (0.2 XRP for each gift that is still locked). It never leaves your wallet and is freed when the gift is paid to the vendor or returned to you. Each transaction also burns a tiny network fee (about 0.00001 XRP): the ledger destroys it, so no one, including VeriChar, receives it. VeriChar charges a 0% platform fee. So your wallet needs the gift amount, plus 0.2 XRP, plus the fee, on top of its base reserve. <a href="https://xrpl.org/docs/concepts/accounts/reserves" target="_blank" rel="noopener noreferrer">About reserves on xrpl.org<span class="sr"> (opens in a new tab)</span></a> · <a href="https://xrpl.org/docs/concepts/transactions/transaction-cost" target="_blank" rel="noopener noreferrer">About network fees<span class="sr"> (opens in a new tab)</span></a></div>
    <div class="btns" style="margin-top:14px"><button class="btn gold big" type="button" id="prepare">Prepare my gift</button></div>
    <p class="note" style="margin-top:10px">The gift is held for you for a few minutes while you sign, so no one else can give the same item at the same time.</p>
@@ -461,7 +462,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
 <!-- QR codes for charity pages are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-x9vkg9s6b//l0xfJyASUQwenIjyHEHQ9N3313Jcp9nOy/S0ZnZ6zqUoym2P686OJ"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-WtiaE1Pw0qHnuix39YQZmFK9h81mWb35Pbkk+FtmSa7k2p1SzV7Px8tgqZ6l3wX7"></script>
 <script id="vc-donate">
 (function () {
   'use strict';
@@ -758,7 +759,12 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     if (t.TransactionType !== 'EscrowCreate' || t.Condition !== kit.condition || t.Destination !== current.vendor.address
       || t.DestinationTag !== current.destinationTag || t.Amount !== String(current.totalDrops)) return showMsg($('#giveMsg'), 'err', ERRORS.tx_mismatch);
     if (account) store.set(ACCOUNT_KEY, account);
-    const lock = { condition: kit.condition, parties: [{ name: `Vendor: ${current.vendor.name}`, keyId: keys.vendor.keyId }, { name: `Charity: ${current.charity && current.charity.name ? current.charity.name : 'the charity'}`, keyId: keys.charity.keyId }], kitUrl: r.body.releaseKit && r.body.releaseKit.url };
+    if (r.body.reserveCheck && r.body.reserveCheck.sufficient === false && r.body.reserveCheck.warning) {
+      const rn = $('#reserveNote');
+      if (rn) rn.insertAdjacentHTML('beforeend', `<p class="note" style="margin-top:6px"><b>Balance notice:</b> ${esc(r.body.reserveCheck.warning)}</p>`);
+    }
+    const kitBackup = window.VeriCharReleaseKit.buildReleaseKitBackup(kit, { network, exportedAt: new Date().toISOString() });
+    const lock = { condition: kit.condition, parties: [{ name: `Vendor: ${current.vendor.name}`, keyId: keys.vendor.keyId }, { name: `Charity: ${current.charity && current.charity.name ? current.charity.name : 'the charity'}`, keyId: keys.charity.keyId }], kitUrl: r.body.releaseKit && r.body.releaseKit.url, kitBackup };
     const pending = { giftId: r.body.gift.id, needId: current.id, method, heldUntil: r.body.gift.heldUntil, account: account || null, xaman: r.body.xaman || null, unsignedTx: r.body.unsignedTx, title: `${current.quantity} × ${current.item}`, lock };
     store.set(PENDING_KEY, pending);
     showMsg($('#giveMsg'), '', '');
@@ -773,7 +779,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
       <p class="note">This device just made your gift’s release lock. Its secret was sealed and split between this need’s vendor and charity (each piece locked with post-quantum Hybrid ML-KEM-768 + P-256 encryption) before anything was sent. VeriChar received only the lock and sealed pieces it cannot open. The vendor must prove delivery and the charity must confirm it before the vendor is paid; if that does not happen, you can take your gift back when the refund window opens.</p>
       <ul class="nums">${who}</ul>
       <p class="note mono" style="word-break:break-all">Lock: ${esc(p.lock.condition)}</p>
-      ${p.lock.kitUrl ? `<p class="note"><a href="${esc(API + p.lock.kitUrl)}" target="_blank" rel="noopener noreferrer">See the sealed release kit (public)<span class="sr"> (opens in a new tab)</span></a></p>` : ''}</div>`;
+      ${p.lock.kitUrl ? `<p class="note"><a href="${esc(API + p.lock.kitUrl)}" target="_blank" rel="noopener noreferrer">See the sealed release kit (public)<span class="sr"> (opens in a new tab)</span></a></p>` : ''}${p.lock.kitBackup ? '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlKitBackup">Download release-kit backup</button></div>' : ''}</div>`;
   }
 
   function renderSign(p) {
@@ -785,6 +791,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
         <div class="btns"><a class="btn gold big" href="${esc(p.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="finishBtn">I’ve signed, continue</button></div>${held}
         <p class="note">This page moves on by itself as soon as you sign. Xaman is set to the ${esc(netLabel())} for this gift.</p></div>
         <div id="finishMsg" aria-live="polite"></div>`;
+      wireKitBackup(p);
       watchXaman(p);
     } else {
       const json = JSON.stringify(p.unsignedTx, null, 2);
@@ -798,6 +805,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
         <div id="finishMsg" aria-live="polite"></div>`;
       $('#copyTx').addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(json).then(() => toast('Copied'), () => toast('Copy failed: select the text instead')); });
       $('#dlTx').addEventListener('click', () => download(`verichar-gift-${p.needId.slice(0, 8)}.json`, json));
+      wireKitBackup(p);
     }
     $('#finishBtn').addEventListener('click', () => finish(p, {}));
   }
@@ -862,7 +870,21 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   $('#bioBack').addEventListener('click', () => { history.pushState(null, '', location.pathname); document.title = DEFAULT_TITLE; selectTab('needs'); });
   $('#bioNeeds').addEventListener('click', (e) => { const b = e.target.closest('[data-give]'); if (b) openGive(b.getAttribute('data-give')); });
 
-  function download(name, text) {
+  function wireKitBackup(p) {
+    const btn = $('#dlKitBackup');
+    if (btn && p && p.lock && p.lock.kitBackup && window.VeriCharReleaseKit) {
+      btn.addEventListener('click', () => download(
+        window.VeriCharReleaseKit.backupFilenameForCondition(p.lock.condition),
+        JSON.stringify(p.lock.kitBackup, null, 2)
+      ));
+    }
+  }
+  if (window.VeriCharReleaseKit && window.VeriCharReleaseKit.isEmbeddedInAppWebView(navigator.userAgent)) {
+    const w = $('#webviewWarn');
+    if (w) w.hidden = false;
+  }
+
+    function download(name, text) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text + '\n'], { type: 'application/json' }));
     a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);

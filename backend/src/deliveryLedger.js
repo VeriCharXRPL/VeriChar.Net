@@ -23,6 +23,7 @@
 const xrpl = require('xrpl');
 const { resolveOfferSequence } = require('./escrowAutoCancel');
 const { fetchEscrowFacts } = require('./vendorVerification');
+const { checkDonorEscrowReserve } = require('./reserves');
 
 const TX_HASH_RE = /^[0-9A-F]{64}$/i;
 const MAX_CANDIDATES = 20;
@@ -264,6 +265,7 @@ function createDeliveryLedger({ openClient }) {
     readEscrowCreateTx: (txHash) => withClient((c) => readEscrowCreateTx(c, txHash)),
     // The release gate's own reader (vendorVerification.fetchEscrowFacts), for confirmation.
     escrowFacts: (q) => withClient((c) => fetchEscrowFacts(c, q)),
+    checkDonorReserve: (q) => withClient((c) => checkDonorEscrowReserve(c, q)),
   };
 }
 

@@ -44,6 +44,7 @@
  */
 
 const { NETWORK, NETWORK_CONFIG } = require('./config');
+const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
 const xrpl = require('xrpl');
 const { isPreimageSha256Condition } = require('./condition');
 const { assertNoSecretKeys, attachAuditMemo } = require('./auditMemo');
@@ -265,6 +266,18 @@ function buildXamanEscrowPayload(p = {}) {
   }
   if (cancelAfter > nowRipple + MAX_CANCEL_AFTER_SECONDS) {
     fail('invalid_cancel_after', `cancelAfter must be at most ${MAX_CANCEL_AFTER_SECONDS / 86400} days from now`);
+  }
+  if (p.recipientCredentialExpiration !== undefined && p.recipientCredentialExpiration !== null) {
+    try {
+      assertCancelAfterWithinCredentialExpiration({
+        cancelAfter,
+        credentialExpiration: p.recipientCredentialExpiration,
+        bufferSeconds: p.credentialExpiryBufferSeconds ?? DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+        nowRipple,
+      });
+    } catch (err) {
+      fail(err.code || 'cancel_after_exceeds_credential_expiration', err.message);
+    }
   }
   if (finishAfter !== undefined && (!Number.isInteger(finishAfter) || finishAfter >= cancelAfter || finishAfter <= nowRipple)) {
     fail('invalid_finish_after', 'finishAfter must be an integer in the future and before cancelAfter');

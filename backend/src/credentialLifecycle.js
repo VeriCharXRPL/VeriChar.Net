@@ -242,6 +242,71 @@ async function reconcileOrganizationCredential(client, {
   return { ...base, txs, results, after };
 }
 
+const DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS = 24 * 60 * 60;
+
+/**
+ * Guard against an escrow outliving the recipient's XLS-70 credential:
+ * enforces CancelAfter <= Credential.Expiration - bufferSeconds (default 24 hours).
+ * When credentialExpiration is null/undefined, returns { ok: true, checked: false }.
+ */
+function assertCancelAfterWithinCredentialExpiration({
+  cancelAfter,
+  credentialExpiration,
+  bufferSeconds = DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+  nowRipple = null,
+} = {}) {
+  if (credentialExpiration === null || credentialExpiration === undefined) {
+    return { ok: true, checked: false };
+  }
+  if (!Number.isInteger(cancelAfter) || cancelAfter < 0) {
+    const err = new Error('cancelAfter must be a non-negative integer Ripple-epoch timestamp');
+    err.code = 'invalid_cancel_after';
+    throw err;
+  }
+  if (!Number.isInteger(credentialExpiration) || credentialExpiration < 0) {
+    const err = new Error('credentialExpiration must be a non-negative integer Ripple-epoch timestamp');
+    err.code = 'invalid_credential_expiration';
+    throw err;
+  }
+  if (!Number.isInteger(bufferSeconds) || bufferSeconds < 0) {
+    const err = new Error('bufferSeconds must be a non-negative integer');
+    err.code = 'invalid_credential_buffer';
+    throw err;
+  }
+  if (nowRipple !== null && (!Number.isInteger(nowRipple) || nowRipple < 0)) {
+    const err = new Error('nowRipple must be a non-negative integer');
+    err.code = 'invalid_now_ripple';
+    throw err;
+  }
+  if (nowRipple !== null && nowRipple > credentialExpiration) {
+    const err = new Error('recipient XLS-70 credential is already expired');
+    err.code = 'recipient_credential_expired';
+    err.credentialExpiration = credentialExpiration;
+    err.nowRipple = nowRipple;
+    throw err;
+  }
+  const maxAllowedCancelAfter = credentialExpiration - bufferSeconds;
+  if (cancelAfter > maxAllowedCancelAfter) {
+    const err = new Error(
+      `CancelAfter (${cancelAfter}) exceeds recipient credential expiration (${credentialExpiration}) minus safety buffer (${bufferSeconds}s)`
+    );
+    err.code = 'cancel_after_exceeds_credential_expiration';
+    err.cancelAfter = cancelAfter;
+    err.credentialExpiration = credentialExpiration;
+    err.bufferSeconds = bufferSeconds;
+    err.maxAllowedCancelAfter = maxAllowedCancelAfter;
+    throw err;
+  }
+  return {
+    ok: true,
+    checked: true,
+    cancelAfter,
+    credentialExpiration,
+    bufferSeconds,
+    maxAllowedCancelAfter,
+  };
+}
+
 module.exports = {
   DEFAULT_EXPIRATION_SECONDS,
   MAX_EXPIRATION_SECONDS,
@@ -251,4 +316,6 @@ module.exports = {
   revokeCredential,
   decideCredentialAction,
   reconcileOrganizationCredential,
+  DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+  assertCancelAfterWithinCredentialExpiration,
 };
