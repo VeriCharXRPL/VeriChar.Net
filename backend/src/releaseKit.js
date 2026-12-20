@@ -189,24 +189,38 @@
     }).join(',') + '}';
   }
 
-  // ---------- GF(256), AES polynomial 0x11B, generator 3 (same tables as fulfillmentCustody.js) ----------
-  const EXP = new Uint8Array(512);
-  const LOG = new Uint8Array(256);
-  (function () {
-    let x = 1;
-    for (let i = 0; i < 255; i += 1) {
-      EXP[i] = x;
-      LOG[x] = i;
-      x ^= (x << 1) ^ ((x & 0x80) ? 0x11b : 0);
-      x &= 0xff;
+  // ---------- GF(256), AES polynomial 0x11B (same field as fulfillmentCustody.js) ----------
+  // Constant-time, branchless, table-free: Russian-peasant multiply with xtime masks,
+  // and inversion as a^254 (Fermat) so Shamir share bytes never index a table or
+  // take a secret-dependent branch.
+  function gfMul(a, b) {
+    a &= 0xff;
+    b &= 0xff;
+    let p = 0;
+    for (let i = 0; i < 8; i += 1) {
+      p ^= a & -(b & 1);
+      const hi = (a >>> 7) & 1;
+      a = ((a << 1) & 0xff) ^ (0x1b & -hi);
+      b >>>= 1;
     }
-    for (let i = 255; i < 512; i += 1) EXP[i] = EXP[i - 255];
-  }());
-  const gfMul = (a, b) => (a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]]);
-  const gfDiv = (a, b) => {
+    return p & 0xff;
+  }
+  /** Multiplicative inverse: a^{254} in GF(256); 0 maps to 0. */
+  function gfInv(a) {
+    a &= 0xff;
+    const a2 = gfMul(a, a);
+    const a4 = gfMul(a2, a2);
+    const a8 = gfMul(a4, a4);
+    const a16 = gfMul(a8, a8);
+    const a32 = gfMul(a16, a16);
+    const a64 = gfMul(a32, a32);
+    const a128 = gfMul(a64, a64);
+    return gfMul(gfMul(gfMul(gfMul(gfMul(gfMul(a128, a64), a32), a16), a8), a4), a2);
+  }
+  function gfDiv(a, b) {
     if (b === 0) throw new Error('division by zero');
-    return a === 0 ? 0 : EXP[(LOG[a] + 255 - LOG[b]) % 255];
-  };
+    return gfMul(a, gfInv(b));
+  }
 
   /** Shamir split: any threshold of shares rebuild the secret; fewer reveal nothing. */
   function splitSecret(secret, shares, threshold) {
@@ -272,7 +286,7 @@
     if (typeof fulfillmentHex !== 'string' || !/^A0228020[0-9A-Fa-f]{64}$/.test(fulfillmentHex)) return false;
     const bytes = fromHex(fulfillmentHex);
     try {
-      const derived = await conditionFromPreimage(bytes.slice(4));
+      const derived = await conditionFromPreimage(bytes.subarray(4));
       wipe(derived.fulfillment);
       return derived.condition === String(condition).toUpperCase();
     } finally {
@@ -300,12 +314,16 @@
     const iv = randomBytes(IV_BYTES);
     const aesKey = await subtle.importKey('raw', key, { name: 'AES-GCM' }, false, ['encrypt']);
     const out = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8(canonicalize(binding)), tagLength: TAG_BYTES * 8 }, aesKey, fulfillment));
-    const envelope = Object.assign({ alg: ENVELOPE_ALG }, binding, {
-      iv: toHex(iv),
-      ciphertext: toHex(out.slice(0, out.length - TAG_BYTES)),
-      tag: toHex(out.slice(out.length - TAG_BYTES)),
-    });
-    return { envelope, key };
+    try {
+      const envelope = Object.assign({ alg: ENVELOPE_ALG }, binding, {
+        iv: toHex(iv),
+        ciphertext: toHex(out.subarray(0, out.length - TAG_BYTES)),
+        tag: toHex(out.subarray(out.length - TAG_BYTES)),
+      });
+      return { envelope, key };
+    } finally {
+      wipe(iv, out);
+    }
   }
 
   // ---------- party keys (vendor, charity) and encrypted shares ----------
@@ -380,20 +398,24 @@
     try {
       const key = await shareKey(shared, salt, aad, 'encrypt');
       const out = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8(canonicalize(aad)), tagLength: TAG_BYTES * 8 }, key, plaintext));
-      return {
-        alg: ORACLE_SHARE_ALG,
-        ciphertext: toHex(out.slice(0, out.length - TAG_BYTES)),
-        condition,
-        epk,
-        iv: toHex(iv),
-        keyId,
-        purpose,
-        recipient,
-        role,
-        salt: toHex(salt),
-        tag: toHex(out.slice(out.length - TAG_BYTES)),
-        v: ORACLE_SHARE_VERSION,
-      };
+      try {
+        return {
+          alg: ORACLE_SHARE_ALG,
+          ciphertext: toHex(out.subarray(0, out.length - TAG_BYTES)),
+          condition,
+          epk,
+          iv: toHex(iv),
+          keyId,
+          purpose,
+          recipient,
+          role,
+          salt: toHex(salt),
+          tag: toHex(out.subarray(out.length - TAG_BYTES)),
+          v: ORACLE_SHARE_VERSION,
+        };
+      } finally {
+        wipe(out);
+      }
     } finally {
       wipe(shared, plaintext);
     }
@@ -418,21 +440,25 @@
     try {
       const key = await shareKey(ikm, salt, aad, 'encrypt');
       const out = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8(canonicalize(aad)), tagLength: TAG_BYTES * 8 }, key, plaintext));
-      return {
-        alg: HYBRID_SHARE_ALG,
-        ciphertext: toHex(out.slice(0, out.length - TAG_BYTES)),
-        condition,
-        epk,
-        iv: toHex(iv),
-        kemCt,
-        keyId,
-        purpose,
-        recipient,
-        role,
-        salt: toHex(salt),
-        tag: toHex(out.slice(out.length - TAG_BYTES)),
-        v: HYBRID_SHARE_VERSION,
-      };
+      try {
+        return {
+          alg: HYBRID_SHARE_ALG,
+          ciphertext: toHex(out.subarray(0, out.length - TAG_BYTES)),
+          condition,
+          epk,
+          iv: toHex(iv),
+          kemCt,
+          keyId,
+          purpose,
+          recipient,
+          role,
+          salt: toHex(salt),
+          tag: toHex(out.subarray(out.length - TAG_BYTES)),
+          v: HYBRID_SHARE_VERSION,
+        };
+      } finally {
+        wipe(out);
+      }
     } finally {
       wipe(ssEc, ssKem, ikm, plaintext, kem.sharedSecret);
     }
@@ -641,22 +667,32 @@
       if (!mlKemSeed) { wipe(shared); throw new Error('this share needs the ML-KEM-768 part of the release key'); }
       const seed = mlKemSeed instanceof Uint8Array ? mlKemSeed : fromB64u(mlKemSeed);
       const kemCt = fromHex(encrypted.kemCt);
-      const kp = pq().ml_kem768.keygen(seed);
-      const ssKem = new Uint8Array(pq().ml_kem768.decapsulate(kemCt, kp.secretKey));
-      const ikm = hybridIkm(ssKem, shared);
-      wipe(kp.secretKey, ssKem, shared, mlKemSeed instanceof Uint8Array ? null : seed);
-      shared = ikm;
-      aad = hybridAad({ condition: encrypted.condition, epk: publicJwk(encrypted.epk), kemCtHash: toHex(await sha256(kemCt)).toLowerCase(), keyId: encrypted.keyId, purpose: encrypted.purpose, recipient: encrypted.recipient, role: encrypted.role });
+      try {
+        const kp = pq().ml_kem768.keygen(seed);
+        const ssKem = new Uint8Array(pq().ml_kem768.decapsulate(kemCt, kp.secretKey));
+        const ikm = hybridIkm(ssKem, shared);
+        wipe(kp.secretKey, ssKem, shared, mlKemSeed instanceof Uint8Array ? null : seed);
+        shared = ikm;
+        aad = hybridAad({ condition: encrypted.condition, epk: publicJwk(encrypted.epk), kemCtHash: toHex(await sha256(kemCt)).toLowerCase(), keyId: encrypted.keyId, purpose: encrypted.purpose, recipient: encrypted.recipient, role: encrypted.role });
+      } finally {
+        wipe(kemCt);
+      }
     }
     let plain;
+    const salt = fromHex(encrypted.salt);
+    const iv = fromHex(encrypted.iv);
+    const ct = fromHex(encrypted.ciphertext);
+    const tag = fromHex(encrypted.tag);
+    const sealed = new Uint8Array(ct.length + tag.length);
+    sealed.set(ct, 0);
+    sealed.set(tag, ct.length);
     try {
-      const key = await shareKey(shared, fromHex(encrypted.salt), aad, 'decrypt');
-      const sealed = new Uint8Array([...fromHex(encrypted.ciphertext), ...fromHex(encrypted.tag)]);
-      plain = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromHex(encrypted.iv), additionalData: utf8(canonicalize(aad)), tagLength: TAG_BYTES * 8 }, key, sealed));
+      const key = await shareKey(shared, salt, aad, 'decrypt');
+      plain = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: utf8(canonicalize(aad)), tagLength: TAG_BYTES * 8 }, key, sealed));
     } catch (e) {
       throw new Error('share authentication failed (wrong key, wrong gift, or tampered)');
     } finally {
-      wipe(shared);
+      wipe(shared, salt, iv, ct, tag, sealed);
     }
     const share = JSON.parse(fromUtf8(plain));
     wipe(plain);
@@ -690,11 +726,18 @@
     const binding = {};
     for (const k of ['amountDrops', 'condition', 'destination', 'destinationTag', 'needId', 'purpose', 'v']) binding[k] = envelope[k];
     const aesKey = await subtle.importKey('raw', key, { name: 'AES-GCM' }, false, ['decrypt']);
+    const iv = fromHex(envelope.iv);
+    const ct = fromHex(envelope.ciphertext);
+    const tag = fromHex(envelope.tag);
+    const sealed = new Uint8Array(ct.length + tag.length);
+    sealed.set(ct, 0);
+    sealed.set(tag, ct.length);
     try {
-      const sealed = new Uint8Array([...fromHex(envelope.ciphertext), ...fromHex(envelope.tag)]);
-      return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromHex(envelope.iv), additionalData: utf8(canonicalize(binding)), tagLength: TAG_BYTES * 8 }, aesKey, sealed));
+      return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: utf8(canonicalize(binding)), tagLength: TAG_BYTES * 8 }, aesKey, sealed));
     } catch (e) {
       throw new Error('envelope authentication failed (wrong shares, wrong gift, or tampered)');
+    } finally {
+      wipe(iv, ct, tag, sealed);
     }
   }
 
@@ -1022,6 +1065,8 @@
     fromHex,
     splitSecret,
     combineShares,
+    gfMul,
+    gfDiv,
     conditionFromPreimage,
     fulfillmentMatchesCondition,
     donorGiftBinding,

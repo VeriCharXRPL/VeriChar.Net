@@ -47,29 +47,40 @@ const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-// ---------- GF(256) ----------
-const EXP = new Uint8Array(512);
-const LOG = new Uint8Array(256);
-(() => {
-  let x = 1;
-  for (let i = 0; i < 255; i += 1) {
-    EXP[i] = x;
-    LOG[x] = i;
-    x ^= (x << 1) ^ ((x & 0x80) ? 0x11b : 0); // multiply by generator 3
-    x &= 0xff;
-  }
-  for (let i = 255; i < 512; i += 1) EXP[i] = EXP[i - 255];
-})();
+// ---------- GF(256), AES polynomial x^8+x^4+x^3+x+1 (0x11B) ----------
+// Constant-time, branchless, table-free: Russian-peasant multiply with xtime masks,
+// and inversion as a^254 (Fermat) so Shamir share bytes never index a table or
+// take a secret-dependent branch.
 
 function gfMul(a, b) {
-  if (a === 0 || b === 0) return 0;
-  return EXP[LOG[a] + LOG[b]];
+  a &= 0xff;
+  b &= 0xff;
+  let p = 0;
+  for (let i = 0; i < 8; i += 1) {
+    p ^= a & -(b & 1);
+    const hi = (a >>> 7) & 1;
+    a = ((a << 1) & 0xff) ^ (0x1b & -hi);
+    b >>>= 1;
+  }
+  return p & 0xff;
+}
+
+/** Multiplicative inverse: a^{254} in GF(256); 0 maps to 0. */
+function gfInv(a) {
+  a &= 0xff;
+  const a2 = gfMul(a, a);
+  const a4 = gfMul(a2, a2);
+  const a8 = gfMul(a4, a4);
+  const a16 = gfMul(a8, a8);
+  const a32 = gfMul(a16, a16);
+  const a64 = gfMul(a32, a32);
+  const a128 = gfMul(a64, a64);
+  return gfMul(gfMul(gfMul(gfMul(gfMul(gfMul(a128, a64), a32), a16), a8), a4), a2);
 }
 
 function gfDiv(a, b) {
   if (b === 0) throw new Error('GF(256) division by zero');
-  if (a === 0) return 0;
-  return EXP[LOG[a] + 255 - LOG[b]];
+  return gfMul(a, gfInv(b));
 }
 
 function assertHex(value, field) {
@@ -104,7 +115,11 @@ function splitSecret(secret, { shares, threshold } = {}) {
     }
   }
   coeffs.fill(0);
-  return ys.map((y, s) => ({ v: ENVELOPE_VERSION, threshold, x: s + 1, y: y.toString('hex') }));
+  try {
+    return ys.map((y, s) => ({ v: ENVELOPE_VERSION, threshold, x: s + 1, y: y.toString('hex') }));
+  } finally {
+    for (const y of ys) y.fill(0);
+  }
 }
 
 /**
@@ -136,15 +151,19 @@ function reconstructSecret(shares) {
   const used = shares.slice(0, threshold);
   const ys = used.map((s) => Buffer.from(s.y, 'hex'));
   const out = Buffer.alloc(ys[0].length);
-  for (let j = 0; j < used.length; j += 1) {
-    // Lagrange basis at 0: prod x_m / (x_m - x_j); subtraction is XOR in GF(2^8).
-    let basis = 1;
-    for (let m = 0; m < used.length; m += 1) {
-      if (m !== j) basis = gfMul(basis, gfDiv(used[m].x, used[m].x ^ used[j].x));
+  try {
+    for (let j = 0; j < used.length; j += 1) {
+      // Lagrange basis at 0: prod x_m / (x_m - x_j); subtraction is XOR in GF(2^8).
+      let basis = 1;
+      for (let m = 0; m < used.length; m += 1) {
+        if (m !== j) basis = gfMul(basis, gfDiv(used[m].x, used[m].x ^ used[j].x));
+      }
+      for (let i = 0; i < out.length; i += 1) out[i] ^= gfMul(ys[j][i], basis);
     }
-    for (let i = 0; i < out.length; i += 1) out[i] ^= gfMul(ys[j][i], basis);
+    return out;
+  } finally {
+    for (const y of ys) y.fill(0);
   }
-  return out;
 }
 
 /** True only if the fulfillment derives exactly the given PREIMAGE-SHA-256 condition. */
@@ -184,18 +203,23 @@ function sealFulfillment({ fulfillmentHex, owner, offerSequence, condition, key 
   const cipher = crypto.createCipheriv('aes-256-gcm', sealingKey, iv, { authTagLength: TAG_BYTES });
   cipher.setAAD(aadFor(binding));
   const plaintext = Buffer.from(fulfillmentHex, 'hex');
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  plaintext.fill(0);
-  return {
-    envelope: {
-      alg: ALG,
-      ...binding,
-      iv: iv.toString('hex'),
-      ciphertext: ciphertext.toString('hex'),
-      tag: cipher.getAuthTag().toString('hex'),
-    },
-    key: sealingKey,
-  };
+  let ciphertext;
+  try {
+    ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    return {
+      envelope: {
+        alg: ALG,
+        ...binding,
+        iv: iv.toString('hex'),
+        ciphertext: ciphertext.toString('hex'),
+        tag: cipher.getAuthTag().toString('hex'),
+      },
+      key: sealingKey,
+    };
+  } finally {
+    plaintext.fill(0);
+    if (ciphertext) ciphertext.fill(0);
+  }
 }
 
 /**
@@ -217,7 +241,9 @@ function unsealFulfillment(envelope, key, expected) {
   assertHex(envelope.tag, 'tag');
   const iv = Buffer.from(envelope.iv, 'hex');
   const tag = Buffer.from(envelope.tag, 'hex');
+  const ciphertext = Buffer.from(envelope.ciphertext, 'hex');
   if (iv.length !== IV_BYTES || tag.length !== TAG_BYTES) {
+    iv.fill(0); tag.fill(0); ciphertext.fill(0);
     throw new Error('envelope iv or tag has the wrong length');
   }
   let plaintext;
@@ -225,16 +251,23 @@ function unsealFulfillment(envelope, key, expected) {
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: TAG_BYTES });
     decipher.setAAD(aadFor(binding));
     decipher.setAuthTag(tag);
-    plaintext = Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'hex')), decipher.final()]);
+    plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
   } catch {
     throw new Error('envelope authentication failed (wrong key, wrong escrow, or tampered)');
+  } finally {
+    iv.fill(0);
+    tag.fill(0);
+    ciphertext.fill(0);
   }
-  const fulfillmentHex = plaintext.toString('hex').toUpperCase();
-  plaintext.fill(0);
-  if (!verifyFulfillmentMatchesCondition(fulfillmentHex, binding.condition)) {
-    throw new Error('unsealed fulfillment does not match condition');
+  try {
+    const fulfillmentHex = plaintext.toString('hex').toUpperCase();
+    if (!verifyFulfillmentMatchesCondition(fulfillmentHex, binding.condition)) {
+      throw new Error('unsealed fulfillment does not match condition');
+    }
+    return fulfillmentHex;
+  } finally {
+    if (plaintext) plaintext.fill(0);
   }
-  return fulfillmentHex;
 }
 
 /**

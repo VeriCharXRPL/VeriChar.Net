@@ -39,6 +39,21 @@ const INVOICE_KINDS = Object.freeze(['invoice']);
 const DELIVERY_KINDS = Object.freeze(['receipt', 'photo', 'carrier_tracking', 'signed_delivery_note']);
 const PROOF_TTL_SECONDS = 24 * 60 * 60; // the Tier 2 maximum (vendorVerification.MAX_TTL_SECONDS)
 const SIGNATURE_REQUEST_TTL_SECONDS = 600;
+// Anti-griefing / race protection: refuse a NEW delivery proof or care attestation when
+// CancelAfter is this close. Fifteen minutes is enough for the vendor to submit proof,
+// the charity to confirm, and the vendor to finish, without starting a delivery that
+// EscrowCancel can race. Once a proof is already in, confirmation and EscrowFinish stay
+// allowed until CancelAfter itself (oracle-rules R11).
+const DELIVERY_START_BUFFER_SECONDS = 15 * 60;
+
+/**
+ * True when a new delivery must not start because CancelAfter is inside the safety buffer.
+ * Missing or non-integer CancelAfter fails closed.
+ */
+function deliveryStartTooClose(cancelAfter, nowMs) {
+  if (!Number.isInteger(cancelAfter) || !Number.isFinite(nowMs)) return true;
+  return cancelAfter - xrpl.unixTimeToRippleTime(nowMs) <= DELIVERY_START_BUFFER_SECONDS;
+}
 const EVIDENCE_LABELS = Object.freeze({
   invoice: 'Itemized invoice',
   receipt: 'Receipt',
@@ -297,6 +312,8 @@ module.exports = {
   DELIVERY_KINDS,
   PROOF_TTL_SECONDS,
   SIGNATURE_REQUEST_TTL_SECONDS,
+  DELIVERY_START_BUFFER_SECONDS,
+  deliveryStartTooClose,
   EVIDENCE_LABELS,
   DISPUTE_REASON_LABELS,
   LEGACY_MATCH_NOTE,

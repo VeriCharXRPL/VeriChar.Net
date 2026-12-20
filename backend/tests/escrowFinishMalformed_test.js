@@ -107,14 +107,14 @@ describe('malformed EscrowFinish conditions and fulfillments are refused (fixCle
     assert.equal(client.submitted.length, 0, 'nothing was submitted, so no fee was burned');
   });
 
-  it(`does not submit within ${CANCEL_AFTER_SAFETY_SECONDS} s of CancelAfter (no tecNO_PERMISSION race), and does before that`, async () => {
-    assert.equal(CANCEL_AFTER_SAFETY_SECONDS, 300);
-    const near = setup({ closeOffset: -(CANCEL_AFTER_SAFETY_SECONDS - 10) });
-    await assert.rejects(releaseFromPackage({ client: near.client, wallet: near.vendor, releasePackage: near.releasePackage, fulfillment: FULFILLMENT }), /refund window opens within 300 seconds/);
-    assert.equal(near.client.submitted.length, 0);
-    const safe = setup({ closeOffset: -(CANCEL_AFTER_SAFETY_SECONDS + 60) });
-    const out = await releaseFromPackage({ client: safe.client, wallet: safe.vendor, releasePackage: safe.releasePackage, fulfillment: FULFILLMENT });
+  it('still submits an already-delivered finish inside the old 5-minute window, and refuses once CancelAfter has passed', async () => {
+    assert.equal(CANCEL_AFTER_SAFETY_SECONDS, 0);
+    const near = setup({ closeOffset: -10 });
+    const out = await releaseFromPackage({ client: near.client, wallet: near.vendor, releasePackage: near.releasePackage, fulfillment: FULFILLMENT });
     assert.equal(out.result, 'tesSUCCESS');
-    assert.equal(safe.client.submitted.length, 1);
+    assert.equal(near.client.submitted.length, 1);
+    const expired = setup({ closeOffset: 0 });
+    await assert.rejects(releaseFromPackage({ client: expired.client, wallet: expired.vendor, releasePackage: expired.releasePackage, fulfillment: FULFILLMENT }), /refund window is open/);
+    assert.equal(expired.client.submitted.length, 0);
   });
 });

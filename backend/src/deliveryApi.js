@@ -69,8 +69,7 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const CODE_HASH_RE = /^[a-fA-F0-9]{40}$|^[a-fA-F0-9]{64}$/;
 const LEDGER_READS_PER_MINUTE = 60;
 const XAMAN_STARTS_PER_MINUTE = 20;
-// Refuse new proofs this close to CancelAfter: the ledger rejects EscrowFinish after it.
-const CANCEL_MARGIN_SECONDS = 15 * 60;
+// New proofs use delivery.DELIVERY_START_BUFFER_SECONDS (15 minutes before CancelAfter).
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
 const LABELS = Object.freeze({
@@ -443,8 +442,10 @@ function createDeliveryRoutes({
     const live = (await deliveryStore.listProofsForEscrows([escrowId])).find((p) => ['pending', 'confirmed', 'disputed'].includes(p.status));
     if (live) return sendJson(response, 409, { error: live.status === 'disputed' ? 'gift_disputed' : 'gift_has_live_proof' });
     const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
-    const secondsLeft = escrow.cancelAfter - nowRipple - CANCEL_MARGIN_SECONDS;
-    if (secondsLeft < 60) return sendJson(response, 409, { error: 'refund_window_too_close' });
+    if (delivery.deliveryStartTooClose(escrow.cancelAfter, nowMs)) {
+      return sendJson(response, 409, { error: 'refund_window_too_close' });
+    }
+    const secondsLeft = escrow.cancelAfter - nowRipple;
 
     let receiverAddress;
     try {

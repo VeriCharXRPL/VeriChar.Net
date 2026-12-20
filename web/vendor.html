@@ -848,8 +848,8 @@ details.vc-flat > summary{display:none}
 
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-bf3NUBeEmxYRz6iU9AZljwx2pyCEXM5HUnWC0JnFu4HP0w4Nm7yd3jEgLVwCdil9"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-T15qFFcEv8RkmYAnuQLpczozhr6Lyxgn4R2sqnZPOJ6dWUg1haQczK4NMys43v7S"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-x9vkg9s6b//l0xfJyASUQwenIjyHEHQ9N3313Jcp9nOy/S0ZnZ6zqUoym2P686OJ"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-fk5o1rV8PqugPLhzGR765KLR4Qq6bPvTLUcuAFk4SuOpJz4MsBtVNg/EJCv2gd9X"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -945,7 +945,7 @@ details.vc-flat > summary{display:none}
     gift_has_live_proof: 'Proof for this gift was already sent and is waiting for the charity.',
     gift_disputed: 'The charity reported a problem with this gift, so new proof cannot be sent. Contact the charity.',
     gift_closed: 'This gift is already paid out or returned to the donor.',
-    refund_window_too_close: 'The refund window opens too soon to finish the payout safely. Contact the charity and donor.',
+    refund_window_too_close: 'The refund window opens too soon to start a new delivery. If this gift was already delivered, it can still be confirmed and paid out until the refund window opens.',
     charity_under_review: 'This charity is under review right now. Please try again later.',
     wrong_wallet: 'This must be signed by the wallet the gift is payable to.',
     invalid_signature: 'That signature did not verify. Paste the full output of npm run statement:sign.',
@@ -1036,13 +1036,15 @@ details.vc-flat > summary{display:none}
       }
       if (gift.escrow.status === 'funded') html += '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="checkLedger">Check the ledger for payout</button></div><div id="checkMsg" aria-live="polite"></div>';
     }
+    const live = gift && gift.proof && ['pending', 'confirmed', 'disputed'].includes(gift.proof.status);
+    const startTooClose = gift && gift.escrow.status === 'funded' && !live && Date.parse(gift.escrow.refundWindowOpensAt) - Date.now() <= 15 * 60 * 1000;
+    if (startTooClose) html += '<div class="msg warn">The refund window opens in 15 minutes or less, so a new delivery cannot start. If this gift was already delivered, the charity can still confirm it and it can still be paid out until the refund window opens.</div>';
     $('#giftArea').innerHTML = html;
     if ($('#dlPkg')) $('#dlPkg').addEventListener('click', () => download(gift));
     if ($('#checkLedger')) $('#checkLedger').addEventListener('click', () => checkLedger(gift));
     $('#linkView').hidden = Boolean(gift) || view.stage !== 'listed';
     if (!$('#linkView').hidden) loadVendorAccount(id);
-    const live = gift && gift.proof && ['pending', 'confirmed', 'disputed'].includes(gift.proof.status);
-    $('#proofView').hidden = !(gift && gift.escrow.status === 'funded' && !live);
+    $('#proofView').hidden = !(gift && gift.escrow.status === 'funded' && !live && !startTooClose);
     loadKey(); loadQueue(); hubAfterLoad();
     return undefined;
   }
@@ -1337,7 +1339,7 @@ details.vc-flat > summary{display:none}
     const pkg = g.release.releasePackage;
     const base = pkg && pkg.unsigned_escrow_finish;
     if (!base) return showMsg(out, 'err', 'The payout is not prepared yet. Refresh in a moment.');
-    if (Number.isInteger(g.gift.cancelAfter) && (g.gift.cancelAfter + RIPPLE_EPOCH) * 1000 - Date.now() < 10 * 60 * 1000) return showMsg(out, 'err', 'The refund window opens in less than 10 minutes, so a payout could fail and burn its fee. It was not prepared.');
+    if (Number.isInteger(g.gift.cancelAfter) && (g.gift.cancelAfter + RIPPLE_EPOCH) * 1000 - Date.now() <= 0) return showMsg(out, 'err', 'The refund window is already open, so this gift can no longer be paid out.');
     let key = null;
     if (reg.keyProtection === 'zk_vault') {
       if (!isVaultOpen()) { focusVault(); return showMsg(out, 'warn', 'Unlock your key vault first (Security tab, under “Your release key”), then come back and tap “Release now” again.'); }
@@ -1771,6 +1773,7 @@ details.vc-flat > summary{display:none}
     const gift = view && view.gifts[0];
     if (!gift) return undefined;
     if (!files.length) return showMsg($('#proofMsg'), 'err', ERRORS.missing_evidence);
+    if (gift.escrow && Date.parse(gift.escrow.refundWindowOpensAt) - Date.now() <= 15 * 60 * 1000) return showMsg($('#proofMsg'), 'err', ERRORS.refund_window_too_close);
     const when = new Date($('#deliveredAt').value);
     if (Number.isNaN(when.getTime()) || when.getTime() > Date.now() + 60000) return showMsg($('#proofMsg'), 'err', 'Choose when the order was delivered (not in the future).');
     const missingDrop = dropoffMissing();
