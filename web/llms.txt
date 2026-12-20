@@ -20,7 +20,7 @@ VeriChar is built with institutional-grade security for moving sensitive charita
 - **Backend server (`backend/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend — Node.js and PostgreSQL API deployed on Render (`render.yaml`).
 - **Server source code (`backend/src/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/src — XRPL escrow condition and verification logic, Xaman sign-in and payload flow, 2-of-2 delivery proof and release engine, zero-knowledge key vault and WebAuthn passkey verification, IRS / OFAC / SAM.gov registry screening, charity/vendor/enterprise portal APIs, and Mainnet readiness gates.
 - **Database migrations (`backend/migrations/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/migrations — PostgreSQL schema migrations.
-- **Automated test suite (`backend/tests/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/tests — over 1,500 automated tests covering escrow lifecycle, cryptography, compliance screening, security headers, and portal APIs.
+- **Automated test suite (`backend/tests/`):** https://github.com/VeriCharXRPL/VeriChar.Net/tree/main/backend/tests — 1,598 backend tests and 111 mobile tests covering escrow lifecycle, cryptography, compliance screening, security headers, and portal APIs.
 - **Architecture and API docs:** [ARCHITECTURE.md](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/ARCHITECTURE.md) and [API-DESIGN.md](https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/API-DESIGN.md).
 
 ## Zero-trust vault architecture
