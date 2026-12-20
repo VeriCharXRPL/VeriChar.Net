@@ -4,7 +4,7 @@
 
 VeriChar is a solo-founder project by Brianne Salato. This page is for charities, vendors, donors, auditors, and anyone else who wants to see exactly where things stand. It lists every gate that has to be closed before Mainnet can even be considered: what has been built and proven on XRPL Testnet, and what still needs legal, audit, own-oracle pilot, operational, or founder sign-off.
 
-The same list is in code at [`backend/src/mainnetReadiness.js`](backend/src/mainnetReadiness.js), and the API serves it live at `GET /v1/mainnet/readiness`. While any gate below is **Pending sign-off**, that endpoint reports `ready_for_mainnet: false`.
+The same list is in code at [`backend/src/mainnetReadiness.js`](../backend/src/mainnetReadiness.js), and the API serves it live at `GET /v1/mainnet/readiness`. While any gate below is **Pending sign-off**, that endpoint reports `ready_for_mainnet: false`.
 
 > **December 11, 2026 note.** This packet predates Plan v8. For donor gifts, VeriChar's own oracle uses each need's two release keys: one vendor key, one charity key. The donor's browser makes the condition and seals the fulfillment, and the vendor's own wallet submits `EscrowFinish`. There is no release-condition pool. The December 2026 hardening pass added passcode + 2FA (mandatory for charity, vendor, and enterprise accounts, not required for donors to give), a zero-knowledge key vault, hybrid ML-KEM-768 + P-256 share wrapping, a Mainnet startup gate, and fail-closed screening. See README.md, ARCHITECTURE.md, SECURITY.md, and whitepaper v0.9.3. The 2-of-2 multisig release account described here remains a Testnet helper. **December 12, 2026 (Wave 5) update:** the network, release, and control wording in this file's body has been updated to Plan v8; the release account now appears only as an optional Testnet helper, not the release path.
 
@@ -120,7 +120,7 @@ VeriChar builds unsigned transactions only. It never holds funds, keys, key shar
 
 ### If a device is lost, or you want to use the web
 
-Nothing is stored on the device. Your release key lives, encrypted, in your account's zero-knowledge key vault ([Account & Privacy Settings](account.html), "4. Zero-knowledge key vault"), and the device only unlocks it: with your vault passcode, or with a passkey (Face ID, fingerprint or device PIN), which "can also open it on every device where the passkey syncs" (wording from that page). So a lost phone, a new device, or a web browser all mean the same thing: sign in, unlock with your passkey or passcode, and carry on. The page loads the same encrypted vault with `GET /v1/account/vault` (saved with `POST /v1/account/vault`).
+Nothing is stored on the device. Your release key lives, encrypted, in your account's zero-knowledge key vault ([Account & Privacy Settings](https://verichar.net/account), "4. Zero-knowledge key vault"), and the device only unlocks it: with your vault passcode, or with a passkey (Face ID, fingerprint or device PIN), which "can also open it on every device where the passkey syncs" (wording from that page). So a lost phone, a new device, or a web browser all mean the same thing: sign in, unlock with your passkey or passcode, and carry on. The page loads the same encrypted vault with `GET /v1/account/vault` (saved with `POST /v1/account/vault`).
 
 If a gift can't be released, it refunds to the donor: anyone can submit `EscrowCancel` after `CancelAfter`, so no funds are ever stuck.
 
