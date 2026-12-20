@@ -1,5 +1,7 @@
 <p align="center"><img src="../../assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
 
+> Archived superseded draft. The current paper is [verichar-whitepaper-v0.9.3.md](../../docs/verichar-whitepaper-v0.9.3.md).
+
 # VeriChar Whitepaper
 
 **Verifiable charity on chain**  
