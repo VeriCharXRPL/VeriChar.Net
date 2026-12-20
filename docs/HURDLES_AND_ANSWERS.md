@@ -390,7 +390,7 @@ The shared core, for all three: zero custody (no one ever holds the funds, and V
 
 **What is still open.** VeriNow exists only on an unmerged branch. VeriCare's Clinical Services and Dentistry wait on healthcare counsel, and Veterinary Services waits on launch approval and its own counsel sign-offs before any Mainnet use. No hospital, care provider, or relief agency has agreed to take part.
 
-*Where to check:* [VeriCare plan](VERICARE_PLAN.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
+*Where to check:* [VeriCare plan](../vericare/VERICARE_PLAN.md), [Mainnet readiness checklist](MAINNET_READINESS.md)
 
 <a id="security-audit"></a>
 ### Has the code been independently audited?
