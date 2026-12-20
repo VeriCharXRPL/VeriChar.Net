@@ -2,7 +2,7 @@
 
 /**
  * VeriCare feature gates (net-new module; not wired into server.js or compliance.js yet, see
- * VERICARE_PLAN.md section 4.6 for the exact wire-up hooks).
+ * vericare/VERICARE_PLAN.md section 4.6 for the exact wire-up hooks).
  *
  * Approved by Brianne, December 12, 2026:
  *   - Dentistry has its OWN closed flag (dentalCare), separate from careVouchers, so Clinical

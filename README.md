@@ -41,6 +41,9 @@ VeriChar charges no platform fee. XRPL network fees are destroyed by the ledger 
 ```
 .
 ├── web/                         Public site sources (published at the site root)
+├── verinow/                     VeriNow — Verifiable Emergency Relief On-Chain (in development; not deployed)
+├── vericare/                    VeriCare — Verifiable Care On-Chain (in development; not deployed)
+├── veripro/                     VeriPro Job Connector (in development; not deployed)
 ├── assets/                      Logos, social cards, favicon, current white paper PDF
 ├── docs/                        Design, readiness, audit, and current white paper
 ├── archive/whitepapers/         Historical white paper drafts

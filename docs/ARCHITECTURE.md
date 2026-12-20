@@ -59,7 +59,7 @@ VeriChar is the umbrella name. Every branch uses the same Plan v8 zero-custody e
 |---|---|---|
 | **VeriChar** | Charitable giving for goods (Core Goods): a charity lists a need, the vendor delivers, the charity confirms. | Built on XRPL Testnet; Mainnet closed pending the readiness gates. |
 | **VeriNow** | Emergency relief (power-restoration crews, debris removal, temporary housing, emergency supplies), requested by verified public agencies and disaster-relief charities. | Pre-launch scaffold on an unmerged branch; fail-closed behind its own flag; Testnet-only. |
-| **VeriCare** | Care giving in three wings: Clinical Services (participating hospitals and the Doctor Portal inside `/clinician`; lab and diagnostic testing excluded), Dentistry, and Veterinary Services. | Pre-launch scaffold (`vericare.html` is noindex and not yet published); each wing has its own closed gate in `backend/src/vericareGates.js` that opens only for a Testnet pilot flag; Clinical Services and Dentistry are strict Zero-PHI and wait on healthcare counsel; every Mainnet path is closed. See [VERICARE_PLAN.md](VERICARE_PLAN.md). |
+| **VeriCare** | Care giving in three wings: Clinical Services (participating hospitals and the Doctor Portal inside `/clinician`; lab and diagnostic testing excluded), Dentistry, and Veterinary Services. | Pre-launch scaffold (`vericare.html` is noindex and not yet published); each wing has its own closed gate in `backend/src/vericareGates.js` that opens only for a Testnet pilot flag; Clinical Services and Dentistry are strict Zero-PHI and wait on healthcare counsel; every Mainnet path is closed. See [VERICARE_PLAN.md](../vericare/VERICARE_PLAN.md). |
 
 ### Key XRPL references
 
