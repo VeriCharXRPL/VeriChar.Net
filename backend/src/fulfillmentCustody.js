@@ -47,29 +47,40 @@ const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-// ---------- GF(256) ----------
-const EXP = new Uint8Array(512);
-const LOG = new Uint8Array(256);
-(() => {
-  let x = 1;
-  for (let i = 0; i < 255; i += 1) {
-    EXP[i] = x;
-    LOG[x] = i;
-    x ^= (x << 1) ^ ((x & 0x80) ? 0x11b : 0); // multiply by generator 3
-    x &= 0xff;
-  }
-  for (let i = 255; i < 512; i += 1) EXP[i] = EXP[i - 255];
-})();
+// ---------- GF(256), AES polynomial x^8+x^4+x^3+x+1 (0x11B) ----------
+// Constant-time, branchless, table-free: Russian-peasant multiply with xtime masks,
+// and inversion as a^254 (Fermat) so Shamir share bytes never index a table or
+// take a secret-dependent branch.
 
 function gfMul(a, b) {
-  if (a === 0 || b === 0) return 0;
-  return EXP[LOG[a] + LOG[b]];
+  a &= 0xff;
+  b &= 0xff;
+  let p = 0;
+  for (let i = 0; i < 8; i += 1) {
+    p ^= a & -(b & 1);
+    const hi = (a >>> 7) & 1;
+    a = ((a << 1) & 0xff) ^ (0x1b & -hi);
+    b >>>= 1;
+  }
+  return p & 0xff;
+}
+
+/** Multiplicative inverse: a^{254} in GF(256); 0 maps to 0. */
+function gfInv(a) {
+  a &= 0xff;
+  const a2 = gfMul(a, a);
+  const a4 = gfMul(a2, a2);
+  const a8 = gfMul(a4, a4);
+  const a16 = gfMul(a8, a8);
+  const a32 = gfMul(a16, a16);
+  const a64 = gfMul(a32, a32);
+  const a128 = gfMul(a64, a64);
+  return gfMul(gfMul(gfMul(gfMul(gfMul(gfMul(a128, a64), a32), a16), a8), a4), a2);
 }
 
 function gfDiv(a, b) {
   if (b === 0) throw new Error('GF(256) division by zero');
-  if (a === 0) return 0;
-  return EXP[LOG[a] + 255 - LOG[b]];
+  return gfMul(a, gfInv(b));
 }
 
 function assertHex(value, field) {

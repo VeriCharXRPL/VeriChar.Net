@@ -189,24 +189,38 @@
     }).join(',') + '}';
   }
 
-  // ---------- GF(256), AES polynomial 0x11B, generator 3 (same tables as fulfillmentCustody.js) ----------
-  const EXP = new Uint8Array(512);
-  const LOG = new Uint8Array(256);
-  (function () {
-    let x = 1;
-    for (let i = 0; i < 255; i += 1) {
-      EXP[i] = x;
-      LOG[x] = i;
-      x ^= (x << 1) ^ ((x & 0x80) ? 0x11b : 0);
-      x &= 0xff;
+  // ---------- GF(256), AES polynomial 0x11B (same field as fulfillmentCustody.js) ----------
+  // Constant-time, branchless, table-free: Russian-peasant multiply with xtime masks,
+  // and inversion as a^254 (Fermat) so Shamir share bytes never index a table or
+  // take a secret-dependent branch.
+  function gfMul(a, b) {
+    a &= 0xff;
+    b &= 0xff;
+    let p = 0;
+    for (let i = 0; i < 8; i += 1) {
+      p ^= a & -(b & 1);
+      const hi = (a >>> 7) & 1;
+      a = ((a << 1) & 0xff) ^ (0x1b & -hi);
+      b >>>= 1;
     }
-    for (let i = 255; i < 512; i += 1) EXP[i] = EXP[i - 255];
-  }());
-  const gfMul = (a, b) => (a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]]);
-  const gfDiv = (a, b) => {
+    return p & 0xff;
+  }
+  /** Multiplicative inverse: a^{254} in GF(256); 0 maps to 0. */
+  function gfInv(a) {
+    a &= 0xff;
+    const a2 = gfMul(a, a);
+    const a4 = gfMul(a2, a2);
+    const a8 = gfMul(a4, a4);
+    const a16 = gfMul(a8, a8);
+    const a32 = gfMul(a16, a16);
+    const a64 = gfMul(a32, a32);
+    const a128 = gfMul(a64, a64);
+    return gfMul(gfMul(gfMul(gfMul(gfMul(gfMul(a128, a64), a32), a16), a8), a4), a2);
+  }
+  function gfDiv(a, b) {
     if (b === 0) throw new Error('division by zero');
-    return a === 0 ? 0 : EXP[(LOG[a] + 255 - LOG[b]) % 255];
-  };
+    return gfMul(a, gfInv(b));
+  }
 
   /** Shamir split: any threshold of shares rebuild the secret; fewer reveal nothing. */
   function splitSecret(secret, shares, threshold) {
@@ -1022,6 +1036,8 @@
     fromHex,
     splitSecret,
     combineShares,
+    gfMul,
+    gfDiv,
     conditionFromPreimage,
     fulfillmentMatchesCondition,
     donorGiftBinding,
