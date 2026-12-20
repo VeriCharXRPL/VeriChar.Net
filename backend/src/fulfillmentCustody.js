@@ -115,7 +115,11 @@ function splitSecret(secret, { shares, threshold } = {}) {
     }
   }
   coeffs.fill(0);
-  return ys.map((y, s) => ({ v: ENVELOPE_VERSION, threshold, x: s + 1, y: y.toString('hex') }));
+  try {
+    return ys.map((y, s) => ({ v: ENVELOPE_VERSION, threshold, x: s + 1, y: y.toString('hex') }));
+  } finally {
+    for (const y of ys) y.fill(0);
+  }
 }
 
 /**
@@ -147,15 +151,19 @@ function reconstructSecret(shares) {
   const used = shares.slice(0, threshold);
   const ys = used.map((s) => Buffer.from(s.y, 'hex'));
   const out = Buffer.alloc(ys[0].length);
-  for (let j = 0; j < used.length; j += 1) {
-    // Lagrange basis at 0: prod x_m / (x_m - x_j); subtraction is XOR in GF(2^8).
-    let basis = 1;
-    for (let m = 0; m < used.length; m += 1) {
-      if (m !== j) basis = gfMul(basis, gfDiv(used[m].x, used[m].x ^ used[j].x));
+  try {
+    for (let j = 0; j < used.length; j += 1) {
+      // Lagrange basis at 0: prod x_m / (x_m - x_j); subtraction is XOR in GF(2^8).
+      let basis = 1;
+      for (let m = 0; m < used.length; m += 1) {
+        if (m !== j) basis = gfMul(basis, gfDiv(used[m].x, used[m].x ^ used[j].x));
+      }
+      for (let i = 0; i < out.length; i += 1) out[i] ^= gfMul(ys[j][i], basis);
     }
-    for (let i = 0; i < out.length; i += 1) out[i] ^= gfMul(ys[j][i], basis);
+    return out;
+  } finally {
+    for (const y of ys) y.fill(0);
   }
-  return out;
 }
 
 /** True only if the fulfillment derives exactly the given PREIMAGE-SHA-256 condition. */
@@ -195,18 +203,23 @@ function sealFulfillment({ fulfillmentHex, owner, offerSequence, condition, key 
   const cipher = crypto.createCipheriv('aes-256-gcm', sealingKey, iv, { authTagLength: TAG_BYTES });
   cipher.setAAD(aadFor(binding));
   const plaintext = Buffer.from(fulfillmentHex, 'hex');
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  plaintext.fill(0);
-  return {
-    envelope: {
-      alg: ALG,
-      ...binding,
-      iv: iv.toString('hex'),
-      ciphertext: ciphertext.toString('hex'),
-      tag: cipher.getAuthTag().toString('hex'),
-    },
-    key: sealingKey,
-  };
+  let ciphertext;
+  try {
+    ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    return {
+      envelope: {
+        alg: ALG,
+        ...binding,
+        iv: iv.toString('hex'),
+        ciphertext: ciphertext.toString('hex'),
+        tag: cipher.getAuthTag().toString('hex'),
+      },
+      key: sealingKey,
+    };
+  } finally {
+    plaintext.fill(0);
+    if (ciphertext) ciphertext.fill(0);
+  }
 }
 
 /**
@@ -228,7 +241,9 @@ function unsealFulfillment(envelope, key, expected) {
   assertHex(envelope.tag, 'tag');
   const iv = Buffer.from(envelope.iv, 'hex');
   const tag = Buffer.from(envelope.tag, 'hex');
+  const ciphertext = Buffer.from(envelope.ciphertext, 'hex');
   if (iv.length !== IV_BYTES || tag.length !== TAG_BYTES) {
+    iv.fill(0); tag.fill(0); ciphertext.fill(0);
     throw new Error('envelope iv or tag has the wrong length');
   }
   let plaintext;
@@ -236,16 +251,23 @@ function unsealFulfillment(envelope, key, expected) {
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: TAG_BYTES });
     decipher.setAAD(aadFor(binding));
     decipher.setAuthTag(tag);
-    plaintext = Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'hex')), decipher.final()]);
+    plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
   } catch {
     throw new Error('envelope authentication failed (wrong key, wrong escrow, or tampered)');
+  } finally {
+    iv.fill(0);
+    tag.fill(0);
+    ciphertext.fill(0);
   }
-  const fulfillmentHex = plaintext.toString('hex').toUpperCase();
-  plaintext.fill(0);
-  if (!verifyFulfillmentMatchesCondition(fulfillmentHex, binding.condition)) {
-    throw new Error('unsealed fulfillment does not match condition');
+  try {
+    const fulfillmentHex = plaintext.toString('hex').toUpperCase();
+    if (!verifyFulfillmentMatchesCondition(fulfillmentHex, binding.condition)) {
+      throw new Error('unsealed fulfillment does not match condition');
+    }
+    return fulfillmentHex;
+  } finally {
+    if (plaintext) plaintext.fill(0);
   }
-  return fulfillmentHex;
 }
 
 /**

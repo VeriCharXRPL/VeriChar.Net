@@ -453,6 +453,44 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal((await startProof(linked.body.escrow.id)).body.error, 'refund_window_too_close');
   });
 
+  it('CancelAfter start buffer: inside rejected, outside allowed, already-delivered confirm still works', async () => {
+    const startedAt = clock;
+    try {
+      const insideNeed = await publishNeed();
+      ledger.add(escrowFacts(42, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 15 * 60 }, insideNeed));
+      const inside = await call('POST', `/v1/deliveries/needs/${insideNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 42 } });
+      assert.equal(inside.status, 201);
+      assert.equal((await startProof(inside.body.escrow.id)).body.error, 'refund_window_too_close');
+
+      const outsideNeed = await publishNeed();
+      ledger.add(escrowFacts(43, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 15 * 60 + 2 }, outsideNeed));
+      const outside = await call('POST', `/v1/deliveries/needs/${outsideNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 43 } });
+      assert.equal(outside.status, 201);
+      const started = await startProof(outside.body.escrow.id);
+      assert.equal(started.status, 201, JSON.stringify(started.body));
+
+      const deliveredNeed = await publishNeed();
+      ledger.add(escrowFacts(44, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 20 * 60 }, deliveredNeed));
+      const delivered = await call('POST', `/v1/deliveries/needs/${deliveredNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 44 } });
+      assert.equal(delivered.status, 201);
+      const proof = await provenProof(delivered.body.escrow.id);
+      clock += 10 * 60 * 1000; // 10 minutes remain: inside the start buffer, proof still live
+      walletToken = await walletSession();
+      assert.equal((await startProof(delivered.body.escrow.id)).body.error, 'gift_has_live_proof');
+      const confirm = await call('POST', `/v1/charity/deliveries/${proof.id}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
+      assert.equal(confirm.status, 201, JSON.stringify(confirm.body));
+      const finished = await call('POST', `/v1/charity/deliveries/signatures/${confirm.body.requestId}/finish`, {
+        token: walletToken,
+        body: { requestSecret: confirm.body.requestSecret, signature: signStatement(confirm.body.statement, charity.seed) },
+      });
+      assert.equal(finished.status, 200, JSON.stringify(finished.body));
+      assert.equal(finished.body.proof.status, 'confirmed');
+    } finally {
+      clock = startedAt;
+      walletToken = await walletSession();
+    }
+  });
+
   it('refuses to prepare a release without a deployed code hash, before using the signature', async () => {
     const apps2 = createFakeApplicationStore();
     const x2 = createFakeXamanClient();
