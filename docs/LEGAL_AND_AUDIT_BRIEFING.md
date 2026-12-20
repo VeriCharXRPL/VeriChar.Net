@@ -47,6 +47,7 @@ Related items for the same engagement, already listed in [`SECURITY.md`](../SECU
 - **A VeriChar credential is VeriChar's dated attestation about public snapshots. It is not an IRS determination, a legal sanctions clearance, or a tax receipt.** Marking a charity verified as a product action is a closed door (`403 compliance_closed`).
 - Whitepaper v0.9.3: the charity, not VeriChar, issues donor acknowledgments, and should do so only after fulfillment, because an unfulfilled escrow returns to the donor.
 - Ask: is this process, the disclaimer wording, and the reviewer step adequate, and what must change before charities are described as "verified"?
+- **IRC § 170 completed-gift & year-end timing (counsel question):** Because the donor retains a unilateral permissionless `EscrowCancel` refund right after `CancelAfter` until `EscrowFinish` settles, confirm whether a charitable contribution is complete for IRC § 170 purposes only at `EscrowFinish` rather than `EscrowCreate` — including year-end boundary gifts (for example, an escrow locked on December 30 and finished on January 3 falling into the following tax year) — and what acknowledgment wording charities must use.
 
 ### A5. OFAC screening cadence (gate `sanctions_screening`)
 

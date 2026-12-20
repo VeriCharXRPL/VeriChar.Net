@@ -53,7 +53,8 @@ const xrpl = require('xrpl');
 const { presentNeed } = require('./charityPortal');
 const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
-const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE } = require('./releaseKit');
+const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE, buildReleaseKitBackup, backupFilenameForCondition } = require('./releaseKit');
+const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
 const partyKeys = require('./partyKeys');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
 
@@ -63,6 +64,7 @@ const ROUTES = {
   finish: new RegExp(`^/v1/donor/gifts/(${UUID})/finish$`, 'i'),
   refundXaman: new RegExp(`^/v1/donor/escrows/(${UUID})/refund-xaman$`, 'i'),
   releaseKit: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})$/,
+  releaseKitBackup: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})\/backup$/,
   charityHalf: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})\/charity-half$/,
   releaseKeys: new RegExp(`^/v1/custody/needs/(${UUID})/release-keys$`, 'i'),
   keyRequestFinish: new RegExp(`^/v1/custody/release-key-requests/(${UUID})/finish$`, 'i'),
@@ -305,6 +307,26 @@ function createDonorRoutes({
     }
     const need = loaded.need;
     const cancelAfter = xrpl.unixTimeToRippleTime(nowMs) + need.cancelAfterDays * 86400;
+    if (ledger && typeof ledger.readRecipientCredentialExpiration === 'function') {
+      const credExp = await ledger.readRecipientCredentialExpiration(need.vendorAddress);
+      if (credExp !== null && credExp !== undefined) {
+        try {
+          assertCancelAfterWithinCredentialExpiration({
+            cancelAfter,
+            credentialExpiration: credExp,
+            bufferSeconds: DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+            nowRipple: xrpl.unixTimeToRippleTime(nowMs),
+          });
+        } catch (err) {
+          return sendJson(response, 409, {
+            error: err.code || 'cancel_after_exceeds_credential_expiration',
+            cancelAfter,
+            credentialExpiration: credExp,
+            maxAllowedCancelAfter: err.maxAllowedCancelAfter ?? null,
+          });
+        }
+      }
+    }
     const holdSeconds = method === 'manual' ? MANUAL_RESERVATION_SECONDS : gifts.RESERVATION_SECONDS;
     const started = await donorStore.startRequest({
       id: randomUUID(),
@@ -325,11 +347,20 @@ function createDonorRoutes({
     const tx = gifts.buildDonorEscrowCreate({ need, condition: started.condition, account, nowMs, lastLedgerSequence });
     await deliveryStore.logNeedEvent(needId, 'gift_requested', account || 'donor', 'donor',
       { requestId: started.id, method, destinationTag: need.destinationTag }, nowMs);
+    let reserveCheck = null;
+    if (account && ledger && typeof ledger.checkDonorReserve === 'function') {
+      try {
+        reserveCheck = await ledger.checkDonorReserve({ address: account, escrowAmountDrops: String(need.totalDrops) });
+      } catch {
+        reserveCheck = null;
+      }
+    }
     const out = {
       network: NETWORK,
       gift: { id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt, condition: started.condition },
-      releaseKit: { url: `/v1/custody/release-kits/${started.condition}`, keys: { vendor: keys.vendor.keyId, charity: keys.charity.keyId } },
+      releaseKit: { url: `/v1/custody/release-kits/${started.condition}`, backupUrl: `/v1/custody/release-kits/${started.condition}/backup`, keys: { vendor: keys.vendor.keyId, charity: keys.charity.keyId } },
       unsignedTx: tx,
+      ...(reserveCheck ? { reserveCheck } : {}),
       labels: LABELS,
     };
     if (method === 'xaman') {
@@ -510,6 +541,15 @@ function createDonorRoutes({
     const kit = await donorStore.getReleaseKit(condition.toUpperCase());
     if (!kit) return sendJson(response, 404, { error: 'release_kit_not_found' });
     return sendJson(response, 200, kitView(kit, await releaseStateFor(kit)));
+  }
+
+  /** Deterministic, ciphertext-only local backup download for a sealed release kit. */
+  async function handleReleaseKitBackup(response, condition) {
+    const kit = await donorStore.getReleaseKit(condition.toUpperCase());
+    if (!kit) return sendJson(response, 404, { error: 'release_kit_not_found' });
+    const backup = buildReleaseKitBackup(kit, { network: NETWORK });
+    response.setHeader('content-disposition', `attachment; filename="${backupFilenameForCondition(kit.condition)}"`);
+    return sendJson(response, 200, backup);
   }
 
   async function handleReleaseKeysRead(response, needId) {
@@ -827,6 +867,11 @@ function createDonorRoutes({
       if (kitMatch) {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleReleaseKit(response, kitMatch[1]), true;
+      }
+      const kitBackupMatch = ROUTES.releaseKitBackup.exec(path);
+      if (kitBackupMatch) {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        return await handleReleaseKitBackup(response, kitBackupMatch[1]), true;
       }
       const halfMatch = ROUTES.charityHalf.exec(path);
       if (halfMatch) {

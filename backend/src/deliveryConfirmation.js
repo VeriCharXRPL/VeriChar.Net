@@ -30,6 +30,7 @@
  */
 
 const { NETWORK_CONFIG } = require('./config');
+const { createHash, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const { dropsToXrpString } = require('./charityPortal');
 
@@ -54,6 +55,60 @@ function deliveryStartTooClose(cancelAfter, nowMs) {
   if (!Number.isInteger(cancelAfter) || !Number.isFinite(nowMs)) return true;
   return cancelAfter - xrpl.unixTimeToRippleTime(nowMs) <= DELIVERY_START_BUFFER_SECONDS;
 }
+// Ship-at-the-buzzer protection: refuse attaching a new shipment / marking an order shipped
+// when remaining time before CancelAfter is at or below 72 hours, so transit + confirmation
+// cannot race EscrowCancel.
+const SHIPMENT_CUTOFF_BUFFER_SECONDS = 72 * 60 * 60;
+const CONDITION_RE = /^A0258020[0-9A-F]{64}810120$/i;
+const CROCKFORD_BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const VISUAL_CODE_LENGTH = 6;
+
+/**
+ * Evaluate remaining time before CancelAfter against the shipment cutoff (default 72h).
+ * Fails closed when CancelAfter or the clock is missing.
+ */
+function shipmentCutoffStatus(cancelAfter, nowMs = Date.now(), bufferSeconds = SHIPMENT_CUTOFF_BUFFER_SECONDS) {
+  if (!Number.isInteger(cancelAfter) || !Number.isFinite(nowMs) || !Number.isInteger(bufferSeconds) || bufferSeconds < 0) {
+    return { blocked: true, remainingSeconds: 0, cutoffSeconds: Number.isInteger(bufferSeconds) && bufferSeconds >= 0 ? bufferSeconds : SHIPMENT_CUTOFF_BUFFER_SECONDS };
+  }
+  const remainingSeconds = cancelAfter - xrpl.unixTimeToRippleTime(nowMs);
+  return {
+    blocked: remainingSeconds <= bufferSeconds,
+    remainingSeconds,
+    cutoffSeconds: bufferSeconds,
+  };
+}
+
+function shipmentCutoffTooClose(cancelAfter, nowMs = Date.now(), bufferSeconds = SHIPMENT_CUTOFF_BUFFER_SECONDS) {
+  return shipmentCutoffStatus(cancelAfter, nowMs, bufferSeconds).blocked;
+}
+
+/**
+ * Deterministic, zero-custody 6-character Crockford Base32 visual session code derived from
+ * the escrow's PREIMAGE-SHA-256 condition. Unpredictable before the donor creates the
+ * condition; vendors can write it on the shipping label or include it in the live photo.
+ */
+function deriveDeliveryVisualCode(condition) {
+  const c = typeof condition === 'string' ? condition.trim().toUpperCase() : '';
+  if (!CONDITION_RE.test(c)) throw new Error('condition must be a canonical PREIMAGE-SHA-256 condition');
+  const digest = createHash('sha256').update('verichar:pod-visual-code:v1:' + c).digest();
+  let code = '';
+  for (let i = 0; i < VISUAL_CODE_LENGTH; i += 1) {
+    code += CROCKFORD_BASE32[digest[i] & 31];
+  }
+  return code;
+}
+
+/** Case-insensitive constant-time verification of a submitted visual session code. */
+function verifyDeliveryVisualCode(condition, submitted) {
+  const expected = deriveDeliveryVisualCode(condition);
+  const normalized = typeof submitted === 'string' ? submitted.trim().toUpperCase().replace(/[\s-]+/g, '') : '';
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(normalized, 'utf8');
+  const valid = a.length === b.length && timingSafeEqual(a, b);
+  return { valid, expected, normalized };
+}
+
 const EVIDENCE_LABELS = Object.freeze({
   invoice: 'Itemized invoice',
   receipt: 'Receipt',
@@ -202,6 +257,7 @@ function presentEscrow(escrow) {
     amountDrops: escrow.amountDrops,
     amountXrp: dropsToXrpString(escrow.amountDrops),
     condition: escrow.condition,
+    visualCode: CONDITION_RE.test(String(escrow.condition || '')) ? deriveDeliveryVisualCode(escrow.condition) : null,
     cancelAfter: escrow.cancelAfter,
     refundWindowOpensAt: rippleToIso(escrow.cancelAfter),
     finishAfter: escrow.finishAfter,
@@ -314,6 +370,11 @@ module.exports = {
   SIGNATURE_REQUEST_TTL_SECONDS,
   DELIVERY_START_BUFFER_SECONDS,
   deliveryStartTooClose,
+  SHIPMENT_CUTOFF_BUFFER_SECONDS,
+  shipmentCutoffStatus,
+  shipmentCutoffTooClose,
+  deriveDeliveryVisualCode,
+  verifyDeliveryVisualCode,
   EVIDENCE_LABELS,
   DISPUTE_REASON_LABELS,
   LEGACY_MATCH_NOTE,

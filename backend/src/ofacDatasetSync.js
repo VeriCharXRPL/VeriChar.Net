@@ -299,6 +299,8 @@ async function syncOfacLegacyDatasets({ fetchImpl = globalThis.fetch, baseUrl, t
   };
 }
 
+const { DEFAULT_MAX_DROP_RATIO, checkDatasetRowCountDelta } = require('./datasetDeltaGuard');
+
 module.exports = {
   OFAC_EXPORTS_BASE_URL,
   OFAC_LEGACY_FILES,
@@ -311,4 +313,6 @@ module.exports = {
   syncOfacLegacyDatasets,
   resolveSyncBaseUrl,
   assertOfacUrl,
+  DEFAULT_MAX_DROP_RATIO,
+  checkDatasetRowCountDelta,
 };

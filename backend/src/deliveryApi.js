@@ -435,6 +435,15 @@ function createDeliveryRoutes({
     if (loaded.charity.flagged_at) return sendJson(response, 409, { error: 'charity_under_review' });
     const policy = delivery.evidencePolicyReason(body.evidence);
     if (policy) return sendJson(response, 400, { error: policy });
+    if (body.visualCode !== undefined && body.visualCode !== null && String(body.visualCode).trim() !== '') {
+      let vc;
+      try {
+        vc = delivery.verifyDeliveryVisualCode(escrow.condition, body.visualCode);
+      } catch {
+        vc = { valid: false };
+      }
+      if (!vc.valid) return sendJson(response, 400, { error: 'visual_code_mismatch' });
+    }
     const proofId = randomUUID();
     const locationEvidence = sealedLocation(response, body, { role: 'vendor', proofId, nowMs });
     if (!locationEvidence) return undefined;

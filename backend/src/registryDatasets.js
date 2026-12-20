@@ -33,6 +33,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { normalizeEin, syncEoBmfRegistry, IRS_EO_BMF_REGIONS } = require('./irsRegistry');
 const { syncOfacLegacyDatasets } = require('./ofacDatasetSync');
+const { DEFAULT_MAX_DROP_RATIO, checkDatasetRowCountDelta } = require('./datasetDeltaGuard');
 const { loadOfacSnapshots, registriesFromLookups, screenOfac } = require('./publicRegistryCheck');
 const { openSingleEntryStream } = require('./zipEntry');
 const { stageSamExclusions, streamSamExclusionKeys, SAM_PUBLIC_DOWNLOAD } = require('./samExclusionsSync');
@@ -304,7 +305,19 @@ async function insertRowsUnnest(client, table, columns, rows, { upsert = false }
 }
 
 /** Load one IRS pipe-delimited ZIP into a table, atomically. */
-async function syncIrsPipeZip({ pool, fetchImpl, dataset, columns, table, tableColumns, toRow, dedupe }) {
+async function previousSuccessRecordCount(client, dataset) {
+  try {
+    const res = await client.query(
+      `SELECT record_count FROM registry_sync_runs WHERE dataset = $1 AND status = 'success' ORDER BY finished_at DESC LIMIT 1`,
+      [dataset]
+    );
+    return Number(res.rows[0]?.record_count || 0);
+  } catch {
+    return 0;
+  }
+}
+
+async function syncIrsPipeZip({ pool, fetchImpl, dataset, columns, table, tableColumns, toRow, dedupe, maxDropRatio = DEFAULT_MAX_DROP_RATIO, allowLargeDrop = false }) {
   const progress = { dataset, phase: 'download', region: null, rowsProcessed: 0 };
   const url = SOURCES[dataset].urls[0];
   let raw;
@@ -328,6 +341,8 @@ async function syncIrsPipeZip({ pool, fetchImpl, dataset, columns, table, tableC
     // TRUNCATE first (transactional: ROLLBACK restores the old snapshot), then write the new
     // rows straight into the live table. No staging copy, so a refresh holds at most the old
     // copy plus the new copy on disk.
+    const prevRow = await client.query(`SELECT COUNT(*)::bigint AS count FROM ${table}`);
+    const previousCount = Number(prevRow.rows[0]?.count || 0);
     progress.phase = 'truncate';
     await client.query(`TRUNCATE ${table}`);
     let batch = dedupe ? new Map() : [];
@@ -350,6 +365,7 @@ async function syncIrsPipeZip({ pool, fetchImpl, dataset, columns, table, tableC
     if (count === 0) throw new RegistrySyncError(`empty_${dataset}`);
     progress.phase = 'finalize';
     const stored = await client.query(`SELECT COUNT(*)::bigint AS count FROM ${table}`);
+    checkDatasetRowCountDelta({ dataset, previousCount, nextCount: Number(stored.rows[0].count), maxDropRatio, allowLargeDrop });
     await client.query('COMMIT');
     return {
       recordCount: Number(stored.rows[0].count),
@@ -380,7 +396,7 @@ function attachProgress(error, progress) {
   return error;
 }
 
-function syncPub78({ pool, fetchImpl }) {
+function syncPub78({ pool, fetchImpl, maxDropRatio, allowLargeDrop }) {
   return syncIrsPipeZip({
     pool,
     fetchImpl,
@@ -390,10 +406,12 @@ function syncPub78({ pool, fetchImpl }) {
     tableColumns: ['ein', 'deductibility_status'],
     toRow: (f) => [einToInt(f[0]), f[5].slice(0, 40)],
     dedupe: true,
+    maxDropRatio,
+    allowLargeDrop,
   });
 }
 
-function syncAutoRevocation({ pool, fetchImpl }) {
+function syncAutoRevocation({ pool, fetchImpl, maxDropRatio, allowLargeDrop }) {
   return syncIrsPipeZip({
     pool,
     fetchImpl,
@@ -403,17 +421,24 @@ function syncAutoRevocation({ pool, fetchImpl }) {
     tableColumns: ['ein', 'revocation_date', 'reinstatement_date'],
     toRow: (f) => [einToInt(f[0]), f[9].slice(0, 20), f[11] ? f[11].slice(0, 20) : null],
     dedupe: false,
+    maxDropRatio,
+    allowLargeDrop,
   });
 }
 
-async function syncOfac({ pool, fetchImpl, now, syncId }) {
+async function syncOfac({ pool, fetchImpl, now, syncId, maxDropRatio = DEFAULT_MAX_DROP_RATIO, allowLargeDrop = false }) {
   const synced = await syncOfacLegacyDatasets({ fetchImpl, now });
   // Fail closed: the three files must load with the same parser the screen uses.
   const check = loadOfacSnapshots(synced.datasets);
   if (check.problems.length) throw new RegistrySyncError('ofac_dataset_invalid');
+  const distinctEntities = new Set();
+  for (const ids of check.ofac.names.values()) for (const id of ids) distinctEntities.add(id);
+  for (const ids of check.ofac.xrpAddresses.values()) for (const id of ids) distinctEntities.add(id);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const previousCount = await previousSuccessRecordCount(client, 'ofac_sdn');
+    checkDatasetRowCountDelta({ dataset: 'ofac_sdn', previousCount, nextCount: distinctEntities.size, maxDropRatio, allowLargeDrop });
     for (const [name, raw] of Object.entries(synced.datasets)) {
       const file = synced.sync.files[name];
       await client.query(
@@ -433,9 +458,6 @@ async function syncOfac({ pool, fetchImpl, now, syncId }) {
     client.release();
   }
   const files = synced.sync.files;
-  const distinctEntities = new Set();
-  for (const ids of check.ofac.names.values()) for (const id of ids) distinctEntities.add(id);
-  for (const ids of check.ofac.xrpAddresses.values()) for (const id of ids) distinctEntities.add(id);
   const recordCounts = {
     entityCount: distinctEntities.size,
     indexedNameCount: check.ofac.names.size,
@@ -455,8 +477,8 @@ async function syncOfac({ pool, fetchImpl, now, syncId }) {
   };
 }
 
-async function syncEoBmf({ pool, fetchImpl, now }) {
-  const result = await syncEoBmfRegistry({ pool, fetchImpl, now: () => new Date(now()) });
+async function syncEoBmf({ pool, fetchImpl, now, maxDropRatio, allowLargeDrop }) {
+  const result = await syncEoBmfRegistry({ pool, fetchImpl, now: () => new Date(now()), maxDropRatio, allowLargeDrop });
   return {
     recordCount: result.recordCount,
     sourceUrls: result.sourceUrls,
@@ -470,7 +492,7 @@ async function syncEoBmf({ pool, fetchImpl, now }) {
  * own parser, and swap the normalized name / UEI index in atomically. Any problem rolls back
  * and leaves the previous snapshot in place.
  */
-async function syncSamExclusions({ pool, fetchImpl, now, sam = {} }) {
+async function syncSamExclusions({ pool, fetchImpl, now, sam = {}, maxDropRatio = DEFAULT_MAX_DROP_RATIO, allowLargeDrop = false }) {
   const progress = { dataset: 'sam_exclusions', phase: 'download', region: null, rowsProcessed: 0 };
   let source;
   try {
@@ -500,6 +522,8 @@ async function syncSamExclusions({ pool, fetchImpl, now, sam = {} }) {
         progress.phase = 'parse';
       }, { batchSize: BATCH_SIZE });
       if (parsed.keys === 0) throw new RegistrySyncError('empty_sam_exclusions');
+      const previousCount = await previousSuccessRecordCount(client, 'sam_exclusions');
+      checkDatasetRowCountDelta({ dataset: 'sam_exclusions', previousCount, nextCount: parsed.rows, maxDropRatio, allowLargeDrop });
       progress.phase = 'swap';
       await client.query('TRUNCATE sam_exclusion_keys');
       await client.query('INSERT INTO sam_exclusion_keys (kind, value, row_no) SELECT DISTINCT kind, value, row_no FROM sam_import');
@@ -549,7 +573,7 @@ function normalizeDatasetList(datasets) {
  */
 async function syncRegistryDatasets({
   pool, datasets, trigger = 'reviewer', fetchImpl = globalThis.fetch, now = Date.now, onProgress = () => {},
-  sam = samOptionsFromEnv(), logError = console.error,
+  sam = samOptionsFromEnv(), logError = console.error, maxDropRatio = DEFAULT_MAX_DROP_RATIO, allowLargeDrop = false,
 } = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new RegistrySyncError('database_pool_required');
   if (!SYNC_TRIGGERS.has(trigger)) throw new RegistrySyncError('invalid_trigger');
@@ -565,7 +589,7 @@ async function syncRegistryDatasets({
         const runId = await startRun(pool, dataset, trigger, now);
         const startedMs = Date.now();
         try {
-          const out = await SYNCERS[dataset]({ pool, fetchImpl, now, syncId: runId, sam });
+          const out = await SYNCERS[dataset]({ pool, fetchImpl, now, syncId: runId, sam, maxDropRatio, allowLargeDrop });
           await finishRun(pool, runId, now, { status: 'success', ...out });
           results.push({
             dataset,
@@ -782,6 +806,8 @@ module.exports = {
   normalizeDatasetList,
   samOptionsFromEnv,
   syncRegistryDatasets,
+  DEFAULT_MAX_DROP_RATIO,
+  checkDatasetRowCountDelta,
   getRegistryStatus,
   createRegistryLookup,
 };

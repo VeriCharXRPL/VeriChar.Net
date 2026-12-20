@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash, randomUUID } = require('node:crypto');
+const { DEFAULT_MAX_DROP_RATIO, checkDatasetRowCountDelta } = require('./datasetDeltaGuard');
 
 const IRS_EO_BMF_REGIONS = Object.freeze([
   { region: '1', url: 'https://www.irs.gov/pub/irs-soi/eo1.csv' },
@@ -303,6 +304,8 @@ async function syncEoBmfRegistry({
   now = () => new Date(),
   headersTimeoutMs = HEADERS_TIMEOUT_MS,
   idleTimeoutMs = IDLE_TIMEOUT_MS,
+  maxDropRatio = DEFAULT_MAX_DROP_RATIO,
+  allowLargeDrop = false,
 }) {
   if (!pool || typeof pool.connect !== 'function') throw new Error('database_pool_required');
   if (typeof fetchImpl !== 'function') throw new Error('fetch_unavailable');
@@ -330,6 +333,8 @@ async function syncEoBmfRegistry({
        VALUES ($1, $2, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 0)`,
       [syncId, fetchedAt]
     );
+    const prevRow = await client.query('SELECT COUNT(*)::bigint AS count FROM irs_eo_bmf_records');
+    const previousCount = Number(prevRow.rows[0]?.count || 0);
     progress.phase = 'truncate';
     // TRUNCATE (transactional) frees the old snapshot at once; DELETE would leave ~2M dead
     // rows and roughly double the table on every sync until vacuum.
@@ -390,6 +395,7 @@ async function syncEoBmfRegistry({
     progress.region = null;
     const stored = await client.query('SELECT COUNT(*) AS count FROM irs_eo_bmf_records WHERE sync_id = $1', [syncId]);
     const recordCount = Number(stored.rows[0].count);
+    checkDatasetRowCountDelta({ dataset: 'eo_bmf', previousCount, nextCount: recordCount, maxDropRatio, allowLargeDrop });
     await client.query(
       `UPDATE irs_eo_bmf_sync_runs
        SET source_urls = $2, last_modified = $3, checksums = $4, record_count = $5
@@ -431,4 +437,6 @@ module.exports = {
   parseCsvRecord,
   parseEoBmfCsv,
   syncEoBmfRegistry,
+  DEFAULT_MAX_DROP_RATIO,
+  checkDatasetRowCountDelta,
 };

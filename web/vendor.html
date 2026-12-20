@@ -848,7 +848,7 @@ details.vc-flat > summary{display:none}
 
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-x9vkg9s6b//l0xfJyASUQwenIjyHEHQ9N3313Jcp9nOy/S0ZnZ6zqUoym2P686OJ"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-WtiaE1Pw0qHnuix39YQZmFK9h81mWb35Pbkk+FtmSa7k2p1SzV7Px8tgqZ6l3wX7"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-fk5o1rV8PqugPLhzGR765KLR4Qq6bPvTLUcuAFk4SuOpJz4MsBtVNg/EJCv2gd9X"></script>
 <script id="vc-vendor">
 (function () {
@@ -1030,9 +1030,9 @@ details.vc-flat > summary{display:none}
     let html = timelineHtml(gift ? gift.timeline : view.timeline);
     if (gift) {
       html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
-      html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
+      html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.visualCode ? ` · Delivery code <span class="mono">${esc(gift.escrow.visualCode)}</span> (write on label or show in live photo)` : ''}${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
-        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button></div>';
+        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (passcode or Face ID / fingerprint), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button><button class="btn sm" type="button" id="dlKitBackup">Download release-kit backup</button></div>';
       }
       if (gift.escrow.status === 'funded') html += '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="checkLedger">Check the ledger for payout</button></div><div id="checkMsg" aria-live="polite"></div>';
     }
@@ -1041,6 +1041,7 @@ details.vc-flat > summary{display:none}
     if (startTooClose) html += '<div class="msg warn">The refund window opens in 15 minutes or less, so a new delivery cannot start. If this gift was already delivered, the charity can still confirm it and it can still be paid out until the refund window opens.</div>';
     $('#giftArea').innerHTML = html;
     if ($('#dlPkg')) $('#dlPkg').addEventListener('click', () => download(gift));
+    if ($('#dlKitBackup')) $('#dlKitBackup').addEventListener('click', async () => { const c = gift && gift.escrow && gift.escrow.condition; if (!c) return; const r = await api(`/v1/custody/release-kits/${encodeURIComponent(c)}/backup`); if (r.ok) saveFile(Kit.backupFilenameForCondition(c), JSON.stringify(r.body, null, 2) + '\n'); });
     if ($('#checkLedger')) $('#checkLedger').addEventListener('click', () => checkLedger(gift));
     $('#linkView').hidden = Boolean(gift) || view.stage !== 'listed';
     if (!$('#linkView').hidden) loadVendorAccount(id);

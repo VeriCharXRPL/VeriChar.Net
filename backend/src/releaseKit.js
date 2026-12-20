@@ -1048,6 +1048,86 @@
   const charityDevice = deviceVault('verichar-charity-device', 'Charity release key');
   const vendorDevice = deviceVault('verichar-vendor-device', 'Vendor release key');
 
+  // ---------- ciphertext-only release kit backup & embedded WebView guard ----------
+  const BACKUP_FORMAT = 'verichar/release-kit-backup/v1';
+  const FORBIDDEN_BACKUP_KEYS = new Set([
+    'preimage', 'fulfillment', 'sealingKey', 'sealing_key',
+    'privateKey', 'privateKeyJwk', 'private_key', 'seed', 'secret',
+    'mlKemSeed', 'ml_kem_seed', 'plainShare', 'plain_share', 'd',
+  ]);
+
+  function assertNoPlaintextSecrets(value, path = 'backup') {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) assertNoPlaintextSecrets(value[i], path + '[' + i + ']');
+      return;
+    }
+    for (const [k, v] of Object.entries(value)) {
+      if (FORBIDDEN_BACKUP_KEYS.has(k)) throw new Error('release_kit_backup_contains_secret: ' + path + '.' + k);
+      assertNoPlaintextSecrets(v, path + '.' + k);
+    }
+  }
+
+  function backupFilenameForCondition(condition) {
+    const c = String(condition || '').toUpperCase();
+    if (!CONDITION_RE.test(c)) throw new Error('condition must be a PREIMAGE-SHA-256 condition');
+    return 'verichar-release-kit-backup-' + c.slice(0, 16).toLowerCase() + '.json';
+  }
+
+  /**
+   * Build a deterministic, ciphertext-only local backup bundle for a sealed release kit so an
+   * API or database outage cannot strand an in-flight delivery before CancelAfter.
+   * Refuses any object containing plaintext secret fields.
+   */
+  function buildReleaseKitBackup(kit, meta = {}) {
+    if (!kit || typeof kit !== 'object') throw new Error('release_kit_missing');
+    assertNoPlaintextSecrets(kit, 'kit');
+    const c = String(kit.condition || (kit.sealedEnvelope && kit.sealedEnvelope.condition) || '').toUpperCase();
+    if (!CONDITION_RE.test(c)) throw new Error('condition must be a PREIMAGE-SHA-256 condition');
+    const envelope = kit.sealedEnvelope;
+    if (!envelope || typeof envelope !== 'object' || !Array.isArray(kit.oracleShares) || kit.oracleShares.length !== 2) {
+      throw new Error('release_kit_incomplete');
+    }
+    const gift = kit.gift && typeof kit.gift === 'object' ? kit.gift : {};
+    const needId = String(meta.needId || gift.needId || envelope.needId || '').toLowerCase();
+    if (!UUID_RE.test(needId)) throw new Error('needId must be a UUID');
+    const destination = String(meta.destination || gift.destination || envelope.destination || '');
+    if (!CLASSIC_RE.test(destination)) throw new Error('destination must be a classic XRPL address');
+    const destinationTag = meta.destinationTag ?? gift.destinationTag ?? envelope.destinationTag;
+    const amountDrops = String(meta.amountDrops ?? gift.amountDrops ?? envelope.amountDrops ?? '');
+    const backup = {
+      format: BACKUP_FORMAT,
+      version: 1,
+      exportedAt: typeof meta.exportedAt === 'string' && meta.exportedAt ? meta.exportedAt : null,
+      condition: c,
+      needId,
+      destination,
+      destinationTag,
+      amountDrops,
+      sealedEnvelope: JSON.parse(canonicalize(envelope)),
+      oracleShares: JSON.parse(canonicalize(kit.oracleShares)),
+      charityHalf: kit.charityHalf ? JSON.parse(canonicalize(kit.charityHalf)) : null,
+      metadata: {
+        network: typeof (meta.network || kit.network) === 'string' ? (meta.network || kit.network) : null,
+        note: 'Ciphertext-only release kit backup. Contains no plaintext preimage, fulfillment, sealing key, or private key.',
+      },
+    };
+    assertNoPlaintextSecrets(backup, 'backup');
+    return backup;
+  }
+
+  const IN_APP_WEBVIEW_RE = /(?:FBAN|FBAV|FB_IAB|Instagram|Twitter|Line\/|MicroMessenger|TikTok|BytedanceWebview|Snapchat|LinkedInApp|;\s*wv\))/i;
+
+  /**
+   * True when the user-agent string looks like an embedded in-app WebView (Facebook, Instagram,
+   * X/Twitter, Line, Android WebView, etc.) where Web Crypto / WebAuthn / downloads can be
+   * restricted. Standard Safari, Chrome, Firefox, and Edge return false.
+   */
+  function isEmbeddedInAppWebView(userAgent) {
+    if (typeof userAgent !== 'string' || !userAgent.trim()) return false;
+    return IN_APP_WEBVIEW_RE.test(userAgent);
+  }
+
   return {
     KIT_VERSION,
     ENVELOPE_VERSION,
@@ -1097,5 +1177,10 @@
     openShare,
     relockCharityHalf,
     recoverFulfillmentAsVendor,
+    BACKUP_FORMAT,
+    assertNoPlaintextSecrets,
+    backupFilenameForCondition,
+    buildReleaseKitBackup,
+    isEmbeddedInAppWebView,
   };
 }));

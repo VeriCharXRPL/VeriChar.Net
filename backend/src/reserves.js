@@ -153,9 +153,79 @@ async function fundReserves(client, sourceWallet, destinationAddress, amountDrop
   return result.result;
 }
 
+const DEFAULT_ESCROW_CREATE_FEE_DROPS = '12';
+
+/**
+ * Pure preflight check for a donor wallet about to create an escrow:
+ * compares current liquid balance against base reserve + (ownerCount + extraOwners) * ownerReserve
+ * + escrowAmountDrops + feeDrops. Never throws on low balance; returns a structured summary
+ * with a plain-language warning when funds are short.
+ */
+function evaluateDonorReservePreflight({
+  balanceDrops,
+  ownerCount,
+  baseReserveDrops,
+  ownerReserveDrops,
+  escrowAmountDrops,
+  feeDrops = DEFAULT_ESCROW_CREATE_FEE_DROPS,
+  extraOwners = 1,
+}) {
+  if (!/^\d+$/.test(String(balanceDrops))) throw new Error('balanceDrops must be a non-negative integer string');
+  if (!Number.isInteger(ownerCount) || ownerCount < 0) throw new Error('ownerCount must be a non-negative integer');
+  if (!/^\d+$/.test(String(baseReserveDrops))) throw new Error('baseReserveDrops must be a non-negative integer string');
+  if (!/^\d+$/.test(String(ownerReserveDrops))) throw new Error('ownerReserveDrops must be a non-negative integer string');
+  if (!/^\d+$/.test(String(escrowAmountDrops)) || BigInt(escrowAmountDrops) <= 0n) throw new Error('escrowAmountDrops must be a positive integer string');
+  if (!/^\d+$/.test(String(feeDrops))) throw new Error('feeDrops must be a non-negative integer string');
+  if (!Number.isInteger(extraOwners) || extraOwners < 0) throw new Error('extraOwners must be a non-negative integer');
+
+  const balance = BigInt(balanceDrops);
+  const reserveAfter = BigInt(baseReserveDrops) + BigInt(ownerCount + extraOwners) * BigInt(ownerReserveDrops);
+  const escrowAmount = BigInt(escrowAmountDrops);
+  const fee = BigInt(feeDrops);
+  const totalRequired = reserveAfter + escrowAmount + fee;
+  const shortfall = totalRequired > balance ? totalRequired - balance : 0n;
+  const sufficient = shortfall === 0n;
+
+  return {
+    sufficient,
+    balanceDrops: balance.toString(),
+    reserveAfterDrops: reserveAfter.toString(),
+    escrowAmountDrops: escrowAmount.toString(),
+    feeDrops: fee.toString(),
+    requiredDrops: totalRequired.toString(),
+    shortfallDrops: shortfall.toString(),
+    ownerCount,
+    baseReserveDrops: String(baseReserveDrops),
+    ownerReserveDrops: String(ownerReserveDrops),
+    warning: sufficient
+      ? null
+      : 'Your wallet balance may be too low to cover this gift, the escrow owner reserve (0.2 XRP), your base reserve, and the network fee.',
+  };
+}
+
+/**
+ * Live ledger preflight check for a donor wallet about to submit EscrowCreate.
+ * Reuses checkReserveRequirement() against the validated ledger.
+ */
+async function checkDonorEscrowReserve(client, { address, escrowAmountDrops, feeDrops = DEFAULT_ESCROW_CREATE_FEE_DROPS, extraOwners = 1 } = {}) {
+  const req = await checkReserveRequirement(client, address, extraOwners);
+  return evaluateDonorReservePreflight({
+    balanceDrops: req.balanceDrops,
+    ownerCount: req.ownerCount,
+    baseReserveDrops: req.baseReserveDrops,
+    ownerReserveDrops: req.ownerReserveDrops,
+    escrowAmountDrops,
+    feeDrops,
+    extraOwners,
+  });
+}
+
 module.exports = {
   getNetworkReserves,
   getAccountReserveInfo,
   checkReserveRequirement,
   fundReserves,
+  DEFAULT_ESCROW_CREATE_FEE_DROPS,
+  evaluateDonorReservePreflight,
+  checkDonorEscrowReserve,
 };
