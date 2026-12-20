@@ -32,16 +32,16 @@ The earlier architecture **required outside oracle partners**. Either missing pa
 
 ## 1. Governance rule: two independent signers, never VeriChar
 
-VeriChar's release path is a native XRPL 2-of-2. Both signatures are required. The master key of the release account is disabled. The escrow fulfillment is sealed and the sealing key is split 2-of-2. These mechanics are specified in [`ARCHITECTURAL_STATEMENT.md`](ARCHITECTURAL_STATEMENT.md), [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md), whitepaper v0.9.1, and `backend/src/multisig.js` (`DOUBLE_ORACLE_POLICY = { signerCount: 2, signerQuorum: 2, signerWeight: 1 }`).
+VeriChar's release path is a native XRPL 2-of-2. Both signatures are required. The master key of the release account is disabled. The escrow fulfillment is sealed and the sealing key is split 2-of-2. These mechanics are specified in [`ARCHITECTURAL_STATEMENT.md`](../docs/ARCHITECTURAL_STATEMENT.md), [`KEY_CEREMONY_PROTOCOL.md`](../docs/KEY_CEREMONY_PROTOCOL.md), whitepaper v0.9.1, and `backend/src/multisig.js` (`DOUBLE_ORACLE_POLICY = { signerCount: 2, signerQuorum: 2, signerWeight: 1 }`).
 
 **Non-negotiable independence rules (proposed for every future agreement):**
 
 1. **Neither oracle may be VeriChar, an employee or contractor of VeriChar, or an entity under common control with VeriChar.** "Common control" here means overlapping ownership, overlapping directors or officers with signatory authority, or any arrangement in which Brianne Salato or VeriChar can direct the oracle's attestation or key use.
 2. **The two outside partners must be independent of each other** on the same terms. No person may control both signer keys. No shared HSM, shared seed, or shared operational wallet.
-3. **VeriChar never holds a signer key, seed, private key, key share, backup, or "temporary" copy.** VeriChar receives only each signer's classic address and public key. This is rule 1 of [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md).
+3. **VeriChar never holds a signer key, seed, private key, key share, backup, or "temporary" copy.** VeriChar receives only each signer's classic address and public key. This is rule 1 of [`KEY_CEREMONY_PROTOCOL.md`](../docs/KEY_CEREMONY_PROTOCOL.md).
 4. **Quorum stays 2-of-2 and is never lowered.** A single signature must continue to be rejected by the ledger (`tefBAD_QUORUM`).
 5. **Attestations are bound to one escrow** (owner, sequence, and condition), expire within 24 hours, carry only hashes of order or delivery references (never customer personal data), and cannot be reused on a different escrow.
-6. **An oracle may refuse to attest** a disputed or unverified delivery. Disagreement means the escrow is not released; after `CancelAfter`, permissionless `EscrowCancel` returns funds to the donor. That refund path was proven live on Testnet on 1 December 2026 (`EscrowCancel` `F0CE46A884563E6BAD35BBAEB461908F8AB76D654ED75E054B7AA85056D99AA3`, ledger 137413; 5,000,000 drops returned to the donor). See [`OPS_DRILL_EVIDENCE_2026-12-01.md`](OPS_DRILL_EVIDENCE_2026-12-01.md) § 4.3.
+6. **An oracle may refuse to attest** a disputed or unverified delivery. Disagreement means the escrow is not released; after `CancelAfter`, permissionless `EscrowCancel` returns funds to the donor. That refund path was proven live on Testnet on 1 December 2026 (`EscrowCancel` `F0CE46A884563E6BAD35BBAEB461908F8AB76D654ED75E054B7AA85056D99AA3`, ledger 137413; 5,000,000 drops returned to the donor). See [`OPS_DRILL_EVIDENCE_2026-12-01.md`](../docs/OPS_DRILL_EVIDENCE_2026-12-01.md) § 4.3.
 7. **Selection, scoring, and recusal are documented.** A candidate that fails independence (criterion A below) is disqualified, regardless of score on other criteria.
 
 Until two partners have signed, completed a witnessed key ceremony, and a Testnet pilot has been written up, gate `oracle_partner_and_pod_pilot` stays pending. Until the ceremony is actually carried out and logged (public values only), gate `key_ceremony_signer_custody` stays pending.
@@ -57,7 +57,7 @@ The integration is vendor-agnostic: any party that can sign with an Ed25519 or s
 | **Signer A — `vendor_fulfillment`** | The named vendor's order was fulfilled as invoiced for *this* escrow (item, quantity, destination hash, order-reference hash). | The vendor's own order and delivery system, operated so that its signing key is organizationally independent of VeriChar; or an independent invoice / procurement attestation provider acting for that vendor |
 | **Signer B — `delivery_confirmation`** | Independent confirmation that delivery occurred (carrier scan, receiving-charity countersignature, or equivalent). | An independent logistics or tracking attestation provider, a CPA / assurance firm performing agreed-upon procedures, or an independent nonprofit verification organization |
 
-Tier 2 (small-vendor proof of delivery) is a related pilot path: the vendor hashes evidence on its own device and signs; the receiving charity or an independent verifier listed in `VENDOR_POD_TRUSTED_RECEIVERS_JSON` countersigns. A complete Mainnet-quality program still needs at least one Tier 1 2-of-2 arrangement **and** one Tier 2 pilot, signed off, as stated in [`MAINNET_READINESS.md`](MAINNET_READINESS.md). No vendor relationship is claimed today.
+Tier 2 (small-vendor proof of delivery) is a related pilot path: the vendor hashes evidence on its own device and signs; the receiving charity or an independent verifier listed in `VENDOR_POD_TRUSTED_RECEIVERS_JSON` countersigns. A complete Mainnet-quality program still needs at least one Tier 1 2-of-2 arrangement **and** one Tier 2 pilot, signed off, as stated in [`MAINNET_READINESS.md`](../docs/MAINNET_READINESS.md). No vendor relationship is claimed today.
 
 Reference helpers (run on the partner's machine, with the partner's key): `createOracleAttestation` and `signOracleAttestation` in `backend/src/vendorVerification.js`. Registration with VeriChar is **public key + role + `independent_of_verichar: true` only**, via `VENDOR_ORACLE_REGISTRY_JSON`.
 
@@ -73,7 +73,7 @@ Proposed passing bar for a partner to advance to a Testnet pilot discussion: no 
 | --- | --- | --- | --- | --- |
 | **A. Legal and organizational independence** | 25% | Separate legal entity from VeriChar and from the other oracle; no common control, overlapping signatories, or revenue share that lets VeriChar direct attestations; independence representation is contract-ready | Common officers, VeriChar-held key, or an arrangement where VeriChar can compel a signature |
 | **B. Invoice and delivery verification capability** | 20% | Can verify, from primary evidence it is authorized to see, that a nonprofit vendor invoice and a delivery event match the escrowed need, and can hash that evidence without sending personal data to VeriChar | Cannot see or attest delivery or invoice facts except by taking VeriChar's word |
-| **C. Operational security and key-management readiness** | 20% | Willing and able to follow [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md): new HSM or XRPL-capable hardware wallet, witnessed generation, offline backup the partner holds, public-key-only export, possession proof via `walletProof.js`, no secret in email or chat | Willing to let VeriChar generate or store the key, or to keep a seed on a networked general-purpose machine |
+| **C. Operational security and key-management readiness** | 20% | Willing and able to follow [`KEY_CEREMONY_PROTOCOL.md`](../docs/KEY_CEREMONY_PROTOCOL.md): new HSM or XRPL-capable hardware wallet, witnessed generation, offline backup the partner holds, public-key-only export, possession proof via `walletProof.js`, no secret in email or chat | Willing to let VeriChar generate or store the key, or to keep a seed on a networked general-purpose machine |
 | **D. Liveness, SLA, and failover** | 15% | Written liveness target (for example, attestation or reasoned refusal within an agreed number of business hours); documented backup signer *inside the same organization* who is not a second oracle; understands that downtime delays release but does not strand funds after `CancelAfter` | No uptime commitment, and no plan if the signer is unavailable |
 | **E. Conflicts of interest and recusal** | 10% | Written recusal when the partner, an affiliate, or a major client is the vendor, the charity, or a party to a disputed delivery; log of recusals available for audit | Would attest its own disputed delivery, or has undisclosed conflicts |
 | **F. Liability, insurance, and auditability** | 10% | Professional-liability and cyber coverage appropriate to attestation risk; willingness to keep an audit trail of attestation hashes and refusals (no personal data); contract terms Illinois counsel can review | No insurance, no audit trail, or terms that forbid any review of the partner's process |
@@ -82,7 +82,7 @@ Proposed passing bar for a partner to advance to a Testnet pilot discussion: no 
 
 - Evidence should be documents and a conversation, not marketing copy. This rubric invents no "certified partner" mark.
 - A candidate may be strong for Signer B and weak for Signer A (or the reverse). Score the role they are being considered for.
-- Compatibility with the incident runbook ([`INCIDENT_RESPONSE_RUNBOOK.md`](INCIDENT_RESPONSE_RUNBOOK.md) §§ 2 and 4: compromise, lost key, signer-list rotation that must be multi-signed by the *current* 2-of-2, never re-enabling the master key) is part of criteria C and D.
+- Compatibility with the incident runbook ([`INCIDENT_RESPONSE_RUNBOOK.md`](../docs/INCIDENT_RESPONSE_RUNBOOK.md) §§ 2 and 4: compromise, lost key, signer-list rotation that must be multi-signed by the *current* 2-of-2, never re-enabling the master key) is part of criteria C and D.
 
 ---
 
@@ -144,7 +144,7 @@ The "weighted" column is `score × weight × 20` so that a perfect 5 on every ro
 1. Founder identifies a possible archetype and a real organization, fills the placeholders, and sends the template in § 7 (or a close rewrite).
 2. Introductory call: explain Testnet-only status, independence rules, and that this is exploratory.
 3. Complete the scorecard with evidence. Stop if independence fails.
-4. If the bar is met, a **Testnet-only** pilot discussion may begin: witnessed key ceremony on Testnet, a handful of simulated or Testnet-value needs, written review of failures. Success criteria are agreed in writing before any Mainnet discussion. This matches the pilot shape already proposed in [`LEGAL_AND_AUDIT_BRIEFING.md`](LEGAL_AND_AUDIT_BRIEFING.md) Part C.
+4. If the bar is met, a **Testnet-only** pilot discussion may begin: witnessed key ceremony on Testnet, a handful of simulated or Testnet-value needs, written review of failures. Success criteria are agreed in writing before any Mainnet discussion. This matches the pilot shape already proposed in [`LEGAL_AND_AUDIT_BRIEFING.md`](../docs/LEGAL_AND_AUDIT_BRIEFING.md) Part C.
 5. A second, independent partner is recruited the same way. One partner is not enough.
 6. Only after legal counsel, the security review, both ceremonies, and a signed-off pilot would the founder consider the `oracle_partner_and_pod_pilot` gate. Even then, Mainnet stays off until every other gate, including `founder_signoff`, is closed.
 
@@ -168,10 +168,10 @@ The current state of the project is public and deliberately conservative: XRPL T
 
 The selection rubric, the key-ceremony protocol (no ceremony has been performed), the architectural statement, and the legal briefing's partner outline are here:
 
-- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/ORACLE_PARTNER_SELECTION_RUBRIC.md
-- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/KEY_CEREMONY_PROTOCOL.md
-- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/ARCHITECTURAL_STATEMENT.md
-- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/LEGAL_AND_AUDIT_BRIEFING.md
+- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/archive/ORACLE_PARTNER_SELECTION_RUBRIC.md
+- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/KEY_CEREMONY_PROTOCOL.md
+- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/ARCHITECTURAL_STATEMENT.md
+- https://github.com/VeriCharXRPL/VeriChar.Net/blob/main/docs/LEGAL_AND_AUDIT_BRIEFING.md
 
 If a partnership ever happened, the non-negotiable terms would include: your organization generates and holds its own hardware key; VeriChar never sees a seed or share; attestations contain only hashes, never constituent personal data; you may refuse to attest a disputed delivery; and you would remain independent of VeriChar and of the other oracle.
 

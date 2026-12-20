@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
+<p align="center"><img src="../assets/logo-hero-recolored.png" alt="VeriChar.Net" width="220"></p>
 
 # VeriChar Architecture Direction
 
@@ -13,7 +13,7 @@
 - Charities never receive, hold, or spend the funds, and VeriChar never touches them.
 - Full transparency on the XRP Ledger.
 
-> **Plan v8 is the current release model.** The donor creates the conditional escrow from their own wallet, and nobody holds the funds. Charities never receive or hold funds. VeriChar never touches funds and never holds a preimage, fulfillment, sealing key, or readable key share. The dedicated charity-account model from whitepaper v0.8 is withdrawn and kept only as history in [archive/whitepapers/verichar-whitepaper-v0.8.md](archive/whitepapers/verichar-whitepaper-v0.8.md).
+> **Plan v8 is the current release model.** The donor creates the conditional escrow from their own wallet, and nobody holds the funds. Charities never receive or hold funds. VeriChar never touches funds and never holds a preimage, fulfillment, sealing key, or readable key share. The dedicated charity-account model from whitepaper v0.8 is withdrawn and kept only as history in [archive/whitepapers/verichar-whitepaper-v0.8.md](../archive/whitepapers/verichar-whitepaper-v0.8.md).
 
 ## Plan v8 control model
 
@@ -49,7 +49,7 @@ Settled for storage and consent: the GPS fix and photo-metadata fingerprint live
 
 ### Server-side passkey verification (WebAuthn, Testnet)
 
-The charity's confirm-to-release step-up and each vendor delivery proof's fresh step-up can be met with one Face ID / fingerprint tap. A passkey added in Account & Privacy Settings is also registered with VeriChar (`POST /v1/account/security/webauthn/register|step-up/options|verify`). One `navigator.credentials.get()` call carries the server's one-time challenge (32 random bytes, 2-minute TTL, bound to the account, session, and purpose, deleted on the first attempt) together with the vault's PRF extension, so the same tap opens the account vault on the device and yields a signed assertion. `backend/src/webauthn.js` verifies it with `node:crypto` only, with no third-party WebAuthn library: strict CBOR / COSE / authenticator-data parsing, ES256 (-7) and RS256 (-257, at least 2048-bit) keys only, the origin allow-list with `crossOrigin` refused, the RP ID hash, user present AND user verified (`userVerification: 'required'`), the signature over authenticatorData || SHA-256(clientDataJSON), and a compare-and-set sign counter that refuses rollback (0 -> 0 is allowed for synced passkeys). Registration accepts attestation `none` or packed self-attestation only. Migration `024_webauthn_credentials.sql` keeps only the public half: credential ID, SPKI public key, algorithm, sign counter, AAGUID, transports, backup flags, an optional label, and timestamps. No biometric, PRF output, passcode, vault key, or attestation certificate ever reaches the server, so at the code level nothing biometric exists on VeriChar's side (Illinois BIPA); counsel review of that position is still open. The passcode / 2-step path stays the fallback (and is the mobile app's path today), registering a passkey needs a fresh passcode / 2-step step-up, and a misconfigured RP ID or origin list fails closed (`503 webauthn_unavailable`). Details and honest limits: [SECURITY.md](SECURITY.md), item 15.
+The charity's confirm-to-release step-up and each vendor delivery proof's fresh step-up can be met with one Face ID / fingerprint tap. A passkey added in Account & Privacy Settings is also registered with VeriChar (`POST /v1/account/security/webauthn/register|step-up/options|verify`). One `navigator.credentials.get()` call carries the server's one-time challenge (32 random bytes, 2-minute TTL, bound to the account, session, and purpose, deleted on the first attempt) together with the vault's PRF extension, so the same tap opens the account vault on the device and yields a signed assertion. `backend/src/webauthn.js` verifies it with `node:crypto` only, with no third-party WebAuthn library: strict CBOR / COSE / authenticator-data parsing, ES256 (-7) and RS256 (-257, at least 2048-bit) keys only, the origin allow-list with `crossOrigin` refused, the RP ID hash, user present AND user verified (`userVerification: 'required'`), the signature over authenticatorData || SHA-256(clientDataJSON), and a compare-and-set sign counter that refuses rollback (0 -> 0 is allowed for synced passkeys). Registration accepts attestation `none` or packed self-attestation only. Migration `024_webauthn_credentials.sql` keeps only the public half: credential ID, SPKI public key, algorithm, sign counter, AAGUID, transports, backup flags, an optional label, and timestamps. No biometric, PRF output, passcode, vault key, or attestation certificate ever reaches the server, so at the code level nothing biometric exists on VeriChar's side (Illinois BIPA); counsel review of that position is still open. The passcode / 2-step path stays the fallback (and is the mobile app's path today), registering a passkey needs a fresh passcode / 2-step step-up, and a misconfigured RP ID or origin list fails closed (`503 webauthn_unavailable`). Details and honest limits: [SECURITY.md](../SECURITY.md), item 15.
 
 ### One escrow core: VeriChar, VeriNow, and VeriCare
 
@@ -131,7 +131,7 @@ References: [Deposit Authorization](https://xrpl.org/docs/concepts/accounts/depo
 
 ## Delivery confirmation (Testnet)
 
-The last step of a listed need closes the loop between the donor's escrow and the Tier 2 proof-of-delivery gate: listed → funded (a donor's own matching escrow, read from the validated ledger and created after the need was published) → delivered (the vendor signs SHA-256 fingerprints of an itemized invoice and delivery records) → confirmed (the charity's linked wallet signs) → released (the charity unlocks its device and its browser re-locks the charity half to the vendor key; the vendor's engine on the vendor's machine rebuilds the sealing key from its own share and the charity half and adds the fulfillment to the unsigned `EscrowFinish`, off VeriChar's servers) or refunded after `CancelAfter`. A charity can instead report a problem, which pauses the gift in VeriChar; there is no arbitration, and the refund window is the backstop. Each step is an audit-trail entry with Testnet explorer links. See [API-DESIGN.md](./API-DESIGN.md#delivery-confirmation-testnet).
+The last step of a listed need closes the loop between the donor's escrow and the Tier 2 proof-of-delivery gate: listed → funded (a donor's own matching escrow, read from the validated ledger and created after the need was published) → delivered (the vendor signs SHA-256 fingerprints of an itemized invoice and delivery records) → confirmed (the charity's linked wallet signs) → released (the charity unlocks its device and its browser re-locks the charity half to the vendor key; the vendor's engine on the vendor's machine rebuilds the sealing key from its own share and the charity half and adds the fulfillment to the unsigned `EscrowFinish`, off VeriChar's servers) or refunded after `CancelAfter`. A charity can instead report a problem, which pauses the gift in VeriChar; there is no arbitration, and the refund window is the backstop. Each step is an audit-trail entry with Testnet explorer links. See [API-DESIGN.md](API-DESIGN.md#delivery-confirmation-testnet).
 
 ## Gift tags and donor giving (Testnet)
 
@@ -143,7 +143,7 @@ The release lock is made on the donor's own device (whitepaper v0.9.3). The dono
 
 Not built yet: a browser UI for the vendor engine (it is a command-line daemon), and automatic delivery checking in `oracle.js` (a stub that refuses every release).
 
-Donors follow their gifts by address ("My gifts"). Once the refund window opens, they get an unsigned `EscrowCancel` to take a gift back. See [API-DESIGN.md](./API-DESIGN.md#donors-testnet).
+Donors follow their gifts by address ("My gifts"). Once the refund window opens, they get an unsigned `EscrowCancel` to take a gift back. See [API-DESIGN.md](API-DESIGN.md#donors-testnet).
 
 ## Tax & Compliance Note
 

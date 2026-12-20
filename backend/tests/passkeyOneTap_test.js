@@ -10,6 +10,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const { randomBytes } = require('node:crypto');
 const Vault = require('../src/keyVault');
 const wa = require('../src/webauthn');
@@ -104,7 +105,7 @@ describe('keyVault one-tap passkey step-up (single navigator.credentials.get)', 
 
 describe('pages: one-tap step-up wiring (account, vendor, charity)', () => {
   const ROOT = path.join(__dirname, '..', '..');
-  const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+  const read = (f) => fs.readFileSync(repoFile(f), 'utf8');
   const fnSource = (src, name) => {
     const start = src.indexOf('function ' + name + '(');
     assert.ok(start >= 0, name + ' exists');

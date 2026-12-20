@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const xrpl = require('xrpl');
 
 const { createApiServer } = require('../src/api');
@@ -619,7 +620,7 @@ describe('Mainnet readiness invariants after hardening', () => {
     for (const [id, file] of Object.entries(cites)) {
       assert.equal(byId[id].status, 'pending_signoff', id);
       assert.ok(byId[id].evidence.includes(file), `${id} cites ${file}`);
-      assert.ok(fs.existsSync(path.join(ROOT, file)), file);
+      assert.ok(fs.existsSync(repoFile(file)), file);
       assert.ok(!/\b(audit|pentest|penetration test|ceremony|review) (is |was )?(complete|completed|passed)\b/i.test(byId[id].evidence), id);
     }
     for (const id of ['non_custodial_legal_opinion', 'charity_verification_signoff', 'oracle_partner_and_pod_pilot', 'founder_signoff', 'incident_response_runbook']) {
@@ -631,7 +632,7 @@ describe('Mainnet readiness invariants after hardening', () => {
 
   it('packets name the solo founder and claim no completed audit, pentest, ceremony, or counsel review', () => {
     for (const doc of ['SECURITY_AUDIT_SCOPE.md', 'KEY_CEREMONY_PROTOCOL.md', 'PRIVACY_DATA_MAP.md']) {
-      const text = fs.readFileSync(path.join(ROOT, doc), 'utf8');
+      const text = fs.readFileSync(repoFile(doc), 'utf8');
       assert.ok(text.includes('Brianne Salato'), doc);
       assert.ok(/\b(not|no [^.]*?has) (yet )?(been )?(started|performed|completed|conducted)/i.test(text.slice(0, 1200)), `${doc} states status honestly up front`);
       assert.ok(!/\bour team\b|\bco-?founders?\b/i.test(text), `${doc}: solo founder`);
@@ -654,7 +655,7 @@ describe('Mainnet readiness invariants after hardening', () => {
   });
 
   it('index.html keeps the Turnstile site key', () => {
-    assert.ok(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').includes('0x4AAAAAAGaifTetgq1SppMC'));
+    assert.ok(fs.readFileSync(repoFile('index.html'), 'utf8').includes('0x4AAAAAAGaifTetgq1SppMC'));
   });
 });
 

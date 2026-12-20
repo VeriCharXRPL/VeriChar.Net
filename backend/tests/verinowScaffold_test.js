@@ -9,9 +9,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const read = (file) => fs.readFileSync(repoFile(file), 'utf8');
 const html = read('verinow.html');
 const care = read('vericare.html');
 const plan = read('VERINOW_PLAN.md');
@@ -30,7 +31,7 @@ const TABS = ['overview', 'applicants', 'categories', 'verification', 'safeguard
 
 describe('verinow.html: page shell, robots and accessible tabs', () => {
   it('exists and stays noindex, nofollow until Brianne approves', () => {
-    assert.ok(fs.existsSync(path.join(ROOT, 'verinow.html')));
+    assert.ok(fs.existsSync(repoFile('verinow.html')));
     assert.match(html, /<meta name="robots" content="noindex, nofollow">/);
     assert.match(html, /<title>VeriNow by VeriChar — Emergency Relief/);
   });
@@ -209,7 +210,7 @@ describe('VeriNow page security (hooks 4.1 and 4.2), publishing and accessibilit
 
   it('the page is still not published, not in the sitemap, llms.txt or robots.txt, and not linked (hooks 4.3 to 4.5 stay unapplied)', () => {
     assert.doesNotMatch(read('scripts/publish-static-site.sh'), /verinow/i);
-    for (const f of ['sitemap.xml', 'llms.txt', 'robots.txt', 'enterprise.html', 'charity.html', 'vendor.html']) if (fs.existsSync(path.join(ROOT, f))) assert.doesNotMatch(read(f), /verinow/i, f);
+    for (const f of ['sitemap.xml', 'llms.txt', 'robots.txt', 'enterprise.html', 'charity.html', 'vendor.html']) if (fs.existsSync(repoFile(f))) assert.doesNotMatch(read(f), /verinow/i, f);
     // index.html may name VeriNow in the 3-pillar Services card, but must not link or route to the unpublished page.
     const index = read('index.html');
     for (const re of [/href\s*=\s*["'][^"']*verinow/i, /\/verinow\b/i, /verinow\.html/i]) assert.doesNotMatch(index, re, 'index.html ' + re);

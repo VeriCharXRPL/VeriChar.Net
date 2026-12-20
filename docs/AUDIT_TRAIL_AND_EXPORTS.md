@@ -10,7 +10,7 @@ VeriChar is non-custodial (0% platform fee): donor funds move directly from the 
 
 ## 1. Enterprise Audit-Trail Search & Export Endpoints
 
-Implemented in `backend/src/enterpriseTrail.js` and mounted in `backend/src/api.js` (full route reference in [`API-DESIGN.md`](../API-DESIGN.md), "Corporate audit trail"):
+Implemented in `backend/src/enterpriseTrail.js` and mounted in `backend/src/api.js` (full route reference in [`API-DESIGN.md`](API-DESIGN.md), "Corporate audit trail"):
 
 ```http
 GET /v1/enterprise/trail/search?q=&from=&to=&created_from=&created_to=&uploaded_from=&uploaded_to=&status=&sort=&limit=&offset=
@@ -22,7 +22,7 @@ X-VeriChar-Account-Session: <full enterprise account session>
 - **Mandatory full 2FA session:** Both routes always require a full enterprise Account & Privacy Settings session (passcode + second factor), regardless of `ACCOUNT_SECURITY_ENFORCED` (`403 account_security_required`, `403 second_factor_required`, or `403 account_mismatch`).
 - **Strict tenant isolation:** No tenant query parameter exists. Records are scoped strictly to `charity_need_escrows` rows whose `escrow_owner` equals the signed-in enterprise session's XRPL address (capped at 5,000 rows, newest first, with `truncated: true` if reached).
 - **Strict query parsing:** Unknown parameters return `400 unknown_parameter`; repeated parameters return `400 repeated_parameter`.
-- **Privacy & secret exclusion:** Exports never include GPS coordinates, photo metadata (kept private in `delivery_location_evidence`), full carrier tracking numbers (encrypted at rest per migration `018`), contact details, or secrets. See [`PRIVACY_DATA_MAP.md`](../PRIVACY_DATA_MAP.md).
+- **Privacy & secret exclusion:** Exports never include GPS coordinates, photo metadata (kept private in `delivery_location_evidence`), full carrier tracking numbers (encrypted at rest per migration `018`), contact details, or secrets. See [`PRIVACY_DATA_MAP.md`](PRIVACY_DATA_MAP.md).
 
 ---
 

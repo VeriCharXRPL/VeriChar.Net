@@ -12,13 +12,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 const Vault = require('../src/keyVault');
 const kitLib = require('../src/releaseKit');
 const partyKeys = require('../src/partyKeys');
 const { validateFulfillment } = require('../src/condition');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const read = (f) => fs.readFileSync(repoFile(f), 'utf8');
 const inlineScript = (html, id) => {
   const m = html.match(new RegExp('<script id="' + id + '">([\\s\\S]*?)</script>'));
   assert.ok(m, id);

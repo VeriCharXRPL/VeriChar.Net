@@ -10,9 +10,10 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { repoFile } = require('./helpers/repoFile');
 
 const ROOT = path.join(__dirname, '..', '..');
-const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const read = (file) => fs.readFileSync(repoFile(file), 'utf8');
 
 describe('privacy, terms, 404 and favicon', () => {
   for (const [file, heading] of [['privacy.html', 'Privacy Policy'], ['terms.html', 'Terms of Use']]) {
@@ -79,7 +80,7 @@ describe('privacy, terms, 404 and favicon', () => {
     fs.mkdirSync(path.join(repo, 'scripts'), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'scripts', 'publish-static-site.sh'), path.join(repo, 'scripts', 'publish-static-site.sh'));
     for (const f of fs.readdirSync(ROOT)) {
-      const src = path.join(ROOT, f);
+      const src = repoFile(f);
       if (['.git', 'backend', 'scripts', 'node_modules', 'site-publish'].includes(f)) continue;
       fs.cpSync(src, path.join(repo, f), { recursive: true });
     }
