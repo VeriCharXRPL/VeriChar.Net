@@ -55,6 +55,8 @@ const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
 const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE, buildReleaseKitBackup, backupFilenameForCondition } = require('./releaseKit');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
+const { shipmentCutoffStatus } = require('./deliveryConfirmation');
+const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
 
@@ -63,6 +65,7 @@ const ROUTES = {
   start: new RegExp(`^/v1/donor/needs/(${UUID})/gifts$`, 'i'),
   finish: new RegExp(`^/v1/donor/gifts/(${UUID})/finish$`, 'i'),
   refundXaman: new RegExp(`^/v1/donor/escrows/(${UUID})/refund-xaman$`, 'i'),
+  rollover: new RegExp(`^/v1/donor/gifts/(${UUID})/rollover$`, 'i'),
   releaseKit: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})$/,
   releaseKitBackup: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})\/backup$/,
   charityHalf: /^\/v1\/custody\/release-kits\/([0-9A-Fa-f]{78})\/charity-half$/,
@@ -70,6 +73,7 @@ const ROUTES = {
   keyRequestFinish: new RegExp(`^/v1/custody/release-key-requests/(${UUID})/finish$`, 'i'),
 };
 const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares'];
+const ROLLOVER_FIELDS = ['method', 'account', 'condition', 'newCancelAfter', 'sealedEnvelope', 'oracleShares'];
 const KEY_FIELDS = ['role', 'publicKeyJwk', 'mlKemPublicKey', 'keyProtection', 'publicKey', 'signature'];
 const HALF_FIELDS = ['half', 'publicKey', 'signature'];
 // From the charity portal (charity wallet sign-in, Bearer session): the charity's device-bound
@@ -249,6 +253,38 @@ function createDonorRoutes({
     });
   }
 
+  /**
+   * Read the latest validated on-ledger XLS-70 credential state for a recipient (never pinned
+   * to an old creation ledger index, so routine renewal never causes false blocks).
+   */
+  async function readRecipientCredentialState(address) {
+    if (!ledger) return null;
+    if (typeof ledger.readRecipientCredential === 'function') {
+      const state = await ledger.readRecipientCredential(address);
+      if (!state) return null;
+      return {
+        exists: state.exists !== false,
+        accepted: Boolean(state.accepted),
+        expiration: state.expiration ?? null,
+        closeTime: Number.isInteger(state.closeTime) ? state.closeTime : null,
+      };
+    }
+    if (typeof ledger.readRecipientCredentialExpiration === 'function') {
+      const raw = await ledger.readRecipientCredentialExpiration(address);
+      if (raw === null || raw === undefined) return null;
+      if (typeof raw === 'object') {
+        return {
+          exists: raw.exists !== false,
+          accepted: raw.accepted !== undefined ? Boolean(raw.accepted) : undefined,
+          expiration: raw.expiration ?? null,
+          closeTime: Number.isInteger(raw.closeTime) ? raw.closeTime : null,
+        };
+      }
+      return { exists: true, accepted: undefined, expiration: raw, closeTime: null };
+    }
+    return null;
+  }
+
   async function handleStart(request, response, needId) {
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
@@ -306,26 +342,34 @@ function createDonorRoutes({
       }
     }
     const need = loaded.need;
-    const cancelAfter = xrpl.unixTimeToRippleTime(nowMs) + need.cancelAfterDays * 86400;
-    if (ledger && typeof ledger.readRecipientCredentialExpiration === 'function') {
-      const credExp = await ledger.readRecipientCredentialExpiration(need.vendorAddress);
-      if (credExp !== null && credExp !== undefined) {
-        try {
-          assertCancelAfterWithinCredentialExpiration({
-            cancelAfter,
-            credentialExpiration: credExp,
-            bufferSeconds: DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
-            nowRipple: xrpl.unixTimeToRippleTime(nowMs),
-          });
-        } catch (err) {
-          return sendJson(response, 409, {
-            error: err.code || 'cancel_after_exceeds_credential_expiration',
-            cancelAfter,
-            credentialExpiration: credExp,
-            maxAllowedCancelAfter: err.maxAllowedCancelAfter ?? null,
-          });
-        }
-      }
+    const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+    const cancelAfter = nowRipple + need.cancelAfterDays * 86400;
+    const credState = await readRecipientCredentialState(need.vendorAddress);
+    if (credState && credState.exists === false) {
+      recordProtocolCounter('credential_not_accepted');
+      return sendJson(response, 409, { error: 'credential_not_accepted' });
+    }
+    try {
+      assertCancelAfterWithinCredentialExpiration({
+        cancelAfter,
+        credentialExpiration: credState ? credState.expiration : null,
+        credentialAccepted: credState ? credState.accepted : undefined,
+        bufferSeconds: DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+        nowRipple: credState && Number.isInteger(credState.closeTime) ? credState.closeTime : nowRipple,
+        enforceMinShippableWindow: true,
+      });
+    } catch (err) {
+      if (err.code === 'credential_window_too_short') recordProtocolCounter('credential_window_too_short');
+      if (err.code === 'credential_not_accepted') recordProtocolCounter('credential_not_accepted');
+      return sendJson(response, 409, {
+        error: err.code || 'cancel_after_exceeds_credential_expiration',
+        cancelAfter,
+        credentialExpiration: credState ? credState.expiration : null,
+        maxAllowedCancelAfter: err.maxAllowedCancelAfter ?? null,
+        minCancelAfter: err.minCancelAfter ?? null,
+        ...(err.remainingSeconds !== undefined ? { remainingSeconds: err.remainingSeconds } : {}),
+        ...(err.requiredSeconds !== undefined ? { requiredSeconds: err.requiredSeconds } : {}),
+      });
     }
     const holdSeconds = method === 'manual' ? MANUAL_RESERVATION_SECONDS : gifts.RESERVATION_SECONDS;
     const started = await donorStore.startRequest({
@@ -843,9 +887,166 @@ function createDonorRoutes({
     return sendJson(response, saved.existing ? 200 : 201, { network: NETWORK, release: { state: 'ready' }, releaseKit: `/v1/custody/release-kits/${kit.condition}` });
   }
 
+  /**
+   * Zero-custody pre-expiry escrow rollover: prepares an unsigned replacement EscrowCreate
+   * with an extended CancelAfter before the original escrow expires. Never holds funds or
+   * signs for the donor.
+   */
+  async function handleRollover(request, response, id) {
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    if (Object.keys(body).some((k) => !ROLLOVER_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    const { method, newCancelAfter } = body;
+    const account = body.account === undefined || body.account === '' ? null : body.account;
+    if (!['xaman', 'manual'].includes(method)) return sendJson(response, 400, { error: 'invalid_method' });
+    if (account !== null && (typeof account !== 'string' || !xrpl.isValidClassicAddress(account))) return sendJson(response, 400, { error: 'invalid_account' });
+    if (method === 'xaman' && !xamanClient) return sendJson(response, 503, { error: 'xaman_not_configured' });
+    const condition = typeof body.condition === 'string' ? body.condition.toUpperCase() : '';
+    if (!CONDITION_RE.test(condition)) return sendJson(response, 400, { error: 'invalid_condition' });
+    if (!Number.isInteger(newCancelAfter)) return sendJson(response, 400, { error: 'invalid_cancel_after' });
+
+    const nowMs = now();
+    const originalGift = await donorStore.getRequest(id);
+    const escrow = originalGift && originalGift.escrowId
+      ? await deliveryStore.getEscrow(originalGift.escrowId)
+      : await deliveryStore.getEscrow(id);
+    if (!escrow) return sendJson(response, 404, { error: 'escrow_not_found' });
+
+    const loaded = await loadNeed(escrow.needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    const need = loaded.need;
+    const keys = await donorStore.getReleaseKeys(need.id);
+    const paused = pausedReason(keys);
+    if (paused) return sendJson(response, 409, { error: paused });
+    let charityAddress = null;
+    try { charityAddress = charityWallet(loaded.charity); } catch { charityAddress = null; }
+    const walletProblem = charityWalletReason(keys, charityAddress);
+    if (walletProblem) return sendJson(response, 409, { error: walletProblem });
+
+    let kitError;
+    try {
+      kitError = await checkReleaseKitShape({ sealedEnvelope: body.sealedEnvelope, oracleShares: body.oracleShares }, {
+        condition, needId: need.id, destination: need.vendorAddress, destinationTag: need.destinationTag, amountDrops: String(need.totalDrops),
+      }, keys, { requirePostQuantum });
+    } catch {
+      kitError = 'release_kit_wrong_gift';
+    }
+    if (kitError) return sendJson(response, 400, { error: kitError });
+
+    if (!(await screen(response, { vendorAddress: need.vendorAddress, vendorName: need.vendorName, donorAccount: account || escrow.owner }))) return undefined;
+
+    let lastLedgerSequence = null;
+    if (method === 'manual') {
+      if (!ledgerAllowed(response)) return undefined;
+      try {
+        lastLedgerSequence = (await ledger.validatedLedgerIndex()) + gifts.MANUAL_LEDGER_WINDOW;
+      } catch {
+        return sendJson(response, 502, { error: 'testnet_unavailable' });
+      }
+    }
+
+    const credState = await readRecipientCredentialState(need.vendorAddress);
+    if (credState && credState.exists === false) {
+      recordProtocolCounter('credential_not_accepted');
+      return sendJson(response, 409, { error: 'credential_not_accepted' });
+    }
+
+    let built;
+    try {
+      built = gifts.buildDonorEscrowRollover({
+        escrow,
+        need,
+        condition,
+        newCancelAfter,
+        account,
+        nowMs: credState && Number.isInteger(credState.closeTime) ? xrpl.rippleTimeToUnixTime(credState.closeTime) : nowMs,
+        lastLedgerSequence,
+        credentialExpiration: credState ? credState.expiration : null,
+        credentialAccepted: credState ? credState.accepted : undefined,
+        credentialExpiryBufferSeconds: DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+      });
+    } catch (err) {
+      if (err.code === 'credential_window_too_short') recordProtocolCounter('credential_window_too_short');
+      if (err.code === 'credential_not_accepted') recordProtocolCounter('credential_not_accepted');
+      const status = ['invalid_condition', 'invalid_account', 'invalid_cancel_after'].includes(err.code) ? 400 : 409;
+      return sendJson(response, status, {
+        error: err.code || 'rollover_rejected',
+        ...(err.remainingSeconds !== undefined ? { remainingSeconds: err.remainingSeconds } : {}),
+        ...(err.requiredSeconds !== undefined ? { requiredSeconds: err.requiredSeconds } : {}),
+        ...(err.minCancelAfter !== undefined ? { minCancelAfter: err.minCancelAfter } : {}),
+        ...(err.maxAllowedCancelAfter !== undefined ? { maxAllowedCancelAfter: err.maxAllowedCancelAfter } : {}),
+      });
+    }
+
+    const holdSeconds = method === 'manual' ? MANUAL_RESERVATION_SECONDS : gifts.RESERVATION_SECONDS;
+    const started = await donorStore.startRequest({
+      id: randomUUID(),
+      needId: need.id,
+      condition,
+      sealedEnvelope: body.sealedEnvelope,
+      oracleShares: body.oracleShares,
+      destination: need.vendorAddress,
+      destinationTag: need.destinationTag,
+      amountDrops: String(need.totalDrops),
+      cancelAfter: newCancelAfter,
+      method,
+      donorAccount: account || escrow.owner || null,
+      lastLedgerSequence,
+      expiresAt: nowMs + holdSeconds * 1000,
+    }, nowMs);
+    if (started.conflict) return sendJson(response, 409, { error: started.conflict });
+
+    await deliveryStore.logNeedEvent(need.id, 'escrow_rollover_prepared', account || escrow.owner || 'donor', 'donor', {
+      rolledOverFromEscrowId: escrow.id,
+      replacementGiftId: started.id,
+      previousCancelAfter: escrow.cancelAfter,
+      newCancelAfter,
+      rolloverStatus: 'prepared',
+    }, nowMs);
+
+    const out = {
+      network: NETWORK,
+      rollover: {
+        ...built.rollover,
+        replacementGiftId: started.id,
+      },
+      gift: {
+        id: started.id,
+        method,
+        needId: need.id,
+        destinationTag: need.destinationTag,
+        heldUntil: started.expiresAt,
+        condition: started.condition,
+        rolledOverFromEscrowId: escrow.id,
+      },
+      releaseKit: {
+        url: `/v1/custody/release-kits/${started.condition}`,
+        backupUrl: `/v1/custody/release-kits/${started.condition}/backup`,
+        keys: { vendor: keys.vendor.keyId, charity: keys.charity.keyId },
+      },
+      unsignedTx: built.unsignedTx,
+      labels: LABELS,
+    };
+    if (method === 'xaman') {
+      try {
+        const created = await xamanClient.createPayload(gifts.xamanTxPayloadBody(built.unsignedTx, {
+          returnUrl: returnUrl({ gift: started.id }),
+          instruction: `Extend gift escrow for ${need.quantity} × ${need.item} (XRPL Testnet). Replacement escrow for ${need.vendorName}, tag ${need.destinationTag}.`.slice(0, 280),
+          kind: 'donor_escrow_rollover',
+        }));
+        await donorStore.setPayload(started.id, created.uuid);
+        out.xaman = { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl };
+      } catch {
+        return sendJson(response, 503, { error: 'xaman_unavailable' });
+      }
+    }
+    return sendJson(response, 201, out);
+  }
+
   /** The vendor's linked gifts and where each stands; what the auto-release engine polls. */
   async function handleReleaseQueue(response, vendor) {
     if (typeof vendor !== 'string' || !xrpl.isValidClassicAddress(vendor)) return sendJson(response, 400, { error: 'invalid_vendor' });
+    const nowMs = now();
     const kits = await donorStore.listLinkedKitsForDestination(vendor);
     const gifts = [];
     const needs = new Map();
@@ -855,9 +1056,14 @@ function createDonorRoutes({
       // M6: the need's stored dollar invoice total (null when none was entered: never converted from XRP),
       // next to its on-chain XRP total, so the vendor's order rows show dollars and reveal XRP on hover / tap.
       const view = need ? presentNeed(need) : null;
-      gifts.push({ ...kitView(kit, await releaseStateFor(kit)), need: view ? { id: view.id, amountUsd: view.amountUsd, totalXrp: view.totalXrp, currency: view.currency } : null });
+      const cutoff = Number.isInteger(kit.cancelAfter) ? shipmentCutoffStatus(kit.cancelAfter, nowMs) : null;
+      gifts.push({
+        ...kitView(kit, await releaseStateFor(kit)),
+        shipmentCutoff: cutoff,
+        need: view ? { id: view.id, amountUsd: view.amountUsd, totalXrp: view.totalXrp, currency: view.currency } : null,
+      });
     }
-    return sendJson(response, 200, { network: NETWORK, vendor, gifts });
+    return sendJson(response, 200, { network: NETWORK, serverNowRipple: xrpl.unixTimeToRippleTime(nowMs), vendor, gifts });
   }
 
   return async function handleDonor(request, response, url) {
@@ -901,7 +1107,7 @@ function createDonorRoutes({
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleMyGifts(response, url.searchParams.get('account')), true;
       }
-      for (const [re, handler] of [[ROUTES.start, handleStart], [ROUTES.finish, handleFinish], [ROUTES.refundXaman, handleRefundXaman]]) {
+      for (const [re, handler] of [[ROUTES.start, handleStart], [ROUTES.finish, handleFinish], [ROUTES.refundXaman, handleRefundXaman], [ROUTES.rollover, handleRollover]]) {
         const m = re.exec(path);
         if (!m) continue;
         if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;

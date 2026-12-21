@@ -220,7 +220,7 @@ function sameAsset(a, b) {
 const ESCROW_INPUT_FIELDS = new Set([
   'account', 'destination', 'destinationTag', 'amountDrops', 'condition', 'cancelAfter',
   'finishAfter', 'memo', 'identifier', 'instruction', 'returnUrl', 'expireMinutes', 'nowMs',
-  'controlledAddresses', 'destinationRequirements',
+  'controlledAddresses', 'destinationRequirements', 'recipientCredentialExpiration', 'recipientCredentialAccepted', 'credentialExpiryBufferSeconds', 'enforceMinShippableWindow',
 ]);
 
 /**
@@ -267,13 +267,19 @@ function buildXamanEscrowPayload(p = {}) {
   if (cancelAfter > nowRipple + MAX_CANCEL_AFTER_SECONDS) {
     fail('invalid_cancel_after', `cancelAfter must be at most ${MAX_CANCEL_AFTER_SECONDS / 86400} days from now`);
   }
-  if (p.recipientCredentialExpiration !== undefined && p.recipientCredentialExpiration !== null) {
+  if (
+    (p.recipientCredentialExpiration !== undefined && p.recipientCredentialExpiration !== null)
+    || p.recipientCredentialAccepted !== undefined
+    || p.enforceMinShippableWindow === true
+  ) {
     try {
       assertCancelAfterWithinCredentialExpiration({
         cancelAfter,
-        credentialExpiration: p.recipientCredentialExpiration,
+        credentialExpiration: p.recipientCredentialExpiration ?? null,
+        credentialAccepted: p.recipientCredentialAccepted,
         bufferSeconds: p.credentialExpiryBufferSeconds ?? DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
         nowRipple,
+        enforceMinShippableWindow: p.enforceMinShippableWindow !== false,
       });
     } catch (err) {
       fail(err.code || 'cancel_after_exceeds_credential_expiration', err.message);

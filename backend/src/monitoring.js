@@ -571,7 +571,35 @@ function buildAlertPayload(snapshot = {}) {
   return payload;
 }
 
+
+// Non-sensitive operational telemetry counters (event counts only; never stores addresses, EINs, or secrets).
+const PROTOCOL_COUNTER_KEYS = Object.freeze([
+  'credential_window_too_short',
+  'credential_not_accepted',
+  'shipping_cutoff_reached',
+]);
+const protocolCounters = Object.fromEntries(PROTOCOL_COUNTER_KEYS.map((k) => [k, 0]));
+
+function recordProtocolCounter(name) {
+  if (Object.prototype.hasOwnProperty.call(protocolCounters, name)) {
+    protocolCounters[name] += 1;
+    return protocolCounters[name];
+  }
+  return 0;
+}
+
+function getProtocolCounters() {
+  return { ...protocolCounters };
+}
+
+function resetProtocolCounters() {
+  for (const k of PROTOCOL_COUNTER_KEYS) protocolCounters[k] = 0;
+}
+
 module.exports = {
+  recordProtocolCounter,
+  getProtocolCounters,
+  resetProtocolCounters,
   POLICY,
   RIPPLE_EPOCH_UNIX,
   LSF_DISABLE_MASTER,

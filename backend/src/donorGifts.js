@@ -31,6 +31,39 @@ const { NETWORK, NETWORK_CONFIG } = require('./config');
 const xrpl = require('xrpl');
 const { isPreimageSha256Condition } = require('./condition');
 const { buildNeedMemo } = require('./needMemo');
+const {
+  DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+  assertCancelAfterWithinCredentialExpiration,
+} = require('./credentialLifecycle');
+
+const MAX_CANCEL_AFTER_SECONDS = 365 * 24 * 60 * 60;
+const ROLLOVER_MEMO_TYPE = 'verichar/escrow-rollover';
+const toHexUtf8 = (text) => Buffer.from(text, 'utf8').toString('hex').toUpperCase();
+
+function buildRolloverMemo({ rolledOverFromEscrowId, previousCancelAfter, newCancelAfter, originalOwner = null, originalSequence = null }) {
+  const payload = {
+    v: 1,
+    rolledOverFromEscrowId,
+    previousCancelAfter,
+    newCancelAfter,
+    ...(originalOwner ? { originalOwner } : {}),
+    ...(Number.isInteger(originalSequence) ? { originalSequence } : {}),
+  };
+  return {
+    Memo: {
+      MemoType: toHexUtf8(ROLLOVER_MEMO_TYPE),
+      MemoFormat: toHexUtf8('application/json'),
+      MemoData: toHexUtf8(JSON.stringify(payload)),
+    },
+  };
+}
+
+function rolloverFail(code, message, extra = {}) {
+  const err = new Error(message || code);
+  err.code = code;
+  Object.assign(err, extra);
+  throw err;
+}
 
 const EXPLORER_TX = `${NETWORK_CONFIG.explorer}transactions/`;
 const RESERVATION_SECONDS = 15 * 60;
@@ -107,11 +140,133 @@ function refundPackage(escrow, nowMs = Date.now()) {
 
 const explorerTx = (hash) => (hash ? `${EXPLORER_TX}${hash}` : null);
 
+/**
+ * Zero-custody pre-expiry escrow rollover builder.
+ * Prepares an unsigned replacement XRPL EscrowCreate with an extended CancelAfter before the
+ * original escrow expires, preserving exact destination, destinationTag, and amountDrops,
+ * requiring a fresh PREIMAGE-SHA-256 condition, and enforcing both credential expiration
+ * (lsfAccepted + 24h buffer) and the minimum shippable window (72h cutoff + 24h floor).
+ * VeriChar never holds funds or signs for the donor.
+ */
+function buildDonorEscrowRollover({
+  escrow,
+  need,
+  condition,
+  newCancelAfter,
+  account = null,
+  nowMs = Date.now(),
+  lastLedgerSequence = null,
+  credentialExpiration = null,
+  credentialAccepted = undefined,
+  credentialExpiryBufferSeconds = DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+} = {}) {
+  if (!escrow || typeof escrow !== 'object') rolloverFail('escrow_not_found', 'original escrow is required');
+  if (escrow.status !== 'funded') {
+    rolloverFail('escrow_not_active', `cannot roll over an escrow in status "${escrow.status}"`, { status: escrow.status });
+  }
+  const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+  if (!Number.isInteger(escrow.cancelAfter) || nowRipple >= escrow.cancelAfter) {
+    rolloverFail('escrow_already_expired', 'original escrow has already reached or passed CancelAfter', {
+      previousCancelAfter: escrow.cancelAfter,
+      nowRipple,
+    });
+  }
+  if (!need || !xrpl.isValidClassicAddress(need.vendorAddress)) {
+    rolloverFail('invalid_need', 'need has no valid vendor address');
+  }
+  if (
+    need.vendorAddress !== escrow.destination
+    || Number(need.destinationTag) !== Number(escrow.destinationTag)
+    || String(need.totalDrops) !== String(escrow.amountDrops)
+  ) {
+    rolloverFail('rollover_terms_mismatch', 'replacement escrow must keep exact destination, destinationTag, and amountDrops');
+  }
+  if (!isPreimageSha256Condition(condition)) {
+    rolloverFail('invalid_condition', 'condition must be a canonical PREIMAGE-SHA-256 condition');
+  }
+  const upperCondition = condition.toUpperCase();
+  if (typeof escrow.condition === 'string' && upperCondition === escrow.condition.toUpperCase()) {
+    rolloverFail('rollover_condition_reuse_forbidden', 'replacement escrow must use a fresh PREIMAGE-SHA-256 condition');
+  }
+  if (account !== null) {
+    if (!xrpl.isValidClassicAddress(account) || account === escrow.destination) {
+      rolloverFail('invalid_account', 'invalid donor account');
+    }
+    if (escrow.owner && account !== escrow.owner) {
+      rolloverFail('rollover_owner_mismatch', 'replacement escrow account must match the original escrow owner');
+    }
+  }
+  if (!Number.isInteger(newCancelAfter) || newCancelAfter <= escrow.cancelAfter) {
+    rolloverFail('rollover_cancel_after_not_extended', 'newCancelAfter must be strictly later than the original escrow CancelAfter', {
+      previousCancelAfter: escrow.cancelAfter,
+      newCancelAfter,
+    });
+  }
+  if (newCancelAfter > nowRipple + MAX_CANCEL_AFTER_SECONDS) {
+    rolloverFail('invalid_cancel_after', `newCancelAfter must be at most ${MAX_CANCEL_AFTER_SECONDS / 86400} days from now`);
+  }
+
+  // Enforce lsfAccepted, 24h credential buffer, 120h minimum credential window, and 96h shippable floor.
+  assertCancelAfterWithinCredentialExpiration({
+    cancelAfter: newCancelAfter,
+    credentialExpiration,
+    credentialAccepted,
+    bufferSeconds: credentialExpiryBufferSeconds,
+    nowRipple,
+    enforceMinShippableWindow: true,
+  });
+
+  const tx = {
+    TransactionType: 'EscrowCreate',
+    ...(account ? { Account: account } : {}),
+    Destination: escrow.destination,
+    DestinationTag: Number(escrow.destinationTag),
+    Amount: String(escrow.amountDrops),
+    Condition: upperCondition,
+    CancelAfter: newCancelAfter,
+    Memos: [
+      buildNeedMemo(need.id),
+      buildRolloverMemo({
+        rolledOverFromEscrowId: escrow.id,
+        previousCancelAfter: escrow.cancelAfter,
+        newCancelAfter,
+        originalOwner: escrow.owner || null,
+        originalSequence: Number.isInteger(escrow.sequence) ? escrow.sequence : null,
+      }),
+    ],
+  };
+  if (lastLedgerSequence !== null) {
+    if (!Number.isInteger(lastLedgerSequence) || lastLedgerSequence < 1) rolloverFail('invalid_last_ledger_sequence', 'invalid LastLedgerSequence');
+    tx.LastLedgerSequence = lastLedgerSequence;
+  }
+  xrpl.validate({ ...tx, Account: tx.Account || 'rrrrrrrrrrrrrrrrrrrrBZbvji' });
+
+  return {
+    unsignedTx: tx,
+    rollover: {
+      rolledOverFromEscrowId: escrow.id,
+      previousCancelAfter: escrow.cancelAfter,
+      newCancelAfter,
+      destination: escrow.destination,
+      destinationTag: Number(escrow.destinationTag),
+      amountDrops: String(escrow.amountDrops),
+      condition: upperCondition,
+      rolloverStatus: 'prepared',
+      custody: 'none',
+      signedByVeriChar: false,
+    },
+  };
+}
+
 module.exports = {
   RESERVATION_SECONDS,
   MANUAL_LEDGER_WINDOW,
   XAMAN_EXPIRE_MINUTES,
+  MAX_CANCEL_AFTER_SECONDS,
+  ROLLOVER_MEMO_TYPE,
   buildDonorEscrowCreate,
+  buildRolloverMemo,
+  buildDonorEscrowRollover,
   xamanTxPayloadBody,
   refundPackage,
   explorerTx,

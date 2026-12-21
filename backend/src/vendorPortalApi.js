@@ -39,6 +39,7 @@ const shipping = require('./shippingTracking');
 const delivery = require('./deliveryConfirmation');
 const vendorProfile = require('./vendorProfile');
 const { summarizeVendor } = require('./vendorAnalytics');
+const { recordProtocolCounter } = require('./monitoring');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
@@ -149,11 +150,29 @@ function createVendorPortalRoutes({
     if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
     const address = await vendorAddress(request, response);
     if (!address) return undefined;
+    const nowMs = now();
     const escrows = await deliveryStore.listEscrowsByDestination(address, { limit: VENDOR_SCAN_LIMIT });
+    const escrowById = new Map(escrows.map((e) => [e.id, e]));
     const shipments = await vendorStore.listShipmentsForEscrows(escrows.map((e) => e.id));
+    const escrowCutoffs = {};
+    for (const e of escrows) {
+      if (e.status === 'funded' && Number.isInteger(e.cancelAfter)) {
+        escrowCutoffs[e.id] = delivery.shipmentCutoffStatus(e.cancelAfter, nowMs);
+      }
+    }
     return sendJson(response, 200, {
       network: NETWORK,
-      shipments: shipments.filter((s) => s.vendorAddress === address).map(shipping.presentShipmentForVendor),
+      serverNowRipple: delivery.shipmentCutoffStatus(0, nowMs).serverNowRipple,
+      shipments: shipments
+        .filter((s) => s.vendorAddress === address)
+        .map((s) => {
+          const presented = shipping.presentShipmentForVendor(s);
+          const esc = escrowById.get(s.escrowId);
+          return esc && Number.isInteger(esc.cancelAfter)
+            ? { ...presented, shipmentCutoff: delivery.shipmentCutoffStatus(esc.cancelAfter, nowMs) }
+            : presented;
+        }),
+      escrowCutoffs,
       carriers: shipping.CARRIERS.map((c) => ({ code: c, label: shipping.CARRIER_LABELS[c] })),
       labels: LABELS,
     });
@@ -179,10 +198,14 @@ function createVendorPortalRoutes({
     const nowMs = now();
     const cutoff = delivery.shipmentCutoffStatus(escrow.cancelAfter, nowMs);
     if (cutoff.blocked) {
+      recordProtocolCounter('shipping_cutoff_reached');
       return sendJson(response, 409, {
         error: 'shipment_window_too_close',
         remainingSeconds: cutoff.remainingSeconds,
         cutoffSeconds: cutoff.cutoffSeconds,
+        shippingCutoffRemainingSec: cutoff.shippingCutoffRemainingSec,
+        shipBySecondsRemaining: cutoff.shipBySecondsRemaining,
+        serverNowRipple: cutoff.serverNowRipple,
       });
     }
     const result = await vendorStore.attachShipment({ escrowId: escrow.id, needId: escrow.needId, vendorAddress: address, ...tracking }, nowMs);
@@ -190,7 +213,7 @@ function createVendorPortalRoutes({
       return sendJson(response, 409, { error: 'tracking_number_in_use', message: 'That carrier tracking number is already attached to another gift.' });
     }
     if (result.conflict) return sendJson(response, 409, { error: result.conflict });
-    return sendJson(response, 201, { network: NETWORK, shipment: shipping.presentShipmentForVendor(result.shipment), labels: LABELS });
+    return sendJson(response, 201, { network: NETWORK, shipment: shipping.presentShipmentForVendor(result.shipment), shipmentCutoff: cutoff, labels: LABELS });
   }
 
   async function applyCarrierUpdate(response, escrowId, report, source) {

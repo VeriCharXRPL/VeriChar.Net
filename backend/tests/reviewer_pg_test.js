@@ -339,7 +339,7 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
       const buf = makeZip([[name.replace(/\.ZIP$/, '.CSV'), body]], { corruptCrc: corrupt });
       return { status: 200, url, headers: { get: () => null }, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) };
     };
-    const sync = (now = Date.now) => syncRegistryDatasets({ pool, datasets: ['sam_exclusions'], trigger: 'test', fetchImpl, now, sam: { apiKey: KEY } });
+    const sync = (now = Date.now, opts = {}) => syncRegistryDatasets({ pool, datasets: ['sam_exclusions'], trigger: 'test', fetchImpl, now, sam: { apiKey: KEY }, ...opts });
     const gateAt = (nowMs) => createScreeningGate({
       getStatus: () => getRegistryStatus(pool, nowMs),
       screenAddresses: async () => ({ loaded: true, hits: [] }),
@@ -426,7 +426,7 @@ describe('reviewer workflow and registry datasets on Postgres', { skip: !URL_ENV
 
     it('a newer extract replaces the old one completely', async () => {
       body = csv(['"Firm","Other Excluded Corp","","","","","","","Ineligible","","Active"']);
-      const r = await sync();
+      const r = await sync(Date.now, { allowLargeDrop: true });
       body = FIRST;
       assert.equal(r.results[0].status, 'success');
       assert.equal((await lookup.screenSamExclusions({ names: ['Debarred Supply LLC'] })).nameHits.length, 0);

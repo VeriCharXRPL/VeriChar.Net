@@ -451,7 +451,7 @@ describe('registry loads on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
 
   it('EO BMF: a refresh replaces rows that are no longer in the IRS files', async () => {
     const files = { 1: regionCsv(1, 3), 2: regionCsv(2, 3), 3: regionCsv(3, 3), 4: regionCsv(4, 3) };
-    const result = await syncEoBmfRegistry({ pool, fetchImpl: eoFetch(files) });
+    const result = await syncEoBmfRegistry({ pool, fetchImpl: eoFetch(files), allowLargeDrop: true });
     assert.equal(result.recordCount, 12);
     assert.equal((await eoSnapshot()).length, 12);
   });
@@ -485,7 +485,7 @@ describe('registry loads on Postgres', { skip: !URL_ENV && 'set CHARITY_PORTAL_T
     assert.equal(await status(8_999), 'SO');
 
     const second = await syncRegistryDatasets({
-      pool, datasets: ['pub78'], trigger: 'test', fetchImpl: pipeFetch([pub78Line(1, 'PC'), pub78Line(42, 'PC')].join('\n'), ''), logError: () => {},
+      pool, datasets: ['pub78'], trigger: 'test', fetchImpl: pipeFetch([pub78Line(1, 'PC'), pub78Line(42, 'PC')].join('\n'), ''), logError: () => {}, allowLargeDrop: true,
     });
     assert.equal(second.results[0].recordCount, 2);
     assert.equal((await pool.query('SELECT COUNT(*)::int AS n FROM irs_pub78_records')).rows[0].n, 2);
