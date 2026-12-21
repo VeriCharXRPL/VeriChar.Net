@@ -56,6 +56,8 @@ const gifts = require('./donorGifts');
 const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE, buildReleaseKitBackup, backupFilenameForCondition } = require('./releaseKit');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
 const { shipmentCutoffStatus } = require('./deliveryConfirmation');
+const { shippingSnapshotOf } = require('./shippingTiers');
+
 const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
@@ -344,6 +346,8 @@ function createDonorRoutes({
     const need = loaded.need;
     const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
     const cancelAfter = nowRipple + need.cancelAfterDays * 86400;
+    // Shipping tier snapshot: the need's tier and resolved cutoff at the moment the donor starts the gift.
+    const shipping = shippingSnapshotOf(need);
     const credState = await readRecipientCredentialState(need.vendorAddress);
     if (credState && credState.exists === false) {
       recordProtocolCounter('credential_not_accepted');
@@ -356,6 +360,7 @@ function createDonorRoutes({
         credentialAccepted: credState ? credState.accepted : undefined,
         bufferSeconds: DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
         nowRipple: credState && Number.isInteger(credState.closeTime) ? credState.closeTime : nowRipple,
+        shipmentCutoffSeconds: shipping.shippingCutoffSeconds,
         enforceMinShippableWindow: true,
       });
     } catch (err) {
@@ -386,6 +391,8 @@ function createDonorRoutes({
       donorAccount: account,
       lastLedgerSequence,
       expiresAt: nowMs + holdSeconds * 1000,
+      shippingTier: shipping.shippingTier,
+      shippingCutoffSeconds: shipping.shippingCutoffSeconds,
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
     const tx = gifts.buildDonorEscrowCreate({ need, condition: started.condition, account, nowMs, lastLedgerSequence });
@@ -469,7 +476,13 @@ function createDonorRoutes({
     if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
-    const linked = await linkFromLedger(loaded, created.owner, created.sequence, { condition: reqRecord.condition });
+    const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
+      condition: reqRecord.condition,
+      // The escrow keeps the shipping snapshot taken when this gift (or rollover) was started.
+      shipping: reqRecord.shippingTier && Number.isInteger(reqRecord.shippingCutoffSeconds)
+        ? { shippingTier: reqRecord.shippingTier, shippingCutoffSeconds: reqRecord.shippingCutoffSeconds }
+        : shippingSnapshotOf(loaded.need),
+    });
     if (linked.status !== 201) {
       // escrow_not_found: already finished or cancelled, or the hash is not this gift.
       return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
@@ -489,7 +502,7 @@ function createDonorRoutes({
     const escrows = await deliveryStore.listEscrowsByOwner(account);
     const needIds = [...new Set(escrows.map((e) => e.needId))];
     const needs = (await Promise.all(needIds.map((id) => portalStore.getNeed(id)))).filter(Boolean);
-    const byNeed = await giftsFor(needs, nowMs, { includeRelease: false });
+    const byNeed = await giftsFor(needs, nowMs, { includeRelease: false, includeTransit: true });
     const out = [];
     for (const need of needs) {
       const charity = await resolveCharity(need.applicationId);
@@ -499,6 +512,11 @@ function createDonorRoutes({
           need: donorNeedView(need, { id: need.applicationId, name: (charity && charity.public_name) || '' }, nowMs),
           escrow: g.view.escrow,
           proofStatus: g.proof ? g.proof.status : null,
+          shippingTier: g.view.shippingTier,
+          shippingCutoffSeconds: g.view.shippingCutoffSeconds,
+          shipmentStatus: g.view.shipmentStatus,
+          delay: g.view.delay,
+          rolloverPrompt: g.view.rolloverPrompt,
           timeline: g.view.timeline,
           refund: gifts.refundPackage(g.escrow, nowMs),
         });
@@ -950,6 +968,8 @@ function createDonorRoutes({
       recordProtocolCounter('credential_not_accepted');
       return sendJson(response, 409, { error: 'credential_not_accepted' });
     }
+    // The replacement keeps the original escrow's shipping tier snapshot.
+    const shipping = shippingSnapshotOf(escrow);
 
     let built;
     try {
@@ -993,6 +1013,8 @@ function createDonorRoutes({
       donorAccount: account || escrow.owner || null,
       lastLedgerSequence,
       expiresAt: nowMs + holdSeconds * 1000,
+      shippingTier: shipping.shippingTier,
+      shippingCutoffSeconds: shipping.shippingCutoffSeconds,
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
 
@@ -1056,7 +1078,10 @@ function createDonorRoutes({
       // M6: the need's stored dollar invoice total (null when none was entered: never converted from XRP),
       // next to its on-chain XRP total, so the vendor's order rows show dollars and reveal XRP on hover / tap.
       const view = need ? presentNeed(need) : null;
-      const cutoff = Number.isInteger(kit.cancelAfter) ? shipmentCutoffStatus(kit.cancelAfter, nowMs) : null;
+      const shipping = shippingSnapshotOf(kit);
+      const cutoff = Number.isInteger(kit.cancelAfter)
+        ? { ...shipmentCutoffStatus(kit.cancelAfter, nowMs, shipping.shippingCutoffSeconds), shippingTier: shipping.shippingTier }
+        : null;
       gifts.push({
         ...kitView(kit, await releaseStateFor(kit)),
         shipmentCutoff: cutoff,

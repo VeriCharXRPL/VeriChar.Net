@@ -52,6 +52,9 @@ function requestFromRow(r) {
     expiresAt: iso(r.expires_at),
     linkedAt: iso(r.linked_at),
     conditionSource: r.condition_source,
+    // Shipping tier snapshot taken when the donor started the gift (migration 028); null -> domestic_express.
+    shippingTier: r.shipping_tier || null,
+    shippingCutoffSeconds: r.shipping_cutoff_seconds == null ? null : Number(r.shipping_cutoff_seconds),
   };
 }
 
@@ -74,6 +77,8 @@ function kitFromRow(r) {
     charityHalf: r.charity_half || null,
     charityHalfStatement: r.charity_half_statement || null,
     charityHalfAt: iso(r.charity_half_at),
+    shippingTier: r.shipping_tier || null,
+    shippingCutoffSeconds: r.shipping_cutoff_seconds == null ? null : Number(r.shipping_cutoff_seconds),
   };
 }
 
@@ -105,6 +110,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     destinationTag: r.destinationTag, amountDrops: String(r.amountDrops), cancelAfter: r.cancelAfter, status: r.status, escrowId: r.escrowId,
     createTxHash: r.createTxHash, createdAt: r.createdAt, sealedEnvelope: r.sealedEnvelope, oracleShares: r.oracleShares,
     charityHalf: r.charityHalf || null, charityHalfStatement: r.charityHalfStatement || null, charityHalfAt: r.charityHalfAt || null,
+    shippingTier: r.shippingTier || null, shippingCutoffSeconds: r.shippingCutoffSeconds ?? null,
   });
   const keysFor = (needId) => ({ vendor: clone(keys.get(`${needId}:vendor`) || null), charity: clone(keys.get(`${needId}:charity`) || null) });
   return {
@@ -251,12 +257,12 @@ function createPgDonorStore({ pool } = {}) {
           const { rows } = await client.query(
             `INSERT INTO donor_gift_requests (id, need_id, condition, condition_source, sealed_envelope, oracle_shares,
                destination, destination_tag, amount_drops, cancel_after, method, donor_account, status, created_at, expires_at,
-               last_ledger_sequence)
-             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14)
+               last_ledger_sequence, shipping_tier, shipping_cutoff_seconds)
+             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14, $15, $16)
              RETURNING *`,
             [record.id, record.needId, record.condition, JSON.stringify(record.sealedEnvelope), JSON.stringify(record.oracleShares),
               record.destination, record.destinationTag, record.amountDrops, record.cancelAfter,
-              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null]
+              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null, record.shippingTier ?? null, record.shippingCutoffSeconds ?? null]
           );
           return requestFromRow(rows[0]);
         });

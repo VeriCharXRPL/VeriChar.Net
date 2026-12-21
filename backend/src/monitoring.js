@@ -577,6 +577,8 @@ const PROTOCOL_COUNTER_KEYS = Object.freeze([
   'credential_window_too_short',
   'credential_not_accepted',
   'shipping_cutoff_reached',
+  'shipment_delayed_in_transit',
+  'rollover_prompt_triggered',
 ]);
 const protocolCounters = Object.fromEntries(PROTOCOL_COUNTER_KEYS.map((k) => [k, 0]));
 

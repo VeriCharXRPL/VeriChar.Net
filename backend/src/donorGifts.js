@@ -35,6 +35,7 @@ const {
   DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
   assertCancelAfterWithinCredentialExpiration,
 } = require('./credentialLifecycle');
+const { shippingSnapshotOf } = require('./shippingTiers');
 
 const MAX_CANCEL_AFTER_SECONDS = 365 * 24 * 60 * 60;
 const ROLLOVER_MEMO_TYPE = 'verichar/escrow-rollover';
@@ -206,13 +207,15 @@ function buildDonorEscrowRollover({
     rolloverFail('invalid_cancel_after', `newCancelAfter must be at most ${MAX_CANCEL_AFTER_SECONDS / 86400} days from now`);
   }
 
-  // Enforce lsfAccepted, 24h credential buffer, 120h minimum credential window, and 96h shippable floor.
+  // Enforce lsfAccepted, 24h credential buffer, and the minimum shippable window for the
+  // shipping tier snapshotted on the original escrow (older escrows: domestic_express, 72h + 24h).
   assertCancelAfterWithinCredentialExpiration({
     cancelAfter: newCancelAfter,
     credentialExpiration,
     credentialAccepted,
     bufferSeconds: credentialExpiryBufferSeconds,
     nowRipple,
+    shipmentCutoffSeconds: shippingSnapshotOf(escrow).shippingCutoffSeconds,
     enforceMinShippableWindow: true,
   });
 

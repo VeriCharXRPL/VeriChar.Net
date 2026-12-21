@@ -527,6 +527,8 @@ describe('5. Non-sensitive protocol telemetry counters', () => {
       credential_window_too_short: 0,
       credential_not_accepted: 0,
       shipping_cutoff_reached: 0,
+      shipment_delayed_in_transit: 0,
+      rollover_prompt_triggered: 0,
     });
   });
 });

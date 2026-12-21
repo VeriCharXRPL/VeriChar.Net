@@ -40,6 +40,9 @@ function escrowFromRow(r) {
     createLedgerIndex: r.create_ledger_index == null ? null : Number(r.create_ledger_index),
     closeLedgerIndex: r.close_ledger_index == null ? null : Number(r.close_ledger_index),
     createdOnLedgerAt: iso(r.created_on_ledger_at),
+    // Shipping tier snapshot from when the escrow was linked (migration 028); null -> domestic_express.
+    shippingTier: r.shipping_tier || null,
+    shippingCutoffSeconds: r.shipping_cutoff_seconds == null ? null : Number(r.shipping_cutoff_seconds),
   };
 }
 
@@ -296,15 +299,24 @@ function createPgDeliveryStore({ pool } = {}) {
     async linkEscrow(record, nowMs = Date.now()) {
       try {
         return await inTransaction(async (client) => {
+          const baseValues = [record.id, record.needId, record.owner, record.sequence, record.condition, record.destination,
+            record.destinationTag, record.amountDrops, record.cancelAfter, record.finishAfter, record.createTxHash, iso(nowMs),
+            record.matchMethod || 'destination_tag', Number.isInteger(record.createLedgerIndex) ? record.createLedgerIndex : null,
+            iso(record.createdOnLedgerAt)];
+          // Only write the shipping snapshot columns when a snapshot is supplied, so schemas that stop
+          // before migration 028 (upgrade tests) keep working; NULL reads as domestic_express.
+          const withShipping = record.shippingTier != null || record.shippingCutoffSeconds != null;
           const { rows } = await client.query(
-            `INSERT INTO charity_need_escrows (id, need_id, escrow_owner, escrow_sequence, condition, destination,
-               destination_tag, amount_drops, cancel_after, finish_after, create_tx_hash, linked_at, match_method,
-               create_ledger_index, created_on_ledger_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
-            [record.id, record.needId, record.owner, record.sequence, record.condition, record.destination,
-              record.destinationTag, record.amountDrops, record.cancelAfter, record.finishAfter, record.createTxHash, iso(nowMs),
-              record.matchMethod || 'destination_tag', Number.isInteger(record.createLedgerIndex) ? record.createLedgerIndex : null,
-              iso(record.createdOnLedgerAt)]
+            withShipping
+              ? `INSERT INTO charity_need_escrows (id, need_id, escrow_owner, escrow_sequence, condition, destination,
+                   destination_tag, amount_drops, cancel_after, finish_after, create_tx_hash, linked_at, match_method,
+                   create_ledger_index, created_on_ledger_at, shipping_tier, shipping_cutoff_seconds)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`
+              : `INSERT INTO charity_need_escrows (id, need_id, escrow_owner, escrow_sequence, condition, destination,
+                   destination_tag, amount_drops, cancel_after, finish_after, create_tx_hash, linked_at, match_method,
+                   create_ledger_index, created_on_ledger_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
+            withShipping ? [...baseValues, record.shippingTier ?? null, record.shippingCutoffSeconds ?? null] : baseValues
           );
           await logEvent(client, record.needId, 'escrow_linked', record.owner, 'ledger',
             { escrowId: record.id, txHash: record.createTxHash, destinationTag: record.destinationTag, matchMethod: record.matchMethod || 'destination_tag' }, nowMs);
