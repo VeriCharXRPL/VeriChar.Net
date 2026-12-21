@@ -243,26 +243,65 @@
     return ys.map((y, s) => ({ x: s + 1, y, threshold }));
   }
 
-  /** Rebuild a secret from 2-of-2 shares ({ x, y: hex }), same math as fulfillmentCustody.reconstructSecret. */
-  function combineShares(shares) {
-    if (!Array.isArray(shares) || shares.length !== 2) throw new Error('exactly two shares are required');
-    const ys = shares.map((sh) => {
-      if (!sh || sh.v !== SHARE_VERSION || sh.threshold !== 2 || !Number.isInteger(sh.x) || sh.x < 1 || sh.x > 255) throw new Error('share is malformed');
-      if (typeof sh.y !== 'string' || sh.y.length !== KEY_BYTES * 2) throw new Error('share is malformed');
-      return fromHex(sh.y);
-    });
-    if (shares[0].x === shares[1].x) throw new Error('duplicate share index');
-    const out = new Uint8Array(KEY_BYTES);
+  /**
+   * General M-of-N Shamir reconstruction over GF(256) via Lagrange interpolation at x = 0.
+   * Supports any threshold 2 <= t <= 255 and shares with y as hex string or Uint8Array.
+   */
+  function reconstructSecret(shares) {
+    if (!Array.isArray(shares) || shares.length < 2) throw new Error('at least two shares are required');
+    const seen = new Set();
+    let expectedThreshold = null;
+    let byteLen = null;
+    const ys = [];
+    const xs = [];
     try {
-      for (let j = 0; j < 2; j += 1) {
-        const m = 1 - j;
-        const basis = gfDiv(shares[m].x, shares[m].x ^ shares[j].x);
-        for (let i = 0; i < KEY_BYTES; i += 1) out[i] ^= gfMul(ys[j][i], basis);
+      for (const sh of shares) {
+        if (!sh || typeof sh !== 'object') throw new Error('share is malformed');
+        if (sh.v !== undefined && sh.v !== SHARE_VERSION) throw new Error('share is malformed');
+        if (!Number.isInteger(sh.x) || sh.x < 1 || sh.x > 255) throw new Error('share is malformed');
+        if (seen.has(sh.x)) throw new Error('duplicate share index');
+        seen.add(sh.x);
+        if (sh.threshold !== undefined) {
+          if (!Number.isInteger(sh.threshold) || sh.threshold < 2 || sh.threshold > 255) throw new Error('share is malformed');
+          if (expectedThreshold === null) expectedThreshold = sh.threshold;
+          else if (expectedThreshold !== sh.threshold) throw new Error('mismatched share threshold');
+        }
+        let yBytes;
+        if (sh.y instanceof Uint8Array) yBytes = new Uint8Array(sh.y);
+        else if (typeof sh.y === 'string' && sh.y.length > 0 && sh.y.length % 2 === 0) yBytes = fromHex(sh.y);
+        else throw new Error('share is malformed');
+        if (byteLen === null) byteLen = yBytes.length;
+        else if (yBytes.length !== byteLen) throw new Error('share is malformed');
+        xs.push(sh.x);
+        ys.push(yBytes);
+      }
+      if (expectedThreshold !== null && shares.length < expectedThreshold) {
+        throw new Error('insufficient shares for threshold ' + expectedThreshold);
+      }
+      const k = expectedThreshold !== null ? expectedThreshold : shares.length;
+      const out = new Uint8Array(byteLen);
+      for (let j = 0; j < k; j += 1) {
+        let basis = 1;
+        for (let m = 0; m < k; m += 1) {
+          if (m === j) continue;
+          basis = gfMul(basis, gfDiv(xs[m], xs[m] ^ xs[j]));
+        }
+        for (let i = 0; i < byteLen; i += 1) out[i] ^= gfMul(ys[j][i], basis);
       }
       return out;
     } finally {
       wipe(...ys);
     }
+  }
+
+  /** Rebuild a secret from 2-of-2 shares ({ x, y: hex }), same math as fulfillmentCustody.reconstructSecret. */
+  function combineShares(shares) {
+    if (!Array.isArray(shares) || shares.length !== 2) throw new Error('exactly two shares are required');
+    for (const sh of shares) {
+      if (!sh || sh.v !== SHARE_VERSION || sh.threshold !== 2 || !Number.isInteger(sh.x) || sh.x < 1 || sh.x > 255) throw new Error('share is malformed');
+      if (typeof sh.y !== 'string' || sh.y.length !== KEY_BYTES * 2) throw new Error('share is malformed');
+    }
+    return reconstructSecret(shares);
   }
 
   // ---------- PREIMAGE-SHA-256 ----------
@@ -489,8 +528,30 @@
    *   Public parts only: oracleShares[0] opens only with the vendor key, [1] only with the
    *   charity key. The fulfillment, sealing key and plain shares never leave this call.
    */
-  async function createReleaseKit({ need, keys, requirePostQuantum = false } = {}) {
+  function checkBackupKeys(keys, { backupCharityKeys = [], backupVendorKeys = [], requirePostQuantum = false } = {}) {
+    if (!Array.isArray(backupCharityKeys) || !Array.isArray(backupVendorKeys)) {
+      throw new Error('backup keys must be arrays');
+    }
+    const vendorCanonical = new Set([canonicalize(publicJwk(keys.vendor.publicKeyJwk))]);
+    const charityCanonical = new Set([canonicalize(publicJwk(keys.charity.publicKeyJwk))]);
+    const validateList = (list, ownSet, otherSet, label) => {
+      for (const bk of list) {
+        if (!bk || typeof bk !== 'object') throw new Error('invalid ' + label + ' backup key');
+        const c = canonicalize(publicJwk(bk.publicKeyJwk));
+        if (bk.mlKemPublicKey !== undefined && bk.mlKemPublicKey !== null) mlKemPublicKeyOf(bk.mlKemPublicKey);
+        else if (requirePostQuantum) throw new Error('release_key_not_post_quantum: backup ' + label + ' release key has no ML-KEM-768 key');
+        if (otherSet.has(c)) throw new Error('backup ' + label + ' key cannot match the opposite party key');
+        if (ownSet.has(c)) throw new Error('duplicate ' + label + ' release key');
+        ownSet.add(c);
+      }
+    };
+    validateList(backupVendorKeys, vendorCanonical, charityCanonical, 'vendor');
+    validateList(backupCharityKeys, charityCanonical, vendorCanonical, 'charity');
+  }
+
+  async function createReleaseKit({ need, keys, backupCharityKeys = [], backupVendorKeys = [], requirePostQuantum = false } = {}) {
     checkPartyKeys(keys, { requirePostQuantum });
+    checkBackupKeys(keys, { backupCharityKeys, backupVendorKeys, requirePostQuantum });
     const preimage = randomBytes(PREIMAGE_BYTES);
     let fulfillment;
     let key;
@@ -510,7 +571,32 @@
         const role = ROLES[i];
         oracleShares.push(await encryptShare(shares[i], { role, recipient: role, publicKeyJwk: keys[role].publicKeyJwk, mlKemPublicKey: keys[role].mlKemPublicKey || undefined, purpose: ORACLE_SHARE_PURPOSE }, binding.condition));
       }
-      return { version: KIT_VERSION, condition: binding.condition, sealedEnvelope: sealed.envelope, oracleShares };
+      const backupShares = [];
+      for (const bk of backupCharityKeys) {
+        backupShares.push(await encryptShare(shares[1], {
+          role: 'charity_backup',
+          recipient: 'charity',
+          publicKeyJwk: bk.publicKeyJwk,
+          mlKemPublicKey: bk.mlKemPublicKey || undefined,
+          purpose: ORACLE_SHARE_PURPOSE,
+        }, binding.condition));
+      }
+      for (const bk of backupVendorKeys) {
+        backupShares.push(await encryptShare(shares[0], {
+          role: 'vendor_backup',
+          recipient: 'vendor',
+          publicKeyJwk: bk.publicKeyJwk,
+          mlKemPublicKey: bk.mlKemPublicKey || undefined,
+          purpose: ORACLE_SHARE_PURPOSE,
+        }, binding.condition));
+      }
+      return {
+        version: KIT_VERSION,
+        condition: binding.condition,
+        sealedEnvelope: sealed.envelope,
+        oracleShares,
+        ...(backupShares.length ? { backupShares } : {}),
+      };
     } finally {
       // Best effort: typed arrays are overwritten. JavaScript gives no stronger guarantee.
       wipe(preimage, fulfillment, key, ...shares.map((sh) => sh.y));
@@ -573,6 +659,33 @@
     }
     if (shares[0].epk.x === shares[1].epk.x) return 'release_kit_shares_invalid';
     if (shares[0].kemCt !== undefined && shares[0].kemCt === shares[1].kemCt) return 'release_kit_shares_invalid';
+    const backupCharityKeys = (arguments[3] && arguments[3].backupCharityKeys) || [];
+    const backupVendorKeys = (arguments[3] && arguments[3].backupVendorKeys) || [];
+    const expectedBackup = [
+      ...backupCharityKeys.map((k) => ({ role: 'charity_backup', recipient: 'charity', key: k })),
+      ...backupVendorKeys.map((k) => ({ role: 'vendor_backup', recipient: 'vendor', key: k })),
+    ];
+    if (kit.backupShares !== undefined || expectedBackup.length > 0) {
+      if (!Array.isArray(kit.backupShares) || kit.backupShares.length !== expectedBackup.length) return 'release_kit_shares_invalid';
+      const seenEpk = new Set([shares[0].epk.x, shares[1].epk.x]);
+      for (let i = 0; i < expectedBackup.length; i += 1) {
+        const exp = expectedBackup[i];
+        const bsh = kit.backupShares[i];
+        const br = await shareShapeOk(bsh, {
+          condition: binding.condition,
+          role: exp.role,
+          recipient: exp.recipient,
+          purpose: ORACLE_SHARE_PURPOSE,
+          keyId: await keyIdOfKey(exp.key),
+          hybrid: isHybridKey(exp.key),
+        });
+        if (br === 'wrong_gift') return 'release_kit_wrong_gift';
+        if (br === 'wrong_key') return 'release_kit_wrong_key';
+        if (br !== 'ok') return 'release_kit_shares_invalid';
+        if (seenEpk.has(bsh.epk.x)) return 'release_kit_shares_invalid';
+        seenEpk.add(bsh.epk.x);
+      }
+    }
     return null;
   }
 
@@ -709,9 +822,46 @@
    * the need's registered vendor key. The plain share never leaves this call. Returns the
    * re-locked half (public ciphertext).
    */
-  async function relockCharityHalf({ kit, charityDeviceKey, charityPrivateKeyJwk, vendorKey }) {
+  async function deriveLookupKeyId(key) {
+    if (!key || typeof key !== 'object') return null;
+    if (typeof key.keyId === 'string' && key.keyId) return key.keyId;
+    const pub = key.publicKeyJwk || (key.kty === 'EC' ? key : null);
+    if (!pub) return null;
+    try {
+      return await keyIdOf(pub, key.mlKemPublicKey || key.mlkem768 || undefined);
+    } catch {
+      return null;
+    }
+  }
+
+  async function findEncryptedShareForParty(kit, { role = 'charity', key = null, keyId = null } = {}) {
+    if (!kit || !Array.isArray(kit.oracleShares) || kit.oracleShares.length < 2) throw new Error('not a release kit');
+    const primary = role === 'vendor' ? kit.oracleShares[0] : kit.oracleShares[1];
+    const backupRole = role === 'vendor' ? 'vendor_backup' : 'charity_backup';
+    const backups = Array.isArray(kit.backupShares)
+      ? kit.backupShares.filter((s) => s && s.role === backupRole && s.recipient === role)
+      : [];
+    const targetKeyId = keyId || (await deriveLookupKeyId(key));
+    if (targetKeyId) {
+      if (primary && primary.keyId === targetKeyId) return primary;
+      const matched = backups.find((s) => s.keyId === targetKeyId);
+      if (matched) return matched;
+    }
+    return primary;
+  }
+
+  /** Unlock a party's primary or backup-officer encrypted share from a release kit. */
+  async function unlockShare({ kit, privateKeyJwk, deviceKey, role = 'charity', keyId = null } = {}) {
+    const key = deviceKey || privateKeyJwk;
+    const encrypted = await findEncryptedShareForParty(kit, { role, key, keyId });
+    return openShare(encrypted, key, { recipient: role, condition: kit.condition });
+  }
+
+  async function relockCharityHalf({ kit, charityDeviceKey, charityPrivateKeyJwk, vendorKey, keyId = null }) {
     if (!kit || !Array.isArray(kit.oracleShares) || !kit.oracleShares[1]) throw new Error('not a release kit');
-    const plain = await openShare(kit.oracleShares[1], charityDeviceKey || charityPrivateKeyJwk, { recipient: 'charity', condition: kit.condition });
+    const key = charityDeviceKey || charityPrivateKeyJwk;
+    const encrypted = await findEncryptedShareForParty(kit, { role: 'charity', key, keyId });
+    const plain = await openShare(encrypted, key, { recipient: 'charity', condition: kit.condition });
     const y = fromHex(plain.y);
     try {
       return await encryptShare({ threshold: plain.threshold, x: plain.x, y }, { role: 'charity', recipient: 'vendor', publicKeyJwk: vendorKey.publicKeyJwk, mlKemPublicKey: vendorKey.mlKemPublicKey || undefined, purpose: RELOCKED_PURPOSE }, String(kit.condition).toUpperCase());
@@ -720,6 +870,8 @@
       plain.y = '';
     }
   }
+
+  const relockCharityShareForVendor = relockCharityHalf;
 
   async function openFulfillment(envelope, key) {
     const subtle = webCrypto().subtle;
@@ -748,11 +900,12 @@
    * @param {{ kit: object, charityHalf: object, vendorPrivateKeyJwk: object, expectedBinding: object }} input
    * @returns {Promise<string>} fulfillment hex (uppercase). Secret until it is on the ledger.
    */
-  async function recoverFulfillmentAsVendor({ kit, charityHalf, vendorPrivateKeyJwk, expectedBinding }) {
+  async function recoverFulfillmentAsVendor({ kit, charityHalf, vendorPrivateKeyJwk, expectedBinding, keyId = null }) {
     const binding = donorGiftBinding(expectedBinding);
     if (!kit || !kit.sealedEnvelope || !Array.isArray(kit.oracleShares)) throw new Error('not a release kit');
     for (const k of Object.keys(binding)) if (kit.sealedEnvelope[k] !== binding[k]) throw new Error('the release kit does not match this gift (' + k + ')');
-    const vendorShare = await openShare(kit.oracleShares[0], vendorPrivateKeyJwk, { recipient: 'vendor', condition: binding.condition });
+    const vendorEncrypted = await findEncryptedShareForParty(kit, { role: 'vendor', key: vendorPrivateKeyJwk, keyId });
+    const vendorShare = await openShare(vendorEncrypted, vendorPrivateKeyJwk, { recipient: 'vendor', condition: binding.condition });
     if (!charityHalf || charityHalf.purpose !== RELOCKED_PURPOSE || charityHalf.role !== 'charity') throw new Error('charity_half_missing');
     const charityShare = await openShare(charityHalf, vendorPrivateKeyJwk, { recipient: 'vendor', condition: binding.condition });
     const key = combineShares([vendorShare, charityShare]);
@@ -1106,6 +1259,7 @@
       amountDrops,
       sealedEnvelope: JSON.parse(canonicalize(envelope)),
       oracleShares: JSON.parse(canonicalize(kit.oracleShares)),
+      ...(Array.isArray(kit.backupShares) && kit.backupShares.length ? { backupShares: JSON.parse(canonicalize(kit.backupShares)) } : {}),
       charityHalf: kit.charityHalf ? JSON.parse(canonicalize(kit.charityHalf)) : null,
       metadata: {
         network: typeof (meta.network || kit.network) === 'string' ? (meta.network || kit.network) : null,
@@ -1144,6 +1298,7 @@
     toHex,
     fromHex,
     splitSecret,
+    reconstructSecret,
     combineShares,
     gfMul,
     gfDiv,
@@ -1175,7 +1330,9 @@
     charityDevice,
     vendorDevice,
     openShare,
+    unlockShare,
     relockCharityHalf,
+    relockCharityShareForVendor,
     recoverFulfillmentAsVendor,
     BACKUP_FORMAT,
     assertNoPlaintextSecrets,

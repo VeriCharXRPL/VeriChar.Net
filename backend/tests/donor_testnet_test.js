@@ -119,7 +119,7 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
       auth: token,
       body: {
         item, quantity: 2, unitPriceXrp: '0.6', vendorName: 'Testnet Vendor', vendorAddress: vendor.classicAddress,
-        description: 'Live Testnet donor check.', listingExpiresAt: new Date(Date.now() + 2 * DAY).toISOString(), cancelAfterDays: 1,
+        description: 'Live Testnet donor check.', listingExpiresAt: new Date(Date.now() + 5 * DAY).toISOString(), cancelAfterDays: 5,
       },
     });
     assert.equal(r.status, 201, JSON.stringify(r.body));

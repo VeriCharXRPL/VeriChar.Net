@@ -243,19 +243,42 @@ async function reconcileOrganizationCredential(client, {
 }
 
 const DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS = 24 * 60 * 60;
+const SHIPMENT_CUTOFF_BUFFER_SECONDS = 72 * 60 * 60;
+const MIN_FULFILLMENT_WINDOW_SECONDS = 24 * 60 * 60;
+const MIN_SHIPPABLE_CANCEL_AFTER_SECONDS = SHIPMENT_CUTOFF_BUFFER_SECONDS + MIN_FULFILLMENT_WINDOW_SECONDS; // 96h
+const MIN_CREDENTIAL_REMAINING_SECONDS = MIN_SHIPPABLE_CANCEL_AFTER_SECONDS + DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS; // 120h
 
 /**
- * Guard against an escrow outliving the recipient's XLS-70 credential:
- * enforces CancelAfter <= Credential.Expiration - bufferSeconds (default 24 hours).
- * When credentialExpiration is null/undefined, returns { ok: true, checked: false }.
+ * Guard against:
+ * 1. Unaccepted XLS-70 credentials (lsfAccepted flag not set -> credential_not_accepted).
+ * 2. Already-expired credentials (nowRipple > credentialExpiration -> recipient_credential_expired).
+ * 3. The 96-hour unshippable-escrow deadlock: when enforceMinShippableWindow is active and
+ *    nowRipple is provided, requires minCancelAfter = nowRipple + 72h (shipment cutoff) + 24h
+ *    (MIN_FULFILLMENT_WINDOW_SECONDS), and if a credential expiration is present requires
+ *    maxAllowedCancelAfter (credentialExpiration - 24h) >= minCancelAfter (at least 120h left
+ *    on the credential; otherwise throws credential_window_too_short with remainingSeconds and
+ *    requiredSeconds). Also rejects cancelAfter < minCancelAfter (cancel_after_within_shipment_cutoff).
+ * 4. An escrow outliving the recipient's XLS-70 credential:
+ *    enforces CancelAfter <= Credential.Expiration - bufferSeconds (default 24 hours).
  */
 function assertCancelAfterWithinCredentialExpiration({
   cancelAfter,
   credentialExpiration,
+  credentialAccepted,
   bufferSeconds = DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
   nowRipple = null,
+  shipmentCutoffSeconds = SHIPMENT_CUTOFF_BUFFER_SECONDS,
+  minFulfillmentWindowSeconds = MIN_FULFILLMENT_WINDOW_SECONDS,
+  enforceMinShippableWindow = true,
 } = {}) {
-  if (credentialExpiration === null || credentialExpiration === undefined) {
+  if (credentialAccepted === false) {
+    const err = new Error('recipient XLS-70 credential has not been accepted on-ledger (lsfAccepted not set)');
+    err.code = 'credential_not_accepted';
+    throw err;
+  }
+  const hasCredExp = credentialExpiration !== null && credentialExpiration !== undefined;
+  const checkMinWindow = Boolean(enforceMinShippableWindow) && nowRipple !== null && nowRipple !== undefined;
+  if (!hasCredExp && !checkMinWindow) {
     return { ok: true, checked: false };
   }
   if (!Number.isInteger(cancelAfter) || cancelAfter < 0) {
@@ -263,7 +286,7 @@ function assertCancelAfterWithinCredentialExpiration({
     err.code = 'invalid_cancel_after';
     throw err;
   }
-  if (!Number.isInteger(credentialExpiration) || credentialExpiration < 0) {
+  if (hasCredExp && (!Number.isInteger(credentialExpiration) || credentialExpiration < 0)) {
     const err = new Error('credentialExpiration must be a non-negative integer Ripple-epoch timestamp');
     err.code = 'invalid_credential_expiration';
     throw err;
@@ -273,36 +296,85 @@ function assertCancelAfterWithinCredentialExpiration({
     err.code = 'invalid_credential_buffer';
     throw err;
   }
-  if (nowRipple !== null && (!Number.isInteger(nowRipple) || nowRipple < 0)) {
+  if (nowRipple !== null && nowRipple !== undefined && (!Number.isInteger(nowRipple) || nowRipple < 0)) {
     const err = new Error('nowRipple must be a non-negative integer');
     err.code = 'invalid_now_ripple';
     throw err;
   }
-  if (nowRipple !== null && nowRipple > credentialExpiration) {
-    const err = new Error('recipient XLS-70 credential is already expired');
-    err.code = 'recipient_credential_expired';
-    err.credentialExpiration = credentialExpiration;
-    err.nowRipple = nowRipple;
+  if (!Number.isInteger(shipmentCutoffSeconds) || shipmentCutoffSeconds < 0) {
+    const err = new Error('shipmentCutoffSeconds must be a non-negative integer');
+    err.code = 'invalid_shipment_cutoff';
     throw err;
   }
-  const maxAllowedCancelAfter = credentialExpiration - bufferSeconds;
-  if (cancelAfter > maxAllowedCancelAfter) {
+  if (!Number.isInteger(minFulfillmentWindowSeconds) || minFulfillmentWindowSeconds < 0) {
+    const err = new Error('minFulfillmentWindowSeconds must be a non-negative integer');
+    err.code = 'invalid_min_fulfillment_window';
+    throw err;
+  }
+
+  const minCancelAfter = checkMinWindow
+    ? nowRipple + shipmentCutoffSeconds + minFulfillmentWindowSeconds
+    : null;
+  let maxAllowedCancelAfter = null;
+
+  if (hasCredExp) {
+    if (nowRipple !== null && nowRipple !== undefined && nowRipple > credentialExpiration) {
+      const err = new Error('recipient XLS-70 credential is already expired');
+      err.code = 'recipient_credential_expired';
+      err.credentialExpiration = credentialExpiration;
+      err.nowRipple = nowRipple;
+      throw err;
+    }
+    maxAllowedCancelAfter = credentialExpiration - bufferSeconds;
+    if (minCancelAfter !== null && maxAllowedCancelAfter < minCancelAfter) {
+      const remainingSeconds = Math.max(0, credentialExpiration - nowRipple);
+      const requiredSeconds = shipmentCutoffSeconds + minFulfillmentWindowSeconds + bufferSeconds;
+      const err = new Error(
+        `recipient XLS-70 credential remaining window (${remainingSeconds}s) is shorter than the required ${requiredSeconds}s (72h shipment cutoff + 24h fulfillment window + 24h credential buffer)`
+      );
+      err.code = 'credential_window_too_short';
+      err.remainingSeconds = remainingSeconds;
+      err.requiredSeconds = requiredSeconds;
+      err.minCancelAfter = minCancelAfter;
+      err.maxAllowedCancelAfter = maxAllowedCancelAfter;
+      err.credentialExpiration = credentialExpiration;
+      err.nowRipple = nowRipple;
+      throw err;
+    }
+    if (cancelAfter > maxAllowedCancelAfter) {
+      const err = new Error(
+        `CancelAfter (${cancelAfter}) exceeds recipient credential expiration (${credentialExpiration}) minus safety buffer (${bufferSeconds}s)`
+      );
+      err.code = 'cancel_after_exceeds_credential_expiration';
+      err.cancelAfter = cancelAfter;
+      err.credentialExpiration = credentialExpiration;
+      err.bufferSeconds = bufferSeconds;
+      err.maxAllowedCancelAfter = maxAllowedCancelAfter;
+      throw err;
+    }
+  }
+
+  if (minCancelAfter !== null && cancelAfter < minCancelAfter) {
+    const remainingSeconds = Math.max(0, cancelAfter - nowRipple);
+    const requiredSeconds = shipmentCutoffSeconds + minFulfillmentWindowSeconds;
     const err = new Error(
-      `CancelAfter (${cancelAfter}) exceeds recipient credential expiration (${credentialExpiration}) minus safety buffer (${bufferSeconds}s)`
+      `CancelAfter (${cancelAfter}) leaves only ${remainingSeconds}s, below the minimum shippable window of ${requiredSeconds}s (72h shipment cutoff + 24h fulfillment window)`
     );
-    err.code = 'cancel_after_exceeds_credential_expiration';
+    err.code = 'cancel_after_within_shipment_cutoff';
     err.cancelAfter = cancelAfter;
-    err.credentialExpiration = credentialExpiration;
-    err.bufferSeconds = bufferSeconds;
-    err.maxAllowedCancelAfter = maxAllowedCancelAfter;
+    err.minCancelAfter = minCancelAfter;
+    err.remainingSeconds = remainingSeconds;
+    err.requiredSeconds = requiredSeconds;
     throw err;
   }
+
   return {
     ok: true,
     checked: true,
     cancelAfter,
-    credentialExpiration,
+    credentialExpiration: hasCredExp ? credentialExpiration : null,
     bufferSeconds,
+    minCancelAfter,
     maxAllowedCancelAfter,
   };
 }
@@ -317,5 +389,9 @@ module.exports = {
   decideCredentialAction,
   reconcileOrganizationCredential,
   DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+  SHIPMENT_CUTOFF_BUFFER_SECONDS,
+  MIN_FULFILLMENT_WINDOW_SECONDS,
+  MIN_SHIPPABLE_CANCEL_AFTER_SECONDS,
+  MIN_CREDENTIAL_REMAINING_SECONDS,
   assertCancelAfterWithinCredentialExpiration,
 };

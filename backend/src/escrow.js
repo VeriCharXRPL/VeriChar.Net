@@ -77,12 +77,18 @@ async function createConditionalEscrow(client, senderWallet, opts) {
     new Date(Date.now() + cancelAfterSeconds * 1000).toISOString()
   );
 
-  if (opts.recipientCredentialExpiration !== undefined && opts.recipientCredentialExpiration !== null) {
+  if (
+    (opts.recipientCredentialExpiration !== undefined && opts.recipientCredentialExpiration !== null)
+    || opts.recipientCredentialAccepted !== undefined
+    || opts.enforceMinShippableWindow === true
+  ) {
     assertCancelAfterWithinCredentialExpiration({
       cancelAfter,
-      credentialExpiration: opts.recipientCredentialExpiration,
+      credentialExpiration: opts.recipientCredentialExpiration ?? null,
+      credentialAccepted: opts.recipientCredentialAccepted,
       bufferSeconds: opts.credentialExpiryBufferSeconds ?? DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
       nowRipple: xrpl.unixTimeToRippleTime(Date.now()),
+      enforceMinShippableWindow: opts.enforceMinShippableWindow !== false,
     });
   }
 

@@ -848,7 +848,7 @@ details.vc-flat > summary{display:none}
 
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-WtiaE1Pw0qHnuix39YQZmFK9h81mWb35Pbkk+FtmSa7k2p1SzV7Px8tgqZ6l3wX7"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-HDcxhjPqbgnLg2rhKBdvbX4xWV2tW96FX0HDqL6APdwmDShoWMhqE1giY34NX4OV"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-fk5o1rV8PqugPLhzGR765KLR4Qq6bPvTLUcuAFk4SuOpJz4MsBtVNg/EJCv2gd9X"></script>
 <script id="vc-vendor">
 (function () {
@@ -1304,7 +1304,74 @@ details.vc-flat > summary{display:none}
   };
   const RIPPLE_EPOCH = 946684800;
   let queueGifts = [];
+  let queueFetchedAtMono = 0;
   let queueTimer = null;
+  let shipCountdownTimer = null;
+  let escrowCutoffsById = {};
+  let shipmentsFetchedAtMono = 0;
+
+  function monoNow() {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+  }
+  function liveShipByRemainingSec(cutoff, fetchedAtMono) {
+    if (!cutoff || typeof cutoff !== 'object') return null;
+    const base = Number.isFinite(cutoff.shippingCutoffRemainingSec)
+      ? cutoff.shippingCutoffRemainingSec
+      : Number.isFinite(cutoff.shipBySecondsRemaining)
+        ? cutoff.shipBySecondsRemaining
+        : null;
+    if (base === null) return null;
+    const elapsedSec = Math.max(0, (monoNow() - fetchedAtMono) / 1000);
+    return Math.max(0, Math.floor(base - elapsedSec));
+  }
+  function liveEscrowRemainingSec(cutoff, fetchedAtMono) {
+    if (!cutoff || !Number.isFinite(cutoff.remainingSeconds)) return null;
+    const elapsedSec = Math.max(0, (monoNow() - fetchedAtMono) / 1000);
+    return Math.floor(cutoff.remainingSeconds - elapsedSec);
+  }
+  function formatShipCountdown(sec) {
+    if (sec === null) return '';
+    if (sec <= 0) return 'Shipping window closed (< 72h before refund)';
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = Math.floor(sec % 60);
+    if (d > 0) return 'Ship within ' + d + 'd ' + h + 'h ' + m + 'm';
+    if (h > 0) return 'Ship within ' + h + 'h ' + m + 'm';
+    return 'Ship within ' + m + 'm ' + String(s).padStart(2, '0') + 's';
+  }
+  function updateShipCountdowns() {
+    document.querySelectorAll('[data-ship-countdown]').forEach((el) => {
+      const idx = Number(el.dataset.shipCountdown);
+      const g = queueGifts[idx];
+      if (!g || !g.shipmentCutoff) return;
+      const rem = liveShipByRemainingSec(g.shipmentCutoff, queueFetchedAtMono);
+      el.textContent = formatShipCountdown(rem);
+    });
+    const shipEscrowEl = $('#shipEscrow');
+    const shipSaveEl = $('#shipSave');
+    if (shipEscrowEl && shipSaveEl) {
+      const id = shipEscrowEl.value.trim().toLowerCase();
+      const cutoff = escrowCutoffsById[id]
+        || (queueGifts.find((g) => g.release && g.release.escrow && g.release.escrow.id === id) || {}).shipmentCutoff
+        || null;
+      const fetchedAt = escrowCutoffsById[id] ? shipmentsFetchedAtMono : queueFetchedAtMono;
+      if (cutoff) {
+        const rem = liveShipByRemainingSec(cutoff, fetchedAt);
+        // Strict boundary parity with backend (remainingSeconds <= cutoffSeconds / shippingCutoffRemainingSec <= 0).
+        shipSaveEl.disabled = rem !== null && rem <= 0;
+      } else {
+        shipSaveEl.disabled = false;
+      }
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      updateShipCountdowns();
+      if (view && view.need && view.need.vendor && view.need.vendor.address) loadQueue();
+    }
+  });
+
   async function loadQueue() {
     const addr = view && view.need && view.need.vendor && view.need.vendor.address;
     if (!addr) return undefined;
@@ -1313,15 +1380,20 @@ details.vc-flat > summary{display:none}
     if (!r.ok) return showMsg($('#queueMsg'), 'err', errorText(r.body, r.status));
     showMsg($('#queueMsg'), '', '');
     queueGifts = r.body.gifts || [];
+    queueFetchedAtMono = monoNow();
     setNb('deliveries', queueGifts.filter((g) => g.release && ['ready', 'waiting_for_delivery_proof'].includes(g.release.state)).length);
     fillShipGiftIds();
     $('#queueList').innerHTML = queueGifts.length ? '<ul class="ev" style="margin-top:10px">' + queueGifts.map((g, i) => {
       const st = g.release && g.release.state;
       const refundAt = Number.isInteger(g.gift.cancelAfter) ? new Date((g.gift.cancelAfter + RIPPLE_EPOCH) * 1000).toISOString() : null;
-      return `<li><span><b>${esc(QUEUE_LABEL[st] || st)}</b> · ${giftAmt(g.need, Number(g.gift.amountDrops) / 1e6)} · gift tag <span class="mono">${esc(g.gift.destinationTag)}</span>${refundAt ? ` · refund window opens ${fmtDateTime(refundAt)}` : ''}</span>
+      const shipRem = g.shipmentCutoff && st !== 'released' && st !== 'refunded' ? liveShipByRemainingSec(g.shipmentCutoff, queueFetchedAtMono) : null;
+      const shipBadge = shipRem !== null ? ` · <span class="mono" data-ship-countdown="${i}">${esc(formatShipCountdown(shipRem))}</span>` : '';
+      return `<li><span><b>${esc(QUEUE_LABEL[st] || st)}</b> · ${giftAmt(g.need, Number(g.gift.amountDrops) / 1e6)} · gift tag <span class="mono">${esc(g.gift.destinationTag)}</span>${refundAt ? ` · refund window opens ${fmtDateTime(refundAt)}` : ''}${shipBadge}</span>
         ${st === 'ready' ? `<button class="btn gold sm" type="button" data-rel="${i}">Release now</button>` : ''}<div id="rel-${i}" aria-live="polite"></div></li>`;
     }).join('') + '</ul>' : '<p class="note">No gifts payable to you yet.</p>';
     $('#queueList').querySelectorAll('[data-rel]').forEach((b) => b.addEventListener('click', () => releaseNow(Number(b.dataset.rel))));
+    updateShipCountdowns();
+    if (!shipCountdownTimer) shipCountdownTimer = setInterval(() => { if (!document.hidden) updateShipCountdowns(); }, 1000);
     if (!queueTimer) queueTimer = setInterval(() => { if (!document.hidden) loadQueue(); }, 30000);
     return undefined;
   }
@@ -1340,7 +1412,8 @@ details.vc-flat > summary{display:none}
     const pkg = g.release.releasePackage;
     const base = pkg && pkg.unsigned_escrow_finish;
     if (!base) return showMsg(out, 'err', 'The payout is not prepared yet. Refresh in a moment.');
-    if (Number.isInteger(g.gift.cancelAfter) && (g.gift.cancelAfter + RIPPLE_EPOCH) * 1000 - Date.now() <= 0) return showMsg(out, 'err', 'The refund window is already open, so this gift can no longer be paid out.');
+    const serverEscrowRem = liveEscrowRemainingSec(g.shipmentCutoff, queueFetchedAtMono);
+    if ((serverEscrowRem !== null && serverEscrowRem <= 0) || (serverEscrowRem === null && Number.isInteger(g.gift.cancelAfter) && (g.gift.cancelAfter + RIPPLE_EPOCH) * 1000 - Date.now() <= 0)) return showMsg(out, 'err', 'The refund window is already open, so this gift can no longer be paid out.');
     let key = null;
     if (reg.keyProtection === 'zk_vault') {
       if (!isVaultOpen()) { focusVault(); return showMsg(out, 'warn', 'Unlock your key vault first (Security tab, under “Your release key”), then come back and tap “Release now” again.'); }
@@ -2088,6 +2161,9 @@ details.vc-flat > summary{display:none}
     const r = await vapi('/v1/vendor/shipments');
     if (!r.ok || !r.body) return showMsg(list, r.status === 403 ? 'warn' : 'err', errorText(r.body, r.status));
     shipments = Array.isArray(r.body.shipments) ? r.body.shipments : [];
+    escrowCutoffsById = r.body.escrowCutoffs && typeof r.body.escrowCutoffs === 'object' ? r.body.escrowCutoffs : {};
+    shipmentsFetchedAtMono = monoNow();
+    updateShipCountdowns();
     if (Array.isArray(r.body.carriers) && r.body.carriers.length) {
       const sel = $('#shipCarrier'); const cur = sel.value;
       sel.innerHTML = r.body.carriers.filter((c) => CARRIER_FORMATS[c.code]).map((c) => '<option value="' + esc(c.code) + '">' + esc(c.label) + '</option>').join('');
@@ -2098,6 +2174,7 @@ details.vc-flat > summary{display:none}
     return undefined;
   }
   $('#shipRefresh').addEventListener('click', () => loadShipments());
+  $('#shipEscrow').addEventListener('input', () => updateShipCountdowns());
   $('#shipForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const carrier = $('#shipCarrier').value;

@@ -68,14 +68,27 @@ const VISUAL_CODE_LENGTH = 6;
  * Fails closed when CancelAfter or the clock is missing.
  */
 function shipmentCutoffStatus(cancelAfter, nowMs = Date.now(), bufferSeconds = SHIPMENT_CUTOFF_BUFFER_SECONDS) {
-  if (!Number.isInteger(cancelAfter) || !Number.isFinite(nowMs) || !Number.isInteger(bufferSeconds) || bufferSeconds < 0) {
-    return { blocked: true, remainingSeconds: 0, cutoffSeconds: Number.isInteger(bufferSeconds) && bufferSeconds >= 0 ? bufferSeconds : SHIPMENT_CUTOFF_BUFFER_SECONDS };
+  const safeBuffer = Number.isInteger(bufferSeconds) && bufferSeconds >= 0 ? bufferSeconds : SHIPMENT_CUTOFF_BUFFER_SECONDS;
+  const serverNowRipple = Number.isFinite(nowMs) ? xrpl.unixTimeToRippleTime(nowMs) : null;
+  if (!Number.isInteger(cancelAfter) || serverNowRipple === null || !Number.isInteger(bufferSeconds) || bufferSeconds < 0) {
+    return {
+      blocked: true,
+      remainingSeconds: 0,
+      cutoffSeconds: safeBuffer,
+      shippingCutoffRemainingSec: 0,
+      shipBySecondsRemaining: 0,
+      serverNowRipple,
+    };
   }
-  const remainingSeconds = cancelAfter - xrpl.unixTimeToRippleTime(nowMs);
+  const remainingSeconds = cancelAfter - serverNowRipple;
+  const shippingCutoffRemainingSec = Math.max(0, remainingSeconds - safeBuffer);
   return {
-    blocked: remainingSeconds <= bufferSeconds,
+    blocked: remainingSeconds <= safeBuffer,
     remainingSeconds,
-    cutoffSeconds: bufferSeconds,
+    cutoffSeconds: safeBuffer,
+    shippingCutoffRemainingSec,
+    shipBySecondsRemaining: shippingCutoffRemainingSec,
+    serverNowRipple,
   };
 }
 
