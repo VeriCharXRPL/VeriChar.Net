@@ -22,7 +22,7 @@ const {
   canApplicantRequestCategory,
   validateReliefApplicant,
 } = require('./verinowVerification');
-const { validateNeedInput, presentNeed, CharityPortalError } = require('./charityPortal');
+const { validateNeedInput, presentNeed, CharityPortalError, readSessionToken, hashSessionToken } = require('./charityPortal');
 const {
   SHIPPING_TIERS,
   ShippingTierError,
@@ -255,13 +255,43 @@ function createVeriNowRoutes({
     return principal;
   }
 
+  /**
+   * Wallet session for a VeriNow relief applicant. Reads the same hashed bearer session the
+   * charity portal issues, without requiring the linked application to be kind 'charity'.
+   * The caller still requires the session wallet to be the applicant's own wallet.
+   */
+  async function resolveApplicantWalletSession(request, response) {
+    const token = readSessionToken(request);
+    if (!token) {
+      err(response, 401, 'unauthorized');
+      return null;
+    }
+    const session = portalStore && typeof portalStore.getSession === 'function'
+      ? await portalStore.getSession(hashSessionToken(token), now())
+      : null;
+    if (!session) {
+      err(response, 401, 'session_expired_or_invalid');
+      return null;
+    }
+    // Listing and withdrawing a relief need is a wallet action.
+    if (session.authMethod === 'email') {
+      err(response, 403, 'wallet_signature_required');
+      return null;
+    }
+    return { session };
+  }
+
   async function requireReviewerOrApplicantWallet(request, response, applicant) {
     const principal = typeof authenticateReviewer === 'function' ? authenticateReviewer(request) : null;
     if (principal && Array.isArray(principal.scopes) && principal.scopes.includes('applications:review')) {
       return { kind: 'reviewer', actor: { account: applicant.xrplAddress, method: 'reviewer' }, principal };
     }
-    if (charityAuth && typeof charityAuth.requireSession === 'function' && request.headers['x-charity-session']) {
-      const ctx = await charityAuth.requireSession(request, response);
+    if (request.headers['x-charity-session']) {
+      // Resolve the wallet session here instead of through the charity portal's requireSession:
+      // that helper only accepts applications of kind 'charity', so a verified relief applicant's
+      // own session (anchor application kind 'verinow_relief') could never pass. Charity routes
+      // keep their own kind check unchanged.
+      const ctx = await resolveApplicantWalletSession(request, response);
       if (!ctx) return null;
       if (ctx.session.address !== applicant.xrplAddress) {
         err(response, 403, 'wrong_wallet', { expected: applicant.xrplAddress });

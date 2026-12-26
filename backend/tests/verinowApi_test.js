@@ -573,6 +573,129 @@ describe('VeriNow API: relief needs, crew_dispatch shipping tier, shared escrow/
   });
 });
 
+describe('VeriNow API: relief applicant wallet session (no reviewer token)', () => {
+  const walletToken = (byte) => 'vcs_' + byte.repeat(64);
+  const sessionHeaders = (token) => ({ 'x-charity-session': '1' , authorization: 'Bearer ' + token });
+
+  function needBody(applicantId, vendorAddr, listingExpiresAt) {
+    return {
+      applicantId,
+      reliefCategory: 'linemen_power_restoration',
+      incidentName: 'Hurricane Helene Grid Restoration',
+      jurisdiction: 'Pinellas County, FL',
+      item: 'Linemen crew 3-day transformer restoration',
+      quantity: 1,
+      unitPriceXrp: '100',
+      amountUsd: '2500.00',
+      vendorName: 'Southeast Line Crews LLC',
+      vendorAddress: vendorAddr,
+      description: 'Emergency distribution feeder restoration for shelter corridor.',
+      listingExpiresAt,
+      cancelAfterDays: 21,
+    };
+  }
+
+  async function registerAndVerify(srv, address, { verify }) {
+    const reg = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+      body: govApplicantPayload(address, { categories: ['linemen_power_restoration'] }),
+    });
+    assert.equal(reg.status, 201);
+    const applicantId = reg.json.applicant.id;
+    if (verify) {
+      const ver = await req(srv.base, 'POST', '/v1/verinow/applicants/' + applicantId + '/verify', {
+        token: REVIEWER_TOKEN,
+        body: {
+          decision: 'verify',
+          publicRecord: { matchResult: 'matched' },
+          officialEmail: { verified: true, method: 'challenge_response' },
+          onboarding: { status: 'complete' },
+        },
+      });
+      assert.equal(ver.status, 200);
+    }
+    return applicantId;
+  }
+
+  it('lets a verified relief applicant create and withdraw its own need with its wallet session, and rejects unverified or wrong-wallet sessions', async () => {
+    const portalStore = createMemoryCharityPortalStore();
+    const verinowStore = createMemoryVeriNowStore();
+    const srv = await startServer({ portalStore, verinowStore });
+    try {
+      const govAddr = xrpl.Wallet.generate().address;
+      const otherAddr = xrpl.Wallet.generate().address;
+      const vendorAddr = xrpl.Wallet.generate().address;
+      const listingExpiresAt = new Date(Date.now() + 30 * 86400 * 1000).toISOString();
+      const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+      const applicantId = await registerAndVerify(srv, govAddr, { verify: true });
+      const applicant = await verinowStore.getApplicant(applicantId);
+      // The anchor application a verified relief applicant owns is kind 'verinow_relief'.
+      const anchorId = applicant.applicationId || applicantId;
+
+      const ownToken = walletToken('a');
+      await portalStore.createSession({ tokenHash: sha256(ownToken), applicationId: anchorId, address: govAddr, expiresAt, authMethod: 'wallet' });
+
+      const created = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        headers: sessionHeaders(ownToken),
+        body: needBody(applicantId, vendorAddr, listingExpiresAt),
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.json));
+      const needId = created.json.need.id;
+      assert.ok(needId);
+
+      // Wrong wallet: a live wallet session for a different XRPL address.
+      const otherToken = walletToken('b');
+      await portalStore.createSession({ tokenHash: sha256(otherToken), applicationId: anchorId, address: otherAddr, expiresAt, authMethod: 'wallet' });
+      const wrongCreate = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        headers: sessionHeaders(otherToken),
+        body: needBody(applicantId, vendorAddr, listingExpiresAt),
+      });
+      assert.equal(wrongCreate.status, 403);
+      assert.equal(wrongCreate.json.error, 'wrong_wallet');
+      const wrongWithdraw = await req(srv.base, 'POST', '/v1/verinow/needs/' + needId + '/withdraw', {
+        headers: sessionHeaders(otherToken),
+      });
+      assert.equal(wrongWithdraw.status, 403);
+      assert.equal(wrongWithdraw.json.error, 'wrong_wallet');
+
+      // Unknown session token.
+      const unknown = await req(srv.base, 'POST', '/v1/verinow/needs/' + needId + '/withdraw', {
+        headers: sessionHeaders(walletToken('c')),
+      });
+      assert.equal(unknown.status, 401);
+
+      // Email sign-in session on the applicant wallet is not a wallet session.
+      const emailToken = walletToken('d');
+      await portalStore.createSession({ tokenHash: sha256(emailToken), applicationId: anchorId, address: govAddr, expiresAt, authMethod: 'email' });
+      const emailWithdraw = await req(srv.base, 'POST', '/v1/verinow/needs/' + needId + '/withdraw', {
+        headers: sessionHeaders(emailToken),
+      });
+      assert.equal(emailWithdraw.status, 403);
+      assert.equal(emailWithdraw.json.error, 'wallet_signature_required');
+
+      // Unverified applicant with its own wallet session still cannot list a need.
+      const pendingAddr = xrpl.Wallet.generate().address;
+      const pendingId = await registerAndVerify(srv, pendingAddr, { verify: false });
+      const pendingToken = walletToken('e');
+      await portalStore.createSession({ tokenHash: sha256(pendingToken), applicationId: pendingId, address: pendingAddr, expiresAt, authMethod: 'wallet' });
+      const pendingCreate = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        headers: sessionHeaders(pendingToken),
+        body: needBody(pendingId, vendorAddr, listingExpiresAt),
+      });
+      assert.equal(pendingCreate.status, 403);
+      assert.equal(pendingCreate.json.error, 'applicant_not_verified');
+
+      const withdrawn = await req(srv.base, 'POST', '/v1/verinow/needs/' + needId + '/withdraw', {
+        headers: sessionHeaders(ownToken),
+      });
+      assert.equal(withdrawn.status, 200, JSON.stringify(withdrawn.json));
+      assert.equal(withdrawn.json.need.id, needId);
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
 describe('VeriNow migration 030 + Postgres store (when CHARITY_PORTAL_TEST_DATABASE_URL is set)', { skip: !PG_URL }, () => {
   const schema = 'verinow_test_' + randomUUID().replace(/-/g, '').slice(0, 12);
   let pool;
