@@ -520,3 +520,98 @@ describe('VeriPro accept binds the pro wallet without wiping the shared need', (
     }
   });
 });
+
+describe('VeriPro pre-hooks guard the real shared proof and decision routes', () => {
+  async function acceptedJobWithEscrow(srv) {
+    const client = await registerAndVerifyMember(srv.base, {
+      memberRole: 'client',
+      organizationName: 'Prairie Shelter Facilities',
+      contactEmail: 'ops-hook@prairieshelter.example',
+    });
+    const pro = await registerAndVerifyMember(srv.base, {
+      memberRole: 'tradesperson',
+      organizationName: 'Heartland Electrical Services',
+      contactEmail: 'jobs-hook@heartlandelectric.example',
+    });
+    const clientSign = await xamanSignIn(srv.base, srv.xamanClient, client.wallet);
+    const proSign = await xamanSignIn(srv.base, srv.xamanClient, pro.wallet);
+    const expiresAt = new Date(Date.now() + 14 * 86_400_000).toISOString();
+    const postRes = await req(srv.base, 'POST', '/v1/veripro/jobs', {
+      sessionToken: clientSign.body.session.token,
+      body: {
+        posterMemberId: client.member.id,
+        tradeCategory: 'electrical',
+        sourceWing: 'veripro',
+        jobTitle: 'Main breaker panel replacement',
+        jurisdiction: 'Cook County, IL',
+        scopeSummary: 'Replace 200A main panel and certify circuits for shelter kitchen.',
+        amountUsd: 1850.5,
+        unitPriceXrp: 925.25,
+        quantity: 1,
+        listingExpiresAt: expiresAt,
+        cancelAfterDays: 14,
+      },
+    });
+    assert.equal(postRes.status, 201, JSON.stringify(postRes.body));
+    const job = postRes.body.job;
+    const acceptRes = await req(srv.base, 'POST', '/v1/veripro/jobs/' + job.needId + '/accept', {
+      sessionToken: proSign.body.session.token,
+      body: {},
+    });
+    assert.equal(acceptRes.status, 200, JSON.stringify(acceptRes.body));
+    const nowMs = Date.now();
+    const escrow = await srv.stores.deliveryStore.linkEscrow({
+      id: randomUUID(), needId: job.needId, owner: xrpl.Wallet.generate().classicAddress, sequence: 7,
+      destination: pro.wallet.classicAddress, destinationTag: 7, amountDrops: '10000000',
+      condition: 'A0258020' + '55'.repeat(32) + '810120', cancelAfter: 900_000_000, createTxHash: 'E'.repeat(64),
+    }, nowMs);
+    const proof = await srv.stores.deliveryStore.createProof({
+      id: randomUUID(), escrowId: escrow.id, needId: job.needId,
+      bundle: { vendor_address: pro.wallet.classicAddress, evidence_hashes: [{ kind: 'invoice', sha256: sha256('hook-invoice') }] },
+      bundleHash: sha256('hook-bundle-' + job.needId), receiverAddress: client.wallet.classicAddress,
+      vendorStatement: 'hook-stmt', expiresAt: nowMs + 3_600_000,
+    }, nowMs);
+    return { job, escrow, proof };
+  }
+
+  it('advertises the plural proof route and the charity decision route', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'veriproApi.js'), 'utf8');
+    assert.match(src, /sharedProofStart: new RegExp\('\^\/v1\/deliveries\/escrows\//);
+    assert.match(src, /sharedDecision: new RegExp\('\^\/v1\/charity\/deliveries\//);
+    assert.ok(src.includes("'/v1/deliveries/escrows/' + escrowId + '/proofs'"));
+    assert.ok(src.includes("confirmDelivery: '/v1/charity/deliveries/:proofId/decision'"));
+    assert.ok(!src.includes('/v1/delivery/'));
+  });
+
+  it('runs guardSharedProJob on POST /v1/deliveries/escrows/:id/proofs and POST /v1/charity/deliveries/:proofId/decision while the pilot is closed', async () => {
+    const deliveryStore = createMemoryDeliveryStore();
+    const open = await startServer({ deliveryStore });
+    let ids;
+    try {
+      ids = await acceptedJobWithEscrow(open);
+    } finally {
+      await open.close();
+    }
+    const closed = await startServer({
+      deliveryStore,
+      veriproStore: open.stores.veriproStore,
+      portalStore: open.stores.portalStore,
+      veriproEnv: {},
+    });
+    try {
+      const proofStart = await req(closed.base, 'POST', '/v1/deliveries/escrows/' + ids.escrow.id + '/proofs', { body: {} });
+      assert.equal(proofStart.status, 503, JSON.stringify(proofStart.body));
+      assert.equal(proofStart.body.error, 'veripro_disabled');
+
+      const decision = await req(closed.base, 'POST', '/v1/charity/deliveries/' + ids.proof.id + '/decision', { body: { decision: 'confirm' } });
+      assert.equal(decision.status, 503, JSON.stringify(decision.body));
+      assert.equal(decision.body.error, 'veripro_disabled');
+
+      // The old singular paths are not real routes, so they must not be what the guard watches.
+      const singular = await req(closed.base, 'POST', '/v1/delivery/escrows/' + ids.escrow.id + '/proofs', { body: {} });
+      assert.notEqual(singular.body && singular.body.error, 'veripro_disabled');
+    } finally {
+      await closed.close();
+    }
+  });
+});

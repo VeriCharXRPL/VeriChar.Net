@@ -31,9 +31,38 @@ export interface ValidatedBuildEnv {
   localDevUrl: boolean;
 }
 
+// Product switch. APP_VARIANT keeps its build-profile meaning (development | preview | production).
+// APP_VARIANT=verichar or APP_VARIANT=veripro selects the product; the build profile then comes from
+// APP_BUILD_PROFILE (default development). Unset APP_VARIANT stays the VeriChar Companion.
+export const PRODUCTS = ['verichar', 'veripro'] as const;
+export type Product = (typeof PRODUCTS)[number];
+export const VERIPRO_BUNDLE_ID = 'net.veripro.app';
+export const VERIPRO_SCHEME = 'veripro';
+export const VERIPRO_SLUG = 'veripro';
+
+export function resolveProduct(env: Env): Product {
+  const explicit = env.APP_PRODUCT;
+  const fromVariant = env.APP_VARIANT === 'verichar' || env.APP_VARIANT === 'veripro' ? env.APP_VARIANT : undefined;
+  if (explicit !== undefined && explicit !== '' && !(PRODUCTS as readonly string[]).includes(explicit)) {
+    throw new Error(`[verichar] APP_PRODUCT must be verichar or veripro; got "${explicit}".`);
+  }
+  if (explicit && fromVariant && explicit !== fromVariant) {
+    throw new Error(`[verichar] APP_PRODUCT "${explicit}" does not match APP_VARIANT "${fromVariant}".`);
+  }
+  const raw = (explicit ? explicit : undefined) ?? fromVariant ?? 'verichar';
+  return raw as Product;
+}
+
+function buildProfileOf(env: Env): string {
+  const raw = env.APP_VARIANT ?? 'development';
+  if (raw === 'verichar' || raw === 'veripro') return env.APP_BUILD_PROFILE ?? 'development';
+  return raw;
+}
+
 export function validateBuildEnv(env: Env): ValidatedBuildEnv {
-  const variant = env.APP_VARIANT ?? 'development';
-  if (!(VARIANTS as readonly string[]).includes(variant)) throw new Error(`[verichar] APP_VARIANT must be one of ${VARIANTS.join(', ')}; got "${variant}".`);
+  resolveProduct(env);
+  const variant = buildProfileOf(env);
+  if (!(VARIANTS as readonly string[]).includes(variant)) throw new Error(`[verichar] APP_VARIANT must be one of ${VARIANTS.join(', ')}, verichar, or veripro; got "${variant}".`);
   const v = variant as Variant;
   if (env.EXPO_PUBLIC_NETWORK !== REQUIRED_NETWORK) {
     throw new Error(`[verichar] EXPO_PUBLIC_NETWORK must be exactly "testnet"; got "${String(env.EXPO_PUBLIC_NETWORK)}". This app has no Mainnet build; Mainnet stays fail-closed.`);
@@ -55,14 +84,18 @@ export function validateBuildEnv(env: Env): ValidatedBuildEnv {
 const SUFFIX: Record<Variant, string> = { development: '.dev', preview: '.preview', production: '' };
 const NAME: Record<Variant, string> = { development: 'VeriChar Dev', preview: 'VeriChar Preview', production: 'VeriChar Companion' };
 
+const VERIPRO_NAME: Record<Variant, string> = { development: 'VeriPro Dev', preview: 'VeriPro Preview', production: 'VeriPro' };
+
 export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfig {
   const { variant, apiBaseUrl, network, localDevUrl } = validateBuildEnv(env);
-  const id = BASE_BUNDLE_ID + SUFFIX[variant];
+  const product = resolveProduct(env);
+  const id = (product === 'veripro' ? VERIPRO_BUNDLE_ID : BASE_BUNDLE_ID) + SUFFIX[variant];
+  const brand = product === 'veripro' ? 'VeriPro' : 'VeriChar';
   return {
     ...base,
-    name: NAME[variant],
-    slug: 'verichar-companion',
-    scheme: URL_SCHEME,
+    name: product === 'veripro' ? VERIPRO_NAME[variant] : NAME[variant],
+    slug: product === 'veripro' ? VERIPRO_SLUG : 'verichar-companion',
+    scheme: product === 'veripro' ? VERIPRO_SCHEME : URL_SCHEME,
     version: '0.1.0',
     orientation: 'portrait',
     userInterfaceStyle: 'automatic',
@@ -86,13 +119,13 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
     plugins: [
       'expo-dev-client',
       'expo-secure-store',
-      ['expo-local-authentication', { faceIDPermission: 'VeriChar uses Face ID only to unlock this device. VeriChar never receives biometric data.' }],
-      ['expo-image-picker', { cameraPermission: 'VeriChar uses the camera to check a delivery. Only a fingerprint (hash) of the photo is sent; the photo is deleted right away.', photosPermission: false, microphonePermission: false }],
-      ['expo-location', { locationWhenInUsePermission: 'VeriChar checks your location once, only when you confirm a delivery. It is sealed on the server and never shown.', isIosBackgroundLocationEnabled: false, isAndroidBackgroundLocationEnabled: false }],
+      ['expo-local-authentication', { faceIDPermission: `${brand} uses Face ID only to unlock this device. ${brand} never receives biometric data.` }],
+      ['expo-image-picker', { cameraPermission: `${brand} uses the camera to check a delivery. Only a fingerprint (hash) of the photo is sent; the photo is deleted right away.`, photosPermission: false, microphonePermission: false }],
+      ['expo-location', { locationWhenInUsePermission: `${brand} checks your location once, only when you confirm a delivery. It is sealed on the server and never shown.`, isIosBackgroundLocationEnabled: false, isAndroidBackgroundLocationEnabled: false }],
       'expo-font',
       ['expo-build-properties', { android: { usesCleartextTraffic: localDevUrl }, ios: {} }],
     ],
-    extra: { network, apiBaseUrl, variant },
+    extra: product === 'veripro' ? { network, apiBaseUrl, variant, product } : { network, apiBaseUrl, variant },
     experiments: { typedRoutes: false },
   };
 }

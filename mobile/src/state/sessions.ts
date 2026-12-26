@@ -19,5 +19,7 @@ export const sessions = {
       try { const v = await loadItem(KEY[kind]); const s = v ? (JSON.parse(v) as Session) : null; mem[kind] = live(s); if (s && !mem[kind]) await deleteItem(KEY[kind]); } catch { mem[kind] = null; }
     }
   },
+  /** Drop only the VeriChar account session (vcas_), keeping any portal / member sign-in. */
+  async clearAccount() { mem.account = null; await deleteItem(KEY.account); },
   async clear() { mem.portal = null; mem.account = null; await Promise.all([deleteItem(KEY.portal), deleteItem(KEY.account)]); },
 };
