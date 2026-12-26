@@ -43,6 +43,8 @@ async function startServer({
   emailSender = null,
   controlledAddresses = new Set(),
   now = () => Date.now(),
+  xamanClient = null,
+  walletProofNonces = null,
 } = {}) {
   const server = createApiServer({
     tokenRecords: [
@@ -58,6 +60,8 @@ async function startServer({
     donorStore,
     vendorStore,
     emailSender,
+    xamanClient,
+    walletProofNonces,
     now,
     rateLimiter: null,
   });
@@ -831,6 +835,168 @@ describe('applications_kind_check survives migration re-runs once verinow_relief
       assert.equal(sql.split('DROP CONSTRAINT IF EXISTS applications_kind_check').length - 1, 1, file + ' drops it once');
     }
     assert.match(readMigration('030_verinow_relief.sql'), /'verinow_relief'\)/);
+  });
+});
+
+describe('VeriNow Xaman wallet sign-in', () => {
+  const { createFakeXamanClient } = require('./helpers/xamanFake');
+  const { createMemoryNonceStore } = require('../src/walletProofNonces');
+
+  async function register(srv, wallet, { verify }) {
+    const reg = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+      body: govApplicantPayload(wallet.classicAddress, { categories: ['linemen_power_restoration'] }),
+    });
+    assert.equal(reg.status, 201, JSON.stringify(reg.json));
+    const applicantId = reg.json.applicant.id;
+    if (verify) {
+      const ver = await req(srv.base, 'POST', '/v1/verinow/applicants/' + applicantId + '/verify', {
+        token: REVIEWER_TOKEN,
+        body: {
+          decision: 'verify',
+          publicRecord: { matchResult: 'matched' },
+          officialEmail: { verified: true, method: 'challenge_response' },
+          onboarding: { status: 'complete' },
+        },
+      });
+      assert.equal(ver.status, 200, JSON.stringify(ver.json));
+    }
+    return applicantId;
+  }
+
+  async function signIn(srv, xaman, wallet) {
+    const start = await req(srv.base, 'POST', '/v1/verinow/auth/xaman/start', { body: {} });
+    if (start.status !== 201) return { start };
+    const pending = await req(srv.base, 'POST', '/v1/verinow/auth/xaman/' + start.json.requestId, {
+      body: { requestSecret: start.json.requestSecret },
+    });
+    xaman.sign(xaman.last().uuid, wallet);
+    const done = await req(srv.base, 'POST', '/v1/verinow/auth/xaman/' + start.json.requestId, {
+      body: { requestSecret: start.json.requestSecret },
+    });
+    return { start, pending, done };
+  }
+
+  function needBody(applicantId, vendorAddr) {
+    return {
+      applicantId,
+      reliefCategory: 'linemen_power_restoration',
+      incidentName: 'Hurricane Helene Grid Restoration',
+      jurisdiction: 'Pinellas County, FL',
+      item: 'Linemen crew 3-day transformer restoration',
+      quantity: 1,
+      unitPriceXrp: '100',
+      amountUsd: '2500.00',
+      vendorName: 'Southeast Line Crews LLC',
+      vendorAddress: vendorAddr,
+      description: 'Emergency distribution feeder restoration for shelter corridor.',
+      listingExpiresAt: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+      cancelAfterDays: 21,
+    };
+  }
+
+  it('lets a verified relief applicant sign in with Xaman, then create and withdraw its own relief need', async () => {
+    const xaman = createFakeXamanClient();
+    const srv = await startServer({ xamanClient: xaman, walletProofNonces: createMemoryNonceStore() });
+    try {
+      const wallet = xrpl.Wallet.generate();
+      const applicantId = await register(srv, wallet, { verify: true });
+      const { start, pending, done } = await signIn(srv, xaman, wallet);
+      assert.equal(start.status, 201, JSON.stringify(start.json));
+      assert.match(start.json.requestSecret, /^[0-9a-f]{64}$/);
+      assert.equal(pending.status, 202);
+      assert.equal(done.status, 201, JSON.stringify(done.json));
+      assert.equal(done.json.session.authMethod, 'wallet');
+      assert.equal(done.json.session.address, wallet.classicAddress);
+      assert.equal(done.json.applicant.id, applicantId);
+      const token = done.json.session.token;
+      const headers = { 'x-charity-session': '1' };
+
+      const created = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        token,
+        headers,
+        body: needBody(applicantId, xrpl.Wallet.generate().address),
+      });
+      assert.equal(created.status, 201, JSON.stringify(created.json));
+      const needId = created.json.need.id;
+
+      const withdrawn = await req(srv.base, 'POST', '/v1/verinow/needs/' + needId + '/withdraw', { token, headers });
+      assert.equal(withdrawn.status, 200, JSON.stringify(withdrawn.json));
+
+      // The same session cannot be used on the charity-only portal.
+      const charity = await req(srv.base, 'GET', '/v1/charity/session', { token });
+      assert.equal(charity.status, 401, JSON.stringify(charity.json));
+
+      const out = await req(srv.base, 'POST', '/v1/verinow/auth/logout', { token });
+      assert.equal(out.status, 200);
+      const after = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        token,
+        headers,
+        body: needBody(applicantId, xrpl.Wallet.generate().address),
+      });
+      assert.equal(after.status, 401);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('rejects an unverified relief applicant and a wallet that is not a VeriNow applicant', async () => {
+    const xaman = createFakeXamanClient();
+    const srv = await startServer({ xamanClient: xaman, walletProofNonces: createMemoryNonceStore() });
+    try {
+      const pendingWallet = xrpl.Wallet.generate();
+      await register(srv, pendingWallet, { verify: false });
+      const unverified = await signIn(srv, xaman, pendingWallet);
+      assert.equal(unverified.done.status, 403, JSON.stringify(unverified.done.json));
+      assert.equal(unverified.done.json.error, 'applicant_not_verified');
+      assert.equal(unverified.done.json.session, undefined);
+
+      const stranger = await signIn(srv, xaman, xrpl.Wallet.generate());
+      assert.equal(stranger.done.status, 403, JSON.stringify(stranger.done.json));
+      assert.equal(stranger.done.json.error, 'wallet_not_linked');
+      assert.equal(stranger.done.json.session, undefined);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('fails closed on /v1/verinow/auth/* when VERINOW_TESTNET is unset', async () => {
+    const srv = await startServer({ verinowEnv: {}, xamanClient: createFakeXamanClient(), walletProofNonces: createMemoryNonceStore() });
+    try {
+      for (const route of ['/v1/verinow/auth/xaman/start', '/v1/verinow/auth/xaman/' + randomUUID(), '/v1/verinow/auth/logout']) {
+        const res = await req(srv.base, 'POST', route, { body: {} });
+        assert.equal(res.status, 503, route);
+        assert.equal(res.json.error, 'verinow_disabled', route);
+      }
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('fails closed on /v1/verinow/auth/* on Mainnet', async () => {
+    const { spawnSync } = require('node:child_process');
+    const apiPath = JSON.stringify(path.join(__dirname, '..', 'src', 'api'));
+    const script = [
+      "const { createApiServer } = require(" + apiPath + ");",
+      "(async () => {",
+      "  const server = createApiServer({ verinowEnv: { VERINOW_TESTNET: 'enabled' }, rateLimiter: null });",
+      "  await new Promise((r) => server.listen(0, '127.0.0.1', r));",
+      "  const base = 'http://127.0.0.1:' + server.address().port;",
+      "  const out = [];",
+      "  for (const route of ['/v1/verinow/auth/xaman/start', '/v1/verinow/auth/xaman/00000000-0000-4000-8000-000000000000', '/v1/verinow/auth/logout']) {",
+      "    const res = await fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });",
+      "    out.push({ route, status: res.status, body: await res.json() });",
+      "  }",
+      "  console.log(JSON.stringify(out));",
+      "  server.close();",
+      "})().catch((e) => { console.error(e); process.exit(1); });",
+    ].join('\n');
+    const out = spawnSync(process.execPath, ['-e', script], { env: { ...process.env, NETWORK: 'mainnet', MAINNET_ENABLED: 'true' }, encoding: 'utf8' });
+    assert.equal(out.status, 0, out.stderr);
+    const result = JSON.parse(out.stdout.trim().split('\n').pop());
+    for (const row of result) {
+      assert.equal(row.status, 403, row.route + ' ' + out.stdout);
+      assert.equal(row.body.error, 'compliance_closed', row.route);
+    }
   });
 });
 

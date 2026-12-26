@@ -631,6 +631,8 @@ function createApiServer({
     charityAuth: handleCharityPortal,
     screeningGate,
     emailSender,
+    xamanClient,
+    walletProofNonces,
     controlledAddresses,
     network: NETWORK,
     env: verinowEnv,

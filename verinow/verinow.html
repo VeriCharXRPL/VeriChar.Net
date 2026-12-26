@@ -401,7 +401,7 @@ body.vn-ws .ws:not([hidden]){display:flex;flex-direction:column;min-height:0;min
 .wsteps button{flex:1 1 0;min-height:44px;min-width:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 13px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}
 .wsteps button[aria-current="step"]{background:rgba(86,200,232,.12);border-color:rgba(86,200,232,.6);color:#a6e3f4}
 .wform{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:10px}
-.wstep{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;align-content:start}
+.wstep{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;align-content:start;overflow-y:auto;overscroll-behavior:contain}
 .wstep[hidden]{display:none}
 .fld{display:grid;gap:4px;min-width:0;align-content:start}
 .fld.wide{grid-column:1/-1}
@@ -436,6 +436,11 @@ body.vn-ws .ws:not([hidden]){display:flex;flex-direction:column;min-height:0;min
 .need>*{min-width:0}
 
 .need .usd{min-height:44px}
+.xamanwait{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.xamanwait[hidden]{display:none}
+.xamanwait img{width:132px;height:132px;border-radius:10px;background:#fff}
+@media (max-width:960px){.xamanwait img{width:88px;height:88px}}
+#vnXamanBox .btns{display:flex;gap:8px;flex-wrap:wrap}
 .needtop{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .needtop p{font-size:12.5px;color:var(--muted)}
 .pager{display:flex;align-items:center;gap:6px}
@@ -678,11 +683,11 @@ body.vn-ws .ws:not([hidden]){display:flex;flex-direction:column;min-height:0;min
       <label><input type="radio" name="shippingTier" value="international_customs"><b>International / customs</b><span>14-day cutoff</span></label>
      </div></div>
     </div>
-    <div class="wstep" data-wpanel="need-4" hidden>
+    <div class="wstep amtstep" data-wpanel="need-4" hidden>
      <div class="fld"><label for="needVendorName">Named relief vendor</label><input id="needVendorName" name="vendorName" type="text" maxlength="120"></div>
      <div class="fld"><label for="needVendor">Named relief vendor XRPL address</label><input id="needVendor" name="vendorAddress" type="text" maxlength="40" spellcheck="false" autocapitalize="off" placeholder="r…"></div>
      <div class="fld"><label for="needListing">Listing open for (days)</label><input id="needListing" name="listingDays" type="text" inputmode="numeric" maxlength="3" value="14"></div>
-     <div class="fld"><label for="needSession">Applicant session token (from sign-in)</label><input id="needSession" name="sessionToken" type="password" maxlength="256" autocomplete="off" spellcheck="false"></div>
+     <div class="fld wide" id="vnXamanBox"><span class="lbl" id="vnXamanLbl">Applicant wallet sign-in (Xaman)</span><div class="btns" id="vnXamanStartRow"><button class="btn gold" type="button" id="vnXamanStart" data-pilot-action aria-describedby="vnXamanMsg">Sign in with Xaman</button><button class="btn" type="button" id="vnXamanOut" hidden>Sign out</button></div><div class="xamanwait" id="vnXamanWait" hidden><img id="vnXamanQr" alt="QR code to sign in with Xaman. If you cannot scan it, use the Open Xaman button." width="132" height="132"><div class="btns"><a class="btn gold" id="vnXamanOpen" href="https://xaman.app" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="vnXamanCheck">I’ve signed, continue</button><button class="btn" type="button" id="vnXamanCancel">Cancel</button></div></div><p class="hint" id="vnXamanMsg" role="status" aria-live="polite">Sign in with the verified applicant’s own wallet. The same Xaman sign-in the Charity Portal uses.</p><input id="needSession" name="sessionToken" type="hidden"></div>
     </div>
     <div class="wfoot"><p class="wmsg" id="needMsg" role="status" aria-live="polite">Nothing is sent while the Testnet pilot is closed.</p><div class="btns"><button class="btn" type="button" data-wprev="need" hidden>Back</button><button class="btn" type="button" data-wnext="need">Next</button><button class="btn gold" type="submit" id="needSubmit" data-pilot-action hidden>List relief need</button></div></div>
    </form>
@@ -1351,8 +1356,81 @@ body.vn-ws .ws:not([hidden]){display:flex;flex-direction:column;min-height:0;min
   if (vnHash.indexOf('ws-') === 0 && WS.indexOf(vnHash.slice(3)) >= 0) vnShowWs(vnHash.slice(3));
   vnSetPilot('checking');
   vnCheckPilot();
+  // Xaman wallet sign-in for a verified relief applicant: same start + check flow as the Charity Portal.
+  // The request secret and session token stay in memory only (this page stores nothing in the browser).
+  var vnXaman = null;
+  var vnXamanSocket = null;
+  function vnXamanMsg(text, kind) {
+    var el = document.getElementById('vnXamanMsg');
+    el.textContent = text;
+    el.className = 'hint' + (kind ? ' ' + kind : '');
+  }
+  function vnXamanStopWait() {
+    if (vnXamanSocket) { try { vnXamanSocket.close(); } catch (e) { /* ignore */ } vnXamanSocket = null; }
+    document.getElementById('vnXamanWait').hidden = true;
+    document.getElementById('vnXamanStartRow').hidden = false;
+  }
+  function vnXamanSignedIn(body) {
+    var session = (body && body.session) || {};
+    document.getElementById('needSession').value = session.token || '';
+    if (body && body.applicant && body.applicant.id) document.getElementById('needApplicant').value = body.applicant.id;
+    document.getElementById('vnXamanStart').hidden = true;
+    document.getElementById('vnXamanOut').hidden = false;
+    vnXamanMsg('Signed in with Xaman' + (session.address ? ' as ' + session.address : '') + '.', 'ok');
+  }
+  document.getElementById('vnXamanStart').addEventListener('click', function () {
+    if (!vnOpen()) { vnXamanMsg('Nothing is sent while the Testnet pilot is closed.', 'no'); return; }
+    vnXamanMsg('Starting Xaman sign-in\u2026');
+    VERINOW_API.request('POST', '/auth/xaman/start', {}).then(function (r) {
+      if (!r.ok) { vnXamanMsg(r.status === 503 ? 'Xaman sign-in is not available right now.' : 'Xaman sign-in could not start: ' + vnErrText(r) + '.', 'no'); return; }
+      var d = r.data || {};
+      vnXaman = { requestId: d.requestId, requestSecret: d.requestSecret };
+      document.getElementById('vnXamanQr').src = d.qrUrl;
+      document.getElementById('vnXamanOpen').href = d.signUrl;
+      document.getElementById('vnXamanStartRow').hidden = true;
+      document.getElementById('vnXamanWait').hidden = false;
+      vnXamanMsg('Open the request in Xaman and slide to accept, then tap \u201cI\u2019ve signed, continue\u201d.');
+      try {
+        vnXamanSocket = new WebSocket(d.websocketUrl);
+        vnXamanSocket.onmessage = function (ev) {
+          var data = null;
+          try { data = JSON.parse(ev.data); } catch (e) { return; }
+          if (data && typeof data.signed === 'boolean') vnXamanCheck(true);
+        };
+      } catch (e) { vnXamanSocket = null; }
+    }, function () { vnXamanMsg('The VeriNow service could not be reached.', 'no'); });
+  });
+  var vnXamanBusy = false;
+  function vnXamanCheck(auto) {
+    if (!vnXaman || vnXamanBusy) return;
+    vnXamanBusy = true;
+    VERINOW_API.request('POST', '/auth/xaman/' + encodeURIComponent(vnXaman.requestId), { requestSecret: vnXaman.requestSecret }).then(function (r) {
+      vnXamanBusy = false;
+      if (r.status === 202) { if (!auto) vnXamanMsg('Not signed yet. Finish in Xaman, then tap \u201cI\u2019ve signed, continue\u201d.'); return; }
+      vnXaman = null;
+      vnXamanStopWait();
+      if (r.status === 403 && r.data && r.data.error === 'applicant_not_verified') { vnXamanMsg('This wallet belongs to a relief applicant that is not verified yet.', 'no'); return; }
+      if (r.status === 403) { vnXamanMsg('This wallet is not a verified VeriNow relief applicant.', 'no'); return; }
+      if (!r.ok) { vnXamanMsg('Sign-in did not finish: ' + vnErrText(r) + '. Please start again.', 'no'); return; }
+      vnXamanSignedIn(r.data);
+    }, function () { vnXamanBusy = false; vnXamanMsg('The VeriNow service could not be reached.', 'no'); });
+  }
+  document.getElementById('vnXamanCheck').addEventListener('click', function () { vnXamanCheck(false); });
+  document.getElementById('vnXamanCancel').addEventListener('click', function () { vnXaman = null; vnXamanStopWait(); vnXamanMsg('Sign-in cancelled.'); });
+  document.getElementById('vnXamanOut').addEventListener('click', function () {
+    var token = vnVal('needSession');
+    var done = function () {
+      document.getElementById('needSession').value = '';
+      document.getElementById('vnXamanStart').hidden = false;
+      document.getElementById('vnXamanOut').hidden = true;
+      vnXamanMsg('Signed out.');
+    };
+    if (!token) { done(); return; }
+    VERINOW_API.request('POST', '/auth/logout', {}, { Authorization: 'Bearer ' + token }).then(done, done);
+  });
 })();
+
+
 </script>
 </body>
 </html>
-

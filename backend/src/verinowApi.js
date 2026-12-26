@@ -22,7 +22,13 @@ const {
   canApplicantRequestCategory,
   validateReliefApplicant,
 } = require('./verinowVerification');
-const { validateNeedInput, presentNeed, CharityPortalError, readSessionToken, hashSessionToken } = require('./charityPortal');
+const {
+  validateNeedInput, presentNeed, CharityPortalError, readSessionToken, hashSessionToken,
+  createSessionToken, sameHex, SESSION_TTL_SECONDS, PORTAL_PROOF_DOMAINS,
+} = require('./charityPortal');
+const xaman = require('./xamanSignIn');
+const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
+const { createSlidingWindow } = require('./securityHeaders');
 const {
   SHIPPING_TIERS,
   ShippingTierError,
@@ -205,10 +211,16 @@ function createVeriNowRoutes({
   screeningGate = null,
   emailSender = null,
   controlledAddresses = new Set(),
+  // Same Xaman platform client and single-use wallet-proof nonces the Charity Portal sign-in uses.
+  xamanClient = null,
+  walletProofNonces = null,
   network,
   env = process.env,
   now = Date.now,
 }) {
+  const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
+  const XAMAN_STARTS_PER_MINUTE = 20;
+  const VERINOW_XAMAN_SCOPE = 'verinow_relief';
   const err = (response, status, code, extra = {}) => sendJson(response, status, { error: code, ...extra });
 
   function methodNotAllowed(response, allow) {
@@ -448,6 +460,169 @@ function createVeriNowRoutes({
       return true;
     }
     return false;
+  }
+
+
+  // --- Xaman wallet sign-in (same SignIn payload, request secret, and session store as the Charity Portal) ---
+
+  const UUID_ONLY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const HEX64 = /^[0-9a-f]{64}$/i;
+
+  function xamanReady() {
+    return Boolean(xamanClient && walletProofNonces && portalStore && typeof portalStore.createXamanRequest === 'function');
+  }
+
+  async function handleXamanStart(request, response) {
+    if (!xamanReady()) return err(response, 503, 'xaman_unavailable');
+    const body = await readJson(request, response);
+    if (!body) return undefined;
+    exactFields(body, [], []);
+    if (!xamanStarts.hit('xaman', XAMAN_STARTS_PER_MINUTE).allowed) {
+      response.setHeader('retry-after', '60');
+      return err(response, 429, 'xaman_busy');
+    }
+    const nowMs = now();
+    const nonce = randomBytes(32).toString('hex');
+    const issuedAt = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + xaman.SIGNIN_TTL_SECONDS * 1000).toISOString();
+    const message = xaman.signInMessage({ domain: PORTAL_PROOF_DOMAINS[0], nonce, issuedAt, expiresAt });
+    const messageHash = xaman.signInMessageHash(message);
+    const requestId = randomUUID();
+    const requestSecret = randomBytes(32).toString('hex');
+    let created;
+    try {
+      await walletProofNonces.issue({ nonce, challengeHash: messageHash, expiresAt });
+      created = await xamanClient.createSignIn({ message });
+      // The shared request table keeps an encrypted field; VeriNow stores only a scope marker there.
+      const scope = encryptPrivateData({ scope: VERINOW_XAMAN_SCOPE });
+      await portalStore.createXamanRequest({
+        id: requestId,
+        secretHash: sha256Hex(requestSecret),
+        payloadUuid: created.uuid,
+        nonce,
+        messageHash,
+        issuedAt,
+        expiresAt,
+        ein: { data: scope.data, nonce: scope.nonce, authTag: scope.authTag },
+      });
+    } catch (error) {
+      if (created && xamanClient.cancelPayload) await xamanClient.cancelPayload(created.uuid);
+      console.error('VeriNow Xaman sign-in could not start (' + (error && error.code ? error.code : 'error') + ').');
+      return err(response, 503, 'xaman_unavailable');
+    }
+    return sendJson(response, 201, {
+      requestId,
+      requestSecret,
+      signUrl: created.signUrl,
+      qrUrl: created.qrUrl,
+      websocketUrl: created.websocketUrl,
+      expiresAt,
+      openWithinSeconds: xaman.PAYLOAD_EXPIRE_MINUTES * 60,
+    });
+  }
+
+  async function handleXamanPoll(request, response, requestId) {
+    if (!xamanReady()) return err(response, 503, 'xaman_unavailable');
+    const body = await readJson(request, response);
+    if (!body) return undefined;
+    exactFields(body, ['requestSecret'], []);
+    const requestSecret = typeof body.requestSecret === 'string' ? body.requestSecret.toLowerCase() : '';
+    if (!UUID_ONLY.test(requestId) || !HEX64.test(requestSecret)) return err(response, 400, 'invalid_request');
+    const record = await portalStore.getXamanRequest(requestId.toLowerCase());
+    if (!record || !sameHex(record.secretHash, sha256Hex(requestSecret))) {
+      return err(response, 404, 'xaman_request_not_found');
+    }
+    try {
+      const scope = decryptPrivateData({
+        private_data: record.ein.data, private_nonce: record.ein.nonce, private_auth_tag: record.ein.authTag,
+      });
+      if (!scope || scope.scope !== VERINOW_XAMAN_SCOPE) return err(response, 404, 'xaman_request_not_found');
+    } catch {
+      return err(response, 404, 'xaman_request_not_found');
+    }
+    if (record.consumedAt) return err(response, 409, 'xaman_request_used', { outcome: record.outcome });
+    const nowMs = now();
+    if (Date.parse(record.expiresAt) <= nowMs) {
+      await portalStore.finishXamanRequest(record.id, 'expired', nowMs);
+      return err(response, 410, 'xaman_expired');
+    }
+    const message = xaman.signInMessage({
+      domain: PORTAL_PROOF_DOMAINS[0], nonce: record.nonce, issuedAt: record.issuedAt, expiresAt: record.expiresAt,
+    });
+    if (!sameHex(xaman.signInMessageHash(message), record.messageHash)) return err(response, 503, 'verinow_unavailable');
+    let payload;
+    try {
+      payload = await xamanClient.getPayload(String(record.payloadUuid).toLowerCase());
+    } catch {
+      return err(response, 503, 'xaman_unavailable');
+    }
+    const result = xaman.verifySignedSignIn(payload, { payloadUuid: String(record.payloadUuid).toLowerCase(), message });
+    if (result.state === 'pending') return sendJson(response, 202, { status: 'pending' });
+    if (result.state === 'expired') {
+      await portalStore.finishXamanRequest(record.id, 'expired', nowMs);
+      return err(response, 410, 'xaman_expired');
+    }
+    if (result.state === 'rejected') {
+      await portalStore.finishXamanRequest(record.id, 'rejected', nowMs);
+      return err(response, 401, 'xaman_rejected');
+    }
+    if (result.state !== 'signed') {
+      await portalStore.finishXamanRequest(record.id, 'invalid', nowMs);
+      return err(response, 401, 'wallet_proof_failed', { reason: result.reason });
+    }
+
+    // Only a verified relief applicant whose own wallet signed can get a session.
+    const applicant = typeof verinowStore.getApplicantByAddress === 'function'
+      ? await verinowStore.getApplicantByAddress(result.address) : null;
+    if (!applicant) {
+      await portalStore.finishXamanRequest(record.id, 'not_linked', nowMs);
+      return err(response, 403, 'wallet_not_linked');
+    }
+    if (applicant.status !== 'verified') {
+      await portalStore.finishXamanRequest(record.id, 'not_linked', nowMs);
+      return err(response, 403, 'applicant_not_verified');
+    }
+    if (!(await portalStore.finishXamanRequest(record.id, 'signed', nowMs))) {
+      return err(response, 409, 'xaman_request_used');
+    }
+    let consumed;
+    try {
+      consumed = await walletProofNonces.consume({ nonce: record.nonce, challengeHash: record.messageHash, nowMs });
+    } catch {
+      return err(response, 503, 'wallet_proof_unavailable');
+    }
+    if (!consumed.ok) return err(response, 401, 'wallet_proof_failed', { reason: consumed.reason });
+
+    const applicationId = await verinowStore.ensureAnchorApplication(applicant, nowMs);
+    const token = createSessionToken();
+    const expiresAt = new Date(nowMs + SESSION_TTL_SECONDS * 1000).toISOString();
+    try {
+      await portalStore.createSession({
+        tokenHash: hashSessionToken(token),
+        applicationId,
+        address: applicant.xrplAddress,
+        expiresAt,
+        authMethod: 'wallet',
+      });
+    } catch {
+      return err(response, 503, 'verinow_unavailable');
+    }
+    return sendJson(response, 201, {
+      network,
+      session: { token, expiresAt, address: applicant.xrplAddress, authMethod: 'wallet' },
+      applicant: { id: applicant.id, status: applicant.status, organizationName: applicant.organizationName },
+    });
+  }
+
+  async function handleLogout(request, response) {
+    const token = readSessionToken(request);
+    if (!token) return err(response, 401, 'unauthorized');
+    try {
+      await portalStore.revokeSession(hashSessionToken(token), now());
+    } catch {
+      return err(response, 503, 'verinow_unavailable');
+    }
+    return sendJson(response, 200, { network, signedOut: true });
   }
 
   // --- Route handlers ---
@@ -994,6 +1169,18 @@ function createVeriNowRoutes({
       // Strictly fail-closed gate on every /v1/verinow/* route (VERINOW_TESTNET=enabled).
       if (!requireGate(response)) return true;
 
+      if (path === '/v1/verinow/auth/xaman/start') {
+        if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+        return await handleXamanStart(request, response), true;
+      }
+      if ((m = /^\/v1\/verinow\/auth\/xaman\/([^/]+)$/.exec(path))) {
+        if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+        return await handleXamanPoll(request, response, m[1]), true;
+      }
+      if (path === '/v1/verinow/auth/logout') {
+        if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+        return await handleLogout(request, response), true;
+      }
       if (path === '/v1/verinow/status') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleStatus(response), true;
