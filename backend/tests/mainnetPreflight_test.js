@@ -558,7 +558,7 @@ describe('Mainnet preflight: database (injected read-only query)', () => {
     assert.doesNotMatch(rc.detail, /including latest/);
     const all = find(await pf.checkDatabase({ query: mockDb().query }), 'db_migrations_applied');
     assert.equal(all.status, 'pass');
-    assert.match(all.detail, /latest is 029_rollover_supersede_and_evidence_uniqueness\.sql/);
+    assert.match(all.detail, /latest is 030_verinow_relief\.sql/);
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_wallet_challenges_expiry_idx' }).query }), 'db_migrations_applied').status, 'fail');
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'account_security.deleted_at' }).query }), 'db_migrations_applied').status, 'fail');
     assert.equal(find(await pf.checkDatabase({ query: mockDb({ dropArtifact: 'carrier_webhook_replays' }).query }), 'db_migrations_applied').status, 'fail');

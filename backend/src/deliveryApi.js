@@ -190,12 +190,17 @@ function createDeliveryRoutes({
     return false;
   }
 
-  /** A non-draft need of a verified charity, with the charity's linked wallet. */
+  /**
+   * A non-draft need of a verified charity, with the charity's linked wallet.
+   * VeriNow relief needs are anchored to a verified 'verinow_relief' application and reuse
+   * this same zero-custody path. The VeriNow pre-hooks still fail closed on those shared
+   * routes while VERINOW_TESTNET is unset or the network is not Testnet.
+   */
   async function loadNeed(needId) {
     const need = await portalStore.getNeed(needId);
     if (!need || need.status === 'draft') return null;
     const charity = await resolveCharity(need.applicationId);
-    if (!charity || charity.kind !== 'charity' || charity.status !== 'verified') return null;
+    if (!charity || !['charity', 'verinow_relief'].includes(charity.kind) || charity.status !== 'verified') return null;
     return { need, charity };
   }
 

@@ -374,6 +374,108 @@ section.tab:focus{outline:none}
  #example-needs h3{margin-bottom:0}
  #p-email-domains .dcheck{gap:3px}
 }
+
+/* ---------- VeriNow relief workspace (VeriNow only): Applicant Onboarding, New Relief Need and Active Relief Needs, opened from the sidepanel; pilot status bar; plain USD with XRP on hover, focus or tap ---------- */
+.wsnav{display:grid;gap:2px;padding-top:10px;border-top:1px solid var(--exec-line)}
+.wsnav .slabel{padding:0 10px 4px}
+.wsnav button{position:relative;display:flex;align-items:center;gap:11px;width:100%;min-height:44px;padding:7px 10px;border:0;border-radius:10px;background:none;color:var(--soft);font:500 13.5px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-align:left;cursor:pointer}
+.wsnav button svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
+.wsnav button:hover{background:rgba(255,255,255,.035);color:var(--ink)}
+.wsnav button[aria-current="page"]{background:rgba(227,193,111,.09);color:var(--gold2)}
+.pilotbar{display:none;align-items:center;gap:8px;margin:0 0 10px;padding:6px 12px;border-radius:10px;border:1px solid rgba(232,180,90,.45);background:linear-gradient(90deg,rgba(232,180,90,.10),rgba(232,180,90,.02));font-size:12.5px;line-height:1.35;color:var(--soft);min-width:0}
+.pilotbar b{color:#f0d6a4;white-space:nowrap}
+.pilotbar .pdot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--amber)}
+.pilotbar[data-state="open"]{border-color:rgba(62,207,142,.45);background:linear-gradient(90deg,rgba(62,207,142,.10),rgba(62,207,142,.02))}
+.pilotbar[data-state="open"] b{color:#9fe9c6}
+.pilotbar[data-state="open"] .pdot{background:var(--em)}
+.pilotbar[data-state="unreachable"]{border-color:rgba(231,123,138,.45);background:linear-gradient(90deg,rgba(231,123,138,.10),rgba(231,123,138,.02))}
+.pilotbar[data-state="unreachable"] b{color:#f2b3bd}
+.pilotbar[data-state="unreachable"] .pdot{background:var(--rose)}
+.ws{display:none}
+body.vn-ws .pilotbar{display:flex}
+body.vn-ws section.tab,body.vn-ws .main>.banner{display:none!important}
+body.vn-ws .ws:not([hidden]){display:flex;flex-direction:column;min-height:0;min-width:0}
+.ws .vhead{margin-bottom:10px;padding-bottom:8px}
+.wcard{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:10px;background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid rgba(212,175,55,.24);border-radius:16px;padding:14px 18px;min-width:0}
+.wsteps{display:flex;gap:6px;flex:none}
+.wsteps button{flex:1 1 0;min-height:44px;min-width:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line2);background:transparent;color:var(--soft);font:500 13px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer}
+.wsteps button[aria-current="step"]{background:rgba(86,200,232,.12);border-color:rgba(86,200,232,.6);color:#a6e3f4}
+.wform{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:10px}
+.wstep{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;align-content:start;overflow-y:auto;overscroll-behavior:contain}
+.wstep[hidden]{display:none}
+.fld{display:grid;gap:4px;min-width:0;align-content:start}
+.fld.wide{grid-column:1/-1}
+.fld label,.fld .lbl{font-size:12px;color:var(--muted);letter-spacing:.02em}
+.fld input,.fld select{width:100%;min-width:0;min-height:44px;padding:6px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--panel2);color:var(--ink);font:400 14px/1.3 "Instrument Sans",ui-sans-serif,system-ui,sans-serif}
+.fld input:disabled,.fld select:disabled{opacity:.6;cursor:not-allowed}
+.fld .hint{font-size:11.5px;line-height:1.35;color:var(--muted)}
+.fld .hint.no{color:#f2b3bd}
+.fld .hint.ok{color:#9fe9c6}
+.amtrow{display:flex;gap:8px;align-items:center;min-width:0}
+.amtrow input{flex:1 1 auto}
+.amtrow .usd{flex:none}
+.wfoot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--exec-line);padding-top:8px}
+.wmsg{flex:1 1 240px;min-width:0;font-size:12.5px;line-height:1.35;color:var(--soft)}
+.wmsg.no{color:#f2b3bd}.wmsg.ok{color:#9fe9c6}
+.wfoot .btns{flex:none}
+.tiers{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.tiers label{position:relative;display:grid;gap:2px;align-content:center;min-height:44px;padding:6px 8px;border:1px solid var(--line2);border-radius:10px;background:var(--panel2);color:var(--soft);font-size:12px;line-height:1.25;cursor:pointer;min-width:0}
+.tiers input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.tiers label b{color:var(--ink);font-weight:600;font-size:12.5px}
+.tiers label:has(input:checked){border-color:rgba(227,193,111,.7);background:rgba(227,193,111,.10)}
+.tiers label:has(input:checked) b{color:var(--gold2)}
+.tiers label:has(input:focus-visible){outline:2px solid var(--cy);outline-offset:2px}
+.tiers label:has(input:disabled){opacity:.6;cursor:not-allowed}
+.needlist{flex:1 1 auto;min-height:0;display:grid;gap:8px;align-content:start}
+.need{display:grid;grid-template-columns:minmax(0,1.3fr) auto minmax(0,1fr) minmax(0,.8fr) minmax(0,1.2fr);gap:6px 14px;align-items:center;border:1px solid var(--line2);border-radius:12px;padding:8px 12px;background:rgba(255,255,255,.015);min-width:0}
+.need h3{font-size:16px;line-height:1.2}
+.need .meta{font-size:12px;color:var(--muted);line-height:1.35}
+.need .kv{display:grid;gap:1px;font-size:12px;color:var(--muted);min-width:0}
+.need .kv b{color:var(--soft);font-weight:600;overflow-wrap:anywhere}
+.need .st{display:grid;gap:3px;justify-items:start;min-width:0}
+.need>*{min-width:0}
+
+.need .usd{min-height:44px}
+.xamanwait{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.xamanwait[hidden]{display:none}
+.xamanwait img{width:132px;height:132px;border-radius:10px;background:#fff}
+@media (max-width:960px){.xamanwait img{width:88px;height:88px}}
+#vnXamanBox .btns{display:flex;gap:8px;flex-wrap:wrap}
+.needtop{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.needtop p{font-size:12.5px;color:var(--muted)}
+.pager{display:flex;align-items:center;gap:6px}
+.pager span{font-size:12.5px;color:var(--soft);white-space:nowrap}
+.rules{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;flex:none}
+.rules div{border:1px solid var(--line);border-radius:10px;padding:6px 9px;font-size:11.5px;line-height:1.3;color:var(--muted);min-width:0}
+.rules b{display:block;color:var(--soft);font-weight:600}
+@media (min-width:961px){
+ body.vn-ws .main{display:flex;flex-direction:column;min-height:100vh}
+ body.vn-ws .pilotbar{flex:none}
+ body.vn-ws .ws:not([hidden]){flex:1 1 auto}
+ body.vn-ws .main footer.foot{flex:none}
+}
+@media (max-width:960px){
+ .pilotbar{flex:none;margin-bottom:6px;padding:5px 10px;font-size:11.5px}
+ .pilotbar b{white-space:normal}
+ body.vn-ws .ws:not([hidden]){flex:1 1 auto}
+ .ws .vhead{margin-bottom:6px;padding-bottom:4px}
+ .ws .vhead .lede{display:none}
+ .ws .vhead h2{font-size:19px}
+ .wcard{padding:10px 12px;gap:8px}
+ .wstep{grid-template-columns:minmax(0,1fr);gap:8px}
+ .wstep.amtstep{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px}
+ .wstep.amtstep .hint{display:none}
+ .wstep .donly{display:none}
+ .tiers{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+ .tiers label{padding:4px 8px}
+ .wfoot{padding-top:6px}
+ .wfoot .btn{flex:1 1 auto}
+ .need{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:8px 10px}
+ .need>*:nth-child(1){grid-column:1;grid-row:1}.need>*:nth-child(2){grid-column:2;grid-row:1}.need>*:nth-child(3){grid-column:1;grid-row:2}.need>*:nth-child(4){grid-column:2;grid-row:2}.need>*:nth-child(5){grid-column:1/-1;grid-row:3}.need .st{grid-column:1/-1;grid-auto-flow:column;justify-content:start;gap:6px}
+ .rules{display:none}
+ .rules{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+ .rules div{padding:4px 8px;font-size:11px}
+}
 </style>
 </head>
 <body>
@@ -407,6 +509,12 @@ section.tab:focus{outline:none}
    <button role="tab" type="button" id="t-verification" data-tab="verification" aria-controls="tab-verification" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg><span class="tl">Applicant Verification</span><span class="nb lk" aria-hidden="true">Locked</span></button>
    <button role="tab" type="button" id="t-safeguards" data-tab="safeguards" aria-controls="tab-safeguards" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.6-3.4 7.9-8 9-4.6-1.1-8-4.4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="tl">Delivery Proof &amp; XRPL Safeguards</span></button>
  </div>
+ <div class="wsnav" aria-label="Relief workspace">
+  <span class="slabel">Relief workspace</span>
+  <button type="button" data-ws="onboarding"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.6 3.1-6.5 7-6.5s7 2.9 7 6.5"/></svg><span class="tl">Applicant Onboarding</span></button>
+  <button type="button" data-ws="need"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg><span class="tl">New Relief Need</span></button>
+  <button type="button" data-ws="active"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="tl">Active Relief Needs</span></button>
+ </div>
  <div class="sidefoot">
   <span class="slabel">Gate posture</span>
   <div class="schips"><span class="chip cy">XRPL Testnet</span><span class="chip ro">Mainnet off</span><span class="chip am">Emergency Relief · pre-launch</span></div>
@@ -417,6 +525,7 @@ section.tab:focus{outline:none}
 <main class="main" id="main" tabindex="-1">
  <div class="banner" role="note"><span><b>Pre-launch scaffold. Nothing here is live.</b> VeriNow (Emergency Relief) stays fail-closed until Brianne approves launch. Zero custody, 0% platform fee, no release-condition pool. Mainnet is disabled.</span></div>
 
+ <div class="pilotbar" id="vnPilot" role="status" aria-live="polite" data-state="checking"><span class="pdot" aria-hidden="true"></span><span><b id="vnPilotTitle">Checking Testnet pilot status…</b> <span id="vnPilotText">VeriNow opens only on XRPL Testnet when its own pilot flag is enabled. Mainnet stays off.</span></span></div>
  <section class="tab" id="tab-overview" role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
   <div class="seg monly ovseg" role="tablist" aria-label="Overview sub-views" data-ovseg><button role="tab" type="button" id="s-ov-about" aria-controls="p-ov-about" aria-selected="true" tabindex="0">About</button><button role="tab" type="button" id="s-ov-areas" aria-controls="p-ov-areas" aria-selected="false" tabindex="-1">Areas</button><button role="tab" type="button" id="s-ov-steps" aria-controls="p-ov-steps" aria-selected="false" tabindex="-1">How it works</button></div>
   <div class="ovpart" role="tabpanel" id="p-ov-about" aria-labelledby="s-ov-about">
@@ -512,6 +621,87 @@ section.tab:focus{outline:none}
    </div>
   </div>
  </section>
+
+
+ <div class="ws" id="ws-onboarding" data-wsview="onboarding" hidden>
+  <div class="vhead"><div><p class="eyebrow">Relief Workspace · Applicant Onboarding</p><h2>Apply as a verified relief applicant.</h2><p class="lede">Public officials, emergency agencies and disaster-relief 501(c)(3) charities apply with an official email and a public-record reference. Both checks must pass; anything unknown or missing fails closed.</p></div><div class="guard"><span class="chip cy">XRPL Testnet</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
+  <div class="wcard">
+   <div class="wsteps" aria-label="Onboarding steps" data-wsteps="onb"><button type="button" data-wstep="1" aria-current="step">1 · Applicant</button><button type="button" data-wstep="2">2 · Official email</button><button type="button" data-wstep="3">3 · Public record</button><button type="button" data-wstep="4">4 · Verify email</button></div>
+   <form class="wform" id="onbForm" novalidate aria-label="Applicant onboarding">
+    <div class="wstep" data-wpanel="onb-1">
+     <div class="fld"><label for="onbType">Applicant type</label><select id="onbType" name="applicantType"><option value="public_official">Public official</option><option value="emergency_manager">Emergency manager</option><option value="fema_agency">FEMA</option><option value="state_emergency_agency">State emergency agency</option><option value="county_emergency_agency">County emergency agency</option><option value="municipal_emergency_agency">Municipal emergency agency</option><option value="relief_charity">Disaster-relief 501(c)(3) charity</option></select></div>
+     <div class="fld"><label for="onbOrg">Agency or organization name</label><input id="onbOrg" name="organizationName" type="text" autocomplete="organization" maxlength="160"></div>
+     <div class="fld"><label for="onbJurisdiction">Disaster jurisdiction (state, county or municipality)</label><input id="onbJurisdiction" name="jurisdiction" type="text" maxlength="120"></div>
+     <div class="fld"><label for="onbAddr">Applicant XRPL address (the applicant's own wallet)</label><input id="onbAddr" name="xrplAddress" type="text" maxlength="40" spellcheck="false" autocapitalize="off" placeholder="r…"></div>
+    </div>
+    <div class="wstep" data-wpanel="onb-2" hidden>
+     <div class="fld wide"><label for="onbEmail">Official .gov / agency email</label><input id="onbEmail" name="officialEmail" type="email" autocomplete="email" inputmode="email" maxlength="254" aria-describedby="onbEmailHint"><p class="hint" id="onbEmailHint">Government applicants use an official .gov or .mil address on their agency's own domain. Charities use the official domain listed in their registry record. Personal mailboxes are never accepted.</p></div>
+     <div class="fld wide"><label for="onbDomain">Official domain named in the public record</label><input id="onbDomain" name="officialDomain" type="text" maxlength="253" spellcheck="false" autocapitalize="off" placeholder="agency.gov" aria-describedby="onbDomainHint"><p class="hint" id="onbDomainHint">Government applicants: the agency's own .gov or .mil domain. Charities: the official domain listed in the registry record. The applicant proves control of the mailbox by answering a challenge sent to it; a typed-in address alone never counts.</p></div>
+    </div>
+    <div class="wstep" data-wpanel="onb-3" hidden>
+     <div class="fld"><label for="onbSource">Public-record source</label><select id="onbSource" name="publicRecordSource"></select></div>
+     <div class="fld"><label for="onbRef">Public-record reference</label><input id="onbRef" name="publicRecordReference" type="text" maxlength="64" aria-describedby="onbRefHint"><p class="hint" id="onbRefHint">The roster, directory or registry entry ID.</p></div>
+     <div class="fld" id="onbEinFld" hidden><label for="onbEin">EIN (disaster-relief 501(c)(3) charities)</label><input id="onbEin" name="ein" type="text" maxlength="10" placeholder="12-3456789"></div>
+     <div class="fld wide"><p class="hint">The applicant also passes standard onboarding and a current OFAC sanctions screening before any relief need is listed.</p></div>
+    </div>
+    <div class="wstep" data-wpanel="onb-4" hidden>
+     <div class="fld"><label for="onbApplicantId">Applicant ID</label><input id="onbApplicantId" name="applicantId" type="text" maxlength="36" spellcheck="false" autocapitalize="off"></div>
+     <div class="fld"><label for="onbCode">Verification code from the official email</label><input id="onbCode" name="code" type="text" maxlength="128" spellcheck="false" autocomplete="one-time-code"></div>
+     <div class="fld wide"><p class="hint" id="onbVerifyState">Submit the application first. VeriNow emails a code to the official address; it expires in 24 hours. A reviewer then confirms the public-record match.</p></div>
+     <div class="fld wide"><div class="btns"><button class="btn" type="button" id="onbVerify" data-pilot-action>Verify official email</button></div></div>
+    </div>
+    <div class="wfoot"><p class="wmsg" id="onbMsg" role="status" aria-live="polite">Nothing is sent while the Testnet pilot is closed.</p><div class="btns"><button class="btn" type="button" data-wprev="onb" hidden>Back</button><button class="btn" type="button" data-wnext="onb">Next</button><button class="btn gold" type="submit" id="onbSubmit" data-pilot-action hidden>Submit application</button></div></div>
+   </form>
+  </div>
+ </div>
+
+ <div class="ws" id="ws-need" data-wsview="need" hidden>
+  <div class="vhead"><div><p class="eyebrow">Relief Workspace · New Relief Need</p><h2>List one relief need and name its vendor.</h2><p class="lede">One relief need, one escrow, its own <code>DestinationTag</code> gift tag and <code>CancelAfter</code> refund date. Amounts are plain USD; hover, focus or tap to see XRP.</p></div><div class="guard"><span class="chip cy">XRPL Testnet</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
+  <div class="wcard">
+   <div class="wsteps" aria-label="Relief need steps" data-wsteps="need"><button type="button" data-wstep="1" aria-current="step">1 · Need</button><button type="button" data-wstep="2">2 · Amount</button><button type="button" data-wstep="3">3 · Shipping</button><button type="button" data-wstep="4">4 · Vendor</button></div>
+   <form class="wform" id="needForm" novalidate aria-label="Relief need">
+    <div class="wstep" data-wpanel="need-1">
+     <div class="fld"><label for="needApplicant">Verified applicant ID</label><input id="needApplicant" name="applicantId" type="text" maxlength="36" spellcheck="false" autocapitalize="off"></div>
+     <div class="fld"><label for="needIncident">Incident name</label><input id="needIncident" name="incidentName" type="text" maxlength="160" placeholder="e.g. Hurricane landfall, County EMA"></div>
+     <div class="fld"><label for="needTitle">Relief need (item or service)</label><input id="needTitle" name="title" type="text" maxlength="120" placeholder="e.g. Restore power to the county shelter"></div>
+     <div class="fld"><label for="needCat">Relief category</label><select id="needCat" name="category"><option value="linemen_power_restoration">Linemen and utility / power restoration</option><option value="debris_removal">Debris removal</option><option value="temporary_housing_shelter">Temporary housing / shelter</option><option value="emergency_supplies">Emergency supplies (fuel, generators and similar)</option><option value="disaster_response_services">Related disaster-response vendor services</option><option value="emergency_construction_skilled_trades">Emergency construction and skilled trades</option></select></div>
+     <div class="fld"><label for="needJur">Disaster jurisdiction</label><input id="needJur" name="jurisdiction" type="text" maxlength="120"></div>
+    </div>
+    <div class="wstep amtstep" data-wpanel="need-2" hidden>
+     <div class="fld"><label for="needUsd">Amount (plain USD)</label><div class="amtrow"><input id="needUsd" name="amountUsd" type="text" inputmode="decimal" maxlength="12" placeholder="0.00"><button class="usd" type="button" id="needXrp" aria-expanded="false"><span>$0.00</span><span class="xr" aria-hidden="true"></span><span class="sr" id="needXrpSr"></span></button></div><p class="hint">Rows show this dollar amount, with the XRP total on hover, focus or tap.</p></div>
+     <div class="fld"><label for="needUnitXrp">Unit price in XRP</label><input id="needUnitXrp" name="unitPriceXrp" type="text" inputmode="decimal" maxlength="20" placeholder="0.000000" autocomplete="off" spellcheck="false"><p class="hint">The XRP price per unit the donor locks in escrow, entered directly. VeriChar does not convert dollars to XRP.</p></div>
+     <div class="fld"><label for="needQty">Quantity</label><input id="needQty" name="quantity" type="text" inputmode="numeric" maxlength="6" value="1"></div>
+     <div class="fld"><label for="needRefund">Refund window in days (<code>CancelAfter</code>)</label><input id="needRefund" name="cancelAfterDays" type="text" inputmode="numeric" maxlength="3" value="30" aria-describedby="needRefundHint"><p class="hint" id="needRefundHint">After <code>CancelAfter</code>, anyone may submit <code>EscrowCancel</code> and the gift returns to the donor.</p></div>
+     <div class="fld wide"><label for="needDesc">Description</label><input id="needDesc" name="description" type="text" maxlength="1000"></div>
+    </div>
+    <div class="wstep" data-wpanel="need-3" hidden>
+     <div class="fld wide"><span class="lbl" id="tierLbl">Shipping tier (sets the shipment cutoff before <code>CancelAfter</code>)</span><div class="tiers" role="radiogroup" aria-labelledby="tierLbl">
+      <label><input type="radio" name="shippingTier" value="same_day_local"><b>Same-day local</b><span>24h cutoff</span></label>
+      <label><input type="radio" name="shippingTier" value="domestic_express"><b>Domestic express</b><span>72h cutoff</span></label>
+      <label><input type="radio" name="shippingTier" value="freight_pallet"><b>Freight / pallet</b><span>7-day cutoff</span></label>
+      <label><input type="radio" name="shippingTier" value="crew_dispatch" checked><b>Crew dispatch</b><span>14-day cutoff · crews</span></label>
+      <label><input type="radio" name="shippingTier" value="international_customs"><b>International / customs</b><span>14-day cutoff</span></label>
+     </div></div>
+    </div>
+    <div class="wstep amtstep" data-wpanel="need-4" hidden>
+     <div class="fld"><label for="needVendorName">Named relief vendor</label><input id="needVendorName" name="vendorName" type="text" maxlength="120"></div>
+     <div class="fld"><label for="needVendor">Named relief vendor XRPL address</label><input id="needVendor" name="vendorAddress" type="text" maxlength="40" spellcheck="false" autocapitalize="off" placeholder="r…"></div>
+     <div class="fld"><label for="needListing">Listing open for (days)</label><input id="needListing" name="listingDays" type="text" inputmode="numeric" maxlength="3" value="14"></div>
+     <div class="fld wide" id="vnXamanBox"><span class="lbl" id="vnXamanLbl">Applicant wallet sign-in (Xaman)</span><div class="btns" id="vnXamanStartRow"><button class="btn gold" type="button" id="vnXamanStart" data-pilot-action aria-describedby="vnXamanMsg">Sign in with Xaman</button><button class="btn" type="button" id="vnXamanOut" hidden>Sign out</button></div><div class="xamanwait" id="vnXamanWait" hidden><img id="vnXamanQr" alt="QR code to sign in with Xaman. If you cannot scan it, use the Open Xaman button." width="132" height="132"><div class="btns"><a class="btn gold" id="vnXamanOpen" href="https://xaman.app" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="vnXamanCheck">I’ve signed, continue</button><button class="btn" type="button" id="vnXamanCancel">Cancel</button></div></div><p class="hint" id="vnXamanMsg" role="status" aria-live="polite">Sign in with the verified applicant’s own wallet. The same Xaman sign-in the Charity Portal uses.</p><input id="needSession" name="sessionToken" type="hidden"></div>
+    </div>
+    <div class="wfoot"><p class="wmsg" id="needMsg" role="status" aria-live="polite">Nothing is sent while the Testnet pilot is closed.</p><div class="btns"><button class="btn" type="button" data-wprev="need" hidden>Back</button><button class="btn" type="button" data-wnext="need">Next</button><button class="btn gold" type="submit" id="needSubmit" data-pilot-action hidden>List relief need</button></div></div>
+   </form>
+  </div>
+ </div>
+
+ <div class="ws" id="ws-active" data-wsview="active" hidden>
+  <div class="vhead"><div><p class="eyebrow">Relief Workspace · Active Relief Needs</p><h2>Delivery proof and escrow release status.</h2><p class="lede">Each relief need keeps its own escrow, gift tag and refund date. Amounts are plain USD; hover, focus or tap to see XRP.</p></div><div class="guard"><span class="chip cy">XRPL Testnet</span><span class="chip em">Zero custody</span><span class="chip ch">0% fee</span></div></div>
+  <div class="wcard">
+   <div class="needtop"><p id="activeNote">Relief needs appear here once the Testnet pilot is open.</p><div class="pager"><button class="btn" type="button" id="needPrev">← Earlier</button><span id="needPage" aria-live="polite">Page 1 of 1</span><button class="btn" type="button" id="needNext">Later →</button></div></div>
+   <div class="needlist" id="needList" aria-live="polite"></div>
+   <div class="rules" aria-label="Plan v8 release rules"><div><b>Donor's browser</b>creates the condition and seals the fulfillment into the vault.</div><div><b>Vendor delivers</b>itemized invoice, live photo and GPS/photo metadata.</div><div><b>Applicant confirms</b>the verified applicant or agency confirms delivery.</div><div><b>Vendor's wallet releases</b>submits <code>EscrowFinish</code>. Zero custody, no release-condition pool, 0% VeriChar fee.</div></div>
+  </div>
+ </div>
 
  <footer class="foot"><div class="fline">VeriNow by VeriChar · pre-launch, XRPL Testnet only — Mainnet is disabled. VeriChar never holds funds or keys.</div><nav aria-label="Footer"><a href="/index.html">verichar.net</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Use</a><a href="mailto:VeriChar@proton.me?subject=VeriNow">VeriChar@proton.me</a></nav></footer>
 </main>
@@ -728,8 +918,519 @@ section.tab:focus{outline:none}
   vnSyncPhone();
 
   show((location.hash || '').replace('#', ''), false);
+
+  // ---------- VeriNow relief workspace ----------
+  // VERINOW_API: wired to backend/src/verinowApi.js on feat/finish-verinow (2b378e2).
+  //   GET  /v1/verinow/status     -> 200 { network, wing: "emergencyRelief", gate: { allowed, reason }, applicantTypes,
+  //                                       reliefCategories, publicRecordSources: { government, charity }, shippingTiers,
+  //                                       defaultShippingTier: "crew_dispatch", invariants }
+  //                                 closed: 503 { error: "verinow_disabled" } (Testnet, VERINOW_TESTNET !== "enabled")
+  //                                         403 { error: "compliance_closed" } (Mainnet / any other network)
+  //   POST /v1/verinow/applicants <- { applicantType, organizationName, jurisdiction, xrplAddress,
+  //                                    publicRecord: { source, recordId, officialDomain, ein? }, officialEmail: { address } }
+  //                               -> 201 { network, applicant, verification, emailChallengeIssued: true }
+  //   POST /v1/verinow/applicants/:applicantId/verify-email <- { code } -> 200 { network, applicant, verification }
+  //   POST /v1/verinow/needs      (reviewer Bearer, or verified applicant: X-Charity-Session + Authorization: Bearer <session>)
+  //                               <- { applicantId, reliefCategory, incidentName, jurisdiction, item, quantity, unitPriceXrp,
+  //                                    vendorName, vendorAddress, description, listingExpiresAt, cancelAfterDays,
+  //                                    amountUsd?, shippingTier? }
+  //                               -> 201 { network, need, sharedEndpoints }
+  //   GET  /v1/verinow/needs      -> 200 { network, needs: [ { id, item, incidentName, reliefCategory, amountUsd, totalXrp,
+  //                                    destinationTag, cancelAfterDays, shippingTier, status, escrow, latestProof, ... } ] }
+  //   GET  /v1/verinow/needs/:needId/escrow -> 200 { network, needId, destinationTag, cancelAfterDays, shippingTier, escrow, latestProof, ... }
+  // Same-origin only (the /verinow CSP allows connect-src 'self'). The page never opens the gate itself.
+  var VN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  var VERINOW_API = {
+    base: '/v1/verinow',
+    request: function (method, route, body, headers) {
+      var opts = { method: method, headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' };
+      if (body) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+      if (headers) Object.keys(headers).forEach(function (k) { opts.headers[k] = headers[k]; });
+      return window.fetch(VERINOW_API.base + route, opts).then(function (res) {
+        return res.text().then(function (t) {
+          var data = null;
+          try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
+          return { status: res.status, ok: res.ok, data: data };
+        });
+      });
+    },
+    status: function () { return VERINOW_API.request('GET', '/status'); },
+    submitApplicant: function (payload) { return VERINOW_API.request('POST', '/applicants', payload); },
+    verifyEmail: function (applicantId, code) { return VERINOW_API.request('POST', '/applicants/' + encodeURIComponent(applicantId) + '/verify-email', { code: code }); },
+    createNeed: function (payload, sessionToken) {
+      var h = sessionToken ? { 'X-Charity-Session': '1', Authorization: 'Bearer ' + sessionToken } : null;
+      return VERINOW_API.request('POST', '/needs', payload, h);
+    },
+    listNeeds: function () { return VERINOW_API.request('GET', '/needs'); },
+    needEscrow: function (needId) { return VERINOW_API.request('GET', '/needs/' + encodeURIComponent(needId) + '/escrow'); },
+    // 'open' | 'closed_testnet' | 'closed_mainnet' | 'closed'
+    readStatus: function (r) {
+      var d = r.data || {};
+      var e = typeof d.error === 'string' ? d.error : '';
+      if (r.status === 403 || e === 'compliance_closed') return 'closed_mainnet';
+      if (r.status === 503 || e === 'verinow_disabled' || e === 'verinow_unavailable') return 'closed_testnet';
+      if (r.status === 404) return 'closed';
+      if (!r.ok) return 'closed';
+      if (d.enabled === false || d.allowed === false || (d.gate && d.gate.allowed === false)) return 'closed';
+      if (d.network && d.network !== 'testnet') return 'closed_mainnet';
+      return 'open';
+    },
+    readNeeds: function (d) {
+      if (d && Array.isArray(d.needs)) return d.needs;
+      if (Array.isArray(d)) return d;
+      return [];
+    }
+  };
+
+  var vnPilot = { state: 'checking' };
+  var pilotBar = document.getElementById('vnPilot');
+  var PILOT_COPY = {
+    checking: ['Checking Testnet pilot status…', 'VeriNow opens only on XRPL Testnet when its own pilot flag is enabled. Mainnet stays off.'],
+    open: ['Testnet pilot open.', 'VeriNow is open on XRPL Testnet only. Mainnet stays off. Zero custody, 0% platform fee.'],
+    closed_testnet: ['Testnet pilot closed.', 'VeriNow stays fail-closed until its Testnet pilot is enabled. You can review every form; nothing is sent or saved.'],
+    closed_mainnet: ['In development — closed on Mainnet.', 'VeriNow is closed on Mainnet. Nothing is sent or saved.'],
+    closed: ['Testnet pilot closed.', 'VeriNow is not available here yet. You can review every form; nothing is sent or saved.'],
+    unreachable: ['Testnet pilot status unavailable.', 'The VeriNow service could not be reached, so VeriNow stays closed. Nothing is sent or saved.']
+  };
+  function vnOpen() { return vnPilot.state === 'open'; }
+  function vnSetPilot(state) {
+    vnPilot.state = state;
+    pilotBar.setAttribute('data-state', state === 'closed_testnet' || state === 'closed_mainnet' || state === 'closed' ? 'closed' : state);
+    if (state === 'closed_mainnet') pilotBar.setAttribute('data-state', 'unreachable');
+    document.getElementById('vnPilotTitle').textContent = PILOT_COPY[state][0];
+    document.getElementById('vnPilotText').textContent = PILOT_COPY[state][1];
+    var open = vnOpen();
+    Array.from(document.querySelectorAll('[data-pilot-action]'), function (b) { b.disabled = !open; b.setAttribute('aria-disabled', String(!open)); });
+    var closedMsg = state === 'closed_mainnet' ? 'Nothing is sent while VeriNow is closed on Mainnet.' : 'Nothing is sent while the Testnet pilot is closed.';
+    if (!open) {
+      vnMsg('onbMsg', closedMsg);
+      vnMsg('needMsg', closedMsg);
+    } else {
+      vnMsg('onbMsg', 'Your application is checked against public records and your official email.');
+      vnMsg('needMsg', 'Only a verified applicant, signed in with its own wallet, can list a relief need.');
+    }
+    vnRenderNeeds();
+  }
+  function vnCheckPilot() {
+    if (typeof window.fetch !== 'function') { vnSetPilot('unreachable'); return; }
+    VERINOW_API.status().then(function (r) {
+      var s = VERINOW_API.readStatus(r);
+      if (s === 'open') vnApplyCatalog(r.data || {});
+      vnSetPilot(s);
+      if (s === 'open') vnLoadNeeds();
+    }, function () { vnSetPilot('unreachable'); });
+  }
+  function vnApplyCatalog(d) {
+    if (typeof d.defaultShippingTier === 'string') {
+      var t = document.querySelector('input[name=shippingTier][value="' + d.defaultShippingTier.replace(/[^a-z_]/g, '') + '"]');
+      if (t) t.checked = true;
+    }
+  }
+  // A gate reply on any write closes the workspace again.
+  function vnClosedByReply(r) {
+    var s = VERINOW_API.readStatus(r);
+    if (s !== 'open' && (r.status === 403 || r.status === 404 || r.status === 503)) {
+      var e = r.data && r.data.error;
+      if (r.status !== 403 || e === 'compliance_closed') { vnSetPilot(s); return true; }
+    }
+    return false;
+  }
+  function vnErrText(r) {
+    var d = r.data || {};
+    var code = d.error ? String(d.error).replace(/_/g, ' ') : 'HTTP ' + r.status;
+    return code + (d.field ? ' (' + String(d.field) + ')' : '') + (d.minCancelAfterDays ? ', minimum ' + d.minCancelAfterDays + ' days' : '');
+  }
+
+  // Workspace views (not tabpanels: the five guide views keep their own tablists).
+  var WS = ['onboarding', 'need', 'active'];
+  var wsButtons = Array.from(document.querySelectorAll('.wsnav [data-ws]'));
+  function vnShowWs(name) {
+    if (WS.indexOf(name) < 0) return;
+    document.body.classList.add('vn-ws');
+    WS.forEach(function (w) { document.getElementById('ws-' + w).hidden = w !== name; });
+    TABS.forEach(function (t) {
+      document.getElementById('tab-' + t).hidden = true;
+      ['t-', 'mt-'].forEach(function (p) { var b = document.getElementById(p + t); b.setAttribute('aria-selected', 'false'); b.tabIndex = -1; });
+    });
+    wsButtons.forEach(function (b) { if (b.getAttribute('data-ws') === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    document.body.classList.remove('v-overview');
+    if (history.replaceState) history.replaceState(null, '', '#ws-' + name);
+    window.scrollTo(0, 0);
+  }
+  wsButtons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      vnShowWs(b.getAttribute('data-ws'));
+      if (side.classList.contains('open')) setDrawer(false);
+    });
+  });
+  var vnShowGuide = show;
+  show = function (name, focusPanel) {
+    document.body.classList.remove('vn-ws');
+    WS.forEach(function (w) { document.getElementById('ws-' + w).hidden = true; });
+    wsButtons.forEach(function (b) { b.removeAttribute('aria-current'); });
+    vnShowGuide(name, focusPanel);
+  };
+
+  // Step switchers inside each workspace form (onboarding has 4 steps, a relief need has 3).
+  var vnStep = { onb: 1, need: 1 };
+  var vnStepMax = { onb: 4, need: 4 };
+  function vnSetStep(group, n) {
+    var max = vnStepMax[group];
+    n = Math.max(1, Math.min(max, n));
+    vnStep[group] = n;
+    Array.from(document.querySelectorAll('[data-wsteps="' + group + '"] [data-wstep]'), function (b) {
+      if (Number(b.getAttribute('data-wstep')) === n) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+    });
+    for (var i = 1; i <= max; i++) document.querySelector('[data-wpanel="' + group + '-' + i + '"]').hidden = i !== n;
+    var form = document.getElementById(group === 'onb' ? 'onbForm' : 'needForm');
+    form.querySelector('[data-wprev]').hidden = n === 1;
+    form.querySelector('[data-wnext]').hidden = n === max || (group === 'onb' && n === 3);
+    form.querySelector('[type=submit]').hidden = !(group === 'onb' ? n === 3 : n === max);
+    if (group === 'onb' && n === 4) form.querySelector('[data-wprev]').hidden = false;
+  }
+  document.addEventListener('click', function (e) {
+    var s = e.target.closest('[data-wsteps] [data-wstep]');
+    if (s) { vnSetStep(s.closest('[data-wsteps]').getAttribute('data-wsteps'), Number(s.getAttribute('data-wstep'))); return; }
+    var nx = e.target.closest('[data-wnext]');
+    if (nx) { var g = nx.getAttribute('data-wnext'); vnSetStep(g, vnStep[g] + 1); return; }
+    var pv = e.target.closest('[data-wprev]');
+    if (pv) { var g2 = pv.getAttribute('data-wprev'); vnSetStep(g2, vnStep[g2] - 1); }
+  });
+
+  // Onboarding: public-record sources depend on the applicant kind (mirrors verinowVerification.js).
+  var VN_SOURCES = {
+    government: [['fema_directory', 'FEMA directory'], ['state_emergency_management_directory', 'State emergency management directory'], ['gov_public_roster', '.gov public roster'], ['mil_public_roster', '.mil public roster'], ['municipal_public_roster', 'Municipal public roster']],
+    charity: [['irs_exempt_organizations', 'IRS exempt organizations'], ['public_charity_registry', 'Public charity registry']]
+  };
+  var onbType = document.getElementById('onbType');
+  var onbSource = document.getElementById('onbSource');
+  function vnKind() { return onbType.value === 'relief_charity' ? 'charity' : 'government'; }
+  function vnFillSources() {
+    onbSource.textContent = '';
+    VN_SOURCES[vnKind()].forEach(function (s) { var o = document.createElement('option'); o.value = s[0]; o.textContent = s[1]; onbSource.appendChild(o); });
+    document.getElementById('onbEinFld').hidden = vnKind() !== 'charity';
+  }
+  onbType.addEventListener('change', function () { vnFillSources(); vnEmailHint(); });
+  vnFillSources();
+
+  function vnEmailDomain(v) {
+    v = String(v || '').trim().toLowerCase();
+    var at = v.indexOf('@');
+    if (at < 1 || at !== v.lastIndexOf('@') || /\s/.test(v)) return '';
+    return v.slice(at + 1);
+  }
+  var onbEmail = document.getElementById('onbEmail');
+  var ONB_EMAIL_DEFAULT = "Government applicants use an official .gov or .mil address on their agency's own domain. Charities use the official domain listed in their registry record. Personal mailboxes are never accepted.";
+  function vnEmailHint() {
+    var hint = document.getElementById('onbEmailHint');
+    var d = vnEmailDomain(onbEmail.value);
+    if (!onbEmail.value) { hint.className = 'hint'; hint.textContent = ONB_EMAIL_DEFAULT; return; }
+    var r = checkOfficialDomain(vnKind(), d, vnVal('onbDomain') || (vnKind() === 'government' ? d : ''));
+    if (!d) { hint.className = 'hint no'; hint.textContent = 'Enter one complete email address.'; return; }
+    hint.className = 'hint ' + (r.ok ? 'ok' : 'no');
+    hint.textContent = r.reason;
+  }
+  onbEmail.addEventListener('input', vnEmailHint);
+  document.getElementById('onbDomain').addEventListener('input', vnEmailHint);
+
+  function vnMsg(id, text, cls) { var m = document.getElementById(id); m.textContent = text; m.className = 'wmsg' + (cls ? ' ' + cls : ''); }
+  function vnVal(id) { var el = document.getElementById(id); return String((el && el.value) || '').trim(); }
+
+  document.getElementById('onbForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!vnOpen()) { vnMsg('onbMsg', 'Nothing is sent while the Testnet pilot is closed.', 'no'); return; }
+    var kind = vnKind();
+    var pr = { source: onbSource.value, recordId: vnVal('onbRef'), officialDomain: vnVal('onbDomain').toLowerCase() };
+    if (kind === 'charity' && vnVal('onbEin')) pr.ein = vnVal('onbEin');
+    var payload = { applicantType: onbType.value, organizationName: vnVal('onbOrg'), jurisdiction: vnVal('onbJurisdiction'), xrplAddress: vnVal('onbAddr'), publicRecord: pr, officialEmail: { address: vnVal('onbEmail').toLowerCase() } };
+    if (!payload.organizationName || !payload.jurisdiction || !payload.xrplAddress || !payload.officialEmail.address || !pr.recordId || !pr.officialDomain) { vnMsg('onbMsg', 'Enter the name, jurisdiction, applicant XRPL address, official email, official domain and public-record reference.', 'no'); return; }
+    var chk = checkOfficialDomain(kind, vnEmailDomain(payload.officialEmail.address), pr.officialDomain);
+    if (!chk.ok) { vnMsg('onbMsg', chk.reason, 'no'); vnSetStep('onb', 2); return; }
+    vnMsg('onbMsg', 'Sending application…');
+    VERINOW_API.submitApplicant(payload).then(function (r) {
+      if (vnClosedByReply(r)) return;
+      if (!r.ok) { vnMsg('onbMsg', 'The application was not accepted: ' + vnErrText(r) + '.', 'no'); return; }
+      var a = (r.data && r.data.applicant) || {};
+      if (a.id) { document.getElementById('onbApplicantId').value = a.id; document.getElementById('needApplicant').value = a.id; }
+      document.getElementById('onbVerifyState').textContent = 'Application received' + (a.status ? ' (' + a.status + ')' : '') + '. Enter the code emailed to the official address; it expires in 24 hours.';
+      vnMsg('onbMsg', 'Application received. Next: verify the official email.', 'ok');
+      vnSetStep('onb', 4);
+    }, function () { vnSetPilot('unreachable'); });
+  });
+
+  document.getElementById('onbVerify').addEventListener('click', function () {
+    if (!vnOpen()) { vnMsg('onbMsg', 'Nothing is sent while the Testnet pilot is closed.', 'no'); return; }
+    var id = vnVal('onbApplicantId').toLowerCase();
+    var code = vnVal('onbCode');
+    if (!VN_UUID.test(id) || !code) { vnMsg('onbMsg', 'Enter the applicant ID and the verification code.', 'no'); return; }
+    vnMsg('onbMsg', 'Checking the verification code…');
+    VERINOW_API.verifyEmail(id, code).then(function (r) {
+      if (vnClosedByReply(r)) return;
+      if (!r.ok) { vnMsg('onbMsg', 'The official email was not verified: ' + vnErrText(r) + '.', 'no'); return; }
+      var a = (r.data && r.data.applicant) || {};
+      var verified = a.officialEmail && a.officialEmail.verified;
+      document.getElementById('onbVerifyState').textContent = (verified ? 'Official email verified. ' : '') + 'Applicant status: ' + (a.status || 'pending') + '. A reviewer confirms the public-record match before relief needs can be listed.';
+      vnMsg('onbMsg', verified ? 'Official email verified.' : 'Verification recorded.', 'ok');
+    }, function () { vnSetPilot('unreachable'); });
+  });
+  vnSetStep('onb', 1);
+  vnSetStep('need', 1);
+
+  // Relief need: plain USD first; the XRP shown on hover, focus or tap is the entered XRP total
+  // (unit price in XRP x quantity), never a dollar amount converted at a rate. There is no live
+  // rate endpoint, and the Charity Portal likewise takes the XRP price and the dollar total separately.
+  var needUsd = document.getElementById('needUsd');
+  var needUnitXrp = document.getElementById('needUnitXrp');
+  function vnUsdNumber(v) { var n = Number(String(v || '').replace(/[$,\s]/g, '')); return isFinite(n) && n > 0 ? n : 0; }
+  function vnFmtUsd(n) { return '$' + n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }); }
+  // Unit price in XRP: same rule as the backend (a positive decimal string, at most 6 decimal places).
+  function vnUnitDrops(v) {
+    var t = String(v || '').trim();
+    if (!/^\d{1,12}(\.\d{1,6})?$/.test(t)) return 0;
+    var parts = t.split('.');
+    var drops = Number(parts[0]) * 1000000 + Number(((parts[1] || '') + '000000').slice(0, 6));
+    return drops > 0 ? drops : 0;
+  }
+  function vnFmtDrops(drops) { return (drops / 1000000).toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP'; }
+  function vnXrpText(xrp) {
+    var n = Number(xrp);
+    return isFinite(n) && n > 0 ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '';
+  }
+  function vnUsdButton(usd, xrpText) {
+    var b = document.createElement('button');
+    b.className = 'usd'; b.type = 'button';
+    var a = document.createElement('span'); a.textContent = vnFmtUsd(usd);
+    b.appendChild(a);
+    if (xrpText) {
+      b.setAttribute('aria-expanded', 'false');
+      var x = document.createElement('span'); x.className = 'xr'; x.setAttribute('aria-hidden', 'true'); x.textContent = '\u2248 ' + xrpText;
+      var sr = document.createElement('span'); sr.className = 'sr'; sr.textContent = ', settles as ' + xrpText;
+      b.appendChild(x); b.appendChild(sr);
+    }
+    return b;
+  }
+  function vnSyncNeedXrp() {
+    var usd = vnUsdNumber(needUsd.value);
+    var qty = Number(vnVal('needQty'));
+    var drops = vnUnitDrops(needUnitXrp.value);
+    var total = drops > 0 && Number.isSafeInteger(qty) && qty > 0 ? drops * qty : 0;
+    var b = document.getElementById('needXrp');
+    b.children[0].textContent = vnFmtUsd(usd);
+    b.children[1].textContent = total > 0 ? '\u2248 ' + vnFmtDrops(total) : '';
+    document.getElementById('needXrpSr').textContent = total > 0 ? ', settles as ' + vnFmtDrops(total) : '';
+  }
+  needUsd.addEventListener('input', vnSyncNeedXrp);
+  needUnitXrp.addEventListener('input', vnSyncNeedXrp);
+  document.getElementById('needQty').addEventListener('input', vnSyncNeedXrp);
+
+  document.getElementById('needForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!vnOpen()) { vnMsg('needMsg', 'Nothing is sent while the Testnet pilot is closed.', 'no'); return; }
+    var tier = document.querySelector('input[name=shippingTier]:checked');
+    var usd = vnUsdNumber(needUsd.value);
+    var qty = Number(vnVal('needQty'));
+    var days = Number(vnVal('needRefund'));
+    var listingDays = Number(vnVal('needListing'));
+    var applicantId = vnVal('needApplicant').toLowerCase();
+    if (!VN_UUID.test(applicantId)) { vnMsg('needMsg', 'Enter the verified applicant ID.', 'no'); vnSetStep('need', 1); return; }
+    if (!vnVal('needIncident') || !vnVal('needTitle') || !vnVal('needJur')) { vnMsg('needMsg', 'Enter the incident name, relief need and jurisdiction.', 'no'); vnSetStep('need', 1); return; }
+    if (!(usd > 0) || !Number.isSafeInteger(qty) || qty < 1 || !Number.isInteger(days) || days < 1 || days > 365) { vnMsg('needMsg', 'Enter a USD amount, a whole quantity and a refund window of 1 to 365 days.', 'no'); vnSetStep('need', 2); return; }
+    if (!vnVal('needVendorName') || !vnVal('needVendor') || !Number.isInteger(listingDays) || listingDays < 1 || listingDays > 365) { vnMsg('needMsg', 'Enter the named vendor, its XRPL address and how many days the listing stays open.', 'no'); return; }
+    // unitPriceXrp is the XRP unit price the applicant entered; amountUsd carries the plain USD total.
+    var unitXrp = vnVal('needUnitXrp');
+    if (!vnUnitDrops(unitXrp)) { vnMsg('needMsg', 'Enter the unit price in XRP, with at most 6 decimal places.', 'no'); vnSetStep('need', 2); return; }
+    var payload = {
+      applicantId: applicantId,
+      reliefCategory: document.getElementById('needCat').value,
+      incidentName: vnVal('needIncident'),
+      jurisdiction: vnVal('needJur'),
+      item: vnVal('needTitle'),
+      quantity: qty,
+      unitPriceXrp: unitXrp,
+      vendorName: vnVal('needVendorName'),
+      vendorAddress: vnVal('needVendor'),
+      description: vnVal('needDesc') || vnVal('needTitle'),
+      listingExpiresAt: new Date(Date.now() + listingDays * 86400000).toISOString(),
+      cancelAfterDays: days,
+      amountUsd: usd.toFixed(2),
+      shippingTier: tier ? tier.value : 'crew_dispatch'
+    };
+    vnMsg('needMsg', 'Listing relief need…');
+    VERINOW_API.createNeed(payload, vnVal('needSession')).then(function (r) {
+      if (vnClosedByReply(r)) return;
+      if (r.status === 401) { vnMsg('needMsg', 'Sign in as the verified applicant and enter the applicant session token.', 'no'); return; }
+      if (!r.ok) { vnMsg('needMsg', 'The relief need was not listed: ' + vnErrText(r) + '.', 'no'); return; }
+      var n = (r.data && r.data.need) || {};
+      vnMsg('needMsg', 'Relief need listed' + (n.destinationTag ? ' with DestinationTag gift tag ' + n.destinationTag : '') + '. It keeps its own escrow and CancelAfter.', 'ok');
+      vnLoadNeeds();
+    }, function () { vnSetPilot('unreachable'); });
+  });
+
+  // Active relief needs: paged so the list never scrolls.
+  var vnNeeds = [];
+  var vnNeedPage = 0;
+  var VN_TIER_LABEL = { same_day_local: 'Same-day local', domestic_express: 'Domestic express', freight_pallet: 'Freight / pallet', crew_dispatch: 'Crew dispatch', international_customs: 'International / customs' };
+  var VN_CAT_LABEL = { linemen_power_restoration: 'Linemen and power restoration', debris_removal: 'Debris removal', temporary_housing_shelter: 'Temporary housing / shelter', emergency_supplies: 'Emergency supplies', disaster_response_services: 'Disaster-response vendor services', emergency_construction_skilled_trades: 'Emergency construction and skilled trades' };
+  function vnPerPage() { return vnPhone.matches ? 1 : 2; }
+  function vnProofText(n) {
+    var p = n.latestProof;
+    if (p && typeof p === 'object') return String(p.status || 'submitted').replace(/_/g, ' ');
+    return 'awaiting delivery proof';
+  }
+  function vnReleaseText(n) {
+    var e = n.escrow;
+    if (!e) return n.releaseKeysReady ? 'Release keys ready · awaiting donor gift' : 'Awaiting donor gift';
+    if (e.status === 'released') return 'Released by the vendor wallet (EscrowFinish)';
+    if (e.status === 'cancelled' || e.status === 'canceled') return 'Cancelled · returned to the donor';
+    if (n.latestProof && n.latestProof.status === 'confirmed') return 'Confirmed · vendor wallet may submit EscrowFinish';
+    return 'In donor escrow · ' + String(e.status || 'funded');
+  }
+  function vnKv(label, value) {
+    var d = document.createElement('div'); d.className = 'kv';
+    var s = document.createElement('span'); s.textContent = label;
+    var b = document.createElement('b'); b.textContent = value;
+    d.appendChild(s); d.appendChild(b); return d;
+  }
+  function vnRenderNeeds() {
+    var list = document.getElementById('needList');
+    if (!list) return;
+    list.textContent = '';
+    var note = document.getElementById('activeNote');
+    var per = vnPerPage();
+    var pages = Math.max(1, Math.ceil(vnNeeds.length / per));
+    if (vnNeedPage >= pages) vnNeedPage = pages - 1;
+    if (vnNeedPage < 0) vnNeedPage = 0;
+    document.getElementById('needPage').textContent = 'Page ' + (vnNeedPage + 1) + ' of ' + pages;
+    document.getElementById('needPrev').disabled = vnNeedPage === 0;
+    document.getElementById('needNext').disabled = vnNeedPage >= pages - 1;
+    if (!vnNeeds.length) {
+      note.textContent = vnOpen() ? 'No active relief needs yet.' : (vnPilot.state === 'unreachable' ? 'Relief needs cannot be loaded while the VeriNow service is unreachable.' : (vnPilot.state === 'closed_mainnet' ? 'VeriNow is in development and closed on Mainnet.' : 'Relief needs appear here once the Testnet pilot is open.'));
+      var empty = document.createElement('p'); empty.className = 'note';
+      empty.textContent = 'Each relief need will show its plain USD amount, DestinationTag gift tag, CancelAfter refund window, shipping tier, delivery proof and escrow release status.';
+      list.appendChild(empty);
+      return;
+    }
+    note.textContent = vnNeeds.length + (vnNeeds.length === 1 ? ' active relief need.' : ' active relief needs.');
+    vnNeeds.slice(vnNeedPage * per, vnNeedPage * per + per).forEach(function (n) {
+      var row = document.createElement('article'); row.className = 'need';
+      var left = document.createElement('div');
+      var h = document.createElement('h3'); h.textContent = n.incidentName || n.item || 'Relief need';
+      var m = document.createElement('div'); m.className = 'meta';
+      m.textContent = (VN_CAT_LABEL[n.reliefCategory] || String(n.reliefCategory || '')) + (n.incidentName && n.item ? ' · ' + n.item : '');
+      left.appendChild(h); left.appendChild(m);
+      var usd = Number(n.amountUsd) || 0;
+      var amount;
+      if (usd > 0) amount = vnUsdButton(usd, vnXrpText(n.totalXrp));
+      else { amount = document.createElement('span'); amount.className = 'chip'; amount.textContent = n.totalXrp ? n.totalXrp + ' XRP' : 'Amount not listed'; }
+      var tag = n.escrow && n.escrow.destinationTag !== undefined && n.escrow.destinationTag !== null ? n.escrow.destinationTag : n.destinationTag;
+      var tags = document.createElement('div');
+      tags.appendChild(vnKv('Gift tag · DestinationTag', tag !== undefined && tag !== null ? String(tag) : '\u2014'));
+      var refund = n.escrow && n.escrow.cancelAfter ? vnDate(n.escrow.cancelAfter) : (n.cancelAfterDays ? n.cancelAfterDays + ' days after the gift' : '\u2014');
+      tags.appendChild(vnKv('Refund · CancelAfter', refund));
+      var ship = vnKv('Shipping tier', VN_TIER_LABEL[n.shippingTier] || String(n.shippingTier || '\u2014'));
+      var st = document.createElement('div'); st.className = 'st';
+      var c1 = document.createElement('span'); c1.className = 'chip cy'; c1.textContent = 'Proof: ' + vnProofText(n);
+      var c2 = document.createElement('span'); c2.className = 'chip ch'; c2.textContent = vnReleaseText(n);
+      st.appendChild(c1); st.appendChild(c2);
+      row.appendChild(left); row.appendChild(amount); row.appendChild(tags); row.appendChild(ship); row.appendChild(st);
+      list.appendChild(row);
+    });
+  }
+  function vnDate(v) {
+    if (v === undefined || v === null || v === '') return '\u2014';
+    var d = typeof v === 'number' ? new Date((v + 946684800) * 1000) : new Date(v);
+    return isNaN(d.getTime()) ? String(v) : d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  }
+  function vnLoadNeeds() {
+    VERINOW_API.listNeeds().then(function (r) {
+      if (vnClosedByReply(r)) { vnNeeds = []; vnRenderNeeds(); return; }
+      vnNeeds = r.ok ? VERINOW_API.readNeeds(r.data) : [];
+      vnRenderNeeds();
+    }, function () { vnNeeds = []; vnSetPilot('unreachable'); });
+  }
+  document.getElementById('needPrev').addEventListener('click', function () { vnNeedPage--; vnRenderNeeds(); });
+  document.getElementById('needNext').addEventListener('click', function () { vnNeedPage++; vnRenderNeeds(); });
+  if (vnPhone.addEventListener) vnPhone.addEventListener('change', vnRenderNeeds); else vnPhone.addListener(vnRenderNeeds);
+
+  var vnHash = (location.hash || '').replace('#', '');
+  if (vnHash.indexOf('ws-') === 0 && WS.indexOf(vnHash.slice(3)) >= 0) vnShowWs(vnHash.slice(3));
+  vnSetPilot('checking');
+  vnCheckPilot();
+  // Xaman wallet sign-in for a verified relief applicant: same start + check flow as the Charity Portal.
+  // The request secret and session token stay in memory only (this page stores nothing in the browser).
+  var vnXaman = null;
+  var vnXamanSocket = null;
+  function vnXamanMsg(text, kind) {
+    var el = document.getElementById('vnXamanMsg');
+    el.textContent = text;
+    el.className = 'hint' + (kind ? ' ' + kind : '');
+  }
+  function vnXamanStopWait() {
+    if (vnXamanSocket) { try { vnXamanSocket.close(); } catch (e) { /* ignore */ } vnXamanSocket = null; }
+    document.getElementById('vnXamanWait').hidden = true;
+    document.getElementById('vnXamanStartRow').hidden = false;
+  }
+  function vnXamanSignedIn(body) {
+    var session = (body && body.session) || {};
+    document.getElementById('needSession').value = session.token || '';
+    if (body && body.applicant && body.applicant.id) document.getElementById('needApplicant').value = body.applicant.id;
+    document.getElementById('vnXamanStart').hidden = true;
+    document.getElementById('vnXamanOut').hidden = false;
+    vnXamanMsg('Signed in with Xaman' + (session.address ? ' as ' + session.address : '') + '.', 'ok');
+  }
+  document.getElementById('vnXamanStart').addEventListener('click', function () {
+    if (!vnOpen()) { vnXamanMsg('Nothing is sent while the Testnet pilot is closed.', 'no'); return; }
+    vnXamanMsg('Starting Xaman sign-in\u2026');
+    VERINOW_API.request('POST', '/auth/xaman/start', {}).then(function (r) {
+      if (!r.ok) { vnXamanMsg(r.status === 503 ? 'Xaman sign-in is not available right now.' : 'Xaman sign-in could not start: ' + vnErrText(r) + '.', 'no'); return; }
+      var d = r.data || {};
+      vnXaman = { requestId: d.requestId, requestSecret: d.requestSecret };
+      document.getElementById('vnXamanQr').src = d.qrUrl;
+      document.getElementById('vnXamanOpen').href = d.signUrl;
+      document.getElementById('vnXamanStartRow').hidden = true;
+      document.getElementById('vnXamanWait').hidden = false;
+      vnXamanMsg('Open the request in Xaman and slide to accept, then tap \u201cI\u2019ve signed, continue\u201d.');
+      try {
+        vnXamanSocket = new WebSocket(d.websocketUrl);
+        vnXamanSocket.onmessage = function (ev) {
+          var data = null;
+          try { data = JSON.parse(ev.data); } catch (e) { return; }
+          if (data && typeof data.signed === 'boolean') vnXamanCheck(true);
+        };
+      } catch (e) { vnXamanSocket = null; }
+    }, function () { vnXamanMsg('The VeriNow service could not be reached.', 'no'); });
+  });
+  var vnXamanBusy = false;
+  function vnXamanCheck(auto) {
+    if (!vnXaman || vnXamanBusy) return;
+    vnXamanBusy = true;
+    VERINOW_API.request('POST', '/auth/xaman/' + encodeURIComponent(vnXaman.requestId), { requestSecret: vnXaman.requestSecret }).then(function (r) {
+      vnXamanBusy = false;
+      if (r.status === 202) { if (!auto) vnXamanMsg('Not signed yet. Finish in Xaman, then tap \u201cI\u2019ve signed, continue\u201d.'); return; }
+      vnXaman = null;
+      vnXamanStopWait();
+      if (r.status === 403 && r.data && r.data.error === 'applicant_not_verified') { vnXamanMsg('This wallet belongs to a relief applicant that is not verified yet.', 'no'); return; }
+      if (r.status === 403) { vnXamanMsg('This wallet is not a verified VeriNow relief applicant.', 'no'); return; }
+      if (!r.ok) { vnXamanMsg('Sign-in did not finish: ' + vnErrText(r) + '. Please start again.', 'no'); return; }
+      vnXamanSignedIn(r.data);
+    }, function () { vnXamanBusy = false; vnXamanMsg('The VeriNow service could not be reached.', 'no'); });
+  }
+  document.getElementById('vnXamanCheck').addEventListener('click', function () { vnXamanCheck(false); });
+  document.getElementById('vnXamanCancel').addEventListener('click', function () { vnXaman = null; vnXamanStopWait(); vnXamanMsg('Sign-in cancelled.'); });
+  document.getElementById('vnXamanOut').addEventListener('click', function () {
+    var token = vnVal('needSession');
+    var done = function () {
+      document.getElementById('needSession').value = '';
+      document.getElementById('vnXamanStart').hidden = false;
+      document.getElementById('vnXamanOut').hidden = true;
+      vnXamanMsg('Signed out.');
+    };
+    if (!token) { done(); return; }
+    VERINOW_API.request('POST', '/auth/logout', {}, { Authorization: 'Bearer ' + token }).then(done, done);
+  });
 })();
+
+
 </script>
 </body>
 </html>
-

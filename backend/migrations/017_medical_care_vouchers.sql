@@ -34,9 +34,23 @@ ALTER TABLE need_release_keys ADD CONSTRAINT need_release_keys_ml_kem_public_key
   CHECK (ml_kem_public_key IS NULL OR (char_length(ml_kem_public_key) = 1579 AND ml_kem_public_key ~ '^[A-Za-z0-9_-]+$'));
 -- Forward-compatible only: clinician onboarding does not use the applications intake (the
 -- clinician's provider record is clinician_profiles below); applicationData.js is unchanged.
-ALTER TABLE applications DROP CONSTRAINT IF EXISTS applications_kind_check;
-ALTER TABLE applications ADD CONSTRAINT applications_kind_check
-  CHECK (kind IN ('charity', 'vendor', 'enterprise', 'donor', 'clinician'));
+-- Re-run safety: migrate.js re-runs every migration on each boot. Once a later
+-- migration has widened applications_kind_check to allow 'verinow_relief', this
+-- earlier rewrite must not narrow it again (that fails once relief anchor rows exist).
+DO $kind$
+DECLARE def TEXT;
+BEGIN
+  SELECT pg_get_constraintdef(c.oid) INTO def
+    FROM pg_constraint c
+   WHERE c.conname = 'applications_kind_check'
+     AND c.conrelid = 'applications'::regclass;
+  IF def IS NULL OR position('verinow_relief' IN def) = 0 THEN
+    ALTER TABLE applications DROP CONSTRAINT IF EXISTS applications_kind_check;
+    ALTER TABLE applications ADD CONSTRAINT applications_kind_check
+      CHECK (kind IN ('charity', 'vendor', 'enterprise', 'donor', 'clinician'));
+  END IF;
+END
+$kind$;
 
 -- 1. Helpers (IMMUTABLE, usable in CHECK constraints).
 -- NPI check digit: Luhn over the prefix 80840 + the first 9 digits (CMS NPI standard).
