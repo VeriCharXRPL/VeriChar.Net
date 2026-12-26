@@ -200,7 +200,7 @@ function createDeliveryRoutes({
     const need = await portalStore.getNeed(needId);
     if (!need || need.status === 'draft') return null;
     const charity = await resolveCharity(need.applicationId);
-    if (!charity || !['charity', 'verinow_relief'].includes(charity.kind) || charity.status !== 'verified') return null;
+    if (!charity || !['charity', 'verinow_relief', 'veripro_member'].includes(charity.kind) || charity.status !== 'verified') return null;
     return { need, charity };
   }
 

@@ -93,6 +93,9 @@ const { createPgCareStore, createMemoryCareStore } = require('./careStore');
 // VeriNow emergency relief (fail-closed behind VERINOW_TESTNET=enabled; Testnet only).
 const { createVeriNowRoutes } = require('./verinowApi');
 const { createPgVeriNowStore, createMemoryVeriNowStore } = require('./verinowStore');
+// VeriPro Job Connector (fail-closed behind VERIPRO_TESTNET=enabled; Testnet only).
+const { createVeriProRoutes } = require('./veriproApi');
+const { createPgVeriProStore, createMemoryVeriProStore } = require('./veriproStore');
 const { createNppesClient, createLeieLookup, getLeieStatus, createCareRegistryLookup } = require('./careScreening');
 const { createDefaultReviewStore } = require('./reviewStore');
 const { createRegistryLookup, getRegistryStatus, syncRegistryDatasets } = require('./registryDatasets');
@@ -464,6 +467,10 @@ function createApiServer({
   verinowStore = (process.env.DATABASE_URL && typeof reviewStore.getPool === 'function')
     ? createPgVeriNowStore({ getPool: () => reviewStore.getPool() }) : createMemoryVeriNowStore(),
   verinowEnv = process.env,
+  // VeriPro Job Connector: store and env read for VERIPRO_TESTNET (unset = fail-closed 503).
+  veriproStore = (process.env.DATABASE_URL && typeof reviewStore.getPool === 'function')
+    ? createPgVeriProStore({ getPool: () => reviewStore.getPool() }) : createMemoryVeriProStore(),
+  veriproEnv = process.env,
 } = {}) {
   // Memory mode (no DATABASE_URL) has no applications table, so a VeriNow relief anchor row
   // lives in the memory VeriNow store. Postgres keeps anchors in applications, unchanged.
@@ -478,6 +485,19 @@ function createApiServer({
       }
       if (application) return application;
       return verinowStore.getAnchorApplication(id);
+    };
+  }
+  if (typeof veriproStore.getAnchorApplication === 'function') {
+    const resolveStoredOrRelief = resolveCharity;
+    resolveCharity = async (id) => {
+      let application = null;
+      try {
+        application = await resolveStoredOrRelief(id);
+      } catch (error) {
+        if (process.env.DATABASE_URL) throw error;
+      }
+      if (application) return application;
+      return veriproStore.getAnchorApplication(id);
     };
   }
   let accountDataKey = null;
@@ -639,6 +659,25 @@ function createApiServer({
     now,
   });
 
+  const handleVeriPro = createVeriProRoutes({
+    sendJson,
+    readBody,
+    veriproStore,
+    portalStore: charityPortalStore,
+    deliveryStore,
+    donorStore,
+    vendorStore,
+    authenticateReviewer: (request) => authenticate(request, tokenRecords),
+    screeningGate,
+    emailSender,
+    xamanClient,
+    walletProofNonces,
+    controlledAddresses,
+    network: NETWORK,
+    env: veriproEnv,
+    now,
+  });
+
   // Every response, including errors, 204 preflights, and 429s, carries the security
   // headers. Rate limiting runs before any route; unexpected errors answer a generic 500.
   return http.createServer(async (request, response) => {
@@ -733,6 +772,10 @@ function createApiServer({
     // VeriNow emergency relief (Testnet only, fail-closed behind VERINOW_TESTNET=enabled):
     // /v1/verinow/* plus relief-need guards on shared donor / custody / delivery / rollover routes.
     if (await handleVeriNow(request, response, url)) return undefined;
+
+    // VeriPro Job Connector (Testnet only, fail-closed behind VERIPRO_TESTNET=enabled):
+    // /v1/veripro/* plus pro-job guards on shared donor / custody / delivery / rollover routes.
+    if (await handleVeriPro(request, response, url)) return undefined;
 
     // Vendor Portal v2 (Testnet): profile, plain-English analytics, UPS / USPS / FedEx tracking,
     // the carrier adapter hook, and the charity's carrier-delivered notices (vendorPortalApi.js).

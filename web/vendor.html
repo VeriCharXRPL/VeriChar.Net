@@ -733,9 +733,9 @@ details.vc-flat > summary{display:none}
    <p class="sub">Needed: an itemized invoice, a live delivery photo taken at the drop-off, and your live location. Files and the photo are checked on this device and are never uploaded. Your location and the photo’s details are encrypted and kept private.</p>
    <div class="decide" id="dropoff" style="margin-top:0;border-top:0;padding-top:0">
     <label class="chk" style="display:flex;gap:10px;align-items:flex-start;font-size:13px"><input type="checkbox" id="geoConsent" style="width:auto;margin-top:3px"><span><b>I agree to share my live location (GPS) and the delivery photo’s details to verify this delivery.</b><br><small class="note">Required. The photo stays on this device. Your live location and the photo’s details go with your proof encrypted and kept private: never shown to donors, the public, or on shelter pages.</small></span></label>
-    <label class="f">Live delivery photo <small>Take it now, at the drop-off.</small><input type="file" id="livePhoto" accept="image/*" capture="environment"></label>
+    <div class="btns" style="margin-top:10px"><button class="btn gold" type="button" id="takeDropoffPhoto">Take drop-off photo</button><input type="file" id="livePhoto" accept="image/*" capture="environment" hidden></div>
+    <p class="note" style="margin-top:6px">Captures your live delivery photo and foreground location in one tap. Zero background tracking.</p>
     <div id="photoInfo" aria-live="polite"></div>
-    <div class="btns"><button class="btn" type="button" id="captureGps">Capture my live location</button></div>
     <div id="gpsInfo" aria-live="polite"></div>
    </div>
    <label class="f">Choose files<input type="file" id="files" multiple></label>
@@ -1670,10 +1670,18 @@ details.vc-flat > summary{display:none}
     if (!$('#geoConsent').checked) { livePhoto = null; liveGps = null; $('#livePhoto').value = ''; showMsg($('#photoInfo'), '', ''); showMsg($('#gpsInfo'), 'warn', 'Consent withdrawn: the photo details and location were cleared from this page.'); }
     renderDropoff();
   });
+  $('#takeDropoffPhoto').addEventListener('click', () => {
+    if (!$('#geoConsent').checked) {
+      showMsg($('#photoInfo'), 'err', 'First agree to share your location and photo details.');
+      return renderDropoff();
+    }
+    $('#livePhoto').click();
+  });
   $('#livePhoto').addEventListener('change', async (ev) => {
     const file = ev.target.files && ev.target.files[0];
     livePhoto = null;
-    if (!file) { showMsg($('#photoInfo'), '', ''); return renderDropoff(); }
+    liveGps = null;
+    if (!file) { showMsg($('#photoInfo'), '', ''); showMsg($('#gpsInfo'), '', ''); return renderDropoff(); }
     if (!$('#geoConsent').checked) { ev.target.value = ''; showMsg($('#photoInfo'), 'err', 'First agree to share your location and photo details.'); return renderDropoff(); }
     if (!/^image\//.test(file.type || '')) { ev.target.value = ''; showMsg($('#photoInfo'), 'err', 'Take a photo with your camera.'); return renderDropoff(); }
     showMsg($('#photoInfo'), '', 'Checking the photo on this device…');
@@ -1681,11 +1689,6 @@ details.vc-flat > summary{display:none}
     livePhoto = { sha256: await sha256File(file), name: file.name, type: file.type, size: file.size, lastModified: new Date(file.lastModified || Date.now()).toISOString(), width: size.width, height: size.height, capturedAt: new Date().toISOString() };
     livePhoto.metaSha256 = await photoMetaSha256(livePhoto);
     showMsg($('#photoInfo'), 'ok', 'Photo ready' + (size.width ? ' (' + size.width + '×' + size.height + ')' : '') + '. Fingerprint ' + shortHash(livePhoto.sha256) + '. The photo itself stays on this device; only its details’ fingerprint is sent.');
-    return renderDropoff();
-  });
-  $('#captureGps').addEventListener('click', async () => {
-    liveGps = null;
-    if (!$('#geoConsent').checked) { showMsg($('#gpsInfo'), 'err', 'First agree to share your location and photo details.'); return renderDropoff(); }
     if ((await geoPermission()) === 'denied') { showMsg($('#gpsInfo'), 'err', GEO_ERRORS.geo_denied); return renderDropoff(); }
     showMsg($('#gpsInfo'), '', 'Getting your live location…');
     try { liveGps = await livePosition(); } catch (e) { showMsg($('#gpsInfo'), 'err', GEO_ERRORS[e.message] || GEO_ERRORS.geo_failed); return renderDropoff(); }

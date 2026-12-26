@@ -14,6 +14,8 @@ VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XR
 
 One zero-custody XRPL escrow and proof-of-delivery engine, built for **VeriChar** first, with folders here showing how the same core extends to **VeriNow** (emergency relief), **VeriCare** (care), and **VeriPro** (job connector)—all in development and not yet on verichar.net.
 
+**Never Sell Data:** VeriChar — along with VeriNow, VeriCare, VeriPro, and any future subsidiary or pillar — will **never** sell, rent, trade, or broker user data to anyone. No data brokers, no ad networks, no exceptions.
+
 ### Verify on XRPL Testnet
 
 A full donor-locked escrow and vendor release was recorded on XRPL Testnet on December 18, 2026. Anyone can inspect both transactions:

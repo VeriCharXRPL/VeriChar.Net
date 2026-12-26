@@ -476,6 +476,7 @@ body.vn-ws .ws:not([hidden]){display:flex;flex-direction:column;min-height:0;min
  .rules{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
  .rules div{padding:4px 8px;font-size:11px}
 }
+.vndrop{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.vndrop-chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--soft)}.vndrop-chk input{width:auto;margin-top:3px}.vndrop-muted{color:var(--muted)}.vndrop-btns{margin-top:10px}.vndrop-hint{margin-top:6px}
 </style>
 </head>
 <body>
@@ -700,6 +701,11 @@ body.vn-ws .ws:not([hidden]){display:flex;flex-direction:column;min-height:0;min
    <div class="needtop"><p id="activeNote">Relief needs appear here once the Testnet pilot is open.</p><div class="pager"><button class="btn" type="button" id="needPrev">← Earlier</button><span id="needPage" aria-live="polite">Page 1 of 1</span><button class="btn" type="button" id="needNext">Later →</button></div></div>
    <div class="needlist" id="needList" aria-live="polite"></div>
    <div class="rules" aria-label="Plan v8 release rules"><div><b>Donor's browser</b>creates the condition and seals the fulfillment into the vault.</div><div><b>Vendor delivers</b>itemized invoice, live photo and GPS/photo metadata.</div><div><b>Applicant confirms</b>the verified applicant or agency confirms delivery.</div><div><b>Vendor's wallet releases</b>submits <code>EscrowFinish</code>. Zero custody, no release-condition pool, 0% VeriChar fee.</div></div>
+   <div id="vnDropoffBox" class="vndrop">
+    <label class="vndrop-chk"><input type="checkbox" id="vnDropConsent"><span><b>Physical handoff proof:</b> I agree to share my live foreground location (GPS) and drop-off photo details to verify this delivery. <span class="vndrop-muted">Stays private; photo never leaves this device; zero background tracking.</span></span></label>
+    <div class="btns vndrop-btns"><button class="btn gold" type="button" id="vnTakeDropoffPhoto" data-pilot-action>Take drop-off photo</button><input type="file" id="vnDropoffFile" accept="image/*" capture="environment" hidden></div>
+    <p class="hint vndrop-hint" id="vnDropoffMsg" role="status" aria-live="polite">Sign in with Xaman as a verified physical handoff member, tick I agree, and tap Take drop-off photo to capture photo fingerprint and live foreground GPS in one tap.</p>
+   </div>
   </div>
  </div>
 
@@ -1428,6 +1434,62 @@ body.vn-ws .ws:not([hidden]){display:flex;flex-direction:column;min-height:0;min
     if (!token) { done(); return; }
     VERINOW_API.request('POST', '/auth/logout', {}, { Authorization: 'Bearer ' + token }).then(done, done);
   });
+
+  // One-tap Take drop-off photo for verified signed-in physical handoff members (foreground-only, zero background GPS).
+  var vnDropPhoto = null;
+  var vnDropGps = null;
+  var vnDropConsentAt = null;
+  function vnDropMsg(text, kind) {
+    var el = document.getElementById('vnDropoffMsg');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'hint' + (kind ? ' ' + kind : '');
+  }
+  async function vnSha256Hex(buf) {
+    var d = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(d)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+  }
+  var vnDropConsentEl = document.getElementById('vnDropConsent');
+  var vnDropBtnEl = document.getElementById('vnTakeDropoffPhoto');
+  var vnDropFileEl = document.getElementById('vnDropoffFile');
+  if (vnDropConsentEl && vnDropBtnEl && vnDropFileEl) {
+    vnDropConsentEl.addEventListener('change', function () {
+      vnDropConsentAt = vnDropConsentEl.checked ? new Date().toISOString() : null;
+      if (!vnDropConsentEl.checked) {
+        vnDropPhoto = null; vnDropGps = null; vnDropFileEl.value = '';
+        vnDropMsg('Consent withdrawn: photo details and location cleared.', 'no');
+      }
+    });
+    vnDropBtnEl.addEventListener('click', function () {
+      var tok = (document.getElementById('needSession') || {}).value || '';
+      if (!tok) { vnDropMsg('Sign in with Xaman as a verified member before capturing drop-off proof.', 'no'); return; }
+      if (!vnDropConsentEl.checked) { vnDropMsg('First tick “I agree” above.', 'no'); return; }
+      vnDropFileEl.click();
+    });
+    vnDropFileEl.addEventListener('change', async function (ev) {
+      var file = ev.target.files && ev.target.files[0];
+      vnDropPhoto = null; vnDropGps = null;
+      if (!file) return;
+      if (!/^image\//.test(file.type || '')) { ev.target.value = ''; vnDropMsg('Take a photo with your camera.', 'no'); return; }
+      vnDropMsg('Checking photo fingerprint on this device…');
+      var fp = await vnSha256Hex(await file.arrayBuffer());
+      vnDropPhoto = { sha256: fp, type: file.type, size: file.size, capturedAt: new Date().toISOString() };
+      if (!navigator.geolocation) { vnDropMsg('Photo checked (' + fp.slice(0, 12) + '…), but this browser does not support foreground location.', 'no'); return; }
+      vnDropMsg('Photo checked (' + fp.slice(0, 12) + '…). Capturing live foreground location…');
+      navigator.geolocation.getCurrentPosition(
+        function (pos) {
+          vnDropGps = { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyMeters: pos.coords.accuracy, capturedAt: new Date().toISOString() };
+          vnDropMsg('Drop-off photo (' + fp.slice(0, 12) + '…) and live location (about ' + Math.round(vnDropGps.accuracyMeters) + ' m) captured in one tap. Photo stays on this device; zero background tracking.', 'ok');
+        },
+        function () {
+          vnDropGps = null;
+          vnDropMsg('Photo checked (' + fp.slice(0, 12) + '…), but location was blocked or unavailable. Allow foreground location and tap Take drop-off photo again.', 'no');
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    });
+  }
+
 })();
 
 

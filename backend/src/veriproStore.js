@@ -1,0 +1,652 @@
+'use strict';
+
+/**
+ * Persistence for VeriPro Job Connector (migration 031). Two stores, one interface:
+ *   createMemoryVeriProStore()                single-process Maps (local dev, tests)
+ *   createPgVeriProStore({ pool | getPool })  Postgres (migrations/031_veripro_jobs.sql)
+ *
+ * Mirrors verinowStore.js cleanly. Records are camelCase. Zero custody: stores only
+ * public-records-verified member state and job metadata linked 1:1 to shared
+ * charity_needs rows. Real USD dollar amounts are stored directly on each job.
+ */
+
+const { randomUUID } = require('node:crypto');
+const { Pool } = require('pg');
+const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
+
+const iso = (v) => (v == null ? null : new Date(v).toISOString());
+const clone = (v) => (v == null ? v : structuredClone(v));
+
+function memberFromRow(r) {
+  return {
+    id: r.id,
+    memberRole: r.member_role,
+    organizationName: r.organization_name,
+    tradeCategory: r.trade_category,
+    jurisdiction: r.jurisdiction,
+    xrplAddress: r.xrpl_address,
+    applicationId: r.application_id || null,
+    status: r.status,
+    publicRecord: {
+      source: r.public_record_source,
+      matchResult: r.public_record_match,
+      recordId: r.public_record_id,
+      ...(r.public_record_source_url ? { sourceUrl: r.public_record_source_url } : {}),
+    },
+    contactEmail: {
+      address: r.contact_email,
+      verified: Boolean(r.contact_email_verified),
+      verifiedAt: iso(r.contact_email_verified_at),
+    },
+    emailChallengeHash: r.email_challenge_hash || null,
+    emailChallengeExpiresAt: iso(r.email_challenge_expires_at),
+    sanctionsScreening: {
+      result: r.sanctions_result,
+      screenedAt: iso(r.sanctions_screened_at),
+    },
+    verifiedBy: r.verified_by || null,
+    verifiedAt: iso(r.verified_at),
+    rejectionReason: r.rejection_reason || null,
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
+}
+
+function jobFromRow(r) {
+  return {
+    needId: r.need_id,
+    posterMemberId: r.poster_member_id,
+    acceptedProId: r.accepted_pro_id || null,
+    sourceWing: r.source_wing,
+    tradeCategory: r.trade_category,
+    jobTitle: r.job_title,
+    jurisdiction: r.jurisdiction,
+    scopeSummary: r.scope_summary,
+    amountUsd: Number(r.amount_usd),
+    jobStatus: r.job_status,
+    acceptedAt: iso(r.accepted_at),
+    completedAt: iso(r.completed_at),
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
+}
+
+function pgConflict(err) {
+  if (!err || err.code !== '23505') return null;
+  const c = err.constraint || '';
+  if (c.includes('xrpl_address')) return 'member_address_taken';
+  if (c.includes('veripro_jobs_pkey')) return 'job_exists';
+  return 'conflict';
+}
+
+/**
+ * The anchor application row a verified VeriPro member owns. private_data is sealed
+ * with the same AES-256-GCM application-data key and JSON shape charity applications
+ * use, so the shared donor / custody / delivery path can read the member's linked
+ * XRPL wallet.
+ */
+function sealAnchorPrivateData(member) {
+  return encryptPrivateData({
+    organizationName: member.organizationName,
+    xrplAccount: member.xrplAddress,
+  });
+}
+
+function anchorWalletReadable(row, member) {
+  try {
+    return decryptPrivateData(row).xrplAccount === member.xrplAddress;
+  } catch {
+    return false;
+  }
+}
+
+function createMemoryVeriProStore() {
+  const members = new Map();
+  const jobs = new Map();
+  const anchors = new Map();
+
+  return {
+    async createMember(record, nowMs = Date.now()) {
+      for (const existing of members.values()) {
+        if (existing.xrplAddress === record.xrplAddress) {
+          return { conflict: 'member_address_taken' };
+        }
+      }
+      const ts = iso(nowMs);
+      const row = {
+        id: record.id,
+        memberRole: record.memberRole,
+        organizationName: record.organizationName,
+        tradeCategory: record.tradeCategory,
+        jurisdiction: record.jurisdiction,
+        xrplAddress: record.xrplAddress,
+        applicationId: record.applicationId || null,
+        status: record.status || 'pending',
+        publicRecord: clone(record.publicRecord),
+        contactEmail: clone(record.contactEmail),
+        emailChallengeHash: record.emailChallengeHash || null,
+        emailChallengeExpiresAt: iso(record.emailChallengeExpiresAt),
+        sanctionsScreening: clone(record.sanctionsScreening || { result: 'unscreened', screenedAt: null }),
+        verifiedBy: record.verifiedBy || null,
+        verifiedAt: iso(record.verifiedAt),
+        rejectionReason: record.rejectionReason || null,
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      members.set(row.id, row);
+      return clone(row);
+    },
+
+    async getMember(id) {
+      return clone(members.get(id) || null);
+    },
+
+    async getMemberByAddress(xrplAddress) {
+      for (const m of members.values()) {
+        if (m.xrplAddress === xrplAddress) return clone(m);
+      }
+      return null;
+    },
+
+    async listMembers({ status, tradeCategory, memberRole } = {}) {
+      let rows = [...members.values()];
+      if (status) rows = rows.filter((m) => m.status === status);
+      if (tradeCategory) rows = rows.filter((m) => m.tradeCategory === tradeCategory);
+      if (memberRole) rows = rows.filter((m) => m.memberRole === memberRole);
+      rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      return rows.map(clone);
+    },
+
+    async updateMember(id, patch, nowMs = Date.now()) {
+      const m = members.get(id);
+      if (!m) return null;
+      const next = clone(m);
+      if (patch.status !== undefined) next.status = patch.status;
+      if (patch.applicationId !== undefined) next.applicationId = patch.applicationId;
+      if (patch.publicRecord) next.publicRecord = { ...next.publicRecord, ...patch.publicRecord };
+      if (patch.contactEmail) next.contactEmail = { ...next.contactEmail, ...patch.contactEmail };
+      if (patch.emailChallengeHash !== undefined) next.emailChallengeHash = patch.emailChallengeHash;
+      if (patch.emailChallengeExpiresAt !== undefined) next.emailChallengeExpiresAt = iso(patch.emailChallengeExpiresAt);
+      if (patch.sanctionsScreening) next.sanctionsScreening = { ...next.sanctionsScreening, ...patch.sanctionsScreening };
+      if (patch.verifiedBy !== undefined) next.verifiedBy = patch.verifiedBy;
+      if (patch.verifiedAt !== undefined) next.verifiedAt = iso(patch.verifiedAt);
+      if (patch.rejectionReason !== undefined) next.rejectionReason = patch.rejectionReason;
+      next.updatedAt = iso(nowMs);
+      members.set(id, next);
+      return clone(next);
+    },
+
+    async ensureAnchorApplication(member, nowMs = Date.now()) {
+      const anchorId = member.applicationId || randomUUID();
+      const sealed = sealAnchorPrivateData(member);
+      const anchor = {
+        id: anchorId,
+        kind: 'veripro_member',
+        status: 'verified',
+        organizationName: member.organizationName,
+        xrplAccount: member.xrplAddress,
+        private_data: sealed.data,
+        private_nonce: sealed.nonce,
+        private_auth_tag: sealed.authTag,
+        updatedAt: iso(nowMs),
+      };
+      anchors.set(anchorId, anchor);
+      const current = members.get(member.id);
+      if (current && current.applicationId !== anchorId) {
+        current.applicationId = anchorId;
+        current.updatedAt = iso(nowMs);
+      }
+      return anchorId;
+    },
+
+    async getAnchorApplication(id) {
+      return clone(anchors.get(id) || null);
+    },
+
+    async createJob(record, nowMs = Date.now()) {
+      if (jobs.has(record.needId)) return { conflict: 'job_exists' };
+      const ts = iso(nowMs);
+      const row = {
+        needId: record.needId,
+        posterMemberId: record.posterMemberId,
+        acceptedProId: record.acceptedProId || null,
+        sourceWing: record.sourceWing || 'veripro',
+        tradeCategory: record.tradeCategory,
+        jobTitle: record.jobTitle,
+        jurisdiction: record.jurisdiction,
+        scopeSummary: record.scopeSummary,
+        amountUsd: Number(record.amountUsd),
+        jobStatus: record.jobStatus || 'open',
+        acceptedAt: iso(record.acceptedAt),
+        completedAt: iso(record.completedAt),
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      jobs.set(row.needId, row);
+      return clone(row);
+    },
+
+    async getJob(needId) {
+      return clone(jobs.get(needId) || null);
+    },
+
+    async listJobs({ posterMemberId, acceptedProId, tradeCategory, jobStatus, sourceWing, jurisdiction, query } = {}) {
+      let rows = [...jobs.values()];
+      if (posterMemberId) rows = rows.filter((j) => j.posterMemberId === posterMemberId);
+      if (acceptedProId) rows = rows.filter((j) => j.acceptedProId === acceptedProId);
+      if (tradeCategory) rows = rows.filter((j) => j.tradeCategory === tradeCategory);
+      if (jobStatus) rows = rows.filter((j) => j.jobStatus === jobStatus);
+      if (sourceWing) rows = rows.filter((j) => j.sourceWing === sourceWing);
+      if (jurisdiction) {
+        const needle = jurisdiction.toLowerCase();
+        rows = rows.filter((j) => j.jurisdiction.toLowerCase().includes(needle));
+      }
+      if (query) {
+        const q = query.toLowerCase();
+        rows = rows.filter((j) =>
+          j.jobTitle.toLowerCase().includes(q)
+          || j.scopeSummary.toLowerCase().includes(q)
+          || j.jurisdiction.toLowerCase().includes(q)
+          || j.tradeCategory.toLowerCase().includes(q)
+        );
+      }
+      rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      return rows.map(clone);
+    },
+
+    async acceptJob(needId, proMemberId, nowMs = Date.now()) {
+      const job = jobs.get(needId);
+      if (!job) return null;
+      if (job.jobStatus !== 'open' || job.acceptedProId) {
+        return { conflict: 'job_already_accepted', jobStatus: job.jobStatus, acceptedProId: job.acceptedProId };
+      }
+      const ts = iso(nowMs);
+      const next = {
+        ...job,
+        acceptedProId: proMemberId,
+        jobStatus: 'accepted',
+        acceptedAt: ts,
+        updatedAt: ts,
+      };
+      jobs.set(needId, next);
+      return clone(next);
+    },
+
+    async releaseAcceptance(needId, proMemberId, nowMs = Date.now()) {
+      const job = jobs.get(needId);
+      if (!job) return null;
+      if (job.jobStatus !== 'accepted' || job.acceptedProId !== proMemberId) return clone(job);
+      const ts = iso(nowMs);
+      const next = {
+        ...job,
+        acceptedProId: null,
+        jobStatus: 'open',
+        acceptedAt: null,
+        updatedAt: ts,
+      };
+      jobs.set(needId, next);
+      return clone(next);
+    },
+
+    async updateJobStatus(needId, jobStatus, nowMs = Date.now()) {
+      const job = jobs.get(needId);
+      if (!job) return null;
+      const ts = iso(nowMs);
+      const next = {
+        ...job,
+        jobStatus,
+        ...(jobStatus === 'completed' ? { completedAt: ts } : {}),
+        updatedAt: ts,
+      };
+      jobs.set(needId, next);
+      return clone(next);
+    },
+  };
+}
+
+function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
+  let owned = null;
+  function db() {
+    if (pool) return pool;
+    if (typeof getPool === 'function') return getPool();
+    if (!owned) owned = new Pool({ connectionString: connectionString || process.env.DATABASE_URL });
+    return owned;
+  }
+
+  return {
+    async createMember(record, nowMs = Date.now()) {
+      const ts = new Date(nowMs);
+      try {
+        const res = await db().query(
+          `INSERT INTO veripro_members (
+             id, member_role, organization_name, trade_category, jurisdiction, xrpl_address,
+             application_id, status, public_record_source, public_record_match, public_record_id,
+             public_record_source_url, contact_email, contact_email_verified, contact_email_verified_at,
+             email_challenge_hash, email_challenge_expires_at, sanctions_result, sanctions_screened_at,
+             verified_by, verified_at, rejection_reason, created_at, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11,
+             $12, $13, $14, $15,
+             $16, $17, $18, $19,
+             $20, $21, $22, $23, $23
+           ) RETURNING *`,
+          [
+            record.id,
+            record.memberRole,
+            record.organizationName,
+            record.tradeCategory,
+            record.jurisdiction,
+            record.xrplAddress,
+            record.applicationId || null,
+            record.status || 'pending',
+            record.publicRecord.source,
+            record.publicRecord.matchResult || 'unverified',
+            record.publicRecord.recordId,
+            record.publicRecord.sourceUrl || null,
+            record.contactEmail.address,
+            Boolean(record.contactEmail.verified),
+            record.contactEmail.verifiedAt ? new Date(record.contactEmail.verifiedAt) : null,
+            record.emailChallengeHash || null,
+            record.emailChallengeExpiresAt ? new Date(record.emailChallengeExpiresAt) : null,
+            (record.sanctionsScreening && record.sanctionsScreening.result) || 'unscreened',
+            record.sanctionsScreening && record.sanctionsScreening.screenedAt
+              ? new Date(record.sanctionsScreening.screenedAt) : null,
+            record.verifiedBy || null,
+            record.verifiedAt ? new Date(record.verifiedAt) : null,
+            record.rejectionReason || null,
+            ts,
+          ],
+        );
+        return memberFromRow(res.rows[0]);
+      } catch (err) {
+        const conflict = pgConflict(err);
+        if (conflict) return { conflict };
+        throw err;
+      }
+    },
+
+    async getMember(id) {
+      const res = await db().query('SELECT * FROM veripro_members WHERE id = $1', [id]);
+      return res.rows[0] ? memberFromRow(res.rows[0]) : null;
+    },
+
+    async getMemberByAddress(xrplAddress) {
+      const res = await db().query('SELECT * FROM veripro_members WHERE xrpl_address = $1', [xrplAddress]);
+      return res.rows[0] ? memberFromRow(res.rows[0]) : null;
+    },
+
+    async listMembers({ status, tradeCategory, memberRole } = {}) {
+      const clauses = [];
+      const params = [];
+      if (status) {
+        params.push(status);
+        clauses.push('status = $' + params.length);
+      }
+      if (tradeCategory) {
+        params.push(tradeCategory);
+        clauses.push('trade_category = $' + params.length);
+      }
+      if (memberRole) {
+        params.push(memberRole);
+        clauses.push('member_role = $' + params.length);
+      }
+      const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
+      const res = await db().query('SELECT * FROM veripro_members' + where + ' ORDER BY created_at DESC', params);
+      return res.rows.map(memberFromRow);
+    },
+
+    async updateMember(id, patch, nowMs = Date.now()) {
+      const current = await this.getMember(id);
+      if (!current) return null;
+      const next = {
+        ...current,
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.applicationId !== undefined ? { applicationId: patch.applicationId } : {}),
+        publicRecord: { ...current.publicRecord, ...(patch.publicRecord || {}) },
+        contactEmail: { ...current.contactEmail, ...(patch.contactEmail || {}) },
+        emailChallengeHash: patch.emailChallengeHash !== undefined ? patch.emailChallengeHash : current.emailChallengeHash,
+        emailChallengeExpiresAt: patch.emailChallengeExpiresAt !== undefined ? iso(patch.emailChallengeExpiresAt) : current.emailChallengeExpiresAt,
+        sanctionsScreening: { ...current.sanctionsScreening, ...(patch.sanctionsScreening || {}) },
+        verifiedBy: patch.verifiedBy !== undefined ? patch.verifiedBy : current.verifiedBy,
+        verifiedAt: patch.verifiedAt !== undefined ? iso(patch.verifiedAt) : current.verifiedAt,
+        rejectionReason: patch.rejectionReason !== undefined ? patch.rejectionReason : current.rejectionReason,
+      };
+      const res = await db().query(
+        `UPDATE veripro_members SET
+           status = $2,
+           application_id = $3,
+           public_record_source = $4,
+           public_record_match = $5,
+           public_record_id = $6,
+           public_record_source_url = $7,
+           contact_email_verified = $8,
+           contact_email_verified_at = $9,
+           email_challenge_hash = $10,
+           email_challenge_expires_at = $11,
+           sanctions_result = $12,
+           sanctions_screened_at = $13,
+           verified_by = $14,
+           verified_at = $15,
+           rejection_reason = $16,
+           updated_at = $17
+         WHERE id = $1
+         RETURNING *`,
+        [
+          id,
+          next.status,
+          next.applicationId || null,
+          next.publicRecord.source,
+          next.publicRecord.matchResult,
+          next.publicRecord.recordId,
+          next.publicRecord.sourceUrl || null,
+          Boolean(next.contactEmail.verified),
+          next.contactEmail.verifiedAt ? new Date(next.contactEmail.verifiedAt) : null,
+          next.emailChallengeHash || null,
+          next.emailChallengeExpiresAt ? new Date(next.emailChallengeExpiresAt) : null,
+          next.sanctionsScreening.result,
+          next.sanctionsScreening.screenedAt ? new Date(next.sanctionsScreening.screenedAt) : null,
+          next.verifiedBy || null,
+          next.verifiedAt ? new Date(next.verifiedAt) : null,
+          next.rejectionReason || null,
+          new Date(nowMs),
+        ],
+      );
+      return res.rows[0] ? memberFromRow(res.rows[0]) : null;
+    },
+
+    async ensureAnchorApplication(member, nowMs = Date.now()) {
+      const ts = new Date(nowMs);
+      if (member.applicationId) {
+        // Anchors written before private_data was sealed hold empty bytes; re-seal those so the
+        // shared donor path can read the member's linked wallet.
+        const existing = await db().query(
+          'SELECT id, kind, status, private_data, private_nonce, private_auth_tag FROM applications WHERE id = $1',
+          [member.applicationId],
+        );
+        if (existing.rows[0] && existing.rows[0].kind === 'veripro_member' && !anchorWalletReadable(existing.rows[0], member)) {
+          const resealed = sealAnchorPrivateData(member);
+          await db().query(
+            `UPDATE applications
+                SET private_data = $2, private_nonce = $3, private_auth_tag = $4, updated_at = $5
+              WHERE id = $1`,
+            [member.applicationId, resealed.data, resealed.nonce, resealed.authTag, ts],
+          );
+        }
+        return member.applicationId;
+      }
+      // applications.id is UUID. Mirror verinowStore: insert a real UUID and the actual
+      // applications columns, including NOT NULL public_name. public_listing stays FALSE
+      // so VeriPro members never appear in the general charity public directory.
+      const anchorId = randomUUID();
+      const sealed = sealAnchorPrivateData(member);
+      await db().query(
+        `INSERT INTO applications (
+           id, kind, public_name, public_summary, xrpl_account, public_listing,
+           status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+         ) VALUES ($1, 'veripro_member', $2, $3, $4, FALSE, 'verified', $5, $6, $7, $8, $8)`,
+        [
+          anchorId,
+          member.organizationName,
+          'VeriPro verified member (' + member.jurisdiction + ')',
+          member.xrplAddress,
+          sealed.data,
+          sealed.nonce,
+          sealed.authTag,
+          ts,
+        ],
+      );
+      const linked = await db().query(
+        `UPDATE veripro_members
+            SET application_id = $2, updated_at = $3
+          WHERE id = $1 AND application_id IS NULL
+          RETURNING application_id`,
+        [member.id, anchorId, ts],
+      );
+      if (linked.rows[0]) return linked.rows[0].application_id;
+      // Another request linked an anchor first. Keep that one and drop the unused row.
+      const current = await db().query('SELECT application_id FROM veripro_members WHERE id = $1', [member.id]);
+      const kept = current.rows[0] && current.rows[0].application_id;
+      if (kept && kept !== anchorId) {
+        await db().query("DELETE FROM applications WHERE id = $1 AND kind = 'veripro_member'", [anchorId]);
+        return kept;
+      }
+      return anchorId;
+    },
+
+    async createJob(record, nowMs = Date.now()) {
+      const ts = new Date(nowMs);
+      try {
+        const res = await db().query(
+          `INSERT INTO veripro_jobs (
+             need_id, poster_member_id, accepted_pro_id, source_wing, trade_category,
+             job_title, jurisdiction, scope_summary, amount_usd, job_status,
+             accepted_at, completed_at, created_at, updated_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)
+           RETURNING *`,
+          [
+            record.needId,
+            record.posterMemberId,
+            record.acceptedProId || null,
+            record.sourceWing || 'veripro',
+            record.tradeCategory,
+            record.jobTitle,
+            record.jurisdiction,
+            record.scopeSummary,
+            Number(record.amountUsd),
+            record.jobStatus || 'open',
+            record.acceptedAt ? new Date(record.acceptedAt) : null,
+            record.completedAt ? new Date(record.completedAt) : null,
+            ts,
+          ],
+        );
+        return jobFromRow(res.rows[0]);
+      } catch (err) {
+        const conflict = pgConflict(err);
+        if (conflict) return { conflict };
+        throw err;
+      }
+    },
+
+    async getJob(needId) {
+      const res = await db().query('SELECT * FROM veripro_jobs WHERE need_id = $1', [needId]);
+      return res.rows[0] ? jobFromRow(res.rows[0]) : null;
+    },
+
+    async listJobs({ posterMemberId, acceptedProId, tradeCategory, jobStatus, sourceWing, jurisdiction, query } = {}) {
+      const clauses = [];
+      const params = [];
+      if (posterMemberId) {
+        params.push(posterMemberId);
+        clauses.push('poster_member_id = $' + params.length);
+      }
+      if (acceptedProId) {
+        params.push(acceptedProId);
+        clauses.push('accepted_pro_id = $' + params.length);
+      }
+      if (tradeCategory) {
+        params.push(tradeCategory);
+        clauses.push('trade_category = $' + params.length);
+      }
+      if (jobStatus) {
+        params.push(jobStatus);
+        clauses.push('job_status = $' + params.length);
+      }
+      if (sourceWing) {
+        params.push(sourceWing);
+        clauses.push('source_wing = $' + params.length);
+      }
+      if (jurisdiction) {
+        params.push('%' + jurisdiction + '%');
+        clauses.push('jurisdiction ILIKE $' + params.length);
+      }
+      if (query) {
+        params.push('%' + query + '%');
+        const p = '$' + params.length;
+        clauses.push('(job_title ILIKE ' + p + ' OR scope_summary ILIKE ' + p + ' OR jurisdiction ILIKE ' + p + ' OR trade_category ILIKE ' + p + ')');
+      }
+      const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
+      const res = await db().query('SELECT * FROM veripro_jobs' + where + ' ORDER BY created_at DESC', params);
+      return res.rows.map(jobFromRow);
+    },
+
+    async acceptJob(needId, proMemberId, nowMs = Date.now()) {
+      const ts = new Date(nowMs);
+      const res = await db().query(
+        `UPDATE veripro_jobs
+            SET accepted_pro_id = $2,
+                job_status = 'accepted',
+                accepted_at = $3,
+                updated_at = $3
+          WHERE need_id = $1 AND job_status = 'open' AND accepted_pro_id IS NULL
+          RETURNING *`,
+        [needId, proMemberId, ts],
+      );
+      if (res.rows[0]) return jobFromRow(res.rows[0]);
+      const existing = await this.getJob(needId);
+      if (!existing) return null;
+      return { conflict: 'job_already_accepted', jobStatus: existing.jobStatus, acceptedProId: existing.acceptedProId };
+    },
+
+    async releaseAcceptance(needId, proMemberId, nowMs = Date.now()) {
+      const ts = new Date(nowMs);
+      const res = await db().query(
+        `UPDATE veripro_jobs
+            SET accepted_pro_id = NULL,
+                job_status = 'open',
+                accepted_at = NULL,
+                updated_at = $3
+          WHERE need_id = $1
+            AND accepted_pro_id = $2
+            AND job_status = 'accepted'
+          RETURNING *`,
+        [needId, proMemberId, ts],
+      );
+      if (res.rows[0]) return jobFromRow(res.rows[0]);
+      return this.getJob(needId);
+    },
+
+    async updateJobStatus(needId, jobStatus, nowMs = Date.now()) {
+      const ts = new Date(nowMs);
+      const res = await db().query(
+        `UPDATE veripro_jobs
+            SET job_status = $2,
+                completed_at = CASE WHEN $2 = 'completed' THEN $3 ELSE completed_at END,
+                updated_at = $3
+          WHERE need_id = $1
+          RETURNING *`,
+        [needId, jobStatus, ts],
+      );
+      return res.rows[0] ? jobFromRow(res.rows[0]) : null;
+    },
+
+    async close() {
+      if (owned) await owned.end();
+    },
+  };
+}
+
+module.exports = {
+  createMemoryVeriProStore,
+  createPgVeriProStore,
+};

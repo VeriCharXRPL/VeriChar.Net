@@ -18,6 +18,7 @@ A professional taps Accept. Only then does `EscrowCreate` lock funds directly to
 - **Same core engine.** XRPL conditional escrow plus proof of delivery. Each need keeps its own escrow, `DestinationTag`, and `CancelAfter`.
 - **0% platform fee.** Instant payment upon verified completion. The only costs are XRPL network fees, which the ledger destroys.
 - **Plain USD.** Amounts are shown in plain USD. The XRP equivalent appears on hover or tap.
+- **Never sell data.** VeriPro — like VeriChar, VeriNow, VeriCare, and any future subsidiary — will never sell, rent, trade, or broker user, supplier, or professional data to anyone.
 
 ## Status
 

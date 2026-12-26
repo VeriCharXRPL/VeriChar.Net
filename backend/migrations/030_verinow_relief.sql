@@ -10,9 +10,22 @@
 -- Forward-compatible anchor kind so government / agency relief applicants can own
 -- charity_needs rows (and therefore shared escrows, proofs, shipping, and rollover)
 -- without appearing in the general charity public directory.
-ALTER TABLE applications DROP CONSTRAINT IF EXISTS applications_kind_check;
-ALTER TABLE applications ADD CONSTRAINT applications_kind_check
-  CHECK (kind IN ('charity', 'vendor', 'enterprise', 'donor', 'clinician', 'verinow_relief'));
+-- Re-run safety: once migration 031 has widened applications_kind_check to allow
+-- 'veripro_member', this earlier rewrite must not narrow it again on Render reboots.
+DO $kind$
+DECLARE def TEXT;
+BEGIN
+  SELECT pg_get_constraintdef(c.oid) INTO def
+    FROM pg_constraint c
+   WHERE c.conname = 'applications_kind_check'
+     AND c.conrelid = 'applications'::regclass;
+  IF def IS NULL OR position('veripro_member' IN def) = 0 THEN
+    ALTER TABLE applications DROP CONSTRAINT IF EXISTS applications_kind_check;
+    ALTER TABLE applications ADD CONSTRAINT applications_kind_check
+      CHECK (kind IN ('charity', 'vendor', 'enterprise', 'donor', 'clinician', 'verinow_relief'));
+  END IF;
+END
+$kind$;
 
 -- 1. Verified emergency relief applicants (public officials, emergency managers, FEMA,
 --    state/county/municipal emergency agencies, and disaster-relief 501(c)(3) charities).

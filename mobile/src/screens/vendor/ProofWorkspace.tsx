@@ -38,17 +38,25 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
     setItems((x) => (x.some((i) => i.sha256 === c.sha256 && i.kind === c.kind) ? x : [...x, c]));
     setMsg({ kind: 'ok', text: KIND_LABEL[kind] + ' added. Only its fingerprint is kept.' });
   };
-  const photo = async () => {
+  // One-tap drop-off capture: live photo + foreground GPS fix in a single tap (zero background tracking).
+  const captureDropOff = async () => {
     if (!consentAt) return setMsg({ kind: 'err', text: 'First tick “I agree” above.' });
     const f = await takePhoto(); if (!f) return;
     const r = await hashLivePhotoThenDelete(fileIO, f);
     setPhotoMeta(r.photoMetadataSha256);
     setItems((x) => (x.some((i) => i.sha256 === r.commitment.sha256) ? x : [...x, r.commitment]));
-    setMsg({ kind: 'ok', text: 'Photo checked and deleted from this phone.' });
-  };
-  const locate = async () => {
-    if (!consentAt) return setMsg({ kind: 'err', text: 'First tick “I agree” above.' });
-    try { const g = await currentFix(); if (!g) return setMsg({ kind: 'err', text: 'Location is off for VeriChar. Allow it “While using the app”.' }); setFix(g); setMsg({ kind: 'ok', text: `Location checked (about ${Math.round(g.accuracyMeters)} m).` }); } catch (e) { setMsg({ kind: 'err', text: say(e) }); }
+    try {
+      const g = await currentFix();
+      if (!g) {
+        setFix(null);
+        return setMsg({ kind: 'err', text: 'Photo checked and deleted, but location is off for VeriChar. Allow it “While using the app” and tap Take drop-off photo again.' });
+      }
+      setFix(g);
+      setMsg({ kind: 'ok', text: `Drop-off photo and live location checked (about ${Math.round(g.accuracyMeters)} m). Photo deleted from this phone.` });
+    } catch (e) {
+      setFix(null);
+      setMsg({ kind: 'err', text: say(e) });
+    }
   };
   const send = async () => {
     const escrowId = gift.gift.escrowId;
@@ -95,8 +103,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
           <Title>Drop-off check</Title>
           <Check label={CONSENT_TEXT.vendor.title} value={!!consentAt} onChange={(v) => { if (v) setConsentAt(new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')); else clearPrivate(); }} />
           <Body muted>{CONSENT_TEXT.vendor.note}</Body>
-          <Button label={photoMeta ? 'Photo checked ✓ (retake)' : 'Take the drop-off photo'} kind="ghost" onPress={() => { void photo(); }} />
-          <Button label={fix ? 'Location checked ✓' : 'Get my location'} kind="ghost" onPress={() => { void locate(); }} />
+          <Button label={photoMeta && fix ? 'Drop-off photo & location checked ✓ (retake)' : 'Take drop-off photo'} kind="primary" onPress={() => { void captureDropOff(); }} />
         </>
       ) : (
         <>

@@ -4,6 +4,8 @@ VeriCare applies VeriChar's zero-custody XRPL escrow and proof-of-delivery core 
 
 The page has three wings: Clinical Services, Dentistry, and Veterinary Services. Clinical Services and Dentistry stay closed until healthcare counsel signs off. Veterinary Services waits on its own launch approval.
 
+**Never Sell Data:** Like all of VeriChar, VeriCare (and every VeriChar pillar or future subsidiary) will never sell, rent, trade, or broker charity, provider, clinician, or donor data to anyone — and it collects no patient or health information, ever.
+
 **Status:** In development. Not deployed to [verichar.net](https://verichar.net).
 
 ## In this folder

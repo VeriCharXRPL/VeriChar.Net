@@ -2,6 +2,8 @@
 
 VeriNow applies VeriChar's zero-custody XRPL escrow and proof-of-delivery core to emergency relief. A verified applicant lists a relief need and names the vendor. A donor locks a gift for that one need. The vendor delivers, the applicant confirms, and the vendor's own wallet releases the escrow. Nobody holds the funds.
 
+**Never Sell Data:** Like all of VeriChar, VeriNow (and every VeriChar pillar or future subsidiary) will never sell, rent, trade, or broker applicant, donor, or vendor data to anyone.
+
 **Status:** In development. Not deployed to [verichar.net](https://verichar.net).
 
 ## In this folder
