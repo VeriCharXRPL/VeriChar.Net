@@ -137,7 +137,8 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     return r.body.need;
   }
 
-  async function startProof(escrowId, body = { evidence, deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }) {
+  const evidenceFor = (tag) => [{ kind: 'invoice', sha256: sha(`invoice-${tag}.pdf`) }, { kind: 'photo', sha256: sha(`dock-${tag}.jpg`) }];
+  async function startProof(escrowId, body = { evidence: evidenceFor(escrowId), deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }) {
     return call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { body });
   }
 
@@ -697,7 +698,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     const json = (r) => r.json().then((body) => ({ status: r.status, body }));
     const proofBody = (o = {}) => ({ evidence, deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock), ...o });
     // The vendor page's api(): the account session rides in X-VeriChar-Account-Session.
-    const propose = (escrowId, body = proofBody(), session = acct) => fetch(base2 + '/v1/deliveries/escrows/' + escrowId + '/proofs', {
+    const propose = (escrowId, body = proofBody({ evidence: evidenceFor(escrowId) }), session = acct) => fetch(base2 + '/v1/deliveries/escrows/' + escrowId + '/proofs', {
       method: 'POST', headers: { 'content-type': 'application/json', ...(session ? { 'x-verichar-account-session': session } : {}) }, body: JSON.stringify(body),
     }).then(json);
     const asAccount = (method, path, body, session = acct) => fetch(base2 + path, {
@@ -837,7 +838,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       const vendorKey = createSoftAuthenticator({ alg: -7 });
       const vendorAcct = await fullSession(vendor, 'vendor');
       await addPasskey(vendorAcct, vendorKey);
-      const propose = (escrowId) => post('/v1/deliveries/escrows/' + escrowId + '/proofs', { evidence, deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }, { 'x-verichar-account-session': vendorAcct });
+      const propose = (escrowId) => post('/v1/deliveries/escrows/' + escrowId + '/proofs', { evidence: evidenceFor(escrowId), deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }, { 'x-verichar-account-session': vendorAcct });
       clock += 6 * 60_000;
       assert.equal((await propose(e1.id)).body.error, 'step_up_required', 'stale');
       await tap(vendorAcct, vendorKey);

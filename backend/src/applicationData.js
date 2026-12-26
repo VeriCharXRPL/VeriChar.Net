@@ -161,7 +161,7 @@ function validateApplication(input) {
 
   let xrplAccount = null;
   if (input.xrplAccount) {
-    if (typeof input.xrplAccount !== 'string' || !xrpl.isValidAddress(input.xrplAccount)) {
+    if (typeof input.xrplAccount !== 'string' || !xrpl.isValidClassicAddress(input.xrplAccount)) {
       throw new Error('invalid_xrpl_account');
     }
     xrplAccount = input.xrplAccount;

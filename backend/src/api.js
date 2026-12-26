@@ -117,8 +117,9 @@ function authenticate(request, tokenRecords) {
   const presentedHash = hashToken(match[1]);
   let principal = null;
   for (const record of tokenRecords) {
+    if (!record || typeof record.keyHash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(record.keyHash)) continue;
     const storedHash = Buffer.from(record.keyHash, 'hex');
-    if (timingSafeEqual(presentedHash, storedHash)) {
+    if (storedHash.length === presentedHash.length && timingSafeEqual(presentedHash, storedHash)) {
       principal = { tenantId: record.tenantId, scopes: record.scopes };
     }
   }
@@ -244,6 +245,7 @@ async function readBodyOnce(request) {
   for await (const chunk of request) {
     size += chunk.length;
     if (size > 16 * 1024) {
+      request.bodyTooLarge = true;
       request.resume();
       return null;
     }
@@ -472,6 +474,16 @@ function createApiServer({
     sendJson, readBody, store: mobilePushStore, accountRoutes: handleAccount, notifier: pushNotifier, applicationDataKey: accountDataKey,
     env: mobilePushEnv, network: NETWORK, now,
   });
+  // Fail closed at boot if any configured API token record has a malformed keyHash.
+  if (!Array.isArray(tokenRecords)) {
+    throw new Error('SECURITY: tokenRecords must be an array.');
+  }
+  for (const record of tokenRecords) {
+    if (!record || typeof record.keyHash !== 'string' || !/^[0-9a-fA-F]{64}$/.test(record.keyHash)) {
+      throw new Error('SECURITY: API token records require a 64-hex-char SHA-256 keyHash.');
+    }
+  }
+
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
   const handleCharityPortal = createCharityPortalRoutes({
@@ -495,6 +507,7 @@ function createApiServer({
     readBody,
     portalStore: charityPortalStore,
     deliveryStore,
+    donorStore,
     resolveCharity,
     charityAuth: handleCharityPortal,
     applicationDataKey,

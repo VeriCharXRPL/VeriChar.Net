@@ -163,10 +163,20 @@ async function revokeCredential(client, wallet, { issuer, subject, credentialTyp
  * Pure decision: what should happen on-ledger for this report and state?
  * @returns {'issue'|'renew'|'revoke'|'noop'}
  */
-function decideCredentialAction(state, report) {
+function decideCredentialAction(state, report, { renewalWindowSeconds = MIN_CREDENTIAL_REMAINING_SECONDS } = {}) {
   if (!report.eligible) return state.exists ? 'revoke' : 'noop';
   if (!state.exists) return 'issue';
-  return state.expired ? 'renew' : 'noop';
+  if (state.expired) return 'renew';
+  if (
+    Number.isInteger(renewalWindowSeconds)
+    && renewalWindowSeconds > 0
+    && Number.isInteger(state.expiration)
+    && Number.isInteger(state.closeTime)
+    && (state.expiration - state.closeTime) < renewalWindowSeconds
+  ) {
+    return 'renew';
+  }
+  return 'noop';
 }
 
 function assertReport(report) {
@@ -330,7 +340,7 @@ function assertCancelAfterWithinCredentialExpiration({
       const remainingSeconds = Math.max(0, credentialExpiration - nowRipple);
       const requiredSeconds = shipmentCutoffSeconds + minFulfillmentWindowSeconds + bufferSeconds;
       const err = new Error(
-        `recipient XLS-70 credential remaining window (${remainingSeconds}s) is shorter than the required ${requiredSeconds}s (72h shipment cutoff + 24h fulfillment window + 24h credential buffer)`
+        `recipient XLS-70 credential remaining window (${remainingSeconds}s) is shorter than the required ${requiredSeconds}s (${Math.round(shipmentCutoffSeconds / 3600)}h shipment cutoff + ${Math.round(minFulfillmentWindowSeconds / 3600)}h fulfillment window + ${Math.round(bufferSeconds / 3600)}h credential buffer)`
       );
       err.code = 'credential_window_too_short';
       err.remainingSeconds = remainingSeconds;
@@ -358,7 +368,7 @@ function assertCancelAfterWithinCredentialExpiration({
     const remainingSeconds = Math.max(0, cancelAfter - nowRipple);
     const requiredSeconds = shipmentCutoffSeconds + minFulfillmentWindowSeconds;
     const err = new Error(
-      `CancelAfter (${cancelAfter}) leaves only ${remainingSeconds}s, below the minimum shippable window of ${requiredSeconds}s (72h shipment cutoff + 24h fulfillment window)`
+      `CancelAfter (${cancelAfter}) leaves only ${remainingSeconds}s, below the minimum shippable window of ${requiredSeconds}s (${Math.round(shipmentCutoffSeconds / 3600)}h shipment cutoff + ${Math.round(minFulfillmentWindowSeconds / 3600)}h fulfillment window)`
     );
     err.code = 'cancel_after_within_shipment_cutoff';
     err.cancelAfter = cancelAfter;
@@ -393,5 +403,6 @@ module.exports = {
   MIN_FULFILLMENT_WINDOW_SECONDS,
   MIN_SHIPPABLE_CANCEL_AFTER_SECONDS,
   MIN_CREDENTIAL_REMAINING_SECONDS,
+  PROACTIVE_RENEWAL_WINDOW_SECONDS: MIN_CREDENTIAL_REMAINING_SECONDS,
   assertCancelAfterWithinCredentialExpiration,
 };

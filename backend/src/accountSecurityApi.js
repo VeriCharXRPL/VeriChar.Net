@@ -182,6 +182,7 @@ function createAccountSecurityRoutes({
 
   async function readSafeBody(request, response) {
     const body = await readBody(request);
+    if (request && request.bodyTooLarge) { err(response, 'payload_too_large', 413); return null; }
     if (body === null || typeof body !== 'object' || Array.isArray(body)) { err(response, 'invalid_json'); return null; }
     try { sec.assertZeroKnowledgeBody(body); } catch (e) { err(response, 'forbidden_field', 400, { fields: e.fields, note: 'VeriChar never receives passcodes, private keys, seeds, vault keys or biometric data.' }); return null; }
     return body;

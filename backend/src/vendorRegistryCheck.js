@@ -245,7 +245,7 @@ function evaluateVendorRegistries(input = {}) {
     reasons.push('domain_proof_missing');
     checks.domain = { provided: false };
   } else {
-    const domain = typeof domainProof.domain === 'string' ? domainProof.domain : '';
+    const domain = typeof domainProof.domain === 'string' ? domainProof.domain.trim().toLowerCase() : '';
     const method = domainProof.method;
     const token = typeof domainProof.token === 'string' ? domainProof.token : '';
     const observed = Array.isArray(domainProof.observedValues) ? domainProof.observedValues : [];

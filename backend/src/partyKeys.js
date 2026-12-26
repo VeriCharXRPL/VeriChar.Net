@@ -101,4 +101,70 @@ function verifyStatement(statement, { publicKey, signature } = {}) {
   }
 }
 
-module.exports = { keyIdFor, keyStatement, charityHalfStatement, halfHash, messageHex, signStatement, verifyStatement };
+const BACKUP_ROLES = Object.freeze(['vendor_backup', 'charity_backup']);
+
+/**
+ * Authorization statement signed by a party's XRPL account binding a backup-officer
+ * release public key to a specific need and role. Prevents backup key forgery or swapping.
+ */
+function backupKeyStatement({ needId, role, address, publicKeyJwk, mlKemPublicKey, officerLabel = null }) {
+  const n = typeof needId === 'string' ? needId.toLowerCase() : '';
+  if (!UUID_RE.test(n)) throw new Error('needId must be a UUID');
+  if (!BACKUP_ROLES.includes(role)) throw new Error('role must be vendor_backup or charity_backup');
+  if (typeof address !== 'string' || !xrpl.isValidClassicAddress(address)) throw new Error('address must be a classic XRPL address');
+  const label = typeof officerLabel === 'string' && officerLabel.trim() ? officerLabel.trim().slice(0, 64) : null;
+  return {
+    address,
+    keyId: keyIdFor(publicKeyJwk, mlKemPublicKey),
+    kind: 'verichar/backup-release-key',
+    needId: n,
+    network: NETWORK,
+    ...(label ? { officerLabel: label } : {}),
+    role,
+    v: 1,
+  };
+}
+
+/**
+ * Verify a backup-officer key's XRPL signature binding.
+ * @returns {string|null} null when valid, else a reason code.
+ */
+function verifyBackupKeyBinding({ needId, role, address, backupKey } = {}) {
+  if (!backupKey || typeof backupKey !== 'object') return 'backup_key_invalid';
+  if (typeof backupKey.publicKey !== 'string' || typeof backupKey.signature !== 'string') {
+    return 'backup_key_signature_missing';
+  }
+  let statement;
+  try {
+    statement = backupKeyStatement({
+      needId,
+      role,
+      address,
+      publicKeyJwk: backupKey.publicKeyJwk,
+      mlKemPublicKey: backupKey.mlKemPublicKey,
+      officerLabel: backupKey.officerLabel,
+    });
+  } catch {
+    return 'backup_key_statement_invalid';
+  }
+  if (backupKey.keyId !== undefined && backupKey.keyId !== statement.keyId) {
+    return 'backup_key_id_mismatch';
+  }
+  if (backupKey.role !== undefined && backupKey.role !== role) {
+    return 'backup_key_role_mismatch';
+  }
+  return verifyStatement(statement, { publicKey: backupKey.publicKey, signature: backupKey.signature });
+}
+
+module.exports = {
+  BACKUP_ROLES,
+  keyIdFor,
+  keyStatement,
+  backupKeyStatement,
+  verifyBackupKeyBinding,
+  charityHalfStatement,
+  halfHash,
+  messageHex,
+  signStatement,
+  verifyStatement,
+};

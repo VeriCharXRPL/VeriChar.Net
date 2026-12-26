@@ -135,7 +135,7 @@ describe('Vault Security Upgrades: Client-Side Recovery Kit (24-bit Checksum, Ze
     assert.throws(() => sec.assertZeroKnowledgeBody({ recoveryKey: added.recoveryKey }), /forbidden_field/);
 
     // Remove recovery slot cleanly
-    const removed = await Vault.resealVault(Vault.removeRecoverySlot(added.record), { dek: made.dek, payload: made.payload, accountId: ACCOUNT });
+    const removed = await Vault.removeRecoverySlot(added.record, { dek: made.dek, payload: made.payload, accountId: ACCOUNT });
     assert.doesNotThrow(() => sec.validateVaultRecord(removed));
     await assert.rejects(Vault.unlockWithRecoveryKey(removed, added.recoveryKey, { accountId: ACCOUNT }), /no_recovery_slot/);
     Vault.wipe(made.dek);

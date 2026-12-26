@@ -27,6 +27,7 @@ function createFakeXrplClient(ledger, { closeTime = () => xrpl.unixTimeToRippleT
         }
         const node = { LedgerEntryType: 'Escrow', Account: e.owner, Destination: e.destination, Amount: String(e.amount), Condition: e.condition, CancelAfter: e.cancelAfter };
         if (e.destinationTag != null) node.DestinationTag = e.destinationTag;
+        if (e.finishAfter != null) node.FinishAfter = e.finishAfter;
         return { result: { node } };
       }
       if (req.command === 'ledger') return { result: { ledger: { close_time: closeTime() } } };

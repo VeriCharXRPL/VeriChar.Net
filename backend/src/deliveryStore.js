@@ -99,9 +99,23 @@ function eventFromRow(r) {
 
 const DECISION_ACTION = { confirm: 'delivery_confirmed', dispute: 'delivery_disputed' };
 
+function extractEvidenceHashes(bundle) {
+  const list = bundle && Array.isArray(bundle.evidence_hashes) ? bundle.evidence_hashes : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const sha = item && typeof item.sha256 === 'string' ? item.sha256.trim().toLowerCase() : '';
+    if (!/^[0-9a-f]{64}$/.test(sha) || seen.has(sha)) continue;
+    seen.add(sha);
+    out.push({ sha256: sha, kind: typeof item.kind === 'string' ? item.kind : 'evidence' });
+  }
+  return out;
+}
+
 function createMemoryDeliveryStore({ now = Date.now } = {}) {
   const escrows = new Map();
   const proofs = new Map();
+  const evidenceHashes = new Map(); // sha256 -> { escrowId, proofId, kind }
   const requests = new Map();
   const locations = [];
   const events = [];
@@ -155,8 +169,25 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       log(e.needId, status, closedBy || 'ledger', 'ledger', { escrowId: id, txHash: closeTxHash }, nowMs);
       return clone(e);
     },
+    async findDuplicateEvidenceHash(escrowId, evidenceList) {
+      const items = extractEvidenceHashes({ evidence_hashes: evidenceList });
+      for (const item of items) {
+        const existing = evidenceHashes.get(item.sha256);
+        if (existing && existing.escrowId !== escrowId) {
+          return { sha256: item.sha256, escrowId: existing.escrowId, proofId: existing.proofId };
+        }
+      }
+      return null;
+    },
     async createProof({ locationEvidence = null, ...record }, nowMs = now()) {
       for (const p of proofs.values()) if (p.bundleHash === record.bundleHash) throw new Error('duplicate bundle');
+      const items = extractEvidenceHashes(record.bundle);
+      for (const item of items) {
+        const existing = evidenceHashes.get(item.sha256);
+        if (existing && existing.escrowId !== record.escrowId) {
+          return { conflict: 'duplicate_evidence_hash', sha256: item.sha256 };
+        }
+      }
       if (locationEvidence) locations.push(clone(locationEvidence));
       const stored = {
         ...record, status: 'awaiting_vendor', vendorSignature: null, submittedAt: null, decisionStatement: null,
@@ -164,6 +195,9 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
         expiresAt: iso(record.expiresAt), createdAt: iso(nowMs),
       };
       proofs.set(record.id, stored);
+      for (const item of items) {
+        evidenceHashes.set(item.sha256, { escrowId: record.escrowId, proofId: record.id, kind: item.kind });
+      }
       return clone(stored);
     },
     async getProof(id) {
@@ -371,18 +405,51 @@ function createPgDeliveryStore({ pool } = {}) {
         return escrowFromRow(rows[0]);
       });
     },
+    async findDuplicateEvidenceHash(escrowId, evidenceList) {
+      const items = extractEvidenceHashes({ evidence_hashes: evidenceList });
+      if (!items.length) return null;
+      const hashes = items.map((i) => i.sha256);
+      const { rows } = await getPool().query(
+        'SELECT sha256, escrow_id, proof_id FROM delivery_evidence_hashes WHERE sha256 = ANY($1::char(64)[]) AND escrow_id <> $2 LIMIT 1',
+        [hashes, escrowId]
+      );
+      return rows[0] ? { sha256: rows[0].sha256.trim(), escrowId: rows[0].escrow_id, proofId: rows[0].proof_id } : null;
+    },
     async createProof({ locationEvidence = null, ...record }, nowMs = Date.now()) {
-      return inTransaction(async (client) => {
-        const { rows } = await client.query(
-          `INSERT INTO charity_delivery_proofs (id, escrow_id, need_id, status, bundle, bundle_hash, receiver_address,
-             vendor_statement, expires_at, created_at)
-           VALUES ($1, $2, $3, 'awaiting_vendor', $4, $5, $6, $7, $8, $9) RETURNING *`,
-          [record.id, record.escrowId, record.needId, JSON.stringify(record.bundle), record.bundleHash,
-            record.receiverAddress, record.vendorStatement, iso(record.expiresAt), iso(nowMs)]
-        );
-        if (locationEvidence) await insertLocation(client, locationEvidence);
-        return proofFromRow(rows[0]);
-      });
+      const items = extractEvidenceHashes(record.bundle);
+      try {
+        return await inTransaction(async (client) => {
+          if (items.length) {
+            const hashes = items.map((i) => i.sha256);
+            const dup = await client.query(
+              'SELECT sha256, escrow_id FROM delivery_evidence_hashes WHERE sha256 = ANY($1::char(64)[]) AND escrow_id <> $2 LIMIT 1',
+              [hashes, record.escrowId]
+            );
+            if (dup.rows[0]) return { conflict: 'duplicate_evidence_hash', sha256: dup.rows[0].sha256.trim() };
+          }
+          const { rows } = await client.query(
+            `INSERT INTO charity_delivery_proofs (id, escrow_id, need_id, status, bundle, bundle_hash, receiver_address,
+               vendor_statement, expires_at, created_at)
+             VALUES ($1, $2, $3, 'awaiting_vendor', $4, $5, $6, $7, $8, $9) RETURNING *`,
+            [record.id, record.escrowId, record.needId, JSON.stringify(record.bundle), record.bundleHash,
+              record.receiverAddress, record.vendorStatement, iso(record.expiresAt), iso(nowMs)]
+          );
+          for (const item of items) {
+            await client.query(
+              `INSERT INTO delivery_evidence_hashes (sha256, escrow_id, proof_id, kind, recorded_at)
+               VALUES ($1, $2, $3, $4, $5)
+               ON CONFLICT (sha256) DO UPDATE SET proof_id = EXCLUDED.proof_id, recorded_at = EXCLUDED.recorded_at
+               WHERE delivery_evidence_hashes.escrow_id = EXCLUDED.escrow_id`,
+              [item.sha256, record.escrowId, record.id, item.kind, iso(nowMs)]
+            );
+          }
+          if (locationEvidence) await insertLocation(client, locationEvidence);
+          return proofFromRow(rows[0]);
+        });
+      } catch (error) {
+        if (uniqueViolation(error)) return { conflict: 'duplicate_evidence_hash' };
+        throw error;
+      }
     },
     async getProof(id) {
       const { rows } = await getPool().query('SELECT * FROM charity_delivery_proofs WHERE id = $1', [id]);

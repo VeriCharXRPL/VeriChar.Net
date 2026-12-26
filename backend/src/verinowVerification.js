@@ -179,7 +179,7 @@ function canApplicantRequestCategory(applicantType, category) {
   return { allowed: true, kind, reason: 'ok' };
 }
 
-const isUnder = (domain, list) => list.some((d) => domain === d || domain.endsWith('.' + d));
+const isUnder = (domain, list) => typeof domain === 'string' && domain.length > 0 && list.some((d) => domain === d || domain.endsWith('.' + d));
 const isFreeMail = (domain) => isUnder(domain, FREE_MAIL_DOMAINS) || isUnder(domain, FREE_MAIL_ALIASES) || isUnder(domain, DISPOSABLE_MAIL_DOMAINS);
 
 /** Punycode (xn--) labels are refused: an IDN label can render as a look-alike of an official name. */

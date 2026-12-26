@@ -848,8 +848,8 @@ details.vc-flat > summary{display:none}
 
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-HDcxhjPqbgnLg2rhKBdvbX4xWV2tW96FX0HDqL6APdwmDShoWMhqE1giY34NX4OV"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-fk5o1rV8PqugPLhzGR765KLR4Qq6bPvTLUcuAFk4SuOpJz4MsBtVNg/EJCv2gd9X"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-uYNR7LJQq4acIZIsb4xQZnW2Ly0GWtJa7SkYAWJ0VdgCrqtT82VA1Ys5GirmOx63"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -1304,6 +1304,7 @@ details.vc-flat > summary{display:none}
   };
   const RIPPLE_EPOCH = 946684800;
   let queueGifts = [];
+  let queueLedgerFee = null;
   let queueFetchedAtMono = 0;
   let queueTimer = null;
   let shipCountdownTimer = null;
@@ -1380,6 +1381,7 @@ details.vc-flat > summary{display:none}
     if (!r.ok) return showMsg($('#queueMsg'), 'err', errorText(r.body, r.status));
     showMsg($('#queueMsg'), '', '');
     queueGifts = r.body.gifts || [];
+    queueLedgerFee = r.body.ledgerFee || null;
     queueFetchedAtMono = monoNow();
     setNb('deliveries', queueGifts.filter((g) => g.release && ['ready', 'waiting_for_delivery_proof'].includes(g.release.state)).length);
     fillShipGiftIds();
@@ -1433,7 +1435,13 @@ details.vc-flat > summary{display:none}
       return showMsg(out, 'warn', e && e.name === 'NotAllowedError' ? 'The unlock was cancelled. Tap “Release now” to try again.' : 'Could not open this payout here. Unlock again and try once more, or use your auto-release engine.');
     }
     // xrpl.org EscrowFinish fee with a fulfillment: reference fee × (33 + fulfillment bytes ÷ 16), burned by the ledger.
-    const minFee = 10 * (33 + Math.floor(fulfillment.length / 2 / 16));
+    // The reference fee and the open-ledger fee come from the live fee RPC when the release queue
+    // could read them; otherwise the floor falls back to the 10-drop base fee.
+    const feeDrops = (value) => { const s = String(value ?? ''); return /^\d+$/.test(s) && s !== '0' && Number.isSafeInteger(Number(s)) ? Number(s) : null; };
+    const liveFee = queueLedgerFee || (pkg && pkg.ledgerFee) || null;
+    const baseFee = feeDrops(liveFee && (liveFee.base_fee ?? liveFee.baseFee)) ?? 10;
+    const openLedgerFee = feeDrops(liveFee && (liveFee.open_ledger_fee ?? liveFee.openLedgerFee)) ?? 0;
+    const minFee = Math.max(openLedgerFee, baseFee * (33 + Math.floor(fulfillment.length / 2 / 16)));
     const tx = { ...base, Fulfillment: fulfillment.toUpperCase(), Fee: String(Math.max(minFee, Number(base.Fee) || 0)) };
     const json = JSON.stringify(tx, null, 2);
     out.innerHTML = `<div class="decide"><p><b>Your payout is unlocked on this device.</b> Sign and submit it with the wallet this gift pays (${esc(short(base.Account || g.gift.destination))}). It can only pay you. The network fee (${esc(tx.Fee)} drops) is burned by the ledger.</p>
