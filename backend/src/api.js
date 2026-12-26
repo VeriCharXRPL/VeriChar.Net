@@ -506,6 +506,7 @@ function createApiServer({
     vendorPortalUrl: siblingPortalUrl(portalUrl, 'vendor'),
     charityPortalUrl: portalUrl,
     accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, consumeStepUp: handleAccount.consumeStepUp },
+    vendorStore,
     pushNotifier,
   });
   const handleDonor = createDonorRoutes({

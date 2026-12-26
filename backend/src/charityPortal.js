@@ -52,6 +52,8 @@ const SESSION_TOKEN_PREFIX = 'vcs_';
 const SESSION_TOKEN_RE = /^vcs_[0-9a-f]{64}$/;
 const PORTAL_PROOF_DOMAINS = Object.freeze(['verichar.net', 'www.verichar.net']);
 
+const { normalizeShippingTier, snapshotForTier, shippingSnapshotOf, ShippingTierError } = require('./shippingTiers');
+
 const RIPPLE_EPOCH_UNIX = 946684800;
 const MAX_XRP_DROPS = 100000000000000000n; // 10^17 drops: the entire XRP supply
 // M6: a need's dollar invoice total, in cents (migration 023 CHECK): $0.01 .. $100,000,000.00.
@@ -68,6 +70,9 @@ const NEED_FIELDS = Object.freeze([
   'vendorDestinationTag', 'description', 'listingExpiresAt', 'cancelAfterDays',
   // M6: optional dollar invoice total, as dollars ("250", "250.5", 250.5) or whole cents (25050). Never both.
   'amountUsd', 'amountUsdCents',
+  // Optional logistics-based shipping tier (shippingTiers.js). Omitted on create -> domestic_express;
+  // omitted on edit -> the need keeps its current tier (see resolveNeedShippingTier).
+  'shippingTier',
 ]);
 
 const CURRENCIES = Object.freeze({
@@ -329,7 +334,34 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
     description,
     listingExpiresAt: new Date(expiresMs).toISOString(),
     cancelAfterDays,
+    // Present only when the charity sent shippingTier; the API resolves and snapshots it.
+    ...(input.shippingTier === undefined ? {} : { shippingTier: shippingTierFromInput(input.shippingTier) }),
   };
+}
+
+/** Optional shippingTier from a need body; unknown names are rejected. */
+function shippingTierFromInput(value) {
+  try {
+    return normalizeShippingTier(value);
+  } catch (error) {
+    if (error instanceof ShippingTierError) fail(error.code, 'shippingTier');
+    throw error;
+  }
+}
+
+/**
+ * Resolve the shipping tier snapshot stored on a need.
+ * Create: omitted -> domestic_express. Edit: omitted -> keep the need's current snapshot
+ * (an older need without one falls back to domestic_express). A sent tier is re-resolved
+ * from the catalog and stored together with its cutoff seconds.
+ */
+function resolveNeedShippingTier(fields, existing = null) {
+  if (fields.shippingTier !== undefined) return snapshotForTier(fields.shippingTier);
+  if (existing) {
+    const snap = shippingSnapshotOf(existing);
+    return { shippingTier: snap.shippingTier, shippingCutoffSeconds: snap.shippingCutoffSeconds };
+  }
+  return snapshotForTier(undefined);
 }
 
 /**
@@ -364,6 +396,12 @@ function escrowTermsForNeed(need, nowMs = Date.now()) {
   };
 }
 
+/** The need's shipping tier snapshot for views (older needs fall back to domestic_express, 72h). */
+function shippingView(record) {
+  const snap = shippingSnapshotOf(record);
+  return { shippingTier: snap.shippingTier, shippingCutoffSeconds: snap.shippingCutoffSeconds };
+}
+
 /** Public/charity view of a stored need record. */
 function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {}) {
   const expired = record.status === 'open' && Date.parse(record.listingExpiresAt) <= nowMs;
@@ -391,6 +429,7 @@ function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {})
     description: record.description,
     listingExpiresAt: record.listingExpiresAt,
     cancelAfterDays: record.cancelAfterDays,
+    ...shippingView(record),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     withdrawnAt: record.withdrawnAt || null,
@@ -444,6 +483,8 @@ module.exports = {
   usdCentsFromInput,
   usdCentsToString,
   validateNeedInput,
+  resolveNeedShippingTier,
+  shippingView,
   walletLinkHash,
   walletLinkHashForApplication,
 };

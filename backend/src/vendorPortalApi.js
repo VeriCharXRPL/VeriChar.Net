@@ -13,6 +13,8 @@
  *   GET   /v1/vendor/shipments                     this vendor's carrier shipments
  *   POST  /v1/vendor/shipments/:escrowId           attach { carrier: ups|usps|fedex, trackingNumber }
  *   POST  /v1/vendor/shipments/:escrowId/verify    ask the carrier (injected carrier verifier)
+ *   POST  /v1/vendor/shipments/:escrowId/delay     flag a shipped, unconfirmed order delayed_in_transit
+ *                                                  { reason, trackingUpdate?, carrierNote? }
  * Carrier adapter (CARRIER_WEBHOOK_SECRET; fail closed without it):
  *   POST  /v1/shipping/carrier-events              { carrier, trackingNumber, status, deliveredAt?, events? }
  *     Headers: X-VeriChar-Timestamp (Unix seconds or ISO-8601 with zone, within +/-300 s of the server
@@ -40,11 +42,14 @@ const delivery = require('./deliveryConfirmation');
 const vendorProfile = require('./vendorProfile');
 const { summarizeVendor } = require('./vendorAnalytics');
 const { recordProtocolCounter } = require('./monitoring');
+const { shippingSnapshotOf } = require('./shippingTiers');
+const rolloverPrompt = require('./rolloverPrompt');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
   attach: new RegExp(`^/v1/vendor/shipments/(${UUID})$`, 'i'),
   verify: new RegExp(`^/v1/vendor/shipments/(${UUID})/verify$`, 'i'),
+  delay: new RegExp(`^/v1/vendor/shipments/(${UUID})/delay$`, 'i'),
   seen: new RegExp(`^/v1/charity/delivery-notifications/(${UUID})/seen$`, 'i'),
 };
 const VENDOR_SCAN_LIMIT = 5000;
@@ -144,6 +149,50 @@ function createVendorPortalRoutes({
     return sendJson(response, 200, { network: NETWORK, analytics: summarizeVendor({ vendorAddress: address, escrows, proofs, nowMs }), generatedAt: new Date(nowMs).toISOString() });
   }
 
+
+  const cutoffFor = (escrow, nowMs) => {
+    const snap = shippingSnapshotOf(escrow);
+    return { ...delivery.shipmentCutoffStatus(escrow.cancelAfter, nowMs, snap.shippingCutoffSeconds), shippingTier: snap.shippingTier };
+  };
+
+  /** Proofs for these escrows, keyed by escrow id (the charity's confirmed / disputed decision). */
+  async function proofsByEscrow(escrowIds) {
+    const proofs = escrowIds.length ? await deliveryStore.listProofsForEscrows(escrowIds) : [];
+    const map = new Map();
+    for (const p of proofs) {
+      const prev = map.get(p.escrowId);
+      if (!prev || p.status === 'confirmed' || (p.status === 'disputed' && prev.status !== 'confirmed')) map.set(p.escrowId, p);
+    }
+    return map;
+  }
+
+  /** Has a replacement escrow been prepared or linked through the donor rollover route? */
+  async function rolloverSubmittedFor(escrows) {
+    const needIds = [...new Set(escrows.map((e) => e.needId))];
+    const events = needIds.length ? await deliveryStore.listEvents(needIds) : [];
+    const ids = new Set();
+    for (const ev of events) {
+      if (ev.action === 'escrow_rollover_prepared' && ev.details && ev.details.rolledOverFromEscrowId) ids.add(ev.details.rolledOverFromEscrowId);
+    }
+    return ids;
+  }
+
+  function transitView(escrow, shipment, proof, submitted, nowMs) {
+    const snap = shippingSnapshotOf(escrow);
+    return {
+      shippingTier: snap.shippingTier,
+      shippingCutoffSeconds: snap.shippingCutoffSeconds,
+      delay: rolloverPrompt.presentDelay(shipment),
+      rolloverPrompt: rolloverPrompt.evaluateRolloverPrompt({
+        escrow,
+        shipment,
+        charityConfirmed: Boolean(proof && proof.status === 'confirmed'),
+        nowMs,
+        rolloverSubmitted: submitted.has(escrow.id),
+      }),
+    };
+  }
+
   // ------------------------------------------------------------------ shipments
 
   async function handleShipmentList(request, response) {
@@ -154,10 +203,15 @@ function createVendorPortalRoutes({
     const escrows = await deliveryStore.listEscrowsByDestination(address, { limit: VENDOR_SCAN_LIMIT });
     const escrowById = new Map(escrows.map((e) => [e.id, e]));
     const shipments = await vendorStore.listShipmentsForEscrows(escrows.map((e) => e.id));
+    const shipmentByEscrow = new Map(shipments.map((x) => [x.escrowId, x]));
+    const proofs = await proofsByEscrow(escrows.map((e) => e.id));
+    const submitted = await rolloverSubmittedFor(escrows);
     const escrowCutoffs = {};
+    const escrowTransit = {};
     for (const e of escrows) {
       if (e.status === 'funded' && Number.isInteger(e.cancelAfter)) {
-        escrowCutoffs[e.id] = delivery.shipmentCutoffStatus(e.cancelAfter, nowMs);
+        escrowCutoffs[e.id] = cutoffFor(e, nowMs);
+        escrowTransit[e.id] = transitView(e, shipmentByEscrow.get(e.id) || null, proofs.get(e.id), submitted, nowMs);
       }
     }
     return sendJson(response, 200, {
@@ -168,11 +222,15 @@ function createVendorPortalRoutes({
         .map((s) => {
           const presented = shipping.presentShipmentForVendor(s);
           const esc = escrowById.get(s.escrowId);
-          return esc && Number.isInteger(esc.cancelAfter)
-            ? { ...presented, shipmentCutoff: delivery.shipmentCutoffStatus(esc.cancelAfter, nowMs) }
-            : presented;
+          if (!esc || !Number.isInteger(esc.cancelAfter)) return { ...presented, delay: rolloverPrompt.presentDelay(s) };
+          return {
+            ...presented,
+            shipmentCutoff: cutoffFor(esc, nowMs),
+            ...transitView(esc, s, proofs.get(esc.id), submitted, nowMs),
+          };
         }),
       escrowCutoffs,
+      escrowTransit,
       carriers: shipping.CARRIERS.map((c) => ({ code: c, label: shipping.CARRIER_LABELS[c] })),
       labels: LABELS,
     });
@@ -196,7 +254,7 @@ function createVendorPortalRoutes({
     if (!escrow) return undefined;
     if (escrow.status !== 'funded') return sendJson(response, 409, { error: 'gift_closed', status: escrow.status });
     const nowMs = now();
-    const cutoff = delivery.shipmentCutoffStatus(escrow.cancelAfter, nowMs);
+    const cutoff = cutoffFor(escrow, nowMs);
     if (cutoff.blocked) {
       recordProtocolCounter('shipping_cutoff_reached');
       return sendJson(response, 409, {
@@ -214,6 +272,67 @@ function createVendorPortalRoutes({
     }
     if (result.conflict) return sendJson(response, 409, { error: result.conflict });
     return sendJson(response, 201, { network: NETWORK, shipment: shipping.presentShipmentForVendor(result.shipment), shipmentCutoff: cutoff, labels: LABELS });
+  }
+
+  /**
+   * POST /v1/vendor/shipments/:escrowId/delay
+   * The vendor flags an attached (shipped), not yet delivered or confirmed shipment as
+   * delayed_in_transit with a short reason and an optional tracking update / carrier note.
+   * This cannot pause the escrow's CancelAfter; it surfaces the delay and the zero-custody
+   * rollover prompt to the vendor, charity, and donor.
+   */
+  async function handleDelay(request, response, escrowId) {
+    if (request.method !== 'POST') return methodNotAllowed(response, 'POST');
+    const address = await vendorAddress(request, response);
+    if (!address) return undefined;
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    let input;
+    try {
+      input = rolloverPrompt.validateDelayInput(body);
+    } catch (error) {
+      if (error instanceof rolloverPrompt.DelayError) {
+        return sendJson(response, 400, { error: error.code, ...(error.field ? { field: error.field } : {}) });
+      }
+      throw error;
+    }
+    const escrow = await ownGift(response, escrowId, address);
+    if (!escrow) return undefined;
+    const shipment = await vendorStore.getShipment(escrow.id);
+    const proof = (await proofsByEscrow([escrow.id])).get(escrow.id) || null;
+    const eligible = rolloverPrompt.delayEligibility({ escrow, shipment, proof });
+    if (!eligible.ok) {
+      return sendJson(response, eligible.status, {
+        error: eligible.error,
+        ...(eligible.escrowStatus ? { status: eligible.escrowStatus } : {}),
+      });
+    }
+    const nowMs = now();
+    const result = await vendorStore.markShipmentDelayed(escrow.id, input, nowMs);
+    if (!result) return sendJson(response, 404, { error: 'shipment_not_found' });
+    if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    if (result.firstFlag) recordProtocolCounter('shipment_delayed_in_transit');
+    try {
+      await deliveryStore.logNeedEvent(escrow.needId, 'shipment_delayed_in_transit', address, 'wallet', {
+        escrowId: escrow.id,
+        reason: input.reason,
+      }, nowMs);
+    } catch {
+      // The flag itself is stored; an audit-log failure must not undo it.
+    }
+    const submitted = await rolloverSubmittedFor([escrow]);
+    const transit = transitView(escrow, result.shipment, proof, submitted, nowMs);
+    if (transit.rolloverPrompt.needsRolloverPrompt) recordProtocolCounter('rollover_prompt_triggered');
+    return sendJson(response, 200, {
+      network: NETWORK,
+      shipment: { ...shipping.presentShipmentForVendor(result.shipment), delay: transit.delay },
+      delay: transit.delay,
+      rolloverPrompt: transit.rolloverPrompt,
+      shipmentCutoff: cutoffFor(escrow, nowMs),
+      shippingTier: transit.shippingTier,
+      shippingCutoffSeconds: transit.shippingCutoffSeconds,
+      labels: LABELS,
+    });
   }
 
   async function applyCarrierUpdate(response, escrowId, report, source) {
@@ -361,6 +480,8 @@ function createVendorPortalRoutes({
     if (m) return await handleAttach(request, response, m[1]), true;
     m = ROUTES.verify.exec(p);
     if (m) return await handleVerify(request, response, m[1]), true;
+    m = ROUTES.delay.exec(p);
+    if (m) return await handleDelay(request, response, m[1]), true;
     if (p === '/v1/shipping/carrier-events') return await handleCarrierWebhook(request, response), true;
     if (p === '/v1/charity/delivery-notifications') return await handleNotifications(request, response), true;
     m = ROUTES.seen.exec(p);

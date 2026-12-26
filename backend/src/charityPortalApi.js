@@ -57,9 +57,12 @@ const {
   toClassicAddress,
   unlinkableMarker,
   validateNeedInput,
+  resolveNeedShippingTier,
   walletLinkHash,
   walletLinkHashForApplication,
 } = require('./charityPortal');
+const { shippingTierCatalog } = require('./shippingTiers');
+
 const { verifyOwnershipProof } = require('./walletProof');
 const { assertNoSecretKeys } = require('./auditMemo');
 const { decryptPrivateData, encryptPrivateData, getApplicationDataKey, getPreviousApplicationDataKey } = require('./applicationData');
@@ -106,6 +109,7 @@ function portalConfig() {
       escrowTimeFields: 'CancelAfter and FinishAfter are seconds since the Ripple Epoch (2000-01-01T00:00:00Z).',
     },
     proofDomains: [...PORTAL_PROOF_DOMAINS],
+    shippingTiers: shippingTierCatalog(),
     labels: LABELS,
   };
 }
@@ -731,6 +735,10 @@ function createCharityPortalRoutes({
     if (needId) {
       // Email sessions may edit drafts only; a public need changes only with a wallet session.
       const statuses = isWalletSession(ctx) ? ['open', 'draft'] : ['draft'];
+      // Shipping tier: omitted keeps the need's current snapshot; a sent tier is re-resolved.
+      const existing = await portalStore.getNeed(needId);
+      if (existing && existing.applicationId !== ctx.application.id) return sendJson(response, 404, { error: 'need_not_found' });
+      Object.assign(fields, resolveNeedShippingTier(fields, existing || null));
       const result = await portalStore.updateNeed(needId, ctx.application.id, fields, actor, ctx.nowMs, { statuses });
       if (!result) return sendJson(response, 404, { error: 'need_not_found' });
       if (result.conflict && result.status === 'open' && !isWalletSession(ctx)) return walletRequired(response);
@@ -738,6 +746,7 @@ function createCharityPortalRoutes({
       return sendJson(response, 200, { need: presentNeed(result, { nowMs: ctx.nowMs }) });
     }
     if (!draft && !isWalletSession(ctx)) return walletRequired(response);
+    Object.assign(fields, resolveNeedShippingTier(fields));
     const created = await portalStore.createNeed(
       { ...fields, id: randomUUID(), applicationId: ctx.application.id },
       actor,

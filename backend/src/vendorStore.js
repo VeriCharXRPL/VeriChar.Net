@@ -145,6 +145,12 @@ function createMemoryVendorStore({ now = Date.now, applicationDataKey, previousA
       lastCheckedAt: rec.lastCheckedAt,
       attachedAt: rec.attachedAt,
       updatedAt: rec.updatedAt,
+      delayedInTransit: rec.delayedInTransit === true,
+      delayReason: rec.delayReason || null,
+      delayTrackingUpdate: rec.delayTrackingUpdate || null,
+      delayCarrierNote: rec.delayCarrierNote || null,
+      delayedAt: rec.delayedAt || null,
+      delayUpdatedAt: rec.delayUpdatedAt || null,
     };
   }
 
@@ -214,6 +220,22 @@ function createMemoryVendorStore({ now = Date.now, applicationDataKey, previousA
         queuedNow = true;
       }
       return { shipment: toShipment(s), notification: clone(notifications.get(escrowId) || null), queuedNow };
+    },
+    /**
+     * Vendor flag: this attached shipment is delayed in transit. Keeps the first delayedAt and
+     * records the latest update time. Never changes the carrier status.
+     */
+    async markShipmentDelayed(escrowId, { reason, trackingUpdate = null, carrierNote = null }, nowMs = now()) {
+      const s = shipments.get(escrowId);
+      if (!s) return null;
+      if (s.status === 'delivered') return { conflict: 'shipment_already_delivered', shipment: toShipment(s) };
+      s.delayedInTransit = true;
+      s.delayReason = reason;
+      s.delayTrackingUpdate = trackingUpdate;
+      s.delayCarrierNote = carrierNote;
+      s.delayedAt = s.delayedAt || iso(nowMs);
+      s.delayUpdatedAt = iso(nowMs);
+      return { shipment: toShipment(s), firstFlag: s.delayedAt === s.delayUpdatedAt };
     },
     /** Memory has no legacy plaintext rows; present for interface parity with the Postgres store. */
     async encryptLegacyTrackingNumbers() { return { sealed: 0 }; },
@@ -315,6 +337,12 @@ function createPgVendorStore({ pool, applicationDataKey, previousApplicationData
       lastCheckedAt: iso(r.last_checked_at),
       attachedAt: iso(r.attached_at),
       updatedAt: iso(r.updated_at),
+      delayedInTransit: r.delayed_in_transit === true,
+      delayReason: r.delay_reason || null,
+      delayTrackingUpdate: r.delay_tracking_update || null,
+      delayCarrierNote: r.delay_carrier_note || null,
+      delayedAt: iso(r.delayed_at),
+      delayUpdatedAt: iso(r.delay_updated_at),
     };
   }
 
@@ -523,6 +551,23 @@ function createPgVendorStore({ pool, applicationDataKey, previousApplicationData
         }
         const n = await client.query('SELECT * FROM charity_delivery_notifications WHERE escrow_id = $1', [escrowId]);
         return { shipment, notification: n.rows[0] ? notificationFromRow(n.rows[0]) : null, queuedNow };
+      });
+    },
+    async markShipmentDelayed(escrowId, { reason, trackingUpdate = null, carrierNote = null }, nowMs = Date.now()) {
+      await ensureLegacySealed();
+      return inTransaction(async (client) => {
+        const cur = await client.query('SELECT * FROM delivery_shipping_tracking WHERE escrow_id = $1 FOR UPDATE', [escrowId]);
+        if (!cur.rows[0]) return null;
+        if (cur.rows[0].status === 'delivered') return { conflict: 'shipment_already_delivered', shipment: shipmentFromRow(cur.rows[0]) };
+        const firstFlag = cur.rows[0].delayed_in_transit !== true;
+        const { rows } = await client.query(
+          `UPDATE delivery_shipping_tracking SET delayed_in_transit = true, delay_reason = $2,
+             delay_tracking_update = $3, delay_carrier_note = $4,
+             delayed_at = COALESCE(delayed_at, $5::timestamptz), delay_updated_at = $5
+           WHERE escrow_id = $1 RETURNING *`,
+          [escrowId, reason, trackingUpdate, carrierNote, iso(nowMs)]
+        );
+        return { shipment: shipmentFromRow(rows[0]), firstFlag };
       });
     },
     encryptLegacyTrackingNumbers,

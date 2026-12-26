@@ -50,6 +50,8 @@ const { createSlidingWindow } = require('./securityHeaders');
 const vv = require('./vendorVerification');
 const statements = require('./deliveryStatements');
 const delivery = require('./deliveryConfirmation');
+const { shippingSnapshotOf } = require('./shippingTiers');
+const rolloverPrompt = require('./rolloverPrompt');
 const location = require('./deliveryLocation');
 const xaman = require('./xamanSignIn');
 
@@ -106,6 +108,8 @@ function createDeliveryRoutes({
   accountGate = null,
   // Mobile push outbox (mobilePushApi.js createMobilePushNotifier): enqueue only, never sends inline, never throws.
   pushNotifier = null,
+  // Vendor shipments (carrier status + delayed_in_transit flag) for charity / donor gift views.
+  vendorStore = null,
 }) {
   const ledgerReads = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
@@ -204,11 +208,47 @@ function createDeliveryRoutes({
       || mine.find((p) => p.status === 'expired') || null;
   }
 
-  async function giftsFor(needs, nowMs, { includeRelease = true } = {}) {
+  /**
+   * Shipping tier snapshot, delayed_in_transit flag, and the zero-custody rollover prompt for
+   * each gift, keyed by escrow id. Read-only.
+   */
+  async function transitFor(escrows, proofs, nowMs) {
+    const ids = escrows.map((e) => e.id);
+    const shipments = vendorStore && ids.length ? await vendorStore.listShipmentsForEscrows(ids) : [];
+    const byEscrow = new Map(shipments.map((x) => [x.escrowId, x]));
+    const needIds = [...new Set(escrows.map((e) => e.needId))];
+    const events = needIds.length ? await deliveryStore.listEvents(needIds) : [];
+    const submitted = new Set(events
+      .filter((e) => e.action === 'escrow_rollover_prepared' && e.details && e.details.rolledOverFromEscrowId)
+      .map((e) => e.details.rolledOverFromEscrowId));
+    const out = new Map();
+    for (const escrow of escrows) {
+      const shipment = byEscrow.get(escrow.id) || null;
+      const snap = shippingSnapshotOf(escrow);
+      const proof = proofs.find((p) => p.escrowId === escrow.id && p.status === 'confirmed');
+      out.set(escrow.id, {
+        shippingTier: snap.shippingTier,
+        shippingCutoffSeconds: snap.shippingCutoffSeconds,
+        shipmentStatus: shipment ? shipment.status : null,
+        delay: rolloverPrompt.presentDelay(shipment),
+        rolloverPrompt: rolloverPrompt.evaluateRolloverPrompt({
+          escrow,
+          shipment,
+          charityConfirmed: Boolean(proof),
+          nowMs,
+          rolloverSubmitted: submitted.has(escrow.id),
+        }),
+      });
+    }
+    return out;
+  }
+
+  async function giftsFor(needs, nowMs, { includeRelease = true, includeTransit = false } = {}) {
     await deliveryStore.expireProofs(nowMs);
     const escrows = await deliveryStore.listEscrowsForNeeds(needs.map((n) => n.id));
     const proofs = await deliveryStore.listProofsForEscrows(escrows.map((e) => e.id));
     const byNeed = new Map(needs.map((n) => [n.id, []]));
+    const transit = includeTransit ? await transitFor(escrows, proofs, nowMs) : null;
     for (const escrow of escrows) {
       const proof = pickProof(proofs, escrow.id);
       const need = needs.find((n) => n.id === escrow.needId);
@@ -219,6 +259,7 @@ function createDeliveryRoutes({
           escrow: delivery.presentEscrow(escrow),
           proof: delivery.presentProof(proof, { nowMs, includeRelease }),
           timeline: delivery.giftTimeline({ need, escrow, proof, nowMs }),
+          ...(transit ? transit.get(escrow.id) : {}),
         },
       });
     }
@@ -367,6 +408,12 @@ function createDeliveryRoutes({
       createTxHash: facts.createTxHash,
       createLedgerIndex: Number.isInteger(facts.createLedgerIndex) ? facts.createLedgerIndex : null,
       createdOnLedgerAt: typeof facts.createdAt === 'string' && Number.isFinite(Date.parse(facts.createdAt)) ? facts.createdAt : null,
+      // Shipping tier snapshot (immutable for this escrow): the gift request's snapshot when the
+      // donor flow linked it, otherwise the need's current snapshot.
+      ...(() => {
+        const snap = shippingSnapshotOf(expect.shipping || loaded.need);
+        return { shippingTier: snap.shippingTier, shippingCutoffSeconds: snap.shippingCutoffSeconds };
+      })(),
     }, now());
     if (result.conflict) return { status: 409, body: { error: result.conflict } };
     return { status: 201, body: { network: NETWORK, escrow: delivery.presentEscrow(result) }, escrow: result };
@@ -619,7 +666,7 @@ function createDeliveryRoutes({
     if (!ctx) return undefined;
     if (!charityAuth.requireVerified(ctx, response, { allowFlagged: true })) return undefined;
     const needs = (await portalStore.listNeedsForCharity(ctx.application.id)).filter((n) => n.status !== 'draft');
-    const byNeed = await giftsFor(needs, ctx.nowMs);
+    const byNeed = await giftsFor(needs, ctx.nowMs, { includeTransit: true });
     const funded = needs.filter((n) => byNeed.get(n.id).length > 0);
     const events = await deliveryStore.listEvents(funded.map((n) => n.id));
     const canDecide = ctx.session.authMethod !== 'email';

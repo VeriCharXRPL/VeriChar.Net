@@ -35,7 +35,8 @@ const TAG_ATTEMPTS = 32;
 
 const NEED_COLUMNS = `id, application_id, status, item, quantity, unit_price_drops::text AS unit_price_drops,
   total_drops::text AS total_drops, amount_usd_cents::text AS amount_usd_cents, currency, vendor_name, vendor_address, vendor_destination_tag,
-  destination_tag, destination_tag_source, destination_tag_assigned_at, description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at, published_at`;
+  destination_tag, destination_tag_source, destination_tag_assigned_at, description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at, published_at,
+  shipping_tier, shipping_cutoff_seconds`;
 
 const NEED_COLUMNS_N = NEED_COLUMNS.split(',').map((c) => `n.${c.trim()}`).join(', ');
 
@@ -71,6 +72,9 @@ function needFromRow(row) {
     description: row.description,
     listingExpiresAt: iso(row.listing_expires_at),
     cancelAfterDays: Number(row.cancel_after_days),
+    // Shipping tier snapshot (migration 028); null on older needs -> domestic_express in the app.
+    shippingTier: row.shipping_tier || null,
+    shippingCutoffSeconds: row.shipping_cutoff_seconds == null ? null : Number(row.shipping_cutoff_seconds),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
     withdrawnAt: iso(row.withdrawn_at),
@@ -100,7 +104,8 @@ function xamanRequestFromRow(row) {
 
 // The destination tag is never editable: it is the need's stable identity on the ledger.
 const EDITABLE = ['item', 'quantity', 'unitPriceDrops', 'totalDrops', 'amountUsdCents', 'currency', 'vendorName',
-  'vendorAddress', 'description', 'listingExpiresAt', 'cancelAfterDays'];
+  'vendorAddress', 'description', 'listingExpiresAt', 'cancelAfterDays',
+  'shippingTier', 'shippingCutoffSeconds'];
 
 /**
  * @param {{ resolveCharity?: (id: string) => Promise<{ status: string, public_listing: boolean,
@@ -404,14 +409,16 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
           `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops,
              currency, vendor_name, vendor_address, description,
              listing_expires_at, cancel_after_days, created_at, updated_at, status, published_at,
-             destination_tag, destination_tag_source, destination_tag_assigned_at, amount_usd_cents)
+             destination_tag, destination_tag_source, destination_tag_assigned_at, amount_usd_cents,
+             shipping_tier, shipping_cutoff_seconds)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14,
-             CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13, $16)
+             CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13, $16, $17, $18)
            RETURNING ${NEED_COLUMNS}`,
           [record.id, record.applicationId, record.item, record.quantity, record.unitPriceDrops,
             record.totalDrops, record.currency, record.vendorName, record.vendorAddress,
             record.description, record.listingExpiresAt,
-            record.cancelAfterDays, at, draft ? 'draft' : 'open', destinationTag, record.amountUsdCents ?? null]
+            record.cancelAfterDays, at, draft ? 'draft' : 'open', destinationTag, record.amountUsdCents ?? null,
+            record.shippingTier ?? null, record.shippingCutoffSeconds ?? null]
         );
         await client.query(
           `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
@@ -438,12 +445,14 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         const { rows } = await client.query(
           `UPDATE charity_needs SET item = $3, quantity = $4, unit_price_drops = $5, total_drops = $6,
              currency = $7, vendor_name = $8, vendor_address = $9,
-             description = $10, listing_expires_at = $11, cancel_after_days = $12, updated_at = $13, amount_usd_cents = $14
+             description = $10, listing_expires_at = $11, cancel_after_days = $12, updated_at = $13, amount_usd_cents = $14,
+             shipping_tier = $15, shipping_cutoff_seconds = $16
            WHERE id = $1 AND application_id = $2
            RETURNING ${NEED_COLUMNS}`,
           [id, applicationId, fields.item, fields.quantity, fields.unitPriceDrops, fields.totalDrops,
             fields.currency, fields.vendorName, fields.vendorAddress,
-            fields.description, fields.listingExpiresAt, fields.cancelAfterDays, at, fields.amountUsdCents ?? null]
+            fields.description, fields.listingExpiresAt, fields.cancelAfterDays, at, fields.amountUsdCents ?? null,
+            fields.shippingTier ?? null, fields.shippingCutoffSeconds ?? null]
         );
         await client.query(
           `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
