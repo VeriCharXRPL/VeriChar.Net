@@ -127,15 +127,31 @@ const TRACKER_HOSTS = [
   'appsflyer.com', 'adjust.com', 'app.adjust.com', 'branch.io', 'kochava.com',
 ];
 
-function escapeRe(s) {
-  return s.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
+// Pure string host-boundary scan (no RegExp over hostname literals) so "cheap" or base64 blobs never match.
+function findTrackerDomainMatchesInText(file, text) {
+  const lower = text.toLowerCase();
+  const hits = [];
+  for (const host of TRACKER_HOSTS) {
+    let from = 0;
+    while (true) {
+      const idx = lower.indexOf(host, from);
+      if (idx === -1) break;
+      const before = idx > 0 ? lower[idx - 1] : '';
+      const after = idx + host.length < lower.length ? lower[idx + host.length] : '';
+      const beforeOk = !before || before === '.' || !/[a-z0-9-]/.test(before);
+      const afterOk = !after || !/[a-z0-9-]/.test(after);
+      if (beforeOk && afterOk) {
+        hits.push(file + ':' + lineOf(text, idx) + ' [' + host + '] ' + text.slice(idx, idx + host.length));
+      }
+      from = idx + host.length;
+    }
+  }
+  return hits;
 }
 
-// A host matches only as a full domain label sequence (so "cheap" or a base64 blob never matches).
-const TRACKER_DOMAIN_PATTERNS = TRACKER_HOSTS.map((host) => [
-  host,
-  new RegExp('(^|[^a-z0-9-])([a-z0-9-]+\\.)*' + escapeRe(host) + '(?![a-z0-9-])', 'i'),
-]);
+function findTrackerDomainMatches(file) {
+  return findTrackerDomainMatchesInText(file, read(file));
+}
 
 // Tracker loader / pixel API calls and well-known script file names.
 const TRACKER_CODE_PATTERNS = [
@@ -335,7 +351,7 @@ describe('no sale of data: code and CI guardrail', () => {
   });
 
   it('no third-party ad, analytics, session-replay, or tracking domains on any scanned surface', () => {
-    const hits = TRACKING_SURFACES.flatMap((f) => findMatches(f, TRACKER_DOMAIN_PATTERNS));
+    const hits = TRACKING_SURFACES.flatMap(findTrackerDomainMatches);
     assert.deepEqual(hits, [], 'tracker domains found:\n' + hits.join('\n'));
   });
 
@@ -367,7 +383,7 @@ describe('no sale of data: code and CI guardrail', () => {
   });
 
   it('the denylists catch known trackers and monetization routes (detector self-check)', () => {
-    const domainHit = (s) => TRACKER_DOMAIN_PATTERNS.some(([, re]) => re.test(s));
+    const domainHit = (s) => findTrackerDomainMatchesInText('<inline>', s).length > 0;
     for (const s of [
       '<script src="https://www.googletagmanager.com/gtm.js?id=GTM-X"></script>',
       'https://www.google-analytics.com/analytics.js',

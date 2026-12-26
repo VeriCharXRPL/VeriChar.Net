@@ -485,7 +485,7 @@ describe('VeriPro accept binds the pro wallet without wiping the shared need', (
     const portalStore = createMemoryCharityPortalStore();
     const originalUpdate = portalStore.updateNeed.bind(portalStore);
     portalStore.updateNeed = async () => {
-      throw new Error('simulated postgres bind failure');
+      throw new Error('mock postgres bind failure');
     };
     const srv = await startServer({ portalStore });
     try {
