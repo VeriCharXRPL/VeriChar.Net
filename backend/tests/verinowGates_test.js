@@ -216,9 +216,10 @@ describe('validateReliefApplicant: public records + official email, fail closed'
 });
 
 describe('scaffold isolation and hosting', () => {
-  it('VeriNow modules are not wired into server.js, api.js or compliance.js, and never reference the provider VeriChar does not use', () => {
-    for (const f of ['server.js', 'api.js', 'compliance.js', 'careApi.js']) assert.doesNotMatch(fs.readFileSync(path.join(SRC, f), 'utf8'), /verinow/i, f);
-    for (const f of ['verinowGates.js', 'verinowVerification.js']) {
+  it('VeriNow stays isolated from server.js, compliance.js and careApi.js, wired fail-closed in api.js, and never references the provider VeriChar does not use', () => {
+    for (const f of ['server.js', 'compliance.js', 'careApi.js']) assert.doesNotMatch(fs.readFileSync(path.join(SRC, f), 'utf8'), /verinow/i, f);
+    assert.match(fs.readFileSync(path.join(SRC, 'api.js'), 'utf8'), /createVeriNowRoutes/);
+    for (const f of ['verinowGates.js', 'verinowVerification.js', 'verinowStore.js', 'verinowApi.js']) {
       const s = fs.readFileSync(path.join(SRC, f), 'utf8');
       assert.doesNotMatch(s, FORBIDDEN_HOST, f);
       assert.doesNotMatch(s, new RegExp('\\b(' + ['simul', 'ated'].join('') + '|' + ['proto', 'type'].join('') + ')\\b', 'i'), f);

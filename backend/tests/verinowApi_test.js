@@ -1,0 +1,694 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID, createHash } = require('node:crypto');
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const xrpl = require('xrpl');
+const { Pool } = require('pg');
+const { createApiServer } = require('../src/api');
+const { createMemoryVeriNowStore, createPgVeriNowStore } = require('../src/verinowStore');
+const { createMemoryCharityPortalStore } = require('../src/charityPortalStore');
+const { createMemoryDeliveryStore } = require('../src/deliveryStore');
+const { createMemoryDonorStore } = require('../src/donorStore');
+const { createMemoryVendorStore } = require('../src/vendorStore');
+const { runMigrations, MIGRATIONS_DIRECTORY } = require('../src/migrate');
+const sha256 = (v) => createHash('sha256').update(v, 'utf8').digest('hex');
+
+const REVIEWER_TOKEN = 'verinow-test-reviewer-token-0123456789abcdef';
+const READONLY_TOKEN = 'verinow-test-readonly-token-0123456789abcdef';
+const PG_URL = process.env.CHARITY_PORTAL_TEST_DATABASE_URL || '';
+
+function makeClearGate(overrides = {}) {
+  return {
+    async check(input) {
+      if (typeof overrides.onCheck === 'function') return overrides.onCheck(input);
+      return { ok: true };
+    },
+  };
+}
+
+async function startServer({
+  verinowEnv = { VERINOW_TESTNET: 'enabled' },
+  screeningGate = makeClearGate(),
+  verinowStore = createMemoryVeriNowStore(),
+  portalStore = createMemoryCharityPortalStore(),
+  deliveryStore = createMemoryDeliveryStore(),
+  donorStore = createMemoryDonorStore(),
+  vendorStore = createMemoryVendorStore(),
+  emailSender = null,
+  controlledAddresses = new Set(),
+  now = () => Date.now(),
+} = {}) {
+  const server = createApiServer({
+    tokenRecords: [
+      { tenantId: 'reviewer-1', keyHash: sha256(REVIEWER_TOKEN), scopes: ['applications:review'] },
+      { tenantId: 'reader-1', keyHash: sha256(READONLY_TOKEN), scopes: ['applications:read'] },
+    ],
+    verinowEnv,
+    railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: JSON.stringify([...controlledAddresses]) },
+    screeningGate,
+    verinowStore,
+    charityPortalStore: portalStore,
+    deliveryStore,
+    donorStore,
+    vendorStore,
+    emailSender,
+    now,
+    rateLimiter: null,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = 'http://127.0.0.1:' + port;
+  return {
+    server,
+    base,
+    stores: { verinowStore, portalStore, deliveryStore, donorStore, vendorStore },
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+async function req(base, method, urlPath, { body, token, headers = {} } = {}) {
+  const h = { ...headers };
+  if (token) h.authorization = 'Bearer ' + token;
+  if (body !== undefined) h['content-type'] = 'application/json';
+  const res = await fetch(base + urlPath, {
+    method,
+    headers: h,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json();
+  return { status: res.status, json, headers: res.headers };
+}
+
+function govApplicantPayload(address, overrides = {}) {
+  return {
+    applicantType: 'fema_agency',
+    organizationName: 'FEMA Region 4 Emergency Operations',
+    jurisdiction: 'Florida, US',
+    xrplAddress: address,
+    publicRecord: {
+      source: 'fema_directory',
+      recordId: 'FEMA-R4-2026-001',
+      officialDomain: 'fema.gov',
+      sourceUrl: 'https://www.fema.gov/about/organization/region-4',
+    },
+    officialEmail: {
+      address: 'ops@fema.gov',
+    },
+    ...overrides,
+  };
+}
+
+function charityApplicantPayload(address, overrides = {}) {
+  return {
+    applicantType: 'relief_charity',
+    organizationName: 'Gulf Coast Disaster Relief Inc',
+    jurisdiction: 'Texas, US',
+    xrplAddress: address,
+    publicRecord: {
+      source: 'irs_exempt_organizations',
+      recordId: 'IRS-EO-990000101',
+      officialDomain: 'gulfcoastrelief.org',
+      sourceUrl: 'https://apps.irs.gov/app/eos/',
+      ein: '12-3456789',
+      subsectionCode: '03',
+      revoked: false,
+    },
+    officialEmail: {
+      address: 'director@gulfcoastrelief.org',
+    },
+    ...overrides,
+  };
+}
+
+describe('VeriNow API: fail-closed gate (VERINOW_TESTNET)', () => {
+  it('returns 503 verinow_disabled on every /v1/verinow/* route when VERINOW_TESTNET is unset', async () => {
+    const srv = await startServer({ verinowEnv: {} });
+    try {
+      const s = await req(srv.base, 'GET', '/v1/verinow/status');
+      assert.equal(s.status, 503);
+      assert.equal(s.json.error, 'verinow_disabled');
+
+      const n = await req(srv.base, 'GET', '/v1/verinow/needs');
+      assert.equal(n.status, 503);
+      assert.equal(n.json.error, 'verinow_disabled');
+
+      const a = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+        body: govApplicantPayload(xrpl.Wallet.generate().address),
+      });
+      assert.equal(a.status, 503);
+      assert.equal(a.json.error, 'verinow_disabled');
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('opens /v1/verinow/status with shippingTiers (including crew_dispatch) and invariants when VERINOW_TESTNET=enabled', async () => {
+    const srv = await startServer({ verinowEnv: { VERINOW_TESTNET: 'enabled' } });
+    try {
+      const res = await req(srv.base, 'GET', '/v1/verinow/status');
+      assert.equal(res.status, 200);
+      assert.equal(res.json.wing, 'emergencyRelief');
+      assert.equal(res.json.gate.allowed, true);
+      assert.equal(res.json.defaultShippingTier, 'crew_dispatch');
+      assert.equal(res.json.invariants.zeroCustody, true);
+      assert.equal(res.json.invariants.platformFeePercent, 0);
+      assert.equal(res.json.invariants.releaseConditionPool, false);
+      assert.equal(res.json.invariants.perNeedEscrow, true);
+      const crew = res.json.shippingTiers.find((t) => t.id === 'crew_dispatch');
+      assert.ok(crew, 'crew_dispatch tier present');
+      assert.equal(crew.shippingCutoffSeconds, 14 * 86400);
+      assert.ok(res.json.reliefCategories.includes('linemen_power_restoration'));
+      assert.ok(res.json.reliefCategories.includes('debris_removal'));
+      assert.ok(res.json.reliefCategories.includes('temporary_housing_shelter'));
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+describe('VeriNow API: applicant registration, email challenge, OFAC screening, and reviewer verification', () => {
+  it('registers government & charity applicants, enforces email challenge-response, and verifies via validateReliefApplicant', async () => {
+    const sent = [];
+    const emailSender = { async send(msg) { sent.push(msg); } };
+    const nowMs = Date.parse('2026-12-25T12:00:00Z');
+    const srv = await startServer({ emailSender, now: () => nowMs });
+    try {
+      const govAddr = xrpl.Wallet.generate().address;
+      const reg = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+        body: govApplicantPayload(govAddr),
+      });
+      assert.equal(reg.status, 201);
+      assert.equal(reg.json.applicant.status, 'pending');
+      assert.equal(reg.json.applicant.applicantKind, 'government');
+      assert.equal(reg.json.emailChallengeIssued, true);
+      assert.equal(reg.json.verification.valid, false);
+      assert.equal(sent.length, 1);
+      const codeMatch = /code is: ([A-Za-z0-9_-]+)/.exec(sent[0].text);
+      assert.ok(codeMatch, 'challenge code emailed');
+      const code = codeMatch[1];
+
+      // Duplicate XRPL address -> 409
+      const dup = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+        body: govApplicantPayload(govAddr),
+      });
+      assert.equal(dup.status, 409);
+      assert.equal(dup.json.error, 'applicant_address_taken');
+
+      const id = reg.json.applicant.id;
+
+      // Wrong email code -> 403
+      const badCode = await req(srv.base, 'POST', '/v1/verinow/applicants/' + id + '/verify-email', {
+        body: { code: 'wrong-code-123' },
+      });
+      assert.equal(badCode.status, 403);
+      assert.equal(badCode.json.error, 'invalid_email_challenge');
+
+      // Valid email challenge -> 200 (officialEmail.verified = true, method = challenge_response)
+      const goodCode = await req(srv.base, 'POST', '/v1/verinow/applicants/' + id + '/verify-email', {
+        body: { code },
+      });
+      assert.equal(goodCode.status, 200);
+      assert.equal(goodCode.json.applicant.officialEmail.verified, true);
+      assert.equal(goodCode.json.applicant.officialEmail.method, 'challenge_response');
+
+      // Reusing consumed code -> 409
+      const replay = await req(srv.base, 'POST', '/v1/verinow/applicants/' + id + '/verify-email', {
+        body: { code },
+      });
+      assert.equal(replay.status, 409);
+      assert.equal(replay.json.error, 'email_challenge_expired');
+
+      // Reviewer auth required
+      const unauth = await req(srv.base, 'POST', '/v1/verinow/applicants/' + id + '/verify', {
+        body: { decision: 'verify' },
+      });
+      assert.equal(unauth.status, 401);
+
+      const wrongScope = await req(srv.base, 'POST', '/v1/verinow/applicants/' + id + '/verify', {
+        token: READONLY_TOKEN,
+        body: { decision: 'verify' },
+      });
+      assert.equal(wrongScope.status, 403);
+      assert.equal(wrongScope.json.error, 'insufficient_scope');
+
+      // Incomplete verification (publicRecord still pending & onboarding incomplete) -> 422
+      const incomplete = await req(srv.base, 'POST', '/v1/verinow/applicants/' + id + '/verify', {
+        token: REVIEWER_TOKEN,
+        body: { decision: 'verify' },
+      });
+      assert.equal(incomplete.status, 422);
+      assert.equal(incomplete.json.error, 'applicant_verification_failed');
+      assert.ok(incomplete.json.errors.includes('public_record_not_matched'));
+      assert.ok(incomplete.json.errors.includes('onboarding_incomplete'));
+
+      // Complete verification -> 200 verified
+      const verified = await req(srv.base, 'POST', '/v1/verinow/applicants/' + id + '/verify', {
+        token: REVIEWER_TOKEN,
+        body: {
+          decision: 'verify',
+          publicRecord: { matchResult: 'matched' },
+          onboarding: { status: 'complete' },
+        },
+      });
+      assert.equal(verified.status, 200);
+      assert.equal(verified.json.applicant.status, 'verified');
+      assert.equal(verified.json.applicant.verifiedBy, 'reviewer-1');
+      assert.ok(verified.json.applicant.applicationId);
+      assert.equal(verified.json.verification.valid, true);
+
+      // Charity applicant with free personal email fails validation (422)
+      const charityAddr = xrpl.Wallet.generate().address;
+      const cReg = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+        body: charityApplicantPayload(charityAddr, { officialEmail: { address: 'boss@gmail.com' } }),
+      });
+      assert.equal(cReg.status, 201);
+      const cBad = await req(srv.base, 'POST', '/v1/verinow/applicants/' + cReg.json.applicant.id + '/verify', {
+        token: REVIEWER_TOKEN,
+        body: {
+          decision: 'verify',
+          publicRecord: { matchResult: 'matched' },
+          officialEmail: { verified: true, method: 'challenge_response' },
+          onboarding: { status: 'complete' },
+        },
+      });
+      assert.equal(cBad.status, 422);
+      assert.ok(cBad.json.errors.includes('official_email_free_mailbox_forbidden'));
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('enforces fail-closed OFAC screening and input validation on registration', async () => {
+    const sanctioned = xrpl.Wallet.generate().address;
+    const custodial = xrpl.Wallet.generate().address;
+    const srv = await startServer({
+      controlledAddresses: new Set([custodial]),
+      screeningGate: makeClearGate({
+        onCheck: ({ vendorAddress }) => (vendorAddress === sanctioned
+          ? { ok: false, status: 403, error: 'vendor_screening_hit', list: 'ofac_sdn' }
+          : { ok: true }),
+      }),
+    });
+    try {
+      const hit = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+        body: govApplicantPayload(sanctioned),
+      });
+      assert.equal(hit.status, 403);
+      assert.equal(hit.json.error, 'applicant_screening_hit');
+
+      const cust = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+        body: govApplicantPayload(custodial),
+      });
+      assert.equal(cust.status, 403);
+      assert.equal(cust.json.error, 'custodial_address_rejected');
+
+      const badField = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+        body: { ...govApplicantPayload(xrpl.Wallet.generate().address), extraField: 'nope' },
+      });
+      assert.equal(badField.status, 400);
+      assert.equal(badField.json.error, 'unknown_field');
+
+      const wrongSource = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+        body: govApplicantPayload(xrpl.Wallet.generate().address, {
+          publicRecord: { source: 'irs_exempt_organizations', recordId: 'X-1', officialDomain: 'fema.gov' },
+        }),
+      });
+      assert.equal(wrongSource.status, 400);
+      assert.equal(wrongSource.json.error, 'public_record_source_not_allowed');
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+describe('VeriNow API: relief needs, crew_dispatch shipping tier, shared escrow/rollover reuse, and pre-hooks', () => {
+  it('creates relief needs with crew_dispatch default, enforces category/OFAC/CancelAfter, and surfaces shared escrow + rollover state', async () => {
+    let nowMs = Date.parse('2026-12-25T12:00:00Z');
+    const sanctionedVendor = xrpl.Wallet.generate().address;
+    const srv = await startServer({
+      now: () => nowMs,
+      screeningGate: makeClearGate({
+        onCheck: ({ vendorAddress }) => (vendorAddress === sanctionedVendor
+          ? { ok: false, status: 403, error: 'vendor_screening_hit', list: 'ofac_sdn' }
+          : { ok: true }),
+      }),
+    });
+    try {
+      const govAddr = xrpl.Wallet.generate().address;
+      const vendorAddr = xrpl.Wallet.generate().address;
+      const reg = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+        body: govApplicantPayload(govAddr, {
+          categories: ['linemen_power_restoration', 'emergency_supplies'],
+        }),
+      });
+      assert.equal(reg.status, 201);
+      const applicantId = reg.json.applicant.id;
+
+      // Unverified applicant cannot create relief needs -> 403
+      const listingExpiresAt = new Date(nowMs + 30 * 86400 * 1000).toISOString();
+      const beforeVerify = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        token: REVIEWER_TOKEN,
+        body: {
+          applicantId,
+          reliefCategory: 'linemen_power_restoration',
+          incidentName: 'Hurricane Helene Grid Restoration',
+          jurisdiction: 'Pinellas County, FL',
+          item: 'Linemen crew 3-day transformer restoration',
+          quantity: 1,
+          unitPriceXrp: '100',
+          vendorName: 'Southeast Line Crews LLC',
+          vendorAddress: vendorAddr,
+          description: 'Emergency distribution feeder restoration for shelter corridor.',
+          listingExpiresAt,
+          cancelAfterDays: 21,
+        },
+      });
+      assert.equal(beforeVerify.status, 403);
+      assert.equal(beforeVerify.json.error, 'applicant_not_verified');
+
+      // Verify applicant
+      const ver = await req(srv.base, 'POST', '/v1/verinow/applicants/' + applicantId + '/verify', {
+        token: REVIEWER_TOKEN,
+        body: {
+          decision: 'verify',
+          publicRecord: { matchResult: 'matched' },
+          officialEmail: { verified: true, method: 'challenge_response' },
+          onboarding: { status: 'complete' },
+        },
+      });
+      assert.equal(ver.status, 200);
+
+      // Category not in applicant's allowedCategories -> 403
+      const disallowedCat = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        token: REVIEWER_TOKEN,
+        body: {
+          applicantId,
+          reliefCategory: 'debris_removal',
+          incidentName: 'Hurricane Helene Cleanup',
+          jurisdiction: 'Pinellas County, FL',
+          item: 'Debris removal truck crew',
+          quantity: 1,
+          unitPriceXrp: '50',
+          vendorName: 'Gulf Debris Contractors',
+          vendorAddress: vendorAddr,
+          description: 'Clear downed trees on main hospital road.',
+          listingExpiresAt,
+          cancelAfterDays: 21,
+        },
+      });
+      assert.equal(disallowedCat.status, 403);
+      assert.equal(disallowedCat.json.error, 'category_not_allowed');
+
+      // CancelAfter too short for crew_dispatch (14d cutoff + 1d fulfillment = 15d min) -> 400
+      const tooShort = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        token: REVIEWER_TOKEN,
+        body: {
+          applicantId,
+          reliefCategory: 'linemen_power_restoration',
+          incidentName: 'Hurricane Helene Grid Restoration',
+          jurisdiction: 'Pinellas County, FL',
+          item: 'Linemen crew 3-day transformer restoration',
+          quantity: 1,
+          unitPriceXrp: '100',
+          vendorName: 'Southeast Line Crews LLC',
+          vendorAddress: vendorAddr,
+          description: 'Emergency distribution feeder restoration for shelter corridor.',
+          listingExpiresAt,
+          cancelAfterDays: 10,
+        },
+      });
+      assert.equal(tooShort.status, 400);
+      assert.equal(tooShort.json.error, 'cancel_after_too_short_for_shipping_tier');
+      assert.equal(tooShort.json.shippingTier, 'crew_dispatch');
+      assert.equal(tooShort.json.minCancelAfterDays, 15);
+
+      // Sanctioned vendor -> 403 vendor_screening_hit
+      const badVendor = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        token: REVIEWER_TOKEN,
+        body: {
+          applicantId,
+          reliefCategory: 'linemen_power_restoration',
+          incidentName: 'Hurricane Helene Grid Restoration',
+          jurisdiction: 'Pinellas County, FL',
+          item: 'Linemen crew 3-day transformer restoration',
+          quantity: 1,
+          unitPriceXrp: '100',
+          vendorName: 'Blocked Utility LLC',
+          vendorAddress: sanctionedVendor,
+          description: 'Emergency distribution feeder restoration.',
+          listingExpiresAt,
+          cancelAfterDays: 21,
+        },
+      });
+      assert.equal(badVendor.status, 403);
+      assert.equal(badVendor.json.error, 'vendor_screening_hit');
+
+      // Valid linemen need -> 201, defaults to crew_dispatch (14d), gets unique DestinationTag
+      const created = await req(srv.base, 'POST', '/v1/verinow/needs', {
+        token: REVIEWER_TOKEN,
+        body: {
+          applicantId,
+          reliefCategory: 'linemen_power_restoration',
+          incidentName: 'Hurricane Helene Grid Restoration',
+          incidentCode: 'DR-4828-FL',
+          jurisdiction: 'Pinellas County, FL',
+          urgency: 'immediate',
+          item: 'Linemen crew 3-day transformer restoration',
+          quantity: 1,
+          unitPriceXrp: '100',
+          amountUsdCents: 250000,
+          vendorName: 'Southeast Line Crews LLC',
+          vendorAddress: vendorAddr,
+          description: 'Emergency distribution feeder restoration for shelter corridor.',
+          listingExpiresAt,
+          cancelAfterDays: 21,
+        },
+      });
+      assert.equal(created.status, 201);
+      const needId = created.json.need.id;
+      assert.equal(created.json.need.shippingTier, 'crew_dispatch');
+      assert.equal(created.json.need.shippingCutoffSeconds, 14 * 86400);
+      assert.equal(created.json.need.amountUsdCents, 250000);
+      assert.ok(Number.isInteger(created.json.need.destinationTag) && created.json.need.destinationTag > 0);
+      assert.equal(created.json.sharedEndpoints.startGift, '/v1/donor/needs/' + needId + '/gifts');
+      assert.equal(created.json.sharedEndpoints.rolloverGift, '/v1/donor/gifts/:requestId/rollover');
+
+      // Link a shared zero-custody escrow + delayed shipment and verify GET /v1/verinow/needs/:id/escrow
+      const donorAddr = xrpl.Wallet.generate().address;
+      const cancelAfterRipple = xrpl.unixTimeToRippleTime(nowMs + 12 * 3600 * 1000);
+      const escrowId = randomUUID();
+      const condition = 'A0258020' + 'AB'.repeat(32) + '810120';
+      await srv.stores.deliveryStore.linkEscrow({
+        id: escrowId,
+        needId,
+        owner: donorAddr,
+        sequence: 42,
+        condition,
+        destination: vendorAddr,
+        destinationTag: created.json.need.destinationTag,
+        amountDrops: '100000000',
+        cancelAfter: cancelAfterRipple,
+        finishAfter: null,
+        createTxHash: '11'.repeat(32),
+        shippingTier: 'crew_dispatch',
+        shippingCutoffSeconds: 14 * 86400,
+      }, nowMs);
+
+      await srv.stores.vendorStore.attachShipment({
+        escrowId,
+        needId,
+        vendorAddress: vendorAddr,
+        carrier: 'ups',
+        trackingNumber: '1Z999AA10123456784',
+        status: 'in_transit',
+      }, nowMs);
+      await srv.stores.vendorStore.markShipmentDelayed(escrowId, {
+        reason: 'Bridge closed by floodwater; crew rerouting via US-19.',
+      }, nowMs);
+
+      const escRes = await req(srv.base, 'GET', '/v1/verinow/needs/' + needId + '/escrow');
+      assert.equal(escRes.status, 200);
+      assert.equal(escRes.json.escrow.id, escrowId);
+      assert.equal(escRes.json.shippingTier, 'crew_dispatch');
+      assert.equal(escRes.json.shipping.shippingTier, 'crew_dispatch');
+      assert.equal(escRes.json.shipping.delay.delayedInTransit, true);
+      assert.equal(escRes.json.rolloverPrompt.needsRolloverPrompt, true);
+      assert.equal(escRes.json.sharedEndpoints.submitProof, '/v1/deliveries/escrows/' + escrowId + '/proofs');
+
+      // Funded need cannot be withdrawn -> 409
+      const badWithdraw = await req(srv.base, 'POST', '/v1/verinow/needs/' + needId + '/withdraw', {
+        token: REVIEWER_TOKEN,
+      });
+      assert.equal(badWithdraw.status, 409);
+      assert.equal(badWithdraw.json.error, 'need_already_funded');
+
+      // List needs with category filter
+      const listed = await req(srv.base, 'GET', '/v1/verinow/needs?category=linemen_power_restoration');
+      assert.equal(listed.status, 200);
+      assert.equal(listed.json.needs.length, 1);
+      assert.equal(listed.json.needs[0].id, needId);
+
+      // Suspending applicant blocks shared donor gift pre-hook -> 403 applicant_not_verified
+      const susp = await req(srv.base, 'POST', '/v1/verinow/applicants/' + applicantId + '/verify', {
+        token: REVIEWER_TOKEN,
+        body: { decision: 'suspend', reason: 'Pending re-verification' },
+      });
+      assert.equal(susp.status, 200);
+      assert.equal(susp.json.applicant.status, 'suspended');
+
+      const blockedGift = await req(srv.base, 'POST', '/v1/donor/needs/' + needId + '/gifts', {
+        body: { method: 'manual' },
+      });
+      assert.equal(blockedGift.status, 403);
+      assert.equal(blockedGift.json.error, 'applicant_not_verified');
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('shared-route pre-hook fails closed with 503 verinow_disabled when VERINOW_TESTNET is closed', async () => {
+    const verinowStore = createMemoryVeriNowStore();
+    const needId = randomUUID();
+    await verinowStore.createReliefNeed({
+      needId,
+      applicantId: randomUUID(),
+      reliefCategory: 'emergency_supplies',
+      incidentName: 'Winter Storm',
+      jurisdiction: 'Texas, US',
+      urgency: 'urgent',
+    });
+    const srv = await startServer({ verinowEnv: {}, verinowStore });
+    try {
+      const res = await req(srv.base, 'POST', '/v1/donor/needs/' + needId + '/gifts', {
+        body: { method: 'manual' },
+      });
+      assert.equal(res.status, 503);
+      assert.equal(res.json.error, 'verinow_disabled');
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+describe('VeriNow migration 030 + Postgres store (when CHARITY_PORTAL_TEST_DATABASE_URL is set)', { skip: !PG_URL }, () => {
+  const schema = 'verinow_test_' + randomUUID().replace(/-/g, '').slice(0, 12);
+  let pool;
+
+  before(async () => {
+    const admin = new Pool({ connectionString: PG_URL, max: 1 });
+    await admin.query('CREATE SCHEMA ' + schema);
+    await admin.end();
+    pool = new Pool({ connectionString: PG_URL, max: 3, options: '-c search_path=' + schema });
+    await runMigrations({ pool, migrationsDirectory: MIGRATIONS_DIRECTORY, log: () => {} });
+    // Idempotency: re-run all migrations including 030_verinow_relief.sql.
+    await runMigrations({ pool, migrationsDirectory: MIGRATIONS_DIRECTORY, log: () => {} });
+  });
+
+  after(async () => {
+    if (pool) await pool.end();
+    const admin = new Pool({ connectionString: PG_URL, max: 1 });
+    await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+    await admin.end();
+  });
+
+  it('persists verified applicant, anchor application, and crew_dispatch relief need linked to charity_needs', async () => {
+    const store = createPgVeriNowStore({ pool });
+    const { createPgCharityPortalStore } = require('../src/charityPortalStore');
+    const portalStore = createPgCharityPortalStore({ pool });
+    const nowMs = Date.parse('2026-12-25T15:00:00Z');
+    const applicantId = randomUUID();
+    const addr = xrpl.Wallet.generate().address;
+    const vendorAddr = xrpl.Wallet.generate().address;
+
+    const created = await store.createApplicant({
+      id: applicantId,
+      applicantType: 'state_emergency_agency',
+      applicantKind: 'government',
+      organizationName: 'Florida Division of Emergency Management',
+      jurisdiction: 'Florida, US',
+      xrplAddress: addr,
+      status: 'pending',
+      publicRecord: {
+        source: 'state_emergency_management_directory',
+        matchResult: 'matched',
+        recordId: 'FL-DEM-2026',
+        officialDomain: 'floridadisaster.gov',
+      },
+      officialEmail: {
+        address: 'relief@floridadisaster.gov',
+        verified: true,
+        method: 'challenge_response',
+        verifiedAt: new Date(nowMs).toISOString(),
+      },
+      onboarding: { status: 'complete' },
+      sanctionsScreening: { result: 'clear', screenedAt: new Date(nowMs).toISOString() },
+      allowedCategories: ['linemen_power_restoration', 'debris_removal'],
+    }, nowMs);
+    assert.equal(created.id, applicantId);
+    assert.equal(created.applicantKind, 'government');
+
+    const dup = await store.createApplicant({ ...created, id: randomUUID() }, nowMs);
+    assert.equal(dup.conflict, 'applicant_address_taken');
+
+    const anchorAppId = await store.ensureAnchorApplication(created, nowMs);
+    assert.equal(anchorAppId, applicantId);
+
+    const verified = await store.updateApplicant(applicantId, {
+      status: 'verified',
+      applicationId: anchorAppId,
+      verifiedBy: 'reviewer-pg',
+      verifiedAt: new Date(nowMs).toISOString(),
+    }, nowMs);
+    assert.equal(verified.status, 'verified');
+
+    const needId = randomUUID();
+    const need = await portalStore.createNeed({
+      id: needId,
+      applicationId: anchorAppId,
+      item: 'Linemen crew storm deployment',
+      quantity: 1,
+      unitPriceDrops: '50000000',
+      totalDrops: '50000000',
+      amountUsdCents: 125000,
+      currency: 'XRP',
+      vendorName: 'Coastal Utility Crews LLC',
+      vendorAddress: vendorAddr,
+      description: 'Power restoration for regional emergency shelter.',
+      listingExpiresAt: new Date(nowMs + 20 * 86400 * 1000).toISOString(),
+      cancelAfterDays: 21,
+      shippingTier: 'crew_dispatch',
+      shippingCutoffSeconds: 14 * 86400,
+    }, { account: addr, method: 'reviewer' }, { draft: false, nowMs });
+    assert.equal(need.id, needId);
+    assert.equal(need.shippingTier, 'crew_dispatch');
+
+    const reliefNeed = await store.createReliefNeed({
+      needId,
+      applicantId,
+      reliefCategory: 'linemen_power_restoration',
+      incidentName: 'Tropical Storm Restoration',
+      incidentCode: 'EM-2026-FL',
+      jurisdiction: 'Lee County, FL',
+      urgency: 'immediate',
+    }, nowMs);
+    assert.equal(reliefNeed.needId, needId);
+    assert.equal(await store.isReliefNeed(needId), true);
+    const listed = await store.listReliefNeeds({ reliefCategory: 'linemen_power_restoration' });
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].needId, needId);
+  });
+});
+
+describe('VeriNow SQL migration 030 static checks', () => {
+  it('exists, is idempotent, and never uses forbidden words', () => {
+    const sql = fs.readFileSync(path.join(__dirname, '..', 'migrations', '030_verinow_relief.sql'), 'utf8');
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS verinow_applicants/);
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS verinow_relief_needs/);
+    assert.match(sql, /REFERENCES charity_needs\(id\)/);
+    assert.doesNotMatch(sql, new RegExp(['simul', 'ated'].join('') + '|' + ['proto', 'type'].join(''), 'i'));
+    assert.ok(typeof xrpl.unixTimeToRippleTime === 'function');
+  });
+});

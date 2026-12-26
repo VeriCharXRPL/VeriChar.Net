@@ -90,6 +90,9 @@ const { createReviewerRoutes, createRegistryService } = require('./reviewerApi')
 // Phase 2 care vouchers (zero PHI, Testnet only; compliance.js careVouchersDoor).
 const { createCareRoutes, createCareGate } = require('./careApi');
 const { createPgCareStore, createMemoryCareStore } = require('./careStore');
+// VeriNow emergency relief (fail-closed behind VERINOW_TESTNET=enabled; Testnet only).
+const { createVeriNowRoutes } = require('./verinowApi');
+const { createPgVeriNowStore, createMemoryVeriNowStore } = require('./verinowStore');
 const { createNppesClient, createLeieLookup, getLeieStatus, createCareRegistryLookup } = require('./careScreening');
 const { createDefaultReviewStore } = require('./reviewStore');
 const { createRegistryLookup, getRegistryStatus, syncRegistryDatasets } = require('./registryDatasets');
@@ -457,6 +460,10 @@ function createApiServer({
   careScreeningGate = (process.env.DATABASE_URL && typeof reviewStore.getPool === 'function')
     ? defaultCareGate(() => reviewStore.getPool(), careStore, nppesClient, now) : null,
   careEnv = process.env,
+  // VeriNow emergency relief: store and env read for VERINOW_TESTNET (unset = fail-closed 503).
+  verinowStore = (process.env.DATABASE_URL && typeof reviewStore.getPool === 'function')
+    ? createPgVeriNowStore({ getPool: () => reviewStore.getPool() }) : createMemoryVeriNowStore(),
+  verinowEnv = process.env,
 } = {}) {
   let accountDataKey = null;
   try {
@@ -597,6 +604,24 @@ function createApiServer({
     now,
   });
 
+  const handleVeriNow = createVeriNowRoutes({
+    sendJson,
+    readBody,
+    verinowStore,
+    portalStore: charityPortalStore,
+    deliveryStore,
+    donorStore,
+    vendorStore,
+    authenticateReviewer: (request) => authenticate(request, tokenRecords),
+    charityAuth: handleCharityPortal,
+    screeningGate,
+    emailSender,
+    controlledAddresses,
+    network: NETWORK,
+    env: verinowEnv,
+    now,
+  });
+
   // Every response, including errors, 204 preflights, and 429s, carries the security
   // headers. Rate limiting runs before any route; unexpected errors answer a generic 500.
   return http.createServer(async (request, response) => {
@@ -687,6 +712,10 @@ function createApiServer({
     // /v1/reviewer/clinicians/*, plus care-need guards on the shared donor / custody /
     // delivery / shipment routes (careApi.js). Answers true only when it handled the request.
     if (await handleCare(request, response, url)) return undefined;
+
+    // VeriNow emergency relief (Testnet only, fail-closed behind VERINOW_TESTNET=enabled):
+    // /v1/verinow/* plus relief-need guards on shared donor / custody / delivery / rollover routes.
+    if (await handleVeriNow(request, response, url)) return undefined;
 
     // Vendor Portal v2 (Testnet): profile, plain-English analytics, UPS / USPS / FedEx tracking,
     // the carrier adapter hook, and the charity's carrier-delivered notices (vendorPortalApi.js).

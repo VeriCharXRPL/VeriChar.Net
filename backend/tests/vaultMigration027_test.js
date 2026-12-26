@@ -49,7 +49,7 @@ describe('migration 027 file and runner', () => {
     const applied = await runMigrations({ pool, log: () => {} });
     assert.ok(applied.includes(FILE_027));
     assert.ok(applied.indexOf(FILE_027) > applied.indexOf('026_registry_sync_record_counts.sql'));
-    assert.equal(applied[applied.length - 1], '029_rollover_supersede_and_evidence_uniqueness.sql');
+    assert.equal(applied[applied.length - 1], '030_verinow_relief.sql');
     assert.equal(queries.length, applied.length);
   });
 
