@@ -465,6 +465,21 @@ function createApiServer({
     ? createPgVeriNowStore({ getPool: () => reviewStore.getPool() }) : createMemoryVeriNowStore(),
   verinowEnv = process.env,
 } = {}) {
+  // Memory mode (no DATABASE_URL) has no applications table, so a VeriNow relief anchor row
+  // lives in the memory VeriNow store. Postgres keeps anchors in applications, unchanged.
+  if (typeof verinowStore.getAnchorApplication === 'function') {
+    const resolveStoredApplication = resolveCharity;
+    resolveCharity = async (id) => {
+      let application = null;
+      try {
+        application = await resolveStoredApplication(id);
+      } catch (error) {
+        if (process.env.DATABASE_URL) throw error;
+      }
+      if (application) return application;
+      return verinowStore.getAnchorApplication(id);
+    };
+  }
   let accountDataKey = null;
   try {
     accountDataKey = Buffer.isBuffer(applicationDataKey) ? applicationDataKey

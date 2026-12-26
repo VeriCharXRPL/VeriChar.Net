@@ -10,6 +10,7 @@
  */
 
 const { Pool } = require('pg');
+const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
 
 const iso = (v) => (v == null ? null : new Date(v).toISOString());
 const clone = (v) => (v == null ? v : structuredClone(v));
@@ -82,9 +83,31 @@ function pgConflict(err) {
   return 'conflict';
 }
 
+
+/**
+ * The anchor application row a verified relief applicant owns. private_data is sealed with the
+ * same AES-256-GCM application-data key and JSON shape charity applications use, so the shared
+ * donor / custody path can read the applicant's linked XRPL wallet (charityWallet).
+ */
+function sealAnchorPrivateData(applicant) {
+  return encryptPrivateData({
+    organizationName: applicant.organizationName,
+    xrplAccount: applicant.xrplAddress,
+  });
+}
+
+function anchorWalletReadable(row, applicant) {
+  try {
+    return decryptPrivateData(row).xrplAccount === applicant.xrplAddress;
+  } catch {
+    return false;
+  }
+}
+
 function createMemoryVeriNowStore() {
   const applicants = new Map();
   const reliefNeeds = new Map();
+  const anchors = new Map();
 
   return {
     async createApplicant(record, nowMs = Date.now()) {
@@ -190,10 +213,35 @@ function createMemoryVeriNowStore() {
     },
 
     async ensureAnchorApplication(applicant) {
-      if (applicant.applicationId) return applicant.applicationId;
       const cur = applicants.get(applicant.id);
       if (cur) cur.applicationId = applicant.id;
-      return applicant.id;
+      const existing = anchors.get(applicant.id);
+      if (!existing || !anchorWalletReadable(existing, applicant)) {
+        const sealed = sealAnchorPrivateData(applicant);
+        const at = new Date().toISOString();
+        anchors.set(applicant.id, {
+          id: applicant.id,
+          kind: 'verinow_relief',
+          public_name: applicant.organizationName,
+          public_summary: 'VeriNow verified emergency relief applicant (' + applicant.jurisdiction + ')',
+          xrpl_account: applicant.xrplAddress,
+          public_listing: false,
+          status: 'verified',
+          private_data: sealed.data,
+          private_nonce: sealed.nonce,
+          private_auth_tag: sealed.authTag,
+          created_at: existing ? existing.created_at : at,
+          updated_at: at,
+          flagged_at: null,
+        });
+      }
+      return applicant.applicationId || applicant.id;
+    },
+
+    /** Memory-mode anchor row, for resolveCharity when there is no applications table. */
+    async getAnchorApplication(id) {
+      const row = anchors.get(id);
+      return row ? clone(row) : null;
     },
 
     async createReliefNeed(record, nowMs = Date.now()) {
@@ -389,23 +437,42 @@ function createPgVeriNowStore({ pool, getPool: providePool } = {}) {
     },
 
     async ensureAnchorApplication(applicant, nowMs = Date.now()) {
-      if (applicant.applicationId) return applicant.applicationId;
       const at = iso(nowMs);
-      const empty = Buffer.alloc(0);
+      if (applicant.applicationId) {
+        // Anchors written before private_data was sealed hold empty bytes; re-seal those so the
+        // shared donor path can read the applicant's linked wallet.
+        const { rows } = await getPool().query(
+          'SELECT private_data, private_nonce, private_auth_tag FROM applications WHERE id = $1',
+          [applicant.applicationId]
+        );
+        if (rows[0] && !anchorWalletReadable(rows[0], applicant)) {
+          const resealed = sealAnchorPrivateData(applicant);
+          await getPool().query(
+            'UPDATE applications SET private_data = $2, private_nonce = $3, private_auth_tag = $4, updated_at = $5 WHERE id = $1',
+            [applicant.applicationId, resealed.data, resealed.nonce, resealed.authTag, at]
+          );
+        }
+        return applicant.applicationId;
+      }
+      const sealed = sealAnchorPrivateData(applicant);
       const sql = [
         'INSERT INTO applications (',
         '  id, kind, public_name, public_summary, xrpl_account, public_listing,',
         '  status, private_data, private_nonce, private_auth_tag, created_at, updated_at',
-        ") VALUES ($1, 'verinow_relief', $2, $3, $4, FALSE, 'verified', $5, $5, $5, $6, $6)",
+        ") VALUES ($1, 'verinow_relief', $2, $3, $4, FALSE, 'verified', $5, $6, $7, $8, $8)",
         'ON CONFLICT (id) DO UPDATE SET',
-        "  public_name = EXCLUDED.public_name, xrpl_account = EXCLUDED.xrpl_account, status = 'verified', updated_at = EXCLUDED.updated_at",
+        "  public_name = EXCLUDED.public_name, xrpl_account = EXCLUDED.xrpl_account, status = 'verified',",
+        '  private_data = EXCLUDED.private_data, private_nonce = EXCLUDED.private_nonce,',
+        '  private_auth_tag = EXCLUDED.private_auth_tag, updated_at = EXCLUDED.updated_at',
       ].join('\n');
       await getPool().query(sql, [
         applicant.id,
         applicant.organizationName,
         'VeriNow verified emergency relief applicant (' + applicant.jurisdiction + ')',
         applicant.xrplAddress,
-        empty,
+        sealed.data,
+        sealed.nonce,
+        sealed.authTag,
         at,
       ]);
       await getPool().query(

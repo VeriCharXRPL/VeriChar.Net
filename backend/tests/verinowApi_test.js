@@ -16,6 +16,9 @@ const { createMemoryVendorStore } = require('../src/vendorStore');
 const { runMigrations, MIGRATIONS_DIRECTORY } = require('../src/migrate');
 const sha256 = (v) => createHash('sha256').update(v, 'utf8').digest('hex');
 
+// Anchor applications seal the applicant wallet with the application-data key.
+if (!process.env.APPLICATION_DATA_KEY) process.env.APPLICATION_DATA_KEY = '5a'.repeat(32);
+
 const REVIEWER_TOKEN = 'verinow-test-reviewer-token-0123456789abcdef';
 const READONLY_TOKEN = 'verinow-test-readonly-token-0123456789abcdef';
 const PG_URL = process.env.CHARITY_PORTAL_TEST_DATABASE_URL || '';
@@ -693,6 +696,141 @@ describe('VeriNow API: relief applicant wallet session (no reviewer token)', () 
     } finally {
       await srv.close();
     }
+  });
+});
+
+describe('VeriNow relief needs on the shared zero-custody donor path', () => {
+  const CONDITION = 'A0258020' + 'AB'.repeat(32) + '810120';
+
+  async function verifiedReliefNeed(srv) {
+    const govAddr = xrpl.Wallet.generate().address;
+    const vendorAddr = xrpl.Wallet.generate().address;
+    const reg = await req(srv.base, 'POST', '/v1/verinow/applicants', {
+      body: govApplicantPayload(govAddr, { categories: ['linemen_power_restoration'] }),
+    });
+    assert.equal(reg.status, 201);
+    const applicantId = reg.json.applicant.id;
+    const ver = await req(srv.base, 'POST', '/v1/verinow/applicants/' + applicantId + '/verify', {
+      token: REVIEWER_TOKEN,
+      body: {
+        decision: 'verify',
+        publicRecord: { matchResult: 'matched' },
+        officialEmail: { verified: true, method: 'challenge_response' },
+        onboarding: { status: 'complete' },
+      },
+    });
+    assert.equal(ver.status, 200, JSON.stringify(ver.json));
+    const created = await req(srv.base, 'POST', '/v1/verinow/needs', {
+      token: REVIEWER_TOKEN,
+      body: {
+        applicantId,
+        reliefCategory: 'linemen_power_restoration',
+        incidentName: 'Hurricane Helene Grid Restoration',
+        jurisdiction: 'Pinellas County, FL',
+        item: 'Linemen crew 3-day transformer restoration',
+        quantity: 1,
+        unitPriceXrp: '100',
+        amountUsd: '2500.00',
+        vendorName: 'Southeast Line Crews LLC',
+        vendorAddress: vendorAddr,
+        description: 'Emergency distribution feeder restoration for shelter corridor.',
+        listingExpiresAt: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+        cancelAfterDays: 21,
+      },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.json));
+    return { needId: created.json.need.id, govAddr, applicantId };
+  }
+
+  it('lets a verified relief need enter POST /v1/donor/needs/:needId/gifts and reads the sealed applicant wallet', async () => {
+    const verinowStore = createMemoryVeriNowStore();
+    const srv = await startServer({ verinowStore });
+    try {
+      const { needId, govAddr, applicantId } = await verifiedReliefNeed(srv);
+      const anchor = await verinowStore.getAnchorApplication(applicantId);
+      assert.equal(anchor.kind, 'verinow_relief');
+      assert.equal(anchor.private_nonce.length, 12);
+      assert.equal(anchor.private_auth_tag.length, 16);
+      assert.ok(!anchor.private_data.includes(Buffer.from(govAddr, 'utf8')), 'wallet is not stored in plaintext');
+
+      const keys = await req(srv.base, 'GET', '/v1/custody/needs/' + needId + '/release-keys');
+      assert.equal(keys.status, 200, JSON.stringify(keys.json));
+      assert.equal(keys.json.signers.charity, govAddr);
+
+      const gift = await req(srv.base, 'POST', '/v1/donor/needs/' + needId + '/gifts', {
+        body: { method: 'manual', condition: CONDITION },
+      });
+      assert.notEqual(gift.status, 404, JSON.stringify(gift.json));
+      assert.notEqual(gift.json.error, 'need_not_found');
+      assert.notEqual(gift.json.error, 'charity_wallet_unavailable');
+      // Past the need lookup and the wallet check: only the unregistered release keys pause giving.
+      assert.equal(gift.status, 409, JSON.stringify(gift.json));
+      assert.equal(gift.json.error, 'release_keys_not_registered');
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('fails closed on that same shared gift route when VERINOW_TESTNET is unset', async () => {
+    const verinowStore = createMemoryVeriNowStore();
+    const open = await startServer({ verinowStore });
+    let needId;
+    try {
+      ({ needId } = await verifiedReliefNeed(open));
+    } finally {
+      await open.close();
+    }
+    const closed = await startServer({ verinowStore, verinowEnv: {} });
+    try {
+      const gift = await req(closed.base, 'POST', '/v1/donor/needs/' + needId + '/gifts', {
+        body: { method: 'manual', condition: CONDITION },
+      });
+      assert.equal(gift.status, 503);
+      assert.equal(gift.json.error, 'verinow_disabled');
+    } finally {
+      await closed.close();
+    }
+  });
+
+  it('fails closed on that same shared gift route on Mainnet', async () => {
+    const { spawnSync } = require('node:child_process');
+    const script = `
+      const { createApiServer } = require(${JSON.stringify(path.join(__dirname, '..', 'src', 'api'))});
+      const { createMemoryVeriNowStore } = require(${JSON.stringify(path.join(__dirname, '..', 'src', 'verinowStore'))});
+      (async () => {
+        const verinowStore = createMemoryVeriNowStore();
+        const needId = require('node:crypto').randomUUID();
+        await verinowStore.createReliefNeed({ needId, applicantId: require('node:crypto').randomUUID(), reliefCategory: 'emergency_supplies', incidentName: 'Storm', jurisdiction: 'Texas, US' });
+        const server = createApiServer({ verinowEnv: { VERINOW_TESTNET: 'enabled' }, verinowStore, rateLimiter: null });
+        await new Promise((r) => server.listen(0, '127.0.0.1', r));
+        const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/donor/needs/' + needId + '/gifts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method: 'manual' }) });
+        console.log(JSON.stringify({ status: res.status, body: await res.json() }));
+        server.close();
+      })().catch((e) => { console.error(e); process.exit(1); });
+    `;
+    const out = spawnSync(process.execPath, ['-e', script], { env: { ...process.env, NETWORK: 'mainnet', MAINNET_ENABLED: 'true' }, encoding: 'utf8' });
+    assert.equal(out.status, 0, out.stderr);
+    const result = JSON.parse(out.stdout.trim().split('\n').pop());
+    assert.equal(result.status, 403, out.stdout);
+    assert.equal(result.body.error, 'compliance_closed');
+  });
+});
+
+describe('applications_kind_check survives migration re-runs once verinow_relief rows exist', () => {
+  const migrations = path.join(__dirname, '..', 'migrations');
+  const readMigration = (file) => fs.readFileSync(path.join(migrations, file), 'utf8');
+
+  it('002 and 017 only rewrite applications_kind_check when verinow_relief is not already allowed', () => {
+    for (const file of ['002_waitlist_applicant_kinds.sql', '017_medical_care_vouchers.sql']) {
+      const sql = readMigration(file);
+      const guard = sql.indexOf("position('verinow_relief' IN def) = 0");
+      const drop = sql.indexOf('ALTER TABLE applications DROP CONSTRAINT IF EXISTS applications_kind_check');
+      const endIf = sql.indexOf('END IF;', guard);
+      assert.ok(guard > 0, file + ' guards the rewrite');
+      assert.ok(drop > guard && drop < endIf, file + ' drops the constraint only inside the guard');
+      assert.equal(sql.split('DROP CONSTRAINT IF EXISTS applications_kind_check').length - 1, 1, file + ' drops it once');
+    }
+    assert.match(readMigration('030_verinow_relief.sql'), /'verinow_relief'\)/);
   });
 });
 
