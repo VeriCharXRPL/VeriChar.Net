@@ -1,0 +1,547 @@
+/**
+ * Standalone VeriPro app, built inside the existing companion codebase.
+ * Tabs: Jobs (board + accept), Post, Proof (one-tap drop-off photo + live status), Account (register + Xaman sign-in).
+ * Shares device.ts (foreground camera + one foreground location fix), Xaman URL allowlist, hash-only evidence,
+ * dollar-first amounts, theme, and kit controls. Zero custody: this app never holds funds, keys, or fulfillments.
+ */
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFonts } from 'expo-font';
+import { InstrumentSans_400Regular } from '@expo-google-fonts/instrument-sans/400Regular';
+import { InstrumentSans_500Medium } from '@expo-google-fonts/instrument-sans/500Medium';
+import { InstrumentSans_600SemiBold } from '@expo-google-fonts/instrument-sans/600SemiBold';
+import { getRuntimeConfig } from '../config/runtimeConfig.ts';
+import { bootGate, BOOT_COPY, type BootResult } from '../boot/bootGate.ts';
+import type { FetchLike } from '../api/client.ts';
+import { ApiError } from '../api/client.ts';
+import { setSha256Provider } from '../security/proofHash.ts';
+import { expoSha256 } from '../security/expoSha256.ts';
+import { buildLocationBlock, type EvidenceCommitment, type GpsFix } from '../security/proofHash.ts';
+import { CONSENT_TEXT, hashFileThenDelete, hashLivePhotoThenDelete } from '../security/evidence.ts';
+import { currentFix, fileIO, openUrl, pickFile, takePhoto } from '../platform/device.ts';
+import { assertSafeXamanSignUrl } from '../auth/xaman.ts';
+import { deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
+import { AmountReveal, AmountText } from '../ui/Amount.tsx';
+import { toggleReveal } from '../ui/money.ts';
+import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
+import { TestnetBanner } from '../ui/TestnetBanner.tsx';
+import { theme } from '../ui/theme.ts';
+import { createVeriProClient, type VeriProMember } from './client.ts';
+import {
+  JOB_STATUS_LABEL, MEMBER_ROLES, PUBLIC_RECORD_SOURCES, RECORD_LABEL, ROLE_LABEL, SHIPPING_TIERS, SOURCE_WINGS,
+  TIER_LABEL, TRADE_CATEGORIES, TRADE_LABEL, VERIPRO_COPY, WING_LABEL,
+  buildJobBody, buildRegisterBody, canAcceptJobs, defaultTierForTrade, escrowStatusLine, gateCopy,
+  type EscrowView, type MemberRole, type VeriProJob,
+} from './model.ts';
+
+setSha256Provider(expoSha256);
+const config = getRuntimeConfig();
+const fetchImpl: FetchLike = (url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>;
+
+type Tab = 'jobs' | 'post' | 'proof' | 'account';
+type Msg = { kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null;
+
+interface SavedSession { token: string; expiresAt: string; address?: string; memberId?: string; memberRole?: string; organizationName?: string }
+
+function sayPro(e: unknown): string {
+  const code = e && typeof e === 'object' && 'code' in e && typeof (e as { code: unknown }).code === 'string' ? (e as { code: string }).code : 'network';
+  return gateCopy(code) ?? VERIPRO_COPY[code] ?? 'Something went wrong. Nothing was sent. Try again.';
+}
+
+function Chips({ options, value, onChange, labelOf }: { options: readonly string[]; value: string; onChange: (v: string) => void; labelOf: (v: string) => string }) {
+  return (
+    <View style={st.chips}>
+      {options.map((o) => (
+        <Pressable key={o} onPress={() => onChange(o)} accessibilityRole="button" accessibilityState={{ selected: value === o }} accessibilityLabel={labelOf(o)}
+          style={[st.chip, value === o && st.chipOn]}>
+          <Text style={[st.chipText, value === o && st.chipTextOn]}>{labelOf(o)}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+export function VeriProApp() {
+  const [fontsLoaded] = useFonts({ InstrumentSans_400Regular, InstrumentSans_500Medium, InstrumentSans_600SemiBold });
+  const [boot, setBoot] = useState<BootResult | null>(null);
+  const [gate, setGate] = useState<'checking' | 'open' | 'closed'>('checking');
+  const [gateText, setGateText] = useState('VeriPro is in development. The Testnet pilot is closed right now.');
+  const [tab, setTab] = useState<Tab>('jobs');
+  const [session, setSession] = useState<SavedSession | null>(null);
+  const [proofJob, setProofJob] = useState<string | null>(null);
+
+  const api = useMemo(() => createVeriProClient({ config, fetchImpl, getSessionToken: () => session?.token ?? null }), [session]);
+
+  const checkGate = async () => {
+    setGate('checking');
+    try {
+      await api.status();
+      setGate('open');
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : 'network';
+      const closed = gateCopy(code);
+      if (closed || (e instanceof ApiError && (e.status === 503 || e.status === 403))) {
+        setGateText(closed ?? 'VeriPro is in development. The Testnet pilot is closed right now.');
+        setGate('closed');
+      } else {
+        setGateText(sayPro(e));
+        setGate('closed');
+      }
+    }
+  };
+
+  const runBoot = async () => {
+    setBoot(null);
+    const b = await bootGate(config, fetchImpl);
+    setBoot(b);
+    if (!b.ok) return;
+    try {
+      const raw = await loadItem('vc.portalSession');
+      const s = raw ? (JSON.parse(raw) as SavedSession) : null;
+      if (s && Date.parse(s.expiresAt) > Date.now() && /^vcs_[0-9a-f]{64}$/.test(s.token)) setSession(s);
+      else if (s) await deleteItem('vc.portalSession');
+    } catch { setSession(null); }
+    await checkGate();
+  };
+  useEffect(() => { void runBoot(); }, []);
+
+  const saveSession = async (s: SavedSession | null) => {
+    setSession(s);
+    if (s) await saveItem('vc.portalSession', JSON.stringify(s));
+    else await deleteItem('vc.portalSession');
+  };
+
+  if (!fontsLoaded || !boot || (boot.ok && gate === 'checking')) {
+    return <Shell><Title>Starting…</Title><Body muted>Checking that VeriPro is on Testnet.</Body></Shell>;
+  }
+  if (!boot.ok) {
+    return <Shell footer={<Button label="Try again" onPress={() => { void runBoot(); }} />}><Title>Not available right now</Title><Body>{BOOT_COPY[boot.reason]}</Body></Shell>;
+  }
+  if (gate === 'closed') {
+    return (
+      <Shell footer={<Button label="Try again" onPress={() => { void checkGate(); }} />}>
+        <Title>VeriPro</Title>
+        <Note kind="warn">{gateText}</Note>
+        <Body muted>Nothing was sent. Jobs, sign-in, and proofs stay closed until the Testnet pilot is open.</Body>
+      </Shell>
+    );
+  }
+
+  const signedIn = !!session?.memberId;
+  return (
+    <View style={st.root}>
+      <View style={st.header}>
+        <View accessible accessibilityRole="header" accessibilityLabel="VeriPro">
+          <Text style={st.brand}>VeriPro</Text>
+          <Text style={st.brandSmall}>Job Connector</Text>
+        </View>
+        <TestnetBanner />
+      </View>
+      <View style={st.body}>
+        {tab === 'jobs' ? <JobsTab api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
+        {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
+        {tab === 'proof' ? <ProofTab api={api} session={session} focusId={proofJob} /> : null}
+        {tab === 'account' ? <AccountTab api={api} session={session} onSession={saveSession} /> : null}
+      </View>
+      <View style={st.tabs} accessibilityRole="tablist">
+        {([['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['account', signedIn ? 'Account' : 'Sign in']] as const).map(([id, label]) => (
+          <Pressable key={id} onPress={() => setTab(id)} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} accessibilityLabel={label} style={[st.tab, tab === id && st.tabOn]}>
+            <Text style={[st.tabText, tab === id && st.tabTextOn]}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function Shell({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
+  return (
+    <View style={st.root}>
+      <View style={st.header}>
+        <View><Text style={st.brand}>VeriPro</Text><Text style={st.brandSmall}>Job Connector</Text></View>
+        <TestnetBanner />
+      </View>
+      <ScrollView contentContainerStyle={st.center}>{children}</ScrollView>
+      {footer ? <View style={st.footer}>{footer}</View> : null}
+    </View>
+  );
+}
+
+type Api = ReturnType<typeof createVeriProClient>;
+
+function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | null; onProof: (id: string) => void }) {
+  const [jobs, setJobs] = useState<VeriProJob[]>([]);
+  const [trade, setTrade] = useState('');
+  const [q, setQ] = useState('');
+  const [openAmt, setOpenAmt] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = async () => {
+    setMsg(null);
+    try {
+      const query: Record<string, string> = { status: 'open' };
+      if (trade) query.tradeCategory = trade;
+      if (q.trim()) query.q = q.trim();
+      const r = await api.listJobs(query);
+      setJobs(r.jobs.filter((j) => j.status === 'open'));
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
+  };
+  useEffect(() => { void load(); }, [trade]);
+
+  const accept = async (job: VeriProJob) => {
+    if (!session) return setMsg({ kind: 'warn', text: 'Sign in with Xaman to accept a job.' });
+    if (!canAcceptJobs(session.memberRole)) return setMsg({ kind: 'warn', text: VERIPRO_COPY.pro_role_required! });
+    setBusy(job.needId); setMsg(null);
+    try {
+      await api.acceptJob(job.needId);
+      setMsg({ kind: 'ok', text: 'Accepted. Funds lock to you only after the payer funds this job. Nobody else holds them.' });
+      await load();
+      onProof(job.needId);
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(null); }
+  };
+
+  return (
+    <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      <Title>Open jobs</Title>
+      <Body muted>Plain dollar amounts. Tap an amount to see how it settles. Platform fee is 0%.</Body>
+      <Field label="Search" value={q} onChangeText={setQ} onSubmitEditing={() => { void load(); }} placeholder="Title, area, or trade" returnKeyType="search" />
+      <Chips options={['', ...TRADE_CATEGORIES]} value={trade} onChange={setTrade} labelOf={(v) => (v ? TRADE_LABEL[v] ?? v : 'All trades')} />
+      <Button label="Refresh" kind="ghost" onPress={() => { void load(); }} />
+      {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+      {jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
+      {jobs.map((job) => (
+        <View key={job.needId} style={st.card}>
+          <Text style={st.cardTitle}>{job.jobTitle}</Text>
+          <Body muted>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Body>
+          <AmountText sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} onToggle={() => setOpenAmt(toggleReveal(openAmt, job.needId))} style={st.amount} />
+          <AmountReveal sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} style={st.reveal} />
+          <Body>{job.scopeSummary}</Body>
+          <Body muted>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Body>
+          <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} />
+          <Button label="Live status" kind="ghost" onPress={() => onProof(job.needId)} />
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSession | null; onNeedSignIn: () => void }) {
+  const [trade, setTrade] = useState<string>('general_contracting');
+  const [title, setTitle] = useState('');
+  const [area, setArea] = useState('');
+  const [scope, setScope] = useState('');
+  const [usd, setUsd] = useState('');
+  const [settle, setSettle] = useState('');
+  const [qty, setQty] = useState('1');
+  const [days, setDays] = useState('14');
+  const [cancel, setCancel] = useState('30');
+  const [tier, setTier] = useState('');
+  const [wing, setWing] = useState('veripro');
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+
+  const post = async () => {
+    if (!session?.memberId) { setMsg({ kind: 'warn', text: 'Sign in with Xaman before posting a job.' }); onNeedSignIn(); return; }
+    const built = buildJobBody({
+      posterMemberId: session.memberId, tradeCategory: trade, jobTitle: title, jurisdiction: area, scopeSummary: scope,
+      amountUsd: usd, unitPriceXrp: settle, quantity: qty, listingDays: days, cancelAfterDays: cancel,
+      shippingTier: tier || defaultTierForTrade(trade), sourceWing: wing,
+    });
+    if (!built.ok) return setMsg({ kind: 'err', text: built.problem });
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api.createJob(built.body);
+      setMsg({ kind: 'ok', text: 'Job posted. It stays open until a verified professional accepts it. Funds are not locked before Accept.' });
+      setTitle(''); setScope(''); setUsd(''); setSettle('');
+      void r;
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+  };
+
+  return (
+    <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      <Title>Post a job</Title>
+      <Body muted>Enter the real dollar amount and the settlement amount separately. VeriPro does not convert between them.</Body>
+      <Text style={st.label}>Trade</Text>
+      <Chips options={TRADE_CATEGORIES} value={trade} onChange={setTrade} labelOf={(v) => TRADE_LABEL[v] ?? v} />
+      <Field label="Job title" value={title} onChangeText={setTitle} />
+      <Field label="State or area" value={area} onChangeText={setArea} />
+      <Field label="What the job needs" value={scope} onChangeText={setScope} multiline />
+      <Field label="Dollar amount (USD)" value={usd} onChangeText={setUsd} keyboardType="decimal-pad" placeholder="250.00" />
+      <Field label="Settlement amount per unit" value={settle} onChangeText={setSettle} keyboardType="decimal-pad" placeholder="Enter the exact amount" />
+      <Field label="Quantity" value={qty} onChangeText={setQty} keyboardType="number-pad" />
+      <Field label="Listing stays open (days)" value={days} onChangeText={setDays} keyboardType="number-pad" />
+      <Field label="Refund after (days)" value={cancel} onChangeText={setCancel} keyboardType="number-pad" />
+      <Text style={st.label}>Delivery tier</Text>
+      <Chips options={SHIPPING_TIERS} value={tier || defaultTierForTrade(trade)} onChange={setTier} labelOf={(v) => TIER_LABEL[v] ?? v} />
+      <Text style={st.label}>Listed from</Text>
+      <Chips options={SOURCE_WINGS} value={wing} onChange={setWing} labelOf={(v) => WING_LABEL[v] ?? v} />
+      {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+      <Button label="Post job" onPress={() => { void post(); }} busy={busy} />
+    </ScrollView>
+  );
+}
+
+function ProofTab({ api, session, focusId }: { api: Api; session: SavedSession | null; focusId: string | null }) {
+  const [jobs, setJobs] = useState<VeriProJob[]>([]);
+  const [selected, setSelected] = useState<string | null>(focusId);
+  const [live, setLive] = useState<EscrowView | null>(null);
+  const [consentAt, setConsentAt] = useState<string | null>(null);
+  const [photoMeta, setPhotoMeta] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<EvidenceCommitment | null>(null);
+  const [invoice, setInvoice] = useState<EvidenceCommitment | null>(null);
+  const [fix, setFix] = useState<GpsFix | null>(null);
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<{ requestId: string; requestSecret: string } | null>(null);
+
+  useEffect(() => { if (focusId) setSelected(focusId); }, [focusId]);
+
+  const loadMine = async () => {
+    try {
+      const query: Record<string, string> = {};
+      if (session?.memberId) query.acceptedProId = session.memberId;
+      const r = await api.listJobs(session?.memberId ? query : {});
+      setJobs(r.jobs);
+      if (!selected && r.jobs[0]) setSelected(r.jobs[0].needId);
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
+  };
+  useEffect(() => { void loadMine(); }, [session?.memberId]);
+
+  const refresh = async (id: string) => {
+    try { setLive(await api.escrow(id)); } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
+  };
+  useEffect(() => { if (selected) void refresh(selected); }, [selected]);
+
+  const clearPrivate = () => { setConsentAt(null); setPhotoMeta(null); setPhoto(null); setFix(null); };
+
+  // One tap: live camera photo, then one foreground location fix. No background tracking.
+  const captureDropOff = async () => {
+    if (!session) return setMsg({ kind: 'warn', text: 'Sign in with Xaman before taking a drop-off photo.' });
+    if (!consentAt) return setMsg({ kind: 'err', text: 'First tick “I agree” above.' });
+    const f = await takePhoto(); if (!f) return;
+    const r = await hashLivePhotoThenDelete(fileIO, f);
+    setPhotoMeta(r.photoMetadataSha256);
+    setPhoto(r.commitment);
+    try {
+      const g = await currentFix();
+      if (!g) {
+        setFix(null);
+        return setMsg({ kind: 'err', text: 'Photo checked and deleted, but location is off for VeriPro. Allow it “While using the app” and tap Take drop-off photo again.' });
+      }
+      setFix(g);
+      setMsg({ kind: 'ok', text: 'Drop-off photo and live location checked (about ' + Math.round(g.accuracyMeters) + ' m). Photo deleted from this phone.' });
+    } catch (e) { setFix(null); setMsg({ kind: 'err', text: sayPro(e) }); }
+  };
+
+  const addInvoice = async () => {
+    const f = await pickFile(); if (!f) return;
+    const c = await hashFileThenDelete(fileIO, f, 'invoice');
+    setInvoice(c);
+    setMsg({ kind: 'ok', text: 'Invoice added. Only its fingerprint is kept.' });
+  };
+
+  const send = async () => {
+    const escrowId = live?.escrow?.id;
+    if (!escrowId || !consentAt || !photoMeta || !fix || !photo) return setMsg({ kind: 'err', text: 'Take the drop-off photo first, and wait until funds are locked for this job.' });
+    if (!invoice) return setMsg({ kind: 'err', text: 'Add the invoice (required).' });
+    setBusy(true); setMsg(null);
+    try {
+      const deliveredAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const location = buildLocationBlock({ consentAcceptedAt: consentAt, gps: fix, photoMetadataSha256: photoMeta });
+      const started = await api.submitProof(escrowId, { evidence: [invoice, photo], deliveredAt, location });
+      setPending({ requestId: started.requestId, requestSecret: started.requestSecret });
+      if (started.xaman?.signUrl) await openUrl(assertSafeXamanSignUrl(started.xaman.signUrl));
+      setMsg({ kind: 'info', text: 'Sign the proof in Xaman, then tap “I’ve signed, continue”. This sends no money.' });
+      clearPrivate();
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+  };
+
+  const finish = async () => {
+    if (!pending) return;
+    setBusy(true);
+    try {
+      const r = await api.finishProof(pending.requestId, pending.requestSecret);
+      if (r.pending) setMsg({ kind: 'info', text: 'Waiting for Xaman…' });
+      else { setPending(null); setMsg({ kind: 'ok', text: 'Proof sent.' }); if (selected) await refresh(selected); }
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+  };
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active' && pending) void finish(); });
+    return () => sub.remove();
+  }, [pending]);
+
+  return (
+    <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      <Title>Drop-off proof</Title>
+      <Body muted>One tap takes the drop-off photo and checks your location once, while the app is open.</Body>
+      {jobs.map((j) => (
+        <Pressable key={j.needId} onPress={() => setSelected(j.needId)} accessibilityRole="button" accessibilityState={{ selected: selected === j.needId }} style={[st.card, selected === j.needId && st.cardOn]}>
+          <Text style={st.cardTitle}>{j.jobTitle}</Text>
+          <Body muted>{JOB_STATUS_LABEL[j.status] ?? j.status}</Body>
+        </Pressable>
+      ))}
+      {selected ? <Button label="Check live status" kind="ghost" onPress={() => { void refresh(selected); }} /> : null}
+      <Note kind="info">{escrowStatusLine(live)}</Note>
+      {live?.destinationTag != null ? <Body muted>{'Gift tag ' + String(live.destinationTag)}</Body> : null}
+      <Check label={CONSENT_TEXT.vendor.title} value={!!consentAt} onChange={(v) => { if (v) setConsentAt(new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')); else clearPrivate(); }} />
+      <Body muted>{CONSENT_TEXT.vendor.note}</Body>
+      <Button label={photoMeta && fix ? 'Drop-off photo & location checked ✓ (retake)' : 'Take drop-off photo'} onPress={() => { void captureDropOff(); }} />
+      <Button label={invoice ? 'Invoice added ✓' : 'Add invoice'} kind="ghost" onPress={() => { void addInvoice(); }} />
+      <Button label="Send proof" onPress={() => { void send(); }} busy={busy} disabled={!photoMeta || !fix} />
+      {pending ? <Button label="I've signed, continue" kind="ghost" onPress={() => { void finish(); }} /> : null}
+      {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+    </ScrollView>
+  );
+}
+
+function AccountTab({ api, session, onSession }: { api: Api; session: SavedSession | null; onSession: (s: SavedSession | null) => Promise<void> }) {
+  const [role, setRole] = useState<MemberRole>('professional');
+  const [org, setOrg] = useState('');
+  const [trade, setTrade] = useState<string>('electrical');
+  const [area, setArea] = useState('');
+  const [address, setAddress] = useState('');
+  const [source, setSource] = useState<string>('state_contractor_license');
+  const [recordId, setRecordId] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [email, setEmail] = useState('');
+  const [memberId, setMemberId] = useState<string | null>(null);
+  const [emailCode, setEmailCode] = useState('');
+  const [shownCode, setShownCode] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<{ requestId: string; requestSecret: string; expiresAt: string } | null>(null);
+  const [profile, setProfile] = useState<VeriProMember | null>(null);
+
+  const register = async () => {
+    const built = buildRegisterBody({ memberRole: role, organizationName: org, tradeCategory: trade, jurisdiction: area, xrplAddress: address, recordSource: source, recordId, sourceUrl, contactEmail: email });
+    if (!built.ok) return setMsg({ kind: 'err', text: built.problem });
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api.register(built.body);
+      setMemberId(r.member.id);
+      setShownCode(r.emailVerification.testChallengeToken ?? null);
+      setMsg({ kind: 'ok', text: 'Registration received. Confirm your email, then wait for review. You can sign in with Xaman after you are verified.' });
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+  };
+
+  const confirmEmail = async () => {
+    if (!memberId) return;
+    setBusy(true); setMsg(null);
+    try {
+      await api.verifyEmail(memberId, emailCode.trim());
+      setMsg({ kind: 'ok', text: 'Email confirmed. A reviewer checks your public record before you can sign in.' });
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+  };
+
+  const signIn = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const started = await api.xamanStart();
+      const rec = { requestId: started.requestId, requestSecret: started.requestSecret, expiresAt: started.expiresAt };
+      await saveItem('vc.xamanPending', JSON.stringify({ kind: 'portal', ...rec, ctx: { screen: 'veripro-signin' } }));
+      setPending(rec);
+      await openUrl(assertSafeXamanSignUrl(started.signUrl));
+      setMsg({ kind: 'info', text: 'Approve the sign-in in Xaman, then come back here.' });
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+  };
+
+  const poll = async () => {
+    if (!pending) return;
+    try {
+      const r = await api.xamanPoll(pending.requestId, pending.requestSecret);
+      if (r.pending) { setMsg({ kind: 'info', text: 'Waiting for Xaman…' }); return; }
+      if (!r.session || !r.member) { setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' }); return; }
+      await onSession({ token: r.session.token, expiresAt: r.session.expiresAt, address: r.session.address, memberId: r.member.id, memberRole: r.member.memberRole, organizationName: r.member.organizationName });
+      setProfile(r.member);
+      setPending(null);
+      await deleteItem('vc.xamanPending');
+      setMsg({ kind: 'ok', text: 'Signed in.' });
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
+  };
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active' && pending) void poll(); });
+    return () => sub.remove();
+  }, [pending]);
+
+  const signOut = async () => {
+    try { if (session) await api.logout(); } catch { /* local sign-out still clears this phone */ }
+    await onSession(null);
+    setProfile(null);
+    setMsg({ kind: 'ok', text: 'Signed out.' });
+  };
+
+  if (session) {
+    return (
+      <ScrollView contentContainerStyle={st.pad}>
+        <Title>Account</Title>
+        <Body>{session.organizationName ?? 'Signed in'}</Body>
+        <Body muted>{(session.memberRole ? ROLE_LABEL[session.memberRole as MemberRole] ?? session.memberRole : 'Member') + (profile?.status ? ' · ' + profile.status : '')}</Body>
+        <Body muted>Signed in with Xaman. VeriPro never holds funds.</Body>
+        {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+        <Button label="Sign out" kind="ghost" onPress={() => { void signOut(); }} />
+      </ScrollView>
+    );
+  }
+
+  return (
+    <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      <Title>Sign in with Xaman</Title>
+      <Body muted>Verified members sign in with Xaman. New members register with a public record and an email first.</Body>
+      <Button label="Sign in with Xaman" onPress={() => { void signIn(); }} busy={busy} />
+      {pending ? <Button label="I've signed, continue" kind="ghost" onPress={() => { void poll(); }} /> : null}
+
+      <Title>Register</Title>
+      <Text style={st.label}>I am a</Text>
+      <Chips options={MEMBER_ROLES} value={role} onChange={(v) => setRole(v as MemberRole)} labelOf={(v) => ROLE_LABEL[v as MemberRole] ?? v} />
+      <Field label="Name" value={org} onChangeText={setOrg} />
+      <Text style={st.label}>Trade</Text>
+      <Chips options={TRADE_CATEGORIES} value={trade} onChange={setTrade} labelOf={(v) => TRADE_LABEL[v] ?? v} />
+      <Field label="State or area" value={area} onChangeText={setArea} />
+      <Field label="Your Xaman address" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} placeholder="Starts with r" />
+      <Text style={st.label}>Public record</Text>
+      <Chips options={PUBLIC_RECORD_SOURCES} value={source} onChange={setSource} labelOf={(v) => RECORD_LABEL[v] ?? v} />
+      <Field label="Public record number" value={recordId} onChangeText={setRecordId} />
+      <Field label="Public record link (https, optional)" value={sourceUrl} onChangeText={setSourceUrl} autoCapitalize="none" />
+      <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
+      <Button label="Register" onPress={() => { void register(); }} busy={busy} />
+      {memberId ? (
+        <>
+          {shownCode ? <Body muted>{'Email code for this Testnet pilot: ' + shownCode}</Body> : <Body muted>Enter the code sent to your email.</Body>}
+          <Field label="Email code" value={emailCode} onChangeText={setEmailCode} autoCapitalize="none" />
+          <Button label="Confirm email" kind="ghost" onPress={() => { void confirmEmail(); }} />
+        </>
+      ) : null}
+      {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+    </ScrollView>
+  );
+}
+
+const st = StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.bg },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.space.side, paddingVertical: 10, gap: 8 },
+  brand: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 22 },
+  brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 12, letterSpacing: 0.6 },
+  body: { flex: 1 },
+  center: { padding: theme.space.side, gap: 12, alignItems: 'stretch' },
+  pad: { padding: theme.space.side, gap: 10, paddingBottom: 28 },
+  footer: { padding: theme.space.side },
+  tabs: { flexDirection: 'row', borderTopWidth: 1, borderColor: theme.line, backgroundColor: theme.bg2 },
+  tab: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  tabOn: { borderTopWidth: 2, borderTopColor: theme.champ },
+  tabText: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 13 },
+  tabTextOn: { color: theme.ink },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { minHeight: theme.minTarget, paddingHorizontal: 12, borderRadius: theme.radius.chip, borderWidth: 1, borderColor: theme.pillBorder, alignItems: 'center', justifyContent: 'center' },
+  chipOn: { backgroundColor: theme.panel2, borderColor: theme.champ },
+  chipText: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 13 },
+  chipTextOn: { color: theme.ink },
+  card: { borderWidth: 1, borderColor: theme.line2, backgroundColor: theme.panel, borderRadius: theme.radius.card, padding: 12, gap: 8 },
+  cardOn: { borderColor: theme.champ },
+  cardTitle: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 17 },
+  amount: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 20 },
+  reveal: { color: theme.cy, fontFamily: theme.font.medium, fontSize: 14 },
+  label: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 12.5 },
+});

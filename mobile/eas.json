@@ -43,6 +43,31 @@
         "APP_VARIANT": "production",
         "VERICHAR_STORE_RELEASE_APPROVED": "false"
       }
+    },
+    "veripro-development": {
+      "extends": "development",
+      "env": {
+        "APP_VARIANT": "veripro",
+        "APP_BUILD_PROFILE": "development",
+        "EXPO_PUBLIC_APP_PRODUCT": "veripro"
+      }
+    },
+    "veripro-preview": {
+      "extends": "preview",
+      "env": {
+        "APP_VARIANT": "veripro",
+        "APP_BUILD_PROFILE": "preview",
+        "EXPO_PUBLIC_APP_PRODUCT": "veripro"
+      }
+    },
+    "veripro-production": {
+      "extends": "production",
+      "env": {
+        "APP_VARIANT": "veripro",
+        "APP_BUILD_PROFILE": "production",
+        "EXPO_PUBLIC_APP_PRODUCT": "veripro",
+        "VERICHAR_STORE_RELEASE_APPROVED": "false"
+      }
     }
   }
 }

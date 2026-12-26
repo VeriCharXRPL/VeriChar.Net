@@ -12,6 +12,9 @@ import { useFonts } from 'expo-font';
 import { InstrumentSans_400Regular } from '@expo-google-fonts/instrument-sans/400Regular';
 import { InstrumentSans_500Medium } from '@expo-google-fonts/instrument-sans/500Medium';
 import { InstrumentSans_600SemiBold } from '@expo-google-fonts/instrument-sans/600SemiBold';
+import Constants from 'expo-constants';
+import { productFrom } from './config/appProduct.ts';
+import { VeriProApp } from './veripro/VeriProApp.tsx';
 import { getRuntimeConfig } from './config/runtimeConfig.ts';
 import { createApiClient, type FetchLike, type VendorGift } from './api/client.ts';
 import { bootGate, BOOT_COPY, type BootResult } from './boot/bootGate.ts';
@@ -52,7 +55,7 @@ type Route =
   | { at: 'charity-signin' } | { at: 'charity-queue' } | { at: 'charity-confirm'; item: QueueItem } | { at: 'charity-handoff'; item: QueueItem }
   | { at: 'vendor-orders' } | { at: 'vendor-proof'; gift: VendorGift };
 
-export default function App() {
+function CompanionApp() {
   const [fontsLoaded] = useFonts({ InstrumentSans_400Regular, InstrumentSans_500Medium, InstrumentSans_600SemiBold });
   const [boot, setBoot] = useState<BootResult | null>(null);
   const [role, setRole] = useState<CompanionRole | null>(null);
@@ -160,3 +163,9 @@ export default function App() {
   );
 }
 const st = StyleSheet.create({ root: { flex: 1, backgroundColor: theme.bg } });
+
+export default function App() {
+  const extra = Constants.expoConfig?.extra as { product?: unknown } | undefined;
+  if (productFrom(extra?.product, process.env.EXPO_PUBLIC_APP_PRODUCT) === 'veripro') return <VeriProApp />;
+  return <CompanionApp />;
+}
