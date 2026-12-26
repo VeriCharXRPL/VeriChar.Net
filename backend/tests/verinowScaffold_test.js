@@ -82,13 +82,41 @@ describe('verinow.html: page shell, robots and accessible tabs', () => {
     assert.doesNotMatch(html, /line-clamp/, 'no clamped (truncated) text');
   });
 
-  it('is CSP-clean: one inline script, no inline handlers, no style attributes, no third-party scripts, no API calls', () => {
+  it('is CSP-clean: one inline script, no inline handlers, no style attributes, no third-party scripts', () => {
     assert.equal((html.match(/<script\b/g) || []).length, 1);
     assert.match(html, /<script id="vc-verinow">/);
     assert.doesNotMatch(html, /\son[a-z]+="/);
     assert.doesNotMatch(html, /\sstyle="/);
     assert.doesNotMatch(html, /<script[^>]+src=/);
-    assert.doesNotMatch(html, /fetch\(|XMLHttpRequest|api\.verichar\.net|<form\b|<input\b|<textarea\b/);
+    assert.doesNotMatch(html, /XMLHttpRequest|api\.verichar\.net/);
+  });
+
+  it('is the wired relief workspace: onboarding and relief-need forms that call the same-origin /v1/verinow/* API', () => {
+    assert.match(html, /<form class="wform" id="onbForm"/);
+    assert.match(html, /<form class="wform" id="needForm"/);
+    assert.match(html, /<input\b/);
+    const script = html.match(/<script id="vc-verinow">([\s\S]*?)<\/script>/)[1];
+    assert.match(script, /base: '\/v1\/verinow'/);
+    assert.match(script, /window\.fetch\(VERINOW_API\.base \+ route/);
+    for (const route of ["'/status'", "'/applicants'", "'/verify-email'", "'/needs'"]) assert.ok(script.includes(route), route);
+    // Every network call goes through the same-origin /v1/verinow base; nothing is fetched from another host.
+    assert.equal((script.match(/\bfetch\(/g) || []).length, 1);
+    assert.doesNotMatch(script, /fetch\(\s*['"]https?:/);
+    // POST /v1/verinow/needs: the applicant wallet path needs the X-Charity-Session marker plus the Bearer session token.
+    assert.match(script, /'X-Charity-Session': '1', Authorization: 'Bearer ' \+ sessionToken/);
+    // The XRP unit price is entered, never derived from dollars at a fixed rate.
+    assert.match(html, /<input id="needUnitXrp" name="unitPriceXrp"/);
+    assert.match(script, /unitPriceXrp: unitXrp/);
+    assert.doesNotMatch(script, /USD_PER_XRP/);
+  });
+
+  it('stays fail-closed: the pilot banner follows /v1/verinow/status and actions stay disabled while closed', () => {
+    const script = html.match(/<script id="vc-verinow">([\s\S]*?)<\/script>/)[1];
+    assert.match(script, /compliance_closed/);
+    assert.match(script, /verinow_disabled/);
+    assert.match(script, /closed_mainnet/);
+    assert.match(html, /data-pilot-action/);
+    assert.match(html, /Nothing is sent while the Testnet pilot is closed\./);
   });
 
   it('SEO single-H1 rule: exactly one <h1> (Overview); every other tab heading is an <h2>', () => {
