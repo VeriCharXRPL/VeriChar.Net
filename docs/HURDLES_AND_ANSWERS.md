@@ -399,7 +399,7 @@ The shared core, for all three: zero custody (no one ever holds the funds, and V
 
 **The concern.** Escrow and signing code that handles other people's money needs outside review before anyone should trust it.
 
-Not yet. No independent security audit or penetration test has been started, and no auditor is engaged. An audit scope packet and an outreach template are written so an auditor can start from the real architecture. The backend has an automated test suite of **1,639 backend tests and 111 mobile tests passing** as of December 20, 2026, including live XRP Ledger Testnet checks. Tests are not a substitute for an independent audit, and VeriChar does not present them as one.
+Not yet. No independent security audit or penetration test has been started, and no auditor is engaged. An audit scope packet and an outreach template are written so an auditor can start from the real architecture. The backend has an automated test suite of **1,714 backend tests and 111 mobile tests passing** as of December 25, 2026, including live XRP Ledger Testnet checks. Tests are not a substitute for an independent audit, and VeriChar does not present them as one.
 
 **What is still open.** The independent audit and the penetration test are both required before Mainnet and neither has begun.
 
@@ -433,7 +433,7 @@ The code is public and open-core: the backend is under the Business Source Licen
 
 ---
 
-The backend test suite reports **1,639 backend tests and 111 mobile tests passing** as of December 20, 2026, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test`, including live XRP Ledger Testnet checks. That shows the mechanics work on Testnet. It is not a security audit, a legal opinion, or Mainnet certification.
+The backend test suite reports **1,714 backend tests and 111 mobile tests passing** as of December 25, 2026, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test`, including live XRP Ledger Testnet checks. That shows the mechanics work on Testnet. It is not a security audit, a legal opinion, or Mainnet certification.
 
 This page invents no customers, partners, traction, or legal conclusions. If an answer here ever differs from the [white paper](verichar-whitepaper-v0.9.3.md) or the [Mainnet readiness checklist](MAINNET_READINESS.md), those documents and the live readiness API control, and this page will be corrected.
 
