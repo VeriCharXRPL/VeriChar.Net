@@ -77,7 +77,7 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     const ppPaths = pps.map((h) => h.path);
     assert.equal(new Set(ppPaths).size, ppPaths.length, 'one Permissions-Policy per path');
     for (const page of pageSecurity.PAGES) {
-      const sensors = ['charity.html', 'vendor.html'].includes(page.file);
+      const sensors = ['charity.html', 'vendor.html', 'verinow/verinow.html', 'veripro/veripro.html'].includes(page.file);
       for (const p of page.paths) {
         const rule = pps.find((h) => h.path === p);
         assert.ok(rule, p);

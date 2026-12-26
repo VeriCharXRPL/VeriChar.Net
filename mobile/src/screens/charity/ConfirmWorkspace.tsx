@@ -36,14 +36,24 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
   const clearPrivate = () => { setConsentAt(null); setPhotoMeta(null); setFix(null); };
   const ready = !!consentAt && !!photoMeta && !!fix;
 
-  const photo = async () => {
+  // One-tap drop-off capture: live receipt photo + foreground GPS fix in a single tap (zero background tracking).
+  const captureDropOff = async () => {
     if (!consentAt) return setMsg({ kind: 'err', text: 'First tick “I agree” above.' });
     const f = await takePhoto(); if (!f) return;
-    const r = await hashLivePhotoThenDelete(fileIO, f); setPhotoMeta(r.photoMetadataSha256); setMsg({ kind: 'ok', text: 'Photo checked and deleted from this phone.' });
-  };
-  const locate = async () => {
-    if (!consentAt) return setMsg({ kind: 'err', text: 'First tick “I agree” above.' });
-    try { const g = await currentFix(); if (!g) return setMsg({ kind: 'err', text: 'Location is off for VeriChar. Allow it “While using the app”.' }); setFix(g); setMsg({ kind: 'ok', text: `Location checked (about ${Math.round(g.accuracyMeters)} m).` }); } catch (e) { setMsg({ kind: 'err', text: say(e) }); }
+    const r = await hashLivePhotoThenDelete(fileIO, f);
+    setPhotoMeta(r.photoMetadataSha256);
+    try {
+      const g = await currentFix();
+      if (!g) {
+        setFix(null);
+        return setMsg({ kind: 'err', text: 'Photo checked and deleted, but location is off for VeriChar. Allow it “While using the app” and tap Take drop-off photo again.' });
+      }
+      setFix(g);
+      setMsg({ kind: 'ok', text: `Drop-off photo and live location checked (about ${Math.round(g.accuracyMeters)} m). Photo deleted from this phone.` });
+    } catch (e) {
+      setFix(null);
+      setMsg({ kind: 'err', text: say(e) });
+    }
   };
 
   const confirm = async () => {
@@ -107,8 +117,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
           <Title>Check what arrived</Title>
           <Check label={CONSENT_TEXT.charity.title} value={!!consentAt} onChange={(v) => { if (v) setConsentAt(new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')); else clearPrivate(); }} />
           <Body muted>{CONSENT_TEXT.charity.note}</Body>
-          <Button label={photoMeta ? 'Photo checked ✓ (retake)' : 'Photo of what arrived'} kind="ghost" onPress={() => { void photo(); }} />
-          <Button label={fix ? 'Location checked ✓' : 'Check my location'} kind="ghost" onPress={() => { void locate(); }} />
+          <Button label={photoMeta && fix ? 'Drop-off photo & location checked ✓ (retake)' : 'Take drop-off photo'} kind="primary" onPress={() => { void captureDropOff(); }} />
         </>
       ) : (
         <>

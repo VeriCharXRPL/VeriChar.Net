@@ -11,7 +11,7 @@ BEGIN
     FROM pg_constraint c
    WHERE c.conname = 'applications_kind_check'
      AND c.conrelid = 'applications'::regclass;
-  IF def IS NULL OR position('verinow_relief' IN def) = 0 THEN
+  IF def IS NULL OR (position('verinow_relief' IN def) = 0 AND position('veripro_member' IN def) = 0) THEN
     ALTER TABLE applications DROP CONSTRAINT IF EXISTS applications_kind_check;
     ALTER TABLE applications
       ADD CONSTRAINT applications_kind_check

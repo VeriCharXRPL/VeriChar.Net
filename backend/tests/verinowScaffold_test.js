@@ -224,7 +224,7 @@ describe('VeriNow page security (hooks 4.1 and 4.2), publishing and accessibilit
       const rule = (route, name) => { const m = yaml.match(new RegExp('- path: ' + route.replace(/[/*.]/g, (c) => '\\' + c) + '\\n\\s+name: ' + name + '\\n\\s+value: "?([^\\n"]+)')); assert.ok(m, route + ' ' + name); return m[1]; };
       for (const route of ['/verinow', '/verinow.html', '/verinow/*']) {
         const pp = rule(route, 'Permissions-Policy');
-        for (const f of ['camera=()', 'microphone=()', 'geolocation=()']) assert.ok(pp.includes(f), route + ' ' + f);
+        for (const f of ['camera=(self)', 'microphone=()', 'geolocation=(self)']) assert.ok(pp.includes(f), route + ' ' + f);
         const csp = rule(route, 'Content-Security-Policy');
         assert.match(csp, /script-src 'self' 'sha256-[A-Za-z0-9+\/=]+'; script-src-attr 'none'/);
         assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);

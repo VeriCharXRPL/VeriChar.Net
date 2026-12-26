@@ -29,8 +29,8 @@ const fnSource = (src, name) => {
 describe('vendor drop-off: consent, live photo, live GPS', () => {
   it('asks for explicit consent, a camera-only live photo, and a live location', () => {
     assert.match(vendor, /<input type="checkbox" id="geoConsent"/);
-    assert.match(vendor, /<input type="file" id="livePhoto" accept="image\/\*" capture="environment">/);
-    assert.match(vendor, /id="captureGps"/);
+    assert.match(vendor, /<input type="file" id="livePhoto" accept="image\/\*" capture="environment" hidden>/);
+    assert.match(vendor, /id="takeDropoffPhoto"/);
     assert.match(vendor, /navigator\.geolocation\.getCurrentPosition\(/);
     assert.match(vendor, /enableHighAccuracy: true[^}]*maximumAge: 0/);
     assert.match(vendor, /crypto\.subtle\.digest\('SHA-256'/);
@@ -139,7 +139,7 @@ describe('Permissions-Policy: sensors only on /vendor and /charity', () => {
     assert.ok(rules.length >= 20, 'per-page rules present');
     assert.ok(!rules.some(([p]) => p === '/*'), 'no catch-all rule');
     for (const [p, v] of rules) {
-      const portal = /^\/(vendor|charity)(\.html|\/\*)?$/.test(p);
+      const portal = /^\/(vendor|charity|verinow|veripro)(\.html|\/\*)?$/.test(p);
       assert.ok(v.includes(portal ? 'geolocation=(self)' : 'geolocation=()'), p + ' geolocation');
       assert.ok(v.includes(portal ? 'camera=(self)' : 'camera=()'), p + ' camera');
       assert.ok(v.includes('microphone=()'), p + ' microphone');

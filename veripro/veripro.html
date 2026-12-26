@@ -1,0 +1,840 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VeriPro Job Connector — Instant payment upon Verified completion · 0% platform fees</title>
+<meta name="description" content="VeriPro Job Connector by VeriChar: matches public-records-verified professionals, tradespeople, and suppliers to escrow-funded supply and service needs across VeriChar, VeriNow, and VeriCare. Instant payment upon verified completion, 0% platform fees, zero custody. In development.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#07090d">
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#07090d;--bg2:#0b0e14;--panel:#0f131a;--panel2:#141a23;
+  --line:rgba(227,193,111,.12);--line2:rgba(227,193,111,.24);
+  --ink:#e9edf3;--soft:#c3cbd8;--muted:#8592a6;
+  --champ:#e3c16f;--champ2:#d4af37;--em:#3ecf8e;--cy:#56c8e8;--rose:#e77b8a;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0}
+html{background:var(--bg);overflow-x:hidden}
+body{
+  min-height:100vh;max-width:100%;overflow-x:hidden;
+  background:radial-gradient(1100px 560px at 85% -10%,rgba(212,175,55,.11),transparent 58%),
+             radial-gradient(900px 480px at -10% 10%,rgba(86,200,232,.05),transparent 60%),var(--bg);
+  color:var(--ink);
+  font:400 15px/1.55 "Instrument Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  -webkit-font-smoothing:antialiased;
+}
+a{color:var(--cy);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3{font-family:"Newsreader","Iowan Old Style","Palatino Linotype",Georgia,serif;font-weight:500;letter-spacing:.005em}
+h1{font-size:28px;line-height:1.18}h2{font-size:21px;line-height:1.22}h3{font-size:16.5px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+
+.shell{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:100vh;max-width:1280px;margin:0 auto}
+.side{
+  border-right:1px solid var(--line);background:rgba(11,14,20,.88);
+  padding:22px 16px;display:flex;flex-direction:column;gap:18px;position:sticky;top:0;height:100vh;
+}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none}
+.brand img{height:28px;width:auto;filter:drop-shadow(0 0 8px rgba(227,193,111,.25))}
+.brand b{font:500 19px/1 "Newsreader",Georgia,serif;letter-spacing:.02em}
+.brand small{display:block;font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--champ)}
+.nav{display:flex;flex-direction:column;gap:6px}
+.nav button{
+  width:100%;text-align:left;background:transparent;border:1px solid transparent;color:var(--soft);
+  padding:10px 12px;border-radius:10px;font:500 14px/1.3 inherit;cursor:pointer;
+  display:flex;align-items:center;justify-content:space-between;transition:background .15s,border-color .15s,color .15s;
+}
+.nav button:hover{background:rgba(255,255,255,.03);color:var(--ink)}
+.nav button[aria-selected="true"]{background:rgba(227,193,111,.10);border-color:var(--line2);color:var(--champ)}
+.sidefoot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+
+.mobbar{display:none;border-bottom:1px solid var(--line);background:rgba(11,14,20,.95);padding:10px 12px;position:sticky;top:0;z-index:20}
+.mobbar-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.mobtabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+.mobtabs::-webkit-scrollbar{display:none}
+.mobtabs button{
+  flex:0 0 auto;background:var(--panel);border:1px solid var(--line);color:var(--soft);
+  border-radius:999px;padding:7px 12px;font:500 13px/1.2 inherit;cursor:pointer;white-space:nowrap;
+}
+.mobtabs button[aria-selected="true"]{background:rgba(227,193,111,.14);border-color:var(--line2);color:var(--champ)}
+
+.main{padding:24px 28px;display:flex;flex-direction:column;gap:18px;min-width:0;max-width:960px;width:100%;margin:0 auto}
+.vhead{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px}
+.eyebrow{font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--champ);margin-bottom:6px}
+.lede{color:var(--soft);font-size:14.5px;max-width:62ch;margin-top:6px}
+.guard{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;font-size:11.5px;color:var(--soft);background:rgba(255,255,255,.02)}
+.chip.em{border-color:rgba(62,207,142,.38);color:#9fe9c6}
+.chip.ch{border-color:rgba(227,193,111,.38);color:var(--champ)}
+.chip.cy{border-color:rgba(86,200,232,.38);color:#a6e3f4}
+.chip.ro{border-color:rgba(231,123,138,.4);color:#f2b3bd}
+
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.kpi{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px}
+.kpi span{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.14em;color:var(--muted)}
+.kpi b{display:block;font:500 20px/1.2 "Newsreader",Georgia,serif;color:var(--champ);margin:4px 0 2px}
+.kpi small{font-size:12px;color:var(--soft)}
+
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.step{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12.5px;color:var(--soft)}
+.step b{display:block;color:var(--ink);font-size:13px;margin-bottom:3px}
+
+.filters{display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)) auto;gap:8px;align-items:end}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fld{display:flex;flex-direction:column;gap:5px;min-width:0}
+.fld.wide{grid-column:1 / -1}
+.fld label,.lbl{font-size:12.5px;color:var(--soft);font-weight:500}
+input,select,textarea{
+  width:100%;min-width:0;background:var(--bg2);border:1px solid var(--line2);border-radius:9px;
+  color:var(--ink);padding:9px 11px;font:400 14px/1.4 inherit;
+}
+textarea{min-height:74px;resize:vertical}
+.btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  background:var(--panel2);border:1px solid var(--line2);color:var(--ink);
+  border-radius:10px;padding:9px 14px;font:500 13.5px/1.2 inherit;cursor:pointer;min-height:40px;
+}
+.btn:hover{border-color:var(--champ);color:var(--champ);text-decoration:none}
+.btn.gold{background:linear-gradient(180deg,var(--champ),var(--champ2));color:#0b0e14;border-color:var(--champ)}
+.btn.gold:hover{filter:brightness(1.06);color:#0b0e14}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+
+.joblist{display:flex;flex-direction:column;gap:10px}
+.jobrow{
+  background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;
+}
+.jobmeta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:12px;color:var(--muted)}
+.usd-pill{
+  position:relative;display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px;
+  background:rgba(227,193,111,.08);border:1px solid var(--line2);border-radius:10px;
+  padding:8px 12px;color:var(--ink);cursor:pointer;font:600 16px/1.2 inherit;
+}
+.usd-pill .xrp-reveal{
+  display:none;font:500 11.5px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--cy);
+}
+.usd-pill:hover .xrp-reveal,.usd-pill:focus-visible .xrp-reveal,.usd-pill.revealed .xrp-reveal{display:block}
+.usd-pill .usd-hint{font-size:10.5px;font-weight:400;color:var(--muted)}
+
+.msg{font-size:13px;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:rgba(255,255,255,.02);color:var(--soft)}
+.msg.ok{border-color:rgba(62,207,142,.4);color:#9fe9c6;background:rgba(62,207,142,.08)}
+.msg.err{border-color:rgba(231,123,138,.45);color:#f2b3bd;background:rgba(231,123,138,.08)}
+
+.xamanwait{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg2)}
+.xamanwait img{border-radius:8px;background:#fff;padding:4px}
+
+.foot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted)}
+.foot nav{display:flex;flex-wrap:wrap;gap:12px}
+
+@media (max-width:900px){
+  .shell{grid-template-columns:1fr}
+  .side{display:none}
+  .mobbar{display:block}
+  .main{padding:16px 14px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .steps{grid-template-columns:1fr}
+  .filters{grid-template-columns:1fr 1fr}
+  .grid2{grid-template-columns:1fr}
+  .jobrow{grid-template-columns:1fr}
+  .usd-pill{align-items:flex-start}
+}
+@media (max-width:480px){
+  h1{font-size:23px}
+  .filters{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<header class="mobbar">
+  <div class="mobbar-top">
+    <a class="brand" href="#overview"><img src="/assets/logo-mark.png" alt="VeriChar"><span><b>VeriPro</b><small>Job Connector</small></span></a>
+    <span class="chip cy" id="mobGateChip">Testnet · Checking</span>
+  </div>
+  <nav class="mobtabs" role="tablist" aria-label="VeriPro sections">
+    <button role="tab" type="button" id="mt-overview" aria-controls="tab-overview" aria-selected="true">Overview</button>
+    <button role="tab" type="button" id="mt-jobs" aria-controls="tab-jobs" aria-selected="false">Job Board</button>
+    <button role="tab" type="button" id="mt-post" aria-controls="tab-post" aria-selected="false">Post a Job</button>
+    <button role="tab" type="button" id="mt-auth" aria-controls="tab-auth" aria-selected="false">Sign In &amp; Verify</button>
+    <button role="tab" type="button" id="mt-proof" aria-controls="tab-proof" aria-selected="false">Completion &amp; Proof</button>
+  </nav>
+</header>
+
+<div class="shell">
+  <aside class="side" aria-label="VeriPro navigation">
+    <a class="brand" href="#overview"><img src="/assets/logo-mark.png" alt="VeriChar"><span><b>VeriPro</b><small>Job Connector</small></span></a>
+    <nav class="nav" role="tablist" aria-label="VeriPro sections">
+      <button role="tab" type="button" id="t-overview" aria-controls="tab-overview" aria-selected="true"><span>Overview</span></button>
+      <button role="tab" type="button" id="t-jobs" aria-controls="tab-jobs" aria-selected="false"><span>Job Board</span></button>
+      <button role="tab" type="button" id="t-post" aria-controls="tab-post" aria-selected="false"><span>Post a Job</span></button>
+      <button role="tab" type="button" id="t-auth" aria-controls="tab-auth" aria-selected="false"><span>Sign In &amp; Verify</span></button>
+      <button role="tab" type="button" id="t-proof" aria-controls="tab-proof" aria-selected="false"><span>Completion &amp; Proof</span></button>
+    </nav>
+    <div class="sidefoot">
+      <span class="chip cy" id="sideGateChip">Testnet · Checking</span>
+      <span id="sideSessionInfo">Not signed in</span>
+      <span>In development · Not on verichar.net</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- TAB 1: OVERVIEW -->
+    <section id="tab-overview" role="tabpanel" aria-labelledby="t-overview">
+      <div class="vhead">
+        <div>
+          <p class="eyebrow">VeriPro Job Connector</p>
+          <h1>Instant payment upon Verified completion — 0% platform fees. Just pure payment.</h1>
+          <p class="lede">A central searchable hub matching public-records-verified professionals, tradespeople, and suppliers to escrow-funded supply and service needs across VeriChar, VeriNow, and VeriCare.</p>
+        </div>
+        <div class="guard">
+          <span class="chip cy">XRPL Testnet</span>
+          <span class="chip em">Zero custody</span>
+          <span class="chip ch">0% platform fee</span>
+        </div>
+      </div>
+
+      <div class="kpis" style="margin-top:14px">
+        <div class="kpi"><span>Platform fee</span><b>0%</b><small>Only XRPL network fee burned by ledger</small></div>
+        <div class="kpi"><span>Custody</span><b>None</b><small>Escrow locks directly to pro’s wallet</small></div>
+        <div class="kpi"><span>Escrow rule</span><b>Accept first</b><small>EscrowCreate opens only after Accept</small></div>
+        <div class="kpi"><span>Pricing</span><b>Plain USD</b><small>Hover or tap any amount to see XRP</small></div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <h2>How it works</h2>
+        <div class="steps">
+          <div class="step"><b>1. Need listed</b>Posted on the shared core used by VeriChar, VeriNow, and VeriCare.</div>
+          <div class="step"><b>2. Verified match</b>Shown to professionals, tradespeople, and suppliers whose public records check out.</div>
+          <div class="step"><b>3. Tap Accept</b>The matched pro taps Accept and binds their own XRPL wallet.</div>
+          <div class="step"><b>4. EscrowCreate</b>Payer locks funds directly to the pro’s wallet. Nobody holds funds.</div>
+          <div class="step"><b>5. Verified release</b>Pro delivers, completion proof is verified, payment releases instantly.</div>
+        </div>
+        <div class="btns">
+          <button class="btn gold" type="button" data-goto="jobs">Browse Job Board</button>
+          <button class="btn" type="button" data-goto="auth">Sign in with Xaman</button>
+        </div>
+        <div class="msg" id="overviewStatus" aria-live="polite">Checking VeriPro Testnet gate…</div>
+      </div>
+    </section>
+
+    <!-- TAB 2: JOB BOARD -->
+    <section id="tab-jobs" role="tabpanel" aria-labelledby="t-jobs" hidden>
+      <div class="vhead">
+        <div>
+          <p class="eyebrow">Searchable Hub</p>
+          <h2>Open &amp; active VeriPro jobs</h2>
+          <p class="lede">Amounts display in plain USD. Hover (desktop) or tap (mobile) any dollar badge to reveal the explicit XRP amount.</p>
+        </div>
+        <button class="btn" type="button" id="refreshJobs">Refresh</button>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <form id="jobFilterForm" class="filters">
+          <div class="fld"><label for="qSearch">Search jobs</label><input id="qSearch" type="search" placeholder="Title, trade, scope, county…"></div>
+          <div class="fld"><label for="qTrade">Trade</label>
+            <select id="qTrade">
+              <option value="">All trades</option>
+              <option value="electrical">Electrical</option>
+              <option value="plumbing">Plumbing</option>
+              <option value="hvac">HVAC</option>
+              <option value="roofing_structural">Roofing &amp; Structural</option>
+              <option value="general_contracting">General Contracting</option>
+              <option value="medical_supplies">Medical Supplies</option>
+              <option value="logistics_freight">Logistics &amp; Freight</option>
+              <option value="emergency_equipment">Emergency Equipment</option>
+              <option value="civil_infrastructure">Civil Infrastructure</option>
+              <option value="specialized_services">Specialized Services</option>
+            </select>
+          </div>
+          <div class="fld"><label for="qStatus">Status</label>
+            <select id="qStatus">
+              <option value="">All statuses</option>
+              <option value="open">Open</option>
+              <option value="accepted">Accepted</option>
+              <option value="funded">Funded</option>
+              <option value="completed">Completed</option>
+            </select>
+          </div>
+          <div class="fld"><label for="qWing">Wing</label>
+            <select id="qWing">
+              <option value="">All wings</option>
+              <option value="veripro">VeriPro</option>
+              <option value="verichar">VeriChar</option>
+              <option value="verinow">VeriNow</option>
+              <option value="vericare">VeriCare</option>
+            </select>
+          </div>
+          <button class="btn gold" type="submit">Search</button>
+        </form>
+        <div class="msg" id="jobsMsg" aria-live="polite">Load jobs once the Testnet gate is enabled.</div>
+        <div class="joblist" id="jobList" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: POST A JOB -->
+    <section id="tab-post" role="tabpanel" aria-labelledby="t-post" hidden>
+      <div class="vhead">
+        <div>
+          <p class="eyebrow">Post a Job</p>
+          <h2>Create an escrow-ready supply or service job</h2>
+          <p class="lede">Enter the real USD dollar amount directly alongside the explicit XRP unit price. EscrowCreate stays locked until a verified pro taps Accept.</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <form id="postJobForm" class="grid2">
+          <div class="fld wide"><label for="jobTitle">Job title</label><input id="jobTitle" required maxlength="160" placeholder="e.g. 200A main breaker panel replacement"></div>
+          <div class="fld"><label for="jobTrade">Trade category</label>
+            <select id="jobTrade" required>
+              <option value="electrical">Electrical</option>
+              <option value="plumbing">Plumbing</option>
+              <option value="hvac">HVAC</option>
+              <option value="roofing_structural">Roofing &amp; Structural</option>
+              <option value="general_contracting">General Contracting</option>
+              <option value="medical_supplies">Medical Supplies</option>
+              <option value="logistics_freight">Logistics &amp; Freight</option>
+              <option value="emergency_equipment">Emergency Equipment</option>
+              <option value="civil_infrastructure">Civil Infrastructure</option>
+              <option value="specialized_services">Specialized Services</option>
+            </select>
+          </div>
+          <div class="fld"><label for="jobWing">Source wing</label>
+            <select id="jobWing">
+              <option value="veripro">VeriPro</option>
+              <option value="verichar">VeriChar</option>
+              <option value="verinow">VeriNow</option>
+              <option value="vericare">VeriCare</option>
+            </select>
+          </div>
+          <div class="fld"><label for="jobJurisdiction">Jurisdiction</label><input id="jobJurisdiction" required maxlength="120" placeholder="e.g. Cook County, IL"></div>
+          <div class="fld"><label for="jobShippingTier">Shipping / dispatch tier</label>
+            <select id="jobShippingTier">
+              <option value="crew_dispatch">Crew dispatch (on-site service)</option>
+              <option value="domestic_express">Domestic express</option>
+              <option value="domestic_standard">Domestic standard</option>
+              <option value="freight_scheduled">Freight scheduled</option>
+            </select>
+          </div>
+          <div class="fld"><label for="jobUsd">Amount (USD $)</label><input id="jobUsd" type="number" step="0.01" min="0.01" required placeholder="1850.00"></div>
+          <div class="fld"><label for="jobXrp">Explicit unit price (XRP)</label><input id="jobXrp" type="number" step="0.000001" min="0.000001" required placeholder="925.00"></div>
+          <div class="fld"><label for="jobQty">Quantity</label><input id="jobQty" type="number" min="1" max="100000" value="1" required></div>
+          <div class="fld"><label for="jobCancelDays">Escrow CancelAfter (days)</label><input id="jobCancelDays" type="number" min="1" max="90" value="14" required></div>
+          <div class="fld wide"><label for="jobScope">Scope summary</label><textarea id="jobScope" required maxlength="1000" placeholder="Deliverables, verification criteria, and drop-off or completion requirements."></textarea></div>
+          <div class="fld wide btns">
+            <button class="btn gold" type="submit" id="postJobBtn">Post job</button>
+            <span class="chip ch">0% platform fee</span>
+          </div>
+        </form>
+        <div class="msg" id="postJobMsg" aria-live="polite">Sign in with Xaman as a verified member to post a job.</div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SIGN IN & VERIFY -->
+    <section id="tab-auth" role="tabpanel" aria-labelledby="t-auth" hidden>
+      <div class="vhead">
+        <div>
+          <p class="eyebrow">Verified Access</p>
+          <h2>Xaman wallet sign-in &amp; public-records onboarding</h2>
+          <p class="lede">Scoped strictly to public-records-verified VeriPro members. Signing in sends no XRP and costs nothing.</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3>1. Sign in with Xaman (verified members)</h3>
+        <div class="btns" id="vpXamanStartRow">
+          <button class="btn gold" type="button" id="vpXamanStart">Sign in with Xaman</button>
+          <button class="btn" type="button" id="vpXamanOut" hidden>Sign out</button>
+        </div>
+        <div class="xamanwait" id="vpXamanWait" hidden>
+          <img id="vpXamanQr" alt="QR code to sign in with Xaman" width="132" height="132">
+          <div class="btns">
+            <a class="btn gold" id="vpXamanOpen" href="https://xaman.app" rel="noopener noreferrer">Open Xaman</a>
+            <button class="btn" type="button" id="vpXamanCheck">I’ve signed, continue</button>
+            <button class="btn" type="button" id="vpXamanCancel">Cancel</button>
+          </div>
+        </div>
+        <div class="msg" id="vpXamanMsg" aria-live="polite">Not signed in.</div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3>2. Register for public-records verification</h3>
+        <form id="registerForm" class="grid2">
+          <div class="fld"><label for="regRole">Role</label>
+            <select id="regRole" required>
+              <option value="tradesperson">Tradesperson</option>
+              <option value="professional">Professional</option>
+              <option value="supplier">Supplier</option>
+              <option value="client">Client / Job Poster</option>
+            </select>
+          </div>
+          <div class="fld"><label for="regTrade">Primary trade</label>
+            <select id="regTrade" required>
+              <option value="electrical">Electrical</option>
+              <option value="plumbing">Plumbing</option>
+              <option value="hvac">HVAC</option>
+              <option value="roofing_structural">Roofing &amp; Structural</option>
+              <option value="general_contracting">General Contracting</option>
+              <option value="medical_supplies">Medical Supplies</option>
+              <option value="logistics_freight">Logistics &amp; Freight</option>
+              <option value="emergency_equipment">Emergency Equipment</option>
+              <option value="civil_infrastructure">Civil Infrastructure</option>
+              <option value="specialized_services">Specialized Services</option>
+            </select>
+          </div>
+          <div class="fld"><label for="regOrg">Business or full name</label><input id="regOrg" required maxlength="160"></div>
+          <div class="fld"><label for="regJur">Jurisdiction</label><input id="regJur" required maxlength="120" placeholder="State / county"></div>
+          <div class="fld"><label for="regAddr">XRPL Testnet classic address</label><input id="regAddr" required maxlength="64" placeholder="r..."></div>
+          <div class="fld"><label for="regEmail">Contact email</label><input id="regEmail" type="email" required maxlength="200"></div>
+          <div class="fld"><label for="regPrSource">Public record source</label>
+            <select id="regPrSource" required>
+              <option value="state_contractor_license">State Contractor License</option>
+              <option value="state_business_registry">State Business Registry</option>
+              <option value="secretary_of_state">Secretary of State</option>
+              <option value="sam_gov">SAM.gov</option>
+              <option value="irs_eo_bmf">IRS EO BMF</option>
+              <option value="nppes_registry">NPPES Registry</option>
+            </select>
+          </div>
+          <div class="fld"><label for="regPrId">License or registry ID</label><input id="regPrId" required maxlength="120"></div>
+          <div class="fld wide btns"><button class="btn gold" type="submit">Submit for public-records check</button></div>
+        </form>
+        <div class="msg" id="regMsg" aria-live="polite">OFAC / SAM screening and public-records verification run before activation.</div>
+      </div>
+    </section>
+
+    <!-- TAB 5: COMPLETION & PROOF -->
+    <section id="tab-proof" role="tabpanel" aria-labelledby="t-proof" hidden>
+      <div class="vhead">
+        <div>
+          <p class="eyebrow">Verified Completion &amp; Escrow Release</p>
+          <h2>One-tap drop-off photo &amp; live escrow check</h2>
+          <p class="lede">Captures your live completion or drop-off photo fingerprint and foreground GPS in one tap. Strictly in-browser for signed-in verified members — zero background tracking.</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3>1. Physical handoff / completion proof</h3>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--soft)">
+          <input type="checkbox" id="vpDropConsent" style="width:auto;margin-top:3px">
+          <span><b>I agree to share my live foreground location (GPS) and drop-off photo details to verify completion.</b><br><small style="color:var(--muted)">Photo stays on this device; only its SHA-256 fingerprint and encrypted private proof details are used. Zero background GPS.</small></span>
+        </label>
+        <div class="btns">
+          <button class="btn gold" type="button" id="vpTakeDropoffPhoto">Take drop-off photo</button>
+          <input type="file" id="vpDropoffFile" accept="image/*" capture="environment" hidden>
+        </div>
+        <div class="msg" id="vpDropoffMsg" aria-live="polite">Sign in with Xaman as a verified member, tick I agree, and tap Take drop-off photo.</div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3>2. Check job escrow &amp; release status</h3>
+        <form id="escrowLookupForm" class="grid2">
+          <div class="fld wide"><label for="escrowNeedId">Job / Need ID (UUID)</label><input id="escrowNeedId" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
+          <div class="fld wide btns"><button class="btn" type="submit">Inspect escrow status</button></div>
+        </form>
+        <div class="msg" id="escrowLookupMsg" aria-live="polite">Enter a VeriPro job ID to check Acceptance, EscrowCreate, proof status, and release readiness.</div>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <div>VeriPro Job Connector · In development, XRPL Testnet only · 0% platform fee · Zero custody</div>
+      <nav aria-label="Footer">
+        <a href="/index.html">verichar.net</a>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Use</a>
+      </nav>
+    </footer>
+  </main>
+</div>
+
+<script id="vc-veripro">
+(function () {
+  'use strict';
+  var API = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') ? '' : 'https://api.verichar.net';
+  var TABS = ['overview', 'jobs', 'post', 'auth', 'proof'];
+  var state = { gateOpen: false, sessionToken: '', member: null, xaman: null, xamanSocket: null, dropPhoto: null, dropGps: null, dropConsentAt: null };
+
+  function $(id) { return document.getElementById(id); }
+  function setMsg(id, text, kind) {
+    var el = $(id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  function showTab(name) {
+    if (TABS.indexOf(name) < 0) name = 'overview';
+    TABS.forEach(function (t) {
+      var on = t === name;
+      var panel = $('tab-' + t);
+      if (panel) panel.hidden = !on;
+      ['t-', 'mt-'].forEach(function (p) {
+        var b = $(p + t);
+        if (b) { b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
+      });
+    });
+    if (name === 'jobs' && state.gateOpen) loadJobs();
+  }
+
+  TABS.forEach(function (t) {
+    ['t-', 'mt-'].forEach(function (p) {
+      var b = $(p + t);
+      if (b) b.addEventListener('click', function () { showTab(t); });
+    });
+  });
+  Array.from(document.querySelectorAll('[data-goto]')).forEach(function (b) {
+    b.addEventListener('click', function () { showTab(b.getAttribute('data-goto')); });
+  });
+
+  async function api(method, path, body) {
+    var headers = { accept: 'application/json' };
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (state.sessionToken) headers['x-charity-session'] = state.sessionToken;
+    var res = await fetch(API + '/v1/veripro' + path, {
+      method: method,
+      headers: headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    var data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    return { ok: res.ok, status: res.status, data: data };
+  }
+
+  function updateGateChips(label, cls) {
+    ['sideGateChip', 'mobGateChip'].forEach(function (id) {
+      var el = $(id);
+      if (!el) return;
+      el.textContent = label;
+      el.className = 'chip ' + cls;
+    });
+  }
+
+  async function checkGate() {
+    try {
+      var r = await api('GET', '/status');
+      if (r.ok && r.data && r.data.gate && r.data.gate.allowed) {
+        state.gateOpen = true;
+        updateGateChips('Testnet · Active', 'em');
+        setMsg('overviewStatus', 'VeriPro Testnet is active. 0% platform fee, zero custody, EscrowCreate opens only after a verified pro taps Accept.', 'ok');
+      } else {
+        state.gateOpen = false;
+        updateGateChips('Testnet · Closed', 'ro');
+        setMsg('overviewStatus', 'VeriPro Testnet gate is currently closed (VERIPRO_TESTNET is unset). In development.', '');
+      }
+    } catch (e) {
+      state.gateOpen = false;
+      updateGateChips('Testnet · Offline', 'ro');
+      setMsg('overviewStatus', 'API offline or unreachable. VeriPro is in development and not yet live on verichar.net.', '');
+    }
+  }
+
+  function formatUsd(n) {
+    return '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function makeUsdPill(usd, totalXrp) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'usd-pill';
+    btn.setAttribute('aria-label', formatUsd(usd) + (totalXrp ? ' (' + totalXrp + ' XRP)' : ''));
+    var main = document.createElement('span');
+    main.textContent = formatUsd(usd);
+    var xrp = document.createElement('span');
+    xrp.className = 'xrp-reveal';
+    xrp.textContent = totalXrp ? totalXrp + ' XRP' : 'XRP set at listing';
+    var hint = document.createElement('span');
+    hint.className = 'usd-hint';
+    hint.textContent = 'Hover or tap for XRP';
+    btn.appendChild(main);
+    btn.appendChild(xrp);
+    btn.appendChild(hint);
+    btn.addEventListener('click', function () { btn.classList.toggle('revealed'); });
+    return btn;
+  }
+
+  async function loadJobs() {
+    var params = new URLSearchParams();
+    var q = ($('qSearch').value || '').trim();
+    var tr = $('qTrade').value;
+    var st = $('qStatus').value;
+    var wg = $('qWing').value;
+    if (q) params.set('q', q);
+    if (tr) params.set('tradeCategory', tr);
+    if (st) params.set('status', st);
+    if (wg) params.set('sourceWing', wg);
+    var qs = params.toString() ? '?' + params.toString() : '';
+    var list = $('jobList');
+    list.innerHTML = '';
+    try {
+      var r = await api('GET', '/jobs' + qs);
+      if (!r.ok) {
+        setMsg('jobsMsg', 'Could not load jobs (' + ((r.data && r.data.error) || r.status) + ').', 'err');
+        return;
+      }
+      var jobs = (r.data && r.data.jobs) || [];
+      setMsg('jobsMsg', jobs.length ? ('Showing ' + jobs.length + ' VeriPro job' + (jobs.length === 1 ? '' : 's') + '.') : 'No matching jobs yet.', jobs.length ? 'ok' : '');
+      jobs.forEach(function (j) {
+        var row = document.createElement('article');
+        row.className = 'jobrow';
+        var left = document.createElement('div');
+        var title = document.createElement('h3');
+        title.textContent = j.jobTitle;
+        var scope = document.createElement('p');
+        scope.style.fontSize = '13.5px';
+        scope.style.color = 'var(--soft)';
+        scope.style.marginTop = '4px';
+        scope.textContent = j.scopeSummary;
+        var meta = document.createElement('div');
+        meta.className = 'jobmeta';
+        [
+          j.tradeCategory,
+          j.jurisdiction,
+          'Wing: ' + j.sourceWing,
+          'Status: ' + j.status,
+          j.acceptedPro ? ('Pro: ' + j.acceptedPro.organizationName) : 'Awaiting verified pro',
+        ].forEach(function (t) {
+          var s = document.createElement('span');
+          s.className = 'chip';
+          s.textContent = t;
+          meta.appendChild(s);
+        });
+        left.appendChild(title);
+        left.appendChild(scope);
+        left.appendChild(meta);
+
+        var right = document.createElement('div');
+        right.style.display = 'flex';
+        right.style.flexDirection = 'column';
+        right.style.gap = '8px';
+        right.style.alignItems = 'flex-end';
+        right.appendChild(makeUsdPill(j.amountUsd, j.totalXrp));
+
+        if (j.status === 'open') {
+          var accBtn = document.createElement('button');
+          accBtn.type = 'button';
+          accBtn.className = 'btn gold';
+          accBtn.textContent = 'Accept job';
+          accBtn.addEventListener('click', async function () {
+            if (!state.sessionToken) {
+              setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+              showTab('auth');
+              return;
+            }
+            accBtn.disabled = true;
+            var ar = await api('POST', '/jobs/' + encodeURIComponent(j.needId) + '/accept', {});
+            accBtn.disabled = false;
+            if (!ar.ok) {
+              setMsg('jobsMsg', 'Could not accept job: ' + ((ar.data && ar.data.error) || ar.status), 'err');
+              return;
+            }
+            setMsg('jobsMsg', 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', 'ok');
+            loadJobs();
+          });
+          right.appendChild(accBtn);
+        }
+        row.appendChild(left);
+        row.appendChild(right);
+        list.appendChild(row);
+      });
+    } catch (e) {
+      setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+    }
+  }
+
+  $('jobFilterForm').addEventListener('submit', function (ev) { ev.preventDefault(); loadJobs(); });
+  $('refreshJobs').addEventListener('click', loadJobs);
+
+  $('postJobForm').addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    if (!state.sessionToken || !state.member) {
+      setMsg('postJobMsg', 'Sign in with Xaman as a verified member before posting a job.', 'err');
+      showTab('auth');
+      return;
+    }
+    var expiresAt = new Date(Date.now() + 30 * 86400000).toISOString();
+    var payload = {
+      posterMemberId: state.member.id,
+      tradeCategory: $('jobTrade').value,
+      sourceWing: $('jobWing').value,
+      jobTitle: $('jobTitle').value.trim(),
+      jurisdiction: $('jobJurisdiction').value.trim(),
+      scopeSummary: $('jobScope').value.trim(),
+      amountUsd: Number($('jobUsd').value),
+      unitPriceXrp: $('jobXrp').value.trim(),
+      quantity: Number($('jobQty').value),
+      shippingTier: $('jobShippingTier').value,
+      cancelAfterDays: Number($('jobCancelDays').value),
+      listingExpiresAt: expiresAt,
+    };
+    setMsg('postJobMsg', 'Posting job…', '');
+    try {
+      var r = await api('POST', '/jobs', payload);
+      if (!r.ok) {
+        setMsg('postJobMsg', 'Could not post job: ' + ((r.data && r.data.error) || r.status), 'err');
+        return;
+      }
+      setMsg('postJobMsg', 'Job posted (' + r.data.job.needId + '). EscrowCreate opens once a verified pro taps Accept.', 'ok');
+      $('postJobForm').reset();
+    } catch (e) {
+      setMsg('postJobMsg', 'Network error while posting job.', 'err');
+    }
+  });
+
+  // --- Xaman sign-in ---
+  function stopXamanWait() {
+    if (state.xamanSocket) { try { state.xamanSocket.close(); } catch (e) { /* ignore */ } state.xamanSocket = null; }
+    $('vpXamanWait').hidden = true;
+    $('vpXamanStartRow').hidden = false;
+  }
+
+  async function pollXaman() {
+    if (!state.xaman) return;
+    var r = await api('POST', '/auth/xaman/' + encodeURIComponent(state.xaman.requestId), { requestSecret: state.xaman.requestSecret });
+    if (r.status === 202) { setMsg('vpXamanMsg', 'Waiting for Xaman signature…', ''); return; }
+    stopXamanWait();
+    state.xaman = null;
+    if (!r.ok) {
+      setMsg('vpXamanMsg', 'Xaman sign-in did not complete: ' + ((r.data && r.data.error) || r.status), 'err');
+      return;
+    }
+    state.sessionToken = r.data.session.token;
+    state.member = r.data.member;
+    $('vpXamanStart').hidden = true;
+    $('vpXamanOut').hidden = false;
+    $('sideSessionInfo').textContent = state.member.organizationName + ' (' + state.member.memberRole + ')';
+    setMsg('vpXamanMsg', 'Signed in with Xaman as ' + state.member.organizationName + '.', 'ok');
+  }
+
+  $('vpXamanStart').addEventListener('click', async function () {
+    setMsg('vpXamanMsg', 'Starting Xaman sign-in…', '');
+    try {
+      var r = await api('POST', '/auth/xaman/start', {});
+      if (!r.ok) { setMsg('vpXamanMsg', 'Could not start Xaman sign-in: ' + ((r.data && r.data.error) || r.status), 'err'); return; }
+      state.xaman = { requestId: r.data.requestId, requestSecret: r.data.requestSecret };
+      $('vpXamanQr').src = r.data.qrUrl;
+      $('vpXamanOpen').href = r.data.signUrl;
+      $('vpXamanStartRow').hidden = true;
+      $('vpXamanWait').hidden = false;
+      setMsg('vpXamanMsg', 'Scan or tap Open Xaman and slide to sign in.', '');
+      try {
+        state.xamanSocket = new WebSocket(r.data.websocketUrl);
+        state.xamanSocket.onmessage = function (ev) {
+          try { var d = JSON.parse(ev.data); if (d && typeof d.signed === 'boolean') pollXaman(); } catch (e) { /* ignore */ }
+        };
+      } catch (e) { /* manual poll button remains available */ }
+    } catch (e) {
+      setMsg('vpXamanMsg', 'Could not reach VeriPro API for Xaman sign-in.', 'err');
+    }
+  });
+  $('vpXamanCheck').addEventListener('click', pollXaman);
+  $('vpXamanCancel').addEventListener('click', function () { state.xaman = null; stopXamanWait(); setMsg('vpXamanMsg', 'Cancelled.', ''); });
+  $('vpXamanOut').addEventListener('click', async function () {
+    if (state.sessionToken) { try { await api('POST', '/auth/logout', {}); } catch (e) { /* ignore */ } }
+    state.sessionToken = '';
+    state.member = null;
+    $('vpXamanStart').hidden = false;
+    $('vpXamanOut').hidden = true;
+    $('sideSessionInfo').textContent = 'Not signed in';
+    setMsg('vpXamanMsg', 'Signed out.', '');
+  });
+
+  $('registerForm').addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    setMsg('regMsg', 'Submitting registration…', '');
+    try {
+      var r = await api('POST', '/members', {
+        memberRole: $('regRole').value,
+        tradeCategory: $('regTrade').value,
+        organizationName: $('regOrg').value.trim(),
+        jurisdiction: $('regJur').value.trim(),
+        xrplAddress: $('regAddr').value.trim(),
+        contactEmail: $('regEmail').value.trim(),
+        publicRecord: { source: $('regPrSource').value, recordId: $('regPrId').value.trim() },
+      });
+      if (!r.ok) { setMsg('regMsg', 'Registration rejected: ' + ((r.data && r.data.error) || r.status), 'err'); return; }
+      setMsg('regMsg', 'Registered (' + r.data.member.id + '). Check your email to verify contact details; a reviewer confirms your public-record match.', 'ok');
+      $('registerForm').reset();
+    } catch (e) {
+      setMsg('regMsg', 'Network error while registering.', 'err');
+    }
+  });
+
+  // --- One-tap Take drop-off photo (in-browser, signed-in verified members, zero background GPS) ---
+  async function sha256Hex(buf) {
+    var d = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(d)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+  }
+  $('vpDropConsent').addEventListener('change', function () {
+    state.dropConsentAt = $('vpDropConsent').checked ? new Date().toISOString() : null;
+    if (!$('vpDropConsent').checked) {
+      state.dropPhoto = null; state.dropGps = null; $('vpDropoffFile').value = '';
+      setMsg('vpDropoffMsg', 'Consent withdrawn: photo details and location cleared.', '');
+    }
+  });
+  $('vpTakeDropoffPhoto').addEventListener('click', function () {
+    if (!state.sessionToken) { setMsg('vpDropoffMsg', 'Sign in with Xaman as a verified member before taking a drop-off photo.', 'err'); return; }
+    if (!$('vpDropConsent').checked) { setMsg('vpDropoffMsg', 'First tick “I agree” above.', 'err'); return; }
+    $('vpDropoffFile').click();
+  });
+  $('vpDropoffFile').addEventListener('change', async function (ev) {
+    var file = ev.target.files && ev.target.files[0];
+    state.dropPhoto = null; state.dropGps = null;
+    if (!file) return;
+    if (!/^image\//.test(file.type || '')) { ev.target.value = ''; setMsg('vpDropoffMsg', 'Take a photo with your camera.', 'err'); return; }
+    setMsg('vpDropoffMsg', 'Checking photo fingerprint on this device…', '');
+    var fp = await sha256Hex(await file.arrayBuffer());
+    state.dropPhoto = { sha256: fp, type: file.type, size: file.size, capturedAt: new Date().toISOString() };
+    if (!navigator.geolocation) {
+      setMsg('vpDropoffMsg', 'Photo checked (' + fp.slice(0, 12) + '…), but this browser does not support foreground location.', 'err');
+      return;
+    }
+    setMsg('vpDropoffMsg', 'Photo checked (' + fp.slice(0, 12) + '…). Capturing live foreground location…', '');
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        state.dropGps = { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyMeters: pos.coords.accuracy, capturedAt: new Date().toISOString() };
+        setMsg('vpDropoffMsg', 'Drop-off photo (' + fp.slice(0, 12) + '…) and live location (about ' + Math.round(state.dropGps.accuracyMeters) + ' m) captured in one tap. Photo stays on this device; zero background tracking.', 'ok');
+      },
+      function () {
+        state.dropGps = null;
+        setMsg('vpDropoffMsg', 'Photo checked (' + fp.slice(0, 12) + '…), but location was blocked or unavailable. Allow foreground location and tap Take drop-off photo again.', 'err');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  });
+
+  $('escrowLookupForm').addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    var id = $('escrowNeedId').value.trim();
+    if (!id) return;
+    setMsg('escrowLookupMsg', 'Checking escrow status…', '');
+    try {
+      var r = await api('GET', '/jobs/' + encodeURIComponent(id) + '/escrow');
+      if (!r.ok) { setMsg('escrowLookupMsg', 'Lookup failed: ' + ((r.data && r.data.error) || r.status), 'err'); return; }
+      var d = r.data;
+      setMsg('escrowLookupMsg',
+        'Status: ' + d.jobStatus
+        + ' · Escrow eligible: ' + (d.escrowEligible ? 'yes' : 'no (awaiting pro Accept)')
+        + ' · Amount: ' + formatUsd(d.amountUsd)
+        + ' · Escrow: ' + (d.escrow ? d.escrow.status : 'not funded yet')
+        + ' · Proof: ' + (d.latestProof ? d.latestProof.status : 'none')
+        + ' · Fee: 0%',
+        'ok'
+      );
+    } catch (e) {
+      setMsg('escrowLookupMsg', 'Network error while checking escrow status.', 'err');
+    }
+  });
+
+  checkGate();
+})();
+</script>
+</body>
+</html>

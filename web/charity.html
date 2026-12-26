@@ -1862,9 +1862,10 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
           <p class="note">Only confirm if everything on the invoice arrived as described. Confirming or reporting a problem uses your charity wallet: it signs a short statement, sends no XRP, and costs nothing.</p>
           ${g.canConfirm ? `<div class="confirmbox" id="${id}-confirm">
            <label class="chk" style="display:flex;gap:10px;align-items:flex-start;font-size:13px"><input type="checkbox" data-consent="${id}" style="width:auto;margin-top:3px"><span><b>I agree to share my location and photo details to check this delivery.</b><br><small class="note">Required. They are encrypted and kept private: never shown on your public page, to donors, or on shelter pages.</small></span></label>
-           <div id="${id}-geo" aria-live="polite"></div>
-           <label class="f" style="margin-top:8px">Photo of what arrived <small>Take it now with your camera. Only the photo’s details are checked; the photo stays on this device.</small><input type="file" accept="image/*" capture="environment" data-receiptphoto="${id}"></label>
+           <div class="btns" style="margin-top:10px"><button class="btn gold" type="button" data-dropoff-btn="${id}">Take drop-off photo</button><input type="file" accept="image/*" capture="environment" data-receiptphoto="${id}" hidden></div>
+           <p class="note" style="margin-top:6px">Captures your live photo of what arrived and foreground location in one tap. Zero background tracking.</p>
            <div id="${id}-photo" aria-live="polite"></div>
+           <div id="${id}-geo" aria-live="polite"></div>
            <div class="slide" role="slider" tabindex="0" data-slide="${id}" aria-label="Slide to confirm delivery and unlock release" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Not confirmed yet" aria-disabled="true" aria-describedby="${id}-slidehelp"><span class="slide-fill"></span><span class="slide-text">Slide to confirm delivery &amp; unlock release</span><span class="slide-knob" aria-hidden="true">→</span></div>
            <p class="note" id="${id}-slidehelp">When you’ve agreed, shared your location and taken the photo, drag the green bar all the way to the right. On a keyboard, focus it and press the Right arrow, End, Enter or Space. Then confirm it’s you with Face ID, fingerprint or your passcode.</p>
            <div id="${id}-stepup" aria-live="polite"></div>
@@ -1918,19 +1919,22 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       const id = rp.dataset.receiptphoto;
       const out = $('#' + id + '-photo');
       const file = rp.files && rp.files[0];
-      delete receiptPhotos[id]; enableSlide(id, false);
-      if (!file) return showMsg(out, '', '');
+      delete receiptPhotos[id]; delete geoChecks[id]; enableSlide(id, false);
+      if (!file) { showMsg($('#' + id + '-geo'), '', ''); return showMsg(out, '', ''); }
       if (!consentAt[id]) { rp.value = ''; return showMsg(out, 'err', 'First tick “I agree” above.'); }
       if (!/^image\//.test(file.type || '')) { rp.value = ''; return showMsg(out, 'err', 'Take a photo with your camera.'); }
       showMsg(out, '', 'Checking the photo on this device…');
       receiptPhotos[id] = await photoMetadataSha256(file);
-      enableSlide(id, slideReady(id));
-      return showMsg(out, 'ok', 'Photo ready. Only its details’ fingerprint is sent; the photo stays on this device.' + (geoChecks[id] ? ' Now slide the green bar to confirm.' : ''));
+      showMsg(out, 'ok', 'Photo ready. Only its details’ fingerprint is sent; the photo stays on this device.');
+      return checkLocation(id);
     }
     const consent = ev.target.closest('input[data-consent]');
     if (consent) {
       const id = consent.dataset.consent;
-      if (consent.checked) { consentAt[id] = new Date().toISOString(); return checkLocation(id); }
+      if (consent.checked) {
+        consentAt[id] = new Date().toISOString();
+        return showMsg($('#' + id + '-geo'), '', 'Ready. Tap Take drop-off photo to capture your photo and live location together.');
+      }
       delete geoChecks[id]; delete receiptPhotos[id]; delete consentAt[id]; enableSlide(id, false);
       const ph = $('[data-receiptphoto="' + id + '"]'); if (ph) ph.value = ''; showMsg($('#' + id + '-photo'), '', '');
       return showMsg($('#' + id + '-geo'), 'warn', 'Consent withdrawn. Confirming this delivery needs it.');
@@ -1946,6 +1950,17 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   });
 
   $('#deliveriesList').addEventListener('click', async (ev) => {
+    const dropBtn = ev.target.closest('[data-dropoff-btn]');
+    if (dropBtn) {
+      const id = dropBtn.dataset.dropoffBtn;
+      if (!consentAt[id]) {
+        showMsg($('#' + id + '-photo'), 'err', 'First tick “I agree” above.');
+        return;
+      }
+      const ph = $('[data-receiptphoto="' + id + '"]');
+      if (ph) ph.click();
+      return;
+    }
     const rel = ev.target.closest('[data-release]');
     if (rel) {
       const [, g] = giftFor(rel.dataset.release);
