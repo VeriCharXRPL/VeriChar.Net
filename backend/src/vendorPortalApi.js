@@ -6,12 +6,15 @@
  * Vendor (FULL vendor account session — passcode + 2-step — in X-VeriChar-Account-Session;
  * the vendor is the signed-in account's address and sees ONLY gifts whose escrow Destination
  * is that address):
- *   GET   /v1/vendor/profile                       catalog, travel radius, website, payout method
+ *   GET   /v1/vendor/profile                       catalog, travel radius, website, payout method, partner track
  *   PUT   /v1/vendor/profile                       replace (unsent fields reset to defaults)
  *   PATCH /v1/vendor/profile                       update only the fields sent
  *   GET   /v1/vendor/analytics                     plain-English numbers for this vendor only
  *   GET   /v1/vendor/shipments                     this vendor's carrier shipments
- *   POST  /v1/vendor/shipments/:escrowId           attach { carrier: ups|usps|fedex, trackingNumber }
+ *   POST  /v1/vendor/shipments/:escrowId           attach { carrier, trackingNumber, freight? }
+ *                                                  carrier: ups|usps|fedex|fedex_freight|ups_freight|dhl|
+ *                                                  amazon_logistics|ltl_freight; freight (freight / LTL carriers
+ *                                                  only): { billOfLading?, liftgateRequired?, palletCount? }
  *   POST  /v1/vendor/shipments/:escrowId/verify    ask the carrier (injected carrier verifier)
  *   POST  /v1/vendor/shipments/:escrowId/delay     flag a shipped, unconfirmed order delayed_in_transit
  *                                                  { reason, trackingUpdate?, carrierNote? }
@@ -70,6 +73,9 @@ function createVendorPortalRoutes({
   requireRoleSession,
   carrierVerifier = null,
   carrierWebhookSecret = null,
+  screeningGate = null,
+  screeningRequired = false,
+  lookupVendorNames = null,
   now = Date.now,
 }) {
   const methodNotAllowed = (response, allow) => {
@@ -132,8 +138,73 @@ function createVendorPortalRoutes({
       if (error instanceof vendorProfile.VendorProfileError) return sendJson(response, 400, { error: error.code, field: error.field });
       throw error;
     }
+    // Live OFAC / SAM.gov screening, fail closed, before any profile write (migration 032 partner tracks).
+    const screened = await screenProfileWrite(response, address, body, next);
+    if (!screened) return undefined;
     const saved = await vendorStore.saveProfile(address, next, now());
     return sendJson(response, 200, { network: NETWORK, profile: vendorProfile.presentProfile(address, saved), labels: LABELS });
+  }
+
+  /**
+   * Fail-closed screening for profile writes:
+   *   - no gate configured: allowed only where screening is off (Testnet without a database);
+   *     when screeningRequired (a database, or Mainnet) a missing gate refuses with 503;
+   *   - names screened on SAM.gov Exclusions (and the datasets' freshness + the vendor's XRP
+   *     address on OFAC SDN): the business name sent or stored, plus every vendor name a charity
+   *     listed for this address on a need;
+   *   - a freight / carrier or national retail partner with no name to screen is refused (503);
+   *   - a local vendor with no known name keeps the existing behavior only when nothing about
+   *     its partner track changes; otherwise it is refused (503) until a name is known.
+   */
+  async function screenProfileWrite(response, address, body, next) {
+    // The updated page always sends partnerType, so a local vendor saving 'local_vendor' is not a
+    // partner-track write.
+    const partnerWrite = next.partnerType !== 'local_vendor';
+    if (!screeningGate || typeof screeningGate.check !== 'function') {
+      if (!screeningRequired && !partnerWrite) return true;
+      if (!screeningRequired) {
+        // Screening is off on this deployment (Testnet without a database): partner tracks stay open there.
+        return true;
+      }
+      sendJson(response, 503, { error: 'screening_unavailable' });
+      return false;
+    }
+    const names = [];
+    const add = (n) => { if (typeof n === 'string' && n.trim() && !names.includes(n.trim())) names.push(n.trim()); };
+    add(next.businessName);
+    if (typeof lookupVendorNames === 'function') {
+      try {
+        for (const n of (await lookupVendorNames(address)) || []) add(n);
+      } catch {
+        sendJson(response, 503, { error: 'screening_unavailable' });
+        return false;
+      }
+    }
+    if (!names.length) {
+      if (partnerWrite) {
+        sendJson(response, 503, { error: 'screening_unavailable', datasets: ['sam_exclusions'], reason: 'business_name_required' });
+        return false;
+      }
+      // Local vendor, no partner change, no known name: unchanged behavior (screened at gift start).
+      return true;
+    }
+    for (const name of names.slice(0, 10)) {
+      let result;
+      try {
+        result = await screeningGate.check({ vendorAddress: address, vendorName: name });
+      } catch {
+        result = null;
+      }
+      if (result && result.ok) continue;
+      const status = (result && result.status) || 503;
+      sendJson(response, status, {
+        error: (result && result.error) || 'screening_unavailable',
+        ...(result && result.datasets ? { datasets: result.datasets } : {}),
+        ...(result && result.list ? { list: result.list } : {}),
+      });
+      return false;
+    }
+    return true;
   }
 
   // ------------------------------------------------------------------ analytics
@@ -242,12 +313,17 @@ function createVendorPortalRoutes({
     if (!address) return undefined;
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
-    const unknown = Object.keys(body).find((k) => !['carrier', 'trackingNumber'].includes(k));
+    const unknown = Object.keys(body).find((k) => !['carrier', 'trackingNumber', 'freight'].includes(k));
     if (unknown) return sendJson(response, 400, { error: 'unknown_field', field: unknown });
     let tracking;
+    let freight;
     try {
       tracking = shipping.validateTracking(body.carrier, body.trackingNumber);
+      freight = shipping.normalizeFreightDetails(tracking.carrier, body.freight);
     } catch (error) {
+      if (error instanceof shipping.ShippingError && error.code === 'unknown_field') {
+        return sendJson(response, 400, { error: 'unknown_field', field: String(error.message).replace(/^Unknown freight field: /, '').replace(/\.$/, '') });
+      }
       return shippingError(response, error);
     }
     const escrow = await ownGift(response, escrowId, address);
@@ -266,7 +342,7 @@ function createVendorPortalRoutes({
         serverNowRipple: cutoff.serverNowRipple,
       });
     }
-    const result = await vendorStore.attachShipment({ escrowId: escrow.id, needId: escrow.needId, vendorAddress: address, ...tracking }, nowMs);
+    const result = await vendorStore.attachShipment({ escrowId: escrow.id, needId: escrow.needId, vendorAddress: address, ...tracking, freight }, nowMs);
     if (result.conflict === 'tracking_number_in_use') {
       return sendJson(response, 409, { error: 'tracking_number_in_use', message: 'That carrier tracking number is already attached to another gift.' });
     }

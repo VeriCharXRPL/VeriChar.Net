@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Carrier shipping tracking for vendor deliveries (UPS, USPS, FedEx): pure validation and
- * shaping, no network. Used by vendorPortalApi.js and stored by vendorStore.js
+ * Carrier shipping tracking for vendor deliveries (UPS, USPS, FedEx, plus freight / LTL and
+ * retail fulfillment carriers): pure validation and shaping, no network. Used by vendorPortalApi.js and stored by vendorStore.js
  * (migrations/015_vendor_v2_and_shipping.sql).
  *
  * - Tracking numbers are normalized (spaces and hyphens removed, upper case) and checked
@@ -11,6 +11,13 @@
  *     USPS   20-22 digits (for example 9400 1000 0000 0000 0000 00), or an international
  *            S10 number (two letters, nine digits, "US")
  *     FedEx  12, 15, 20, or 22 digits
+ *   Freight / LTL and retail fulfillment carriers (self-serve tracking codes; naming a carrier
+ *   here does not mean that carrier has partnered with VeriChar):
+ *     fedex_freight     FedEx Freight PRO / BOL, 9-12 digits (a PRO is usually 10)
+ *     ups_freight       UPS / TForce Freight PRO, 9-10 digits
+ *     dhl               DHL Express 10 digits, or DHL eCommerce JD / GM / LX + 8-28 letters/digits
+ *     amazon_logistics  Amazon Logistics TBA + 12-15 digits
+ *     ltl_freight       generic LTL PRO / Bill of Lading, 6-20 letters/digits with at least one digit
  * - Carrier statuses: pending, in_transit, out_for_delivery, delivered, exception.
  *   "delivered" needs the carrier's own delivery time and is final: a later update cannot
  *   move a delivered shipment back (carriers sometimes replay older scans).
@@ -45,8 +52,20 @@ const { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, rand
 const { canonicalize } = require('./auditMemo');
 const { getApplicationDataKey, getPreviousApplicationDataKey } = require('./applicationData');
 
-const CARRIERS = Object.freeze(['ups', 'usps', 'fedex']);
-const CARRIER_LABELS = Object.freeze({ ups: 'UPS', usps: 'USPS', fedex: 'FedEx' });
+const CARRIERS = Object.freeze(['ups', 'usps', 'fedex', 'fedex_freight', 'ups_freight', 'dhl', 'amazon_logistics', 'ltl_freight']);
+const CARRIER_LABELS = Object.freeze({
+  ups: 'UPS',
+  usps: 'USPS',
+  fedex: 'FedEx',
+  fedex_freight: 'FedEx Freight',
+  ups_freight: 'UPS / TForce Freight',
+  dhl: 'DHL',
+  amazon_logistics: 'Amazon Logistics',
+  ltl_freight: 'LTL Freight (PRO / BOL)',
+});
+const CARRIER_LIST_TEXT = 'ups, usps, fedex, fedex_freight, ups_freight, dhl, amazon_logistics, or ltl_freight';
+/** Freight / LTL carriers whose shipments may carry optional non-PII freight metadata. */
+const FREIGHT_CARRIERS = Object.freeze(['fedex_freight', 'ups_freight', 'ltl_freight']);
 const STATUSES = Object.freeze(['pending', 'in_transit', 'out_for_delivery', 'delivered', 'exception']);
 const STATUS_LABELS = Object.freeze({
   pending: 'Label created, waiting for the carrier',
@@ -60,11 +79,24 @@ const FORMATS = Object.freeze({
   ups: [/^1Z[0-9A-Z]{16}$/],
   usps: [/^\d{20,22}$/, /^[A-Z]{2}\d{9}US$/],
   fedex: [/^\d{12}$/, /^\d{15}$/, /^\d{20}$/, /^\d{22}$/],
+  fedex_freight: [/^\d{9,12}$/],
+  ups_freight: [/^\d{9,10}$/],
+  dhl: [/^\d{10}$/, /^(JD|GM|LX)[0-9A-Z]{8,28}$/],
+  amazon_logistics: [/^TBA\d{12,15}$/],
+  ltl_freight: [/^(?=[0-9A-Z]*\d)[0-9A-Z]{6,20}$/],
 });
+/** Shortest / longest normalized tracking number any supported carrier accepts (6 = LTL PRO, 34 = legacy max). */
+const TRACKING_LENGTH = Object.freeze({ min: 6, max: 34 });
 const PUBLIC_TRACKING_PAGES = Object.freeze({
   ups: (n) => `https://www.ups.com/track?tracknum=${encodeURIComponent(n)}`,
   usps: (n) => `https://tools.usps.com/go/TrackConfirmAction?tLabels=${encodeURIComponent(n)}`,
   fedex: (n) => `https://www.fedex.com/fedextrack/?trknbr=${encodeURIComponent(n)}`,
+  fedex_freight: (n) => `https://www.fedex.com/fedextrack/?trknbr=${encodeURIComponent(n)}`,
+  ups_freight: (n) => `https://www.tforcefreight.com/ltl/apps/Tracking?proNumbers=${encodeURIComponent(n)}`,
+  dhl: (n) => `https://www.dhl.com/us-en/home/tracking.html?tracking-id=${encodeURIComponent(n)}`,
+  amazon_logistics: (n) => `https://track.amazon.com/tracking/${encodeURIComponent(n)}`,
+  // Generic LTL: each LTL carrier has its own tracking page, so there is no single public link.
+  ltl_freight: () => null,
 });
 const WEBHOOK_SIGNATURE_RE = /^sha256=([0-9a-f]{64})$/;
 const WEBHOOK_TOLERANCE_SECONDS = 300;
@@ -83,7 +115,7 @@ class ShippingError extends Error {
 
 function normalizeCarrier(value) {
   const c = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  if (!CARRIERS.includes(c)) throw new ShippingError('invalid_carrier', 'Carrier must be ups, usps, or fedex.');
+  if (!CARRIERS.includes(c)) throw new ShippingError('invalid_carrier', `Carrier must be ${CARRIER_LIST_TEXT}.`);
   return c;
 }
 
@@ -236,9 +268,9 @@ function deriveTrackingKeys(applicationDataKey, previousApplicationDataKey) {
 /** Normalize a carrier + tracking number the same way the API and the 016 index do. */
 function normalizeTrackingPair(carrier, trackingNumber) {
   const c = typeof carrier === 'string' ? carrier.trim().toLowerCase() : '';
-  if (!CARRIERS.includes(c)) throw new ShippingError('invalid_carrier', 'Carrier must be ups, usps, or fedex.');
+  if (!CARRIERS.includes(c)) throw new ShippingError('invalid_carrier', `Carrier must be ${CARRIER_LIST_TEXT}.`);
   const n = normalizeTrackingNumber(trackingNumber);
-  if (!/^[0-9A-Z]{12,34}$/.test(n)) throw new ShippingError('invalid_tracking_number');
+  if (!/^[0-9A-Z]{6,34}$/.test(n)) throw new ShippingError('invalid_tracking_number');
   return { carrier: c, trackingNumber: n };
 }
 
@@ -327,6 +359,59 @@ function openTrackingNumber(keys, sealed) {
   return openTrackingNumberWithKeyInfo(keys, sealed).trackingNumber;
 }
 
+// ---------- optional freight metadata (migration 032) ----------
+
+const FREIGHT_FIELDS = Object.freeze(['billOfLading', 'liftgateRequired', 'palletCount']);
+const MAX_PALLET_COUNT = 99;
+
+/**
+ * Optional, non-PII freight details a vendor may attach with a freight / LTL shipment:
+ *   billOfLading     the Bill of Lading number (6-20 letters/digits after normalization). It is
+ *                    NEVER stored in plaintext: only its last four characters are kept
+ *                    (billOfLadingLast4), the same masked-display rule as tracking numbers.
+ *   liftgateRequired boolean
+ *   palletCount      whole number 1-99
+ * Addresses, names, signatures, and contacts are never accepted (unknown fields are refused).
+ * Only freight carriers (fedex_freight, ups_freight, ltl_freight) may carry these.
+ * @returns {{ billOfLadingLast4: string|null, liftgateRequired: boolean|null, palletCount: number|null }}
+ */
+function normalizeFreightDetails(carrier, input) {
+  const empty = { billOfLadingLast4: null, liftgateRequired: null, palletCount: null };
+  if (input === undefined || input === null) return empty;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ShippingError('invalid_freight_details');
+  const unknown = Object.keys(input).find((k) => !FREIGHT_FIELDS.includes(k));
+  if (unknown) throw new ShippingError('unknown_field', `Unknown freight field: ${unknown}.`);
+  const hasAny = FREIGHT_FIELDS.some((k) => input[k] !== undefined && input[k] !== null && input[k] !== '');
+  if (hasAny && !FREIGHT_CARRIERS.includes(carrier)) {
+    throw new ShippingError('freight_details_not_allowed', 'Freight details can only be attached to a freight / LTL carrier shipment.');
+  }
+  const out = { ...empty };
+  if (input.billOfLading !== undefined && input.billOfLading !== null && input.billOfLading !== '') {
+    const bol = normalizeTrackingNumber(input.billOfLading);
+    if (!/^(?=[0-9A-Z]*\d)[0-9A-Z]{6,20}$/.test(bol)) throw new ShippingError('invalid_bill_of_lading', 'A Bill of Lading number is 6-20 letters or digits and includes at least one digit.');
+    out.billOfLadingLast4 = bol.slice(-4);
+  }
+  if (input.liftgateRequired !== undefined && input.liftgateRequired !== null) {
+    if (typeof input.liftgateRequired !== 'boolean') throw new ShippingError('invalid_liftgate_required', 'liftgateRequired must be true or false.');
+    out.liftgateRequired = input.liftgateRequired;
+  }
+  if (input.palletCount !== undefined && input.palletCount !== null && input.palletCount !== '') {
+    const n = typeof input.palletCount === 'string' && /^\d{1,2}$/.test(input.palletCount.trim()) ? Number(input.palletCount.trim()) : input.palletCount;
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PALLET_COUNT) throw new ShippingError('invalid_pallet_count', `palletCount must be a whole number from 1 to ${MAX_PALLET_COUNT}.`);
+    out.palletCount = n;
+  }
+  return out;
+}
+
+function presentFreightDetails(s) {
+  if (!s) return null;
+  const billOfLadingLast4 = s.billOfLadingLast4 || null;
+  const liftgateRequired = typeof s.liftgateRequired === 'boolean' ? s.liftgateRequired : null;
+  const palletCount = Number.isInteger(s.palletCount) ? s.palletCount : null;
+  if (billOfLadingLast4 === null && liftgateRequired === null && palletCount === null) return null;
+  return { billOfLadingLast4, liftgateRequired, palletCount };
+}
+
 /** The vendor's own view of its shipment (full tracking number and the carrier's public page). */
 function presentShipmentForVendor(s) {
   if (!s) return null;
@@ -337,7 +422,8 @@ function presentShipmentForVendor(s) {
     carrier: s.carrier,
     carrierLabel: CARRIER_LABELS[s.carrier],
     trackingNumber: s.trackingNumber,
-    trackingUrl: PUBLIC_TRACKING_PAGES[s.carrier](s.trackingNumber),
+    trackingUrl: typeof PUBLIC_TRACKING_PAGES[s.carrier] === 'function' ? PUBLIC_TRACKING_PAGES[s.carrier](s.trackingNumber) : null,
+    freight: presentFreightDetails(s),
     status: s.status,
     statusLabel: STATUS_LABELS[s.status],
     carrierDeliveredAt: s.carrierDeliveredAt,
@@ -356,6 +442,7 @@ function presentShipmentSummary(s) {
     carrier: s.carrier,
     carrierLabel: CARRIER_LABELS[s.carrier],
     trackingNumberLast4: s.trackingLast4 ? `••••${s.trackingLast4}` : maskTracking(s.trackingNumber),
+    freight: presentFreightDetails(s),
     status: s.status,
     statusLabel: STATUS_LABELS[s.status],
     carrierDeliveredAt: s.carrierDeliveredAt,
@@ -366,6 +453,10 @@ function presentShipmentSummary(s) {
 module.exports = {
   CARRIERS,
   CARRIER_LABELS,
+  FREIGHT_CARRIERS,
+  FREIGHT_FIELDS,
+  TRACKING_LENGTH,
+  normalizeFreightDetails,
   STATUSES,
   STATUS_LABELS,
   MAX_EVENTS,

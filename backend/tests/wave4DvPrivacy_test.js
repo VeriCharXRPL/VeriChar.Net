@@ -48,7 +48,7 @@ describe('tracking-number encryption helpers (shippingTracking.js)', () => {
     assert.notEqual(shipping.trackingBlindIndex(keys, 'usps', UPS.replace('1Z', '11')), a);
     assert.notEqual(shipping.trackingBlindIndex(shipping.deriveTrackingKeys(KEY_B), 'ups', UPS), a, 'another key, another index');
     assert.ok(!a.includes(UPS.toLowerCase()) && !a.includes('6784'));
-    assert.throws(() => shipping.trackingBlindIndex(keys, 'dhl', UPS), /Carrier/);
+    assert.throws(() => shipping.trackingBlindIndex(keys, 'ontrac', UPS), /Carrier/);
     assert.throws(() => shipping.trackingBlindIndex(keys, 'ups', '123'), shipping.ShippingError);
   });
 
@@ -90,7 +90,7 @@ describe('memory vendor store: sealed tracking, same contract as Postgres', () =
     assert.deepEqual([a.shipment.carrier, a.shipment.trackingNumber, a.shipment.trackingLast4], ['ups', UPS, '6784']);
     assert.deepEqual(await store.attachShipment({ escrowId: 'e2', needId: 'n2', vendorAddress: 'rB', carrier: 'ups', trackingNumber: UPS }), { conflict: 'tracking_number_in_use' });
     assert.deepEqual((await store.findShipmentsByTracking('UPS', UPS.toLowerCase())).map((s) => s.escrowId), ['e1']);
-    assert.deepEqual(await store.findShipmentsByTracking('dhl', UPS), [], 'unknown carrier never matches');
+    assert.deepEqual(await store.findShipmentsByTracking('ontrac', UPS), [], 'unknown carrier never matches');
     assert.deepEqual(await store.findShipmentsByTracking('ups', 'nope'), [], 'malformed number never matches');
     assert.equal((await store.getShipment('e1')).trackingNumber, UPS);
     assert.equal((await store.listShipmentsForEscrows(['e1']))[0].trackingLast4, '6784');

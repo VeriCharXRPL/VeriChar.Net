@@ -590,6 +590,13 @@ function createApiServer({
     requireRoleSession: handleAccount.requireRoleSession,
     carrierVerifier,
     carrierWebhookSecret,
+    screeningGate,
+    // Screening is off only on Testnet without a database (createDefaultScreeningGate returns null there).
+    screeningRequired: Boolean(process.env.DATABASE_URL && process.env.DATABASE_URL.trim()) || NETWORK === 'mainnet',
+    lookupVendorNames: async (address) => {
+      if (!vendorStore || typeof vendorStore.listVendorNamesForAddress !== 'function') return [];
+      return vendorStore.listVendorNamesForAddress(address);
+    },
     now,
   });
   const trailLoader = enterpriseTrail.createTrailLoader({

@@ -32,7 +32,7 @@ describe('shippingTracking: UPS / USPS / FedEx', () => {
   });
   it('refuses unknown carriers and wrong formats', () => {
     const code = (c, n) => { try { shipping.validateTracking(c, n); return 'ok'; } catch (e) { return e.code; } };
-    assert.equal(code('dhl', '1Z999AA10123456784'), 'invalid_carrier');
+    assert.equal(code('ontrac', '1Z999AA10123456784'), 'invalid_carrier');
     assert.equal(code('ups', '1Z999AA1012345678'), 'invalid_tracking_number');
     assert.equal(code('ups', '2Z999AA10123456784'), 'invalid_tracking_number');
     assert.equal(code('usps', '1234567890123456789'), 'invalid_tracking_number');
@@ -82,7 +82,9 @@ describe('shippingTracking: UPS / USPS / FedEx', () => {
 
 describe('vendorProfile', () => {
   it('defaults to a no-crypto bank off-ramp; PATCH merges, PUT resets', () => {
-    assert.deepEqual(profile.defaultProfile(), { catalog: [], serviceRadiusMiles: null, websiteUrl: null, preferredPayoutMethod: 'bank_offramp' });
+    assert.deepEqual(profile.defaultProfile(), { catalog: [], serviceRadiusMiles: null, websiteUrl: null, preferredPayoutMethod: 'bank_offramp',
+      partnerType: 'local_vendor', coverageScope: 'local', defaultShippingTier: null, businessName: null,
+      usdotNumber: null, mcNumber: null, fulfillmentMode: null, supportedCarriers: [] });
     assert.deepEqual(profile.PAYOUT_METHODS, ['bank_offramp', 'paypal', 'xrp_wallet']);
     const a = profile.applyProfileUpdate(null, { serviceRadiusMiles: '25', websiteUrl: 'https://shop.example.com', catalog: [{ name: '  Pallet   jack ', kind: 'goods' }] });
     assert.deepEqual([a.serviceRadiusMiles, a.websiteUrl, a.catalog[0].name, a.preferredPayoutMethod], [25, 'https://shop.example.com/', 'Pallet jack', 'bank_offramp']);

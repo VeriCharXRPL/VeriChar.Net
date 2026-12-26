@@ -82,14 +82,52 @@ function normalizedOrNull(carrier, trackingNumber) {
   }
 }
 
+function jsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') { try { const v = JSON.parse(value); return Array.isArray(v) ? v : []; } catch { return []; } }
+  return [];
+}
+
 function profileFromRow(r) {
   return {
     catalog: r.catalog || [],
     serviceRadiusMiles: r.service_radius_miles == null ? null : Number(r.service_radius_miles),
     websiteUrl: r.website_url || null,
     preferredPayoutMethod: r.preferred_payout_method,
+    // Partner onboarding (migration 032). Rows written before 032 read as a local vendor.
+    partnerType: r.partner_type || 'local_vendor',
+    coverageScope: r.coverage_scope || 'local',
+    defaultShippingTier: r.default_shipping_tier || null,
+    businessName: r.business_name || null,
+    usdotNumber: r.usdot_number || null,
+    mcNumber: r.mc_number || null,
+    fulfillmentMode: r.fulfillment_mode || null,
+    supportedCarriers: jsonArray(r.supported_carriers),
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
+  };
+}
+
+/** Partner columns for a profile write, with the pre-032 defaults for anything missing. */
+function partnerColumns(p) {
+  return [
+    p.partnerType || 'local_vendor',
+    p.coverageScope || 'local',
+    p.defaultShippingTier || null,
+    p.businessName || null,
+    p.usdotNumber || null,
+    p.mcNumber || null,
+    p.fulfillmentMode || null,
+    JSON.stringify(Array.isArray(p.supportedCarriers) ? p.supportedCarriers : []),
+  ];
+}
+
+function freightOf(input) {
+  const f = input && typeof input === 'object' ? input : {};
+  return {
+    billOfLadingLast4: f.billOfLadingLast4 || null,
+    liftgateRequired: typeof f.liftgateRequired === 'boolean' ? f.liftgateRequired : null,
+    palletCount: Number.isInteger(f.palletCount) ? f.palletCount : null,
   };
 }
 
@@ -151,12 +189,16 @@ function createMemoryVendorStore({ now = Date.now, applicationDataKey, previousA
       delayCarrierNote: rec.delayCarrierNote || null,
       delayedAt: rec.delayedAt || null,
       delayUpdatedAt: rec.delayUpdatedAt || null,
+      ...freightOf(rec),
     };
   }
 
   return {
     kind: 'memory',
     async getProfile(address) { return clone(profiles.get(address)); },
+    // Memory store: tests may seed the vendor names charities listed for an address.
+    vendorNamesByAddress: new Map(),
+    async listVendorNamesForAddress(address) { return [...(this.vendorNamesByAddress.get(address) || [])]; },
     async saveProfile(address, p, nowMs = now()) {
       const prev = profiles.get(address);
       const stored = { ...p, createdAt: prev ? prev.createdAt : iso(nowMs), updatedAt: iso(nowMs) };
@@ -181,7 +223,7 @@ function createMemoryVendorStore({ now = Date.now, applicationDataKey, previousA
       replays.set(key, nowMs + ttlMs);
       return 'claimed';
     },
-    async attachShipment({ escrowId, needId, vendorAddress, carrier, trackingNumber }, nowMs = now()) {
+    async attachShipment({ escrowId, needId, vendorAddress, carrier, trackingNumber, freight }, nowMs = now()) {
       const prev = shipments.get(escrowId);
       if (prev && prev.status === 'delivered') return { conflict: 'shipment_already_delivered' };
       const sealed = sealTrackingNumber(keys, { escrowId, carrier, trackingNumber });
@@ -195,6 +237,7 @@ function createMemoryVendorStore({ now = Date.now, applicationDataKey, previousA
         trackingBlindIndex: sealed.blindIndex, trackingLast4: sealed.last4,
         status: 'pending', carrierDeliveredAt: null, events: [], lastSource: 'vendor_attach', lastCheckedAt: null,
         attachedAt: iso(nowMs), updatedAt: iso(nowMs),
+        ...freightOf(freight),
       };
       shipments.set(escrowId, rec);
       return { shipment: toShipment(rec) };
@@ -343,6 +386,9 @@ function createPgVendorStore({ pool, applicationDataKey, previousApplicationData
       delayCarrierNote: r.delay_carrier_note || null,
       delayedAt: iso(r.delayed_at),
       delayUpdatedAt: iso(r.delay_updated_at),
+      billOfLadingLast4: r.bill_of_lading_last4 || null,
+      liftgateRequired: typeof r.liftgate_required === 'boolean' ? r.liftgate_required : null,
+      palletCount: r.pallet_count == null ? null : Number(r.pallet_count),
     };
   }
 
@@ -436,18 +482,33 @@ function createPgVendorStore({ pool, applicationDataKey, previousApplicationData
 
   return {
     kind: 'postgres',
+    /** Vendor names charities listed for this payout address (for the SAM.gov name screen). */
+    async listVendorNamesForAddress(address) {
+      const { rows } = await getPool().query(
+        `SELECT DISTINCT vendor_name FROM charity_needs WHERE vendor_address = $1 AND vendor_name IS NOT NULL
+         ORDER BY vendor_name LIMIT 10`,
+        [address]
+      );
+      return rows.map((r) => r.vendor_name).filter((n) => typeof n === 'string' && n.trim());
+    },
     async getProfile(address) {
       const { rows } = await getPool().query('SELECT * FROM vendor_profiles WHERE vendor_address = $1', [address]);
       return rows[0] ? profileFromRow(rows[0]) : null;
     },
     async saveProfile(address, p, nowMs = Date.now()) {
       const { rows } = await getPool().query(
-        `INSERT INTO vendor_profiles (vendor_address, catalog, service_radius_miles, website_url, preferred_payout_method, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $6)
+        `INSERT INTO vendor_profiles (vendor_address, catalog, service_radius_miles, website_url, preferred_payout_method,
+           partner_type, coverage_scope, default_shipping_tier, business_name, usdot_number, mc_number, fulfillment_mode,
+           supported_carriers, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $6, $6)
          ON CONFLICT (vendor_address) DO UPDATE SET catalog = EXCLUDED.catalog, service_radius_miles = EXCLUDED.service_radius_miles,
-           website_url = EXCLUDED.website_url, preferred_payout_method = EXCLUDED.preferred_payout_method, updated_at = EXCLUDED.updated_at
+           website_url = EXCLUDED.website_url, preferred_payout_method = EXCLUDED.preferred_payout_method,
+           partner_type = EXCLUDED.partner_type, coverage_scope = EXCLUDED.coverage_scope,
+           default_shipping_tier = EXCLUDED.default_shipping_tier, business_name = EXCLUDED.business_name,
+           usdot_number = EXCLUDED.usdot_number, mc_number = EXCLUDED.mc_number, fulfillment_mode = EXCLUDED.fulfillment_mode,
+           supported_carriers = EXCLUDED.supported_carriers, updated_at = EXCLUDED.updated_at
          RETURNING *`,
-        [address, JSON.stringify(p.catalog), p.serviceRadiusMiles, p.websiteUrl, p.preferredPayoutMethod, iso(nowMs)]
+        [address, JSON.stringify(p.catalog), p.serviceRadiusMiles, p.websiteUrl, p.preferredPayoutMethod, iso(nowMs), ...partnerColumns(p)]
       );
       return profileFromRow(rows[0]);
     },
@@ -481,7 +542,8 @@ function createPgVendorStore({ pool, applicationDataKey, previousApplicationData
       );
       return rows.map(shipmentFromRow);
     },
-    async attachShipment({ escrowId, needId, vendorAddress, carrier, trackingNumber }, nowMs = Date.now()) {
+    async attachShipment({ escrowId, needId, vendorAddress, carrier, trackingNumber, freight }, nowMs = Date.now()) {
+      const fr = freightOf(freight);
       await ensureLegacySealed();
       const sealed = sealTrackingNumber(getKeys(), { escrowId, carrier, trackingNumber });
       try {
@@ -500,9 +562,13 @@ function createPgVendorStore({ pool, applicationDataKey, previousApplicationData
           const { rows } = await client.query(
             `INSERT INTO delivery_shipping_tracking (id, escrow_id, need_id, vendor_address, carrier, tracking_number,
                tracking_ciphertext, tracking_nonce, tracking_auth_tag, tracking_blind_index, tracking_last4, status,
-               carrier_delivered_at, carrier_events, last_source, last_checked_at, attached_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, $9, $10, 'pending', NULL, '[]'::jsonb, 'vendor_attach', NULL, $11, $11)
+               carrier_delivered_at, carrier_events, last_source, last_checked_at, attached_at, updated_at,
+               bill_of_lading_last4, liftgate_required, pallet_count)
+             VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8, $9, $10, 'pending', NULL, '[]'::jsonb, 'vendor_attach', NULL, $11, $11,
+               $12, $13, $14)
              ON CONFLICT (escrow_id) DO UPDATE SET carrier = EXCLUDED.carrier, tracking_number = NULL,
+               bill_of_lading_last4 = EXCLUDED.bill_of_lading_last4, liftgate_required = EXCLUDED.liftgate_required,
+               pallet_count = EXCLUDED.pallet_count,
                tracking_ciphertext = EXCLUDED.tracking_ciphertext, tracking_nonce = EXCLUDED.tracking_nonce,
                tracking_auth_tag = EXCLUDED.tracking_auth_tag, tracking_blind_index = EXCLUDED.tracking_blind_index,
                tracking_last4 = EXCLUDED.tracking_last4,
@@ -511,7 +577,7 @@ function createPgVendorStore({ pool, applicationDataKey, previousApplicationData
                WHERE delivery_shipping_tracking.status <> 'delivered'
              RETURNING *`,
             [randomUUID(), escrowId, needId, vendorAddress, sealed.carrier, sealed.ciphertext, sealed.nonce, sealed.authTag,
-              sealed.blindIndex, sealed.last4, iso(nowMs)]
+              sealed.blindIndex, sealed.last4, iso(nowMs), fr.billOfLadingLast4, fr.liftgateRequired, fr.palletCount]
           );
           if (!rows[0]) return { conflict: 'shipment_already_delivered' };
           return { shipment: shipmentFromRow(rows[0]) };
