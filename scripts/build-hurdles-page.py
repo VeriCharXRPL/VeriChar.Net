@@ -127,7 +127,7 @@ def build_md():
             links = ", ".join(f"[{l}]({u})" for l, u in (source_link(t, "md") for t in it["sources"]))
             out.append(f"*Where to check:* {links}\n")
     out.append("---\n")
-    out.append(f"The backend test suite reports **1,639 backend tests and 111 mobile tests passing** as of December 20, 2026, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test`, including live XRP Ledger Testnet checks. That shows the mechanics work on Testnet. It is not a security audit, a legal opinion, or Mainnet certification.\n")
+    out.append(f"The backend test suite reports **1,714 backend tests and 111 mobile tests passing** as of December 25, 2026, run with `XRPL_WS_URL=wss://testnet.xrpl-labs.com RUN_LIVE_TESTNET=1 npm test`, including live XRP Ledger Testnet checks. That shows the mechanics work on Testnet. It is not a security audit, a legal opinion, or Mainnet certification.\n")
     out.append("This page invents no customers, partners, traction, or legal conclusions. If an answer here ever differs from the [white paper](" + WP_MD + ") or the [Mainnet readiness checklist](MAINNET_READINESS.md), those documents and the live readiness API control, and this page will be corrected.\n")
     out.append("Questions or corrections: [VeriChar@proton.me](mailto:VeriChar@proton.me) · [@vericharonchain](https://x.com/vericharonchain) · [verichar.net](https://verichar.net)\n")
     return "\n".join(out)
@@ -318,7 +318,7 @@ def build_html():
 {chr(10).join(cards)}
 
 <h2 id="evidence">The evidence behind this page</h2>
-<p>The backend test suite reports <b>1,639 backend tests and 111 mobile tests passing</b> as of December 20, 2026, including live XRP Ledger Testnet checks. That shows the mechanics work on Testnet. It is not a security audit, a legal opinion, or Mainnet certification. This page invents no customers, partners, traction, or legal conclusions. If an answer here ever differs from the <a href="/verichar-whitepaper.html">white paper</a> or the live <a href="https://api.verichar.net/v1/mainnet/readiness" rel="noopener noreferrer">Mainnet readiness API</a>, those control, and this page will be corrected.</p>
+<p>The backend test suite reports <b>1,714 backend tests and 111 mobile tests passing</b> as of December 25, 2026, including live XRP Ledger Testnet checks. That shows the mechanics work on Testnet. It is not a security audit, a legal opinion, or Mainnet certification. This page invents no customers, partners, traction, or legal conclusions. If an answer here ever differs from the <a href="/verichar-whitepaper.html">white paper</a> or the live <a href="https://api.verichar.net/v1/mainnet/readiness" rel="noopener noreferrer">Mainnet readiness API</a>, those control, and this page will be corrected.</p>
 <p><a class="cta" href="/verichar-whitepaper.html">Read the white paper</a><a class="cta" href="/MAINNET_READINESS.md">See the readiness checklist</a></p>
 <p>Questions or corrections: <a href="mailto:VeriChar@proton.me">VeriChar@proton.me</a> · <a href="https://x.com/vericharonchain" rel="noopener noreferrer">@vericharonchain</a>. Also available as <a href="/HURDLES_AND_ANSWERS.md">Markdown</a>.</p>
 </main>
