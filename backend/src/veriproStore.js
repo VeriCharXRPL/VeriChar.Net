@@ -10,6 +10,7 @@
  * charity_needs rows. Real USD dollar amounts are stored directly on each job.
  */
 
+const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
 
@@ -176,7 +177,7 @@ function createMemoryVeriProStore() {
     },
 
     async ensureAnchorApplication(member, nowMs = Date.now()) {
-      const anchorId = member.applicationId || ('vp_app_' + member.id);
+      const anchorId = member.applicationId || randomUUID();
       const sealed = sealAnchorPrivateData(member);
       const anchor = {
         id: anchorId,
@@ -265,6 +266,22 @@ function createMemoryVeriProStore() {
         acceptedProId: proMemberId,
         jobStatus: 'accepted',
         acceptedAt: ts,
+        updatedAt: ts,
+      };
+      jobs.set(needId, next);
+      return clone(next);
+    },
+
+    async releaseAcceptance(needId, proMemberId, nowMs = Date.now()) {
+      const job = jobs.get(needId);
+      if (!job) return null;
+      if (job.jobStatus !== 'accepted' || job.acceptedProId !== proMemberId) return clone(job);
+      const ts = iso(nowMs);
+      const next = {
+        ...job,
+        acceptedProId: null,
+        jobStatus: 'open',
+        acceptedAt: null,
         updatedAt: ts,
       };
       jobs.set(needId, next);
@@ -439,42 +456,60 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
     },
 
     async ensureAnchorApplication(member, nowMs = Date.now()) {
-      const anchorId = member.applicationId || ('vp_app_' + member.id);
-      const existing = await db().query(
-        'SELECT id, kind, status, private_data, private_nonce, private_auth_tag FROM applications WHERE id = $1',
-        [anchorId],
-      );
       const ts = new Date(nowMs);
-      if (existing.rows.length === 0) {
-        const sealed = sealAnchorPrivateData(member);
-        await db().query(
-          `INSERT INTO applications (
-             id, kind, status, submitted_at, reviewed_at, reviewed_by,
-             private_data, private_nonce, private_auth_tag
-           ) VALUES ($1, 'veripro_member', 'verified', $2, $2, $3, $4, $5, $6)`,
-          [
-            anchorId,
-            ts,
-            member.verifiedBy || 'veripro_reviewer',
-            sealed.data,
-            sealed.nonce,
-            sealed.authTag,
-          ],
+      if (member.applicationId) {
+        // Anchors written before private_data was sealed hold empty bytes; re-seal those so the
+        // shared donor path can read the member's linked wallet.
+        const existing = await db().query(
+          'SELECT id, kind, status, private_data, private_nonce, private_auth_tag FROM applications WHERE id = $1',
+          [member.applicationId],
         );
-      } else if (existing.rows[0].kind === 'veripro_member' && !anchorWalletReadable(existing.rows[0], member)) {
-        const sealed = sealAnchorPrivateData(member);
-        await db().query(
-          `UPDATE applications
-              SET private_data = $2, private_nonce = $3, private_auth_tag = $4
-            WHERE id = $1`,
-          [anchorId, sealed.data, sealed.nonce, sealed.authTag],
-        );
+        if (existing.rows[0] && existing.rows[0].kind === 'veripro_member' && !anchorWalletReadable(existing.rows[0], member)) {
+          const resealed = sealAnchorPrivateData(member);
+          await db().query(
+            `UPDATE applications
+                SET private_data = $2, private_nonce = $3, private_auth_tag = $4, updated_at = $5
+              WHERE id = $1`,
+            [member.applicationId, resealed.data, resealed.nonce, resealed.authTag, ts],
+          );
+        }
+        return member.applicationId;
       }
-      if (member.applicationId !== anchorId) {
-        await db().query(
-          'UPDATE veripro_members SET application_id = $2, updated_at = $3 WHERE id = $1',
-          [member.id, anchorId, ts],
-        );
+      // applications.id is UUID. Mirror verinowStore: insert a real UUID and the actual
+      // applications columns, including NOT NULL public_name. public_listing stays FALSE
+      // so VeriPro members never appear in the general charity public directory.
+      const anchorId = randomUUID();
+      const sealed = sealAnchorPrivateData(member);
+      await db().query(
+        `INSERT INTO applications (
+           id, kind, public_name, public_summary, xrpl_account, public_listing,
+           status, private_data, private_nonce, private_auth_tag, created_at, updated_at
+         ) VALUES ($1, 'veripro_member', $2, $3, $4, FALSE, 'verified', $5, $6, $7, $8, $8)`,
+        [
+          anchorId,
+          member.organizationName,
+          'VeriPro verified member (' + member.jurisdiction + ')',
+          member.xrplAddress,
+          sealed.data,
+          sealed.nonce,
+          sealed.authTag,
+          ts,
+        ],
+      );
+      const linked = await db().query(
+        `UPDATE veripro_members
+            SET application_id = $2, updated_at = $3
+          WHERE id = $1 AND application_id IS NULL
+          RETURNING application_id`,
+        [member.id, anchorId, ts],
+      );
+      if (linked.rows[0]) return linked.rows[0].application_id;
+      // Another request linked an anchor first. Keep that one and drop the unused row.
+      const current = await db().query('SELECT application_id FROM veripro_members WHERE id = $1', [member.id]);
+      const kept = current.rows[0] && current.rows[0].application_id;
+      if (kept && kept !== anchorId) {
+        await db().query("DELETE FROM applications WHERE id = $1 AND kind = 'veripro_member'", [anchorId]);
+        return kept;
       }
       return anchorId;
     },
@@ -571,6 +606,24 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       const existing = await this.getJob(needId);
       if (!existing) return null;
       return { conflict: 'job_already_accepted', jobStatus: existing.jobStatus, acceptedProId: existing.acceptedProId };
+    },
+
+    async releaseAcceptance(needId, proMemberId, nowMs = Date.now()) {
+      const ts = new Date(nowMs);
+      const res = await db().query(
+        `UPDATE veripro_jobs
+            SET accepted_pro_id = NULL,
+                job_status = 'open',
+                accepted_at = NULL,
+                updated_at = $3
+          WHERE need_id = $1
+            AND accepted_pro_id = $2
+            AND job_status = 'accepted'
+          RETURNING *`,
+        [needId, proMemberId, ts],
+      );
+      if (res.rows[0]) return jobFromRow(res.rows[0]);
+      return this.getJob(needId);
     },
 
     async updateJobStatus(needId, jobStatus, nowMs = Date.now()) {

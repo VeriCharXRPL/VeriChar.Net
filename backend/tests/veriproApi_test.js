@@ -400,3 +400,123 @@ describe('VeriPro member verification, Xaman sign-in, job posting, acceptance, a
     }
   });
 });
+
+describe('VeriPro accept binds the pro wallet without wiping the shared need', () => {
+  async function postOpenJob(srv, clientToken, posterMemberId) {
+    const expiresAt = new Date(Date.now() + 14 * 86_400_000).toISOString();
+    const postRes = await req(srv.base, 'POST', '/v1/veripro/jobs', {
+      sessionToken: clientToken,
+      body: {
+        posterMemberId,
+        tradeCategory: 'electrical',
+        sourceWing: 'veripro',
+        jobTitle: 'Main breaker panel replacement',
+        jurisdiction: 'Cook County, IL',
+        scopeSummary: 'Replace 200A main panel and certify circuits for shelter kitchen.',
+        amountUsd: 1850.5,
+        unitPriceXrp: 925.25,
+        quantity: 1,
+        listingExpiresAt: expiresAt,
+        cancelAfterDays: 14,
+      },
+    });
+    assert.equal(postRes.status, 201, JSON.stringify(postRes.body));
+    return postRes.body.job;
+  }
+
+  it('keeps every existing need field when the pro accepts, and blocks escrow if vendorAddress is not the pro wallet', async () => {
+    const srv = await startServer();
+    try {
+      const client = await registerAndVerifyMember(srv.base, {
+        memberRole: 'client',
+        organizationName: 'Prairie Shelter Facilities',
+        contactEmail: 'ops@prairieshelter.example',
+      });
+      const pro = await registerAndVerifyMember(srv.base, {
+        memberRole: 'tradesperson',
+        organizationName: 'Heartland Electrical Services',
+        contactEmail: 'jobs@heartlandelectric.example',
+      });
+      const clientSign = await xamanSignIn(srv.base, srv.xamanClient, client.wallet);
+      const proSign = await xamanSignIn(srv.base, srv.xamanClient, pro.wallet);
+      const job = await postOpenJob(srv, clientSign.body.session.token, client.member.id);
+      const before = await srv.stores.portalStore.getNeed(job.needId);
+      assert.equal(before.vendorAddress, client.wallet.classicAddress);
+
+      const acceptRes = await req(srv.base, 'POST', '/v1/veripro/jobs/' + job.needId + '/accept', {
+        sessionToken: proSign.body.session.token,
+        body: {},
+      });
+      assert.equal(acceptRes.status, 200, JSON.stringify(acceptRes.body));
+      const after = await srv.stores.portalStore.getNeed(job.needId);
+      assert.equal(after.vendorAddress, pro.wallet.classicAddress);
+      assert.equal(after.vendorName, 'Heartland Electrical Services');
+      for (const key of [
+        'item', 'quantity', 'unitPriceDrops', 'totalDrops', 'amountUsdCents', 'currency',
+        'description', 'listingExpiresAt', 'cancelAfterDays', 'shippingTier', 'shippingCutoffSeconds',
+        'destinationTag', 'applicationId', 'status',
+      ]) {
+        assert.equal(after[key], before[key], key + ' must be preserved on accept');
+      }
+      assert.equal(after.item, 'Main breaker panel replacement');
+
+      // Simulate a bind that left the poster's wallet on the shared need.
+      await srv.stores.portalStore.updateNeed(
+        job.needId,
+        after.applicationId,
+        { vendorAddress: client.wallet.classicAddress },
+        { account: pro.wallet.classicAddress, method: 'wallet' },
+        Date.now(),
+        { statuses: ['open'] },
+      );
+      const mismatched = await srv.stores.portalStore.getNeed(job.needId);
+      assert.equal(mismatched.vendorAddress, client.wallet.classicAddress);
+      const blocked = await req(srv.base, 'POST', '/v1/donor/needs/' + job.needId + '/gifts', {
+        body: { condition: 'A0258020' + '33'.repeat(32) + '810120' },
+      });
+      assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+      assert.equal(blocked.body.error, 'vendor_wallet_mismatch');
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('rolls acceptance back when the vendor-bind update fails', async () => {
+    const portalStore = createMemoryCharityPortalStore();
+    const originalUpdate = portalStore.updateNeed.bind(portalStore);
+    portalStore.updateNeed = async () => {
+      throw new Error('simulated postgres bind failure');
+    };
+    const srv = await startServer({ portalStore });
+    try {
+      const client = await registerAndVerifyMember(srv.base, {
+        memberRole: 'client',
+        organizationName: 'Prairie Shelter Facilities',
+        contactEmail: 'ops2@prairieshelter.example',
+      });
+      const pro = await registerAndVerifyMember(srv.base, {
+        memberRole: 'tradesperson',
+        organizationName: 'Heartland Electrical Services',
+        contactEmail: 'jobs2@heartlandelectric.example',
+      });
+      const clientSign = await xamanSignIn(srv.base, srv.xamanClient, client.wallet);
+      const proSign = await xamanSignIn(srv.base, srv.xamanClient, pro.wallet);
+      const job = await postOpenJob(srv, clientSign.body.session.token, client.member.id);
+      const acceptRes = await req(srv.base, 'POST', '/v1/veripro/jobs/' + job.needId + '/accept', {
+        sessionToken: proSign.body.session.token,
+        body: {},
+      });
+      assert.equal(acceptRes.status, 409, JSON.stringify(acceptRes.body));
+      assert.equal(acceptRes.body.error, 'vendor_bind_failed');
+      const storedJob = await srv.stores.veriproStore.getJob(job.needId);
+      assert.equal(storedJob.acceptedProId, null);
+      assert.equal(storedJob.jobStatus, 'open');
+      const storedNeed = await portalStore.getNeed(job.needId);
+      assert.equal(storedNeed.vendorAddress, client.wallet.classicAddress);
+      assert.equal(storedNeed.item, 'Main breaker panel replacement');
+      portalStore.updateNeed = originalUpdate;
+    } finally {
+      await srv.close();
+    }
+  });
+});

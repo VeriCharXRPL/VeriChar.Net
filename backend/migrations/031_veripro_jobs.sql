@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS veripro_members (
     )),
   jurisdiction             TEXT NOT NULL,
   xrpl_address             TEXT NOT NULL UNIQUE,
-  application_id           TEXT REFERENCES applications(id) ON DELETE SET NULL,
+  application_id           UUID REFERENCES applications(id) ON DELETE SET NULL,
   status                   TEXT NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending', 'verified', 'rejected', 'suspended')),
 
@@ -70,7 +70,7 @@ CREATE INDEX IF NOT EXISTS veripro_members_trade_idx
 -- zero-custody XRPL conditional escrow, proof-of-delivery, and rollover engine.
 -- Stores the real USD dollar amount directly on each job (amount_usd).
 CREATE TABLE IF NOT EXISTS veripro_jobs (
-  need_id                  TEXT PRIMARY KEY REFERENCES charity_needs(id) ON DELETE CASCADE,
+  need_id                  UUID PRIMARY KEY REFERENCES charity_needs(id) ON DELETE CASCADE,
   poster_member_id         TEXT NOT NULL REFERENCES veripro_members(id) ON DELETE RESTRICT,
   accepted_pro_id          TEXT REFERENCES veripro_members(id) ON DELETE SET NULL,
   source_wing              TEXT NOT NULL DEFAULT 'veripro'

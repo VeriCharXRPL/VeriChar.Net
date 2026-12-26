@@ -277,6 +277,21 @@ function createVeriProRoutes({
       });
       return true;
     }
+    // EscrowCreate must lock funds to the accepted pro's wallet, not the poster's.
+    // If acceptance was recorded but the shared need was not bound to that wallet, fail closed.
+    if (requireAccepted && job.acceptedProId) {
+      const [need, pro] = await Promise.all([
+        portalStore.getNeed(needId),
+        veriproStore.getMember(job.acceptedProId),
+      ]);
+      if (!need || !pro || need.vendorAddress !== pro.xrplAddress) {
+        err(response, 409, 'vendor_wallet_mismatch', {
+          needId,
+          reason: 'EscrowCreate stays blocked until the shared need is bound to the XRPL wallet of the accepted professional.',
+        });
+        return true;
+      }
+    }
     return false;
   }
 
@@ -1142,19 +1157,52 @@ function createVeriProRoutes({
 
     // Bind the verified pro's XRPL wallet directly onto the shared charity_needs row
     // so EscrowCreate locks funds directly to the pro's wallet (zero custody).
-    const updatedNeed = await portalStore.updateNeed(
-      needId,
-      need.applicationId,
-      { vendorName: pro.organizationName, vendorAddress: pro.xrplAddress },
-      actor,
-      nowMs,
-      { statuses: ['open'] },
-    );
+    // Postgres updateNeed writes every editable column, so pass the full existing need
+    // and change only the vendor name and wallet. Omitting columns would NULL them.
+    let updatedNeed = null;
+    let bindFailed = false;
+    try {
+      updatedNeed = await portalStore.updateNeed(
+        needId,
+        need.applicationId,
+        {
+          item: need.item,
+          quantity: need.quantity,
+          unitPriceDrops: need.unitPriceDrops,
+          totalDrops: need.totalDrops,
+          amountUsdCents: need.amountUsdCents,
+          currency: need.currency,
+          vendorName: pro.organizationName,
+          vendorAddress: pro.xrplAddress,
+          description: need.description,
+          listingExpiresAt: need.listingExpiresAt,
+          cancelAfterDays: need.cancelAfterDays,
+          shippingTier: need.shippingTier,
+          shippingCutoffSeconds: need.shippingCutoffSeconds,
+        },
+        actor,
+        nowMs,
+        { statuses: ['open'] },
+      );
+      bindFailed = !updatedNeed || updatedNeed.conflict || updatedNeed.vendorAddress !== pro.xrplAddress;
+    } catch {
+      bindFailed = true;
+    }
+    if (bindFailed) {
+      // Do not leave acceptedProId persisted while vendorAddress still points at the poster.
+      if (typeof veriproStore.releaseAcceptance === 'function') {
+        await veriproStore.releaseAcceptance(needId, pro.id, nowMs);
+      }
+      return err(response, 409, 'vendor_bind_failed', {
+        needId,
+        reason: 'The XRPL wallet of the accepted professional could not be bound to this job. Acceptance was rolled back.',
+      });
+    }
 
     const poster = await veriproStore.getMember(job.posterMemberId);
     return sendJson(response, 200, {
       network,
-      job: await jobView(accepted, (updatedNeed && !updatedNeed.conflict) ? updatedNeed : need, poster, pro, nowMs),
+      job: await jobView(accepted, updatedNeed, poster, pro, nowMs),
     });
   }
 
