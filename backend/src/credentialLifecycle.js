@@ -340,7 +340,7 @@ function assertCancelAfterWithinCredentialExpiration({
       const remainingSeconds = Math.max(0, credentialExpiration - nowRipple);
       const requiredSeconds = shipmentCutoffSeconds + minFulfillmentWindowSeconds + bufferSeconds;
       const err = new Error(
-        `recipient XLS-70 credential remaining window (${remainingSeconds}s) is shorter than the required ${requiredSeconds}s (72h shipment cutoff + 24h fulfillment window + 24h credential buffer)`
+        `recipient XLS-70 credential remaining window (${remainingSeconds}s) is shorter than the required ${requiredSeconds}s (${Math.round(shipmentCutoffSeconds / 3600)}h shipment cutoff + ${Math.round(minFulfillmentWindowSeconds / 3600)}h fulfillment window + ${Math.round(bufferSeconds / 3600)}h credential buffer)`
       );
       err.code = 'credential_window_too_short';
       err.remainingSeconds = remainingSeconds;
@@ -368,7 +368,7 @@ function assertCancelAfterWithinCredentialExpiration({
     const remainingSeconds = Math.max(0, cancelAfter - nowRipple);
     const requiredSeconds = shipmentCutoffSeconds + minFulfillmentWindowSeconds;
     const err = new Error(
-      `CancelAfter (${cancelAfter}) leaves only ${remainingSeconds}s, below the minimum shippable window of ${requiredSeconds}s (72h shipment cutoff + 24h fulfillment window)`
+      `CancelAfter (${cancelAfter}) leaves only ${remainingSeconds}s, below the minimum shippable window of ${requiredSeconds}s (${Math.round(shipmentCutoffSeconds / 3600)}h shipment cutoff + ${Math.round(minFulfillmentWindowSeconds / 3600)}h fulfillment window)`
     );
     err.code = 'cancel_after_within_shipment_cutoff';
     err.cancelAfter = cancelAfter;

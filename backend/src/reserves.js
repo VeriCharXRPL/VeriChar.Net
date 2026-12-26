@@ -155,6 +155,14 @@ async function fundReserves(client, sourceWallet, destinationAddress, amountDrop
 
 const DEFAULT_ESCROW_CREATE_FEE_DROPS = '12';
 
+/** Format a drops amount as XRP for plain-language text (200000 -> "0.2 XRP"). */
+function formatXrpFromDrops(drops) {
+  const value = BigInt(drops);
+  const whole = value / 1000000n;
+  const frac = (value % 1000000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return frac ? `${whole}.${frac} XRP` : `${whole} XRP`;
+}
+
 /**
  * Pure preflight check for a donor wallet about to create an escrow:
  * compares current liquid balance against base reserve + (ownerCount + extraOwners) * ownerReserve
@@ -199,7 +207,7 @@ function evaluateDonorReservePreflight({
     ownerReserveDrops: String(ownerReserveDrops),
     warning: sufficient
       ? null
-      : 'Your wallet balance may be too low to cover this gift, the escrow owner reserve (0.2 XRP), your base reserve, and the network fee.',
+      : `Your wallet balance may be too low to cover this gift, the escrow owner reserve (${formatXrpFromDrops(ownerReserveDrops)}), your base reserve, and the network fee.`,
   };
 }
 

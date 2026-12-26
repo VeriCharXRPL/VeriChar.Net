@@ -268,7 +268,9 @@ function assertNoOpAccountSet(tx) {
   if (tx.TransactionType !== 'AccountSet') bad('not an AccountSet');
   const options = ACCOUNT_SET_OPTION_FIELDS.filter((k) => tx[k] !== undefined);
   if (options.length) bad('an anchor AccountSet must not set ' + options.join(', '));
-  if (tx.Flags !== undefined && tx.Flags !== 0 && tx.Flags !== TF_FULLY_CANONICAL_SIG) {
+  // Unsigned 32-bit mask: tfFullyCanonicalSig (0x80000000) is the only flag an anchor may carry,
+  // whether a client reports it as 2147483648 or as the signed value -2147483648.
+  if (tx.Flags !== undefined && (((tx.Flags >>> 0) & ~TF_FULLY_CANONICAL_SIG) >>> 0) !== 0) {
     bad('an anchor AccountSet must not set Flags');
   }
   return true;

@@ -1075,7 +1075,7 @@ function createDonorRoutes({
       try {
         const created = await xamanClient.createPayload(gifts.xamanTxPayloadBody(built.unsignedTx, {
           returnUrl: returnUrl({ gift: started.id }),
-          instruction: `Extend gift escrow for ${need.quantity} × ${need.item} (XRPL Testnet). Replacement escrow for ${need.vendorName}, tag ${need.destinationTag}.`.slice(0, 280),
+          instruction: `Replace gift escrow (later CancelAfter; temp 2x lockup until original expires) for ${need.quantity} × ${need.item} (XRPL Testnet). Replacement escrow for ${need.vendorName}, tag ${need.destinationTag}.`.slice(0, 280),
           kind: 'donor_escrow_rollover',
         }));
         await donorStore.setPayload(started.id, created.uuid);
@@ -1110,7 +1110,17 @@ function createDonorRoutes({
         need: view ? { id: view.id, amountUsd: view.amountUsd, totalXrp: view.totalXrp, currency: view.currency } : null,
       });
     }
-    return sendJson(response, 200, { network: NETWORK, serverNowRipple: xrpl.unixTimeToRippleTime(nowMs), vendor, gifts });
+    let ledgerFee = null;
+    if (ledger && typeof ledger.readFee === 'function') {
+      try { ledgerFee = await ledger.readFee(); } catch { ledgerFee = null; }
+    }
+    return sendJson(response, 200, {
+      network: NETWORK,
+      serverNowRipple: xrpl.unixTimeToRippleTime(nowMs),
+      vendor,
+      gifts,
+      ...(ledgerFee ? { ledgerFee } : {}),
+    });
   }
 
   return async function handleDonor(request, response, url) {

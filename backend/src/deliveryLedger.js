@@ -243,6 +243,15 @@ async function validatedLedgerIndex(client) {
  * Bundle the lookups behind one object so the API can be tested with a fake.
  * openClient: async () => connected xrpl.Client (Testnet only; client.js enforces it).
  */
+async function readFeeDrops(client) {
+  const response = await client.request({ command: 'fee' });
+  const drops = (response.result && response.result.drops) || {};
+  const base = String(drops.base_fee ?? '');
+  const open = String(drops.open_ledger_fee ?? '');
+  if (!/^\d+$/.test(base) || base === '0') return null;
+  return { base_fee: base, open_ledger_fee: /^\d+$/.test(open) && open !== '0' ? open : base };
+}
+
 function createDeliveryLedger({ openClient }) {
   async function withClient(fn) {
     const client = await openClient();
@@ -266,6 +275,9 @@ function createDeliveryLedger({ openClient }) {
     // The release gate's own reader (vendorVerification.fetchEscrowFacts), for confirmation.
     escrowFacts: (q) => withClient((c) => fetchEscrowFacts(c, q)),
     checkDonorReserve: (q) => withClient((c) => checkDonorEscrowReserve(c, q)),
+    // Live fee drops (base_fee, open_ledger_fee) so the vendor page can floor EscrowFinish
+    // at the current reference fee instead of a hardcoded 10 drops.
+    readFee: () => withClient((c) => readFeeDrops(c)),
   };
 }
 

@@ -625,4 +625,146 @@ describe('Audit polish bundle (96 -> 100)', () => {
       assert.ok(scopeDoc.includes('outside the live Plan v8 zero-custody release path'));
     });
   });
+
+  describe('13. XRPL audit catches: canonical-sig mask, tier hours, fee floor, rollover wording, reserve text, FinishAfter', () => {
+    it('masks tfFullyCanonicalSig as an unsigned 32-bit flag and rejects any other flag bit', async () => {
+      const account = xrpl.Wallet.generate().classicAddress;
+      const memo = oracleMemo.buildOracleMemo({
+        event: 'oracle-rules',
+        rules: '1.0.0',
+        rulesHash: 'a'.repeat(64),
+        code: 'b'.repeat(40),
+      });
+      const tx = { TransactionType: 'AccountSet', Account: account, Memos: [memo] };
+      assert.equal(oracleMemo.assertNoOpAccountSet(tx), true);
+      assert.equal(oracleMemo.assertNoOpAccountSet({ ...tx, Flags: 0 }), true);
+      assert.equal(oracleMemo.assertNoOpAccountSet({ ...tx, Flags: 0x80000000 }), true);
+      assert.equal(oracleMemo.assertNoOpAccountSet({ ...tx, Flags: 2147483648 }), true);
+      // Signed 32-bit view of the same bit must still be accepted.
+      assert.equal(oracleMemo.assertNoOpAccountSet({ ...tx, Flags: -2147483648 }), true);
+      for (const flags of [1, 0x00010000, 0x80000001, 2147483649, -2147483647]) {
+        assert.throws(() => oracleMemo.assertNoOpAccountSet({ ...tx, Flags: flags }), /must not set Flags/, String(flags));
+      }
+      const signedView = { ...tx, Flags: -2147483648 };
+      const fakeClient = {
+        request: async () => ({
+          result: { validated: true, meta: { TransactionResult: 'tesSUCCESS' }, tx_json: signedView, hash: 'E'.repeat(64) },
+        }),
+      };
+      const ok = await oracleMemo.fetchAndVerifyOracleMemo(fakeClient, 'E'.repeat(64), { event: 'oracle-rules' }, { expectedAccount: account });
+      assert.equal(ok.valid, true);
+      const otherBit = {
+        request: async () => ({
+          result: { validated: true, meta: { TransactionResult: 'tesSUCCESS' }, tx_json: { ...tx, Flags: 0x80000001 }, hash: 'E'.repeat(64) },
+        }),
+      };
+      const bad = await oracleMemo.fetchAndVerifyOracleMemo(otherBit, 'E'.repeat(64), { event: 'oracle-rules' });
+      assert.equal(bad.valid, false);
+      assert.ok(bad.reasons.includes('anchor_changes_account_settings'));
+    });
+
+    it('names the real shipping-tier hours in credential and shippable-window errors', () => {
+      const { assertCancelAfterWithinCredentialExpiration } = require('../src/credentialLifecycle');
+      const nowRipple = 800000000;
+      const tiers = [
+        { cutoff: 24 * 3600, hours: 24 },
+        { cutoff: 72 * 3600, hours: 72 },
+        { cutoff: 168 * 3600, hours: 168 },
+        { cutoff: 336 * 3600, hours: 336 },
+      ];
+      for (const tier of tiers) {
+        assert.throws(() => assertCancelAfterWithinCredentialExpiration({
+          cancelAfter: nowRipple + tier.cutoff,
+          nowRipple,
+          shipmentCutoffSeconds: tier.cutoff,
+          enforceMinShippableWindow: true,
+        }), (e) => e.code === 'cancel_after_within_shipment_cutoff'
+          && e.message.includes(`(${tier.hours}h shipment cutoff + 24h fulfillment window)`));
+        assert.throws(() => assertCancelAfterWithinCredentialExpiration({
+          cancelAfter: nowRipple + tier.cutoff + 24 * 3600,
+          credentialExpiration: nowRipple + tier.cutoff + 24 * 3600,
+          nowRipple,
+          shipmentCutoffSeconds: tier.cutoff,
+          enforceMinShippableWindow: true,
+        }), (e) => e.code === 'credential_window_too_short'
+          && e.message.includes(`(${tier.hours}h shipment cutoff + 24h fulfillment window + 24h credential buffer)`));
+      }
+    });
+
+    it('scales the vendor EscrowFinish fee floor with live base_fee and open_ledger_fee, falling back to 10 drops', () => {
+      const html = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'vendor.html'), 'utf8');
+      assert.match(html, /const baseFee = feeDrops\(liveFee && \(liveFee\.base_fee \?\? liveFee\.baseFee\)\) \?\? 10;/);
+      assert.match(html, /const openLedgerFee = feeDrops\(liveFee && \(liveFee\.open_ledger_fee \?\? liveFee\.openLedgerFee\)\) \?\? 0;/);
+      assert.match(html, /const minFee = Math\.max\(openLedgerFee, baseFee \* \(33 \+ Math\.floor\(fulfillment\.length \/ 2 \/ 16\)\)\);/);
+      assert.doesNotMatch(html, /const minFee = 10 \* \(33 \+ Math\.floor\(fulfillment\.length \/ 2 \/ 16\)\);/);
+      const donor = fs.readFileSync(path.join(__dirname, '..', 'src', 'donorApi.js'), 'utf8');
+      assert.match(donor, /ledgerFee/);
+    });
+
+    it('words the Xaman rollover instruction as a replacement escrow, not an extension', () => {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'donorApi.js'), 'utf8');
+      assert.match(src, /Replace gift escrow \(later CancelAfter; temp 2x lockup until original expires\)/);
+      assert.doesNotMatch(src, /Extend gift escrow/);
+    });
+
+    it('formats the owner reserve in the low-balance warning from the live ownerReserveDrops', () => {
+      const { evaluateDonorReservePreflight } = require('../src/reserves');
+      const lowDefault = evaluateDonorReservePreflight({
+        balanceDrops: '1',
+        ownerCount: 0,
+        baseReserveDrops: '1000000',
+        ownerReserveDrops: '200000',
+        escrowAmountDrops: '5000000',
+      });
+      assert.equal(lowDefault.sufficient, false);
+      assert.match(lowDefault.warning, /owner reserve \(0\.2 XRP\)/);
+      const lowChanged = evaluateDonorReservePreflight({
+        balanceDrops: '1',
+        ownerCount: 0,
+        baseReserveDrops: '1000000',
+        ownerReserveDrops: '500000',
+        escrowAmountDrops: '5000000',
+      });
+      assert.equal(lowChanged.sufficient, false);
+      assert.match(lowChanged.warning, /owner reserve \(0\.5 XRP\)/);
+      assert.doesNotMatch(lowChanged.warning, /0\.2 XRP/);
+    });
+
+    it('refuses a standalone EscrowFinish before FinishAfter without submitting', async () => {
+      const { releaseFromPackage } = require('../src/releaseEscrow');
+      const { generateConditionPair } = require('../src/condition');
+      const { buildAuditMemo } = require('../src/auditMemo');
+      const { createFakeLedger } = require('./helpers/deliveryApiSuite');
+      const { createFakeXrplClient } = require('./helpers/fakeXrplClient');
+      const pair = generateConditionPair();
+      const fulfillment = pair.fulfillment;
+      const condition = pair.condition;
+      const ledger = createFakeLedger();
+      const donor = xrpl.Wallet.generate();
+      const vendor = xrpl.Wallet.generate();
+      const now = xrpl.unixTimeToRippleTime(Date.now());
+      const finishAfter = now + 600;
+      const cancelAfter = now + 7200;
+      ledger.add({
+        owner: donor.classicAddress, sequence: 4, destination: vendor.classicAddress, destinationTag: 12,
+        amount: '5000000', condition, cancelAfter, finishAfter,
+      });
+      const memo = buildAuditMemo({ event: 'vendor-pod-verified', data: { bundle: 'x' }, codeHash: 'c'.repeat(40) });
+      const releasePackage = {
+        version: 1, network: 'testnet', need_id: '3f1c1a52-6b7e-4c1d-9a51-0d2b6f7e8a90',
+        escrow: { owner: donor.classicAddress, sequence: 4, condition, destination: vendor.classicAddress, destination_tag: 12, amount_drops: '5000000', cancel_after: cancelAfter },
+        unsigned_escrow_finish: { TransactionType: 'EscrowFinish', Owner: donor.classicAddress, OfferSequence: 4, Condition: condition, Memos: [memo] },
+      };
+      const early = createFakeXrplClient(ledger, { closeTime: () => finishAfter - 1 });
+      await assert.rejects(
+        releaseFromPackage({ client: early, wallet: vendor, releasePackage: structuredClone(releasePackage), fulfillment }),
+        /FinishAfter time has not arrived/,
+      );
+      assert.equal(early.submitted.length, 0);
+      const ready = createFakeXrplClient(ledger, { closeTime: () => finishAfter });
+      const out = await releaseFromPackage({ client: ready, wallet: vendor, releasePackage: structuredClone(releasePackage), fulfillment });
+      assert.equal(out.result, 'tesSUCCESS');
+      assert.equal(ready.submitted.length, 1);
+    });
+  });
 });

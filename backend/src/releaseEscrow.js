@@ -111,6 +111,12 @@ async function releaseFromPackage({ client, wallet, releasePackage, fulfillment,
   if (Number.isInteger(facts.cancel_after) && ledger.result.ledger.close_time >= facts.cancel_after) {
     throw new Error('the refund window is open; EscrowFinish cannot be submitted');
   }
+  // EscrowFinish fails with tecNO_PERMISSION before FinishAfter
+  // (https://xrpl.org/docs/references/protocol/transactions/types/escrowfinish), and the fee is
+  // still charged. Refuse early, before signing, the same way the CancelAfter guard does.
+  if (Number.isInteger(facts.finish_after) && ledger.result.ledger.close_time < facts.finish_after) {
+    throw new Error('the escrow FinishAfter time has not arrived; EscrowFinish cannot be submitted yet');
+  }
   const fee = await client.request({ command: 'fee' });
   const minFee = escrowFinishFeeDrops(fulfillment, fee.result.drops.base_fee);
   const tx = {
