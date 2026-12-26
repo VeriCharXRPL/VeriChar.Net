@@ -128,3 +128,23 @@ describe('route level: charity portal start and account sign-in challenge', () =
     assert.equal(r.body.error, 'unknown_field');
   });
 });
+
+describe('standalone VeriPro app return link', () => {
+  it('client:"veripro-mobile" builds veripro://xaman/return and client:"mobile" still builds verichar://xaman/return', () => {
+    const web = 'https://verichar.net/vendor?sign=' + UUID;
+    for (const k of m.KINDS) {
+      assert.equal(m.xamanReturnUrl({ client: 'veripro-mobile' }, k, UUID, web), 'veripro://xaman/return?k=' + k + '&r=' + UUID.toLowerCase());
+      assert.equal(m.xamanReturnUrl({ client: 'mobile' }, k, UUID, web), 'verichar://xaman/return?k=' + k + '&r=' + UUID.toLowerCase());
+    }
+    assert.equal(m.VERIPRO_SCHEME, 'veripro');
+    assert.equal(m.xamanReturnUrl({ client: 'veripro' }, 'proof', UUID, web), web);
+    assert.equal(m.xamanReturnUrl({ client: 'Veripro-mobile' }, 'proof', UUID, web), web);
+    assert.equal(m.wantsMobile({ client: 'veripro-mobile' }), false);
+    const hostile = m.xamanReturnUrl({ client: 'veripro-mobile', returnUrl: 'https://evil.example' }, 'proof', UUID, web);
+    assert.ok(!hostile.includes('evil'));
+    assert.equal(m.validClientField({ client: 'veripro-mobile' }), true);
+    assert.equal(m.validClientField({ client: 'mobile' }), true);
+    assert.equal(m.validClientField({ client: 'web' }), false);
+    assert.throws(() => m.mobileReturnUrl('proof', UUID, 'evil'), /invalid_return/);
+  });
+});

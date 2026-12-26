@@ -12,6 +12,8 @@ import type { EscrowView, JobBody, RegisterBody, VeriProJob } from './model.ts';
 
 const U = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const SESSION = /^vcs_[0-9a-f]{64}$/;
+const ACCOUNT = /^vcas_[0-9a-f]{64}$/;
+const PROOF_START = new RegExp('^/v1/deliveries/escrows/' + U + '/proofs$', 'i');
 
 const ALLOW: readonly (readonly [string, RegExp])[] = [
   ['GET', /^\/v1\/veripro\/status$/],
@@ -67,6 +69,8 @@ export interface ClientOptions {
   config: RuntimeConfig;
   fetchImpl?: FetchLike;
   getSessionToken: () => string | null;
+  /** VeriChar account session (vcas_...): passcode + 2-step, sent as X-VeriChar-Account-Session on proof start. */
+  getAccountToken?: () => string | null;
   timeoutMs?: number;
 }
 
@@ -84,6 +88,12 @@ export function createVeriProClient(opts: ClientOptions) {
       const t = opts.getSessionToken();
       if (!t || !SESSION.test(t)) throw new ApiError(401, 'unauthorized');
       headers.authorization = 'Bearer ' + t;
+    }
+    // Proof start: the API spends one fresh step-up per proof from the professional's VeriChar account
+    // session (deliveryApi.js vendorStepUp -> requireFullSession). Same header the companion sends.
+    if (method.toUpperCase() === 'POST' && PROOF_START.test(path)) {
+      const a = opts.getAccountToken ? opts.getAccountToken() : null;
+      if (a && ACCOUNT.test(a)) headers['x-verichar-account-session'] = a;
     }
     const qs = query && Object.keys(query).length ? '?' + new URLSearchParams(query).toString() : '';
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
@@ -124,7 +134,7 @@ export function createVeriProClient(opts: ClientOptions) {
     withdrawJob: async (needId: string) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs/' + needId + '/withdraw', {}, undefined, true)).json,
     escrow: async (needId: string) => (await call<EscrowView>('GET', '/v1/veripro/jobs/' + needId + '/escrow')).json,
     submitProof: async (escrowId: string, p: { evidence: readonly EvidenceCommitment[]; deliveredAt: string; location: LocationBlock }) =>
-      (await call<{ requestId: string; requestSecret: string; xaman: { signUrl: string } | null; expiresAt: string }>('POST', '/v1/deliveries/escrows/' + escrowId + '/proofs', { ...p, client: 'mobile' })).json,
+      (await call<{ requestId: string; requestSecret: string; xaman: { signUrl: string } | null; expiresAt: string }>('POST', '/v1/deliveries/escrows/' + escrowId + '/proofs', { ...p, client: 'veripro-mobile' })).json,
     finishProof: async (requestId: string, requestSecret: string) => {
       const r = await call<{ state?: string; status?: string; proof?: unknown }>('POST', '/v1/deliveries/signatures/' + requestId + '/finish', { requestSecret });
       if (r.status === 202 || r.json?.state === 'pending' || r.json?.status === 'pending') return { pending: true as const };

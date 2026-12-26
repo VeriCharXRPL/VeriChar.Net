@@ -153,3 +153,39 @@ test('VeriPro screens reuse one-tap drop-off capture and stay free of prohibited
   assert.match(app, /VeriProApp/);
   assert.match(app, /productFrom/);
 });
+
+test('VeriPro proof start sends the VeriChar account session header and asks for the veripro:// return', async () => {
+  const calls: { url: string; headers: Record<string, string>; body?: string }[] = [];
+  const fetchImpl: FetchLike = async (url, init) => {
+    calls.push({ url, headers: init.headers, body: init.body });
+    return { status: 201, text: async () => JSON.stringify({ network: 'testnet', requestId: '3f1c2a9e-8b7d-4c6a-9e51-2d4f6a8b0c1d', requestSecret: 's', xaman: null, expiresAt: 'x' }) };
+  };
+  const config = loadRuntimeConfig({ EXPO_PUBLIC_NETWORK: 'testnet', EXPO_PUBLIC_API_BASE_URL: 'https://api.verichar.net', APP_VARIANT: 'preview' });
+  const account = 'vcas_' + 'cd'.repeat(32);
+  const api = createVeriProClient({ config, fetchImpl, getSessionToken: () => null, getAccountToken: () => account });
+  const { buildLocationBlock } = await import('../src/security/proofHash.ts');
+  const loc = buildLocationBlock({ consentAcceptedAt: '2026-12-26T00:00:00Z', gps: { latitude: 41.88, longitude: -87.63, accuracyMeters: 12, capturedAt: '2026-12-26T00:00:00Z' }, photoMetadataSha256: 'ab'.repeat(32) });
+  await api.submitProof('3f1c2a9e-8b7d-4c6a-9e51-2d4f6a8b0c1d', { evidence: [], deliveredAt: '2026-12-26T00:00:00Z', location: loc });
+  const proof = calls.find((c) => c.url.includes('/v1/deliveries/escrows/'));
+  assert.equal(proof?.headers['x-verichar-account-session'], account);
+  assert.equal(proof?.headers.authorization, undefined);
+  assert.equal(JSON.parse(proof!.body!).client, 'veripro-mobile');
+
+  calls.length = 0;
+  const noAccount = createVeriProClient({ config, fetchImpl, getSessionToken: () => null });
+  await noAccount.submitProof('3f1c2a9e-8b7d-4c6a-9e51-2d4f6a8b0c1d', { evidence: [], deliveredAt: '2026-12-26T00:00:00Z', location: loc });
+  assert.equal(calls[0]?.headers['x-verichar-account-session'], undefined);
+});
+
+test('proof sign-in errors map to plain guidance, and veripro:// returns parse like verichar://', async () => {
+  const { VERIPRO_COPY } = await import('../src/veripro/model.ts');
+  for (const code of ['account_security_required', 'account_session_required', 'step_up_required', 'wallet_link_required', 'account_mismatch']) {
+    assert.ok(VERIPRO_COPY[code] && !/something went wrong/i.test(VERIPRO_COPY[code]!), code);
+  }
+  const { parseXamanReturn } = await import('../src/auth/xaman.ts');
+  const id = '3f1c2a9e-8b7d-4c6a-9e51-2d4f6a8b0c1d';
+  assert.deepEqual(parseXamanReturn('veripro://xaman/return?k=link&r=' + id), { kind: 'link', requestId: id });
+  assert.deepEqual(parseXamanReturn('verichar://xaman/return?k=proof&r=' + id), { kind: 'proof', requestId: id });
+  assert.equal(parseXamanReturn('veripro://xaman/return?k=link&r=' + id + '&x=1'), null);
+  assert.equal(parseXamanReturn('evil://xaman/return?k=link&r=' + id), null);
+});

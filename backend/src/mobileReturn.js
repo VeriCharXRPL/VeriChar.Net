@@ -22,23 +22,29 @@
  */
 
 const APP_SCHEME = 'verichar'; // pinned constant, never from a request (bundle net.verichar.companion)
+const VERIPRO_SCHEME = 'veripro'; // pinned constant, never from a request (standalone VeriPro app)
 const KINDS = Object.freeze(['portal', 'account', 'proof', 'decision', 'key', 'link']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function mobileReturnUrl(kind, requestId) {
+function mobileReturnUrl(kind, requestId, scheme = APP_SCHEME) {
   if (!KINDS.includes(kind) || typeof requestId !== 'string' || !UUID_RE.test(requestId)) throw new Error('invalid_return');
-  return APP_SCHEME + '://xaman/return?k=' + kind + '&r=' + requestId.toLowerCase();
+  if (scheme !== APP_SCHEME && scheme !== VERIPRO_SCHEME) throw new Error('invalid_return');
+  return scheme + '://xaman/return?k=' + kind + '&r=' + requestId.toLowerCase();
 }
 
 /** True only for exactly the string 'mobile'. */
 const wantsMobile = (body) => Boolean(body) && typeof body === 'object' && body.client === 'mobile';
 
-/** The return URL for a Xaman payload: the pinned mobile link when asked for, else the unchanged web URL. */
+/** True only for exactly the string 'veripro-mobile' (standalone VeriPro app). */
+const wantsVeriProMobile = (body) => Boolean(body) && typeof body === 'object' && body.client === 'veripro-mobile';
+
+/** The return URL for a Xaman payload: a pinned app link when asked for, else the unchanged web URL. */
 function xamanReturnUrl(body, kind, requestId, webUrl) {
+  if (wantsVeriProMobile(body)) return mobileReturnUrl(kind, requestId, VERIPRO_SCHEME);
   return wantsMobile(body) ? mobileReturnUrl(kind, requestId) : webUrl;
 }
 
 /** Validates the optional flag on routes with a strict field allowlist. */
-const validClientField = (body) => !body || body.client === undefined || body.client === 'mobile';
+const validClientField = (body) => !body || body.client === undefined || body.client === 'mobile' || body.client === 'veripro-mobile';
 
-module.exports = { APP_SCHEME, KINDS, mobileReturnUrl, wantsMobile, xamanReturnUrl, validClientField };
+module.exports = { APP_SCHEME, VERIPRO_SCHEME, KINDS, mobileReturnUrl, wantsMobile, wantsVeriProMobile, xamanReturnUrl, validClientField };

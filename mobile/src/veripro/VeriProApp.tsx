@@ -12,7 +12,7 @@ import { InstrumentSans_500Medium } from '@expo-google-fonts/instrument-sans/500
 import { InstrumentSans_600SemiBold } from '@expo-google-fonts/instrument-sans/600SemiBold';
 import { getRuntimeConfig } from '../config/runtimeConfig.ts';
 import { bootGate, BOOT_COPY, type BootResult } from '../boot/bootGate.ts';
-import type { FetchLike } from '../api/client.ts';
+import { createApiClient, type ApiClient, type FetchLike } from '../api/client.ts';
 import { ApiError } from '../api/client.ts';
 import { setSha256Provider } from '../security/proofHash.ts';
 import { expoSha256 } from '../security/expoSha256.ts';
@@ -27,6 +27,14 @@ import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
 import { TestnetBanner } from '../ui/TestnetBanner.tsx';
 import { theme } from '../ui/theme.ts';
 import { createVeriProClient, type VeriProMember } from './client.ts';
+import { sessions } from '../state/sessions.ts';
+import { linkedAddress, nextStep } from '../auth/signInSteps.ts';
+import { SignerProvider, useSigner } from '../flows/signer.tsx';
+import { linkAccount } from '../flows/linkAccount.ts';
+import { createHardwareSlot } from '../crypto/hardwareSlot.ts';
+import { expoSecureSlotStore } from '../crypto/secureSlotStore.ts';
+import { sha256Hex } from '../security/proofHash.ts';
+import { AccountSignIn } from '../screens/AccountSignIn.tsx';
 import {
   JOB_STATUS_LABEL, MEMBER_ROLES, PUBLIC_RECORD_SOURCES, RECORD_LABEL, ROLE_LABEL, SHIPPING_TIERS, SOURCE_WINGS,
   TIER_LABEL, TRADE_CATEGORIES, TRADE_LABEL, VERIPRO_COPY, WING_LABEL,
@@ -36,6 +44,7 @@ import {
 
 setSha256Provider(expoSha256);
 const config = getRuntimeConfig();
+const hardware = createHardwareSlot(expoSecureSlotStore, sha256Hex);
 const fetchImpl: FetchLike = (url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>;
 
 type Tab = 'jobs' | 'post' | 'proof' | 'account';
@@ -70,7 +79,23 @@ export function VeriProApp() {
   const [session, setSession] = useState<SavedSession | null>(null);
   const [proofJob, setProofJob] = useState<string | null>(null);
 
-  const api = useMemo(() => createVeriProClient({ config, fetchImpl, getSessionToken: () => session?.token ?? null }), [session]);
+  const api = useMemo(() => createVeriProClient({
+    config, fetchImpl,
+    getSessionToken: () => session?.token ?? null,
+    getAccountToken: () => sessions.account()?.token ?? null,
+  }), [session]);
+  // Shared VeriChar account sign-in (passcode + 2-step) and step-up, as the vendor role: the proof route
+  // checks a fresh vendor account session bound to the job's destination (the accepted pro's Xaman account).
+  const accountApi = useMemo(() => createApiClient({
+    config, fetchImpl,
+    getAccountToken: () => sessions.account()?.token ?? null,
+    getPortalToken: () => null,
+    getRole: () => 'vendor',
+    xamanClient: 'veripro-mobile',
+  }), []);
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [bioOk, setBioOk] = useState(false);
+  useEffect(() => { void hardware.available().then(setBioOk).catch(() => setBioOk(false)); }, []);
 
   const checkGate = async () => {
     setGate('checking');
@@ -101,6 +126,7 @@ export function VeriProApp() {
       if (s && Date.parse(s.expiresAt) > Date.now() && /^vcs_[0-9a-f]{64}$/.test(s.token)) setSession(s);
       else if (s) await deleteItem('vc.portalSession');
     } catch { setSession(null); }
+    await sessions.restore();
     await checkGate();
   };
   useEffect(() => { void runBoot(); }, []);
@@ -129,6 +155,7 @@ export function VeriProApp() {
 
   const signedIn = !!session?.memberId;
   return (
+    <SignerProvider api={accountApi} accountId={accountId} hardware={bioOk ? hardware : null}>
     <View style={st.root}>
       <View style={st.header}>
         <View accessible accessibilityRole="header" accessibilityLabel="VeriPro">
@@ -140,7 +167,7 @@ export function VeriProApp() {
       <View style={st.body}>
         {tab === 'jobs' ? <JobsTab api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
-        {tab === 'proof' ? <ProofTab api={api} session={session} focusId={proofJob} /> : null}
+        {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} /> : null}
         {tab === 'account' ? <AccountTab api={api} session={session} onSession={saveSession} /> : null}
       </View>
       <View style={st.tabs} accessibilityRole="tablist">
@@ -151,6 +178,7 @@ export function VeriProApp() {
         ))}
       </View>
     </View>
+    </SignerProvider>
   );
 }
 
@@ -282,7 +310,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
   );
 }
 
-function ProofTab({ api, session, focusId }: { api: Api; session: SavedSession | null; focusId: string | null }) {
+function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void }) {
   const [jobs, setJobs] = useState<VeriProJob[]>([]);
   const [selected, setSelected] = useState<string | null>(focusId);
   const [live, setLive] = useState<EscrowView | null>(null);
@@ -294,6 +322,35 @@ function ProofTab({ api, session, focusId }: { api: Api; session: SavedSession |
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<{ requestId: string; requestSecret: string } | null>(null);
+  const signer = useSigner();
+  const [gate, setGate] = useState<'none' | 'signin' | 'link' | 'mismatch'>('none');
+  const [linking, setLinking] = useState(false);
+
+  /** Where the professional's VeriChar account sign-in stands for sending a proof. */
+  const accountState = async (): Promise<'ready' | 'signin' | 'link' | 'mismatch'> => {
+    if (!sessions.account()) return 'signin';
+    let sec: Awaited<ReturnType<ApiClient['getSecurity']>>;
+    try { sec = await accountApi.getSecurity(); } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return 'signin';
+      throw e;
+    }
+    onAccount(sec.account.id);
+    if (nextStep(sec) !== 'done' || sec.account.role !== 'vendor') return 'signin';
+    const linked = linkedAddress(sec);
+    if (!linked) return 'link';
+    if (session?.address && linked !== session.address) return 'mismatch';
+    return 'ready';
+  };
+
+  const linkMine = async () => {
+    if (!session?.address) return setMsg({ kind: 'warn', text: 'Sign in with Xaman first.' });
+    setLinking(true); setMsg(null);
+    try {
+      const r = await linkAccount(accountApi, signer, session.address, { screen: 'veripro-proof' });
+      if (r.state === 'linked') { setGate('none'); setMsg({ kind: 'ok', text: 'Linked. Tap Send proof again.' }); }
+      else setMsg({ kind: 'warn', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : 'Linking did not finish. Try again.' });
+    } finally { setLinking(false); }
+  };
 
   useEffect(() => { if (focusId) setSelected(focusId); }, [focusId]);
 
@@ -345,16 +402,37 @@ function ProofTab({ api, session, focusId }: { api: Api; session: SavedSession |
     const escrowId = live?.escrow?.id;
     if (!escrowId || !consentAt || !photoMeta || !fix || !photo) return setMsg({ kind: 'err', text: 'Take the drop-off photo first, and wait until funds are locked for this job.' });
     if (!invoice) return setMsg({ kind: 'err', text: 'Add the invoice (required).' });
+    if (!session) return setMsg({ kind: 'warn', text: 'Sign in with Xaman before sending a proof.' });
     setBusy(true); setMsg(null);
     try {
+      const state = await accountState();
+      if (state !== 'ready') {
+        setGate(state);
+        setMsg({ kind: 'warn', text: state === 'link' ? 'Link the Xaman account you signed in with, then send the proof again. Nothing was sent.' : state === 'mismatch' ? VERIPRO_COPY.account_mismatch! : 'Before sending a proof, finish your VeriChar sign-in (passcode and 2-step) below. Nothing was sent.' });
+        return;
+      }
+      setGate('none');
       const deliveredAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
       const location = buildLocationBlock({ consentAcceptedAt: consentAt, gps: fix, photoMetadataSha256: photoMeta });
-      const started = await api.submitProof(escrowId, { evidence: [invoice, photo], deliveredAt, location });
+      // Confirm it's you for every proof: the API spends one fresh step-up per proof (single use).
+      if (!(await signer.confirmItsYou())) { setMsg({ kind: 'warn', text: 'Not sent: confirm it’s you with your passcode or a 2-step code first.' }); return; }
+      const submit = () => api.submitProof(escrowId, { evidence: [invoice, photo], deliveredAt, location });
+      let started: Awaited<ReturnType<typeof submit>>;
+      try { started = await submit(); } catch (e) {
+        if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou())) throw e;
+        started = await submit();
+      }
       setPending({ requestId: started.requestId, requestSecret: started.requestSecret });
       if (started.xaman?.signUrl) await openUrl(assertSafeXamanSignUrl(started.xaman.signUrl));
       setMsg({ kind: 'info', text: 'Sign the proof in Xaman, then tap “I’ve signed, continue”. This sends no money.' });
       clearPrivate();
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : '';
+      if (code === 'account_security_required' || code === 'account_session_required' || code === 'second_factor_required' || code === 'passcode_verification_required') setGate('signin');
+      else if (code === 'wallet_link_required') setGate('link');
+      else if (code === 'account_mismatch') setGate('mismatch');
+      setMsg({ kind: 'err', text: sayPro(e) });
+    } finally { setBusy(false); }
   };
 
   const finish = async () => {
@@ -392,6 +470,26 @@ function ProofTab({ api, session, focusId }: { api: Api; session: SavedSession |
       <Button label="Send proof" onPress={() => { void send(); }} busy={busy} disabled={!photoMeta || !fix} />
       {pending ? <Button label="I've signed, continue" kind="ghost" onPress={() => { void finish(); }} /> : null}
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+      {gate === 'signin' ? (
+        <View style={st.card}>
+          <Body>Sending a proof needs your VeriChar sign-in with a passcode and 2-step check. Your photo stays on this phone only as its fingerprint.</Body>
+          <AccountSignIn api={accountApi} role="vendor" onAccount={onAccount} onReady={() => { setGate('none'); setMsg({ kind: 'ok', text: 'Signed in. Tap Send proof again.' }); }} onSettings={() => setGate('none')} />
+          <Button label="Not now" kind="ghost" onPress={() => setGate('none')} />
+        </View>
+      ) : null}
+      {gate === 'link' ? (
+        <View style={st.card}>
+          <Body>Link the Xaman account you signed in with to your VeriChar sign-in once. Nothing is sent and there is no fee.</Body>
+          <Button label="Link in Xaman" busy={linking} onPress={() => { void linkMine(); }} />
+          <Button label="Not now" kind="ghost" onPress={() => setGate('none')} />
+        </View>
+      ) : null}
+      {gate === 'mismatch' ? (
+        <View style={st.card}>
+          <Note kind="warn">{VERIPRO_COPY.account_mismatch}</Note>
+          <Button label="Use a different VeriChar sign-in" kind="ghost" onPress={() => { void sessions.clearAccount().then(() => setGate('signin')); }} />
+        </View>
+      ) : null}
     </ScrollView>
   );
 }
