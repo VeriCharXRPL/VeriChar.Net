@@ -6,12 +6,15 @@
  * Vendor (FULL vendor account session — passcode + 2-step — in X-VeriChar-Account-Session;
  * the vendor is the signed-in account's address and sees ONLY gifts whose escrow Destination
  * is that address):
- *   GET   /v1/vendor/profile                       catalog, travel radius, website, payout method
+ *   GET   /v1/vendor/profile                       catalog, travel radius, website, payout method, partner track
  *   PUT   /v1/vendor/profile                       replace (unsent fields reset to defaults)
  *   PATCH /v1/vendor/profile                       update only the fields sent
  *   GET   /v1/vendor/analytics                     plain-English numbers for this vendor only
  *   GET   /v1/vendor/shipments                     this vendor's carrier shipments
- *   POST  /v1/vendor/shipments/:escrowId           attach { carrier: ups|usps|fedex, trackingNumber }
+ *   POST  /v1/vendor/shipments/:escrowId           attach { carrier, trackingNumber, freight? }
+ *                                                  carrier: ups|usps|fedex|fedex_freight|ups_freight|dhl|
+ *                                                  amazon_logistics|ltl_freight; freight (freight / LTL carriers
+ *                                                  only): { billOfLading?, liftgateRequired?, palletCount? }
  *   POST  /v1/vendor/shipments/:escrowId/verify    ask the carrier (injected carrier verifier)
  *   POST  /v1/vendor/shipments/:escrowId/delay     flag a shipped, unconfirmed order delayed_in_transit
  *                                                  { reason, trackingUpdate?, carrierNote? }
@@ -44,6 +47,11 @@ const { summarizeVendor } = require('./vendorAnalytics');
 const { recordProtocolCounter } = require('./monitoring');
 const { shippingSnapshotOf } = require('./shippingTiers');
 const rolloverPrompt = require('./rolloverPrompt');
+const { normalizeName } = require('./publicRegistryCheck');
+
+// DoS safety cap on the distinct names screened for one profile save. Past the cap the save is
+// refused (fail closed); names are never silently skipped.
+const MAX_PROFILE_SCREEN_NAMES = 200;
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
@@ -70,6 +78,9 @@ function createVendorPortalRoutes({
   requireRoleSession,
   carrierVerifier = null,
   carrierWebhookSecret = null,
+  screeningGate = null,
+  screeningRequired = false,
+  lookupVendorNames = null,
   now = Date.now,
 }) {
   const methodNotAllowed = (response, allow) => {
@@ -132,8 +143,95 @@ function createVendorPortalRoutes({
       if (error instanceof vendorProfile.VendorProfileError) return sendJson(response, 400, { error: error.code, field: error.field });
       throw error;
     }
+    // Live OFAC / SAM.gov screening, fail closed, before any profile write (migration 032 partner tracks).
+    const screened = await screenProfileWrite(response, address, body, next, current);
+    if (!screened) return undefined;
     const saved = await vendorStore.saveProfile(address, next, now());
     return sendJson(response, 200, { network: NETWORK, profile: vendorProfile.presentProfile(address, saved), labels: LABELS });
+  }
+
+  /**
+   * Fail-closed screening for profile writes:
+   *   - no gate configured: allowed only where screening is off (Testnet without a database);
+   *     when screeningRequired (a database, or Mainnet) a missing gate refuses with 503;
+   *   - the vendor's wallet address is checked against OFAC SDN on EVERY profile save, including
+   *     a local vendor with no known name (address-only check: datasets fresh + OFAC address);
+   *   - names screened on SAM.gov Exclusions (with the datasets' freshness and the wallet on
+   *     OFAC SDN): the business name sent, the business name already stored (so a partner
+   *     cannot switch to local_vendor and clear its business name in one request to slip past
+   *     screening), plus every vendor name a charity listed for this address on a need;
+   *   - every distinct normalized name is screened; more than MAX_PROFILE_SCREEN_NAMES distinct
+   *     names refuses the save (503) instead of skipping any;
+   *   - a freight / carrier or national retail partner with no name to screen is refused (503,
+   *     reason business_name_required).
+   */
+  async function screenProfileWrite(response, address, body, next, current) {
+    const partnerWrite = next.partnerType !== 'local_vendor';
+    if (!screeningGate || typeof screeningGate.check !== 'function') {
+      if (!screeningRequired) {
+        // Screening is off on this deployment (Testnet without a database).
+        return true;
+      }
+      sendJson(response, 503, { error: 'screening_unavailable' });
+      return false;
+    }
+    const refuse = (result) => {
+      const status = (result && result.status) || 503;
+      sendJson(response, status, {
+        error: (result && result.error) || 'screening_unavailable',
+        ...(result && result.datasets ? { datasets: result.datasets } : {}),
+        ...(result && result.list ? { list: result.list } : {}),
+      });
+      return false;
+    };
+    const names = [];
+    const seen = new Set();
+    const add = (n) => {
+      if (typeof n !== 'string' || !n.trim()) return;
+      const key = normalizeName(n) || n.trim().toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      names.push(n.trim());
+    };
+    add(current && current.businessName);
+    add(next.businessName);
+    if (typeof lookupVendorNames === 'function') {
+      try {
+        for (const n of (await lookupVendorNames(address)) || []) add(n);
+      } catch {
+        return refuse(null);
+      }
+    }
+    if (names.length > MAX_PROFILE_SCREEN_NAMES) {
+      sendJson(response, 503, { error: 'screening_unavailable', reason: 'too_many_screening_names' });
+      return false;
+    }
+    if (!names.length) {
+      // No name to screen: still check the wallet address on OFAC SDN (and list freshness).
+      let wallet;
+      try {
+        wallet = await screeningGate.check({ vendorAddress: address, addressOnly: true });
+      } catch {
+        wallet = null;
+      }
+      if (!wallet || !wallet.ok) return refuse(wallet);
+      if (partnerWrite) {
+        sendJson(response, 503, { error: 'screening_unavailable', datasets: ['sam_exclusions'], reason: 'business_name_required' });
+        return false;
+      }
+      return true;
+    }
+    for (const name of names) {
+      let result;
+      try {
+        result = await screeningGate.check({ vendorAddress: address, vendorName: name });
+      } catch {
+        result = null;
+      }
+      if (result && result.ok) continue;
+      return refuse(result);
+    }
+    return true;
   }
 
   // ------------------------------------------------------------------ analytics
@@ -242,12 +340,17 @@ function createVendorPortalRoutes({
     if (!address) return undefined;
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
-    const unknown = Object.keys(body).find((k) => !['carrier', 'trackingNumber'].includes(k));
+    const unknown = Object.keys(body).find((k) => !['carrier', 'trackingNumber', 'freight'].includes(k));
     if (unknown) return sendJson(response, 400, { error: 'unknown_field', field: unknown });
     let tracking;
+    let freight;
     try {
       tracking = shipping.validateTracking(body.carrier, body.trackingNumber);
+      freight = shipping.normalizeFreightDetails(tracking.carrier, body.freight);
     } catch (error) {
+      if (error instanceof shipping.ShippingError && error.code === 'unknown_field') {
+        return sendJson(response, 400, { error: 'unknown_field', field: String(error.message).replace(/^Unknown freight field: /, '').replace(/\.$/, '') });
+      }
       return shippingError(response, error);
     }
     const escrow = await ownGift(response, escrowId, address);
@@ -266,7 +369,7 @@ function createVendorPortalRoutes({
         serverNowRipple: cutoff.serverNowRipple,
       });
     }
-    const result = await vendorStore.attachShipment({ escrowId: escrow.id, needId: escrow.needId, vendorAddress: address, ...tracking }, nowMs);
+    const result = await vendorStore.attachShipment({ escrowId: escrow.id, needId: escrow.needId, vendorAddress: address, ...tracking, freight }, nowMs);
     if (result.conflict === 'tracking_number_in_use') {
       return sendJson(response, 409, { error: 'tracking_number_in_use', message: 'That carrier tracking number is already attached to another gift.' });
     }

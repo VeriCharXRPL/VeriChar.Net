@@ -165,7 +165,7 @@ describe('shipping tracking keys: seal, open and blind-index candidates across a
     assert.deepEqual(cands, [idxB, idxA]);
     assert.ok(cands.includes(idxA) && cands.includes(idxB));
     assert.ok(!shipping.trackingBlindIndexes(keysB, 'ups', UPS).includes(idxA), 'rotating A out stops matching A rows');
-    assert.throws(() => shipping.trackingBlindIndexes(keysBA, 'dhl', UPS), /Carrier must be/);
+    assert.throws(() => shipping.trackingBlindIndexes(keysBA, 'ontrac', UPS), /Carrier must be/);
   });
 
   it('deriveTrackingKeys validates the previous key', () => {

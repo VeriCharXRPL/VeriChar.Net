@@ -162,8 +162,10 @@ describe(`vendor portal v2 + enterprise audit trail API (${label})`, { skip }, (
       accountSecurityStore: createMemoryAccountSecurityStore(),
       accountSecurityEnforced: false,
       screeningGate: {
-        async check({ vendorAddress, vendorName }) {
+        async check({ vendorAddress, vendorName, addressOnly = false }) {
           if (vendorAddress === badVendor.classicAddress) return { ok: false, status: 403, error: 'vendor_screening_hit', list: 'sam_exclusions' };
+          // Mirrors screeningGate.js: addressOnly with no name screens the wallet address only.
+          if (addressOnly && !vendorName) return { ok: true };
           return vendorName ? { ok: true } : { ok: false, status: 503, error: 'screening_unavailable' };
         },
       },
@@ -520,7 +522,7 @@ describe(`vendor portal v2 + enterprise audit trail API (${label})`, { skip }, (
   it('tracking numbers: UPS / USPS / FedEx formats, own gifts only, open gifts only', async () => {
     const attach = (escrowId, body, account = s.vendor) => call('POST', `/v1/vendor/shipments/${escrowId}`, { account, body });
     const id = gifts.B1.escrow.id;
-    for (const [carrier, n, code] of [['dhl', UPS, 'invalid_carrier'], ['ups', '1Z123', 'invalid_tracking_number'], ['usps', '12345', 'invalid_tracking_number'],
+    for (const [carrier, n, code] of [['ontrac', UPS, 'invalid_carrier'], ['ups', '1Z123', 'invalid_tracking_number'], ['usps', '12345', 'invalid_tracking_number'],
       ['fedex', '1234567890123', 'invalid_tracking_number'], ['ups', USPS, 'invalid_tracking_number']]) {
       const r = await attach(id, { carrier, trackingNumber: n });
       assert.deepEqual([r.status, r.body.error], [400, code], `${carrier} ${n}`);

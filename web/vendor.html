@@ -769,7 +769,7 @@ details.vc-flat > summary{display:none}
   <div class="ogrid">
    <div class="card"><h3>Attach a tracking number</h3><p class="sub">One shipment per gift. Only you and the charity (last 4 characters) ever see it.</p>
     <form id="shipForm" class="grid" novalidate>
-     <label class="f">Carrier<select id="shipCarrier"><option value="ups">UPS</option><option value="usps">USPS</option><option value="fedex">FedEx</option></select></label>
+     <label class="f">Carrier<select id="shipCarrier"><option value="ups">UPS</option><option value="usps">USPS</option><option value="fedex">FedEx</option><option value="fedex_freight">FedEx Freight</option><option value="ups_freight">UPS / TForce Freight</option><option value="dhl">DHL</option><option value="amazon_logistics">Amazon Logistics</option><option value="ltl_freight">LTL Freight (PRO / BOL)</option></select></label>
      <label class="f">Tracking number<input id="shipTracking" autocomplete="off" spellcheck="false" autocapitalize="characters" maxlength="64" required placeholder="1Z…, 9400…, or 12 digits"></label>
      <label class="f">Gift ID <small>Filled in from the order you opened on Overview.</small><input id="shipEscrow" list="shipGifts" autocomplete="off" spellcheck="false" maxlength="36" required placeholder="Open an order on Overview"><datalist id="shipGifts"></datalist></label>
      <div class="btns"><button class="btn gold" type="submit" id="shipSave">Attach tracking</button></div>
@@ -791,6 +791,16 @@ details.vc-flat > summary{display:none}
     <div class="card"><h3>Business profile</h3><p class="sub">What charities see when they name you on a need.</p>
      <dl class="kv" id="profIdentity"></dl>
      <fieldset style="margin-top:14px"><legend>Catalog: goods &amp; services</legend><div id="catRows"></div><div class="btns" style="margin-top:10px"><button class="btn sm" type="button" id="catAdd">Add an item</button></div></fieldset>
+     <fieldset style="margin-top:14px"><legend>Partner type</legend>
+      <div class="fg">
+       <label class="f">Partner type<select id="profPartnerType"><option value="local_vendor">Local Vendor</option><option value="freight_carrier">Freight / Carrier</option><option value="national_retail">National Retail</option></select></label>
+       <label class="f">Coverage<select id="profCoverage"><option value="local">Local</option><option value="regional">Regional</option><option value="nationwide">Nationwide</option></select></label>
+       <label class="f span2" id="profBusinessNameWrap" hidden>Business name <small>Used for the SAM.gov exclusions screening of this business name. Your wallet address is checked against the OFAC sanctions list on every profile save.</small><input id="profBusinessName" maxlength="120" autocomplete="organization"></label>
+       <label class="f" id="profUsdotWrap" hidden>USDOT number <small>Optional. 1 to 8 digits.</small><input id="profUsdot" inputmode="numeric" maxlength="20" autocomplete="off"></label>
+       <label class="f" id="profMcWrap" hidden>MC number <small>Optional. MC- and 5 to 7 digits.</small><input id="profMc" maxlength="20" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <p class="note" style="margin:10px 0 0">Self-serve onboarding tracks for local vendors, freight carriers, and national retailers. Choosing a track does not mean any carrier or retailer has signed on with VeriChar.</p>
+     </fieldset>
      <div class="fg">
       <label class="f">Travel radius (miles) <small>0 to 5000. Leave blank if you ship anywhere.</small><input id="profRadius" type="number" min="0" max="5000" step="1" inputmode="numeric"></label>
       <label class="f">Website <small>Must start with https://</small><input id="profWebsite" type="url" inputmode="url" maxlength="2048" placeholder="https://example.com" autocomplete="url"></label>
@@ -977,7 +987,7 @@ details.vc-flat > summary{display:none}
     account_session_required: 'Your account session ended. Sign in again at Account & Privacy Settings (/account).',
     passcode_verification_required: 'Enter your passcode in Account & Privacy Settings (/account) first.',
   };
-  const errorText = (b, status) => (b && ERRORS[b.error]) || (b && b.error ? `Request failed (${b.error}).` : status ? `Request failed (${status}).` : 'Could not reach the VeriChar API.');
+  const errorText = (b, status) => (b && b.reason === 'business_name_required' && ERRORS.business_name_required) || (b && ERRORS[b.error]) || (b && b.error ? `Request failed (${b.error}).` : status ? `Request failed (${status}).` : 'Could not reach the VeriChar API.');
   const showMsg = (el, kind, text) => { el.innerHTML = text ? `<div class="msg ${kind}">${esc(text)}</div>` : ''; };
   function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
 
@@ -2074,7 +2084,7 @@ details.vc-flat > summary{display:none}
   // Every /v1/vendor/* route needs the FULL vendor account session (passcode + 2-step) in X-VeriChar-Account-Session,
   // and answers only for gifts whose escrow Destination is the signed-in vendor's own address.
   Object.assign(ERRORS, {
-    invalid_carrier: 'Choose UPS, USPS or FedEx.',
+    invalid_carrier: 'Choose a carrier from the list.',
     invalid_tracking_number: 'That does not look like a tracking number for this carrier.',
     shipment_already_delivered: 'The carrier already marked this gift delivered, so its tracking cannot change.',
     shipment_not_found: 'No tracking number is attached to this gift yet.',
@@ -2087,6 +2097,15 @@ details.vc-flat > summary{display:none}
     invalid_service_radius: 'Travel radius must be a whole number from 0 to 5000 miles.',
     invalid_website_url: 'Use a website address that starts with https://.',
     invalid_payout_method: 'Choose bank deposit, PayPal, or your own XRP wallet.',
+    invalid_partner_type: 'Choose Local Vendor, Freight / Carrier, or National Retail.',
+    invalid_coverage_scope: 'Choose Local, Regional, or Nationwide coverage.',
+    invalid_usdot_number: 'USDOT number must be 1 to 8 digits.',
+    invalid_mc_number: 'MC number must be 5 to 7 digits (MC- is optional).',
+    freight_fields_only_for_freight_carrier: 'USDOT and MC numbers are only for the Freight / Carrier partner type.',
+    business_name_required: 'Enter your business name so it can be screened before a freight or national retail profile is saved.',
+    screening_unavailable: 'Screening is not available right now, so the profile was not saved. Please try again later.',
+    screening_stale: 'Screening lists are being refreshed, so the profile was not saved. Please try again later.',
+    vendor_screening_hit: 'This profile could not be saved because screening needs a human review.',
     invalid_text: 'Remove line breaks or shorten that text.', required: 'Fill in the item name.',
   });
   const HUB_ALIAS = { jobs: 'overview', home: 'overview', proof: 'deliveries', payouts: 'deliveries', tracking: 'shipping', shipments: 'shipping', payout: 'profile', vault: 'security', account: 'security' };
@@ -2141,8 +2160,9 @@ details.vc-flat > summary{display:none}
   }
 
   // Shipping: UPS / USPS / FedEx tracking per gift (GET /v1/vendor/shipments, POST /v1/vendor/shipments/:escrowId[/verify]).
-  const CARRIER_FORMATS = { ups: [/^1Z[0-9A-Z]{16}$/], usps: [/^\d{20,22}$/, /^[A-Z]{2}\d{9}US$/], fedex: [/^\d{12}$/, /^\d{15}$/, /^\d{20}$/, /^\d{22}$/] };
-  const CARRIER_NAME = { ups: 'UPS', usps: 'USPS', fedex: 'FedEx' };
+  const CARRIER_FORMATS = { ups: [/^1Z[0-9A-Z]{16}$/], usps: [/^\d{20,22}$/, /^[A-Z]{2}\d{9}US$/], fedex: [/^\d{12}$/, /^\d{15}$/, /^\d{20}$/, /^\d{22}$/],
+    fedex_freight: [/^\d{9,12}$/], ups_freight: [/^\d{9,10}$/], dhl: [/^\d{10}$/, /^(JD|GM|LX)[0-9A-Z]{8,28}$/], amazon_logistics: [/^TBA\d{12,15}$/], ltl_freight: [/^(?=[0-9A-Z]*\d)[0-9A-Z]{6,20}$/] };
+  const CARRIER_NAME = { ups: 'UPS', usps: 'USPS', fedex: 'FedEx', fedex_freight: 'FedEx Freight', ups_freight: 'UPS / TForce Freight', dhl: 'DHL', amazon_logistics: 'Amazon Logistics', ltl_freight: 'LTL Freight (PRO / BOL)' };
   const SHIP_STATUS = { pending: 'Label created', in_transit: 'On the way', out_for_delivery: 'Out for delivery', delivered: 'Delivered (carrier scan)', exception: 'Carrier reported a problem' };
   let shipments = [];
   function currentGiftId() { const g = view && view.gifts && view.gifts[0]; return g && g.escrow && g.escrow.status === 'funded' ? g.escrow.id : null; }
@@ -2219,6 +2239,19 @@ details.vc-flat > summary{display:none}
   // Payouts & profile (GET / PUT /v1/vendor/profile). PUT replaces the whole profile, so every field is sent.
   let prof = null; let profLoaded = false; let catalog = [];
   const PAYOUTS = ['bank_offramp', 'paypal', 'xrp_wallet'];
+  const PARTNER_TYPES = ['local_vendor', 'freight_carrier', 'national_retail'];
+  const COVERAGE_SCOPES = ['local', 'regional', 'nationwide'];
+  function syncPartnerFields() {
+    const pt = $('#profPartnerType').value;
+    const freight = pt === 'freight_carrier';
+    $('#profUsdotWrap').hidden = !freight;
+    $('#profMcWrap').hidden = !freight;
+    $('#profBusinessNameWrap').hidden = pt === 'local_vendor';
+  }
+  $('#profPartnerType').addEventListener('change', () => {
+    syncPartnerFields();
+    if ($('#profPartnerType').value !== 'local_vendor' && $('#profCoverage').value === 'local' && !(prof && prof.coverageScope && prof.coverageScope !== 'local')) $('#profCoverage').value = 'nationwide';
+  });
   function renderCatalog() {
     $('#catRows').innerHTML = catalog.length ? catalog.map((c, i) => '<div class="catrow" data-cat="' + i + '">'
       + '<label class="f wide">Item or service<input data-k="name" maxlength="120" value="' + esc(c.name || '') + '" placeholder="Winter coats"></label>'
@@ -2244,6 +2277,13 @@ details.vc-flat > summary{display:none}
     $('#profWebsite').value = prof.websiteUrl || '';
     const pm = PAYOUTS.includes(prof.preferredPayoutMethod) ? prof.preferredPayoutMethod : 'bank_offramp';
     $all('input[name="payout"]').forEach((x) => { x.checked = x.value === pm; });
+    const pt = PARTNER_TYPES.includes(prof.partnerType) ? prof.partnerType : 'local_vendor';
+    $('#profPartnerType').value = pt;
+    $('#profCoverage').value = COVERAGE_SCOPES.includes(prof.coverageScope) ? prof.coverageScope : 'local';
+    $('#profBusinessName').value = prof.businessName || '';
+    $('#profUsdot').value = prof.usdotNumber || '';
+    $('#profMc').value = prof.mcNumber ? 'MC-' + prof.mcNumber : '';
+    syncPartnerFields();
     const named = view && view.need && view.need.vendor && view.need.vendor.address === prof.vendorAddress ? view.need.vendor.name : null;
     $('#profIdentity').innerHTML = '<dt>Business name</dt><dd>' + (named ? esc(named) : '<span class="note">As the charity names you on each need</span>') + '</dd>'
       + '<dt>Payout account</dt><dd class="mono">' + esc(short(prof.vendorAddress)) + '</dd>'
@@ -2286,12 +2326,29 @@ details.vc-flat > summary{display:none}
     }
     const picked = $all('input[name="payout"]').find((x) => x.checked);
     const payout = picked && PAYOUTS.includes(picked.value) ? picked.value : 'bank_offramp';
+    const partnerType = PARTNER_TYPES.includes($('#profPartnerType').value) ? $('#profPartnerType').value : 'local_vendor';
+    const coverageScope = COVERAGE_SCOPES.includes($('#profCoverage').value) ? $('#profCoverage').value : 'local';
+    const partnerBody = { partnerType, coverageScope };
+    const businessName = $('#profBusinessName').value.trim();
+    if (partnerType !== 'local_vendor' || businessName || (prof && prof.businessName)) partnerBody.businessName = businessName || null;
+    if (partnerType === 'freight_carrier') {
+      const usdot = $('#profUsdot').value.trim();
+      const mc = $('#profMc').value.trim();
+      if (usdot && !/^(USDOT[\s#:-]*)?\d{1,8}$/i.test(usdot)) return bad($('#profUsdot'), ERRORS.invalid_usdot_number);
+      if (mc && !/^(MC[\s#:-]*)?\d{5,7}$/i.test(mc)) return bad($('#profMc'), ERRORS.invalid_mc_number);
+      partnerBody.usdotNumber = usdot || null;
+      partnerBody.mcNumber = mc || null;
+    }
     $('#profSave').disabled = true;
-    const r = await vapi('/v1/vendor/profile', { method: 'PUT', body: { catalog: items, serviceRadiusMiles: radius, websiteUrl: web || null, preferredPayoutMethod: payout } });
-    $('#profSave').disabled = false;
+    let r;
+    try {
+      r = await vapi('/v1/vendor/profile', { method: 'PUT', body: { catalog: items, serviceRadiusMiles: radius, websiteUrl: web || null, preferredPayoutMethod: payout, ...partnerBody } });
+    } finally {
+      $('#profSave').disabled = false;
+    }
     if (!r.ok || !r.body || !r.body.profile) {
       const f = r.body && r.body.field;
-      const el = f === 'serviceRadiusMiles' ? $('#profRadius') : f === 'websiteUrl' ? $('#profWebsite') : null;
+      const el = f === 'serviceRadiusMiles' ? $('#profRadius') : f === 'websiteUrl' ? $('#profWebsite') : f === 'usdotNumber' ? $('#profUsdot') : f === 'mcNumber' ? $('#profMc') : f === 'businessName' ? $('#profBusinessName') : f === 'partnerType' ? $('#profPartnerType') : f === 'coverageScope' ? $('#profCoverage') : null;
       return el ? bad(el, errorText(r.body, r.status)) : say('err', errorText(r.body, r.status));
     }
     prof = r.body.profile; fillProfile();
