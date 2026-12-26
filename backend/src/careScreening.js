@@ -35,6 +35,14 @@ const NPPES_HOST = 'npiregistry.cms.hhs.gov';
 const NPPES_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const LICENSE_MAX_AGE_DAYS = 90;
 const BATCH_SIZE = 1000;
+const LEIE_PLACEHOLDER_SENTINELS = Object.freeze(new Set(['', '000000000', '0000000000', 'NULL', 'N/A', 'NA', 'NONE', 'UNKNOWN']));
+
+function isPlaceholderSentinel(value) {
+  if (typeof value !== 'string') return true;
+  const trimmed = value.trim().toUpperCase();
+  if (LEIE_PLACEHOLDER_SENTINELS.has(trimmed)) return true;
+  return /^0{9,10}$/.test(trimmed);
+}
 
 class CareScreeningError extends Error {
   constructor(code) {
@@ -90,10 +98,10 @@ function parseLeieCsv(text) {
     const stateRaw = get('STATE').toUpperCase();
     const state = /^[A-Z]{2}$/.test(stateRaw) ? stateRaw : '';
     const npi = get('NPI');
-    if (/^[0-9]{10}$/.test(npi) && npi !== '0000000000') keys.push({ kind: 'npi', value: npi, state, rowNo });
-    const first = get('FIRSTNAME');
-    const last = get('LASTNAME');
-    const mid = get('MIDNAME');
+    if (/^[0-9]{10}$/.test(npi) && !isPlaceholderSentinel(npi)) keys.push({ kind: 'npi', value: npi, state, rowNo });
+    const first = isPlaceholderSentinel(get('FIRSTNAME')) ? '' : get('FIRSTNAME');
+    const last = isPlaceholderSentinel(get('LASTNAME')) ? '' : get('LASTNAME');
+    const mid = isPlaceholderSentinel(get('MIDNAME')) ? '' : get('MIDNAME');
     if (first && last) {
       const a = normalizeName(first + ' ' + last);
       if (a) keys.push({ kind: 'name', value: a, state, rowNo });
@@ -102,7 +110,8 @@ function parseLeieCsv(text) {
         if (b && b !== a) keys.push({ kind: 'name', value: b, state, rowNo });
       }
     }
-    const bus = normalizeName(get('BUSNAME'));
+    const busRaw = get('BUSNAME');
+    const bus = isPlaceholderSentinel(busRaw) ? '' : normalizeName(busRaw);
     if (bus) keys.push({ kind: 'busname', value: bus, state, rowNo });
   }
   if (!records) throw new CareScreeningError('leie_empty');
@@ -122,7 +131,8 @@ function createMemoryLeieIndex(parsed, { fetchedAtMs = Date.now(), syncId = rand
     async screen({ npi, names = [], state }) {
       if (!parsed) return { loaded: false };
       const nameKeys = screeningNameKeys(names);
-      const npiHit = typeof npi === 'string' && keys.some((k) => k.kind === 'npi' && k.value === npi);
+      const cleanNpi = typeof npi === 'string' && !isPlaceholderSentinel(npi) ? npi.trim() : '';
+      const npiHit = Boolean(cleanNpi) && keys.some((k) => k.kind === 'npi' && k.value === cleanNpi);
       const nameHit = keys.some((k) => (k.kind === 'name' || k.kind === 'busname') && nameKeys.includes(k.value) && k.state === state);
       return { loaded: true, syncId, npiHit, nameHit };
     },
@@ -154,9 +164,10 @@ function createLeieLookup(pool) {
       const status = await getLeieStatus(pool);
       if (!status.loaded) return { loaded: false };
       const nameKeys = screeningNameKeys(names);
+      const cleanNpi = typeof npi === 'string' && !isPlaceholderSentinel(npi) ? npi.trim() : '';
       const { rows } = await pool.query(
-        "SELECT DISTINCT kind FROM leie_exclusion_keys WHERE (kind = 'npi' AND value = $1) OR (kind IN ('name', 'busname') AND value = ANY($2::text[]) AND state = $3)",
-        [typeof npi === 'string' ? npi : '', nameKeys, typeof state === 'string' ? state : '']
+        "SELECT DISTINCT kind FROM leie_exclusion_keys WHERE ($1 <> '' AND kind = 'npi' AND value = $1) OR (kind IN ('name', 'busname') AND value = ANY($2::text[]) AND state = $3)",
+        [cleanNpi, nameKeys, typeof state === 'string' ? state : '']
       );
       return { loaded: true, syncId: status.syncId, npiHit: rows.some((r) => r.kind === 'npi'), nameHit: rows.some((r) => r.kind !== 'npi') };
     },
@@ -353,6 +364,7 @@ function deriveClinicianDataKey(applicationDataKey) {
 
 module.exports = {
   LEIE_URL,
+  assertLeieUrl,
   LEIE_HEADER,
   LEIE_STALE_AFTER_DAYS,
   NPPES_API,

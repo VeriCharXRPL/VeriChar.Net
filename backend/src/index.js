@@ -2,7 +2,7 @@
 
 /**
  * VeriChar backend entry — exports modules.
- * Testnet only.
+ * Testnet by default; Mainnet gated by config.js and mainnetReadiness.js.
  */
 
 module.exports = {

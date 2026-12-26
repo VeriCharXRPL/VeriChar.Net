@@ -110,6 +110,8 @@ function createDeliveryRoutes({
   pushNotifier = null,
   // Vendor shipments (carrier status + delayed_in_transit flag) for charity / donor gift views.
   vendorStore = null,
+  // Optional donor store for rollover supersede lock checks.
+  donorStore = null,
 }) {
   const ledgerReads = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
@@ -475,6 +477,9 @@ function createDeliveryRoutes({
     const escrow = await deliveryStore.getEscrow(escrowId);
     if (!escrow) return sendJson(response, 404, { error: 'escrow_not_found' });
     if (escrow.status !== 'funded') return sendJson(response, 409, { error: 'gift_closed', status: escrow.status });
+    if (donorStore && typeof donorStore.isEscrowSuperseded === 'function' && await donorStore.isEscrowSuperseded(escrowId)) {
+      return sendJson(response, 409, { error: 'escrow_superseded_by_rollover' });
+    }
     const gate = await vendorStepUp(request, response, escrow.destination);
     if (!gate) return undefined;
     const loaded = await loadNeed(escrow.needId);
@@ -529,6 +534,10 @@ function createDeliveryRoutes({
       return sendJson(response, 400, { error: error.reason || 'invalid_proof' });
     }
     const bundleHash = vv.podBundleHash(bundle);
+    if (typeof deliveryStore.findDuplicateEvidenceHash === 'function') {
+      const dup = await deliveryStore.findDuplicateEvidenceHash(escrowId, bundle.evidence_hashes);
+      if (dup) return sendJson(response, 409, { error: 'duplicate_evidence_hash', sha256: dup.sha256 });
+    }
     const issuedAt = new Date(Math.floor(nowMs / 1000) * 1000).toISOString();
     const statement = statements.buildVendorStatement({
       need_id: escrow.needId,
@@ -547,10 +556,13 @@ function createDeliveryRoutes({
     if (!(await spendVendorStepUp(response, gate))) return undefined;
     let created = null;
     try {
-      await deliveryStore.createProof({
+      const storedProof = await deliveryStore.createProof({
         id: proofId, escrowId, needId: escrow.needId, bundle, bundleHash, receiverAddress,
         vendorStatement: statement, expiresAt: bundle.expires_at, locationEvidence,
       }, nowMs);
+      if (storedProof && storedProof.conflict === 'duplicate_evidence_hash') {
+        return sendJson(response, 409, { error: 'duplicate_evidence_hash', ...(storedProof.sha256 ? { sha256: storedProof.sha256 } : {}) });
+      }
       created = await startXaman(statement, {
         instruction: 'Sign your VeriChar proof of delivery. This sends no XRP and costs nothing.',
         returnUrl: xamanReturnUrl(body, 'proof', requestId, `${vendorPortalUrl}?need=${escrow.needId}&sign=${requestId}`),

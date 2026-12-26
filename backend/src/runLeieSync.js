@@ -19,7 +19,7 @@
 
 const { Pool } = require('pg');
 const { runMigrations } = require('./migrate');
-const { syncLeie } = require('./careScreening');
+const { syncLeie, assertLeieUrl, LEIE_URL } = require('./careScreening');
 
 function parseArgs(argv) {
   const args = { file: null };
@@ -45,7 +45,10 @@ async function main(argv = process.argv.slice(2), {
       pool = new Pool({ connectionString: env.DATABASE_URL, ssl: env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: true }, max: 2 });
     }
     await runMigrations({ pool, log: () => {} });
-    const result = await syncLeie({ pool, fetchImpl, now, trigger: 'cron', filePath: args.file || env.LEIE_FILE || null });
+    const filePath = args.file || env.LEIE_FILE || null;
+    const url = env.LEIE_URL || LEIE_URL;
+    if (!filePath) assertLeieUrl(url);
+    const result = await syncLeie({ pool, fetchImpl, now, trigger: 'cron', filePath, url });
     log(JSON.stringify({ dataset: 'leie', ...result }));
     return { code: result.status === 'success' ? 0 : 1 };
   } catch (error) {

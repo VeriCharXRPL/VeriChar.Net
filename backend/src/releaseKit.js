@@ -528,20 +528,37 @@
    *   Public parts only: oracleShares[0] opens only with the vendor key, [1] only with the
    *   charity key. The fulfillment, sealing key and plain shares never leave this call.
    */
-  function checkBackupKeys(keys, { backupCharityKeys = [], backupVendorKeys = [], requirePostQuantum = false } = {}) {
+  function checkBackupKeys(keys, {
+    backupCharityKeys = [],
+    backupVendorKeys = [],
+    requirePostQuantum = false,
+    requireSignedBinding = false,
+    verifyBackupBinding = null,
+  } = {}) {
     if (!Array.isArray(backupCharityKeys) || !Array.isArray(backupVendorKeys)) {
       throw new Error('backup keys must be arrays');
+    }
+    if (requireSignedBinding && typeof verifyBackupBinding !== 'function') {
+      throw new Error('backup_key_verifier_required');
     }
     const vendorCanonical = new Set([canonicalize(publicJwk(keys.vendor.publicKeyJwk))]);
     const charityCanonical = new Set([canonicalize(publicJwk(keys.charity.publicKeyJwk))]);
     const validateList = (list, ownSet, otherSet, label) => {
+      const expectedRole = label + '_backup';
       for (const bk of list) {
         if (!bk || typeof bk !== 'object') throw new Error('invalid ' + label + ' backup key');
+        if (bk.role !== undefined && bk.role !== expectedRole) {
+          throw new Error('backup_' + label + '_role_mismatch');
+        }
         const c = canonicalize(publicJwk(bk.publicKeyJwk));
         if (bk.mlKemPublicKey !== undefined && bk.mlKemPublicKey !== null) mlKemPublicKeyOf(bk.mlKemPublicKey);
         else if (requirePostQuantum) throw new Error('release_key_not_post_quantum: backup ' + label + ' release key has no ML-KEM-768 key');
         if (otherSet.has(c)) throw new Error('backup ' + label + ' key cannot match the opposite party key');
         if (ownSet.has(c)) throw new Error('duplicate ' + label + ' release key');
+        if (typeof verifyBackupBinding === 'function') {
+          const reason = verifyBackupBinding(bk, expectedRole);
+          if (reason) throw new Error('backup_' + label + '_binding_invalid: ' + reason);
+        }
         ownSet.add(c);
       }
     };
@@ -549,9 +566,24 @@
     validateList(backupCharityKeys, charityCanonical, vendorCanonical, 'charity');
   }
 
-  async function createReleaseKit({ need, keys, backupCharityKeys = [], backupVendorKeys = [], requirePostQuantum = false } = {}) {
+  async function createReleaseKit({
+    need,
+    keys,
+    backupCharityKeys = [],
+    backupVendorKeys = [],
+    requirePostQuantum = false,
+    requireSignedBinding = false,
+    verifyBackupBinding = null,
+  } = {}) {
     checkPartyKeys(keys, { requirePostQuantum });
-    checkBackupKeys(keys, { backupCharityKeys, backupVendorKeys, requirePostQuantum });
+    checkBackupKeys(keys, { backupCharityKeys, backupVendorKeys, requirePostQuantum, requireSignedBinding, verifyBackupBinding });
+    for (const [label, list] of [['charity', backupCharityKeys], ['vendor', backupVendorKeys]]) {
+      for (const bk of list) {
+        if (bk.keyId !== undefined && bk.keyId !== await keyIdOfKey(bk)) {
+          throw new Error('backup_' + label + '_key_id_mismatch');
+        }
+      }
+    }
     const preimage = randomBytes(PREIMAGE_BYTES);
     let fulfillment;
     let key;

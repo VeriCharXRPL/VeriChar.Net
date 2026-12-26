@@ -55,6 +55,9 @@ function requestFromRow(r) {
     // Shipping tier snapshot taken when the donor started the gift (migration 028); null -> domestic_express.
     shippingTier: r.shipping_tier || null,
     shippingCutoffSeconds: r.shipping_cutoff_seconds == null ? null : Number(r.shipping_cutoff_seconds),
+    rolledOverFromEscrowId: r.rolled_over_from_escrow_id || null,
+    supersededByEscrowId: r.superseded_by_escrow_id || null,
+    supersededAt: iso(r.superseded_at),
   };
 }
 
@@ -79,6 +82,9 @@ function kitFromRow(r) {
     charityHalfAt: iso(r.charity_half_at),
     shippingTier: r.shipping_tier || null,
     shippingCutoffSeconds: r.shipping_cutoff_seconds == null ? null : Number(r.shipping_cutoff_seconds),
+    rolledOverFromEscrowId: r.rolled_over_from_escrow_id || null,
+    supersededByEscrowId: r.superseded_by_escrow_id || null,
+    supersededAt: iso(r.superseded_at),
   };
 }
 
@@ -111,6 +117,9 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     createTxHash: r.createTxHash, createdAt: r.createdAt, sealedEnvelope: r.sealedEnvelope, oracleShares: r.oracleShares,
     charityHalf: r.charityHalf || null, charityHalfStatement: r.charityHalfStatement || null, charityHalfAt: r.charityHalfAt || null,
     shippingTier: r.shippingTier || null, shippingCutoffSeconds: r.shippingCutoffSeconds ?? null,
+    rolledOverFromEscrowId: r.rolledOverFromEscrowId || null,
+    supersededByEscrowId: r.supersededByEscrowId || null,
+    supersededAt: r.supersededAt || null,
   });
   const keysFor = (needId) => ({ vendor: clone(keys.get(`${needId}:vendor`) || null), charity: clone(keys.get(`${needId}:charity`) || null) });
   return {
@@ -138,6 +147,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       const stored = {
         ...clone(record), conditionSource: 'donor_device', status: 'started', payloadUuid: null, createTxHash: null, escrowId: null,
         createdAt: iso(nowMs), expiresAt: iso(record.expiresAt), linkedAt: null, charityHalf: null, charityHalfStatement: null, charityHalfAt: null,
+        rolledOverFromEscrowId: record.rolledOverFromEscrowId || null, supersededByEscrowId: null, supersededAt: null,
       };
       requests.set(record.id, stored);
       return strip(stored);
@@ -155,13 +165,21 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       return r && r.conditionSource === 'donor_device' ? kitOf(r) : null;
     },
     async listLinkedKitsForDestination(destination) {
-      return [...requests.values()].filter((r) => r.destination === destination && r.status === 'linked' && r.conditionSource === 'donor_device')
+      return [...requests.values()].filter((r) => r.destination === destination && r.status === 'linked' && r.conditionSource === 'donor_device' && !r.supersededByEscrowId)
         .sort((a, b) => Date.parse(a.linkedAt) - Date.parse(b.linkedAt)).slice(0, 100).map(kitOf);
+    },
+    async isEscrowSuperseded(escrowId) {
+      if (!escrowId) return false;
+      for (const r of requests.values()) {
+        if (r.escrowId === escrowId && r.supersededByEscrowId) return true;
+      }
+      return false;
     },
     async setCharityHalf(condition, { half, statement }, nowMs = now()) {
       const r = [...requests.values()].find((x) => x.condition === condition);
       if (!r || r.conditionSource !== 'donor_device') return { conflict: 'release_kit_not_found' };
       if (r.status !== 'linked') return { conflict: 'gift_not_linked' };
+      if (r.supersededByEscrowId) return { conflict: 'escrow_superseded_by_rollover' };
       if (r.charityHalf) {
         return JSON.stringify(r.charityHalf) === JSON.stringify(half) ? { kit: kitOf(r), existing: true } : { conflict: 'charity_half_already_set' };
       }
@@ -172,6 +190,14 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       const r = requests.get(id);
       if (!r || r.status !== 'started') return null;
       Object.assign(r, { status: 'linked', escrowId, createTxHash, donorAccount: donorAccount || r.donorAccount, linkedAt: iso(nowMs) });
+      if (r.rolledOverFromEscrowId) {
+        for (const orig of requests.values()) {
+          if (orig.escrowId === r.rolledOverFromEscrowId && !orig.supersededByEscrowId) {
+            orig.supersededByEscrowId = escrowId;
+            orig.supersededAt = iso(nowMs);
+          }
+        }
+      }
       return strip(r);
     },
     async listRequestsByAccount(account) {
@@ -257,12 +283,12 @@ function createPgDonorStore({ pool } = {}) {
           const { rows } = await client.query(
             `INSERT INTO donor_gift_requests (id, need_id, condition, condition_source, sealed_envelope, oracle_shares,
                destination, destination_tag, amount_drops, cancel_after, method, donor_account, status, created_at, expires_at,
-               last_ledger_sequence, shipping_tier, shipping_cutoff_seconds)
-             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14, $15, $16)
+               last_ledger_sequence, shipping_tier, shipping_cutoff_seconds, rolled_over_from_escrow_id)
+             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14, $15, $16, $17)
              RETURNING *`,
             [record.id, record.needId, record.condition, JSON.stringify(record.sealedEnvelope), JSON.stringify(record.oracleShares),
               record.destination, record.destinationTag, record.amountDrops, record.cancelAfter,
-              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null, record.shippingTier ?? null, record.shippingCutoffSeconds ?? null]
+              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null, record.shippingTier ?? null, record.shippingCutoffSeconds ?? null, record.rolledOverFromEscrowId || null]
           );
           return requestFromRow(rows[0]);
         });
@@ -281,9 +307,18 @@ function createPgDonorStore({ pool } = {}) {
     async listLinkedKitsForDestination(destination) {
       const { rows } = await getPool().query(
         `SELECT * FROM donor_gift_requests WHERE destination = $1 AND status = 'linked' AND condition_source = 'donor_device'
+           AND superseded_by_escrow_id IS NULL
          ORDER BY linked_at ASC LIMIT 100`, [destination]
       );
       return rows.map(kitFromRow);
+    },
+    async isEscrowSuperseded(escrowId) {
+      if (!escrowId) return false;
+      const { rows } = await getPool().query(
+        'SELECT 1 FROM donor_gift_requests WHERE escrow_id = $1 AND superseded_by_escrow_id IS NOT NULL LIMIT 1',
+        [escrowId]
+      );
+      return Boolean(rows[0]);
     },
     async setCharityHalf(condition, { half, statement }, nowMs = Date.now()) {
       return inTransaction(async (client) => {
@@ -293,6 +328,7 @@ function createPgDonorStore({ pool } = {}) {
         const row = rows[0];
         if (!row) return { conflict: 'release_kit_not_found' };
         if (row.status !== 'linked') return { conflict: 'gift_not_linked' };
+        if (row.superseded_by_escrow_id) return { conflict: 'escrow_superseded_by_rollover' };
         if (row.charity_half) {
           // jsonb reorders keys, so compare canonical forms.
           const same = canonicalize(row.charity_half) === canonicalize(half);
@@ -314,13 +350,24 @@ function createPgDonorStore({ pool } = {}) {
       return rows[0] ? requestFromRow(rows[0]) : null;
     },
     async markLinked(id, { escrowId, createTxHash, donorAccount }, nowMs = Date.now()) {
-      const { rows } = await getPool().query(
-        `UPDATE donor_gift_requests SET status = 'linked', escrow_id = $2, create_tx_hash = $3,
-           donor_account = COALESCE($4, donor_account), linked_at = $5
-         WHERE id = $1 AND status = 'started' RETURNING *`,
-        [id, escrowId, createTxHash, donorAccount || null, iso(nowMs)]
-      );
-      return rows[0] ? requestFromRow(rows[0]) : null;
+      return inTransaction(async (client) => {
+        const { rows } = await client.query(
+          `UPDATE donor_gift_requests SET status = 'linked', escrow_id = $2, create_tx_hash = $3,
+             donor_account = COALESCE($4, donor_account), linked_at = $5
+           WHERE id = $1 AND status = 'started' RETURNING *`,
+          [id, escrowId, createTxHash, donorAccount || null, iso(nowMs)]
+        );
+        if (!rows[0]) return null;
+        const linked = requestFromRow(rows[0]);
+        if (linked.rolledOverFromEscrowId) {
+          await client.query(
+            `UPDATE donor_gift_requests SET superseded_by_escrow_id = $2, superseded_at = $3
+             WHERE escrow_id = $1 AND superseded_by_escrow_id IS NULL`,
+            [linked.rolledOverFromEscrowId, escrowId, iso(nowMs)]
+          );
+        }
+        return linked;
+      });
     },
     async listRequestsByAccount(account) {
       const { rows } = await getPool().query(

@@ -118,7 +118,7 @@ describe(`vendor portal v2 + enterprise audit trail API (${label})`, { skip }, (
 
   async function prove(escrowId) {
     const p = await call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, {
-      body: { evidence: [{ kind: 'invoice', sha256: sha('invoice.pdf') }, { kind: 'photo', sha256: sha('dock.jpg') }], deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) },
+      body: { evidence: [{ kind: 'invoice', sha256: sha(`invoice-${escrowId}.pdf`) }, { kind: 'photo', sha256: sha(`dock-${escrowId}.jpg`) }], deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) },
     });
     assert.equal(p.status, 201, JSON.stringify(p.body));
     const f = await call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { body: { requestSecret: p.body.requestSecret, signature: signStatement(p.body.statement, vendor.seed) } });

@@ -263,7 +263,15 @@ function resolveSyncBaseUrl(value) {
  * @returns {Promise<{ datasets: { ofacSdn: Buffer, ofacAlt: Buffer, ofacSdnComments: Buffer },
  *   sync: object }>}
  */
-async function syncOfacLegacyDatasets({ fetchImpl = globalThis.fetch, baseUrl, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = {}) {
+async function syncOfacLegacyDatasets({
+  fetchImpl = globalThis.fetch,
+  baseUrl,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  now = Date.now,
+  previousCounts = null,
+  maxDropRatio = DEFAULT_MAX_DROP_RATIO,
+  allowLargeDrop = false,
+} = {}) {
   const base = resolveSyncBaseUrl(baseUrl);
   const datasets = {};
   const files = {};
@@ -273,12 +281,23 @@ async function syncOfacLegacyDatasets({ fetchImpl = globalThis.fetch, baseUrl, t
     if (result.format !== 'ofac_legacy_csv') {
       throw new OfacSyncError('ofac_dataset_malformed', `${file} is not an OFAC legacy CSV`);
     }
+    const rowCount = parseOfacCsv(result.raw.toString('utf8')).length;
+    if (previousCounts && previousCounts[name] !== undefined && previousCounts[name] !== null) {
+      checkDatasetRowCountDelta({
+        dataset: name,
+        previousCount: previousCounts[name],
+        nextCount: rowCount,
+        maxDropRatio,
+        allowLargeDrop,
+      });
+    }
     datasets[name] = result.raw;
     files[name] = {
       sourceUrl: result.sourceUrl,
       fetchedAt: result.fetchedAt,
       sha256: result.sha256,
       bytes: result.bytes,
+      rowCount,
       xrpEntryCount: result.entryCount,
     };
     for (const a of result.addresses) {

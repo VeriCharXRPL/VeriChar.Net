@@ -352,10 +352,15 @@
     assertServerSafe(next);
     return next;
   }
-  function removePrfSlot(record, credentialId) {
+  async function removePrfSlot(record, credentialId, { dek, payload, accountId } = {}) {
+    if (!(dek instanceof Uint8Array) || !payload || typeof accountId !== 'string' || !accountId) {
+      throw new Error('reseal_params_required');
+    }
     const next = bump(copy(record));
     next.slots = next.slots.filter((s) => !(s.kind === 'webauthn_prf' && s.credentialId === credentialId));
-    return next; // caller re-seals with resealVault (vaultVersion is in the AAD)
+    await encryptPayload(next, dek, payload, accountId);
+    assertServerSafe(next);
+    return next;
   }
   async function resealVault(record, { dek, payload, accountId }) {
     const next = copy(record);
@@ -492,10 +497,15 @@
       wipe(raw);
     }
   }
-  function removeRecoverySlot(record) {
+  async function removeRecoverySlot(record, { dek, payload, accountId } = {}) {
+    if (!(dek instanceof Uint8Array) || !payload || typeof accountId !== 'string' || !accountId) {
+      throw new Error('reseal_params_required');
+    }
     const next = bump(copy(record));
     next.slots = next.slots.filter((s) => s.kind !== 'recovery');
-    return next; // caller re-seals with resealVault
+    await encryptPayload(next, dek, payload, accountId);
+    assertServerSafe(next);
+    return next;
   }
   /** Build a printable/downloadable plain-text Recovery Kit (generated 100% on the user's device). */
   function formatRecoveryKitText({ accountId, role, recoveryId, recoveryKey, keyId, createdAt } = {}) {

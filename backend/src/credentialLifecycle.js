@@ -163,10 +163,20 @@ async function revokeCredential(client, wallet, { issuer, subject, credentialTyp
  * Pure decision: what should happen on-ledger for this report and state?
  * @returns {'issue'|'renew'|'revoke'|'noop'}
  */
-function decideCredentialAction(state, report) {
+function decideCredentialAction(state, report, { renewalWindowSeconds = MIN_CREDENTIAL_REMAINING_SECONDS } = {}) {
   if (!report.eligible) return state.exists ? 'revoke' : 'noop';
   if (!state.exists) return 'issue';
-  return state.expired ? 'renew' : 'noop';
+  if (state.expired) return 'renew';
+  if (
+    Number.isInteger(renewalWindowSeconds)
+    && renewalWindowSeconds > 0
+    && Number.isInteger(state.expiration)
+    && Number.isInteger(state.closeTime)
+    && (state.expiration - state.closeTime) < renewalWindowSeconds
+  ) {
+    return 'renew';
+  }
+  return 'noop';
 }
 
 function assertReport(report) {
@@ -393,5 +403,6 @@ module.exports = {
   MIN_FULFILLMENT_WINDOW_SECONDS,
   MIN_SHIPPABLE_CANCEL_AFTER_SECONDS,
   MIN_CREDENTIAL_REMAINING_SECONDS,
+  PROACTIVE_RENEWAL_WINDOW_SECONDS: MIN_CREDENTIAL_REMAINING_SECONDS,
   assertCancelAfterWithinCredentialExpiration,
 };

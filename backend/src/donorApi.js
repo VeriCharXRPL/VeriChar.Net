@@ -487,7 +487,15 @@ function createDonorRoutes({
       // escrow_not_found: already finished or cancelled, or the hash is not this gift.
       return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
     }
-    await donorStore.markLinked(reqRecord.id, { escrowId: linked.escrow.id, createTxHash: linked.escrow.createTxHash, donorAccount: created.owner }, now());
+    const linkedNowMs = now();
+    await donorStore.markLinked(reqRecord.id, { escrowId: linked.escrow.id, createTxHash: linked.escrow.createTxHash, donorAccount: created.owner }, linkedNowMs);
+    if (reqRecord.rolledOverFromEscrowId) {
+      await deliveryStore.logNeedEvent(reqRecord.needId, 'escrow_superseded_by_rollover', created.owner || 'donor', 'donor', {
+        supersededEscrowId: reqRecord.rolledOverFromEscrowId,
+        replacementEscrowId: linked.escrow.id,
+        replacementGiftId: reqRecord.id,
+      }, linkedNowMs);
+    }
     return sendJson(response, 201, {
       network: NETWORK,
       state: 'linked',
@@ -558,6 +566,15 @@ function createDonorRoutes({
    * stays the source of truth (POST /v1/deliveries/escrows/:id/check records the outcome).
    */
   async function releaseStateFor(kit) {
+    if (kit.supersededByEscrowId) {
+      return {
+        state: 'superseded',
+        supersededByEscrowId: kit.supersededByEscrowId,
+        supersededAt: kit.supersededAt || null,
+        escrow: null,
+        proof: null,
+      };
+    }
     if (kit.status !== 'linked' || !kit.escrowId) return { state: 'not_linked', escrow: null, proof: null };
     const escrow = await deliveryStore.getEscrow(kit.escrowId);
     if (!escrow) return { state: 'not_linked', escrow: null, proof: null };
@@ -584,10 +601,11 @@ function createDonorRoutes({
       condition: kit.condition,
       sealedEnvelope: kit.sealedEnvelope,
       oracleShares: kit.oracleShares,
-      charityHalf: kit.charityHalf,
-      charityHalfStatement: kit.charityHalfStatement,
+      charityHalf: release.state === 'superseded' ? null : kit.charityHalf,
+      charityHalfStatement: release.state === 'superseded' ? null : kit.charityHalfStatement,
       release: {
         state: release.state,
+        ...(release.supersededByEscrowId ? { supersededByEscrowId: release.supersededByEscrowId, supersededAt: release.supersededAt || null } : {}),
         escrow: release.escrow ? { id: release.escrow.id, owner: release.escrow.owner, sequence: release.escrow.sequence, status: release.escrow.status, closeTxHash: release.escrow.closeTxHash } : null,
         releasePackage: release.state === 'ready' && release.proof ? release.proof.releasePackage : null,
       },
@@ -859,6 +877,9 @@ function createDonorRoutes({
     if (Object.keys(body).some((k) => !(fromPortal ? DEVICE_HALF_FIELDS : HALF_FIELDS).includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     const kit = await donorStore.getReleaseKit(condition);
     if (!kit) return sendJson(response, 404, { error: 'release_kit_not_found' });
+    if (kit.supersededByEscrowId) {
+      return sendJson(response, 409, { error: 'escrow_superseded_by_rollover', supersededByEscrowId: kit.supersededByEscrowId });
+    }
     const release = await releaseStateFor(kit);
     if (release.state === 'ready' || release.state === 'released') {
       if (kit.charityHalf && canonicalize(kit.charityHalf) === canonicalize(body.half)) {
@@ -1015,6 +1036,7 @@ function createDonorRoutes({
       expiresAt: nowMs + holdSeconds * 1000,
       shippingTier: shipping.shippingTier,
       shippingCutoffSeconds: shipping.shippingCutoffSeconds,
+      rolledOverFromEscrowId: escrow.id,
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
 

@@ -84,6 +84,8 @@ const ESCROW_RE = /^(r[1-9A-HJ-NP-Za-km-z]{24,34}):([1-9]\d{0,9})$/;
 const ACCOUNT_SET_OPTION_FIELDS = Object.freeze([
   'ClearFlag', 'SetFlag', 'Domain', 'EmailHash', 'MessageKey', 'TransferRate', 'TickSize', 'NFTokenMinter', 'WalletLocator', 'WalletSize',
 ]);
+// XRPL universal transaction flag tfFullyCanonicalSig (0x80000000) does not alter account settings.
+const TF_FULLY_CANONICAL_SIG = 0x80000000;
 
 class OracleMemoError extends Error {
   constructor(message) {
@@ -266,7 +268,9 @@ function assertNoOpAccountSet(tx) {
   if (tx.TransactionType !== 'AccountSet') bad('not an AccountSet');
   const options = ACCOUNT_SET_OPTION_FIELDS.filter((k) => tx[k] !== undefined);
   if (options.length) bad('an anchor AccountSet must not set ' + options.join(', '));
-  if (tx.Flags !== undefined && tx.Flags !== 0) bad('an anchor AccountSet must not set Flags');
+  if (tx.Flags !== undefined && tx.Flags !== 0 && tx.Flags !== TF_FULLY_CANONICAL_SIG) {
+    bad('an anchor AccountSet must not set Flags');
+  }
   return true;
 }
 
@@ -275,7 +279,7 @@ function assertNoOpAccountSet(tx) {
  * Fails closed: valid only if the result is in a validated ledger, succeeded, and is
  * the transaction type the event rides on (and, for anchors, a no-op AccountSet).
  */
-async function fetchAndVerifyOracleMemo(client, hash, expected = {}) {
+async function fetchAndVerifyOracleMemo(client, hash, expected = {}, { expectedAccount = null } = {}) {
   if (typeof hash !== 'string' || !/^[0-9A-Fa-f]{64}$/.test(hash)) bad('transaction hash is required');
   const response = await client.request({ command: 'tx', transaction: hash, binary: false, api_version: 2 });
   const memos = extractMemos(response);
@@ -286,6 +290,7 @@ async function fetchAndVerifyOracleMemo(client, hash, expected = {}) {
   const reasons = [...verification.reasons];
   if (result.validated !== true) reasons.push('transaction_not_validated');
   if (result.meta?.TransactionResult !== 'tesSUCCESS') reasons.push('transaction_not_successful');
+  if (expectedAccount && tx.Account !== expectedAccount) reasons.push('wrong_account');
   const event = verification.decoded.payload.event;
   if (EVENT_TRANSACTION[event] && tx.TransactionType !== EVENT_TRANSACTION[event]) reasons.push('wrong_transaction_type');
   if (tx.TransactionType === 'AccountSet') {
@@ -386,6 +391,7 @@ module.exports = {
   findAnyVeriCharMemo,
   verifyOracleMemo,
   buildOracleAnchorTx,
+  TF_FULLY_CANONICAL_SIG,
   assertNoOpAccountSet,
   fetchAndVerifyOracleMemo,
   worstCaseMemoSizes,
