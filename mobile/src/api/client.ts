@@ -45,6 +45,8 @@ export interface ClientOptions {
   getPortalToken: () => string | null;
   /** The chosen role; every route is checked against it. */
   getRole: () => CompanionRole | null;
+  /** Which pinned app return link Xaman starts ask for. Default 'mobile' (verichar://); 'veripro-mobile' (veripro://) for the VeriPro app. */
+  xamanClient?: 'mobile' | 'veripro-mobile';
   timeoutMs?: number;
 }
 
@@ -66,6 +68,7 @@ export function authFor(method: string, path: string): Auth {
 
 export function createApiClient(opts: ClientOptions) {
   assertTestnetRuntimeConfig(opts.config);
+  const xc = opts.xamanClient === 'veripro-mobile' ? 'veripro-mobile' : 'mobile';
   const base = opts.config.apiBaseUrl;
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>);
   if (!base.startsWith('https://') && !(opts.config.variant === 'development' && base.startsWith('http://'))) throw new Error('https_required');

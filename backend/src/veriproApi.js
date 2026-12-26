@@ -83,8 +83,8 @@ const ROUTES = {
   sharedGiftStart: new RegExp('^/v1/donor/needs/(' + UUID + ')/gifts$', 'i'),
   sharedReleaseKeys: new RegExp('^/v1/custody/needs/(' + UUID + ')/release-keys$', 'i'),
   sharedCharityHalf: new RegExp('^/v1/custody/release-kits/([0-9A-Fa-f]{10,256})/charity-half$', 'i'),
-  sharedProofStart: new RegExp('^/v1/delivery/escrows/(' + UUID + ')/proofs$', 'i'),
-  sharedDecision: new RegExp('^/v1/delivery/proofs/(' + UUID + ')/decisions$', 'i'),
+  sharedProofStart: new RegExp('^/v1/deliveries/escrows/(' + UUID + ')/proofs$', 'i'),
+  sharedDecision: new RegExp('^/v1/charity/deliveries/(' + UUID + ')/decision$', 'i'),
   sharedRollover: new RegExp('^/v1/donor/gift-requests/(' + UUID + ')/rollover$', 'i'),
 };
 
@@ -496,8 +496,8 @@ function createVeriProRoutes({
       acceptJob: '/v1/veripro/jobs/' + needId + '/accept',
       releaseKeys: '/v1/custody/needs/' + needId + '/release-keys',
       fundEscrow: '/v1/donor/needs/' + needId + '/gifts',
-      submitProof: escrowId ? '/v1/delivery/escrows/' + escrowId + '/proofs' : '/v1/delivery/escrows/:escrowId/proofs',
-      confirmDelivery: '/v1/delivery/proofs/:proofId/decisions',
+      submitProof: escrowId ? '/v1/deliveries/escrows/' + escrowId + '/proofs' : '/v1/deliveries/escrows/:escrowId/proofs',
+      confirmDelivery: '/v1/charity/deliveries/:proofId/decision',
       charityHalf: condition ? '/v1/custody/release-kits/' + condition + '/charity-half' : '/v1/custody/release-kits/:condition/charity-half',
     };
   }
