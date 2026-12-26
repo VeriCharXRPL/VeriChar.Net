@@ -47,6 +47,11 @@ const { summarizeVendor } = require('./vendorAnalytics');
 const { recordProtocolCounter } = require('./monitoring');
 const { shippingSnapshotOf } = require('./shippingTiers');
 const rolloverPrompt = require('./rolloverPrompt');
+const { normalizeName } = require('./publicRegistryCheck');
+
+// DoS safety cap on the distinct names screened for one profile save. Past the cap the save is
+// refused (fail closed); names are never silently skipped.
+const MAX_PROFILE_SCREEN_NAMES = 200;
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
@@ -139,7 +144,7 @@ function createVendorPortalRoutes({
       throw error;
     }
     // Live OFAC / SAM.gov screening, fail closed, before any profile write (migration 032 partner tracks).
-    const screened = await screenProfileWrite(response, address, body, next);
+    const screened = await screenProfileWrite(response, address, body, next, current);
     if (!screened) return undefined;
     const saved = await vendorStore.saveProfile(address, next, now());
     return sendJson(response, 200, { network: NETWORK, profile: vendorProfile.presentProfile(address, saved), labels: LABELS });
@@ -149,53 +154,28 @@ function createVendorPortalRoutes({
    * Fail-closed screening for profile writes:
    *   - no gate configured: allowed only where screening is off (Testnet without a database);
    *     when screeningRequired (a database, or Mainnet) a missing gate refuses with 503;
-   *   - names screened on SAM.gov Exclusions (and the datasets' freshness + the vendor's XRP
-   *     address on OFAC SDN): the business name sent or stored, plus every vendor name a charity
-   *     listed for this address on a need;
-   *   - a freight / carrier or national retail partner with no name to screen is refused (503);
-   *   - a local vendor with no known name keeps the existing behavior only when nothing about
-   *     its partner track changes; otherwise it is refused (503) until a name is known.
+   *   - the vendor's wallet address is checked against OFAC SDN on EVERY profile save, including
+   *     a local vendor with no known name (address-only check: datasets fresh + OFAC address);
+   *   - names screened on SAM.gov Exclusions (with the datasets' freshness and the wallet on
+   *     OFAC SDN): the business name sent, the business name already stored (so a partner
+   *     cannot switch to local_vendor and clear its business name in one request to slip past
+   *     screening), plus every vendor name a charity listed for this address on a need;
+   *   - every distinct normalized name is screened; more than MAX_PROFILE_SCREEN_NAMES distinct
+   *     names refuses the save (503) instead of skipping any;
+   *   - a freight / carrier or national retail partner with no name to screen is refused (503,
+   *     reason business_name_required).
    */
-  async function screenProfileWrite(response, address, body, next) {
-    // The updated page always sends partnerType, so a local vendor saving 'local_vendor' is not a
-    // partner-track write.
+  async function screenProfileWrite(response, address, body, next, current) {
     const partnerWrite = next.partnerType !== 'local_vendor';
     if (!screeningGate || typeof screeningGate.check !== 'function') {
-      if (!screeningRequired && !partnerWrite) return true;
       if (!screeningRequired) {
-        // Screening is off on this deployment (Testnet without a database): partner tracks stay open there.
+        // Screening is off on this deployment (Testnet without a database).
         return true;
       }
       sendJson(response, 503, { error: 'screening_unavailable' });
       return false;
     }
-    const names = [];
-    const add = (n) => { if (typeof n === 'string' && n.trim() && !names.includes(n.trim())) names.push(n.trim()); };
-    add(next.businessName);
-    if (typeof lookupVendorNames === 'function') {
-      try {
-        for (const n of (await lookupVendorNames(address)) || []) add(n);
-      } catch {
-        sendJson(response, 503, { error: 'screening_unavailable' });
-        return false;
-      }
-    }
-    if (!names.length) {
-      if (partnerWrite) {
-        sendJson(response, 503, { error: 'screening_unavailable', datasets: ['sam_exclusions'], reason: 'business_name_required' });
-        return false;
-      }
-      // Local vendor, no partner change, no known name: unchanged behavior (screened at gift start).
-      return true;
-    }
-    for (const name of names.slice(0, 10)) {
-      let result;
-      try {
-        result = await screeningGate.check({ vendorAddress: address, vendorName: name });
-      } catch {
-        result = null;
-      }
-      if (result && result.ok) continue;
+    const refuse = (result) => {
       const status = (result && result.status) || 503;
       sendJson(response, status, {
         error: (result && result.error) || 'screening_unavailable',
@@ -203,6 +183,53 @@ function createVendorPortalRoutes({
         ...(result && result.list ? { list: result.list } : {}),
       });
       return false;
+    };
+    const names = [];
+    const seen = new Set();
+    const add = (n) => {
+      if (typeof n !== 'string' || !n.trim()) return;
+      const key = normalizeName(n) || n.trim().toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      names.push(n.trim());
+    };
+    add(current && current.businessName);
+    add(next.businessName);
+    if (typeof lookupVendorNames === 'function') {
+      try {
+        for (const n of (await lookupVendorNames(address)) || []) add(n);
+      } catch {
+        return refuse(null);
+      }
+    }
+    if (names.length > MAX_PROFILE_SCREEN_NAMES) {
+      sendJson(response, 503, { error: 'screening_unavailable', reason: 'too_many_screening_names' });
+      return false;
+    }
+    if (!names.length) {
+      // No name to screen: still check the wallet address on OFAC SDN (and list freshness).
+      let wallet;
+      try {
+        wallet = await screeningGate.check({ vendorAddress: address, addressOnly: true });
+      } catch {
+        wallet = null;
+      }
+      if (!wallet || !wallet.ok) return refuse(wallet);
+      if (partnerWrite) {
+        sendJson(response, 503, { error: 'screening_unavailable', datasets: ['sam_exclusions'], reason: 'business_name_required' });
+        return false;
+      }
+      return true;
+    }
+    for (const name of names) {
+      let result;
+      try {
+        result = await screeningGate.check({ vendorAddress: address, vendorName: name });
+      } catch {
+        result = null;
+      }
+      if (result && result.ok) continue;
+      return refuse(result);
     }
     return true;
   }

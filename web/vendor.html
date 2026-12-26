@@ -795,7 +795,7 @@ details.vc-flat > summary{display:none}
       <div class="fg">
        <label class="f">Partner type<select id="profPartnerType"><option value="local_vendor">Local Vendor</option><option value="freight_carrier">Freight / Carrier</option><option value="national_retail">National Retail</option></select></label>
        <label class="f">Coverage<select id="profCoverage"><option value="local">Local</option><option value="regional">Regional</option><option value="nationwide">Nationwide</option></select></label>
-       <label class="f span2" id="profBusinessNameWrap" hidden>Business name <small>Used for the sanctions and exclusions screening of freight and national retail partners.</small><input id="profBusinessName" maxlength="120" autocomplete="organization"></label>
+       <label class="f span2" id="profBusinessNameWrap" hidden>Business name <small>Used for the SAM.gov exclusions screening of this business name. Your wallet address is checked against the OFAC sanctions list on every profile save.</small><input id="profBusinessName" maxlength="120" autocomplete="organization"></label>
        <label class="f" id="profUsdotWrap" hidden>USDOT number <small>Optional. 1 to 8 digits.</small><input id="profUsdot" inputmode="numeric" maxlength="20" autocomplete="off"></label>
        <label class="f" id="profMcWrap" hidden>MC number <small>Optional. MC- and 5 to 7 digits.</small><input id="profMc" maxlength="20" autocomplete="off" spellcheck="false"></label>
       </div>
@@ -987,7 +987,7 @@ details.vc-flat > summary{display:none}
     account_session_required: 'Your account session ended. Sign in again at Account & Privacy Settings (/account).',
     passcode_verification_required: 'Enter your passcode in Account & Privacy Settings (/account) first.',
   };
-  const errorText = (b, status) => (b && ERRORS[b.error]) || (b && b.error ? `Request failed (${b.error}).` : status ? `Request failed (${status}).` : 'Could not reach the VeriChar API.');
+  const errorText = (b, status) => (b && b.reason === 'business_name_required' && ERRORS.business_name_required) || (b && ERRORS[b.error]) || (b && b.error ? `Request failed (${b.error}).` : status ? `Request failed (${status}).` : 'Could not reach the VeriChar API.');
   const showMsg = (el, kind, text) => { el.innerHTML = text ? `<div class="msg ${kind}">${esc(text)}</div>` : ''; };
   function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
 
@@ -2326,7 +2326,6 @@ details.vc-flat > summary{display:none}
     }
     const picked = $all('input[name="payout"]').find((x) => x.checked);
     const payout = picked && PAYOUTS.includes(picked.value) ? picked.value : 'bank_offramp';
-    $('#profSave').disabled = true;
     const partnerType = PARTNER_TYPES.includes($('#profPartnerType').value) ? $('#profPartnerType').value : 'local_vendor';
     const coverageScope = COVERAGE_SCOPES.includes($('#profCoverage').value) ? $('#profCoverage').value : 'local';
     const partnerBody = { partnerType, coverageScope };
@@ -2340,8 +2339,13 @@ details.vc-flat > summary{display:none}
       partnerBody.usdotNumber = usdot || null;
       partnerBody.mcNumber = mc || null;
     }
-    const r = await vapi('/v1/vendor/profile', { method: 'PUT', body: { catalog: items, serviceRadiusMiles: radius, websiteUrl: web || null, preferredPayoutMethod: payout, ...partnerBody } });
-    $('#profSave').disabled = false;
+    $('#profSave').disabled = true;
+    let r;
+    try {
+      r = await vapi('/v1/vendor/profile', { method: 'PUT', body: { catalog: items, serviceRadiusMiles: radius, websiteUrl: web || null, preferredPayoutMethod: payout, ...partnerBody } });
+    } finally {
+      $('#profSave').disabled = false;
+    }
     if (!r.ok || !r.body || !r.body.profile) {
       const f = r.body && r.body.field;
       const el = f === 'serviceRadiusMiles' ? $('#profRadius') : f === 'websiteUrl' ? $('#profWebsite') : f === 'usdotNumber' ? $('#profUsdot') : f === 'mcNumber' ? $('#profMc') : f === 'businessName' ? $('#profBusinessName') : f === 'partnerType' ? $('#profPartnerType') : f === 'coverageScope' ? $('#profCoverage') : null;

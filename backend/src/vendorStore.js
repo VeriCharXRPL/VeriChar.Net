@@ -482,11 +482,11 @@ function createPgVendorStore({ pool, applicationDataKey, previousApplicationData
 
   return {
     kind: 'postgres',
-    /** Vendor names charities listed for this payout address (for the SAM.gov name screen). */
+    /** Every vendor name charities listed for this payout address (for the SAM.gov name screen). */
     async listVendorNamesForAddress(address) {
       const { rows } = await getPool().query(
         `SELECT DISTINCT vendor_name FROM charity_needs WHERE vendor_address = $1 AND vendor_name IS NOT NULL
-         ORDER BY vendor_name LIMIT 10`,
+         ORDER BY vendor_name`,
         [address]
       );
       return rows.map((r) => r.vendor_name).filter((n) => typeof n === 'string' && n.trim());

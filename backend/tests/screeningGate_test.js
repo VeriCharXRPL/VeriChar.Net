@@ -67,3 +67,19 @@ describe('screening gate (M4)', () => {
     assert.equal((await createDefaultScreeningGate({ env: {}, network: 'mainnet' }).check(input())).ok, false);
   });
 });
+
+describe('screening gate: address-only check for profile saves with no name', () => {
+  it('addressOnly with no name checks datasets and the OFAC address, and skips only the name screen', async () => {
+    let samCalls = 0;
+    const g = gate({ screenSamExclusions: async () => { samCalls += 1; return { loaded: true, nameHits: [], ueiHits: [] }; } });
+    assert.deepEqual(await g.check({ vendorAddress: VENDOR, addressOnly: true }), { ok: true });
+    assert.equal(samCalls, 0);
+    const sanctioned = gate({ screenAddresses: async () => ({ loaded: true, hits: [VENDOR] }) });
+    assert.deepEqual(await sanctioned.check({ vendorAddress: VENDOR, addressOnly: true }), { ok: false, status: 403, error: 'vendor_screening_hit' });
+    const stale = gate({ getStatus: async () => ({ datasets: DATASET_KEYS.map((key) => ({ key, loaded: true, state: key === 'ofac_sdn' ? 'stale' : 'fresh' })) }) });
+    assert.equal((await stale.check({ vendorAddress: VENDOR, addressOnly: true })).error, 'screening_stale');
+    assert.deepEqual(await g.check({ vendorAddress: VENDOR }), { ok: false, status: 503, error: 'screening_unavailable', datasets: ['sam_exclusions'] }, 'without addressOnly a missing name still fails closed');
+    const named = gate({ screenSamExclusions: async () => ({ loaded: true, nameHits: ['x'], ueiHits: [] }) });
+    assert.equal((await named.check({ vendorAddress: VENDOR, vendorName: VENDOR_NAME, addressOnly: true })).status, 403, 'a given name is still screened');
+  });
+});

@@ -322,3 +322,100 @@ describe('vendor.html: freight carriers and partner type', () => {
     assert.doesNotMatch(html, /simulated|prototype/i);
   });
 });
+
+describe('vendor portal API: QA fixes for profile screening', () => {
+  const hit = { ok: false, status: 403, error: 'vendor_screening_hit', list: 'sam_exclusions' };
+  const walletHit = { ok: false, status: 403, error: 'vendor_screening_hit' };
+
+  it('screens every charity-listed name, including the 11th and later, and rejects a hit there', async () => {
+    const calls = [];
+    const names = Array.from({ length: 14 }, (_, i) => 'Listed Vendor ' + String(i + 1).padStart(2, '0'));
+    const gate = { check: async (input) => { calls.push(input); return input.vendorName === names[10] ? hit : { ok: true }; } };
+    const h = harness({ screeningGate: gate, screeningRequired: true, names });
+    const r = await h.call('PUT', '/v1/vendor/profile', { catalog: [], partnerType: 'local_vendor' });
+    assert.deepEqual([r.status, r.body.error], [403, 'vendor_screening_hit'], JSON.stringify(r.body));
+    assert.equal(await h.store.getProfile(VENDOR), null, 'nothing saved when the 11th name is a hit');
+    assert.ok(calls.some((c) => c.vendorName === names[10]), 'the 11th listed name is screened');
+    // With no hit anywhere, every one of the 14 names is screened (none skipped past 10).
+    const allCalls = [];
+    const clean = harness({ screeningGate: { check: async (input) => { allCalls.push(input.vendorName); return { ok: true }; } }, screeningRequired: true, names });
+    assert.equal((await clean.call('PUT', '/v1/vendor/profile', { catalog: [], partnerType: 'local_vendor' })).status, 200);
+    assert.deepEqual([...allCalls].sort(), [...names].sort(), 'every listed name is screened');
+  });
+
+  it('deduplicates normalized names and refuses (never skips) past the safety cap', async () => {
+    const calls = [];
+    const gate = { check: async (input) => { calls.push(input); return { ok: true }; } };
+    const dup = harness({ screeningGate: gate, screeningRequired: true, names: ['Acme Supply LLC', 'LLC, acme supply', 'ACME SUPPLY LLC'] });
+    assert.equal((await dup.call('PUT', '/v1/vendor/profile', { businessName: 'Acme Supply LLC' })).status, 200);
+    assert.equal(calls.length, 1, 'normalized duplicates are screened once');
+
+    const many = Array.from({ length: 201 }, (_, i) => 'Distinct Vendor Number ' + i);
+    const capped = harness({ screeningGate: gate, screeningRequired: true, names: many });
+    const r = await capped.call('PUT', '/v1/vendor/profile', { partnerType: 'national_retail', businessName: 'Big Retail' });
+    assert.deepEqual([r.status, r.body.error, r.body.reason], [503, 'screening_unavailable', 'too_many_screening_names']);
+    assert.equal(await capped.store.getProfile(VENDOR), null);
+  });
+
+  it('a local vendor save with no name still runs the wallet OFAC check and blocks a sanctioned wallet', async () => {
+    const calls = [];
+    const gate = { check: async (input) => { calls.push(input); return input.vendorAddress === VENDOR ? walletHit : { ok: true }; } };
+    const h = harness({ screeningGate: gate, screeningRequired: true });
+    const r = await h.call('PUT', '/v1/vendor/profile', { catalog: [], partnerType: 'local_vendor', coverageScope: 'local' });
+    assert.deepEqual([r.status, r.body.error], [403, 'vendor_screening_hit'], JSON.stringify(r.body));
+    assert.equal(await h.store.getProfile(VENDOR), null, 'sanctioned wallet is not saved');
+    assert.deepEqual(calls, [{ vendorAddress: VENDOR, addressOnly: true }]);
+
+    const cleanCalls = [];
+    const clean = harness({ screeningGate: { check: async (input) => { cleanCalls.push(input); return { ok: true }; } }, screeningRequired: true });
+    const ok = await clean.call('PATCH', '/v1/vendor/profile', { catalog: [] });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.deepEqual(cleanCalls, [{ vendorAddress: VENDOR, addressOnly: true }]);
+  });
+
+  for (const track of ['freight_carrier', 'national_retail']) {
+    it(track + ' cannot PATCH to local_vendor while clearing business_name to slip past screening', async () => {
+      const calls = [];
+      let blocked = false;
+      const gate = { check: async (input) => { calls.push(input); return blocked && input.vendorName === 'Listed Bad Partner' ? hit : { ok: true }; } };
+      const h = harness({ screeningGate: gate, screeningRequired: true });
+      const saved = await h.call('PUT', '/v1/vendor/profile', { partnerType: track, businessName: 'Listed Bad Partner' });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      blocked = true;
+      calls.length = 0;
+      const r = await h.call('PATCH', '/v1/vendor/profile', { partnerType: 'local_vendor', businessName: null });
+      assert.deepEqual([r.status, r.body.error], [403, 'vendor_screening_hit'], JSON.stringify(r.body));
+      assert.deepEqual(calls, [{ vendorAddress: VENDOR, vendorName: 'Listed Bad Partner' }], 'prior business name and wallet are screened');
+      const after = await h.store.getProfile(VENDOR);
+      assert.equal(after.partnerType, track, 'downgrade not saved');
+      assert.equal(after.businessName, 'Listed Bad Partner');
+    });
+  }
+
+  it('a partner track with no name still checks the wallet before answering business_name_required', async () => {
+    const calls = [];
+    const gate = { check: async (input) => { calls.push(input); return walletHit; } };
+    const h = harness({ screeningGate: gate, screeningRequired: true });
+    const r = await h.call('PUT', '/v1/vendor/profile', { partnerType: 'freight_carrier' });
+    assert.deepEqual([r.status, r.body.error], [403, 'vendor_screening_hit']);
+    assert.deepEqual(calls, [{ vendorAddress: VENDOR, addressOnly: true }]);
+    const clean = harness({ screeningGate: { check: async () => ({ ok: true }) }, screeningRequired: true });
+    const missing = await clean.call('PUT', '/v1/vendor/profile', { partnerType: 'national_retail' });
+    assert.deepEqual([missing.status, missing.body.reason], [503, 'business_name_required']);
+  });
+});
+
+describe('vendor.html: QA fixes for Save profile', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'vendor.html'), 'utf8');
+  it('validates USDOT / MC before disabling Save profile and always re-enables it', () => {
+    const usdot = html.indexOf("return bad($('#profUsdot'), ERRORS.invalid_usdot_number);");
+    const mc = html.indexOf("return bad($('#profMc'), ERRORS.invalid_mc_number);");
+    const disable = html.indexOf("$('#profSave').disabled = true;");
+    assert.ok(usdot > 0 && mc > 0 && disable > 0);
+    assert.ok(usdot < disable && mc < disable, 'validation runs before the button is disabled');
+    assert.ok(html.includes("finally {\n      $('#profSave').disabled = false;"));
+  });
+  it('shows the business-name message for reason business_name_required', () => {
+    assert.ok(html.includes("b.reason === 'business_name_required' && ERRORS.business_name_required"));
+  });
+});

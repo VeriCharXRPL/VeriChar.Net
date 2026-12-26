@@ -35,7 +35,7 @@ function createScreeningGate({
   const samRequired = requiredDatasets.includes('sam_exclusions');
   if (samRequired && typeof screenSamExclusions !== 'function') throw new Error('screening gate needs screenSamExclusions');
   return {
-    async check({ vendorAddress, vendorName = null, vendorUei = null, donorAccount = null } = {}) {
+    async check({ vendorAddress, vendorName = null, vendorUei = null, donorAccount = null, addressOnly = false } = {}) {
       try {
         const status = await getStatus(now());
         const datasets = Array.isArray(status && status.datasets) ? status.datasets : [];
@@ -50,7 +50,11 @@ function createScreeningGate({
         const hits = new Set(screened.hits || []);
         if (hits.has(vendorAddress)) return { ok: false, status: 403, error: 'vendor_screening_hit' };
         if (donorAccount && hits.has(donorAccount)) return { ok: false, status: 403, error: 'donor_screening_hit' };
-        if (samRequired) {
+        // addressOnly: the caller has no name to screen (a local vendor profile save with no
+        // known name). Datasets and the OFAC address screen above still apply; the SAM.gov name
+        // screen is skipped only when no name was given. Without addressOnly a missing name
+        // still fails closed.
+        if (samRequired && !(addressOnly === true && !(typeof vendorName === 'string' && vendorName.trim()) && !(typeof vendorUei === 'string' && vendorUei))) {
           if (typeof vendorName !== 'string' || !vendorName.trim()) return { ok: false, status: 503, error: 'screening_unavailable', datasets: ['sam_exclusions'] };
           const sam = await screenSamExclusions({ names: [vendorName], ueis: typeof vendorUei === 'string' && vendorUei ? [vendorUei] : [] });
           if (!sam || sam.loaded !== true) return { ok: false, status: 503, error: 'screening_unavailable', datasets: ['sam_exclusions'] };
