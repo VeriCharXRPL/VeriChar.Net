@@ -168,7 +168,7 @@ export function VeriProApp() {
         {tab === 'jobs' ? <JobsTab api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
         {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} /> : null}
-        {tab === 'account' ? <AccountTab api={api} session={session} onSession={saveSession} /> : null}
+        {tab === 'account' ? <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} /> : null}
       </View>
       <View style={st.tabs} accessibilityRole="tablist">
         {([['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['account', signedIn ? 'Account' : 'Sign in']] as const).map(([id, label]) => (
@@ -473,7 +473,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; 
       {gate === 'signin' ? (
         <View style={st.card}>
           <Body>Sending a proof needs your VeriChar sign-in with a passcode and 2-step check. Your photo stays on this phone only as its fingerprint.</Body>
-          <AccountSignIn api={accountApi} role="vendor" onAccount={onAccount} onReady={() => { setGate('none'); setMsg({ kind: 'ok', text: 'Signed in. Tap Send proof again.' }); }} onSettings={() => setGate('none')} />
+          <AccountSignIn api={accountApi} role="vendor" onAccount={onAccount} onReady={() => { setGate('none'); setMsg({ kind: 'ok', text: 'Signed in. Tap Send proof again.' }); }} />
           <Button label="Not now" kind="ghost" onPress={() => setGate('none')} />
         </View>
       ) : null}
@@ -494,7 +494,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; 
   );
 }
 
-function AccountTab({ api, session, onSession }: { api: Api; session: SavedSession | null; onSession: (s: SavedSession | null) => Promise<void> }) {
+function AccountTab({ api, accountApi, session, onSession }: { api: Api; accountApi: ApiClient; session: SavedSession | null; onSession: (s: SavedSession | null) => Promise<void> }) {
   const [role, setRole] = useState<MemberRole>('professional');
   const [org, setOrg] = useState('');
   const [trade, setTrade] = useState<string>('electrical');
@@ -566,6 +566,9 @@ function AccountTab({ api, session, onSession }: { api: Api; session: SavedSessi
 
   const signOut = async () => {
     try { if (session) await api.logout(); } catch { /* local sign-out still clears this phone */ }
+    // Also end the companion VeriChar account session (vcas_) so no stale step-up session lingers on this phone.
+    try { if (sessions.account()) await accountApi.logout(); } catch { /* cleared locally below either way */ }
+    await sessions.clearAccount();
     await onSession(null);
     setProfile(null);
     setMsg({ kind: 'ok', text: 'Signed out.' });

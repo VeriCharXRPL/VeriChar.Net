@@ -6,6 +6,7 @@ import { assertSafeXamanSignUrl, isSafeXamanSignUrl, parseXamanReturn } from '..
 import { FAKE_SEED, GOOD_ENV, LOCATION, TOKEN, UUID_A } from './helpers.ts';
 import type { CompanionRole } from '../src/security/scopeGuard.ts';
 
+const ADDR = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
 const PORTAL = 'vcs_' + 'fedcba9876543210'.repeat(4);
 const COND = 'A0258020' + 'B'.repeat(64) + '810120';
 type Call = { url: string; init: Parameters<FetchLike>[1] };
@@ -124,4 +125,20 @@ test('xaman: only xumm.app / xaman.app sign links are ever opened', () => {
 test('xaman: return links parse strictly (spec T-8 hostile links)', () => {
   assert.deepEqual(parseXamanReturn('verichar://xaman/return?k=proof&r=' + UUID_A), { kind: 'proof', requestId: UUID_A });
   for (const u of ['verichar://xaman/return?k=evil&r=' + UUID_A, 'verichar://xaman/return?k=proof&r=x', 'verichar://xaman/return?k=proof&r=' + UUID_A + '&x=1', 'verichar://xaman/return', 'verichar://other?k=proof&r=' + UUID_A, 'verichar://xaman/return?k=proof&r=' + 'a'.repeat(2048), 'https://xaman/return?k=proof&r=' + UUID_A, undefined]) assert.equal(parseXamanReturn(u), null);
+});
+
+test('client: VeriPro variant sends client veripro-mobile on account sign-in and wallet link; default stays mobile', async () => {
+  const reply = { status: 201, body: { challengeId: UUID_A, requestSecret: 'a'.repeat(64), xaman: { signUrl: 'https://xaman.app/sign/' + UUID_A }, expiresAt: 'x' } };
+  const calls: Call[] = [];
+  const fetchImpl: FetchLike = async (url, init) => { calls.push({ url, init }); return { status: reply.status, text: async () => JSON.stringify(reply.body) }; };
+  const pro = createApiClient({ config: loadRuntimeConfig(GOOD_ENV), fetchImpl, getAccountToken: () => TOKEN, getPortalToken: () => null, getRole: () => 'vendor', xamanClient: 'veripro-mobile' });
+  await pro.signInChallenge('vendor', ADDR);
+  await pro.linkChallenge(ADDR);
+  assert.equal(body(calls[0]!).client, 'veripro-mobile');
+  assert.equal(body(calls[1]!).client, 'veripro-mobile');
+  const base = make('vendor', reply);
+  await base.client.signInChallenge('vendor', ADDR);
+  await base.client.linkChallenge(ADDR);
+  assert.equal(body(base.calls[0]!).client, 'mobile');
+  assert.equal(body(base.calls[1]!).client, 'mobile');
 });

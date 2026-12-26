@@ -65,9 +65,15 @@ npx eas-cli build --profile development --platform ios    # custom dev client; E
 Commit the generated `package-lock.json` (EAS needs it). `typescript` / `@types/*` ranges in `package.json` were not verified against SDK 58; let `expo install --fix` decide.
 
 ## EAS profiles (all Testnet, all `https://api.verichar.net`)
-`development` and `preview`: internal distribution, dev client. `production`: store distribution, **blocked** in `app.config.ts`
+`development`: internal distribution, dev client. `preview`: internal distribution, standalone Android APK (no dev client, so it installs and opens directly on a phone). `production`: store distribution, **blocked** in `app.config.ts`
 until Brianne approves the store release (`VERICHAR_STORE_RELEASE_APPROVED` is pinned to `"false"` in `eas.json`). Mainnet is not
 part of that approval: there is no Mainnet build of this app. There is no `submit` profile on purpose.
+
+## Approved identifiers and store assets
+iOS bundle ID / Android applicationId `net.verichar.companion` (VeriPro: `net.veripro.app`). Brianne approved the VeriChar icon and
+navy splash screen on Dec 26, 2026: `assets/icon.png` (1024x1024, no alpha), `assets/adaptive-icon.png` (transparent foreground on
+`#08182e`), and `assets/splash.png` (1284x2778). Android 12+ draws the splash as a centered icon on the background color, so
+`assets/splash-icon.png` is the approved splash artwork (mark and wordmark) on transparency, padded for the Android safe circle.
 
 ## Proposed identifiers (confirm — Open Decision)
 iOS bundle ID / Android applicationId `net.verichar.companion` (+ `.dev`, `.preview`); URL scheme `verichar://` (Xaman return

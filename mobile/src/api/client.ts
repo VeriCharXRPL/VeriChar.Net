@@ -133,11 +133,11 @@ export function createApiClient(opts: ClientOptions) {
     enrollCode: (contact: ContactInput) => call<{ challengeId: string; sentTo: string }>('POST', contact.method === 'email' ? '/v1/account/2fa/email/enroll' : '/v1/account/2fa/sms/enroll', contact.method === 'email' ? { email: contact.email } : { phone: contact.phone }),
     confirmCode: (challengeId: string, code: string) => call<{ enabled: string; recoveryCodes?: string[] }>('POST', '/v1/account/2fa/confirm', { challengeId, code }),
     // Deferred link: only when a delivery / release needs a signature. Full + fresh session; pinned return link.
-    linkChallenge: (address: string) => call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/wallet/link/challenge', { address, via: 'xaman', client: 'mobile' }),
+    linkChallenge: (address: string) => call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/wallet/link/challenge', { address, via: 'xaman', client: xc }),
     linkFinish: (challengeId: string, requestSecret: string) => finish<{ linked: true } & SecurityStatus>('/v1/account/wallet/link/finish', { challengeId, requestSecret }),
 
     // ---------- account session (wallet challenge in Xaman, then passcode + 2FA): accounts that already sign in with Xaman
-    signInChallenge: async (role: CompanionRole, address: string) => { assertCompanionRole(role); return call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/signin/challenge', { role, address, via: 'xaman', client: 'mobile' }); },
+    signInChallenge: async (role: CompanionRole, address: string) => { assertCompanionRole(role); return call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/signin/challenge', { role, address, via: 'xaman', client: xc }); },
     signInFinish: (challengeId: string, requestSecret: string) => finish<{ token: string; expiresAt: string }>('/v1/account/signin/finish', { challengeId, requestSecret }),
     logout: () => call<{ signedOut: true }>('POST', '/v1/account/session/logout'),
     getSecurity: () => call<{ session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; steppedUpAt: string | null; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/security'),

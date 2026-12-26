@@ -26,7 +26,7 @@ type Method = 'totp' | 'email' | 'sms' | 'recovery';
 type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; challengeId: string; sentTo: string } | null;
 const AT: Record<Stage, number> = { contact: 0, code: 0, xaman: 0, 'passcode-new': 1, passcode: 1, 'second-new': 2, second: 2, codes: 2 };
 
-export function AccountSignIn({ api, role, onAccount, onReady, onSettings }: { api: ApiClient; role: CompanionRole; onAccount: (id: string) => void; onReady: () => void; onSettings: () => void }) {
+export function AccountSignIn({ api, role, onAccount, onReady, onSettings }: { api: ApiClient; role: CompanionRole; onAccount: (id: string) => void; onReady: () => void; onSettings?: () => void }) {
   usePrivateScreen('account-signin');
   const signer = useSigner();
   const [stage, setStage] = useState<Stage>('contact');
@@ -117,7 +117,7 @@ export function AccountSignIn({ api, role, onAccount, onReady, onSettings }: { a
 
   const codeField = (label = '6-digit code') => <Field label={label} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType="number-pad" maxLength={6} />;
   return (
-    <Workspace subtitle={role === 'charity' ? 'Charity' : 'Vendor'} footer={<Button label="Settings" kind="ghost" onPress={onSettings} />}>
+    <Workspace subtitle={role === 'charity' ? 'Charity' : 'Vendor'} footer={onSettings ? <Button label="Settings" kind="ghost" onPress={onSettings} /> : undefined}>
       <Steps labels={STEPS} at={AT[stage]} />
       {stage === 'contact' ? (
         <>

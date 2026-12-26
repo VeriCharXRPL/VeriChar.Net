@@ -84,6 +84,9 @@ export function validateBuildEnv(env: Env): ValidatedBuildEnv {
 const SUFFIX: Record<Variant, string> = { development: '.dev', preview: '.preview', production: '' };
 const NAME: Record<Variant, string> = { development: 'VeriChar Dev', preview: 'VeriChar Preview', production: 'VeriChar Companion' };
 
+// Navy of the approved icon and splash screen.
+export const BRAND_NAVY = '#08182e';
+
 const VERIPRO_NAME: Record<Variant, string> = { development: 'VeriPro Dev', preview: 'VeriPro Preview', production: 'VeriPro' };
 
 export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfig {
@@ -98,6 +101,8 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
     scheme: product === 'veripro' ? VERIPRO_SCHEME : URL_SCHEME,
     version: '0.1.0',
     orientation: 'portrait',
+    // Approved VeriChar icon (Brianne, Dec 26 2026): 1024x1024, no alpha (iOS requirement).
+    icon: './assets/icon.png',
     userInterfaceStyle: 'automatic',
     ios: {
       bundleIdentifier: id,
@@ -111,6 +116,8 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
     },
     android: {
       package: id,
+      // Approved Android adaptive icon: transparent foreground over the navy background.
+      adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: BRAND_NAVY },
       allowBackup: false, // no cloud backup of app data (brief 3.5: no iCloud / Google backup of key material)
       // camera + foreground location only, for hash-only delivery proofs (consented, never stored or shown)
       permissions: ['android.permission.USE_BIOMETRIC', 'android.permission.CAMERA', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION'],
@@ -118,6 +125,15 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
     },
     plugins: [
       'expo-dev-client',
+      // Splash: navy background on both platforms. iOS shows the approved full-screen splash image
+      // (legacy full-screen mode). Android 12+ only draws a centered icon on the background color, so
+      // Android uses splash-icon.png: the same mark and wordmark from the approved splash, on transparency,
+      // padded to the Android splash icon safe circle.
+      ['expo-splash-screen', {
+        backgroundColor: BRAND_NAVY,
+        ios: { image: './assets/splash.png', resizeMode: 'cover', enableFullScreenImage_legacy: true, backgroundColor: BRAND_NAVY },
+        android: { image: './assets/splash-icon.png', imageWidth: 200, resizeMode: 'contain', backgroundColor: BRAND_NAVY },
+      }],
       'expo-secure-store',
       ['expo-local-authentication', { faceIDPermission: `${brand} uses Face ID only to unlock this device. ${brand} never receives biometric data.` }],
       ['expo-image-picker', { cameraPermission: `${brand} uses the camera to check a delivery. Only a fingerprint (hash) of the photo is sent; the photo is deleted right away.`, photosPermission: false, microphonePermission: false }],
