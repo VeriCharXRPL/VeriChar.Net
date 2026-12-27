@@ -38,6 +38,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { connectClient, xrpl } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
+const { fetchValidatedTx } = require('./helpers/testnetLookup');
 const kitLib = require('../src/releaseKit');
 const { keygen, registrationBody, charityHalfBody } = require('../src/oracleKeys');
 const { createReleaseEngine, createHttpApi } = require('../src/releaseEngine');
@@ -241,7 +242,8 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     assert.equal(sent.prepared.LastLedgerSequence, tx.LastLedgerSequence, 'the wallet kept the deadline');
     hashes.release_escrow_create = sent.hash;
 
-    const onLedger = await client.request({ command: 'tx', transaction: sent.hash });
+    const onLedger = await fetchValidatedTx(client, { command: 'tx', transaction: sent.hash });
+    assert.equal(onLedger.result.validated, true);
     const created = onLedger.result.tx_json || onLedger.result;
     assert.equal(created.DestinationTag, need.destinationTag);
     assert.deepEqual(readNeedMemo(created.Memos), { needId: need.id });
@@ -291,7 +293,8 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     assert.equal(released?.outcome, 'released', JSON.stringify(results));
     hashes.release_escrow_finish = released.txHash;
     assert.equal(await escrowOnLedger(client, donor.classicAddress, sequence), false);
-    const finishTx = await client.request({ command: 'tx', transaction: released.txHash });
+    const finishTx = await fetchValidatedTx(client, { command: 'tx', transaction: released.txHash });
+    assert.equal(finishTx.result.validated, true);
     const finishJson = finishTx.result.tx_json || finishTx.result;
     assert.equal(finishJson.TransactionType, 'EscrowFinish');
     assert.equal(finishJson.Condition, kit.condition);

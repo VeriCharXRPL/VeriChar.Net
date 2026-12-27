@@ -4,6 +4,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { connectClient } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
+const { fetchValidatedAuditMemo } = require('./helpers/testnetLookup');
 const {
   createConditionalEscrow,
   finishEscrow,
@@ -13,34 +14,9 @@ const { runOrganizationCredentialFlow } = require('../src/organizationCredential
 const {
   hashCanonical,
   extractTxHash,
-  fetchAndVerifyAuditMemo,
 } = require('../src/auditMemo');
 
 const CODE_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Public Testnet is load-balanced. submitAndWait can finish on one node while a
-// later tx lookup lands on a node that has the transaction but has not marked
-// that ledger validated yet. Retry only that lag (or txnNotFound). The lookup
-// itself still fails closed: an unvalidated result is never treated as valid.
-async function fetchValidatedAuditMemo(client, hash, expected) {
-  const deadline = Date.now() + 45000;
-  let last;
-  for (;;) {
-    try {
-      last = await fetchAndVerifyAuditMemo(client, hash, expected);
-      if (last.validated === true || Date.now() >= deadline) return last;
-    } catch (err) {
-      const code = err?.data?.error || '';
-      const msg = `${code} ${err?.message || ''}`;
-      if (!/txnNotFound/.test(msg) || Date.now() >= deadline) throw err;
-      last = err;
-    }
-    await sleep(1500);
-  }
-}
-
 
 // Live XRPL Testnet suite: runs only when RUN_LIVE_TESTNET=1 (set in GitHub Actions).
 const LIVE = process.env.RUN_LIVE_TESTNET === '1';

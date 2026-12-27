@@ -13,7 +13,8 @@ const { connectClient, xrpl } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
 const { generateConditionPair } = require('../src/condition');
 const { createConditionalEscrow } = require('../src/escrow');
-const { extractTxHash, fetchAndVerifyAuditMemo } = require('../src/auditMemo');
+const { extractTxHash } = require('../src/auditMemo');
+const { fetchValidatedAuditMemo } = require('./helpers/testnetLookup');
 const {
   DOUBLE_ORACLE_POLICY,
   submitSignerListSet,
@@ -58,10 +59,11 @@ describe('2-of-2 multisig release on live Testnet', { skip: !LIVE && 'set RUN_LI
       account: release.address, ...signerList, audit: { codeHash: CODE_HASH },
     });
     const sortedSigners = [...signers].sort((a, b) => (a.account < b.account ? -1 : 1));
-    const listLookup = await fetchAndVerifyAuditMemo(client, listSet.hash, {
+    const listLookup = await fetchValidatedAuditMemo(client, listSet.hash, {
       event: 'signer-list-set', codeHash: CODE_HASH,
       data: { account: release.address, signerQuorum: 2, signers: sortedSigners },
     });
+    assert.equal(listLookup.validated, true);
     assert.equal(listLookup.valid, true);
     console.log('Testnet SignerListSet:', listSet.hash);
 
@@ -80,10 +82,11 @@ describe('2-of-2 multisig release on live Testnet', { skip: !LIVE && 'set RUN_LI
       condition: pair.condition, fulfillment: pair.fulfillment, audit: { codeHash: CODE_HASH },
     });
     const createHash = extractTxHash(created.result);
-    const createLookup = await fetchAndVerifyAuditMemo(client, createHash, {
+    const createLookup = await fetchValidatedAuditMemo(client, createHash, {
       event: 'escrow-create', codeHash: CODE_HASH,
       data: { amountDrops, cancelAfter: created.cancelAfter, condition: pair.condition, destination: vendor.address },
     });
+    assert.equal(createLookup.validated, true);
     assert.equal(createLookup.valid, true);
     console.log('Testnet EscrowCreate:', createHash);
 
@@ -119,7 +122,7 @@ describe('2-of-2 multisig release on live Testnet', { skip: !LIVE && 'set RUN_LI
     console.log('Testnet multi-signed EscrowFinish:', finishHash);
 
     // 5. Confirm on the validated ledger via tx.
-    const finishLookup = await fetchAndVerifyAuditMemo(client, finishHash, {
+    const finishLookup = await fetchValidatedAuditMemo(client, finishHash, {
       event: 'escrow-finish', codeHash: CODE_HASH,
       data: { condition: created.condition, offerSequence: created.sequence, owner: donor.address, releaseAccount: release.address },
     });

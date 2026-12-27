@@ -13,6 +13,7 @@ const assert = require('node:assert/strict');
 const { randomUUID, createHash } = require('node:crypto');
 const { connectClient } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
+const { waitForValidated } = require('./helpers/testnetLookup');
 const om = require('../src/oracleMemo');
 const { loadRuleBook } = require('../src/oracleRuleBook');
 
@@ -47,7 +48,7 @@ describe('oracle memos on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=
   it('anchors the rule book fingerprint and reads it back from a validated ledger', async () => {
     const memo = om.buildOracleMemo({ event: 'oracle-rules', rules: rb.book.version, rulesHash: rb.rulesHash, code: CODE });
     const hash = await anchor(memo);
-    const check = await om.fetchAndVerifyOracleMemo(client, hash, { event: 'oracle-rules', rules: '1.0.0', rulesHash: rb.rulesHash });
+    const check = await waitForValidated(() => om.fetchAndVerifyOracleMemo(client, hash, { event: 'oracle-rules', rules: '1.0.0', rulesHash: rb.rulesHash }));
     assert.equal(check.valid, true, check.reasons.join(', '));
     assert.equal(check.validated, true);
     assert.equal(check.account, logAccount.address);
@@ -60,8 +61,10 @@ describe('oracle memos on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=
       tag: 4100123, need: randomUUID(), escrow: logAccount.address + ':1', bundle: sha('bundle'), result: 'fail', report: sha('report'),
     });
     const hash = await anchor(memo);
-    const history = await client.request({ command: 'account_tx', account: logAccount.address, ledger_index_min: -1, ledger_index_max: -1, limit: 20, api_version: 2 });
-    const found = history.result.transactions.find((t) => t.hash === hash);
+    const found = await waitForValidated(async () => {
+      const history = await client.request({ command: 'account_tx', account: logAccount.address, ledger_index_min: -1, ledger_index_max: -1, limit: 20, api_version: 2 });
+      return history.result.transactions.find((t) => t.hash === hash);
+    });
     assert.ok(found, 'anchor is in the account history');
     assert.equal(found.validated, true);
     const decoded = om.findAnyVeriCharMemo(found.tx_json.Memos);

@@ -443,7 +443,8 @@ describe('vendor verification on live XRPL Testnet', { skip: !LIVE && 'set RUN_L
   const { connectClient } = require('../src/client');
   const { fundTestWallets } = require('./helpers/testnetFaucet');
   const { createConditionalEscrow } = require('../src/escrow');
-  const { fetchAndVerifyAuditMemo, extractTxHash } = require('../src/auditMemo');
+  const { extractTxHash } = require('../src/auditMemo');
+  const { fetchValidatedAuditMemo } = require('./helpers/testnetLookup');
   let client;
 
   before(async () => {
@@ -508,7 +509,7 @@ describe('vendor verification on live XRPL Testnet', { skip: !LIVE && 'set RUN_L
     const hash = extractTxHash(submitted.result);
     console.log('Testnet EscrowFinish with verichar/vendor-pod-verified memo:', hash);
 
-    const lookup = await fetchAndVerifyAuditMemo(client, hash, {
+    const lookup = await fetchValidatedAuditMemo(client, hash, {
       event: 'vendor-pod-verified',
       data: result.audit_data,
       codeHash: CODE_HASH,

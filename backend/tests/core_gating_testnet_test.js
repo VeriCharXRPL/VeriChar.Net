@@ -14,7 +14,8 @@ const assert = require('node:assert/strict');
 const { connectClient, xrpl } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
 const { createConditionalEscrow } = require('../src/escrow');
-const { fetchAndVerifyAuditMemo, attachAuditMemo } = require('../src/auditMemo');
+const { attachAuditMemo } = require('../src/auditMemo');
+const { fetchValidatedAuditMemo } = require('./helpers/testnetLookup');
 const { buildCredentialCreateTx } = require('../src/credentialLifecycle');
 const proof = require('../src/walletProof');
 const gating = require('../src/depositGating');
@@ -89,7 +90,7 @@ describe('core gating on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1
     const credentials = [{ issuer: issuer.address, credentialType: LAB_CREDENTIAL_TYPE }];
     const preauth = await gating.authorizeCredentialDeposit(client, org, { credentials, audit: { codeHash: CODE_HASH } });
     hashes.depositPreauthAuthorize = preauth.result.hash;
-    const preauthMemo = await fetchAndVerifyAuditMemo(client, preauth.result.hash, {
+    const preauthMemo = await fetchValidatedAuditMemo(client, preauth.result.hash, {
       event: 'deposit-preauth',
       codeHash: CODE_HASH,
       data: { account: org.address, action: 'authorize', credentials: [{ issuer: issuer.address, credentialType: LAB_CREDENTIAL_TYPE }] },
@@ -160,7 +161,7 @@ describe('core gating on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1
     assert.equal(cancelled.escrowId, xrpl.hashes.hashEscrow(donor.address, escrow.sequence).toUpperCase());
     hashes.escrowCancel = cancelled.hash;
 
-    const cancelMemo = await fetchAndVerifyAuditMemo(client, cancelled.hash, {
+    const cancelMemo = await fetchValidatedAuditMemo(client, cancelled.hash, {
       event: 'escrow-cancel',
       codeHash: CODE_HASH,
       data: { cancelAfter: escrow.cancelAfter, escrowId: cancelled.escrowId, offerSequence: escrow.sequence, owner: donor.address },
