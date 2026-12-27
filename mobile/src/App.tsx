@@ -258,6 +258,7 @@ function CompanionApp() {
     else if (!boot.ok) screen = <Workspace subtitle="Companion" footer={boot.reason === 'wrong_network' || boot.reason === 'config' ? undefined : <Button label="Try again" onPress={() => { void runBoot(); }} />}><Title>{boot.reason === 'wrong_network' ? 'Testnet only' : 'Not available right now'}</Title><Body>{BOOT_COPY[boot.reason]}</Body></Workspace>;
     else switch (route.at) {
       case 'signin':
+        if (locked || appLock.isBlocked()) { screen = null; break; }
         screen = (
           <AccountSignIn
             key={role}
@@ -327,11 +328,20 @@ function CompanionApp() {
       <StatusBar style="light" />
       <AppLockedContext.Provider value={locked}>
         <SignerProvider api={api} accountId={accountId} hardware={bioOk ? hardware : null}>
-          {renderLockGate(
-            !!boot?.ok && (locked || appLock.isBlocked()),
-            () => (fontsLoaded && lockState.phase === 'locked' ? <LockScreen lock={appLock} state={lockState} /> : null),
-            () => <View style={st.root}>{renderScreen()}</View>,
-          )}
+          {/* Keep the same container while locked so an open workspace retains photos, files, and location. */}
+          <View
+            style={st.root}
+            pointerEvents={locked || appLock.isBlocked() ? 'none' : 'auto'}
+            accessibilityElementsHidden={locked || appLock.isBlocked()}
+            importantForAccessibility={locked || appLock.isBlocked() ? 'no-hide-descendants' : 'auto'}
+          >
+            {boot?.ok ? renderLockGate(appLock, route.at, renderScreen) : renderScreen()}
+          </View>
+          {boot?.ok && (locked || appLock.isBlocked()) ? (
+            <View style={st.lockCover} pointerEvents="auto" accessibilityViewIsModal>
+              {fontsLoaded && lockState.phase === 'locked' ? <LockScreen lock={appLock} state={lockState} /> : null}
+            </View>
+          ) : null}
         </SignerProvider>
       </AppLockedContext.Provider>
       <Sidebar
@@ -354,7 +364,10 @@ function CompanionApp() {
     </SafeAreaView>
   );
 }
-const st = StyleSheet.create({ root: { flex: 1, backgroundColor: theme.bg } });
+const st = StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.bg },
+  lockCover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: theme.bg, opacity: 1, zIndex: 100, elevation: 100 },
+});
 
 export default function App() {
   const extra = Constants.expoConfig?.extra as { product?: unknown } | undefined;

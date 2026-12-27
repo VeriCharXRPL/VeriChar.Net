@@ -43,9 +43,12 @@ export function createAppLock(deps: LockDeps) {
   let inFlight: Promise<boolean> | null = null;
   let backgroundAt: number | null = null;
   let pendingUnlock: { generation: number; session: string } | null = null;
+  let enteredWorkspaceSession = false;
 
   const set = (patch: Partial<LockState>) => {
     state = { ...state, ...patch };
+    if (state.phase === 'unlocked') enteredWorkspaceSession = true;
+    else if (state.phase === 'signedOut' || state.phase === 'starting') enteredWorkspaceSession = false;
     for (const l of listeners) l();
   };
   const now = () => (deps.now ? deps.now() : Date.now());
@@ -118,8 +121,14 @@ export function createAppLock(deps: LockDeps) {
     getState: () => state,
     subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
     isBlocked: () => state.phase === 'starting' || state.phase === 'locked',
+    /** Sign-in never mounts behind the lock. Only a workspace opened earlier in this session is preserved. */
+    canMountRoute(route: string): boolean {
+      if (state.phase !== 'starting' && state.phase !== 'locked') return true;
+      return state.phase === 'locked' && enteredWorkspaceSession && route !== 'signin';
+    },
     restored() {
       generation += 1; pendingUnlock = null;
+      enteredWorkspaceSession = false;
       set({ phase: deps.currentSession() ? 'locked' : 'signedOut', message: null });
     },
     /** Only after the server confirmed a full sign-in. A locked or starting app can only be opened by unlock(). */
@@ -183,7 +192,7 @@ export function createAppLock(deps: LockDeps) {
 }
 export type AppLock = ReturnType<typeof createAppLock>;
 
-/** Build only the lock view while locked; the underlying screen factory is never called. */
-export function renderLockGate<T>(locked: boolean, lockedView: () => T, content: () => T): T {
-  return locked ? lockedView() : content();
+/** Build the underlying screen only when the lock allows this route to be mounted. */
+export function renderLockGate<T>(lock: Pick<AppLock, 'canMountRoute'>, route: string, content: () => T): T | null {
+  return lock.canMountRoute(route) ? content() : null;
 }

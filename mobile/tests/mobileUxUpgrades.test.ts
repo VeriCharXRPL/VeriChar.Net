@@ -18,6 +18,8 @@ import { GOOD_ENV, TOKEN, UUID_A } from './helpers.ts';
 
 import { nextStep } from '../src/auth/signInSteps.ts';
 
+import { theme } from '../src/ui/theme.ts';
+
 const root = fileURLToPath(new URL('..', import.meta.url).href);
 const src = (p: string) => readFileSync(root + 'src/' + p, 'utf8');
 const require = createRequire(import.meta.url);
@@ -458,9 +460,9 @@ test('regression: cold-start restored full session stays locked after a cancelle
     return vm.runInNewContext(js, context);
   };
 
-  // The real App keeps one SignerProvider and creates underlying screens only inside the unlocked branch.
-  assert.match(app, /<SignerProvider[^>]*>\s*\{renderLockGate\(\s*!!boot\?\.ok && \(locked \|\| appLock\.isBlocked\(\)\),\s*\(\) => \(fontsLoaded && lockState\.phase === 'locked' \? <LockScreen[^>]*\/> : null\),\s*\(\) => <View style=\{st\.root\}>\{renderScreen\(\)\}<\/View>,\s*\)\}\s*<\/SignerProvider>/);
-  assert.equal((app.match(/renderScreen\(\)/g) ?? []).length, 1);
+  // The real App keeps one SignerProvider and gates every underlying screen through the live lock.
+  assert.match(app, /<SignerProvider[^>]*>[\s\S]*?\{boot\?\.ok \? renderLockGate\(appLock, route\.at, renderScreen\) : renderScreen\(\)\}[\s\S]*?<LockScreen[^>]*\/>[\s\S]*?<\/SignerProvider>/);
+  assert.match(app, /case 'signin':\s*if \(locked \|\| appLock\.isBlocked\(\)\) \{ screen = null; break; \}\s*screen = \(\s*<AccountSignIn/);
   assert.equal((app.match(/<AccountSignIn\b/g) ?? []).length, 1);
 
   for (const role of ['charity', 'vendor'] as const) {
@@ -510,10 +512,13 @@ test('regression: cold-start restored full session stays locked after a cancelle
     const advanceCode = between(signIn, 'const advance = async', '\n  };');
     const advance = compile(advanceCode + '\nadvance;', context) as () => Promise<void>;
 
-    const render = () => renderLockGate(lock.isBlocked(), () => 'LockScreen', () => {
-      mounted.push(route === 'signin' ? 'AccountSignIn' : route);
-      return route === 'signin' ? 'AccountSignIn' : route;
-    });
+    const render = () => {
+      const content = renderLockGate(lock, route, () => {
+        mounted.push(route === 'signin' ? 'AccountSignIn' : route);
+        return route === 'signin' ? 'AccountSignIn' : route;
+      });
+      return lock.isBlocked() ? 'LockScreen' : content;
+    };
 
     lock.restored();
     assert.equal(lock.getState().phase, 'locked');
@@ -541,9 +546,11 @@ test('regression: cold-start restored full session stays locked after a cancelle
     assert.equal(lock.getState().phase, 'unlocked');
     assert.equal(render(), role === 'charity' ? 'charity-queue' : 'vendor-orders');
 
-    // Returning from the background locks again and removes the workspace.
+    // Returning from the background locks again and covers the preserved workspace.
     lock.appState('background');
+    mounted.length = 0;
     assert.equal(render(), 'LockScreen');
+    assert.deepEqual(mounted, [role === 'charity' ? 'charity-queue' : 'vendor-orders']);
     lock.appState('active');
     assert.equal(lock.signedIn(), false);
     assert.equal(lock.getState().phase, 'locked');
@@ -570,4 +577,99 @@ test('regression: cold-start restored full session stays locked after a cancelle
   session = TOKEN;
   assert.equal(signingIn.signedIn(), true);
   assert.equal(signingIn.getState().phase, 'unlocked');
+});
+
+test('regression: background lock preserves authenticated workspaces behind an opaque, non-interactive cover', async () => {
+  const ts = require('typescript');
+  const vm = require('node:vm');
+  const React = require('react');
+  const app = src('App.tsx');
+  const start = app.indexOf('          {/* Keep the same container while locked');
+  const end = app.indexOf('        </SignerProvider>', start);
+  assert.ok(start >= 0 && end > start);
+  const jsx = app.slice(start, end);
+  const js = ts.transpileModule('<>' + jsx + '</>', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
+  }).outputText;
+
+  const flatten = (node: any): any[] => {
+    if (node == null || typeof node !== 'object') return [];
+    if (Array.isArray(node)) return node.flatMap(flatten);
+    return [node, ...flatten(node.props?.children)];
+  };
+
+  for (const workspace of ['vendor-proof', 'charity-confirm', 'charity-queue', 'charity-needs', 'vendor-orders', 'vendor-earnings', 'settings']) {
+    let route = 'signin';
+    const lock = createAppLock({
+      authenticate: async () => ({ success: true }),
+      currentSession: () => TOKEN,
+      verifySession: async () => undefined,
+      onExpired: () => undefined,
+      onSignOut: async () => undefined,
+    });
+    const render = () => {
+      const locked = lock.isBlocked();
+      const tree = vm.runInNewContext(js, {
+        React, View: 'View', LockScreen: 'LockScreen',
+        st: { root: { flex: 1 }, lockCover: { position: 'absolute', backgroundColor: '#08182e' } },
+        boot: { ok: true }, fontsLoaded: true, locked, appLock: lock, lockState: lock.getState(),
+        route: { at: route }, renderLockGate,
+        renderScreen: () => React.createElement(route === 'signin' ? 'AccountSignIn' : workspace, { key: route }),
+      });
+      return flatten(tree);
+    };
+    const types = () => render().map((n) => n.type);
+
+    // Starting and cold-restored locked states mount neither sign-in nor a workspace.
+    assert.equal(lock.getState().phase, 'starting');
+    assert.ok(!types().includes('AccountSignIn'));
+    route = workspace;
+    assert.ok(!types().includes(workspace));
+    route = 'signin';
+    lock.restored();
+    assert.ok(!types().includes('AccountSignIn'));
+    route = workspace;
+    assert.ok(!types().includes(workspace));
+
+    assert.equal(await lock.unlock(), true);
+    const before = render();
+    assert.ok(before.some((n) => n.type === workspace));
+    assert.ok(!before.some((n) => n.type === 'LockScreen'));
+
+    lock.appState('background'); // Android camera or document picker
+    assert.equal(lock.getState().phase, 'locked');
+    const during = render();
+    assert.ok(during.some((n) => n.type === workspace));
+    assert.ok(!during.some((n) => n.type === 'AccountSignIn'));
+    assert.equal(during[1].type, 'View');
+    assert.equal(during[1].props.pointerEvents, 'none');
+    assert.equal(during[1].props.accessibilityElementsHidden, true);
+    assert.equal(during[1].props.importantForAccessibility, 'no-hide-descendants');
+    assert.ok(flatten(during[1]).some((n) => n.type === workspace));
+    const cover = during.findIndex((n) => n.props?.style?.position === 'absolute');
+    assert.ok(cover > during.findIndex((n) => n.type === workspace));
+    assert.ok(flatten(during[cover]).some((n) => n.type === 'LockScreen'));
+
+    // Even if the route changes to sign-in while locked, sign-in is not mounted.
+    route = 'signin';
+    assert.ok(!types().includes('AccountSignIn'));
+    route = workspace;
+
+    lock.appState('active');
+    assert.equal(await lock.unlock(), true);
+    const after = render();
+    assert.equal(after[1].type, during[1].type);
+    assert.equal(after[1].props.pointerEvents, 'auto');
+    assert.ok(after.some((n) => n.type === workspace));
+    assert.ok(!after.some((n) => n.type === 'LockScreen'));
+
+    // Signing out forgets the permission to preserve a workspace.
+    lock.cleared();
+    lock.restored();
+    assert.ok(!types().includes(workspace));
+  }
+
+  assert.match(app, /lockCover: \{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: theme\.bg, opacity: 1,/);
+  assert.match(theme.bg, /^#[0-9a-f]{6}$/i);
+  assert.match(src('screens/LockScreen.tsx'), /usePrivateScreen\('app-lock'\)/);
 });
