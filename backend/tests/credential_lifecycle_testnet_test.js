@@ -15,7 +15,7 @@ const { fundTestWallets } = require('./helpers/testnetFaucet');
 const { evaluatePublicRegistries } = require('../src/publicRegistryCheck');
 const { readCredentialOnLedger, reconcileOrganizationCredential } = require('../src/credentialLifecycle');
 const { acceptOrganizationCredential, CREDENTIAL_TYPE } = require('../src/organizationCredential');
-const { fetchAndVerifyAuditMemo } = require('../src/auditMemo');
+const { fetchValidatedAuditMemo } = require('./helpers/testnetLookup');
 
 const CODE_HASH = 'e'.repeat(40);
 const LIVE = process.env.RUN_LIVE_TESTNET === '1';
@@ -64,7 +64,7 @@ describe('auto credential issue and revoke on live Testnet', { skip: !LIVE && 's
     });
     assert.equal(issued.action, 'issue');
     assert.equal(issued.results[0].result, 'tesSUCCESS');
-    const createMemo = await fetchAndVerifyAuditMemo(client, issued.results[0].hash, {
+    const createMemo = await fetchValidatedAuditMemo(client, issued.results[0].hash, {
       event: 'credential-issue', codeHash: CODE_HASH,
     });
     assert.equal(createMemo.valid, true);
@@ -96,7 +96,7 @@ describe('auto credential issue and revoke on live Testnet', { skip: !LIVE && 's
     assert.equal(revoked.action, 'revoke');
     assert.equal(revoked.results[0].TransactionType, 'CredentialDelete');
     assert.equal(revoked.results[0].result, 'tesSUCCESS');
-    const deleteMemo = await fetchAndVerifyAuditMemo(client, revoked.results[0].hash, {
+    const deleteMemo = await fetchValidatedAuditMemo(client, revoked.results[0].hash, {
       event: 'credential-delete', codeHash: CODE_HASH,
     });
     assert.equal(deleteMemo.valid, true);

@@ -16,6 +16,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { connectClient, xrpl } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
+const { fetchValidatedTx } = require('./helpers/testnetLookup');
 const { createConditionalEscrow } = require('../src/escrow');
 const proof = require('../src/walletProof');
 const gating = require('../src/depositGating');
@@ -281,9 +282,10 @@ describe('ops step 1 live XRPL Testnet operational verification', { skip: !LIVE 
     };
 
     // Confirm the cancel submitter was neither donor nor recipient, from the validated tx.
-    const tx = await client.request({
+    const tx = await fetchValidatedTx(client, {
       command: 'tx', transaction: cancelled.hash, binary: false, api_version: 2,
     });
+    assert.equal(tx.result.validated, true);
     const txJson = tx.result.tx_json || tx.result;
     assert.equal(txJson.TransactionType, 'EscrowCancel');
     assert.equal(txJson.Account, sweeper.address);

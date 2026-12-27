@@ -26,6 +26,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { connectClient, xrpl } = require('../src/client');
 const { fundTestWallets } = require('./helpers/testnetFaucet');
+const { fetchValidatedTx } = require('./helpers/testnetLookup');
 const { generateConditionPair } = require('../src/condition');
 const { createConditionalEscrow } = require('../src/escrow');
 const { buildNeedMemo } = require('../src/needMemo');
@@ -203,7 +204,7 @@ describe('delivery confirmation on live Testnet', { skip: !LIVE && 'set RUN_LIVE
     hashes.release_escrow_finish = released.hash;
     assert.equal(released.result, 'tesSUCCESS');
 
-    const tx = await client.request({ command: 'tx', transaction: released.hash });
+    const tx = await fetchValidatedTx(client, { command: 'tx', transaction: released.hash });
     assert.equal(tx.result.validated, true);
     const txj = tx.result.tx_json || tx.result;
     assert.equal(txj.TransactionType, 'EscrowFinish');
