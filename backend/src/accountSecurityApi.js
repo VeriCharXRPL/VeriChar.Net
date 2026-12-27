@@ -100,7 +100,8 @@ const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:c
 const { NETWORK } = require('./config');
 const { xamanReturnUrl, validClientField } = require('./mobileReturn');
 const sec = require('./accountSecurity');
-const { getPreviousApplicationDataKey } = require('./applicationData');
+const { getPreviousApplicationDataKey, decryptPrivateData } = require('./applicationData');
+const { createVerifiedWalletResolver } = require('./verifiedWalletResolver');
 const partyKeys = require('./partyKeys');
 const { canonicalize } = require('./releaseKit');
 const { createSlidingWindow } = require('./securityHeaders');
@@ -145,6 +146,11 @@ function createAccountSecurityRoutes({
   // https://www.domain. localhost only when allowLocalhost and neither production nor Mainnet. Invalid: 503.
   webauthn = null,
   corsOrigins = [],
+  // Verified charity / vendor applications: an email-first account gets the wallet already stored
+  // on its verified application once its session is full (verifiedWalletResolver.js).
+  applicationStore = null,
+  resolveApplication = null,
+  controlledAddresses = new Set(),
 }) {
   const limiter = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
   const secretKey = () => sec.deriveAccountSecurityKey(applicationDataKey);
@@ -303,13 +309,37 @@ function createAccountSecurityRoutes({
     if (!cookieCsrfAllowed(request)) return { token: null, viaCookie: true, csrfFailed: true };
     return { token: fromCookie, viaCookie: true, csrfFailed: false };
   }
+  const verifiedWallets = createVerifiedWalletResolver({
+    applicationStore,
+    resolveApplication,
+    controlledAddresses,
+    dataKey: () => {
+      if (!applicationDataKey) throw new sec.AccountSecurityError('account_security_key_missing', 503);
+      return Buffer.isBuffer(applicationDataKey) ? applicationDataKey : Buffer.from(applicationDataKey, 'hex');
+    },
+    openPrivate: (record, key) => decryptPrivateData(record, key),
+    openContact: (account) => {
+      if (!applicationDataKey) return null;
+      return sec.openSecret(openKeys(), account.contactEnc, account.id + ':contact');
+    },
+    linkAddress: (id, address, nowMs) => store.linkAddress(id, address, nowMs),
+    now,
+  });
   async function loadSession(token) {
     if (!token) return null;
     const s = await store.getSession(sha256(token));
     if (!s || s.revokedAt || Date.parse(s.expiresAt) <= now()) return null;
     const account = await store.getAccountById(s.accountId);
     // A deleted account (POST /v1/account/delete) can never use a session again, even one not yet revoked.
-    return account && !account.deletedAt ? { session: s, account, tokenHash: sha256(token) } : null;
+    if (!account || account.deletedAt) return null;
+    const ctx = { session: s, account, tokenHash: sha256(token) };
+    // Full email-first charity / vendor sessions with no wallet: bind the wallet on the verified
+    // application, so this very request already sees it. Never throws; leaves the account unlinked.
+    if (account.address == null && (account.role === 'charity' || account.role === 'vendor')) {
+      const linked = await verifiedWallets.bindVerifiedWallet(ctx);
+      if (linked) ctx.account = { ...account, address: linked };
+    }
+    return ctx;
   }
   async function requireSession(request, response, level = 'wallet') {
     const ext = extractToken(request, 'authorization');

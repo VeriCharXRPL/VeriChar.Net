@@ -510,6 +510,9 @@ function createApiServer({
     production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
     webauthn: webauthnConfig,
     corsOrigins,
+    applicationStore,
+    resolveApplication: (id) => resolveCharity(id),
+    controlledAddresses: () => controlledAddresses,
   });
   const pushNotifier = createMobilePushNotifier({ store: mobilePushStore, accountStore: accountSecurityStore, env: mobilePushEnv, network: NETWORK, now });
   const handleMobile = createMobilePushRoutes({

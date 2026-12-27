@@ -53,6 +53,15 @@ function blocked(record) {
   return false;
 }
 
+/** A flagged, suspended, revoked, or otherwise inactive account, or one locked right now. */
+function accountUnavailable(account, nowMs) {
+  if (!account) return true;
+  if (account.flagged || account.flaggedAt || account.suspended || account.suspendedAt || account.revoked || account.revokedAt
+      || (account.status != null && !['active', 'verified'].includes(account.status))) return true;
+  if (account.lockedUntil && new Date(account.lockedUntil).getTime() > nowMs) return true;
+  return false;
+}
+
 function createCharityAccountBridge({ loadAccountSession, applicationStore, resolveCharity, keys, openPrivate, controlledAddresses = new Set(), now }) {
   async function accountFor(token) {
     if (NETWORK !== 'testnet') deny(403, 'testnet_only');
@@ -67,11 +76,7 @@ function createCharityAccountBridge({ loadAccountSession, applicationStore, reso
     }
     if (session.passcodeOk !== true || session.secondFactorOk !== true) deny(403, 'second_factor_required');
     if (account.role !== 'charity') deny(403, 'account_mismatch', { expectedRole: 'charity' });
-    if (account.flagged || account.flaggedAt || account.suspended || account.suspendedAt || account.revoked || account.revokedAt
-        || (account.status != null && !['active', 'verified'].includes(account.status))) {
-      deny(403, 'account_unavailable');
-    }
-    if (account.lockedUntil && new Date(account.lockedUntil).getTime() > nowMs) deny(403, 'account_unavailable');
+    if (accountUnavailable(account, nowMs)) deny(403, 'account_unavailable');
     if (!account.address) deny(403, 'wallet_link_required');
     if (typeof account.address !== 'string' || !xrpl.isValidClassicAddress(account.address)) deny(403, 'invalid_account_address');
     if (controlledAddresses.has(account.address)) deny(403, 'account_mismatch');
@@ -170,4 +175,4 @@ function sendBridgeError(sendJson, response, error) {
   sendJson(response, 503, { error: 'charity_portal_unavailable' });
 }
 
-module.exports = { createCharityAccountBridge, selectAccountToken, sendBridgeError };
+module.exports = { createCharityAccountBridge, selectAccountToken, sendBridgeError, blocked, accountUnavailable };
