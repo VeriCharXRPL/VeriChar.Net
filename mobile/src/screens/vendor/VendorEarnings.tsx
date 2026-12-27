@@ -8,14 +8,16 @@ import { toggleReveal } from '../../ui/money.ts';
 import { theme } from '../../ui/theme.ts';
 import { usePrivateScreen } from '../../platform/privacyScreen.ts';
 import {
-  availableYears, buildEarningsReport, centsToDecimal, EARNINGS_DISCLAIMER, earningsCsv, earningsFileName,
-  earningsSummary, loadAllCompletedOrders, recordsFromCompletedOrders, type EarningsRecord,
+  buildEarningsReport, centsToDecimal, currentTaxYear, EARNINGS_DISCLAIMER, earningsCsv, earningsFileName,
+  earningsSummary, loadVendorEarningsYear, recordsFromCompletedOrders, type EarningsRecord,
 } from '../../shared/earningsExport.ts';
 
 export function VendorEarnings({ api, onMenu }: { api: ApiClient; onMenu: () => void }) {
   usePrivateScreen('vendor-earnings');
   const [records, setRecords] = useState<EarningsRecord[] | null>(null);
-  const [year, setYear] = useState<number | null>(null);
+  const [latestYear] = useState(() => currentTaxYear());
+  const [year, setYear] = useState<number>(() => currentTaxYear());
+  const [undated, setUndated] = useState(0);
   const [revealed, setRevealed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,14 +39,14 @@ export function VendorEarnings({ api, onMenu }: { api: ApiClient; onMenu: () => 
         if (g === generation.current) setError('Complete your vendor setup on verichar.net to see earnings here.');
         return;
       }
-      const all = await loadAllCompletedOrders((cursor) => api.vendorCompletedOrders({ cursor, limit: 100 }));
-      if (g === generation.current) { setRecords(recordsFromCompletedOrders(all.orders)); setLimit(30); }
+      const all = await loadVendorEarningsYear((q) => api.vendorCompletedOrders(q), year);
+      if (g === generation.current) { setRecords(recordsFromCompletedOrders(all.orders)); setUndated(all.undatedReleased); setLimit(30); }
     } catch (e) {
       if (g === generation.current) setError(say(e));
     } finally {
       if (g === generation.current) setBusy(false);
     }
-  }, [api]);
+  }, [api, year]);
 
   useEffect(() => {
     void load();
@@ -52,7 +54,12 @@ export function VendorEarnings({ api, onMenu }: { api: ApiClient; onMenu: () => 
   }, [load]);
 
   const report = records ? buildEarningsReport(records, { year, product: 'VeriChar' }) : null;
-  const years = records ? availableYears(records) : [];
+  const changeYear = (next: number) => {
+    if (next < 2000 || next > latestYear || next === year) return;
+    generation.current += 1;
+    setRecords(null); setPreview(null); setRevealed(null); setError(null);
+    setYear(next);
+  };
 
   const share = async (kind: 'csv' | 'summary') => {
     if (!report || sharing.current) return;
@@ -71,15 +78,13 @@ export function VendorEarnings({ api, onMenu }: { api: ApiClient; onMenu: () => 
   return (
     <Workspace subtitle="Vendor" onMenu={onMenu}>
       <Title>Completed orders & earnings</Title>
+      <Body>{'Tax year ' + String(year)}</Body>
       <Row>
-        {[null, ...years].map((y) => (
-          <View key={y === null ? 'all' : String(y)} style={st.year}>
-            <Button kind={year === y ? 'primary' : 'ghost'} label={y === null ? 'All years' : String(y)} disabled={busy}
-              onPress={() => { setYear(y); setPreview(null); setRevealed(null); setLimit(30); }} />
-          </View>
-        ))}
+        <View style={st.year}><Button kind="ghost" label="Previous year" disabled={year <= 2000} onPress={() => changeYear(year - 1)} /></View>
+        <View style={st.year}><Button kind="ghost" label="Next year" disabled={year >= latestYear} onPress={() => changeYear(year + 1)} /></View>
       </Row>
-      <Body muted>Years use UTC completion dates.</Body>
+      <Body muted>Each year includes payments completed in that calendar year (UTC). Dollar amounts are invoice totals, counted once per need.</Body>
+      {undated > 0 && report ? <Note kind="warn">{String(undated) + (undated === 1 ? ' completed order has' : ' completed orders have') + ' no completion date and ' + (undated === 1 ? 'is' : 'are') + ' not included in this yearly report.'}</Note> : null}
       {error ? <Note kind="err">{error}</Note> : null}
       {busy ? <Body muted>Loading completed orders…</Body> : null}
       {report ? (
@@ -89,7 +94,6 @@ export function VendorEarnings({ api, onMenu }: { api: ApiClient; onMenu: () => 
             <Text style={st.totalText} accessibilityRole="text">{report.totalUsd}</Text>
             <Body>{report.completedCount === 1 ? '1 completed order' : report.completedCount + ' completed orders'}</Body>
             {report.missingUsdCount ? <Note kind="warn">{report.missingUsdCount + (report.missingUsdCount === 1 ? ' order has' : ' orders have') + ' no dollar amount and ' + (report.missingUsdCount === 1 ? 'is' : 'are') + ' not included in this total.'}</Note> : null}
-            {report.undatedCount && year !== null ? <Body muted>{String(report.undatedCount) + ' orders without a completion date are shown under All years.'}</Body> : null}
           </View>
           <Button label="Share CSV" onPress={() => { void share('csv'); }} />
           <Button kind="ghost" label="Share summary" onPress={() => { void share('summary'); }} />

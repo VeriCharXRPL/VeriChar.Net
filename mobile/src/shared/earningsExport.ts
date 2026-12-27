@@ -28,6 +28,7 @@ export interface CompletedOrdersPage {
   nextCursor: string | null;
   filter: { year: number | null; timeZone: string; from: string | null; to: string | null; dateField: string };
   undatedReleased?: number;
+  totals?: { count: number; invoiceUsdCents: number | null; amountXrp: string };
 }
 
 /** Product-neutral completed payment. invoiceGroup identifies one invoice shared by one or more payments. */
@@ -234,11 +235,15 @@ export async function loadAllCompletedOrders(
 
 
 // ---------- Vendor earnings API adapter ----------
-// Provisional contract for the backend vendor earnings endpoint. Align this section only when the
-// backend contract is final. The API client sends X-VeriChar-Account-Session for every /v1/vendor/* route.
+// GET /v1/vendor/earnings returns one UTC tax year (backend/src/earningsExport.js).
+// The API client sends X-VeriChar-Account-Session for every /v1/vendor/* route.
 export const VENDOR_EARNINGS_PATH = '/v1/vendor/earnings';
 
 export interface VendorEarningsQuery { year?: number | null; cursor?: string | null; limit?: number }
+
+export function currentTaxYear(nowMs = Date.now()): number {
+  return new Date(nowMs).getUTCFullYear();
+}
 
 export function vendorEarningsRequest(o: VendorEarningsQuery = {}): { path: string; query: Record<string, string> } {
   const limit = o.limit ?? 100;
@@ -255,6 +260,7 @@ export function vendorEarningsRequest(o: VendorEarningsQuery = {}): { path: stri
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null);
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
 function dropsToDecimal(v: string): string | null {
   if (!/^\d+$/.test(v)) return null;
@@ -266,44 +272,91 @@ function dropsToDecimal(v: string): string | null {
 /** Parse one page strictly: a malformed page fails the whole load instead of exporting a partial report. */
 export function parseVendorEarningsPage(raw: unknown): CompletedOrdersPage {
   const page = obj(raw);
-  if (!page || page.network !== 'testnet') throw new Error('invalid_completed_orders');
+  if (!page || page.network !== 'testnet' || page.scope !== 'verichar' || page.timeZone !== 'UTC') throw new Error('invalid_completed_orders');
+  const year = page.taxYear;
+  if (typeof year !== 'number' || !Number.isInteger(year) || year < 2000 || year > 9998 || page.year !== year) throw new Error('invalid_completed_orders');
   const list = Array.isArray(page.orders) ? page.orders : null;
   if (!list) throw new Error('invalid_completed_orders');
   const next = page.nextCursor;
   if (next !== null && (typeof next !== 'string' || !next)) throw new Error('invalid_completed_orders_cursor');
+  if (typeof page.hasMore !== 'boolean' || page.hasMore !== (next !== null)) throw new Error('invalid_completed_orders_cursor');
+
+  const totals = obj(page.totals);
+  if (!totals || totals.vericharFeePercent !== 0 || !count(totals.count)) throw new Error('invalid_completed_orders');
+  const invoiceCents = totals.invoiceUsdCents;
+  if (invoiceCents !== null && !count(invoiceCents)) throw new Error('invalid_completed_orders');
+  if (invoiceCents === null ? totals.invoiceUsd !== null : totals.invoiceUsd !== centsToDecimal(invoiceCents)) throw new Error('invalid_completed_orders');
+  if (typeof totals.amountXrp !== 'string' || !/^\d+(\.\d{1,6})?$/.test(totals.amountXrp)) throw new Error('invalid_completed_orders');
+
   const orders: CompletedOrder[] = list.map((entry) => {
     const o = obj(entry);
     if (!o) throw new Error('invalid_completed_orders');
-    const id = str(o.id) ?? str(o.escrowId);
+    const id = str(o.id);
     const needId = str(o.needId);
     const status = str(o.status);
     if (!id || !needId || !status) throw new Error('invalid_completed_orders');
     const amountDrops = str(o.amountDrops) ?? '';
-    const usd = o.invoiceUsd ?? o.amountUsd;
+    const settlement = dropsToDecimal(amountDrops);
+    if (settlement === null || o.amountXrp !== settlement || o.currency !== 'XRP') throw new Error('invalid_completed_orders');
+    // Only the need's invoice total is a dollar amount. Per-payment amountUsdCents is not recorded.
+    const usd = o.invoiceUsd;
+    if (usd !== null && (typeof usd !== 'string' || usdToCents(usd) === null)) throw new Error('invalid_completed_orders');
+    const closedAt = str(o.closedAt);
+    const t = validTime(closedAt);
+    if (t === null || new Date(t).getUTCFullYear() !== year) throw new Error('invalid_completed_orders');
     return {
       id, needId, status,
-      item: str(o.item) ?? 'Charity order',
+      item: str(o.item) || 'Charity order',
       quantity: typeof o.quantity === 'number' && Number.isFinite(o.quantity) ? o.quantity : null,
       charityName: str(o.charityName) ?? '',
-      invoiceUsd: typeof usd === 'string' && usdToCents(usd) !== null ? usd : null,
+      invoiceUsd: typeof usd === 'string' ? usd : null,
       amountDrops,
-      totalXrp: str(o.totalXrp) ?? dropsToDecimal(amountDrops) ?? '',
-      currency: str(o.currency) ?? 'XRP',
-      closedAt: str(o.closedAt),
+      totalXrp: settlement,
+      currency: 'XRP',
+      closedAt,
       closeTxHash: str(o.closeTxHash),
     };
   });
   const f = obj(page.filter);
+  const undated = count(page.undatedReleased) ? page.undatedReleased : count(page.missingClosedAtCount) ? page.missingClosedAtCount : 0;
   return {
     network: 'testnet',
     orders,
     nextCursor: next as string | null,
     filter: {
-      year: typeof f?.year === 'number' ? f.year : null,
-      timeZone: str(f?.timeZone) ?? 'UTC',
+      year,
+      timeZone: 'UTC',
       from: str(f?.from), to: str(f?.to),
       dateField: str(f?.dateField) ?? 'closedAt',
     },
-    undatedReleased: typeof page.undatedReleased === 'number' ? page.undatedReleased : 0,
+    undatedReleased: undated,
+    totals: { count: totals.count, invoiceUsdCents: invoiceCents as number | null, amountXrp: totals.amountXrp },
   };
+}
+
+/** Load one tax year and verify it against the server's full-year totals before showing or exporting it. */
+export async function loadVendorEarningsYear(
+  fetchPage: (q: VendorEarningsQuery) => Promise<CompletedOrdersPage>,
+  year: number,
+): Promise<{ orders: CompletedOrder[]; undatedReleased: number }> {
+  let expected: CompletedOrdersPage['totals'];
+  const all = await loadAllCompletedOrders(async (cursor) => {
+    const page = await fetchPage({ year, cursor, limit: 100 });
+    if (page.filter.year !== year || page.filter.timeZone !== 'UTC' || !page.totals) throw new Error('invalid_completed_orders');
+    if (expected && (expected.count !== page.totals.count || expected.invoiceUsdCents !== page.totals.invoiceUsdCents || expected.amountXrp !== page.totals.amountXrp)) {
+      throw new Error('completed_orders_changed');
+    }
+    expected = page.totals;
+    return page;
+  });
+  const report = buildEarningsReport(recordsFromCompletedOrders(all.orders), { year });
+  let totalDrops = 0n;
+  for (const o of all.orders) {
+    if (o.status === 'released') totalDrops += BigInt(o.amountDrops);
+  }
+  if (!expected || report.completedCount !== expected.count || report.totalUsdCents !== (expected.invoiceUsdCents ?? 0)
+      || dropsToDecimal(totalDrops.toString()) !== expected.amountXrp) {
+    throw new Error('completed_orders_changed');
+  }
+  return all;
 }

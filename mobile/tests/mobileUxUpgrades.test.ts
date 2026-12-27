@@ -11,7 +11,7 @@ import { profileFromSecurity, workspaceRouteFor } from '../src/state/identity.ts
 import { emptyNeedForm, filterNeeds, formFromNeed, needPreview, validateNeedForm, vendorChoices, type CharityNeed } from '../src/state/charityNeeds.ts';
 import {
   availableYears, buildEarningsReport, csvCell, EARNINGS_DISCLAIMER, earningsCsv, earningsSummary,
-  loadAllCompletedOrders, parseVendorEarningsPage, recordsFromCompletedOrders, VENDOR_EARNINGS_PATH, vendorEarningsRequest,
+  loadAllCompletedOrders, loadVendorEarningsYear, parseVendorEarningsPage, recordsFromCompletedOrders, VENDOR_EARNINGS_PATH, vendorEarningsRequest,
   type CompletedOrder,
 } from '../src/shared/earningsExport.ts';
 import { GOOD_ENV, TOKEN, UUID_A } from './helpers.ts';
@@ -354,8 +354,25 @@ test('vendor earnings: CSV uses CRLF, quotes special characters, neutralizes for
 });
 
 test('vendor earnings: adapter calls the authenticated paginated endpoint and refuses partial or invalid data', async () => {
+  const backend = require('../../backend/src/earningsExport.js');
+  const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+  const record = (n: number, cents: number | null, closedAt = '2027-01-02T00:00:00.000Z') => backend.earningsRecord(
+    { id: id(n), needId: id(n + 100), status: 'released', amountDrops: '2500000', amountUsdCents: null, closedAt, closeTxHash: 'AB'.repeat(32) },
+    { id: id(n + 100), item: 'Blankets', quantity: 2, charityName: 'Helping Hands', amountUsdCents: cents, unitPriceDrops: '1250000', totalDrops: '2500000' },
+  );
+  const records = [record(1, 1010), record(2, 20), record(3, null)];
+  const response = (cursor: string | null = null, list = records, year = 2027) => {
+    const params = new URLSearchParams({ taxYear: String(year), limit: '2', timeZone: 'UTC' });
+    if (cursor) params.set('cursor', cursor);
+    const q = backend.parseEarningsQuery(params);
+    return backend.earningsResponse(backend.buildEarningsPage(list, q), { year: q.year, vendorAddress: ADDR });
+  };
+  const firstRaw = response();
+  assert.equal(firstRaw.hasMore, true);
+  assert.equal(firstRaw.orders[0].amountUsdCents, null);
+
   assert.equal(VENDOR_EARNINGS_PATH, '/v1/vendor/earnings');
-  const c = make('vendor', TOKEN, { network: 'testnet', orders: [order()], nextCursor: null, summary: { raw: 'ignored' } });
+  const c = make('vendor', TOKEN, { ...firstRaw, summary: { raw: 'ignored' } });
   const page = await c.client.vendorCompletedOrders({ year: 2027, cursor: 'next', limit: 50 });
   const u = new URL(c.calls[0]!.url);
   assert.equal(u.pathname, '/v1/vendor/earnings');
@@ -365,21 +382,52 @@ test('vendor earnings: adapter calls the authenticated paginated endpoint and re
   assert.equal(c.calls[0]!.init.headers['x-verichar-account-session'], TOKEN);
   assert.equal(c.calls[0]!.init.headers.authorization, undefined);
   assert.equal('summary' in page, false);
+  assert.deepEqual(page.orders.map((o) => [o.id, o.invoiceUsd, o.totalXrp]), [[id(3), null, '2.5'], [id(2), '0.20', '2.5']]);
+  assert.equal(page.filter.year, 2027);
+  assert.deepEqual(page.totals, { count: 3, invoiceUsdCents: 1030, amountXrp: '7.5' });
   assert.throws(() => assertCompanionRoute('charity', 'GET', VENDOR_EARNINGS_PATH));
   assert.throws(() => assertCompanionRoute('vendor', 'POST', VENDOR_EARNINGS_PATH));
   assert.throws(() => vendorEarningsRequest({ limit: 0 }));
-  assert.throws(() => parseVendorEarningsPage({ network: 'mainnet', orders: [], nextCursor: null }));
-  assert.throws(() => parseVendorEarningsPage({ network: 'testnet', orders: [] }));
+  for (const bad of [
+    { ...firstRaw, network: 'mainnet' },
+    { ...firstRaw, scope: 'veripro' },
+    { ...firstRaw, timeZone: 'America/Chicago' },
+    { ...firstRaw, taxYear: 2026 },
+    { ...firstRaw, hasMore: false },
+    { ...firstRaw, totals: { ...firstRaw.totals, vericharFeePercent: 1 } },
+    { network: 'testnet', orders: [] },
+  ]) assert.throws(() => parseVendorEarningsPage(bad));
 
-  const first = parseVendorEarningsPage({ network: 'testnet', orders: [order()], nextCursor: 'p2' });
-  const second = parseVendorEarningsPage({ network: 'testnet', orders: [order(), order({ id: 'o2', needId: 'n2' })], nextCursor: null });
+  const requested: (number | null | undefined)[] = [];
+  const yearly = await loadVendorEarningsYear(async (q) => {
+    requested.push(q.year);
+    return parseVendorEarningsPage(response(q.cursor ?? null));
+  }, 2027);
+  assert.equal(yearly.orders.length, 3);
+  assert.deepEqual(requested, [2027, 2027]);
+  const report = buildEarningsReport(recordsFromCompletedOrders(yearly.orders), { year: 2027 });
+  assert.equal(report.totalUsdCents, 1030);
+  assert.equal(report.missingUsdCount, 1);
+  assert.equal(report.year, 2027);
+
+  const empty = await loadVendorEarningsYear(async () => parseVendorEarningsPage(response(null, [])), 2027);
+  assert.equal(empty.orders.length, 0);
+  const noUsd = await loadVendorEarningsYear(async () => parseVendorEarningsPage(response(null, [record(3, null)])), 2027);
+  assert.equal(noUsd.orders[0]!.invoiceUsd, null);
+  await assert.rejects(() => loadVendorEarningsYear(async () => parseVendorEarningsPage(response(null, [], 2026)), 2027), /invalid_completed_orders/);
+  await assert.rejects(() => loadVendorEarningsYear(async () => parseVendorEarningsPage({ ...firstRaw, orders: firstRaw.orders.slice(0, 1), nextCursor: null, hasMore: false }), 2027), /completed_orders_changed/);
+
+  const first = parseVendorEarningsPage(firstRaw);
+  const second = parseVendorEarningsPage({ ...response(firstRaw.nextCursor), orders: [firstRaw.orders[0], ...response(firstRaw.nextCursor).orders] });
   const all = await loadAllCompletedOrders(async (cursor) => cursor ? second : first);
-  assert.equal(all.orders.length, 2);
+  assert.equal(all.orders.length, 3);
   await assert.rejects(() => loadAllCompletedOrders(async () => first), /invalid_completed_orders_cursor/);
   await assert.rejects(() => loadAllCompletedOrders(async (cursor) => { if (cursor) throw new Error('offline'); return first; }), /offline/);
 
   const screen = src('screens/vendor/VendorEarnings.tsx');
   assert.match(screen, /Share\.share/);
+  assert.match(screen, /loadVendorEarningsYear/);
+  assert.doesNotMatch(screen, /All years/);
   assert.doesNotMatch(screen, /expo-file-system|analytics|veripro/i);
   assert.doesNotMatch(src('shared/earningsExport.ts'), /^import /m);
 });
