@@ -59,8 +59,8 @@ describe('the 6 Xaman start sites are wired, with the original web URL as the fa
   const D = '$';
   const sites = [
     ['charityPortalApi.js', "xamanReturnUrl(body, 'portal', requestId, `" + D + "{portalUrl}?xaman=" + D + "{requestId}`)"],
-    ['accountSecurityApi.js', "xamanReturnUrl(body, 'account', id, 'https://' + domain + '/account')"],
-    ['accountSecurityApi.js', "xamanReturnUrl(body, 'link', id, 'https://' + domain + '/account')"],
+    ['accountSecurityApi.js', "xamanReturnUrl(body, 'account', id, 'https://' + domain + '/account?xaman=' + purpose + '&challenge=' + id)"],
+    ['accountSecurityApi.js', "xamanReturnUrl(body, 'link', id, 'https://' + domain + '/account?xaman=link&challenge=' + id)"],
     ['deliveryApi.js', "xamanReturnUrl(body, 'proof', requestId, `" + D + "{vendorPortalUrl}?need=" + D + "{escrow.needId}&sign=" + D + "{requestId}`)"],
     ['deliveryApi.js', "xamanReturnUrl(body, 'decision', requestId, `" + D + "{charityPortalUrl}?decision=" + D + "{requestId}`)"],
     ['donorApi.js', "xamanReturnUrl(body, 'key', id, back.toString())"],
@@ -116,7 +116,7 @@ describe('route level: charity portal start and account sign-in challenge', () =
     const wallet = xrpl.Wallet.generate();
     let r = await call('POST', '/v1/account/signin/challenge', { role: 'charity', address: wallet.classicAddress, via: 'xaman' });
     assert.equal(r.status, 201);
-    assert.equal(last().app, 'https://verichar.net/account');
+    assert.equal(last().app, 'https://verichar.net/account?xaman=signin&challenge=' + r.body.challengeId);
     r = await call('POST', '/v1/account/signin/challenge', { role: 'vendor', address: wallet.classicAddress, via: 'xaman', client: 'mobile' });
     assert.equal(r.status, 201);
     assert.equal(last().app, 'verichar://xaman/return?k=account&r=' + r.body.challengeId);

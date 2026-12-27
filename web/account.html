@@ -304,6 +304,7 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
    <div class="row"><h2>Your account</h2><span class="spacer"></span><button class="btn sm" type="button" id="logout">Sign out</button></div>
    <p class="mono" id="who"></p>
    <dl class="stat"><dt>Signing account</dt><dd id="stLink"></dd><dt>Passcode</dt><dd id="stPass"></dd><dt>2-step verification</dt><dd id="stTwo"></dd><dt>Key vault</dt><dd id="stVault"></dd></dl>
+   <div id="linkDoneMsg" aria-live="polite"></div>
    <div class="msg ok" id="done" hidden>Account security is complete for this tab. Sensitive actions on the Charity Portal, vendor page and enterprise portal will work in this tab for 30 minutes.</div>
    <details class="drawer" id="contactResetBox" hidden><summary>Lost your passcode?</summary>
     <p class="note">Your account signs in with your email or phone and has no signing account linked yet, so you can reset it here. Resetting <b>erases</b> this account’s encrypted key vault, passcode, 2-step verification and recovery codes, and signs out every session. Your email or phone sign-in stays the same, so you can set a new passcode and 2-step verification afterwards. Keys in the erased vault are gone for good (VeriChar never had them): gifts locked to them can only be refunded to the donor after their refund window.</p>
@@ -458,6 +459,6 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-uYNR7LJQq4acIZIsb4xQZnW2Ly0GWtJa7SkYAWJ0VdgCrqtT82VA1Ys5GirmOx63"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-+Qekl1b+aRxwX5DG9Tv/xrjt84WY06iBVyfVpqw99+wDXTBTBi1ugA3S+XckMfV/"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-jqneOz/W4fU90oPrXtgulhNnrMqQmN9furJLNwgn/UNb49YHEdHg18FZw3xCxOln"></script>
 </body>
 </html>
