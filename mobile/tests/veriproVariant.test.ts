@@ -24,7 +24,7 @@ test('APP_VARIANT default and verichar keep the companion identity', () => {
   assert.equal(def.scheme, 'verichar');
   assert.equal(def.ios?.bundleIdentifier, 'net.verichar.companion.preview');
   assert.equal(def.android?.package, 'net.verichar.companion.preview');
-  assert.deepEqual(def.extra, { network: 'testnet', apiBaseUrl: 'https://api.verichar.net', variant: 'preview' });
+  assert.deepEqual(def.extra, { network: 'testnet', apiBaseUrl: 'https://api.verichar.net', variant: 'preview', eas: { projectId: 'abe95d1e-854c-486a-82c9-c644d34b9784' } });
   const named = buildConfig({ ...NET, APP_VARIANT: 'verichar' });
   assert.equal(named.ios?.bundleIdentifier, 'net.verichar.companion.dev');
   assert.equal(named.scheme, 'verichar');

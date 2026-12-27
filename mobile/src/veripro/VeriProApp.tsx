@@ -6,6 +6,8 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { InstrumentSans_400Regular } from '@expo-google-fonts/instrument-sans/400Regular';
 import { InstrumentSans_500Medium } from '@expo-google-fonts/instrument-sans/500Medium';
@@ -156,11 +158,12 @@ export function VeriProApp() {
   const signedIn = !!session?.memberId;
   return (
     <SignerProvider api={accountApi} accountId={accountId} hardware={bioOk ? hardware : null}>
-    <View style={st.root}>
+    <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
+      <StatusBar style="light" />
       <View style={st.header}>
-        <View accessible accessibilityRole="header" accessibilityLabel="VeriPro">
-          <Text style={st.brand}>VeriPro</Text>
-          <Text style={st.brandSmall}>Job Connector</Text>
+        <View style={st.brandWrap} accessible accessibilityRole="header" accessibilityLabel="VeriPro">
+          <Text style={st.brand} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriPro</Text>
+          <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>Job Connector</Text>
         </View>
         <TestnetBanner />
       </View>
@@ -177,21 +180,25 @@ export function VeriProApp() {
           </Pressable>
         ))}
       </View>
-    </View>
+    </SafeAreaView>
     </SignerProvider>
   );
 }
 
 function Shell({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   return (
-    <View style={st.root}>
+    <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
+      <StatusBar style="light" />
       <View style={st.header}>
-        <View><Text style={st.brand}>VeriPro</Text><Text style={st.brandSmall}>Job Connector</Text></View>
+        <View style={st.brandWrap}>
+          <Text style={st.brand} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriPro</Text>
+          <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>Job Connector</Text>
+        </View>
         <TestnetBanner />
       </View>
       <ScrollView contentContainerStyle={st.center}>{children}</ScrollView>
       {footer ? <View style={st.footer}>{footer}</View> : null}
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -622,9 +629,10 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
 
 const st = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.bg },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.space.side, paddingVertical: 10, gap: 8 },
-  brand: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 22 },
-  brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 12, letterSpacing: 0.6 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.space.side, paddingVertical: 12, gap: 10, borderBottomWidth: 1, borderColor: theme.line },
+  brandWrap: { flex: 1, minWidth: 0, paddingRight: 4 },
+  brand: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 20, lineHeight: 24, includeFontPadding: false, paddingRight: 4 },
+  brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 11, lineHeight: 15, letterSpacing: 0.6, includeFontPadding: false, paddingRight: 4 },
   body: { flex: 1 },
   center: { padding: theme.space.side, gap: 12, alignItems: 'stretch' },
   pad: { padding: theme.space.side, gap: 10, paddingBottom: 28 },

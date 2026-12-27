@@ -9,8 +9,8 @@
 import { useEffect, useState } from 'react';
 import * as Linking from 'expo-linking';
 import { View } from 'react-native';
-import type { ApiClient } from '../api/client.ts';
-import { Body, Button, Check, Field, Note, Row, Steps, Title, Workspace } from '../ui/kit.tsx';
+import type { ApiClient, SecurityStatus } from '../api/client.ts';
+import { Body, Button, Check, Field, FOOTER_LINE, Note, Row, Steps, Title, Workspace } from '../ui/kit.tsx';
 import { say } from '../ui/copy.ts';
 import { useSigner } from '../flows/signer.tsx';
 import { sessions } from '../state/sessions.ts';
@@ -26,11 +26,35 @@ type Method = 'totp' | 'email' | 'sms' | 'recovery';
 type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; challengeId: string; sentTo: string } | null;
 const AT: Record<Stage, number> = { contact: 0, code: 0, xaman: 0, 'passcode-new': 1, passcode: 1, 'second-new': 2, second: 2, codes: 2 };
 
-export function AccountSignIn({ api, role, onAccount, onReady, onSettings }: { api: ApiClient; role: CompanionRole; onAccount: (id: string) => void; onReady: () => void; onSettings?: () => void }) {
+export interface AccountSignInProps {
+  api: ApiClient;
+  role: CompanionRole;
+  onPickRole?: (r: CompanionRole) => void;
+  initialContact?: string | null;
+  remembered?: boolean;
+  onAccount: (id: string) => void;
+  onIdentity?: (sec: SecurityStatus, enteredContact?: string) => void;
+  onReady: (sec?: SecurityStatus) => void;
+  onSettings?: () => void;
+  onMenu?: () => void;
+}
+
+export function AccountSignIn({
+  api,
+  role,
+  onPickRole,
+  initialContact,
+  remembered = false,
+  onAccount,
+  onIdentity,
+  onReady,
+  onSettings,
+  onMenu,
+}: AccountSignInProps) {
   usePrivateScreen('account-signin');
   const signer = useSigner();
   const [stage, setStage] = useState<Stage>('contact');
-  const [contact, setContact] = useState('');
+  const [contact, setContact] = useState(initialContact ?? '');
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [challengeId, setChallengeId] = useState<string | undefined>();
   const [code, setCode] = useState('');
@@ -47,16 +71,21 @@ export function AccountSignIn({ api, role, onAccount, onReady, onSettings }: { a
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setMsg(null); try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); } };
 
+  useEffect(() => {
+    if (initialContact && !contact) setContact(initialContact);
+  }, [initialContact]);
+
   /** Ask the server where this account stands, then show the next step (or finish). */
-  const advance = async () => {
+  const advance = async (enteredContact?: string) => {
     const sec = await api.getSecurity();
     onAccount(sec.account.id);
+    onIdentity?.(sec, enteredContact);
     const next = nextStep(sec);
     setCode(''); setChallengeId(undefined);
-    if (next === 'done') { onReady(); return; }
+    if (next === 'done') { onReady(sec); return; }
     setStage(next);
   };
-  useEffect(() => { if (sessions.account()) void run(advance); }, []);
+  useEffect(() => { if (sessions.account()) void run(() => advance()); }, []);
 
   const sendSignInCode = () => run(async () => {
     const c = parseContact(contact);
@@ -69,7 +98,7 @@ export function AccountSignIn({ api, role, onAccount, onReady, onSettings }: { a
     const r = await api.contactFinish(challengeId, code.trim());
     setCode('');
     await sessions.set('account', { token: r.token, expiresAt: r.expiresAt });
-    await advance();
+    await advance(contact.trim() || undefined);
   });
   const xamanSignIn = () => run(async () => {
     const a = address.trim();
@@ -116,13 +145,30 @@ export function AccountSignIn({ api, role, onAccount, onReady, onSettings }: { a
   const verifyCode = () => run(async () => { await api.verifySecondFactor(method, code.trim(), challengeId); await advance(); });
 
   const codeField = (label = '6-digit code') => <Field label={label} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType="number-pad" maxLength={6} />;
+  const footer = onSettings && sessions.account()
+    ? <Button label="Settings" kind="ghost" onPress={onSettings} />
+    : <Body muted>{FOOTER_LINE}</Body>;
+
   return (
-    <Workspace subtitle={role === 'charity' ? 'Charity' : 'Vendor'} footer={onSettings ? <Button label="Settings" kind="ghost" onPress={onSettings} /> : undefined}>
+    <Workspace subtitle={role === 'charity' ? 'Charity' : 'Vendor'} footer={footer} onMenu={onMenu}>
       <Steps labels={STEPS} at={AT[stage]} />
       {stage === 'contact' ? (
         <>
-          <Title>Sign in or sign up</Title>
-          <Body>Use your email or mobile number. We send you a 6-digit code.</Body>
+          <Title>{remembered ? 'Welcome back' : 'Sign in to VeriChar'}</Title>
+          <Body>
+            {remembered
+              ? 'Sign in with your VeriChar info. Your account stays remembered on this phone.'
+              : 'Sign in with your VeriChar email or mobile number. We remember your account on this phone.'}
+          </Body>
+          {onPickRole ? (
+            <Row>
+              {(['charity', 'vendor'] as const).map((r) => (
+                <View key={r} style={{ flexBasis: '45%', flexGrow: 1 }}>
+                  <Button kind={role === r ? 'primary' : 'ghost'} label={r === 'charity' ? 'Charity' : 'Vendor'} onPress={() => onPickRole(r)} disabled={busy} />
+                </View>
+              ))}
+            </Row>
+          ) : null}
           <Field label="Email or mobile number" value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
           <Button label="Send me a code" onPress={() => { void sendSignInCode(); }} busy={busy} disabled={!contact.trim()} />
           <Button label="I already sign in with Xaman" kind="ghost" onPress={() => { setMsg(null); setStage('xaman'); }} disabled={busy} />
@@ -206,7 +252,7 @@ export function AccountSignIn({ api, role, onAccount, onReady, onSettings }: { a
           <Body>Each code works once if you lose your phone or 2-step. Keep them somewhere safe, away from this phone.</Body>
           <Body>{(codes ?? []).join('\n')}</Body>
           <Check label="I saved these codes" value={saved} onChange={setSaved} />
-          <Button label="Continue" disabled={!saved} onPress={() => { setCodes(null); void run(advance); }} busy={busy} />
+          <Button label="Continue" disabled={!saved} onPress={() => { setCodes(null); void run(() => advance()); }} busy={busy} />
         </>
       )}
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}

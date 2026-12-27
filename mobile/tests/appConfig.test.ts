@@ -40,7 +40,8 @@ test('build config: ATS and cleartext are locked down', () => {
   assert.equal((bp[1] as { android: { usesCleartextTraffic: boolean } }).android.usesCleartextTraffic, false);
   assert.equal(c.android?.allowBackup, false);
   assert.equal(c.scheme, 'verichar');
-  assert.deepEqual(c.extra, { network: 'testnet', apiBaseUrl: 'https://api.verichar.net', variant: 'preview' });
+  assert.deepEqual(c.extra, { network: 'testnet', apiBaseUrl: 'https://api.verichar.net', variant: 'preview', eas: { projectId: 'abe95d1e-854c-486a-82c9-c644d34b9784' } });
+  assert.equal(c.android?.adaptiveIcon?.backgroundColor, '#FFFFFF');
 });
 test('build config: bundle ids are variant-suffixed; camera + foreground location only, no background / mic / gallery', () => {
   assert.equal(buildConfig(GOOD_ENV).ios?.bundleIdentifier, 'net.verichar.companion.preview');
