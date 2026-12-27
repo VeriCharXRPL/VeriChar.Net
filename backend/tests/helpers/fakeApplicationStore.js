@@ -36,6 +36,13 @@ function createFakeApplicationStore() {
     async listForReview() {
       return [...rows.values()];
     },
+    async listApplicationsPage({ kind, limit = 500, offset = 0 } = {}) {
+      if (kind !== 'charity' && kind !== 'vendor') throw new Error('listApplicationsPage supports charity and vendor applications only.');
+      return [...rows.values()]
+        .filter((r) => r.kind === kind)
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .slice(offset, offset + limit);
+    },
     async listCharityApplicationsPage(after = null, limit = 500) {
       return [...rows.values()]
         .filter((r) => r.kind === 'charity' && (!after || r.id > after))

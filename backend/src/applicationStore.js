@@ -106,6 +106,24 @@ function createApplicationStore({ pool } = {}) {
       return rows;
     },
 
+    /**
+     * Applications of one kind (charity or vendor), in offset pages ordered by id, for matching a
+     * verified sign-in email to the wallet on its verified application. Callers page until a short page.
+     */
+    async listApplicationsPage({ kind, limit = 500, offset = 0 } = {}) {
+      if (kind !== 'charity' && kind !== 'vendor') throw new Error('listApplicationsPage supports charity and vendor applications only.');
+      const size = Math.min(Math.max(Number(limit) || 500, 1), 500);
+      const start = Math.max(Number(offset) || 0, 0);
+      const { rows } = await getPool().query(
+        `SELECT * FROM applications
+         WHERE kind = $1
+         ORDER BY id ASC
+         LIMIT $2 OFFSET $3`,
+        [kind, size, start]
+      );
+      return rows;
+    },
+
     /** Every charity application, in keyset pages, for the account-session bridge. */
     async listCharityApplicationsPage(after = null, limit = 500) {
       const size = Math.min(Math.max(Number(limit) || 500, 1), 500);
