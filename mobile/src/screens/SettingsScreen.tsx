@@ -1,21 +1,248 @@
+/**
+ * Account & Security, inside the app. A signed-in person never leaves the app for the website account page and never signs in
+ * a second time. Opening the controls asks for Face ID, fingerprint, or the phone passcode (securityUnlock.ts).
+ * Passcode, 2-step, and the Xaman signing account are managed here with the existing account-session routes.
+ * Account deletion stays on its own two-step screen (App Store 5.1.1(v)).
+ */
+import { useEffect, useRef, useState } from 'react';
 import * as Linking from 'expo-linking';
-import { Body, Button, FOOTER_LINE, Title, Workspace } from '../ui/kit.tsx';
-import { isVaultOpen, lockVault } from '../crypto/vault.ts';
+import { View } from 'react-native';
+import { Body, Button, Check, Field, FOOTER_LINE, Note, Row, Title, Workspace } from '../ui/kit.tsx';
+import { isVaultOpen, lockVault, MIN_PASSCODE_LENGTH } from '../crypto/vault.ts';
 import { sessions } from '../state/sessions.ts';
+import type { ApiClient, SecurityStatus } from '../api/client.ts';
+import type { UnlockOptions } from '../auth/appLock.ts';
+import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
+import { parseContact } from '../auth/signInSteps.ts';
+import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
+import { linkAccount } from '../flows/linkAccount.ts';
+import { useSigner } from '../flows/signer.tsx';
+import { plain, say } from '../ui/copy.ts';
 
-/** S1: lock, sign out, switch role, manage security on the web, delete the account. Shows no tokens, hashes or coordinates. */
-export function SettingsScreen({ role, onBack, onSignOut, onDeleteAccount, onMenu }: { role: 'charity' | 'vendor'; onBack: () => void; onSignOut: () => void; onDeleteAccount?: () => void; onMenu?: () => void }) {
+type Panel = 'home' | 'passcode' | 'twostep' | 'link';
+type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; challengeId: string; sentTo: string } | null;
+
+export function SettingsScreen({
+  role, api, authenticate, onBack, onSignOut, onDeleteAccount, onMenu, onIdentity,
+}: {
+  role: 'charity' | 'vendor';
+  api: ApiClient;
+  authenticate: (options: UnlockOptions) => Promise<{ success: boolean; error?: string }>;
+  onBack: () => void;
+  onSignOut: () => void;
+  onDeleteAccount?: () => void;
+  onMenu?: () => void;
+  onIdentity?: (sec: SecurityStatus) => void;
+}) {
   const acct = sessions.account();
+  const signer = useSigner();
+  const [unlocked, setUnlocked] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [lockMsg, setLockMsg] = useState<string | null>(null);
+  const [sec, setSec] = useState<SecuritySnapshot | null>(null);
+  const [panel, setPanel] = useState<Panel>('home');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null>(null);
+  const prompted = useRef(false);
+
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+
+  const [enrollBy, setEnrollBy] = useState<'app' | 'code'>('app');
+  const [enroll, setEnroll] = useState<Enroll>(null);
+  const [other, setOther] = useState('');
+  const [code, setCode] = useState('');
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const [draft, setDraft] = useState('');
+
   const t = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—');
+
+  const refresh = async () => {
+    const s = await api.getSecurity();
+    setSec(s);
+    onIdentity?.(s);
+  };
+
+  const openSecurity = async () => {
+    setUnlocking(true);
+    setLockMsg(null);
+    const out = await unlockAccountSecurity(authenticate);
+    setUnlocking(false);
+    if (!out.ok) { setLockMsg(out.message); return; }
+    setUnlocked(true);
+    try { await refresh(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); }
+  };
+
+  useEffect(() => {
+    if (!acct || prompted.current) return;
+    prompted.current = true;
+    void openSecurity();
+  }, [acct]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true); setMsg(null);
+    try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
+  };
+
+  const savePasscode = () => run(async () => {
+    const out = await saveAccountPasscode(api, { current, next, again, alreadySet: sec?.passcode.set === true });
+    setCurrent(''); setNext(''); setAgain('');
+    if (!out.ok) { setMsg({ kind: 'err', text: out.message ?? plain(out.code) }); return; }
+    await refresh();
+    setPanel('home');
+    setMsg({ kind: 'ok', text: sec?.passcode.set ? 'Your passcode was changed.' : 'Your passcode is set.' });
+  });
+
+  const startApp = () => run(async () => {
+    const r = await api.enrollTotp();
+    setEnroll({ kind: 'totp', uri: r.otpauthUri, key: r.secret });
+  });
+  const sendEnrollCode = () => run(async () => {
+    const c = parseContact(other);
+    if (!c) return setMsg({ kind: 'err', text: 'Enter a different email, or a different mobile number with area code.' });
+    const r = await api.enrollCode(c);
+    setEnroll({ kind: 'code', challengeId: r.challengeId, sentTo: r.sentTo });
+  });
+  const turnOn = () => run(async () => {
+    if (!enroll) return;
+    const r = enroll.kind === 'totp' ? await api.confirmTotp(code.trim()) : await api.confirmCode(enroll.challengeId, code.trim());
+    setCode(''); setEnroll(null); setOther('');
+    if (r.recoveryCodes && r.recoveryCodes.length) { setCodes(r.recoveryCodes); setSaved(false); return; }
+    await refresh();
+    setPanel('home');
+    setMsg({ kind: 'ok', text: '2-step verification is on.' });
+  });
+
+  const link = () => run(async () => {
+    const address = draft.trim();
+    const r = await linkAccount(api, signer, address, { screen: 'settings' });
+    if (r.state === 'linked') {
+      setDraft('');
+      await refresh();
+      setPanel('home');
+      setMsg({ kind: 'ok', text: 'Your signing account is connected.' });
+      return;
+    }
+    setMsg({ kind: r.state === 'cancelled' ? 'warn' : 'err', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code) });
+  });
+
+  const summary = sec ? securitySummary(sec, role) : null;
+  const backToHome = () => { setPanel('home'); setMsg(null); setEnroll(null); setCodes(null); setCode(''); };
+
   return (
-    <Workspace subtitle="Settings" onMenu={onMenu} footer={<Button label="Back" kind="ghost" onPress={onBack} />}>
-      <Title>Settings</Title>
-      <Body>Signed in as a {role}. Testnet only.</Body>
-      <Body muted>VeriChar sign-in until {t(acct?.expiresAt)}</Body>
-      {role === 'charity' ? <Button label={isVaultOpen() ? 'Lock now' : 'Locked'} kind="ghost" disabled={!isVaultOpen()} onPress={() => { lockVault(); onBack(); }} /> : null}
-      <Button label="Manage passcode and 2-step on verichar.net" kind="ghost" onPress={() => { void Linking.openURL('https://verichar.net/account'); }} />
-      <Button label="Sign out and switch role" kind="danger" onPress={onSignOut} />
-      {acct && onDeleteAccount ? <Button label="Delete account" kind="ghost" hint="Erases your VeriChar account for good" onPress={onDeleteAccount} /> : null}
+    <Workspace
+      subtitle="Account & security"
+      onMenu={onMenu}
+      footer={<Button label={panel === 'home' ? 'Back' : 'Back to Account & Security'} kind="ghost" onPress={panel === 'home' ? onBack : backToHome} />}
+    >
+      <Title>Account & Security</Title>
+      {!acct ? <Body>Sign in to manage your account.</Body> : null}
+
+      {acct && !unlocked ? (
+        <>
+          <Body>Use Face ID, your fingerprint, or your phone’s passcode to open Account & Security. You stay signed in.</Body>
+          {lockMsg ? <Note kind="warn">{lockMsg}</Note> : null}
+          <Button label="Unlock with Face ID or fingerprint" busy={unlocking} onPress={() => { void openSecurity(); }} />
+        </>
+      ) : null}
+
+      {acct && unlocked && panel === 'home' ? (
+        <>
+          <Body muted>Signed in as a {role}. Testnet only.</Body>
+          <Body muted>VeriChar sign-in until {t(acct.expiresAt)}</Body>
+          {summary ? (
+            <>
+              <Body>Signed in as: {summary.signedInAs}</Body>
+              <Body>Account type: {summary.accountType}</Body>
+              <Body>Passcode: {summary.passcode}</Body>
+              <Body>2-step verification: {summary.twoStep}</Body>
+              <Body>Signing account: {summary.signing}</Body>
+              <Body>App unlock: {summary.appUnlock}</Body>
+            </>
+          ) : <Body muted>Loading your account…</Body>}
+          {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+          <Button label={sec?.passcode.set ? 'Change passcode' : 'Set passcode'} kind="ghost" onPress={() => { setMsg(null); setPanel('passcode'); }} />
+          <Button label="Set up or manage 2-step verification" kind="ghost" onPress={() => { setMsg(null); setPanel('twostep'); }} />
+          {summary && !summary.signingLinked ? (
+            <Button label="Connect signing account" kind="ghost" onPress={() => { setMsg(null); setPanel('link'); }} />
+          ) : null}
+          {role === 'charity' ? <Button label={isVaultOpen() ? 'Lock now' : 'Locked'} kind="ghost" disabled={!isVaultOpen()} onPress={() => { lockVault(); onBack(); }} /> : null}
+          <Button label="Sign out and switch role" kind="danger" onPress={onSignOut} />
+          {onDeleteAccount ? <Button label="Delete account" kind="ghost" hint="Erases your VeriChar account for good" onPress={onDeleteAccount} /> : null}
+        </>
+      ) : null}
+
+      {acct && unlocked && panel === 'passcode' ? (
+        <>
+          <Title>{sec?.passcode.set ? 'Change your passcode' : 'Set your passcode'}</Title>
+          {sec?.passcode.set ? <Field label="Current passcode" value={current} onChangeText={setCurrent} secureTextEntry autoComplete="current-password" textContentType="password" /> : null}
+          <Field label={'New passcode (at least ' + MIN_PASSCODE_LENGTH + ' characters)'} value={next} onChangeText={setNext} secureTextEntry autoComplete="new-password" textContentType="newPassword" />
+          <Field label="Type it again" value={again} onChangeText={setAgain} secureTextEntry autoComplete="new-password" textContentType="newPassword" />
+          <Body muted>Made on this phone. VeriChar never sees your passcode.</Body>
+          {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+          <Button label="Save passcode" busy={busy} onPress={() => { void savePasscode(); }} />
+        </>
+      ) : null}
+
+      {acct && unlocked && panel === 'twostep' ? (
+        codes ? (
+          <>
+            <Title>Save your recovery codes</Title>
+            <Body>Each code works once if you lose your phone or 2-step. Keep them somewhere safe, away from this phone.</Body>
+            <Body>{codes.join('\n')}</Body>
+            <Check label="I saved these codes" value={saved} onChange={setSaved} />
+            <Button label="Done" disabled={!saved} onPress={() => { setCodes(null); void refresh().then(() => { setPanel('home'); setMsg({ kind: 'ok', text: '2-step verification is on.' }); }); }} />
+          </>
+        ) : (
+          <>
+            <Title>2-step verification</Title>
+            <Body>{summary ? 'Currently ' + summary.twoStep.toLowerCase() + '.' : 'Choose how you want to confirm it is you.'}</Body>
+            <Row>
+              {(['app', 'code'] as const).map((m) => (
+                <View key={m} style={{ flexBasis: '45%', flexGrow: 1 }}>
+                  <Button kind={enrollBy === m ? 'primary' : 'ghost'} label={m === 'app' ? 'Authenticator app' : 'Text or email'} onPress={() => { setEnrollBy(m); setEnroll(null); setCode(''); }} />
+                </View>
+              ))}
+            </Row>
+            {enrollBy === 'app' ? (
+              enroll && enroll.kind === 'totp' ? (
+                <>
+                  <Button label="Open my authenticator app" kind="ghost" onPress={() => { void Linking.openURL(enroll.uri); }} />
+                  <Body muted>{'Or type this setup key in the app: ' + enroll.key}</Body>
+                  <Field label="6-digit code from the app" value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType="number-pad" maxLength={6} />
+                </>
+              ) : <Button label={sec?.secondFactor?.totp ? 'Replace authenticator app' : 'Set up an authenticator app'} onPress={() => { void startApp(); }} busy={busy} />
+            ) : enroll && enroll.kind === 'code' ? (
+              <>
+                <Body>{'Code sent to ' + enroll.sentTo + '.'}</Body>
+                <Field label="6-digit code" value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType="number-pad" maxLength={6} />
+              </>
+            ) : (
+              <>
+                <Field label="A different email or mobile number" value={other} onChangeText={setOther} autoCapitalize="none" autoCorrect={false} />
+                <Body muted>Not the one you sign in with, so 2-step stays a real second check.</Body>
+                <Button label="Send me a code" onPress={() => { void sendEnrollCode(); }} busy={busy} disabled={!other.trim()} />
+              </>
+            )}
+            {enroll ? <Button label="Turn on 2-step" onPress={() => { void turnOn(); }} busy={busy} disabled={code.trim().length !== 6} /> : null}
+            {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+          </>
+        )
+      ) : null}
+
+      {acct && unlocked && panel === 'link' ? (
+        <>
+          <Title>Connect your signing account</Title>
+          <Body>Add your payment details once, then confirm in Xaman. Xaman returns you straight to this app. Nothing is sent and there is no fee.</Body>
+          <Field label="Payment details" value={draft} onChangeText={(v) => setDraft(v.trim())} autoCapitalize="none" autoCorrect={false} />
+          {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+          <Button label="Confirm in Xaman" disabled={!/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(draft)} busy={busy} onPress={() => { void link(); }} />
+        </>
+      ) : null}
+
       <Body muted>{FOOTER_LINE}</Body>
     </Workspace>
   );

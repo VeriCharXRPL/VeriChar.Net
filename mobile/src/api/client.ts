@@ -161,7 +161,9 @@ export function createApiClient(opts: ClientOptions) {
       return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email } : { role, method: 'sms', phone: contact.phone });
     },
     contactFinish: (challengeId: string, code: string) => call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code }),
-    setPasscode: (authVerifier: string, kdf: NewKdf) => call<SecurityStatus>('POST', '/v1/account/passcode', { authVerifier, kdf }),
+    setPasscode: (authVerifier: string, kdf: NewKdf, currentAuthVerifier?: string) => call<SecurityStatus>('POST', '/v1/account/passcode', currentAuthVerifier ? { authVerifier, kdf, currentAuthVerifier } : { authVerifier, kdf }),
+    // Change the passcode together with the vault re-wrapped under it (required once a vault exists).
+    rotatePasscode: (body: { currentAuthVerifier: string; authVerifier: string; kdf: unknown; record: unknown; expectedVersion: number }) => call<{ passcodeRotated: true; vaultVersion: number }>('POST', '/v1/account/passcode/rotate', body),
     enrollTotp: () => call<{ secret: string; otpauthUri: string; digits: number; period: number }>('POST', '/v1/account/2fa/totp/enroll', {}),
     confirmTotp: (code: string) => call<{ enabled: 'totp'; recoveryCodes?: string[] }>('POST', '/v1/account/2fa/totp/confirm', { code }),
     enrollCode: (contact: ContactInput) => call<{ challengeId: string; sentTo: string }>('POST', contact.method === 'email' ? '/v1/account/2fa/email/enroll' : '/v1/account/2fa/sms/enroll', contact.method === 'email' ? { email: contact.email } : { phone: contact.phone }),
@@ -229,6 +231,7 @@ export type SecurityStatus = {
   account: { id: string; role: string; address: string | null; walletLinked?: boolean; signInContact?: { method: 'email' | 'sms'; sentTo: string | null } | null };
   passcode: { set: boolean; lockedUntil: string | null };
   secondFactor?: { required?: boolean; enabled?: boolean; totp?: boolean; email?: boolean | string; sms?: boolean | string; emailAvailable?: boolean; smsAvailable?: boolean; recoveryCodesLeft?: number };
+  vault?: { present: boolean };
 };
 
 export interface CharityGift {

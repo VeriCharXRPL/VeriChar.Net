@@ -102,9 +102,13 @@ test('scope: the new account routes are allowed for both roles; donor / enterpri
     for (const p of ['/v1/account/contact/start', '/v1/account/contact/finish', '/v1/account/passcode', '/v1/account/2fa/totp/enroll', '/v1/account/2fa/totp/confirm', '/v1/account/2fa/email/enroll', '/v1/account/2fa/sms/enroll', '/v1/account/2fa/confirm', '/v1/account/wallet/link/challenge', '/v1/account/wallet/link/finish']) {
       assert.doesNotThrow(() => assertCompanionRoute(role, 'POST', p), p);
     }
-    for (const p of ['/v1/account/vault', '/v1/account/reset/contact', '/v1/account/passcode/rotate']) {
+    for (const p of ['/v1/account/vault', '/v1/account/reset/contact']) {
       assert.throws(() => assertCompanionRoute(role, 'POST', p), (e: unknown) => (e as ScopeError).code === 'route_not_allowlisted', p);
     }
+    // In-app passcode change once a vault exists: read the vault, then rotate passcode + re-wrapped vault together.
+    assert.doesNotThrow(() => assertCompanionRoute(role, 'GET', '/v1/account/vault'));
+    assert.doesNotThrow(() => assertCompanionRoute(role, 'POST', '/v1/account/passcode/rotate'));
+    assert.throws(() => assertCompanionRoute(role, 'POST', '/v1/account/reset/contact'), (e: unknown) => (e as ScopeError).code === 'route_not_allowlisted');
   }
   assert.throws(() => assertCompanionRoute('donor', 'POST', '/v1/account/contact/start'));
 });

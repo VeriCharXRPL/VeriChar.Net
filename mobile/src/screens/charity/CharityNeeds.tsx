@@ -26,7 +26,7 @@ const ERRORS: Record<string, string> = {
   draft_limit: 'You have reached the limit for drafts. Publish or discard a draft first.',
   need_not_open: 'This need is no longer open. Refresh the list to see its latest status.',
   need_not_found: 'This need could not be found. Refresh the list.',
-  wallet_link_required: 'Complete your charity setup on verichar.net to manage needs here.',
+  wallet_link_required: 'Connect your signing account in Account & Security, then try again.',
 };
 const message = (e: unknown) => ERRORS[codeOf(e)] ?? say(e);
 const date = (v: string) => {
