@@ -18,6 +18,30 @@ const {
 
 const CODE_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Public Testnet is load-balanced. submitAndWait can finish on one node while a
+// later tx lookup lands on a node that has the transaction but has not marked
+// that ledger validated yet. Retry only that lag (or txnNotFound). The lookup
+// itself still fails closed: an unvalidated result is never treated as valid.
+async function fetchValidatedAuditMemo(client, hash, expected) {
+  const deadline = Date.now() + 45000;
+  let last;
+  for (;;) {
+    try {
+      last = await fetchAndVerifyAuditMemo(client, hash, expected);
+      if (last.validated === true || Date.now() >= deadline) return last;
+    } catch (err) {
+      const code = err?.data?.error || '';
+      const msg = `${code} ${err?.message || ''}`;
+      if (!/txnNotFound/.test(msg) || Date.now() >= deadline) throw err;
+      last = err;
+    }
+    await sleep(1500);
+  }
+}
+
+
 // Live XRPL Testnet suite: runs only when RUN_LIVE_TESTNET=1 (set in GitHub Actions).
 const LIVE = process.env.RUN_LIVE_TESTNET === '1';
 
@@ -55,7 +79,7 @@ describe('audit memos on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1
       condition: created.condition,
       destination: vendor.address,
     };
-    const createLookup = await fetchAndVerifyAuditMemo(client, createHash, {
+    const createLookup = await fetchValidatedAuditMemo(client, createHash, {
       event: 'escrow-create',
       data: createData,
       codeHash: CODE_HASH,
@@ -79,7 +103,7 @@ describe('audit memos on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1
       offerSequence: created.sequence,
       owner: sender.address,
     };
-    const finishLookup = await fetchAndVerifyAuditMemo(client, finishHash, {
+    const finishLookup = await fetchValidatedAuditMemo(client, finishHash, {
       event: 'escrow-finish',
       data: finishData,
       codeHash: CODE_HASH,
@@ -109,7 +133,7 @@ describe('audit memos on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1
       offerSequence: created.sequence,
       owner: sender.address,
     };
-    const cancelLookup = await fetchAndVerifyAuditMemo(client, cancelHash, {
+    const cancelLookup = await fetchValidatedAuditMemo(client, cancelHash, {
       event: 'escrow-cancel',
       data: cancelData,
       codeHash: CODE_HASH,
@@ -126,7 +150,7 @@ describe('audit memos on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1
     assert.ok(result.acceptHash);
     assert.ok(result.domainHash);
 
-    const issued = await fetchAndVerifyAuditMemo(client, result.createHash, {
+    const issued = await fetchValidatedAuditMemo(client, result.createHash, {
       event: 'credential-issue',
       data: {
         credentialType: 'VERICHAR_ORGANIZATION_REVIEW_V1',
@@ -137,7 +161,7 @@ describe('audit memos on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1
     assert.equal(issued.validated, true);
     assert.equal(issued.valid, true);
 
-    const accepted = await fetchAndVerifyAuditMemo(client, result.acceptHash, {
+    const accepted = await fetchValidatedAuditMemo(client, result.acceptHash, {
       event: 'credential-accept',
       data: {
         credentialType: 'VERICHAR_ORGANIZATION_REVIEW_V1',
@@ -148,7 +172,7 @@ describe('audit memos on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1
     assert.equal(accepted.validated, true);
     assert.equal(accepted.valid, true);
 
-    const domain = await fetchAndVerifyAuditMemo(client, result.domainHash, {
+    const domain = await fetchValidatedAuditMemo(client, result.domainHash, {
       event: 'permissioned-domain-set',
       data: {
         credentialType: 'VERICHAR_ORGANIZATION_REVIEW_V1',
