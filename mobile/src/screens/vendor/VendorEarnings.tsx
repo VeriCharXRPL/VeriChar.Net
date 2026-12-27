@@ -36,7 +36,7 @@ export function VendorEarnings({ api, onMenu }: { api: ApiClient; onMenu: () => 
         return;
       }
       if (!sec.account.address) {
-        if (g === generation.current) setError('Complete your vendor setup on verichar.net to see earnings here.');
+        if (g === generation.current) setError('Connect your signing account in Account & Security to see earnings here.');
         return;
       }
       const all = await loadVendorEarningsYear((q) => api.vendorCompletedOrders(q), year);

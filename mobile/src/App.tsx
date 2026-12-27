@@ -288,6 +288,9 @@ function CompanionApp() {
         screen = (
           <SettingsScreen
             role={role}
+            api={api}
+            authenticate={(options) => LocalAuthentication.authenticateAsync(options)}
+            onIdentity={handleIdentity}
             onBack={() => setRoute(signedIn ? workspaceRoute(role) : { at: 'signin' })}
             onSignOut={() => { void signOut(); }}
             onDeleteAccount={() => setRoute({ at: 'delete-account' })}

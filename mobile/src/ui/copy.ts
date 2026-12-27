@@ -36,7 +36,7 @@ const COPY: Record<string, string> = {
   signin_statement_invalid: "That approval came from a different Xaman account. Use the one you entered.",
   signature_declined: 'Signing was cancelled. You can start again.',
   challenge_expired: 'That request expired. Start again to get a fresh one.',
-  vault_not_found: "Finish setting up your secure approvals on verichar.net/account first.",
+  vault_not_found: "Secure approvals are not set up on this account yet.",
   vault_unlock_failed: "That passcode did not unlock your approvals. Check it and try again.",
   code_incorrect: 'That code is not right. Check it and try again.',
   invalid_code: 'That code is not right. Check it and try again.',
