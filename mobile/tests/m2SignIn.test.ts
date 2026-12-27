@@ -157,14 +157,17 @@ test('linkAccount: cancelled, refused, taken or mismatched results never count a
   assert.deepEqual(await linkAccount(api as never, fakeSigner({}).signer, 'not-an-address', { screen: 's' }), { state: 'failed', code: 'invalid_address' });
 });
 
-test('screens: screen 1 is plain email / phone sign-in (no Xaman request); Xaman is a separate, secondary step', () => {
+test('screens: sign-in is email / mobile + code, then passcode and 2-step; Xaman is not a sign-in method', () => {
   const root = fileURLToPath(new URL('..', import.meta.url).href);
-  const src = readFileSync(root + 'src/screens/AccountSignIn.tsx', 'utf8');
+  const src = readFileSync(root + 'src/screens/AccountSignIn.tsx', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   assert.match(src, /useState<Stage>\('contact'\)/);
   const first = src.slice(src.indexOf("{stage === 'contact' ? ("), src.indexOf(") : stage === 'code' ? ("));
   assert.match(first, /Email or mobile number/);
   assert.match(first, /sendSignInCode/);
-  assert.ok(!/xamanSignIn|signer\.sign|linkAccount/.test(first), 'no Xaman request on the first screen');
+  assert.ok(!/xamanSignIn|signer\.sign|linkAccount|signInChallenge|already sign in with Xaman|stage === 'xaman'|Xaman account address/.test(src), 'Xaman is not a sign-in method on AccountSignIn');
+  assert.doesNotMatch(src, /useSigner/);
+  assert.match(src, /Passcode/);
+  assert.match(src, /2-step/);
   const app = readFileSync(root + 'src/App.tsx', 'utf8');
   assert.match(app, /const home = \(_r: CompanionRole\): Route => \(\{ at: 'signin' \}\)/);
   const charity = readFileSync(root + 'src/screens/charity/CharitySignIn.tsx', 'utf8');

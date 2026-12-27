@@ -21,6 +21,7 @@ export type Variant = (typeof VARIANTS)[number];
 // PROPOSED identifiers (Open Decision for Brianne): reverse-DNS of verichar.net. Confirm before the first store build.
 export const BASE_BUNDLE_ID = 'net.verichar.companion';
 export const URL_SCHEME = 'verichar';
+export const VERICHAR_EAS_PROJECT_ID = 'abe95d1e-854c-486a-82c9-c644d34b9784';
 
 type Env = Record<string, string | undefined>;
 
@@ -116,8 +117,8 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
     },
     android: {
       package: id,
-      // Approved Android adaptive icon: transparent foreground over the navy background.
-      adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: BRAND_NAVY },
+      // Approved Android adaptive icon: transparent foreground over crisp white background.
+      adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#FFFFFF' },
       allowBackup: false, // no cloud backup of app data (brief 3.5: no iCloud / Google backup of key material)
       // camera + foreground location only, for hash-only delivery proofs (consented, never stored or shown)
       permissions: ['android.permission.USE_BIOMETRIC', 'android.permission.CAMERA', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION'],
@@ -141,7 +142,7 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
       'expo-font',
       ['expo-build-properties', { android: { usesCleartextTraffic: localDevUrl }, ios: {} }],
     ],
-    extra: product === 'veripro' ? { network, apiBaseUrl, variant, product } : { network, apiBaseUrl, variant },
+    extra: product === 'veripro' ? { network, apiBaseUrl, variant, product } : { network, apiBaseUrl, variant, eas: { projectId: VERICHAR_EAS_PROJECT_ID } },
     experiments: { typedRoutes: false },
   };
 }

@@ -24,7 +24,7 @@ type Tab = 'needs' | 'waiting' | 'confirmed' | 'done';
 const TAB_OF: Record<string, Tab> = { waiting_for_delivery_proof: 'needs', waiting_for_charity_confirmation: 'waiting', waiting_for_charity_half: 'confirmed', ready: 'confirmed', released: 'done', refunded: 'done', disputed: 'done' };
 const STATE_COPY: Record<string, string> = { waiting_for_delivery_proof: 'Needs proof', waiting_for_charity_confirmation: 'Charity is checking', waiting_for_charity_half: 'Charity confirmed', ready: 'Ready for your release engine', released: 'Paid out', refunded: 'Refunded to donor', disputed: 'Charity reported a problem' };
 
-export function VendorOrders({ api, onProof, onSettings, focusId = null, onFocusHandled }: { api: ApiClient; onProof: (g: VendorGift, address: string) => void; onSettings: () => void; focusId?: string | null; onFocusHandled?: () => void }) {
+export function VendorOrders({ api, onProof, onSettings, onMenu, focusId = null, onFocusHandled }: { api: ApiClient; onProof: (g: VendorGift, address: string) => void; onSettings: () => void; onMenu?: () => void; focusId?: string | null; onFocusHandled?: () => void }) {
   const [address, setAddress] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [gifts, setGifts] = useState<VendorGift[] | null>(null);
@@ -66,7 +66,7 @@ export function VendorOrders({ api, onProof, onSettings, focusId = null, onFocus
 
   if (!address) {
     return (
-      <Workspace subtitle="Vendor" footer={<Button label="Settings" kind="ghost" onPress={onSettings} />}>
+      <Workspace subtitle="Vendor" onMenu={onMenu} footer={<Button label="Settings" kind="ghost" onPress={onSettings} />}>
         <Title>Your payout account</Title>
         <Body>Paste the public Xaman account address you use for VeriChar orders (starts with “r”), then link it once with a quick signature in Xaman. Nothing is sent and there is no fee.</Body>
         <Field label="Payout address" value={draft} onChangeText={(t) => setDraft(t.trim())} autoCapitalize="none" autoCorrect={false} />

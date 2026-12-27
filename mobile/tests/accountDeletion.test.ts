@@ -82,5 +82,5 @@ test('screens: Settings opens the two-step delete screen; App clears the vault, 
   const app = src('App.tsx');
   assert.match(app, /case 'delete-account':/);
   const clear = /const clearThisPhone = async \(\) => \{([\s\S]*?)\n {2}\};/.exec(app)![1]!;
-  for (const step of ['lockVault()', 'hardware.disable(accountId)', 'devicePush.forget()', 'sessions.clear()', "deleteItem('vc.deviceInstallId')", "deleteItem('vc.role')", "setRoute({ at: 'role' })"]) assert.ok(clear.includes(step), step);
+  for (const step of ['lockVault()', 'hardware.disable(accountId)', 'devicePush.forget()', 'sessions.clear()', "deleteItem('vc.deviceInstallId')", "deleteItem('vc.role')", "deleteItem('vc.accountProfile')", "setRoute({ at: 'signin' })"]) assert.ok(clear.includes(step), step);
 });

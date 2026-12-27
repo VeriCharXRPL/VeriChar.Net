@@ -1,23 +1,38 @@
 /**
- * Shared building blocks, styled like the web hubs: brand header (logo-mark + "VeriChar" in Instrument Sans +
- * gold small caps role line, as .brand in charity.html), one centered card per step (max 480 pt), a sticky
- * bottom action bar, gold primary button, outlined pill buttons. Every control is >= 44 x 44 pt.
+ * Shared building blocks, styled like the web hubs: brand header (optional menu button + logo-mark + "VeriChar"
+ * in Instrument Sans + small caps role line, as .brand in charity.html), one centered card per step (max 480 pt),
+ * a sticky bottom action bar, primary button, outlined pill buttons. Every control is >= 44 x 44 pt.
  */
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { theme } from './theme.ts';
 import { TestnetBanner } from './TestnetBanner.tsx';
 
 import { LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
 
-export function Header({ subtitle }: { subtitle: string }) {
+export function Header({ subtitle, onMenu }: { subtitle: string; onMenu?: () => void }) {
   return (
     <View style={s.header}>
-      <View style={s.brand} accessible accessibilityRole="header" accessibilityLabel={'VeriChar ' + subtitle}>
-        <Image source={logo} style={s.logo} resizeMode="contain" />
-        <View>
-          <Text style={s.brandName}>VeriChar</Text>
-          <Text style={s.brandSmall}>{subtitle}</Text>
+      <View style={s.left}>
+        {onMenu ? (
+          <Pressable
+            onPress={onMenu}
+            accessibilityRole="button"
+            accessibilityLabel="Open menu"
+            hitSlop={4}
+            style={({ pressed }) => [s.menuBtn, pressed && s.pressed]}
+          >
+            <View style={s.menuLine} />
+            <View style={s.menuLine} />
+            <View style={s.menuLine} />
+          </Pressable>
+        ) : null}
+        <View style={s.brand} accessible accessibilityRole="header" accessibilityLabel={'VeriChar ' + subtitle}>
+          <Image source={logo} style={s.logo} resizeMode="contain" />
+          <View style={s.brandText}>
+            <Text style={s.brandName} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriChar</Text>
+            <Text style={s.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>{subtitle}</Text>
+          </View>
         </View>
       </View>
       <TestnetBanner />
@@ -25,14 +40,19 @@ export function Header({ subtitle }: { subtitle: string }) {
   );
 }
 
-/** One task per card. Content must fit 360 x 640 without scrolling; only lists scroll inside their own region. */
-export function Workspace({ subtitle, children, footer }: { subtitle: string; children: ReactNode; footer?: ReactNode }) {
+/** One task per card. Content fits 360 x 640 cleanly and scrolls gracefully on smaller viewports or when keyboard opens. */
+export function Workspace({ subtitle, children, footer, onMenu }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void }) {
   return (
     <View style={s.root}>
-      <Header subtitle={subtitle} />
-      <View style={s.center}>
+      <Header subtitle={subtitle} onMenu={onMenu} />
+      <ScrollView
+        style={s.scroll}
+        contentContainerStyle={s.center}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         <View style={s.card}>{children}</View>
-      </View>
+      </ScrollView>
       {footer ? <View style={s.bar}>{footer}</View> : null}
     </View>
   );
@@ -97,22 +117,27 @@ export const FOOTER_LINE = 'VeriChar never holds your money or keys. 0% VeriChar
 
 export const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.bg },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.space.side, paddingVertical: 10, borderBottomWidth: 1, borderColor: theme.line },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  logo: { width: 30, height: 26 },
-  brandName: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 20, letterSpacing: 0.4 },
-  brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 10.5, letterSpacing: 2.3, textTransform: 'uppercase' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: theme.space.side },
-  card: { width: '100%', maxWidth: theme.maxWidth, maxHeight: '100%', backgroundColor: theme.panel, borderColor: theme.line2, borderWidth: 1, borderRadius: theme.radius.card, padding: 18, gap: theme.space.gap },
-  bar: { paddingHorizontal: theme.space.side, paddingVertical: 10, borderTopWidth: 1, borderColor: theme.line, backgroundColor: theme.bg2, alignItems: 'center', gap: 8 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderColor: theme.line },
+  left: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  menuBtn: { width: theme.minTarget, height: theme.minTarget, borderRadius: theme.radius.field, borderWidth: 1, borderColor: theme.line2, backgroundColor: theme.panel, alignItems: 'center', justifyContent: 'center', gap: 4, flexShrink: 0 },
+  menuLine: { width: 16, height: 2, borderRadius: 1, backgroundColor: theme.ink },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  logo: { width: 26, height: 22, flexShrink: 0 },
+  brandText: { flex: 1, minWidth: 0, paddingRight: 4 },
+  brandName: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 19, lineHeight: 23, letterSpacing: 0.2, includeFontPadding: false, paddingRight: 4 },
+  brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 10, lineHeight: 14, letterSpacing: 1.3, textTransform: 'uppercase', includeFontPadding: false, paddingRight: 4 },
+  scroll: { flex: 1 },
+  center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: theme.space.side, paddingVertical: 16 },
+  card: { width: '100%', maxWidth: theme.maxWidth, backgroundColor: theme.panel, borderColor: theme.line2, borderWidth: 1, borderRadius: theme.radius.card, padding: 18, gap: theme.space.gap },
+  bar: { paddingHorizontal: theme.space.side, paddingVertical: 12, borderTopWidth: 1, borderColor: theme.line, backgroundColor: theme.bg2, alignItems: 'center', gap: 8 },
   title: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 22, lineHeight: 26 },
   body: { color: theme.soft, fontFamily: theme.font.body, fontSize: 15, lineHeight: 22 },
   muted: { color: theme.muted, fontSize: 13.5 },
   note: { fontFamily: theme.font.medium, fontSize: 13.5, lineHeight: 20 },
-  btn: { minHeight: theme.minTarget, minWidth: theme.minTarget, width: '100%', maxWidth: theme.maxWidth, borderRadius: theme.radius.field, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  btn: { minHeight: theme.minTarget, minWidth: theme.minTarget, width: '100%', maxWidth: theme.maxWidth, borderRadius: theme.radius.field, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10 },
   btnPrimary: { backgroundColor: theme.btn },
   btnGhost: { borderWidth: 1, borderColor: theme.pillBorder },
-  btnText: { fontFamily: theme.font.semibold, fontSize: 15 },
+  btnText: { fontFamily: theme.font.semibold, fontSize: 15, textAlign: 'center' },
   off: { opacity: 0.45 }, pressed: { opacity: 0.85 },
   fieldWrap: { gap: 6 },
   label: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 12.5 },

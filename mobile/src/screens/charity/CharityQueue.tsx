@@ -12,7 +12,7 @@ import { findCharityFocus } from '../../notifications/notificationIntent.ts';
 export interface QueueItem { gift: CharityGift; need: CharityDeliveries['needs'][number]['need']; reasons: CharityDeliveries['disputeReasons'] }
 type Tab = 'needs' | 'handoff' | 'done';
 
-export function CharityQueue({ api, onOpen, onHandoff, onSettings, focusId = null, onFocusHandled }: { api: ApiClient; onOpen: (i: QueueItem) => void; onHandoff: (i: QueueItem) => void; onSettings: () => void; focusId?: string | null; onFocusHandled?: () => void }) {
+export function CharityQueue({ api, onOpen, onHandoff, onSettings, onMenu, focusId = null, onFocusHandled }: { api: ApiClient; onOpen: (i: QueueItem) => void; onHandoff: (i: QueueItem) => void; onSettings: () => void; onMenu?: () => void; focusId?: string | null; onFocusHandled?: () => void }) {
   const [data, setData] = useState<CharityDeliveries | null>(null);
   const [tab, setTab] = useState<Tab>('needs');
   const [err, setErr] = useState<string | null>(null);
@@ -35,7 +35,7 @@ export function CharityQueue({ api, onOpen, onHandoff, onSettings, focusId = nul
   const shown = items.filter((i) => i.tab === tab);
   const count = (t: Tab) => items.filter((i) => i.tab === t).length;
   return (
-    <Workspace subtitle="Charity" footer={<Button label="Settings" kind="ghost" onPress={onSettings} />}>
+    <Workspace subtitle="Charity" onMenu={onMenu} footer={<Button label="Settings" kind="ghost" onPress={onSettings} />}>
       <Title>Deliveries</Title>
       <Row>
         {([['needs', 'Needs you'], ['handoff', 'Hand-off'], ['done', 'Done']] as const).map(([t, l]) => (

@@ -6,12 +6,12 @@ export function TestnetBanner() {
   return (
     <View style={s.chip} accessibilityRole="text" accessibilityLabel="Testnet only. Practice mode, no real money.">
       <View style={s.dot} />
-      <Text style={s.text}>Testnet only</Text>
+      <Text style={s.text} numberOfLines={1} maxFontSizeMultiplier={1.15}>Testnet only</Text>
     </View>
   );
 }
 const s = StyleSheet.create({
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: theme.pillBorder, borderRadius: theme.radius.chip, paddingVertical: 6, paddingHorizontal: 12 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: theme.amber },
-  text: { color: theme.soft, fontSize: 12.5, fontFamily: theme.font.medium },
+  chip: { flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: 6, borderWidth: 1, borderColor: theme.pillBorder, borderRadius: theme.radius.chip, paddingVertical: 5, paddingHorizontal: 10 },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.amber },
+  text: { color: theme.soft, fontSize: 12, lineHeight: 16, fontFamily: theme.font.medium, includeFontPadding: false, paddingRight: 2 },
 });

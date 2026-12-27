@@ -14,7 +14,7 @@ import { linkAccount } from '../../flows/linkAccount.ts';
 import { linkedAddress } from '../../auth/signInSteps.ts';
 import { sessions } from '../../state/sessions.ts';
 
-export function CharitySignIn({ api, onReady, onSettings }: { api: ApiClient; onReady: () => void; onSettings: () => void }) {
+export function CharitySignIn({ api, onReady, onSettings, onMenu }: { api: ApiClient; onReady: (address?: string) => void; onSettings: () => void; onMenu?: () => void }) {
   const signer = useSigner();
   const [ein, setEin] = useState('');
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null>(null);
@@ -35,7 +35,7 @@ export function CharitySignIn({ api, onReady, onSettings }: { api: ApiClient; on
     setMsg(r.state === 'cancelled' ? { kind: 'warn', text: 'Linking cancelled. You can try again.' } : { kind: 'err', text: plain(r.code) });
     return false;
   };
-  const continueWithPortal = () => run(async () => { const a = sessions.portal()?.address; if (a && (await ensureLinked(a))) onReady(); });
+  const continueWithPortal = () => run(async () => { const a = sessions.portal()?.address; if (a && (await ensureLinked(a))) onReady(a); });
   useEffect(() => { if (sessions.portal()) void continueWithPortal(); }, []);
 
   const portalSignIn = () => run(async () => {
@@ -47,12 +47,12 @@ export function CharitySignIn({ api, onReady, onSettings }: { api: ApiClient; on
     const s = (t.result as { session?: { token: string; expiresAt: string; address: string } }).session;
     if (!s) return setMsg({ kind: 'warn', text: 'That request was already used. Start again.' });
     await sessions.set('portal', { token: s.token, expiresAt: s.expiresAt, address: s.address });
-    if (await ensureLinked(s.address)) onReady();
+    if (await ensureLinked(s.address)) onReady(s.address);
   });
 
   const portal = sessions.portal();
   return (
-    <Workspace subtitle="Charity" footer={<Button label="Settings" kind="ghost" onPress={onSettings} />}>
+    <Workspace subtitle="Charity" onMenu={onMenu} footer={<Button label="Settings" kind="ghost" onPress={onSettings} />}>
       <Title>Connect your charity</Title>
       <Body>Confirming deliveries needs your charity’s Xaman account. It is a sign request, not a payment: nothing is sent and there is no fee.</Body>
       {portal ? (

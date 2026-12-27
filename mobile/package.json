@@ -37,7 +37,8 @@
     "react-native": "0.88.2",
     "react-native-nitro-modules": "^0.37.2",
     "react-native-quick-base64": "^3.0.3",
-    "react-native-quick-crypto": "^1.1.11"
+    "react-native-quick-crypto": "^1.1.11",
+    "react-native-safe-area-context": "~5.11.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
