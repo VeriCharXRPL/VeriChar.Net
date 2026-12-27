@@ -5,6 +5,7 @@
  *   confirmItsYou(): the step-up sheet on its own (before a decision / before the hand-off)
  */
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppLockedContext } from '../screens/LockScreen.tsx';
 import type { ApiClient } from '../api/client.ts';
 import { createXamanSession, outcomeCopy, type Outcome, type PendingRequest } from '../auth/xamanSession.ts';
 import { useXamanReturn } from '../auth/useXamanReturn.ts';
@@ -65,7 +66,8 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
     }
     finishWith(o);
   }, [session, confirmItsYou]);
-  useXamanReturn(session, (o) => { void onOutcome(o); }, true);
+  const locked = useContext(AppLockedContext);
+  useXamanReturn(session, (o) => { void onOutcome(o); }, true, locked);
 
   const sign: Signer['sign'] = useCallback(async ({ kind, purpose, ctx, start }) => {
     const info = await start();

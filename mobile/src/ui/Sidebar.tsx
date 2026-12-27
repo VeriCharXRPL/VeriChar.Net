@@ -25,6 +25,8 @@ export interface SidebarProps {
   onOpenSignIn: () => void;
   onOpenSettings: () => void;
   onOpenSigning: () => void;
+  onOpenNeeds: () => void;
+  onOpenEarnings: () => void;
   onSignOut: () => void;
 }
 
@@ -41,6 +43,8 @@ export function Sidebar({
   onOpenSignIn,
   onOpenSettings,
   onOpenSigning,
+  onOpenNeeds,
+  onOpenEarnings,
   onSignOut,
 }: SidebarProps) {
   const insets = useSafeAreaInsets();
@@ -72,7 +76,14 @@ export function Sidebar({
 
           <ScrollView style={st.scroll} contentContainerStyle={st.sections} showsVerticalScrollIndicator={false}>
             {signedIn ? (
-              <Button label={workspaceLabel} onPress={() => { onClose(); onOpenWorkspace(); }} />
+              <View style={st.actions}>
+                <Button label={workspaceLabel} onPress={() => { onClose(); onOpenWorkspace(); }} />
+                {role === 'charity' ? (
+                  <Button label="Items needed" kind="ghost" onPress={() => { onClose(); onOpenNeeds(); }} />
+                ) : (
+                  <Button label="Completed orders & earnings" kind="ghost" onPress={() => { onClose(); onOpenEarnings(); }} />
+                )}
+              </View>
             ) : null}
 
             <View style={st.section}>
@@ -117,21 +128,17 @@ export function Sidebar({
               <Text style={st.sectionLabel}>Signing</Text>
               {signingAddress ? (
                 <>
-                  <Text style={st.ok}>✓ Xaman connected</Text>
-                  <Text style={st.sub}>Your linked signing account is saved on your VeriChar account.</Text>
+                  <Text style={st.ok}>✓ Approval account connected</Text>
+                  <Text style={st.sub}>Your approval details are saved on your VeriChar account.</Text>
                 </>
               ) : (
                 <>
                   <Text style={st.value}>Not connected yet</Text>
-                  <Text style={st.sub}>Xaman is only needed when confirming a delivery or sending proof.</Text>
+                  <Text style={st.sub}>You only need Xaman to approve a delivery or send proof.</Text>
                 </>
               )}
-              {signedIn ? (
-                <Button
-                  label={signingAddress ? (role === 'charity' ? 'Manage charity Xaman' : 'View orders') : (role === 'charity' ? 'Connect charity in Xaman' : 'Connect in Xaman')}
-                  kind="ghost"
-                  onPress={() => { onClose(); onOpenSigning(); }}
-                />
+              {signedIn && !signingAddress && role === 'vendor' ? (
+                <Button label="Set up payments" kind="ghost" onPress={() => { onClose(); onOpenSigning(); }} />
               ) : null}
             </View>
           </ScrollView>

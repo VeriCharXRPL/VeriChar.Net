@@ -33,7 +33,6 @@ export interface AccountSignInProps {
   onAccount: (id: string) => void;
   onIdentity?: (sec: SecurityStatus, enteredContact?: string) => void;
   onReady: (sec?: SecurityStatus) => void;
-  onSettings?: () => void;
   onMenu?: () => void;
 }
 
@@ -46,7 +45,6 @@ export function AccountSignIn({
   onAccount,
   onIdentity,
   onReady,
-  onSettings,
   onMenu,
 }: AccountSignInProps) {
   usePrivateScreen('account-signin');
@@ -131,9 +129,7 @@ export function AccountSignIn({
   const verifyCode = () => run(async () => { await api.verifySecondFactor(method, code.trim(), challengeId); await advance(); });
 
   const codeField = (label = '6-digit code') => <Field label={label} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType="number-pad" maxLength={6} />;
-  const footer = onSettings && sessions.account()
-    ? <Button label="Settings" kind="ghost" onPress={onSettings} />
-    : <Body muted>{FOOTER_LINE}</Body>;
+  const footer = <Body muted>{FOOTER_LINE}</Body>;
 
   return (
     <Workspace subtitle={role === 'charity' ? 'Charity' : 'Vendor'} footer={footer} onMenu={onMenu}>

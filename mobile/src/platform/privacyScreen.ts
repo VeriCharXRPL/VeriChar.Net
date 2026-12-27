@@ -7,14 +7,18 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import * as ScreenCapture from 'expo-screen-capture';
 
+let active = 0;
+
 export function usePrivateScreen(key: string): void {
   useEffect(() => {
     const ios = Platform.OS === 'ios';
+    active += 1;
     void ScreenCapture.preventScreenCaptureAsync(key).catch(() => undefined);
     if (ios) void ScreenCapture.enableAppSwitcherProtectionAsync(0.8).catch(() => undefined);
     return () => {
+      active -= 1;
       void ScreenCapture.allowScreenCaptureAsync(key).catch(() => undefined);
-      if (ios) void ScreenCapture.disableAppSwitcherProtectionAsync().catch(() => undefined);
+      if (ios && active === 0) void ScreenCapture.disableAppSwitcherProtectionAsync().catch(() => undefined);
     };
   }, [key]);
 }

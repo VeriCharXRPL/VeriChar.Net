@@ -81,9 +81,8 @@ test('identity: derives authoritative role, contact, and Xaman signing address f
 });
 
 test('identity: workspaceRouteFor skips extra steps when session is already ready', () => {
-  assert.equal(workspaceRouteFor('vendor', false), 'vendor-orders');
-  assert.equal(workspaceRouteFor('charity', false), 'charity-signin');
-  assert.equal(workspaceRouteFor('charity', true), 'charity-queue');
+  assert.equal(workspaceRouteFor('vendor'), 'vendor-orders');
+  assert.equal(workspaceRouteFor('charity'), 'charity-queue');
 });
 
 test('layout & sidebar invariants: SafeAreaProvider/SafeAreaView from safe-area-context, sign-in first, 3 sidebar sections, anti-clipping headers', () => {

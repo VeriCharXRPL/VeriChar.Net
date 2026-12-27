@@ -2,7 +2,8 @@
  * X1 "Sign in Xaman" sheet: Open Xaman, I've signed (continue), Cancel; countdown to the 5-minute payload limit;
  * "Xaman didn't open" panel when the app never left the foreground within 1.5 s (no canOpenURL). No manual signing.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { AppLockedContext } from '../screens/LockScreen.tsx';
 import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
 import { Body, Button, Note, Title } from '../ui/kit.tsx';
 import { theme } from '../ui/theme.ts';
@@ -15,6 +16,7 @@ export interface XamanSheetProps {
 const XAMAN_PAYLOAD_SECONDS = 300;
 
 export function XamanSheet(p: XamanSheetProps) {
+  const locked = useContext(AppLockedContext);
   const [left, setLeft] = useState(XAMAN_PAYLOAD_SECONDS);
   const [notOpened, setNotOpened] = useState(false);
   const opened = useRef(false);
@@ -35,10 +37,10 @@ export function XamanSheet(p: XamanSheetProps) {
   };
   const mm = Math.floor(left / 60); const ss = String(left % 60).padStart(2, '0');
   return (
-    <Modal visible={p.visible} transparent animationType="slide" onRequestClose={p.onCancel}>
+    <Modal visible={p.visible && !locked} transparent animationType="slide" onRequestClose={p.onCancel}>
       <View style={st.scrim}>
         <View style={st.sheet} accessibilityViewIsModal>
-          <Title>Sign in Xaman</Title>
+          <Title>Approve in Xaman</Title>
           <Body>{p.purpose} This sends no money and costs nothing.</Body>
           <Text style={st.timer} accessibilityLabel={`Time left about ${mm} minutes`}>{left > 0 ? `Time left ${mm}:${ss}` : 'This request expired. Start again.'}</Text>
           {p.status ? <Note kind="info">{p.status}</Note> : null}

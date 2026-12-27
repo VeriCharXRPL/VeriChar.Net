@@ -4,6 +4,8 @@
  * and any path not on the explicit allowlist is refused too. Mirrors the real routes in backend/src
  * (accountSecurityApi.js, deliveryApi.js, vendorPortalApi.js, fulfillmentCustody routes) at 19f8e5b.
  */
+import { VENDOR_EARNINGS_PATH } from '../shared/earningsExport.ts';
+
 export const COMPANION_ROLES = ['charity', 'vendor'] as const;
 export type CompanionRole = (typeof COMPANION_ROLES)[number];
 
@@ -48,6 +50,9 @@ const COMMON: readonly Rule[] = [
   r('GET', '/v1/mobile/devices'), r('POST', '/v1/mobile/devices'), r('DELETE', `/v1/mobile/devices/${U}`),
 ];
 const CHARITY: readonly Rule[] = [
+  r('GET', '/v1/charity/session'), r('GET', '/v1/charity/portal-config'),
+  r('GET', '/v1/charity/needs'), r('POST', '/v1/charity/needs'),
+  r('POST', '/v1/charity/needs/' + U), r('POST', '/v1/charity/needs/' + U + '/publish'), r('POST', '/v1/charity/needs/' + U + '/withdraw'),
   r('GET', '/v1/charity/deliveries'), r('POST', `/v1/charity/deliveries/${U}/decision`),
   r('POST', `/v1/charity/deliveries/signatures/${U}/finish`),
   r('GET', '/v1/charity/delivery-notifications'), r('POST', `/v1/charity/delivery-notifications/${U}/seen`),
@@ -56,6 +61,7 @@ const CHARITY: readonly Rule[] = [
   r('POST', '/v1/charity/session/logout'),
 ];
 const VENDOR: readonly Rule[] = [
+  r('GET', VENDOR_EARNINGS_PATH),
   r('GET', '/v1/vendor/shipments'), r('GET', '/v1/custody/release-queue'),
   r('GET', `/v1/deliveries/needs/${U}`), r('POST', `/v1/deliveries/escrows/${U}/proofs`),
   r('POST', `/v1/deliveries/escrows/${U}/check`), r('POST', `/v1/deliveries/signatures/${U}/finish`),

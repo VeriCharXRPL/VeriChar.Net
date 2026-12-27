@@ -55,9 +55,9 @@ export function Handoff({ api, item, onDone }: { api: ApiClient; item: QueueItem
     <Workspace subtitle="Hand-off" footer={<Button label={finished ? 'Done' : 'Back to deliveries'} kind={finished ? 'primary' : 'ghost'} onPress={onDone} />}>
       <Title>{finished ? 'Handed to the vendor' : 'Handing over…'}</Title>
       {(Object.keys(LABEL) as Row[]).map((r) => <Body key={r}>{done.includes(r) ? '✓' : '○'} {LABEL[r]}</Body>)}
-      {finished ? <Body muted>Their release engine finishes it. VeriChar submits nothing and holds nothing.</Body> : null}
+      {finished ? <Body muted>The vendor’s own payment tool completes the payment. VeriChar submits nothing and holds nothing.</Body> : null}
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
-      {!finished ? <Button label="Unlock and release" onPress={() => { void release(); }} busy={busy} /> : null}
+      {!finished ? <Button label="Continue hand-off" onPress={() => { void release(); }} busy={busy} /> : null}
     </Workspace>
   );
 }

@@ -5,7 +5,8 @@
  *  - Face ID / fingerprint only unlocks the vault on this phone; it never satisfies the server alone (O-4).
  * Cancel never closes silently: the caller resets the slide.
  */
-import { useState } from 'react';
+import { useContext, useState } from 'react';
+import { AppLockedContext } from '../screens/LockScreen.tsx';
 import { Modal, StyleSheet, View } from 'react-native';
 import type { ApiClient } from '../api/client.ts';
 import { Body, Button, Check, Field, Note, Row, Title } from '../ui/kit.tsx';
@@ -19,6 +20,7 @@ type Method = 'totp' | 'email' | 'sms' | 'recovery';
 export interface StepUpProps { visible: boolean; api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; onDone: () => void; onCancel: () => void }
 
 export function StepUpSheet(p: StepUpProps) {
+  const locked = useContext(AppLockedContext);
   const [passcode, setPasscode] = useState('');
   const [mode, setMode] = useState<'passcode' | Method>('passcode');
   const [code, setCode] = useState('');
@@ -73,7 +75,7 @@ export function StepUpSheet(p: StepUpProps) {
   }
 
   return (
-    <Modal visible={p.visible} transparent animationType="slide" onRequestClose={() => { reset(); p.onCancel(); }}>
+    <Modal visible={p.visible && !locked} transparent animationType="slide" onRequestClose={() => { reset(); p.onCancel(); }}>
       <View style={st.scrim}>
         <View style={st.sheet} accessibilityViewIsModal>
           <Title>Confirm it's you</Title>

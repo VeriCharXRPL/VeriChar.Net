@@ -13,7 +13,7 @@ import { say } from '../../ui/copy.ts';
 import { toggleReveal } from '../../ui/money.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { findVendorFocus } from '../../notifications/notificationIntent.ts';
-import { loadItem, saveItem } from '../../storage/sessionStore.ts';
+import { saveItem } from '../../storage/sessionStore.ts';
 import { useSigner } from '../../flows/signer.tsx';
 import { linkAccount } from '../../flows/linkAccount.ts';
 import { linkedAddress } from '../../auth/signInSteps.ts';
@@ -22,9 +22,9 @@ import { plain } from '../../ui/copy.ts';
 const CLASSIC = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 type Tab = 'needs' | 'waiting' | 'confirmed' | 'done';
 const TAB_OF: Record<string, Tab> = { waiting_for_delivery_proof: 'needs', waiting_for_charity_confirmation: 'waiting', waiting_for_charity_half: 'confirmed', ready: 'confirmed', released: 'done', refunded: 'done', disputed: 'done' };
-const STATE_COPY: Record<string, string> = { waiting_for_delivery_proof: 'Needs proof', waiting_for_charity_confirmation: 'Charity is checking', waiting_for_charity_half: 'Charity confirmed', ready: 'Ready for your release engine', released: 'Paid out', refunded: 'Refunded to donor', disputed: 'Charity reported a problem' };
+const STATE_COPY: Record<string, string> = { waiting_for_delivery_proof: 'Needs proof', waiting_for_charity_confirmation: 'Charity is checking', waiting_for_charity_half: 'Charity confirmed', ready: 'Ready for payment', released: 'Paid', refunded: 'Refunded to donor', disputed: 'Charity reported a problem' };
 
-export function VendorOrders({ api, onProof, onSettings, onMenu, focusId = null, onFocusHandled }: { api: ApiClient; onProof: (g: VendorGift, address: string) => void; onSettings: () => void; onMenu?: () => void; focusId?: string | null; onFocusHandled?: () => void }) {
+export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHandled }: { api: ApiClient; onProof: (g: VendorGift, address: string) => void; onMenu?: () => void; focusId?: string | null; onFocusHandled?: () => void }) {
   const [address, setAddress] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [gifts, setGifts] = useState<VendorGift[] | null>(null);
@@ -37,8 +37,7 @@ export function VendorOrders({ api, onProof, onSettings, onMenu, focusId = null,
     void api.getSecurity().then(async (s) => {
       const linked = linkedAddress(s);
       if (linked) { setAddress(linked); await saveItem('vc.vendorAddress', linked); return; }
-      const cached = await loadItem('vc.vendorAddress'); // an M1 address typed on this phone: offered, never trusted
-      if (cached && CLASSIC.test(cached)) setDraft(cached);
+      // Only the first-time setup asks for payment details; never reuse another account's cached details.
     }).catch((e) => setErr(say(e)));
   }, [api]);
   const link = async () => {
@@ -66,18 +65,18 @@ export function VendorOrders({ api, onProof, onSettings, onMenu, focusId = null,
 
   if (!address) {
     return (
-      <Workspace subtitle="Vendor" onMenu={onMenu} footer={<Button label="Settings" kind="ghost" onPress={onSettings} />}>
-        <Title>Your payout account</Title>
-        <Body>Paste the public Xaman account address you use for VeriChar orders (starts with “r”), then link it once with a quick signature in Xaman. Nothing is sent and there is no fee.</Body>
-        <Field label="Payout address" value={draft} onChangeText={(t) => setDraft(t.trim())} autoCapitalize="none" autoCorrect={false} />
-        <Button label="Link in Xaman" disabled={!CLASSIC.test(draft)} busy={busy} onPress={() => { void link(); }} />
+      <Workspace subtitle="Vendor" onMenu={onMenu}>
+        <Title>Set up payments</Title>
+        <Body>Add your payment details once, then confirm in Xaman. After this, your VeriChar account remembers them. Nothing is sent and there is no fee.</Body>
+        <Field label="Payment details (first-time setup)" value={draft} onChangeText={(t) => setDraft(t.trim())} autoCapitalize="none" autoCorrect={false} />
+        <Button label="Confirm in Xaman" disabled={!CLASSIC.test(draft)} busy={busy} onPress={() => { void link(); }} />
         {err ? <Note kind="err">{err}</Note> : null}
       </Workspace>
     );
   }
   const shown = (gifts ?? []).filter((g) => (TAB_OF[g.release.state] ?? 'done') === tab);
   return (
-    <Workspace subtitle="Vendor" footer={<View style={{ width: '100%', gap: 8, alignItems: 'center' }}><Button label="Settings" kind="ghost" onPress={onSettings} /></View>}>
+    <Workspace subtitle="Vendor" onMenu={onMenu}>
       <Title>Orders</Title>
       <Row>
         {([['needs', 'Needs proof'], ['waiting', 'Waiting'], ['confirmed', 'Confirmed'], ['done', 'Done']] as const).map(([t, l]) => (
@@ -93,7 +92,7 @@ export function VendorOrders({ api, onProof, onSettings, onMenu, focusId = null,
           <Pressable accessibilityRole="button" style={st.row} onPress={() => (item.release.state === 'waiting_for_delivery_proof' ? onProof(item, address) : undefined)}>
             <Text style={st.main}><AmountText sources={src} open={revealed === key} onToggle={() => setRevealed((o) => toggleReveal(o, key))} /> · {STATE_COPY[item.release.state] ?? 'In progress'}</Text>
             <AmountReveal sources={src} open={revealed === key} style={st.reveal} />
-            <Text style={st.sub}>{item.release.state === 'ready' ? 'Charity confirmed. Your release engine (or Release now on a computer) sends your payout from your own Xaman account.' : 'Tap to open'}</Text>
+            <Text style={st.sub}>{item.release.state === 'ready' ? 'Charity confirmed. Your own payment tool can complete the payment, or you can do it from VeriChar on a computer.' : 'Tap to open'}</Text>
           </Pressable>
         ); }}
       />

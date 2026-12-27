@@ -25,7 +25,7 @@ export async function linkAccount(api: Pick<ApiClient, 'linkChallenge'>, signer:
   };
   let t: Awaited<ReturnType<SignerLike['sign']>>;
   try {
-    t = await signer.sign({ kind: 'link', purpose: 'Link your Xaman account to VeriChar once. Nothing is sent and there is no fee.', ctx, start });
+    t = await signer.sign({ kind: 'link', purpose: 'Connect your payment details to VeriChar once. Nothing is sent and there is no fee.', ctx, start });
   } catch (e) { return { state: 'failed', code: e instanceof ApiError ? e.code : 'network' }; }
   if (t.state === 'cancelled') return { state: 'cancelled' };
   if (t.state !== 'done') return { state: 'failed', code: (t as { code?: string }).code ?? 'network' };

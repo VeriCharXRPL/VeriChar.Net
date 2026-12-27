@@ -109,7 +109,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
         <>
           <Title>Send and sign</Title>
           <Body>{items.length} file fingerprints · photo checked · location checked.</Body>
-          <Body muted>You will sign in Xaman. This sends no money and costs nothing. After the charity confirms, your own release engine (or Release now on a computer) sends your payout.</Body>
+          <Body muted>You will sign in Xaman. This sends no money and costs nothing. After the charity confirms, your own payment tool completes the payment. You can also complete it from VeriChar on a computer.</Body>
         </>
       )}
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
