@@ -68,7 +68,11 @@ describe('Account & Privacy Settings page (/account)', () => {
   it('never sends a secret: bodies pass the vault server-safe check; only text is written to the DOM', () => {
     assert.match(js, /Vault\.assertServerSafe\(body\)/);
     assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/);
-    assert.doesNotMatch(js, /localStorage/, 'no secret token in browser web storage');
+    // localStorage holds only the non-secret pending Xaman marker (kind, challenge id, account id,
+    // Xaman links, expiry) so a phone browser can finish after returning from Xaman.
+    assert.doesNotMatch(js, /localStorage\.setItem\([^)]*(token|requestSecret|secret|passcode)/i, 'no secret in browser web storage');
+    for (const m of js.matchAll(/localStorage\.setItem\(([^;]*)\);/g)) assert.match(m[1], /^PENDING_XAMAN_KEY, JSON\.stringify\(\{ kind: p\.kind, challengeId: p\.challengeId,/, 'localStorage writes only the pending Xaman marker');
+    assert.equal((js.match(/localStorage\.setItem/g) || []).length, 1);
     assert.match(js, /credentials: 'include'/);
     assert.match(js, /x-verichar-csrf/);
   });

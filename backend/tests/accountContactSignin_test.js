@@ -246,7 +246,7 @@ describe('Email / phone-first accounts and deferred wallet linking', () => {
     assert.match(r.body.requestSecret, /^[0-9a-f]{64}$/);
     assert.ok(!last().app.includes(r.body.requestSecret));
     r = await call('POST', '/v1/account/wallet/link/challenge', { token: out.token, body: { address: wallet.classicAddress, via: 'xaman' } });
-    assert.equal(last().app, 'https://verichar.net/account');
+    assert.equal(last().app, 'https://verichar.net/account?xaman=link&challenge=' + r.body.challengeId);
     r = await call('POST', '/v1/account/wallet/link/challenge', { token: out.token, body: { address: wallet.classicAddress, via: 'xaman', client: 'ios' } });
     assert.equal(r.body.error, 'invalid_client');
     r = await call('POST', '/v1/account/wallet/link/challenge', { token: out.token, body: { address: wallet.classicAddress, via: 'xaman', returnUrl: 'https://evil.example' } });
