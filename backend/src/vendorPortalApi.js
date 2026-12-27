@@ -10,6 +10,8 @@
  *   PUT   /v1/vendor/profile                       replace (unsent fields reset to defaults)
  *   PATCH /v1/vendor/profile                       update only the fields sent
  *   GET   /v1/vendor/analytics                     plain-English numbers for this vendor only
+ *   GET   /v1/vendor/earnings                      released orders and yearly totals (?year= or ?taxYear=, limit, cursor, format=json|csv)
+ *   GET   /v1/vendor/earnings.csv                  full-year CSV bookkeeping export
  *   GET   /v1/vendor/shipments                     this vendor's carrier shipments
  *   POST  /v1/vendor/shipments/:escrowId           attach { carrier, trackingNumber, freight? }
  *                                                  carrier: ups|usps|fedex|fedex_freight|ups_freight|dhl|
@@ -39,6 +41,8 @@
  */
 
 const { NETWORK } = require('./config');
+const xrpl = require('xrpl');
+const earnings = require('./earningsExport');
 const { assertNoSecretKeys } = require('./auditMemo');
 const shipping = require('./shippingTracking');
 const delivery = require('./deliveryConfirmation');
@@ -76,6 +80,9 @@ function createVendorPortalRoutes({
   portalStore,
   charityAuth,
   requireRoleSession,
+  donorStore = null,
+  veriproStore = null,
+  resolveCharity = null,
   carrierVerifier = null,
   carrierWebhookSecret = null,
   screeningGate = null,
@@ -573,11 +580,77 @@ function createVendorPortalRoutes({
     return sendJson(response, 200, { network: NETWORK, notification: { id: n.id, state: n.state, seenAt: n.seenAt } });
   }
 
+  async function handleEarnings(request, response, url) {
+    if (request.method !== 'GET') return methodNotAllowed(response, 'GET');
+    // Vendor earnings use a full vendor account session only. Wallet (vcs_) sessions, including
+    // VeriPro sessions, are never accepted here.
+    const auth = request.headers.authorization;
+    const custom = request.headers['x-verichar-account-session'];
+    if ((typeof auth === 'string' && /^Bearer\s+vcs_/i.test(auth))
+        || (typeof custom === 'string' && custom.trim().startsWith('vcs_'))
+        || request.headers['x-charity-session'] !== undefined) {
+      return sendJson(response, 401, { error: 'vendor_account_session_required' });
+    }
+    if (NETWORK !== 'testnet') return sendJson(response, 403, { error: 'testnet_only' });
+    const ctx = await requireRoleSession(request, response, { role: 'vendor' });
+    if (!ctx) return undefined;
+    if (!ctx.session || ctx.session.passcodeOk !== true || ctx.session.secondFactorOk !== true) {
+      return sendJson(response, 403, { error: 'second_factor_required' });
+    }
+    if (!ctx.account || ctx.account.role !== 'vendor') {
+      return sendJson(response, 403, { error: 'account_mismatch', expectedRole: 'vendor' });
+    }
+    const address = ctx.account.address;
+    if (typeof address !== 'string' || !xrpl.isValidClassicAddress(address)) {
+      return sendJson(response, 403, { error: 'wallet_link_required' });
+    }
+    try {
+      const nowMs = now();
+      const q = earnings.parseEarningsQuery(url.searchParams, {
+        nowMs, scope: 'verichar', forceCsv: url.pathname === '/v1/vendor/earnings.csv',
+      });
+      if (!donorStore || typeof donorStore.listReleasedEarnings !== 'function') {
+        return sendJson(response, 503, { error: 'vendor_earnings_unavailable' });
+      }
+      const page = await donorStore.listReleasedEarnings({
+        destination: address,
+        year: q.year,
+        limit: q.limit,
+        cursor: q.cursor,
+        all: q.all,
+        scope: 'verichar',
+        sources: { deliveryStore, portalStore, veriproStore, resolveCharity },
+      });
+      const report = earnings.earningsResponse(page, { year: q.year, vendorAddress: address, network: NETWORK, scope: 'verichar', nowMs });
+      if (q.format === 'csv') {
+        const body = earnings.earningsCsv(report);
+        response.writeHead(200, {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition': 'attachment; filename="verichar-vendor-earnings-' + q.year + '.csv"',
+          'content-length': Buffer.byteLength(body),
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        response.end(body);
+        return undefined;
+      }
+      return sendJson(response, 200, report);
+    } catch (error) {
+      if (error instanceof earnings.EarningsError) {
+        return sendJson(response, error.status, { error: error.code, field: error.field });
+      }
+      console.error('Vendor earnings request failed.');
+      if (!response.headersSent) return sendJson(response, 503, { error: 'vendor_earnings_unavailable' });
+      return undefined;
+    }
+  }
+
   /** Returns true when the request was answered here. */
   async function handle(request, response, url) {
     const p = url.pathname;
     if (p === '/v1/vendor/profile') return await handleProfile(request, response), true;
     if (p === '/v1/vendor/analytics') return await handleAnalytics(request, response), true;
+    if (p === '/v1/vendor/earnings' || p === '/v1/vendor/earnings.csv') return await handleEarnings(request, response, url), true;
     if (p === '/v1/vendor/shipments') return await handleShipmentList(request, response), true;
     let m = ROUTES.attach.exec(p);
     if (m) return await handleAttach(request, response, m[1]), true;

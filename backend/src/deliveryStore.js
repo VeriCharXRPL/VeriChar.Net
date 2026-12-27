@@ -153,6 +153,10 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       return [...escrows.values()].filter((e) => e.destination === destination)
         .sort((a, b) => Date.parse(b.linkedAt) - Date.parse(a.linkedAt)).slice(0, limit).map(clone);
     },
+    /** Every escrow paying this destination, without the analytics scan cap. */
+    async listAllEscrowsByDestination(destination) {
+      return [...escrows.values()].filter((e) => e.destination === destination).map(clone);
+    },
     async listEscrowsForNeeds(needIds) {
       const set = new Set(needIds);
       return [...escrows.values()].filter((e) => set.has(e.needId))

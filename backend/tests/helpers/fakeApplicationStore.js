@@ -36,6 +36,12 @@ function createFakeApplicationStore() {
     async listForReview() {
       return [...rows.values()];
     },
+    async listCharityApplicationsPage(after = null, limit = 500) {
+      return [...rows.values()]
+        .filter((r) => r.kind === 'charity' && (!after || r.id > after))
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .slice(0, limit);
+    },
     async findCharitiesByWalletLink(hash) {
       return [...rows.values()].filter((r) => r.kind === 'charity' && r.wallet_link_hash === hash);
     },

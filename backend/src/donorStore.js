@@ -1,6 +1,11 @@
 'use strict';
 
 const { canonicalize } = require('./releaseKit');
+const { yearBounds, decodeCursor, encodeCursor, earningsRecord, buildEarningsPage, summarize, EarningsError, MAX_LIMIT } = require('./earningsExport');
+
+function checkEarningsScope(scope) {
+  if (scope !== 'verichar' && scope !== 'veripro') throw new EarningsError('invalid_scope', 'scope');
+}
 
 /**
  * Storage for the donor side (Testnet): donor gift requests, each with the release lock the
@@ -107,7 +112,8 @@ function keyFromRow(r) {
 
 const sameKey = (a, b) => a.keyId === b.keyId && a.signerAddress === b.signerAddress;
 
-function createMemoryDonorStore({ now = Date.now, linkedConditions = async () => [] } = {}) {
+function createMemoryDonorStore({ now = Date.now, linkedConditions = async () => [], deliveryStore = null, portalStore = null, veriproStore = null, resolveCharity = null } = {}) {
+  const memorySources = { deliveryStore, portalStore, veriproStore, resolveCharity };
   const requests = new Map();
   const keys = new Map(); // `${needId}:${role}` -> key
   const strip = ({ sealedEnvelope, oracleShares, charityHalf, charityHalfStatement, charityHalfAt, ...out }) => clone(out);
@@ -199,6 +205,46 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
         }
       }
       return strip(r);
+    },
+    /**
+     * Released escrows paying one vendor, settled in one UTC year, with need info.
+     * Memory mode reads the delivery and charity stores supplied by the caller.
+     */
+    async listReleasedEarnings({ destination, year, limit = 50, cursor = null, all = false, scope = 'verichar', sources = {} }) {
+      checkEarningsScope(scope);
+      yearBounds(year);
+      const deliveryStore = sources.deliveryStore || memorySources.deliveryStore;
+      const portalStore = sources.portalStore || memorySources.portalStore;
+      const veriproStore = sources.veriproStore || memorySources.veriproStore;
+      const resolveCharity = sources.resolveCharity || memorySources.resolveCharity;
+      if (!deliveryStore || !portalStore || typeof deliveryStore.listAllEscrowsByDestination !== 'function') {
+        throw new Error('earnings sources are unavailable');
+      }
+      const escrows = await deliveryStore.listAllEscrowsByDestination(destination);
+      const giftByEscrow = new Map();
+      for (const r of requests.values()) {
+        if (r.escrowId && !giftByEscrow.has(r.escrowId)) giftByEscrow.set(r.escrowId, r.id);
+      }
+      const records = [];
+      for (const e of escrows) {
+        if (e.destination !== destination || e.status !== 'released') continue;
+        const need = await portalStore.getNeed(e.needId);
+        let isVeripro = false;
+        let owner = null;
+        if (veriproStore && typeof veriproStore.getJob === 'function') {
+          isVeripro = Boolean(await veriproStore.getJob(e.needId));
+        }
+        if (need && typeof resolveCharity === 'function') {
+          owner = await resolveCharity(need.applicationId);
+          if (owner && owner.kind === 'veripro_member') isVeripro = true;
+        }
+        if ((scope === 'veripro') !== isVeripro) continue;
+        const charityName = owner && owner.kind === 'charity' && owner.public_listing === true && owner.status === 'verified' && !owner.flagged_at
+          ? (owner.public_name || '') : '';
+        // VeriChar stores no per-gift USD amount; only the need carries an invoice total.
+        records.push(earningsRecord({ ...e, giftId: giftByEscrow.get(e.id) || null, amountUsdCents: null }, need ? { ...need, charityName } : null));
+      }
+      return buildEarningsPage(records, { year, limit, cursor, all, scope });
     },
     async listRequestsByAccount(account) {
       return [...requests.values()].filter((r) => r.donorAccount === account)
@@ -368,6 +414,81 @@ function createPgDonorStore({ pool } = {}) {
         }
         return linked;
       });
+    },
+    /**
+     * Released escrows paying one vendor, settled in one UTC year, joined to each need.
+     * One consistent snapshot supplies both the page and the full-year totals.
+     */
+    async listReleasedEarnings({ destination, year, limit = 50, cursor = null, all = false, scope = 'verichar' }) {
+      checkEarningsScope(scope);
+      const { start, end } = yearBounds(year);
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) throw new EarningsError('invalid_limit', 'limit');
+      const after = decodeCursor(cursor, { year, scope });
+      const select = `SELECT e.id, e.need_id, e.status, date_trunc('milliseconds', e.closed_at) AS closed_at,
+          e.destination_tag, e.cancel_after, e.amount_drops, e.create_tx_hash, e.close_tx_hash,
+          n.item, n.quantity, n.unit_price_drops, n.total_drops, n.amount_usd_cents,
+          CASE WHEN a.kind = 'charity' AND a.public_listing = TRUE AND a.status = 'verified' AND a.flagged_at IS NULL
+               THEN a.public_name ELSE '' END AS charity_name,
+          (SELECT g.id FROM donor_gift_requests g WHERE g.escrow_id = e.id ORDER BY g.created_at, g.id LIMIT 1) AS gift_id
+        FROM charity_need_escrows e
+        JOIN charity_needs n ON n.id = e.need_id
+        LEFT JOIN applications a ON a.id = n.application_id`;
+      const isVeripro = "(COALESCE(a.kind, '') = 'veripro_member' OR EXISTS (SELECT 1 FROM veripro_jobs j WHERE j.need_id = n.id))";
+      const scopeSql = scope === 'veripro' ? isVeripro : 'NOT ' + isVeripro;
+      const base = "e.destination = $1 AND e.status = 'released' AND " + scopeSql;
+      const inYear = base + ' AND e.closed_at >= $2 AND e.closed_at < $3';
+      const order = "ORDER BY date_trunc('milliseconds', e.closed_at) DESC, e.id DESC";
+      const map = (r) => earningsRecord({
+        id: r.id, needId: r.need_id, giftId: r.gift_id, status: r.status, closedAt: r.closed_at,
+        destinationTag: r.destination_tag, cancelAfter: r.cancel_after, amountDrops: String(r.amount_drops),
+        amountUsdCents: null, createTxHash: r.create_tx_hash, closeTxHash: r.close_tx_hash,
+      }, {
+        id: r.need_id, item: r.item, quantity: r.quantity,
+        unitPriceDrops: r.unit_price_drops == null ? null : String(r.unit_price_drops),
+        totalDrops: r.total_drops == null ? null : String(r.total_drops),
+        amountUsdCents: r.amount_usd_cents,
+        charityName: r.charity_name || '',
+      });
+
+      const client = await getPool().connect();
+      try {
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const params = [destination, start, end];
+        let where = inYear;
+        if (after && !all) {
+          params.push(after.closedAt, after.id);
+          where += " AND (date_trunc('milliseconds', e.closed_at), e.id) < ($4::timestamptz, $5::uuid)";
+        }
+        let pageSql = select + ' WHERE ' + where + ' ' + order;
+        if (!all) {
+          params.push(limit + 1);
+          pageSql += ' LIMIT $' + params.length;
+        }
+        const pageRows = (await client.query(pageSql, params)).rows.map(map);
+        const hasMore = !all && pageRows.length > limit;
+        const orders = hasMore ? pageRows.slice(0, limit) : pageRows;
+        const yearly = all ? orders : (await client.query(select + ' WHERE ' + inYear + ' ' + order, [destination, start, end])).rows.map(map);
+        const missing = await client.query(
+          'SELECT count(*)::int AS count FROM charity_need_escrows e'
+          + ' JOIN charity_needs n ON n.id = e.need_id'
+          + ' LEFT JOIN applications a ON a.id = n.application_id'
+          + ' WHERE ' + base + ' AND e.closed_at IS NULL', [destination]);
+        await client.query('COMMIT');
+        const last = orders[orders.length - 1];
+        return {
+          orders,
+          totals: summarize(yearly),
+          limit: all ? null : limit,
+          nextCursor: hasMore && last ? encodeCursor({ year, scope, closedAt: last.closedAt, id: last.id }) : null,
+          hasMore,
+          missingClosedAtCount: missing.rows[0].count,
+        };
+      } catch (error) {
+        try { await client.query('ROLLBACK'); } catch { /* keep the original error */ }
+        throw error;
+      } finally {
+        client.release();
+      }
     },
     async listRequestsByAccount(account) {
       const { rows } = await getPool().query(
