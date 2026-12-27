@@ -10,7 +10,7 @@ import { createAppLock, type UnlockOptions } from '../src/auth/appLock.ts';
 import { profileFromSecurity, workspaceRouteFor } from '../src/state/identity.ts';
 import { emptyNeedForm, filterNeeds, formFromNeed, needPreview, validateNeedForm, vendorChoices, type CharityNeed } from '../src/state/charityNeeds.ts';
 import {
-  availableYears, buildEarningsReport, csvCell, EARNINGS_DISCLAIMER, earningsCsv, earningsSummary,
+  availableYears, buildEarningsReport, csvCell, EARNINGS_DISCLAIMER, EARNINGS_USD_NOTE, earningsCsv, earningsSummary,
   loadAllCompletedOrders, loadVendorEarningsYear, parseVendorEarningsPage, recordsFromCompletedOrders, VENDOR_EARNINGS_PATH, vendorEarningsRequest,
   type CompletedOrder,
 } from '../src/shared/earningsExport.ts';
@@ -350,7 +350,13 @@ test('vendor earnings: CSV uses CRLF, quotes special characters, neutralizes for
   assert.equal(csvCell(null), '');
   assert.ok(csv.includes(csvCell(EARNINGS_DISCLAIMER)));
   assert.ok(earningsSummary(report).includes(EARNINGS_DISCLAIMER));
-  assert.match(EARNINGS_DISCLAIMER, /Testnet convenience bookkeeping record.*not charitable donations.*not a Form 1099-K.*0%.*Network fees are separate/);
+  assert.equal(EARNINGS_DISCLAIMER, 'Testnet bookkeeping export for your records. These are payments for goods and services, not charitable donations, and this is not a Form 1099-K. VeriChar fee: 0%. Network fees are separate.');
+  assert.equal(EARNINGS_USD_NOTE, 'USD amounts are the invoice totals entered for each need and are counted once per need.');
+  const backend = require('../../backend/src/earningsExport.js');
+  assert.equal(backend.BOOKKEEPING_NOTE, EARNINGS_DISCLAIMER);
+  assert.equal(backend.USD_NOTE, EARNINGS_USD_NOTE);
+  assert.ok(csv.includes(csvCell(EARNINGS_USD_NOTE)));
+  assert.ok(earningsSummary(report).includes(EARNINGS_USD_NOTE));
 });
 
 test('vendor earnings: adapter calls the authenticated paginated endpoint and refuses partial or invalid data', async () => {

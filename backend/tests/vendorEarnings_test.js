@@ -225,7 +225,10 @@ describe('vendor earnings API and stores (' + label + ')', { skip }, () => {
       const rows = parseCsv(csv.text);
       assert.equal(rows.filter((r) => r[0] === 'order').length, 123);
       assert.equal(rows.filter((r) => r[0] === 'total').length, 1);
+      assert.equal(earnings.BOOKKEEPING_NOTE, 'Testnet bookkeeping export for your records. These are payments for goods and services, not charitable donations, and this is not a Form 1099-K. VeriChar fee: 0%. Network fees are separate.');
+      assert.equal(earnings.USD_NOTE, 'USD amounts are the invoice totals entered for each need and are counted once per need.');
       assert.ok(csv.text.includes(earnings.BOOKKEEPING_NOTE));
+      assert.ok(csv.text.includes(earnings.USD_NOTE));
       assert.ok(csv.text.endsWith('\r\n'));
     }
   });

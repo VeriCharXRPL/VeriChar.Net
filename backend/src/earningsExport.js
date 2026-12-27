@@ -13,8 +13,8 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const BOOKKEEPING_NOTE = 'XRPL Testnet convenience bookkeeping export. These are payments for goods and services, not charitable donations. This is not Form 1099-K. VeriChar fee: 0%. XRPL network fees are separate and not included.';
-const USD_NOTE = 'USD invoice amounts are the dollar totals entered for each need and are counted once per need. They are invoice amounts, not an XRP-to-USD conversion. VeriChar does not record a separate USD amount for each gift.';
+const BOOKKEEPING_NOTE = 'Testnet bookkeeping export for your records. These are payments for goods and services, not charitable donations, and this is not a Form 1099-K. VeriChar fee: 0%. Network fees are separate.';
+const USD_NOTE = 'USD amounts are the invoice totals entered for each need and are counted once per need.';
 
 class EarningsError extends Error {
   constructor(code, field, status = 400) {

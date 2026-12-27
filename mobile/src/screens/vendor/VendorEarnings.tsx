@@ -8,7 +8,7 @@ import { toggleReveal } from '../../ui/money.ts';
 import { theme } from '../../ui/theme.ts';
 import { usePrivateScreen } from '../../platform/privacyScreen.ts';
 import {
-  buildEarningsReport, centsToDecimal, currentTaxYear, EARNINGS_DISCLAIMER, earningsCsv, earningsFileName,
+  buildEarningsReport, centsToDecimal, currentTaxYear, EARNINGS_DISCLAIMER, EARNINGS_USD_NOTE, earningsCsv, earningsFileName,
   earningsSummary, loadVendorEarningsYear, recordsFromCompletedOrders, type EarningsRecord,
 } from '../../shared/earningsExport.ts';
 
@@ -83,7 +83,7 @@ export function VendorEarnings({ api, onMenu }: { api: ApiClient; onMenu: () => 
         <View style={st.year}><Button kind="ghost" label="Previous year" disabled={year <= 2000} onPress={() => changeYear(year - 1)} /></View>
         <View style={st.year}><Button kind="ghost" label="Next year" disabled={year >= latestYear} onPress={() => changeYear(year + 1)} /></View>
       </Row>
-      <Body muted>Each year includes payments completed in that calendar year (UTC). Dollar amounts are invoice totals, counted once per need.</Body>
+      <Body muted>Each year includes payments completed in that calendar year (UTC).</Body>
       {undated > 0 && report ? <Note kind="warn">{String(undated) + (undated === 1 ? ' completed order has' : ' completed orders have') + ' no completion date and ' + (undated === 1 ? 'is' : 'are') + ' not included in this yearly report.'}</Note> : null}
       {error ? <Note kind="err">{error}</Note> : null}
       {busy ? <Body muted>Loading completed orders…</Body> : null}
@@ -109,6 +109,7 @@ export function VendorEarnings({ api, onMenu }: { api: ApiClient; onMenu: () => 
             </View>
           ) : null}
           <Body muted>{EARNINGS_DISCLAIMER}</Body>
+          <Body muted>{EARNINGS_USD_NOTE}</Body>
           {!report.rows.length ? <Body muted>No completed orders for this period.</Body> : null}
           {[...report.rows].reverse().slice(0, limit).map((r) => {
             const src = [{
