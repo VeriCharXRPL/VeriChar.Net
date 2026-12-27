@@ -258,6 +258,8 @@
     const r = await api('/v1/account/' + which + '/challenge', { method: 'POST', body: via ? { role, address, via } : { role, address } });
     if (!r.ok) return say('#signinMsg', 'err', errText(r.body, r.status));
     challenge = r.body;
+    if (via && r.body.xaman) rememberXaman({ kind: which, challengeId: r.body.challengeId, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
+    else forgetXaman(which === 'reset' ? 'reset' : 'signin');
     show('#signinManual', !via); show('#signinXaman', Boolean(via));
     if (via) { $('#xamanLink').href = r.body.xaman.signUrl; $('#xamanQr').src = r.body.xaman.qrUrl; }
     else $('#signMessage').textContent = r.body.messageHex;
@@ -269,13 +271,14 @@
     if (r.status === 202) return say('#signinMsg', 'warn', 'Not signed yet. Finish in Xaman, then try again.');
     if (!r.ok) return say('#signinMsg', 'err', errText(r.body, r.status));
     saveSession({ token: r.body.token, expiresAt: r.body.expiresAt });
+    forgetXaman();
     if (mode === 'reset') { lockVault(); $('#resetConfirm').checked = false; }
     challenge = null; mode = 'signin';
     say('#signinMsg', '', '');
     return refresh();
   }
   $('#signinManualDone').addEventListener('click', () => finishSignin({ publicKey: $('#pubKey').value.trim(), signature: $('#sig').value.trim() }));
-  $('#signinXamanDone').addEventListener('click', () => finishSignin({ requestSecret: challenge && challenge.requestSecret }));
+  $('#signinXamanDone').addEventListener('click', () => finishSignin(challenge && challenge.requestSecret ? { requestSecret: challenge.requestSecret } : {}));
   // ---------- recovery for an email / phone-first account with no linked signing account ----------
   // Needs only the session from the email / phone code, so it works when the passcode is lost.
   // Once 2-step verification is on, one recovery code is required. Erases vault, passcode, 2-step
@@ -299,7 +302,7 @@
     return say('#passMsg', 'ok', 'Account reset. Set a new passcode, then turn on 2-step verification again.');
   });
 
-  $('#logout').addEventListener('click', async () => { await api('/v1/account/session/logout', { method: 'POST', body: {} }); lockVault(); saveSession(null); status = null; render(); });
+  $('#logout').addEventListener('click', async () => { await api('/v1/account/session/logout', { method: 'POST', body: {} }); forgetXaman(); lockVault(); saveSession(null); status = null; render(); });
 
   // ---------- passcode ----------
   $('#passSetBtn').addEventListener('click', async () => {
@@ -648,7 +651,7 @@
     if (!r.ok || !r.body || r.body.deleted !== true) return say('#deleteMsg', 'err', errText(r.body, r.status));
     lockVault(); pendingPasscode = null;
     $('#deleteConfirm').value = ''; $('#deleteBox').open = false; say('#deleteMsg', '', '');
-    saveSession(null); status = null; render();
+    forgetXaman(); saveSession(null); status = null; render();
     return say('#signinMsg', 'ok', 'Your VeriChar account was deleted and this tab is signed out.');
   });
 
@@ -665,6 +668,8 @@
     }
     show('#linkStepUp', false);
     linkChallenge = r.body;
+    if (via && r.body.xaman) rememberXaman({ kind: 'link', challengeId: r.body.challengeId, accountId: status && status.account ? status.account.id : null, address: address, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
+    else forgetXaman('link');
     show('#linkManual', !via); show('#linkXaman', Boolean(via));
     if (via) { $('#linkXamanLink').href = r.body.xaman.signUrl; $('#linkQr').src = r.body.xaman.qrUrl; }
     else $('#linkMessage').textContent = r.body.messageHex;
@@ -684,12 +689,131 @@
     const r = await api('/v1/account/wallet/link/finish', { method: 'POST', body: Object.assign({ challengeId: linkChallenge && linkChallenge.challengeId }, body) });
     if (r.status === 202) return say('#linkMsg', 'warn', 'Not signed yet. Finish in Xaman, then try again.');
     if (!r.ok) return say('#linkMsg', 'err', errText(r.body, r.status));
-    linkChallenge = null; show('#linkManual', false); show('#linkXaman', false); $('#linkAddress').value = '';
-    say('#linkMsg', '', '');
-    return refresh();
+    linkChallenge = null; forgetXaman('link'); show('#linkManual', false); show('#linkXaman', false); $('#linkAddress').value = '';
+    await refresh();
+    return say('#linkDoneMsg', 'ok', 'Signing account linked.');
   }
   $('#linkManualDone').addEventListener('click', () => finishLink({ publicKey: $('#linkPubKey').value.trim(), signature: $('#linkSig').value.trim() }));
-  $('#linkXamanDone').addEventListener('click', () => finishLink({ requestSecret: linkChallenge && linkChallenge.requestSecret }));
+  $('#linkXamanDone').addEventListener('click', () => finishLink(linkChallenge && linkChallenge.requestSecret ? { requestSecret: linkChallenge.requestSecret } : {}));
 
-  refresh();
+  // ---------- back from the Xaman app on a phone browser ----------
+  // On Android Chrome, returning from Xaman reloads /account, and Xaman can also open it in a new
+  // tab. Either way the in-memory challenge (challengeId, requestSecret) is gone. A short-lived
+  // localStorage marker keeps ONLY non-secret details (kind, challengeId, account id, the Xaman
+  // links, expiry), and the Xaman return URL names the same kind and challengeId. The request
+  // secret is never stored in the browser: a link is finished with the signed-in account's session,
+  // and a wallet sign-in / reset with the HttpOnly resume cookie the API set when it started.
+  const PENDING_XAMAN_KEY = 'verichar.pendingXaman.v1';
+  const PENDING_XAMAN_MAX_MS = 15 * 60_000;
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const XAMAN_KINDS = ['signin', 'reset', 'link'];
+  const safeXamanUrl = (u) => (typeof u === 'string' && /^https:\/\/(xumm\.app|xaman\.app)\//.test(u) ? u : null);
+  function readPendingXaman() {
+    let p = null;
+    try { p = JSON.parse(localStorage.getItem(PENDING_XAMAN_KEY) || 'null'); } catch (e) { p = null; }
+    const until = p ? Math.min(Date.parse(p.expiresAt), Number(p.savedAt) + PENDING_XAMAN_MAX_MS) : NaN;
+    if (!p || !XAMAN_KINDS.includes(p.kind) || !UUID_RE.test(String(p.challengeId || '')) || !(until > Date.now())) {
+      try { localStorage.removeItem(PENDING_XAMAN_KEY); } catch (e) { /* storage unavailable */ }
+      return null;
+    }
+    return p;
+  }
+  function rememberXaman(p) {
+    try { localStorage.setItem(PENDING_XAMAN_KEY, JSON.stringify({ kind: p.kind, challengeId: p.challengeId, accountId: p.accountId || null, address: p.address || null, expiresAt: p.expiresAt, savedAt: Date.now(), signUrl: safeXamanUrl(p.signUrl), qrUrl: safeXamanUrl(p.qrUrl) })); } catch (e) { /* storage unavailable: the return URL still names the challenge */ }
+  }
+  function forgetXaman(kind) {
+    try {
+      if (!kind) { localStorage.removeItem(PENDING_XAMAN_KEY); return; }
+      const p = JSON.parse(localStorage.getItem(PENDING_XAMAN_KEY) || 'null');
+      if (!p || p.kind === kind) localStorage.removeItem(PENDING_XAMAN_KEY);
+    } catch (e) { /* storage unavailable */ }
+  }
+  function takeXamanReturn() {
+    const params = new URLSearchParams(location.search);
+    const kind = params.get('xaman'); const id = params.get('challenge');
+    if (kind === null && id === null) return null;
+    params.delete('xaman'); params.delete('challenge');
+    const rest = params.toString();
+    try { history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash); } catch (e) { /* ignore */ }
+    return XAMAN_KINDS.includes(kind) && UUID_RE.test(String(id || '')) ? { kind, challengeId: id.toLowerCase() } : null;
+  }
+  function reveal(id) {
+    const el = $(id); if (!el) return;
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { /* ignore */ }
+  }
+  function restoreXamanWait(p) {
+    const link = p.kind === 'link';
+    const box = link ? '#linkXaman' : '#signinXaman';
+    if (!link) {
+      mode = p.kind;
+      challenge = { challengeId: p.challengeId };
+      pickTab('wallet');
+      show('#signinManual', false);
+    } else {
+      linkChallenge = { challengeId: p.challengeId };
+      if (p.address && CLASSIC_RE.test(p.address)) $('#linkAddress').value = p.address;
+      show('#linkManual', false);
+    }
+    const a = $(link ? '#linkXamanLink' : '#xamanLink'); const qr = $(link ? '#linkQr' : '#xamanQr');
+    const signUrl = safeXamanUrl(p.signUrl); const qrUrl = safeXamanUrl(p.qrUrl);
+    if (signUrl) a.href = signUrl; else a.hidden = true;
+    if (qrUrl) qr.src = qrUrl;
+    show(box, true);
+    say(link ? '#linkMsg' : '#signinMsg', 'ok', 'Confirm in Xaman (a sign request, not a payment), then tap “I’ve signed”.');
+    reveal(box);
+  }
+  let resuming = false;
+  async function resumeXaman() {
+    const returned = takeXamanReturn();
+    const stored = readPendingXaman();
+    let p = stored;
+    if (returned && (!stored || stored.challengeId.toLowerCase() !== returned.challengeId)) {
+      // New tab or cleared marker: the return URL still names the challenge. Links kept only if they match.
+      p = { kind: returned.kind, challengeId: returned.challengeId, expiresAt: new Date(Date.now() + PENDING_XAMAN_MAX_MS).toISOString() };
+    }
+    if (!p || resuming) return undefined;
+    if (p.kind === 'link') {
+      if (!status) return undefined; // not signed in here: keep the marker until it expires
+      if (status.account.walletLinked) { forgetXaman('link'); return undefined; }
+      if (p.accountId && status.account.id && p.accountId !== status.account.id) { forgetXaman('link'); return undefined; }
+      if (!(status.session.passcodeOk && status.session.secondFactorOk)) return undefined;
+    } else if (status) {
+      forgetXaman(p.kind); // already signed in
+      return undefined;
+    }
+    resuming = true;
+    try {
+      const path = p.kind === 'link' ? '/v1/account/wallet/link/finish' : '/v1/account/' + p.kind + '/finish';
+      const body = p.kind === 'reset' ? { challengeId: p.challengeId, confirm: 'ERASE' } : { challengeId: p.challengeId };
+      const r = await api(path, { method: 'POST', body });
+      const msg = p.kind === 'link' ? '#linkMsg' : '#signinMsg';
+      if (r.status === 202) { restoreXamanWait(p); return undefined; }
+      if (r.ok) {
+        forgetXaman();
+        if (p.kind === 'link') {
+          linkChallenge = null; show('#linkXaman', false);
+          await refresh();
+          say('#linkDoneMsg', 'ok', 'Signing account linked.');
+          reveal('#stLink');
+          return undefined;
+        }
+        saveSession({ expiresAt: r.body.expiresAt });
+        if (p.kind === 'reset') { lockVault(); $('#resetConfirm').checked = false; }
+        challenge = null; mode = 'signin';
+        await refresh();
+        say('#signinMsg', 'ok', p.kind === 'reset' ? 'Account reset. Set a new passcode, then turn on 2-step verification again.' : 'Signed in with Xaman.');
+        return undefined;
+      }
+      if (r.status === 0) { restoreXamanWait(p); return undefined; } // offline: keep the marker, let her retry
+      if (r.status === 401) return undefined;
+      forgetXaman(p.kind);
+      if (p.kind === 'link') show('#linkCard', true);
+      say(msg, 'err', errText(r.body, r.status));
+      reveal(msg);
+      return undefined;
+    } finally { resuming = false; }
+  }
+
+  refresh().then(resumeXaman);
+  window.addEventListener('pageshow', (ev) => { if (ev && ev.persisted) refresh().then(resumeXaman); });
 })();
