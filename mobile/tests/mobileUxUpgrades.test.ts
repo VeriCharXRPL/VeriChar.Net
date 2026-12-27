@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { createApiClient, type FetchLike, type SecurityStatus } from '../src/api/client.ts';
 import { loadRuntimeConfig } from '../src/config/runtimeConfig.ts';
 import { assertCompanionRoute, type CompanionRole } from '../src/security/scopeGuard.ts';
-import { createAppLock, type UnlockOptions } from '../src/auth/appLock.ts';
-import { profileFromSecurity, workspaceRouteFor } from '../src/state/identity.ts';
+import { createAppLock, renderLockGate, type UnlockOptions } from '../src/auth/appLock.ts';
+import { profileFromSecurity, resolveAccountRole, workspaceRouteFor } from '../src/state/identity.ts';
 import { emptyNeedForm, filterNeeds, formFromNeed, needPreview, validateNeedForm, vendorChoices, type CharityNeed } from '../src/state/charityNeeds.ts';
 import {
   availableYears, buildEarningsReport, csvCell, EARNINGS_DISCLAIMER, EARNINGS_USD_NOTE, earningsCsv, earningsSummary,
@@ -15,6 +15,8 @@ import {
   type CompletedOrder,
 } from '../src/shared/earningsExport.ts';
 import { GOOD_ENV, TOKEN, UUID_A } from './helpers.ts';
+
+import { nextStep } from '../src/auth/signInSteps.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url).href);
 const src = (p: string) => readFileSync(root + 'src/' + p, 'utf8');
@@ -231,7 +233,7 @@ test('app lock: UI, notifications and signing returns respect the lock without c
   assert.match(app, /if \(!pendingTap \|\| !boot\?\.ok \|\| locked \|\| appLock\.isBlocked\(\)\) return;/);
   assert.match(app, /open=\{menuOpen && !locked\}/);
   assert.match(app, /<SignerProvider[\s\S]*<LockScreen[\s\S]*<\/SignerProvider>/);
-  assert.match(src('screens/LockScreen.tsx'), /Sign out \/ Use email & password/);
+  assert.match(src('screens/LockScreen.tsx'), /Sign out and sign in again/);
   assert.match(src('screens/LockScreen.tsx'), /usePrivateScreen\('app-lock'\)/);
   for (const f of ['sheets/XamanSheet.tsx', 'sheets/StepUpSheet.tsx']) assert.match(src(f), /visible=\{p\.visible && !locked\}/);
   assert.match(src('flows/signer.tsx'), /useXamanReturn\([^\n]*locked\)/);
@@ -436,4 +438,136 @@ test('vendor earnings: adapter calls the authenticated paginated endpoint and re
   assert.doesNotMatch(screen, /All years/);
   assert.doesNotMatch(screen, /expo-file-system|analytics|veripro/i);
   assert.doesNotMatch(src('shared/earningsExport.ts'), /^import /m);
+});
+
+
+test('regression: cold-start restored full session stays locked after a cancelled biometric prompt', async () => {
+  const ts = require('typescript');
+  const vm = require('node:vm');
+  const app = src('App.tsx');
+  const signIn = src('screens/AccountSignIn.tsx');
+  const between = (text: string, start: string, end: string) => {
+    const a = text.indexOf(start);
+    assert.ok(a >= 0, start);
+    const b = text.indexOf(end, a);
+    assert.ok(b > a, end);
+    return text.slice(a, b + end.length);
+  };
+  const compile = (code: string, context: Record<string, unknown>) => {
+    const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+    return vm.runInNewContext(js, context);
+  };
+
+  // The real App keeps one SignerProvider and creates underlying screens only inside the unlocked branch.
+  assert.match(app, /<SignerProvider[^>]*>\s*\{renderLockGate\(\s*!!boot\?\.ok && \(locked \|\| appLock\.isBlocked\(\)\),\s*\(\) => \(fontsLoaded && lockState\.phase === 'locked' \? <LockScreen[^>]*\/> : null\),\s*\(\) => <View style=\{st\.root\}>\{renderScreen\(\)\}<\/View>,\s*\)\}\s*<\/SignerProvider>/);
+  assert.equal((app.match(/renderScreen\(\)/g) ?? []).length, 1);
+  assert.equal((app.match(/<AccountSignIn\b/g) ?? []).length, 1);
+
+  for (const role of ['charity', 'vendor'] as const) {
+    const full = {
+      account: { id: 'acct_1', role, address: ADDR },
+      passcode: { set: true, lockedUntil: null },
+      secondFactor: { enabled: true },
+      session: { passcodeOk: true, secondFactorOk: true },
+    };
+    let biometricSuccess = false;
+    let route = 'signin';
+    const navigations: string[] = [];
+    const mounted: string[] = [];
+    let securityCalls = 0;
+    const lock = createAppLock({
+      authenticate: async () => biometricSuccess ? { success: true } : { success: false, error: 'user_cancel' },
+      currentSession: () => TOKEN,
+      verifySession: async () => {
+        route = workspaceRouteFor(role);
+        navigations.push(route);
+      },
+      onExpired: () => undefined,
+      onSignOut: async () => undefined,
+    });
+    const setRoute = (r: { at: string }) => { route = r.at; navigations.push(r.at); };
+    const lockedRef = { current: true };
+    const context: Record<string, unknown> = {
+      appLock: lock,
+      sessions: { account: () => ({ token: TOKEN }) },
+      resolveAccountRole, workspaceRoute: (r: CompanionRole) => ({ at: workspaceRouteFor(r) }),
+      role, setRoute,
+      setServerIdentity: () => undefined,
+      coldRestore: { current: true },
+      devicePush: { registerAfterSignIn: async () => undefined },
+      lockedRef,
+      api: { getSecurity: async () => { securityCalls += 1; return full; } },
+      onAccount: () => undefined,
+      onIdentity: () => undefined,
+      nextStep,
+      setCode: () => undefined,
+      setChallengeId: () => undefined,
+      setStage: () => undefined,
+    };
+    const readyCode = between(app, 'onReady={(sec) => {', '\n            }}');
+    const ready = compile('(' + readyCode.slice('onReady={'.length, -1) + ')', context) as (s: unknown) => void;
+    context.onReady = ready;
+    const advanceCode = between(signIn, 'const advance = async', '\n  };');
+    const advance = compile(advanceCode + '\nadvance;', context) as () => Promise<void>;
+
+    const render = () => renderLockGate(lock.isBlocked(), () => 'LockScreen', () => {
+      mounted.push(route === 'signin' ? 'AccountSignIn' : route);
+      return route === 'signin' ? 'AccountSignIn' : route;
+    });
+
+    lock.restored();
+    assert.equal(lock.getState().phase, 'locked');
+    assert.equal(render(), 'LockScreen');
+    assert.equal(await lock.unlock(), false);
+    assert.equal(lock.getState().phase, 'locked');
+    assert.equal(render(), 'LockScreen');
+    assert.deepEqual(mounted, []);
+
+    // Even a stale or hidden sign-in screen cannot advance or unlock the restored session.
+    await advance();
+    assert.equal(securityCalls, 0);
+    lockedRef.current = false;
+    await advance();
+    assert.equal(securityCalls, 1);
+    assert.equal(lock.signedIn(), false);
+    assert.equal(lock.getState().phase, 'locked');
+    assert.equal(route, 'signin');
+    assert.deepEqual(navigations, []);
+    assert.equal(render(), 'LockScreen');
+    assert.deepEqual(mounted, []);
+
+    biometricSuccess = true;
+    assert.equal(await lock.unlock(), true);
+    assert.equal(lock.getState().phase, 'unlocked');
+    assert.equal(render(), role === 'charity' ? 'charity-queue' : 'vendor-orders');
+
+    // Returning from the background locks again and removes the workspace.
+    lock.appState('background');
+    assert.equal(render(), 'LockScreen');
+    lock.appState('active');
+    assert.equal(lock.signedIn(), false);
+    assert.equal(lock.getState().phase, 'locked');
+  }
+
+  // A fresh, unlocked sign-in still works.
+  const fresh = createAppLock({
+    authenticate: async () => ({ success: false }),
+    currentSession: () => TOKEN,
+    verifySession: async () => undefined,
+    onExpired: () => undefined,
+    onSignOut: async () => undefined,
+  });
+  assert.equal(fresh.signedIn(), false); // still starting
+  let session: string | null = null;
+  const signingIn = createAppLock({
+    authenticate: async () => ({ success: false }),
+    currentSession: () => session,
+    verifySession: async () => undefined,
+    onExpired: () => undefined,
+    onSignOut: async () => undefined,
+  });
+  signingIn.restored();
+  session = TOKEN;
+  assert.equal(signingIn.signedIn(), true);
+  assert.equal(signingIn.getState().phase, 'unlocked');
 });

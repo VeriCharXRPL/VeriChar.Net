@@ -6,7 +6,7 @@
  * Auto-lock: backgrounded > 60 s locks the vault and drops any open workspace (GPS / photo hashes are in memory only).
  * Notification taps (M5): kept as a pending intent and opened only from the signed-in home (notificationIntent.ts).
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { AppState, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -48,7 +48,7 @@ import { DeleteAccountScreen } from './screens/DeleteAccountScreen.tsx';
 import { CharityNeeds } from './screens/charity/CharityNeeds.tsx';
 import { VendorEarnings } from './screens/vendor/VendorEarnings.tsx';
 import { AppLockedContext, LockScreen } from './screens/LockScreen.tsx';
-import { createAppLock } from './auth/appLock.ts';
+import { createAppLock, renderLockGate } from './auth/appLock.ts';
 import { linkedAddress, nextStep, type StatusWithSession } from './auth/signInSteps.ts';
 import { CharityQueue, type QueueItem } from './screens/charity/CharityQueue.tsx';
 import { ConfirmWorkspace } from './screens/charity/ConfirmWorkspace.tsx';
@@ -252,86 +252,86 @@ function CompanionApp() {
   const signedIn = !!sessions.account();
   const signingAddress = signedIn && serverIdentity ? linkedAddress(serverIdentity) : null;
 
-  let screen;
-  if (!fontsLoaded || !boot) screen = <Workspace subtitle="Companion"><Title>Starting…</Title><Body muted>Checking that VeriChar is on Testnet.</Body></Workspace>;
-  else if (!boot.ok) screen = <Workspace subtitle="Companion" footer={boot.reason === 'wrong_network' || boot.reason === 'config' ? undefined : <Button label="Try again" onPress={() => { void runBoot(); }} />}><Title>{boot.reason === 'wrong_network' ? 'Testnet only' : 'Not available right now'}</Title><Body>{BOOT_COPY[boot.reason]}</Body></Workspace>;
-  else switch (route.at) {
-    case 'signin':
-      screen = (
-        <AccountSignIn
-          key={role}
-          api={api}
-          role={role}
-          onPickRole={selectRole}
-          initialContact={profile?.contact ?? null}
-          remembered={!!profile?.contact || !!profile?.accountId}
-          onAccount={setAccountId}
-          onIdentity={handleIdentity}
-          onReady={(sec) => {
-            const status = sec as StatusWithSession | undefined;
-            if (!sessions.account() || !status?.session || status.session.passcodeOk !== true || status.session.secondFactorOk !== true) return;
-            const effectiveRole = resolveAccountRole(sec, role);
-            setServerIdentity(status);
-            coldRestore.current = false;
-            appLock.signedIn();
-            void devicePush.registerAfterSignIn();
-            setRoute(workspaceRoute(effectiveRole));
-          }}
-          onMenu={openMenu}
-        />
-      );
-      break;
-    case 'settings':
-      screen = (
-        <SettingsScreen
-          role={role}
-          onBack={() => setRoute(signedIn ? workspaceRoute(role) : { at: 'signin' })}
-          onSignOut={() => { void signOut(); }}
-          onDeleteAccount={() => setRoute({ at: 'delete-account' })}
-          onMenu={openMenu}
-        />
-      );
-      break;
-    case 'delete-account':
-      screen = <DeleteAccountScreen deps={{ api, clearThisPhone }} onBack={() => setRoute({ at: 'settings' })} onDeleted={() => setRoute({ at: 'signin' })} />;
-      break;
-    case 'charity-needs':
-      screen = signedIn && role === 'charity' ? <CharityNeeds api={api} onMenu={openMenu} /> : null;
-      break;
-    case 'vendor-earnings':
-      screen = signedIn && role === 'vendor' ? <VendorEarnings api={api} onMenu={openMenu} /> : null;
-      break;
-    case 'charity-queue':
-      screen = <CharityQueue api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onOpen={(item) => setRoute({ at: 'charity-confirm', item })} onHandoff={(item) => setRoute({ at: 'charity-handoff', item })} onMenu={openMenu} />;
-      break;
-    case 'charity-confirm':
-      screen = <ConfirmWorkspace api={api} item={route.item} onBack={() => setRoute({ at: 'charity-queue' })} onConfirmed={() => setRoute({ at: 'charity-handoff', item: route.item })} />;
-      break;
-    case 'charity-handoff':
-      screen = <Handoff api={api} item={route.item} onDone={() => setRoute({ at: 'charity-queue' })} />;
-      break;
-    case 'vendor-orders':
-      screen = <VendorOrders api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onProof={(gift) => setRoute({ at: 'vendor-proof', gift })} onMenu={openMenu} />;
-      break;
-    case 'vendor-proof':
-      screen = <ProofWorkspace api={api} gift={route.gift} onBack={() => setRoute({ at: 'vendor-orders' })} onSent={() => setRoute({ at: 'vendor-orders' })} />;
-      break;
-  }
+  const renderScreen = () => {
+    let screen: ReactNode = null;
+    if (!fontsLoaded || !boot) screen = <Workspace subtitle="Companion"><Title>Starting…</Title><Body muted>Checking that VeriChar is on Testnet.</Body></Workspace>;
+    else if (!boot.ok) screen = <Workspace subtitle="Companion" footer={boot.reason === 'wrong_network' || boot.reason === 'config' ? undefined : <Button label="Try again" onPress={() => { void runBoot(); }} />}><Title>{boot.reason === 'wrong_network' ? 'Testnet only' : 'Not available right now'}</Title><Body>{BOOT_COPY[boot.reason]}</Body></Workspace>;
+    else switch (route.at) {
+      case 'signin':
+        screen = (
+          <AccountSignIn
+            key={role}
+            api={api}
+            role={role}
+            onPickRole={selectRole}
+            initialContact={profile?.contact ?? null}
+            remembered={!!profile?.contact || !!profile?.accountId}
+            onAccount={setAccountId}
+            onIdentity={handleIdentity}
+            onReady={(sec) => {
+              const status = sec as StatusWithSession | undefined;
+              if (appLock.isBlocked()) return;
+              if (!sessions.account() || !status?.session || status.session.passcodeOk !== true || status.session.secondFactorOk !== true) return;
+              if (!appLock.signedIn()) return;
+              const effectiveRole = resolveAccountRole(sec, role);
+              setServerIdentity(status);
+              coldRestore.current = false;
+              void devicePush.registerAfterSignIn();
+              setRoute(workspaceRoute(effectiveRole));
+            }}
+            onMenu={openMenu}
+          />
+        );
+        break;
+      case 'settings':
+        screen = (
+          <SettingsScreen
+            role={role}
+            onBack={() => setRoute(signedIn ? workspaceRoute(role) : { at: 'signin' })}
+            onSignOut={() => { void signOut(); }}
+            onDeleteAccount={() => setRoute({ at: 'delete-account' })}
+            onMenu={openMenu}
+          />
+        );
+        break;
+      case 'delete-account':
+        screen = <DeleteAccountScreen deps={{ api, clearThisPhone }} onBack={() => setRoute({ at: 'settings' })} onDeleted={() => setRoute({ at: 'signin' })} />;
+        break;
+      case 'charity-needs':
+        screen = signedIn && role === 'charity' ? <CharityNeeds api={api} onMenu={openMenu} /> : null;
+        break;
+      case 'vendor-earnings':
+        screen = signedIn && role === 'vendor' ? <VendorEarnings api={api} onMenu={openMenu} /> : null;
+        break;
+      case 'charity-queue':
+        screen = <CharityQueue api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onOpen={(item) => setRoute({ at: 'charity-confirm', item })} onHandoff={(item) => setRoute({ at: 'charity-handoff', item })} onMenu={openMenu} />;
+        break;
+      case 'charity-confirm':
+        screen = <ConfirmWorkspace api={api} item={route.item} onBack={() => setRoute({ at: 'charity-queue' })} onConfirmed={() => setRoute({ at: 'charity-handoff', item: route.item })} />;
+        break;
+      case 'charity-handoff':
+        screen = <Handoff api={api} item={route.item} onDone={() => setRoute({ at: 'charity-queue' })} />;
+        break;
+      case 'vendor-orders':
+        screen = <VendorOrders api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onProof={(gift) => setRoute({ at: 'vendor-proof', gift })} onMenu={openMenu} />;
+        break;
+      case 'vendor-proof':
+        screen = <ProofWorkspace api={api} gift={route.gift} onBack={() => setRoute({ at: 'vendor-orders' })} onSent={() => setRoute({ at: 'vendor-orders' })} />;
+        break;
+    }
+    return screen;
+  };
 
   return (
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <AppLockedContext.Provider value={locked}>
         <SignerProvider api={api} accountId={accountId} hardware={bioOk ? hardware : null}>
-          <View
-            style={locked && boot?.ok ? st.hidden : st.root}
-            pointerEvents={locked && boot?.ok ? 'none' : 'auto'}
-            accessibilityElementsHidden={locked && !!boot?.ok}
-            importantForAccessibility={locked && boot?.ok ? 'no-hide-descendants' : 'auto'}
-          >
-            {screen}
-          </View>
-          {boot?.ok && fontsLoaded && lockState.phase === 'locked' ? <LockScreen lock={appLock} state={lockState} /> : null}
+          {renderLockGate(
+            !!boot?.ok && (locked || appLock.isBlocked()),
+            () => (fontsLoaded && lockState.phase === 'locked' ? <LockScreen lock={appLock} state={lockState} /> : null),
+            () => <View style={st.root}>{renderScreen()}</View>,
+          )}
         </SignerProvider>
       </AppLockedContext.Provider>
       <Sidebar
@@ -354,7 +354,7 @@ function CompanionApp() {
     </SafeAreaView>
   );
 }
-const st = StyleSheet.create({ root: { flex: 1, backgroundColor: theme.bg }, hidden: { display: 'none' } });
+const st = StyleSheet.create({ root: { flex: 1, backgroundColor: theme.bg } });
 
 export default function App() {
   const extra = Constants.expoConfig?.extra as { product?: unknown } | undefined;

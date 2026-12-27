@@ -122,10 +122,12 @@ export function createAppLock(deps: LockDeps) {
       generation += 1; pendingUnlock = null;
       set({ phase: deps.currentSession() ? 'locked' : 'signedOut', message: null });
     },
-    /** Only after the server confirmed a full sign-in (or a partial session that must finish signing in). */
-    signedIn() {
+    /** Only after the server confirmed a full sign-in. A locked or starting app can only be opened by unlock(). */
+    signedIn(): boolean {
+      if (state.phase === 'starting' || state.phase === 'locked' || state.signingOut) return false;
       generation += 1; pendingUnlock = null;
       set({ phase: deps.currentSession() ? 'unlocked' : 'signedOut', message: null });
+      return state.phase === 'unlocked';
     },
     cleared() {
       generation += 1; pendingUnlock = null; backgroundAt = null;
@@ -180,3 +182,8 @@ export function createAppLock(deps: LockDeps) {
   };
 }
 export type AppLock = ReturnType<typeof createAppLock>;
+
+/** Build only the lock view while locked; the underlying screen factory is never called. */
+export function renderLockGate<T>(locked: boolean, lockedView: () => T, content: () => T): T {
+  return locked ? lockedView() : content();
+}

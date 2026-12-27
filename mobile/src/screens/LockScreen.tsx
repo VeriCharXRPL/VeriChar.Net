@@ -22,7 +22,7 @@ export function LockScreen({ lock, state }: { lock: AppLock; state: LockState })
       <Body>Use Face ID, your fingerprint, or your phone’s passcode to continue.</Body>
       {state.message ? <Note kind="warn">{state.message}</Note> : null}
       <Button label="Unlock" busy={state.authenticating} disabled={state.signingOut} onPress={() => { void lock.unlock(); }} />
-      <Button label="Sign out / Use email & password" kind="ghost" busy={state.signingOut} onPress={() => { void lock.signOut(); }} />
+      <Button label="Sign out and sign in again" kind="ghost" busy={state.signingOut} onPress={() => { void lock.signOut(); }} />
     </Workspace>
   );
 }

@@ -6,7 +6,8 @@
  * Xaman comes later, only when a delivery or release needs a signature (deferred link, flows/linkAccount.ts).
  * Sign-in itself never asks for a Xaman account address: the linked signing account already lives on the VeriChar account.
  */
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { AppLockedContext } from './LockScreen.tsx';
 import * as Linking from 'expo-linking';
 import { View } from 'react-native';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
@@ -48,6 +49,9 @@ export function AccountSignIn({
   onMenu,
 }: AccountSignInProps) {
   usePrivateScreen('account-signin');
+  const locked = useContext(AppLockedContext);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   const [stage, setStage] = useState<Stage>('contact');
   const [contact, setContact] = useState(initialContact ?? '');
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -71,7 +75,9 @@ export function AccountSignIn({
 
   /** Ask the server where this account stands, then show the next step (or finish). */
   const advance = async (enteredContact?: string) => {
+    if (lockedRef.current) return;
     const sec = await api.getSecurity();
+    if (lockedRef.current) return;
     onAccount(sec.account.id);
     onIdentity?.(sec, enteredContact);
     const next = nextStep(sec);
@@ -79,7 +85,7 @@ export function AccountSignIn({
     if (next === 'done') { onReady(sec); return; }
     setStage(next);
   };
-  useEffect(() => { if (sessions.account()) void run(() => advance()); }, []);
+  useEffect(() => { if (!lockedRef.current && sessions.account()) void run(() => advance()); }, []);
 
   const sendSignInCode = () => run(async () => {
     const c = parseContact(contact);
