@@ -118,7 +118,7 @@ export function Sidebar({
               {signingAddress ? (
                 <>
                   <Text style={st.ok}>✓ Xaman connected</Text>
-                  <Text style={st.mono}>{short(signingAddress)}</Text>
+                  <Text style={st.sub}>Your linked signing account is saved on your VeriChar account.</Text>
                 </>
               ) : (
                 <>

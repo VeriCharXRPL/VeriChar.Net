@@ -4,7 +4,7 @@
  *   2 Passcode: create one (first time) or enter it. Derived on this phone; only a one-way verifier is sent.
  *   3 2-step: turn it on (authenticator app, or a DIFFERENT email / number) or enter a code -> full session.
  * Xaman comes later, only when a delivery or release needs a signature (deferred link, flows/linkAccount.ts).
- * People who already sign in with Xaman can still do that from a secondary button (backward compatible).
+ * Sign-in itself never asks for a Xaman account address: the linked signing account already lives on the VeriChar account.
  */
 import { useEffect, useState } from 'react';
 import * as Linking from 'expo-linking';
@@ -12,7 +12,6 @@ import { View } from 'react-native';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import { Body, Button, Check, Field, FOOTER_LINE, Note, Row, Steps, Title, Workspace } from '../ui/kit.tsx';
 import { say } from '../ui/copy.ts';
-import { useSigner } from '../flows/signer.tsx';
 import { sessions } from '../state/sessions.ts';
 import { deriveAuthVerifier, MIN_PASSCODE_LENGTH, newPasscodeVerifier } from '../crypto/vault.ts';
 import { newPasscodeProblem, nextStep, parseContact } from '../auth/signInSteps.ts';
@@ -20,11 +19,10 @@ import { usePrivateScreen } from '../platform/privacyScreen.ts';
 import type { CompanionRole } from '../security/scopeGuard.ts';
 
 const STEPS = ['Sign in', 'Passcode', '2-step'] as const;
-const CLASSIC = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
-type Stage = 'contact' | 'code' | 'xaman' | 'passcode-new' | 'passcode' | 'second-new' | 'second' | 'codes';
+type Stage = 'contact' | 'code' | 'passcode-new' | 'passcode' | 'second-new' | 'second' | 'codes';
 type Method = 'totp' | 'email' | 'sms' | 'recovery';
 type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; challengeId: string; sentTo: string } | null;
-const AT: Record<Stage, number> = { contact: 0, code: 0, xaman: 0, 'passcode-new': 1, passcode: 1, 'second-new': 2, second: 2, codes: 2 };
+const AT: Record<Stage, number> = { contact: 0, code: 0, 'passcode-new': 1, passcode: 1, 'second-new': 2, second: 2, codes: 2 };
 
 export interface AccountSignInProps {
   api: ApiClient;
@@ -52,7 +50,6 @@ export function AccountSignIn({
   onMenu,
 }: AccountSignInProps) {
   usePrivateScreen('account-signin');
-  const signer = useSigner();
   const [stage, setStage] = useState<Stage>('contact');
   const [contact, setContact] = useState(initialContact ?? '');
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -66,7 +63,6 @@ export function AccountSignIn({
   const [other, setOther] = useState('');
   const [codes, setCodes] = useState<string[] | null>(null);
   const [saved, setSaved] = useState(false);
-  const [address, setAddress] = useState('');
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setMsg(null); try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); } };
@@ -99,16 +95,6 @@ export function AccountSignIn({
     setCode('');
     await sessions.set('account', { token: r.token, expiresAt: r.expiresAt });
     await advance(contact.trim() || undefined);
-  });
-  const xamanSignIn = () => run(async () => {
-    const a = address.trim();
-    if (!CLASSIC.test(a)) return setMsg({ kind: 'err', text: 'Paste the Xaman account address you use with VeriChar (starts with “r”).' });
-    const t = await signer.sign({ kind: 'account', purpose: 'Sign in to your VeriChar account.', ctx: { screen: 'account-signin' }, start: async () => { const r = await api.signInChallenge(role, a); return { requestId: r.challengeId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
-    if (t.state !== 'done') return setMsg({ kind: 'warn', text: t.state === 'cancelled' ? 'Sign-in cancelled.' : 'Sign-in did not finish. Try again.' });
-    const r = t.result as { token?: string; expiresAt?: string };
-    if (!r.token || !r.expiresAt) return setMsg({ kind: 'warn', text: 'That request was already used. Start again.' });
-    await sessions.set('account', { token: r.token, expiresAt: r.expiresAt });
-    await advance();
   });
   const createPasscode = () => run(async () => {
     const problem = newPasscodeProblem(passcode, passcode2, MIN_PASSCODE_LENGTH);
@@ -171,7 +157,6 @@ export function AccountSignIn({
           ) : null}
           <Field label="Email or mobile number" value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
           <Button label="Send me a code" onPress={() => { void sendSignInCode(); }} busy={busy} disabled={!contact.trim()} />
-          <Button label="I already sign in with Xaman" kind="ghost" onPress={() => { setMsg(null); setStage('xaman'); }} disabled={busy} />
         </>
       ) : stage === 'code' ? (
         <>
@@ -180,14 +165,6 @@ export function AccountSignIn({
           {codeField()}
           <Button label="Continue" onPress={() => { void finishSignIn(); }} busy={busy} disabled={code.trim().length !== 6} />
           <Button label="Use a different email or number" kind="ghost" onPress={() => { setCode(''); setStage('contact'); }} disabled={busy} />
-        </>
-      ) : stage === 'xaman' ? (
-        <>
-          <Title>Sign in with Xaman</Title>
-          <Body>For accounts that already sign in with Xaman. Nothing is sent and there is no fee.</Body>
-          <Field label="Your Xaman account address" value={address} onChangeText={(t) => setAddress(t.trim())} autoCapitalize="none" autoCorrect={false} />
-          <Button label="Sign in with Xaman" onPress={() => { void xamanSignIn(); }} busy={busy} disabled={!CLASSIC.test(address)} />
-          <Button label="Use email or mobile number instead" kind="ghost" onPress={() => { setMsg(null); setStage('contact'); }} disabled={busy} />
         </>
       ) : stage === 'passcode-new' ? (
         <>
