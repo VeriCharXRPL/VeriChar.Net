@@ -6,7 +6,8 @@
  * Xaman comes later, only when a delivery or release needs a signature (deferred link, flows/linkAccount.ts).
  * Sign-in itself never asks for a Xaman account address: the linked signing account already lives on the VeriChar account.
  */
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { AppLockedContext } from './LockScreen.tsx';
 import * as Linking from 'expo-linking';
 import { View } from 'react-native';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
@@ -33,7 +34,6 @@ export interface AccountSignInProps {
   onAccount: (id: string) => void;
   onIdentity?: (sec: SecurityStatus, enteredContact?: string) => void;
   onReady: (sec?: SecurityStatus) => void;
-  onSettings?: () => void;
   onMenu?: () => void;
 }
 
@@ -46,10 +46,12 @@ export function AccountSignIn({
   onAccount,
   onIdentity,
   onReady,
-  onSettings,
   onMenu,
 }: AccountSignInProps) {
   usePrivateScreen('account-signin');
+  const locked = useContext(AppLockedContext);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   const [stage, setStage] = useState<Stage>('contact');
   const [contact, setContact] = useState(initialContact ?? '');
   const [sentTo, setSentTo] = useState<string | null>(null);
@@ -73,7 +75,9 @@ export function AccountSignIn({
 
   /** Ask the server where this account stands, then show the next step (or finish). */
   const advance = async (enteredContact?: string) => {
+    if (lockedRef.current) return;
     const sec = await api.getSecurity();
+    if (lockedRef.current) return;
     onAccount(sec.account.id);
     onIdentity?.(sec, enteredContact);
     const next = nextStep(sec);
@@ -81,7 +85,7 @@ export function AccountSignIn({
     if (next === 'done') { onReady(sec); return; }
     setStage(next);
   };
-  useEffect(() => { if (sessions.account()) void run(() => advance()); }, []);
+  useEffect(() => { if (!lockedRef.current && sessions.account()) void run(() => advance()); }, []);
 
   const sendSignInCode = () => run(async () => {
     const c = parseContact(contact);
@@ -131,9 +135,7 @@ export function AccountSignIn({
   const verifyCode = () => run(async () => { await api.verifySecondFactor(method, code.trim(), challengeId); await advance(); });
 
   const codeField = (label = '6-digit code') => <Field label={label} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType="number-pad" maxLength={6} />;
-  const footer = onSettings && sessions.account()
-    ? <Button label="Settings" kind="ghost" onPress={onSettings} />
-    : <Body muted>{FOOTER_LINE}</Body>;
+  const footer = <Body muted>{FOOTER_LINE}</Body>;
 
   return (
     <Workspace subtitle={role === 'charity' ? 'Charity' : 'Vendor'} footer={footer} onMenu={onMenu}>

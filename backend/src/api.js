@@ -543,6 +543,8 @@ function createApiServer({
     emailSender,
     verifyEmailChallenge,
     portalUrl,
+    loadAccountSession: handleAccount.loadAccountSession,
+    revokeAccountSession: handleAccount.revokeAccountSession,
   });
   const handleDeliveries = createDeliveryRoutes({
     sendJson,
@@ -588,6 +590,9 @@ function createApiServer({
     portalStore: charityPortalStore,
     charityAuth: handleCharityPortal,
     requireRoleSession: handleAccount.requireRoleSession,
+    donorStore,
+    veriproStore,
+    resolveCharity,
     carrierVerifier,
     carrierWebhookSecret,
     screeningGate,

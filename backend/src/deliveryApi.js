@@ -160,7 +160,14 @@ function createDeliveryRoutes({
   /** Fresh (stepped-up) charity account session for a release confirmation. */
   async function charityStepUp(request, response, address) {
     if (!accountGate || !accountGate.enforced) return true;
-    return Boolean(await accountGate.requireFullSession(request, response, { role: 'charity', address, fresh: true }));
+    // A charity that sent its account session as a bearer token gets the same fresh step-up check.
+    const auth = request.headers.authorization;
+    let checked = request;
+    if (request.headers['x-verichar-account-session'] === undefined
+        && typeof auth === 'string' && /^Bearer vcas_[0-9a-f]{64}$/.test(auth)) {
+      checked = { headers: { ...request.headers, 'x-verichar-account-session': auth.slice(7) }, method: request.method, url: request.url };
+    }
+    return Boolean(await accountGate.requireFullSession(checked, response, { role: 'charity', address, fresh: true }));
   }
 
   /**

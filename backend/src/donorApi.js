@@ -873,7 +873,7 @@ function createDonorRoutes({
   async function handleCharityHalf(request, response, condition) {
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
-    const fromPortal = hasBearer(request);
+    const fromPortal = hasBearer(request) || request.headers['x-verichar-account-session'] !== undefined;
     if (Object.keys(body).some((k) => !(fromPortal ? DEVICE_HALF_FIELDS : HALF_FIELDS).includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
     const kit = await donorStore.getReleaseKit(condition);
     if (!kit) return sendJson(response, 404, { error: 'release_kit_not_found' });
@@ -906,8 +906,13 @@ function createDonorRoutes({
       const ctx = await charityWalletSession(request, response, loaded);
       if (!ctx) return undefined;
       if (ctx.session.address !== address) return sendJson(response, 403, { error: 'wrong_wallet', expected: address });
-      if (!(await accountOk(request, response, 'charity', address, { fresh: true }))) return undefined;
-      stored = { ...statement, attestation: 'charity_wallet_session' };
+      const fromAccount = ctx.session.authMethod === 'account';
+      let checked = request;
+      if (fromAccount && request.headers['x-verichar-account-session'] === undefined) {
+        checked = { headers: { ...request.headers, 'x-verichar-account-session': ctx.token }, method: request.method, url: request.url };
+      }
+      if (!(await accountOk(checked, response, 'charity', address, { fresh: true }))) return undefined;
+      stored = { ...statement, attestation: fromAccount ? 'charity_account_session' : 'charity_wallet_session' };
     } else {
       const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
       if (bad) return sendJson(response, 400, { error: 'charity_half_statement_invalid', reason: bad, statement });
@@ -921,7 +926,7 @@ function createDonorRoutes({
     const saved = await donorStore.setCharityHalf(kit.condition, { half: body.half, statement: stored }, now());
     if (saved.conflict) return sendJson(response, 409, { error: saved.conflict });
     if (!saved.existing) {
-      await deliveryStore.logNeedEvent(kit.needId, 'charity_half_relocked', address, 'wallet', { escrowId: kit.escrowId, halfHash: statement.halfHash }, now());
+      await deliveryStore.logNeedEvent(kit.needId, 'charity_half_relocked', address, stored.attestation === 'charity_account_session' ? 'account' : 'wallet', { escrowId: kit.escrowId, halfHash: statement.halfHash }, now());
     }
     return sendJson(response, saved.existing ? 200 : 201, { network: NETWORK, release: { state: 'ready' }, releaseKit: `/v1/custody/release-kits/${kit.condition}` });
   }

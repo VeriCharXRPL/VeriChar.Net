@@ -15,6 +15,9 @@ import { assertTestnetRuntimeConfig, type RuntimeConfig } from '../config/runtim
 import { assertCompanionRole, assertCompanionRoute, normalizePath, type CompanionRole } from '../security/scopeGuard.ts';
 import { assertSafeOutbound, type EvidenceCommitment, type buildLocationBlock } from '../security/proofHash.ts';
 
+import type { CharityNeed, NeedInput } from '../state/charityNeeds.ts';
+import { parseVendorEarningsPage, vendorEarningsRequest, type CompletedOrdersPage, type VendorEarningsQuery } from '../shared/earningsExport.ts';
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -45,6 +48,8 @@ export interface ClientOptions {
   getPortalToken: () => string | null;
   /** The chosen role; every route is checked against it. */
   getRole: () => CompanionRole | null;
+  /** Companion: use the full VeriChar account session on charity routes supported by the account-session bridge. */
+  charityAccountFallback?: boolean;
   /** Which pinned app return link Xaman starts ask for. Default 'mobile' (verichar://); 'veripro-mobile' (veripro://) for the VeriPro app. */
   xamanClient?: 'mobile' | 'veripro-mobile';
   timeoutMs?: number;
@@ -59,11 +64,28 @@ export function authFor(method: string, path: string): Auth {
   if (path.startsWith('/v1/account/') || path.startsWith('/v1/mobile/')) return 'account';
   if (/^\/v1\/charity\/deliveries\/[^/]+\/decision$/.test(path) || /^\/v1\/charity\/deliveries\/signatures\//.test(path) || /\/charity-half$/.test(path)) return 'portal+account';
   if (path.startsWith('/v1/charity/')) return 'portal';
-  if (path.startsWith('/v1/vendor/')) return 'account';
+  if (path.startsWith('/v1/vendor/')) return 'account-session';
   // Vendor proof start: the API spends one fresh step-up per proof (single use), from the vendor's
   // account session in X-VeriChar-Account-Session. The Xaman signature finish stays public.
   if (method === 'POST' && /^\/v1\/deliveries\/escrows\/[^/]+\/proofs$/.test(path)) return 'account-session';
   return 'none'; // public delivery / custody reads, vendor signature finish (signed in Xaman)
+}
+
+function isAccountBridgeRoute(method: string, path: string): boolean {
+  const id = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+  const rules: [string, string][] = [
+    ['GET', '/v1/charity/session'],
+    ['GET', '/v1/charity/portal-config'],
+    ['GET', '/v1/charity/needs'], ['POST', '/v1/charity/needs'],
+    ['POST', '/v1/charity/needs/' + id + '(/withdraw|/publish)?'],
+    ['GET', '/v1/charity/deliveries'],
+    ['POST', '/v1/charity/deliveries/' + id + '/decision'],
+    ['POST', '/v1/charity/deliveries/signatures/' + id + '/finish'],
+    ['GET', '/v1/charity/delivery-notifications'],
+    ['POST', '/v1/charity/delivery-notifications/' + id + '/seen'],
+    ['POST', '/v1/custody/release-kits/[0-9A-Fa-f]{78}/charity-half'],
+  ];
+  return rules.some(([m, pattern]) => m === method && new RegExp('^' + pattern + '$', 'i').test(path));
 }
 
 export function createApiClient(opts: ClientOptions) {
@@ -87,8 +109,20 @@ export function createApiClient(opts: ClientOptions) {
     }
     if (auth === 'portal' || auth === 'portal+account') {
       const t = opts.getPortalToken();
-      if (!t || !PORTAL.test(t)) throw new ApiError(401, 'portal_session_required');
-      headers.authorization = 'Bearer ' + t;
+      if (opts.charityAccountFallback && opts.getRole() === 'charity' && isAccountBridgeRoute(method, path)) {
+        // The companion uses the signed-in VeriChar account; a leftover portal session never selects another charity.
+        const a = opts.getAccountToken();
+        if (!a || !ACCOUNT.test(a)) throw new ApiError(401, 'account_session_required');
+        headers['x-verichar-account-session'] = a;
+      } else if (t && PORTAL.test(t)) {
+        headers.authorization = 'Bearer ' + t;
+      } else if (!t && opts.charityAccountFallback && opts.getRole() === 'charity' && isAccountBridgeRoute(method, path)) {
+        const a = opts.getAccountToken();
+        if (!a || !ACCOUNT.test(a)) throw new ApiError(401, 'account_session_required');
+        headers['x-verichar-account-session'] = a;
+      } else {
+        throw new ApiError(401, 'portal_session_required');
+      }
     }
     const qs = query ? '?' + new URLSearchParams(query).toString() : '';
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
@@ -148,6 +182,21 @@ export function createApiClient(opts: ClientOptions) {
     // M4: self-service deletion. Full session + the current passcode's one-way verifier (never the passcode).
     deleteAccount: (authVerifier: string) => call<{ ok: true; deleted: true }>('POST', '/v1/account/delete', { confirm: 'DELETE', authVerifier }),
     verifySecondFactor: (method: 'totp' | 'email' | 'sms' | 'recovery', code: string, challengeId?: string) => call<{ secondFactorOk?: boolean }>('POST', '/v1/account/2fa/verify', { method, code, ...(challengeId ? { challengeId } : {}) }),
+
+    // ---------- charity itemized needs (charityPortalApi.js)
+    getCharityProfile: () => call<{ charity: { id: string; status: string; organizationName: string; einMasked: string; canListNeeds: boolean; canPublish: boolean } }>('GET', '/v1/charity/session'),
+    listCharityNeeds: () => call<{ network: string; needs: CharityNeed[]; publicDirectory: boolean }>('GET', '/v1/charity/needs'),
+    createCharityNeed: (body: NeedInput, draft = false) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs', draft ? { ...body, draft: true } : body),
+    updateCharityNeed: (id: string, body: NeedInput) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs/' + encodeURIComponent(id), body),
+    publishCharityNeed: (id: string) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs/' + encodeURIComponent(id) + '/publish'),
+    withdrawCharityNeed: (id: string) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs/' + encodeURIComponent(id) + '/withdraw'),
+    getCharityPortalConfig: () => call<{ shippingTiers: { id: string; label: string }[] }>('GET', '/v1/charity/portal-config'),
+
+    // ---------- vendor completed orders (vendor account session in X-VeriChar-Account-Session)
+    vendorCompletedOrders: async (opts2: VendorEarningsQuery = {}): Promise<CompletedOrdersPage> => {
+      const req = vendorEarningsRequest(opts2);
+      return parseVendorEarningsPage(await call<unknown>('GET', req.path, undefined, req.query));
+    },
 
     // ---------- charity confirm (Flow C)
     listCharityDeliveries: () => call<CharityDeliveries>('GET', '/v1/charity/deliveries'),

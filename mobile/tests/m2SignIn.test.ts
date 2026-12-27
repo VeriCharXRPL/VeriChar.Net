@@ -170,7 +170,6 @@ test('screens: sign-in is email / mobile + code, then passcode and 2-step; Xaman
   assert.match(src, /2-step/);
   const app = readFileSync(root + 'src/App.tsx', 'utf8');
   assert.match(app, /const home = \(_r: CompanionRole\): Route => \(\{ at: 'signin' \}\)/);
-  const charity = readFileSync(root + 'src/screens/charity/CharitySignIn.tsx', 'utf8');
-  assert.match(charity, /linkAccount\(api, signer, portalAddress/);
-  assert.match(charity, /plain\('account_mismatch'\)/);
+  assert.doesNotMatch(app, /CharitySignIn|charity-signin|charityXamanStart/);
+  assert.match(app, /setRoute\(workspaceRoute\(effectiveRole\)\)/);
 });

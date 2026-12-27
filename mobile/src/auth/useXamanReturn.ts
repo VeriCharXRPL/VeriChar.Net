@@ -10,29 +10,67 @@ import { AppState } from 'react-native';
 import * as Linking from 'expo-linking';
 import { POLL_MS, POLL_WINDOW_MS, type Outcome, type XamanSession } from './xamanSession.ts';
 
-export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) => void, enabled: boolean): void {
+export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) => void, enabled: boolean, locked = false): void {
   const cb = useRef(onOutcome);
   cb.current = onOutcome;
+  const isLocked = useRef(locked);
+  isLocked.current = locked;
+  const resume = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!locked) resume.current?.();
+  }, [locked]);
   useEffect(() => {
     if (!enabled) return undefined;
+    let disposed = false;
     let poll: ReturnType<typeof setInterval> | undefined;
     let stopAt = 0;
+    let deferred: { reason: string; url?: string } | null = null;
     const stopPoll = () => { if (poll) clearInterval(poll); poll = undefined; };
     const handle = async (reason: string, url?: string) => {
+      if (disposed) return;
+      if (isLocked.current) {
+        // Keep a valid return hint until the person unlocks; never let a deep link reveal the app.
+        if (url !== undefined || !deferred) deferred = { reason, ...(url !== undefined ? { url } : {}) };
+        return;
+      }
       const o = await session.resolvePending(reason, url);
-      if (o.state === 'none') return;
+      if (disposed || o.state === 'none') return;
+      if (isLocked.current) {
+        if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') {
+          // The request finished as the app locked. Deliver its result only after unlocking.
+          finished = o;
+        } else deferred = { reason: 'appstate' };
+        return;
+      }
       cb.current(o);
       if (o.state === 'pending' && !poll) {
         stopAt = Date.now() + POLL_WINDOW_MS;
         poll = setInterval(() => {
+          if (isLocked.current) { stopPoll(); deferred = deferred ?? { reason: 'appstate' }; return; }
           if (Date.now() > stopAt) return stopPoll();
-          void session.resolvePending('poll').then((p) => { if (p.state !== 'pending') stopPoll(); if (p.state !== 'none') cb.current(p); });
+          void session.resolvePending('poll').then((p) => {
+            if (disposed) return;
+            if (isLocked.current) {
+              stopPoll();
+              if (p.state === 'done' || p.state === 'rejected' || p.state === 'expired') finished = p;
+              else deferred = deferred ?? { reason: 'appstate' };
+              return;
+            }
+            if (p.state !== 'pending') stopPoll();
+            if (p.state !== 'none') cb.current(p);
+          });
         }, POLL_MS);
       } else if (o.state !== 'pending') stopPoll();
+    };
+    let finished: Outcome | null = null;
+    resume.current = () => {
+      if (isLocked.current) return;
+      if (finished) { const f = finished; finished = null; deferred = null; cb.current(f); return; }
+      if (deferred) { const d = deferred; deferred = null; void handle(d.reason, d.url); }
     };
     void Linking.getInitialURL().then((u) => (u ? handle('link', u) : handle('boot')));
     const linkSub = Linking.addEventListener('url', (e) => { void handle('link', e.url); });
     const appSub = AppState.addEventListener('change', (s) => { if (s === 'active') void handle('appstate'); });
-    return () => { stopPoll(); linkSub.remove(); appSub.remove(); };
+    return () => { disposed = true; stopPoll(); resume.current = null; linkSub.remove(); appSub.remove(); };
   }, [session, enabled]);
 }

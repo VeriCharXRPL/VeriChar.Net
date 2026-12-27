@@ -70,6 +70,7 @@ const { normalizeEin } = require('./irsRegistry');
 const { createSlidingWindow } = require('./securityHeaders');
 const xaman = require('./xamanSignIn');
 const emailLogin = require('./emailLogin');
+const { createCharityAccountBridge, selectAccountToken, sendBridgeError } = require('./charityAccountBridge');
 
 const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const NEED_ROUTE = new RegExp(`^/v1/charity/needs/(${UUID_RE})(/withdraw|/publish)?$`, 'i');
@@ -146,7 +147,18 @@ function createCharityPortalRoutes({
   emailSender = null,
   verifyEmailChallenge = async () => false,
   portalUrl = 'https://verichar.net/charity',
+  loadAccountSession = null,
+  revokeAccountSession = null,
 }) {
+  const accountBridge = createCharityAccountBridge({
+    loadAccountSession,
+    applicationStore,
+    resolveCharity,
+    keys: () => keys(),
+    openPrivate: (record, key) => openPrivate(record, key),
+    controlledAddresses,
+    now,
+  });
   const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
 
   /**
@@ -194,7 +206,7 @@ function createCharityPortalRoutes({
 
   function charityProfile(application, privateData, session) {
     const status = application.status;
-    const authMethod = session.authMethod === 'email' ? 'email' : 'wallet';
+    const authMethod = session.authMethod === 'email' ? 'email' : session.authMethod === 'account' ? 'account' : 'wallet';
     const canListNeeds = status === 'verified' && !application.flagged_at;
     return {
       id: application.id,
@@ -208,8 +220,9 @@ function createCharityPortalRoutes({
       publicListingRequested: application.public_listing === true,
       publicDirectory: status === 'verified' && application.public_listing === true && !application.flagged_at,
       canListNeeds,
-      canPublish: canListNeeds && authMethod === 'wallet',
+      canPublish: canListNeeds && (authMethod === 'wallet' || authMethod === 'account'),
       authMethod,
+      ...(authMethod === 'account' ? { ein: normalizeEin(privateData.taxId) } : {}),
       underReview: Boolean(application.flagged_at),
       submittedAt: application.created_at ? new Date(application.created_at).toISOString() : null,
       updatedAt: application.updated_at ? new Date(application.updated_at).toISOString() : null,
@@ -328,6 +341,13 @@ function createCharityPortalRoutes({
   async function requireSession(request, response) {
     const token = readSessionToken(request);
     if (!token) {
+      try {
+        const accountToken = selectAccountToken(request);
+        if (accountToken) return await accountBridge.resolve(accountToken);
+      } catch (error) {
+        sendBridgeError(sendJson, response, error);
+        return null;
+      }
       sendJson(response, 401, { error: 'unauthorized' });
       return null;
     }
@@ -691,7 +711,7 @@ function createCharityPortalRoutes({
         expiresAt: ctx.session.expiresAt,
         address: ctx.session.address,
         network: NETWORK,
-        authMethod: ctx.session.authMethod === 'email' ? 'email' : 'wallet',
+        authMethod: ctx.session.authMethod === 'email' ? 'email' : ctx.session.authMethod === 'account' ? 'account' : 'wallet',
       },
       charity: charityProfile(ctx.application, ctx.privateData, ctx.session),
       registryCheck,
@@ -700,13 +720,17 @@ function createCharityPortalRoutes({
   }
 
   const isWalletSession = (ctx) => ctx.session.authMethod !== 'email';
+  const listingActor = (ctx) => ({
+    account: ctx.session.address,
+    method: ctx.session.authMethod === 'account' ? 'account' : isWalletSession(ctx) ? 'wallet' : 'email',
+  });
   const walletRequired = (response) => sendJson(response, 403, {
     error: 'wallet_signature_required',
     message: 'Publishing or changing a public need needs a wallet sign-in. Sign in with your wallet to continue.',
   });
 
   async function handleNeedWrite(request, response, ctx, needId, action) {
-    const actor = { account: ctx.session.address, method: isWalletSession(ctx) ? 'wallet' : 'email' };
+    const actor = listingActor(ctx);
     if (action === 'withdraw') {
       const result = await portalStore.withdrawNeed(needId, ctx.application.id, actor, ctx.nowMs);
       if (!result) return sendJson(response, 404, { error: 'need_not_found' });
@@ -829,6 +853,21 @@ function createCharityPortalRoutes({
       if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
       const token = readSessionToken(request);
       if (!token) {
+        try {
+          const accountToken = selectAccountToken(request);
+          if (accountToken && typeof revokeAccountSession === 'function') {
+            await accountBridge.accountFor(accountToken);
+            if (await revokeAccountSession(accountToken)) {
+              sendJson(response, 200, { signedOut: true });
+              return true;
+            }
+            sendJson(response, 401, { error: 'session_expired_or_invalid' });
+            return true;
+          }
+        } catch (error) {
+          sendBridgeError(sendJson, response, error);
+          return true;
+        }
         sendJson(response, 401, { error: 'unauthorized' });
         return true;
       }

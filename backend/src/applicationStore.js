@@ -106,6 +106,19 @@ function createApplicationStore({ pool } = {}) {
       return rows;
     },
 
+    /** Every charity application, in keyset pages, for the account-session bridge. */
+    async listCharityApplicationsPage(after = null, limit = 500) {
+      const size = Math.min(Math.max(Number(limit) || 500, 1), 500);
+      const { rows } = await getPool().query(
+        `SELECT * FROM applications
+         WHERE kind = 'charity' AND ($1::uuid IS NULL OR id > $1::uuid)
+         ORDER BY id ASC
+         LIMIT $2`,
+        [after, size]
+      );
+      return rows;
+    },
+
     /** Charity applications created before wallet links existed (backfilled on sign-in). */
     async listCharitiesWithoutWalletLink(limit = 500) {
       const { rows } = await getPool().query(

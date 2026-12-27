@@ -1240,6 +1240,19 @@ function createAccountSecurityRoutes({
   handleAccount.consumeStepUp = consumeStepUp;
   handleAccount.requireSession = requireSession;
   handleAccount.requireRoleSession = requireRoleSession;
+  // Explicit vcas_ token only (charity portal bridge); never reads cookies.
+  handleAccount.loadAccountSession = async (token) => {
+    if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return null;
+    return loadSession(token);
+  };
+  handleAccount.revokeAccountSession = async (token) => {
+    if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return false;
+    const ctx = await loadSession(token);
+    if (!ctx || ctx.account.role !== 'charity') return false;
+    await store.revokeSession(ctx.tokenHash, now());
+    await stopPush('session', ctx.tokenHash, 'logout');
+    return true;
+  };
   handleAccount.production = production;
   return handleAccount;
 }

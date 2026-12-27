@@ -93,7 +93,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
       <Workspace subtitle="Report a problem" footer={footer}>
         <Title>What went wrong?</Title>
         {item.reasons.map((r) => <Check key={r.code} label={r.label} value={reason === r.code} onChange={() => setReason(r.code)} />)}
-        <Button label="Sign and report" kind="danger" onPress={() => { void report(); }} disabled={!reason} busy={busy} />
+        <Button label="Approve and report" kind="danger" onPress={() => { void report(); }} disabled={!reason} busy={busy} />
         {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
       </Workspace>
     );
@@ -109,7 +109,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
           <Body muted>Refund date {item.gift.escrow.refundWindowOpensAt ? new Date(item.gift.escrow.refundWindowOpensAt).toLocaleDateString() : '—'} · Delivered {proof.deliveredAt ? new Date(proof.deliveredAt).toLocaleDateString() : '—'}</Body>
           <FlatList style={{ maxHeight: 140 }} data={proof.evidence ?? []} keyExtractor={(e, i) => e.sha256 + i}
             renderItem={({ item: e }) => <Text style={ks.body}>{e.label ?? e.kind} · <Text style={{ fontFamily: 'Menlo', fontSize: 12.5 }}>{short(e.sha256)}</Text></Text>} />
-          <Body muted>The vendor sent fingerprints (hashes) of their files, never the files.</Body>
+          <Body muted>The vendor sent verification codes for their files, never the files themselves.</Body>
           {item.gift.canDispute ? <Button label="Report a problem" kind="danger" onPress={() => setDispute(true)} /> : null}
         </>
       ) : step === 1 ? (
@@ -122,7 +122,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
       ) : (
         <>
           <Title>Confirm delivery</Title>
-          <Body>Sliding confirms the delivery and hands your part of the release unlock to the vendor. VeriChar never holds the money.</Body>
+          <Body>Sliding confirms the delivery and gives the vendor your approval for payment. VeriChar never holds the money.</Body>
           <SlideToConfirm label="Slide to confirm delivery" disabled={!ready || busy || !item.gift.canConfirm} reason={!item.gift.canConfirm ? 'Confirming is paused right now' : 'Finish the checks first'} onComplete={() => { void confirm(); }} />
         </>
       )}

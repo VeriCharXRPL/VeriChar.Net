@@ -1,0 +1,265 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import type { ApiClient } from '../../api/client.ts';
+import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
+import { Body, Button, Field, Note, Row, Title, Workspace, FOOTER_LINE } from '../../ui/kit.tsx';
+import { codeOf, say } from '../../ui/copy.ts';
+import { toggleReveal } from '../../ui/money.ts';
+import { theme } from '../../ui/theme.ts';
+import {
+  canManageNeed, DEFAULT_SHIPPING_TIERS, emptyNeedForm, filterNeeds, formFromNeed, needPreview,
+  needStatusLabel, SETTLEMENT_FIELD_LABEL, validateNeedForm, vendorChoices, type CharityNeed, type NeedFilter, type NeedForm,
+} from '../../state/charityNeeds.ts';
+
+const ERRORS: Record<string, string> = {
+  charity_not_verified: 'Your charity needs to be verified before you can manage needs.',
+  charity_not_linked: 'No charity is linked to this VeriChar account. Complete your charity setup on verichar.net.',
+  charity_account_ambiguous: 'More than one charity matches this account. Please contact VeriChar support.',
+  charity_match_ambiguous: 'More than one charity matches this account. Please contact VeriChar support.',
+  charity_link_mismatch: 'This VeriChar account does not match this charity. Please contact VeriChar support.',
+  charity_not_found: 'No charity is linked to this VeriChar account. Complete your charity setup on verichar.net.',
+  charity_under_review: 'Your charity is being re-checked. Listing is paused until the review is done.',
+  vendor_is_charity: 'Choose a vendor. Payments go directly to the vendor, never to the charity.',
+  custodial_address_rejected: 'Choose a vendor that receives payments directly.',
+  invalid_vendor_address: 'Check the receiving details supplied by your vendor.',
+  open_need_limit: 'You have reached the limit for open needs. Withdraw a need before publishing another.',
+  draft_limit: 'You have reached the limit for drafts. Publish or discard a draft first.',
+  need_not_open: 'This need is no longer open. Refresh the list to see its latest status.',
+  need_not_found: 'This need could not be found. Refresh the list.',
+  wallet_link_required: 'Complete your charity setup on verichar.net to manage needs here.',
+};
+const message = (e: unknown) => ERRORS[codeOf(e)] ?? say(e);
+const date = (v: string) => {
+  const d = new Date(v);
+  return Number.isFinite(d.getTime()) ? d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
+};
+
+export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => void }) {
+  const [needs, setNeeds] = useState<CharityNeed[] | null>(null);
+  const [charity, setCharity] = useState<{ organizationName: string; einMasked: string; canPublish: boolean } | null>(null);
+  const [tiers, setTiers] = useState(DEFAULT_SHIPPING_TIERS);
+  const [filter, setFilter] = useState<NeedFilter>('open');
+  const [form, setForm] = useState<NeedForm | null>(null);
+  const [editing, setEditing] = useState<CharityNeed | null>(null);
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const [settlementOpen, setSettlementOpen] = useState(false);
+  const [newVendor, setNewVendor] = useState(false);
+  const [showVendors, setShowVendors] = useState(false);
+  const [confirmWithdraw, setConfirmWithdraw] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const working = useRef(false);
+  const mounted = useRef(true);
+
+  const load = useCallback(async () => {
+    try {
+      const [list, profile] = await Promise.all([api.listCharityNeeds(), api.getCharityProfile()]);
+      if (!mounted.current) return;
+      setNeeds(list.needs);
+      setCharity(profile.charity);
+    } catch (e) {
+      if (mounted.current) setMsg({ kind: 'err', text: message(e) });
+    }
+  }, [api]);
+
+  useEffect(() => {
+    mounted.current = true;
+    void load();
+    void api.getCharityPortalConfig().then((c) => {
+      if (mounted.current && Array.isArray(c.shippingTiers) && c.shippingTiers.length) {
+        setTiers(c.shippingTiers.map((t) => ({ id: t.id, label: t.label })));
+      }
+    }).catch(() => undefined);
+    return () => { mounted.current = false; };
+  }, [api, load]);
+
+  const set = (k: keyof NeedForm, v: string) => setForm((f) => (f ? { ...f, [k]: v } : f));
+  const start = (n: CharityNeed | null) => {
+    setEditing(n);
+    setForm(n ? formFromNeed(n) : emptyNeedForm());
+    setNewVendor(!n && vendorChoices(needs).length === 0);
+    setShowVendors(false);
+    setSettlementOpen(false);
+    setRevealed(null);
+    setConfirmWithdraw(null);
+    setMsg(null);
+  };
+  const close = () => { setForm(null); setEditing(null); };
+
+  const run = async (fn: () => Promise<void>) => {
+    if (working.current) return;
+    working.current = true; setBusy(true); setMsg(null);
+    try { await fn(); } catch (e) { if (mounted.current) setMsg({ kind: 'err', text: message(e) }); }
+    finally { working.current = false; if (mounted.current) setBusy(false); }
+  };
+
+  const save = (intent: 'draft' | 'publish' | 'save') => run(async () => {
+    if (!form) return;
+    const v = validateNeedForm(form, Date.now(), editing);
+    if (!v.ok) {
+      setMsg({ kind: 'err', text: v.error });
+      if (v.error.startsWith('Enter the settlement')) setSettlementOpen(true);
+      return;
+    }
+    if (editing) {
+      await api.updateCharityNeed(editing.id, v.body);
+      if (intent === 'publish' && editing.status === 'draft') {
+        try { await api.publishCharityNeed(editing.id); }
+        catch (e) {
+          setFilter('draft'); close(); await load();
+          throw e;
+        }
+      }
+    } else {
+      await api.createCharityNeed(v.body, intent === 'draft');
+    }
+    const isDraft = intent === 'draft' || (intent === 'save' && editing?.status === 'draft');
+    setFilter(isDraft ? 'draft' : 'open');
+    close();
+    await load();
+    setMsg({ kind: 'ok', text: isDraft ? 'Draft saved. Only your charity can see it.' : editing && editing.status === 'open' ? 'Need updated.' : 'Need published.' });
+  });
+
+  const publish = (n: CharityNeed) => run(async () => {
+    await api.publishCharityNeed(n.id);
+    setFilter('open'); await load();
+    setMsg({ kind: 'ok', text: 'Need published.' });
+  });
+  const withdraw = (n: CharityNeed) => run(async () => {
+    await api.withdrawCharityNeed(n.id);
+    setConfirmWithdraw(null); await load();
+    setMsg({ kind: 'ok', text: n.status === 'draft' ? 'Draft discarded.' : 'Need withdrawn.' });
+  });
+
+  const note = msg ? <Note kind={msg.kind}>{msg.text}</Note> : null;
+
+  if (form) {
+    const vendors = vendorChoices(needs);
+    const preview = needPreview(form);
+    const canPublish = charity?.canPublish !== false;
+    return (
+      <Workspace subtitle="Charity" onMenu={onMenu}>
+        <Title>{editing ? 'Edit need' : 'Post a need'}</Title>
+        <Field label="Item" value={form.item} onChangeText={(v) => set('item', v)} maxLength={120} />
+        <Field label="Quantity" value={form.quantity} onChangeText={(v) => set('quantity', v)} keyboardType="number-pad" maxLength={7} />
+        <Field label="Total invoice amount (USD)" value={form.amountUsd} onChangeText={(v) => set('amountUsd', v)} keyboardType="decimal-pad" maxLength={12} placeholder="250.00" />
+        <View style={st.amount}>
+          <AmountText sources={[preview]} open={revealed === 'preview'} onToggle={() => setRevealed((o) => toggleReveal(o, 'preview'))} style={st.amountText} />
+          <AmountReveal sources={[preview]} open={revealed === 'preview'} style={st.sub} />
+        </View>
+        <Button kind="ghost" label={settlementOpen ? 'Hide settlement details' : form.unitPriceXrp ? 'Edit settlement details' : 'Add settlement details from vendor invoice'} onPress={() => setSettlementOpen((o) => !o)} />
+        {settlementOpen ? (
+          <>
+            <Field label={SETTLEMENT_FIELD_LABEL} value={form.unitPriceXrp} onChangeText={(v) => set('unitPriceXrp', v)} keyboardType="decimal-pad" maxLength={19} />
+            <Body muted>Use the exact amount on the vendor’s invoice. VeriChar does not convert currencies.</Body>
+          </>
+        ) : null}
+        <Field label="Description" value={form.description} onChangeText={(v) => set('description', v)} maxLength={1000} multiline />
+
+        <Text style={st.heading}>Vendor</Text>
+        {!newVendor && form.vendorAddress ? <Body>{form.vendorName}</Body> : null}
+        {!newVendor ? (
+          <>
+            {vendors.length ? <Button kind="ghost" label={showVendors ? 'Close vendor list' : form.vendorAddress ? 'Change vendor' : 'Choose a vendor'} onPress={() => setShowVendors((o) => !o)} /> : null}
+            {showVendors ? vendors.map((v, i) => (
+              <Button key={v.address} kind={form.vendorAddress === v.address ? 'primary' : 'ghost'}
+                label={vendors.filter((x) => x.name === v.name).length > 1 ? v.name + ' (' + (i + 1) + ')' : v.name}
+                onPress={() => { setForm((f) => f ? { ...f, vendorName: v.name, vendorAddress: v.address } : f); setShowVendors(false); }} />
+            )) : null}
+            <Button kind="ghost" label="Use another vendor" onPress={() => { setNewVendor(true); setShowVendors(false); setForm((f) => f ? { ...f, vendorName: '', vendorAddress: '' } : f); }} />
+          </>
+        ) : (
+          <>
+            <Field label="Vendor name" value={form.vendorName} onChangeText={(v) => set('vendorName', v)} maxLength={120} />
+            <Field label="Vendor receiving details" value={form.vendorAddress} onChangeText={(v) => set('vendorAddress', v.trim())} autoCapitalize="none" autoCorrect={false} maxLength={35} />
+            <Body muted>Copy the receiving details from the vendor’s invoice. Donors pay this vendor directly.</Body>
+            {vendors.length ? <Button kind="ghost" label="Choose a previous vendor" onPress={() => { setNewVendor(false); setShowVendors(true); setForm((f) => f ? { ...f, vendorName: '', vendorAddress: '' } : f); }} /> : null}
+          </>
+        )}
+
+        <Text style={st.heading}>Delivery option</Text>
+        <Row>
+          {tiers.map((t) => (
+            <View key={t.id} style={st.half}>
+              <Button kind={form.shippingTier === t.id ? 'primary' : 'ghost'} label={t.label} onPress={() => set('shippingTier', t.id)} />
+            </View>
+          ))}
+        </Row>
+        <Field label="Days the listing stays open" value={form.listingDays} onChangeText={(v) => set('listingDays', v)} keyboardType="number-pad" maxLength={3} />
+        <Field label="Refund window (days)" value={form.cancelAfterDays} onChangeText={(v) => set('cancelAfterDays', v)} keyboardType="number-pad" maxLength={3} />
+        <Body muted>If delivery is not confirmed within this window, the donor’s gift can be returned to the donor.</Body>
+        {note}
+        {editing ? (
+          <>
+            <Button label={editing.status === 'draft' ? 'Save draft' : 'Save changes'} busy={busy} onPress={() => { void save('save'); }} />
+            {editing.status === 'draft' && canPublish ? <Button kind="ghost" label="Save and publish" disabled={busy} onPress={() => { void save('publish'); }} /> : null}
+          </>
+        ) : (
+          <>
+            {canPublish ? <Button label="Publish need" busy={busy} onPress={() => { void save('publish'); }} /> : null}
+            <Button kind="ghost" label="Save as draft" disabled={busy} onPress={() => { void save('draft'); }} />
+          </>
+        )}
+        <Button kind="ghost" label="Cancel" disabled={busy} onPress={() => { close(); setMsg(null); }} />
+        <Body muted>{FOOTER_LINE}</Body>
+      </Workspace>
+    );
+  }
+
+  const shown = filterNeeds(needs ?? [], filter);
+  return (
+    <Workspace subtitle="Charity" onMenu={onMenu}>
+      <Title>Itemized needs</Title>
+      {charity ? <Body muted>{charity.organizationName}{charity.einMasked ? ' · EIN ' + charity.einMasked : ''}</Body> : null}
+      <Button label="Post a need" disabled={!needs || busy} onPress={() => start(null)} />
+      <Row>
+        {([['open', 'Open'], ['draft', 'Drafts'], ['closed', 'Closed']] as const).map(([k, label]) => (
+          <View key={k} style={st.third}>
+            <Button kind={filter === k ? 'primary' : 'ghost'} label={label} onPress={() => { setFilter(k); setConfirmWithdraw(null); }} />
+          </View>
+        ))}
+      </Row>
+      {note}
+      {!needs && !msg ? <Body muted>Loading…</Body> : null}
+      {needs && !shown.length ? <Body muted>{filter === 'open' ? 'No open needs yet. Post a need to tell donors what your charity needs.' : filter === 'draft' ? 'No drafts.' : 'No closed needs.'}</Body> : null}
+      {shown.map((n) => (
+        <View key={n.id} style={st.item}>
+          <Text style={st.heading}>{n.item} × {n.quantity}</Text>
+          <Body muted>{n.vendor.name} · {needStatusLabel(n.status)}</Body>
+          <AmountText sources={[n]} open={revealed === n.id} onToggle={() => setRevealed((o) => toggleReveal(o, n.id))} style={st.amountText} />
+          <AmountReveal sources={[n]} open={revealed === n.id} style={st.sub} />
+          <Body muted>{n.description}</Body>
+          <Body muted>{'Listing ends ' + date(n.listingExpiresAt) + ' · Refund window ' + n.cancelAfterDays + ' days'}</Body>
+          <Body muted>{'Delivery: ' + (tiers.find((t) => t.id === n.shippingTier)?.label ?? 'Domestic express')}</Body>
+          {canManageNeed(n) ? (
+            confirmWithdraw === n.id ? (
+              <>
+                <Note kind="warn">{n.status === 'draft' ? 'Discard this draft?' : 'Withdraw this need? Donors will no longer see it. Gifts already made keep their own terms.'}</Note>
+                <Button kind="danger" label={n.status === 'draft' ? 'Yes, discard draft' : 'Yes, withdraw need'} busy={busy} onPress={() => { void withdraw(n); }} />
+                <Button kind="ghost" label="Keep it" disabled={busy} onPress={() => setConfirmWithdraw(null)} />
+              </>
+            ) : (
+              <>
+                <Button kind="ghost" label="Edit" disabled={busy} onPress={() => start(n)} />
+                {n.status === 'draft' && charity?.canPublish !== false ? <Button label="Publish" disabled={busy} onPress={() => { void publish(n); }} /> : null}
+                <Button kind="danger" label={n.status === 'draft' ? 'Discard draft' : 'Withdraw'} disabled={busy} onPress={() => setConfirmWithdraw(n.id)} />
+              </>
+            )
+          ) : null}
+        </View>
+      ))}
+      <Button kind="ghost" label="Refresh" disabled={busy} onPress={() => { setMsg(null); void load(); }} />
+      <Body muted>{FOOTER_LINE}</Body>
+    </Workspace>
+  );
+}
+
+const st = StyleSheet.create({
+  item: { borderTopWidth: 1, borderColor: theme.line2, paddingTop: 12, gap: 8, minWidth: 0 },
+  heading: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, flexShrink: 1 },
+  amount: { gap: 4 },
+  amountText: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 17, paddingVertical: 10 },
+  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13 },
+  half: { flexBasis: '45%', flexGrow: 1, minWidth: 0 },
+  third: { flexGrow: 1, flexBasis: 0, minWidth: 0 },
+});

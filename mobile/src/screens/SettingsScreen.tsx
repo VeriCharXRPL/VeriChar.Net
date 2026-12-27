@@ -5,13 +5,13 @@ import { sessions } from '../state/sessions.ts';
 
 /** S1: lock, sign out, switch role, manage security on the web, delete the account. Shows no tokens, hashes or coordinates. */
 export function SettingsScreen({ role, onBack, onSignOut, onDeleteAccount, onMenu }: { role: 'charity' | 'vendor'; onBack: () => void; onSignOut: () => void; onDeleteAccount?: () => void; onMenu?: () => void }) {
-  const acct = sessions.account(); const portal = sessions.portal();
+  const acct = sessions.account();
   const t = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—');
   return (
     <Workspace subtitle="Settings" onMenu={onMenu} footer={<Button label="Back" kind="ghost" onPress={onBack} />}>
       <Title>Settings</Title>
       <Body>Signed in as a {role}. Testnet only.</Body>
-      {role === 'charity' ? <Body muted>Charity sign-in until {t(portal?.expiresAt)} · VeriChar sign-in until {t(acct?.expiresAt)}</Body> : null}
+      <Body muted>VeriChar sign-in until {t(acct?.expiresAt)}</Body>
       {role === 'charity' ? <Button label={isVaultOpen() ? 'Lock now' : 'Locked'} kind="ghost" disabled={!isVaultOpen()} onPress={() => { lockVault(); onBack(); }} /> : null}
       <Button label="Manage passcode and 2-step on verichar.net" kind="ghost" onPress={() => { void Linking.openURL('https://verichar.net/account'); }} />
       <Button label="Sign out and switch role" kind="danger" onPress={onSignOut} />

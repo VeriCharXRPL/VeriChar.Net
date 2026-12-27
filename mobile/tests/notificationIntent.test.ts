@@ -66,7 +66,7 @@ test('App.tsx wires taps through the intent gate and clears them on sign-out / d
   const root = fileURLToPath(new URL('..', import.meta.url).href);
   const app = readFileSync(root + 'src/App.tsx', 'utf8');
   assert.match(app, /decideIntent\(pendingTap, \{ role, at: route\.at/);
-  assert.equal((app.match(/setPendingTap\(null\); setFocusId\(null\);/g) ?? []).length, 2, 'sign-out and account deletion forget a pending tap');
+  assert.equal((app.match(/setPendingTap\(null\); setFocusId\(null\);/g) ?? []).length, 3, 'sign-out, account deletion and expiry forget a pending tap');
   assert.doesNotMatch(app, /routeForNotification/, 'App never routes a raw tap directly');
   assert.equal(nativePushTapSource, null, 'no native listener is faked before expo-notifications is linked');
 });

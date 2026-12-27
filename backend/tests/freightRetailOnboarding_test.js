@@ -303,7 +303,8 @@ describe('migration 032 file', () => {
   const sql = fs.readFileSync(path.join(__dirname, '..', 'migrations', '032_freight_retail_onboarding.sql'), 'utf8');
   it('is numbered after 031, leaves 025 reserved, and is idempotent in form', () => {
     const files = fs.readdirSync(path.join(__dirname, '..', 'migrations')).filter((f) => f.endsWith('.sql')).sort();
-    assert.equal(files[files.length - 1], '032_freight_retail_onboarding.sql');
+    assert.ok(files.includes('032_freight_retail_onboarding.sql'));
+    assert.equal(files[files.length - 1], '033_charity_account_session_events.sql');
     assert.ok(!files.some((f) => f.startsWith('025_')));
     assert.match(sql, /ADD COLUMN IF NOT EXISTS partner_type/);
     assert.match(sql, /ltl_freight/);

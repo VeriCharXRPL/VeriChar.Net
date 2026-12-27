@@ -83,7 +83,7 @@ function needFromRow(row) {
 }
 
 function actorOf(actor) {
-  if (actor && typeof actor === 'object') return { account: actor.account, method: actor.method === 'email' ? 'email' : 'wallet' };
+  if (actor && typeof actor === 'object') return { account: actor.account, method: actor.method === 'email' ? 'email' : actor.method === 'account' ? 'account' : 'wallet' };
   return { account: actor, method: 'wallet' };
 }
 

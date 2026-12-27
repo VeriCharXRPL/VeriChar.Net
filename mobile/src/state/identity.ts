@@ -34,13 +34,13 @@ export function profileFromSecurity(
   fallbackRole: CompanionRole = 'charity',
 ): RememberedProfile {
   const role = resolveAccountRole(sec, prev?.role ?? fallbackRole);
-  const contact = sec.account.signInContact?.sentTo ?? prev?.contact ?? null;
-  const signingAddress = linkedAddress(sec) ?? prev?.signingAddress ?? null;
+  const same = prev && prev.role === role && (!prev.accountId || prev.accountId === sec.account.id) ? prev : null;
+  const contact = sec.account.signInContact?.sentTo ?? same?.contact ?? null;
   return {
     role,
     contact,
-    accountId: sec.account.id || prev?.accountId || null,
-    signingAddress,
+    accountId: sec.account.id || same?.accountId || null,
+    signingAddress: linkedAddress(sec),
   };
 }
 
@@ -87,7 +87,6 @@ export async function clearRememberedProfile(store: ProfileStorage): Promise<voi
 }
 
 /** Decide where a signed-in user should land once VeriChar account sign-in is complete. */
-export function workspaceRouteFor(role: CompanionRole, hasCharityPortal: boolean): 'charity-queue' | 'charity-signin' | 'vendor-orders' {
-  if (role === 'vendor') return 'vendor-orders';
-  return hasCharityPortal ? 'charity-queue' : 'charity-signin';
+export function workspaceRouteFor(role: CompanionRole): 'charity-queue' | 'vendor-orders' {
+  return role === 'vendor' ? 'vendor-orders' : 'charity-queue';
 }
