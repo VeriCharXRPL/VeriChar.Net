@@ -35,7 +35,7 @@ test('Item 4: toNativeXamanSignUrl converts allowlisted https URLs to xumm:// an
   assert.deepEqual(opened, [SIGN_NATIVE, SIGN_HTTPS]);
 });
 
-test('Item 2: tryCancel checks payload status before cancelling (signed finishes; resolved stays pending; unresolved cancels)', async () => {
+test('Item 2: tryCancel checks payload status before cancelling (signed finishes; all other results cancel)', async () => {
   const make = (finishAnswer: { pending: true; payloadResolved?: boolean } | { pending: false; linked: true } | Error) => {
     let stored: PendingRequest | null = {
       kind: 'link', requestId: UUID_A, requestSecret: SECRET,
@@ -59,20 +59,20 @@ test('Item 2: tryCancel checks payload status before cancelling (signed finishes
   assert.equal((await signed.s.tryCancel()).state, 'done');
   assert.equal(signed.stored, null);
 
-  // Resolved in Xaman (waiting for hex/ledger) -> tryCancel keeps waiting and does NOT wipe pending!
+  // Resolved in Xaman (waiting for hex/ledger): an explicit Cancel still clears the local request.
   const resolved = make({ pending: true, payloadResolved: true });
-  assert.equal((await resolved.s.tryCancel()).state, 'pending');
-  assert.equal(resolved.stored?.requestId, UUID_A);
+  assert.equal((await resolved.s.tryCancel()).state, 'cancelled');
+  assert.equal(resolved.stored, null);
 
   // Unresolved -> tryCancel clears and returns cancelled
   const unresolved = make({ pending: true, payloadResolved: false });
   assert.equal((await unresolved.s.tryCancel()).state, 'cancelled');
   assert.equal(unresolved.stored, null);
 
-  // Network error -> tryCancel does NOT wipe a potentially signed request
+  // Network error: an explicit Cancel still clears the local request so the person can start again.
   const offline = make(new TypeError('offline'));
-  assert.equal((await offline.s.tryCancel()).state, 'error');
-  assert.equal(offline.stored?.requestId, UUID_A);
+  assert.equal((await offline.s.tryCancel()).state, 'cancelled');
+  assert.equal(offline.stored, null);
 });
 
 test('Item 6: finishDonorGift & finish never treat declined/expired/waiting_for_ledger as done, and only pass boolean payloadResolved', async () => {

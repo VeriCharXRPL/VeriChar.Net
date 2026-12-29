@@ -556,6 +556,11 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
 
   const onXamanOutcome = useCallback(async (o: Outcome) => {
     if (o.state === 'none' || o.state === 'foreign_link') return;
+    if (o.state === 'pending' || o.state === 'busy' || o.state === 'step_up') {
+      let remaining: PendingRequest | null = null;
+      try { remaining = await xamanSession.load(); } catch { remaining = null; }
+      if (!remaining) return;
+    }
     if (o.state === 'pending' || o.state === 'busy') { setSheetStatus(outcomeCopy(o)); return; }
     if (o.state === 'done') {
       const r = o.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
@@ -661,13 +666,20 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
         }}
         onCheck={() => { setChecking(true); void xamanSession.resolvePending('manual').then((o) => onXamanOutcome(o)).finally(() => setChecking(false)); }}
         onCancel={() => {
-          if (cancellingRef.current) return;
+          if (cancellingRef.current) { void xamanSession.tryCancel().catch(() => undefined); return; }
           cancellingRef.current = true;
           setChecking(true);
           void xamanSession.tryCancel()
             .then((o) => {
-              if (o.state === 'cancelled') { setSheet(null); setSheetStatus(null); return; }
-              return onXamanOutcome(o);
+              if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') return onXamanOutcome(o);
+              setSheet(null); setSheetStatus(null);
+              setMsg({ kind: 'warn', text: 'Sign-in was cancelled. You can start again.' });
+              return undefined;
+            })
+            .catch(async () => {
+              try { await xamanSession.cancel(); } catch { /* close the sheet regardless */ }
+              setSheet(null); setSheetStatus(null);
+              setMsg({ kind: 'warn', text: 'Sign-in was cancelled. You can start again.' });
             })
             .finally(() => { cancellingRef.current = false; setChecking(false); });
         }}

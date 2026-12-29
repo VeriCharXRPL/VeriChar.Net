@@ -104,8 +104,10 @@ describe('donor page (donate.html): Plan v8 giving copy and Xaman Testnet flow',
 
   it('moves on by itself after the Xaman signature (status socket on wss://xumm.app only), keeping the manual button', () => {
     assert.match(script, /function watchXaman\(p\)/);
-    assert.match(script, /\/\^wss:\\\/\\\/xumm\\\.app\\\/\/\.test\(url\)/);
-    assert.match(script, /typeof m\.signed === 'boolean'\) \{ ws\.close\(\); if \(document\.body\.contains\(\$\('#finishBtn'\)\)\) finish\(p, \{ attempts: 6 \}\)/);
+    assert.ok(html.includes('<script src="/assets/verichar-xaman-watch.js" integrity="' + sri('assets/verichar-xaman-watch.js') + '">'));
+    assert.ok(read('assets/verichar-xaman-watch.js').includes("/^wss:\\/\\/xumm\\.app\\//.test(url)"));
+    assert.match(script, /window\.VeriCharXamanWatch\(url,/);
+    assert.ok(script.includes("if (typeof m.signed === 'boolean') { w.close(); if (active()) finish(p, { attempts: 6 }); }"));
     assert.match(script, /id="finishBtn">I’ve signed, continue/);
     assert.match(read('render.yaml'), /connect-src [^\n]*wss:\/\/xumm\.app/, 'the site CSP allows the read-only status socket');
   });

@@ -80,6 +80,17 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
   }, [session]);
 
   const onOutcome = useCallback(async (o: Outcome) => {
+    const currentWaiter = waiter.current;
+    // A status response that arrives after the person dismissed the request must not reopen it
+    // or change a request they started afterwards.
+    if (o.state === 'pending' || o.state === 'busy' || o.state === 'step_up' || (o.state === 'error' && !o.cleared)) {
+      let remaining: PendingRequest | null = null;
+      try { remaining = await session.load(); } catch { remaining = null; }
+      if (!remaining || waiter.current !== currentWaiter) {
+        if (!remaining && currentWaiter && waiter.current === currentWaiter && o.state === 'error') finishWith(o);
+        return;
+      }
+    }
     if (!waiter.current) {
       if (o.state === 'none' || o.state === 'foreign_link') return;
       if (o.state === 'pending' || o.state === 'step_up' || o.state === 'busy' || o.state === 'error') {
@@ -155,11 +166,25 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
         }}
         onCheck={() => { setChecking(true); void session.resolvePending('manual').then((o) => onOutcome(o)).finally(() => setChecking(false)); }}
         onCancel={() => {
-          if (cancellingRef.current) return;
+          const second = cancellingRef.current;
+          const current = waiter.current;
+          if (second) {
+            // A second Cancel or Back press forces the pending check to end.
+            void session.tryCancel().catch(() => undefined);
+            return;
+          }
           cancellingRef.current = true;
           setChecking(true);
           void session.tryCancel()
-            .then((o) => (o.state === 'cancelled' ? finishWith({ state: 'cancelled' }) : onOutcome(o)))
+            .then(async (o) => {
+              if (waiter.current !== current) return;
+              if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') await onOutcome(o);
+              else finishWith({ state: 'cancelled' });
+            })
+            .catch(async () => {
+              try { await session.cancel(); } catch { /* close the sheet regardless */ }
+              if (waiter.current === current) finishWith({ state: 'cancelled' });
+            })
             .finally(() => { cancellingRef.current = false; setChecking(false); });
         }}
       />

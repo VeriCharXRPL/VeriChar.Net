@@ -18,6 +18,45 @@ const BRIANNE_ADDR = 'r4GSgeMUoFkmVad7UZJFTXm61V2WJpi86y';
 const OTHER_UUID = '00000000-0000-4000-8000-000000000000';
 
 describe('Xaman audit fixes regression suite (Items 1, 4, 5)', () => {
+  it('memo order and format: only [VeriChar challenge, xaman-signin without MemoFormat] is accepted', async () => {
+    const keypairs = require(require.resolve('ripple-keypairs', { paths: [require.resolve('xrpl')] }));
+    const mobileKit = require('../../mobile/src/crypto/shared/releaseKit.js');
+    const kit = require('../src/releaseKit');
+    const h = (s) => Buffer.from(s, 'utf8').toString('hex').toUpperCase();
+    const realHex = fs.readFileSync(path.join(__dirname, 'fixtures', 'xaman-signin-brianne-2memo.hex'), 'utf8').trim();
+    const real = xrpl.decode(realHex);
+    assert.deepEqual(real.Memos.map((m) => Buffer.from(m.Memo.MemoType, 'hex').toString('utf8')), ['verichar/account-link', 'xaman-signin']);
+    assert.equal('MemoFormat' in real.Memos[1].Memo, false);
+    const realMessage = Buffer.from(real.Memos[0].Memo.MemoData, 'hex').toString('utf8');
+    const realOpts = { message: realMessage, address: BRIANNE_ADDR, payloadUuid: BRIANNE_UUID };
+    assert.equal(verifySignedMemoBlob(realHex, realOpts).valid, true);
+    for (const lib of [kit, mobileKit]) assert.equal((await lib.verifySignInMemoBlob(realHex, realOpts)).valid, true);
+
+    const wallet = xrpl.Wallet.generate();
+    const message = 'VeriChar release key statement';
+    const first = { ...real.Memos[0].Memo, MemoData: h(message) };
+    const second = { ...real.Memos[1].Memo };
+    const sign = (memos) => {
+      const tx = { Account: wallet.classicAddress, SigningPubKey: wallet.publicKey, Memos: memos.map((Memo) => ({ Memo })) };
+      return xrpl.encode({ ...tx, TxnSignature: keypairs.sign(xrpl.encodeForSigning(tx), wallet.privateKey) });
+    };
+    const cases = [
+      ['original order', [first, second], true],
+      ['single memo', [first], true],
+      ['reversed', [second, first], false],
+      ['formatted second memo', [first, { ...second, MemoFormat: h('text/plain') }], false],
+      ['empty MemoFormat', [first, { ...second, MemoFormat: '' }], false],
+      ['wrong UUID', [first, { ...second, MemoData: h(OTHER_UUID) }], false],
+    ];
+    for (const [name, memos, valid] of cases) {
+      const blob = sign(memos);
+      const opts = { message, address: wallet.classicAddress, payloadUuid: BRIANNE_UUID };
+      assert.equal(verifySignedMemoBlob(blob, opts).valid, valid, name + ' (server)');
+      assert.equal((await kit.verifySignInMemoBlob(blob, opts)).valid, valid, name + ' (releaseKit)');
+      assert.equal((await mobileKit.verifySignInMemoBlob(blob, opts)).valid, valid, name + ' (mobile releaseKit)');
+    }
+  });
+
   it('Item 1: real Xaman 2-memo SignIn fixture (2500693e) passes ONLY when bound to exact payloadUuid', async () => {
     const hex = fs.readFileSync(path.join(__dirname, 'fixtures', 'xaman-signin-brianne-2memo.hex'), 'utf8').trim();
     const tx = xrpl.decode(hex);

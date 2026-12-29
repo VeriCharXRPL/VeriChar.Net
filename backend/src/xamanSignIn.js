@@ -266,19 +266,12 @@ function verifySignedMemoBlob(blob, { message, address, payloadUuid } = {}) {
   const memos = Array.isArray(tx.Memos) ? tx.Memos : [];
   if (memos.length < 1 || memos.length > 2 || memos.some((m) => !m || !m.Memo)) return invalid('challenge_mismatch');
   const expectedData = hex(message);
-  let matchedMessage = false;
-  let matchedXamanMemo = false;
-  for (const entry of memos) {
-    const data = String(entry.Memo.MemoData || '').toUpperCase();
-    if (!matchedMessage && data === expectedData) {
-      matchedMessage = true;
-    } else if (!matchedXamanMemo && isXamanSignInMemo(entry.Memo, payloadUuid)) {
-      matchedXamanMemo = true;
-    } else {
-      return invalid('challenge_mismatch');
-    }
+  // Xaman appends its memo after VeriChar's: [VeriChar challenge, xaman-signin], with no MemoFormat on Xaman's memo.
+  if (String(memos[0].Memo.MemoData || '').toUpperCase() !== expectedData) return invalid('challenge_mismatch');
+  if (memos.length === 2) {
+    const extra = memos[1].Memo;
+    if (Object.prototype.hasOwnProperty.call(extra, 'MemoFormat') || !isXamanSignInMemo(extra, payloadUuid)) return invalid('challenge_mismatch');
   }
-  if (!matchedMessage) return invalid('challenge_mismatch');
 
   return {
     valid: true,

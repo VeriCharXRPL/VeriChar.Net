@@ -858,8 +858,9 @@ details.vc-flat > summary{display:none}
 
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-NNgBVEs0yLTIrhnb9JyqZc2nqs1G+fjKFYxMLyjpAXzeufLmDaN0iEQmfpxVc1ix"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-gdG8d5uglpi4HuqUoHBFfppLvQo4MJlb64Hin6hVTIWb6FrOLffH/K0W6jiGQzII"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
+<script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -1299,15 +1300,27 @@ details.vc-flat > summary{display:none}
     $('#keyDone').addEventListener('click', () => finishKey(k, { attempts: 3 }));
     if (keyWs) { try { keyWs.close(); } catch (e) { /* closed */ } keyWs = null; }
     const url = k.xaman && k.xaman.websocketUrl;
-    if (url && /^wss:\/\/xumm\.app\//.test(url) && typeof WebSocket !== 'undefined') {
-      try {
-        const ws = new WebSocket(url); keyWs = ws;
-        ws.onmessage = (ev) => { let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; } if (!m || typeof m !== 'object') return; if (m.expired === true) finishKey(k, { attempts: 2 }); if (typeof m.signed === 'boolean') { ws.close(); finishKey(k, { attempts: 4 }); } };
-      } catch (e) { /* the button still works */ }
-    }
+    const keyButton = $('#keyDone');
+    let keyWatchDone = false;
+    const finishWatchedKey = async (attempts, auto) => {
+      await finishKey(k, { attempts, auto });
+      let current = null;
+      try { current = JSON.parse(sessionStorage.getItem(KEY_SIGN) || 'null'); } catch (e) { /* keep waiting for the button */ }
+      if (!current || current.requestId !== k.requestId) { keyWatchDone = true; return false; }
+      return true;
+    };
+    keyWs = window.VeriCharXamanWatch(url, {
+      active: () => !keyWatchDone && Boolean(keyButton && document.body.contains(keyButton) && $('#keyDone') === keyButton),
+      poll: () => finishWatchedKey(1, true),
+      message: (m, w) => {
+        if (m.expired === true) finishWatchedKey(2, true);
+        if (typeof m.signed === 'boolean') { w.close(); finishKey(k, { attempts: 4 }); }
+      },
+    });
   }
+  let proofWatch = null;
   let finishingKey = false;
-  async function finishKey(k, { attempts = 1 } = {}) {
+  async function finishKey(k, { attempts = 1, auto = false } = {}) {
     if (finishingKey) return undefined;
     finishingKey = true;
     const say = (kind, t) => showMsg($('#keyMsg') || $('#keyStatus'), kind, t);
@@ -1316,7 +1329,8 @@ details.vc-flat > summary{display:none}
       r = await api(`/v1/custody/release-key-requests/${k.requestId}/finish`, { method: 'POST', body: k.requestSecret ? { requestSecret: k.requestSecret } : {} });
     } finally { finishingKey = false; }
     if (r.status === 202) {
-      if (attempts > 1) return setTimeout(() => finishKey(k, { attempts: attempts - 1 }), 2500);
+      if (attempts > 1) return setTimeout(() => finishKey(k, { attempts: attempts - 1, auto }), 2500);
+      if (auto) return undefined;
       return say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
     }
     if (!r.ok) { if ([403, 409, 410].includes(r.status)) sessionStorage.removeItem(KEY_SIGN); return say('err', errorText(r.body, r.status)); }
@@ -1958,16 +1972,21 @@ details.vc-flat > summary{display:none}
     if ($('#dlDetails')) $('#dlDetails').addEventListener('click', () => saveFile(`verichar-delivery-details-${p.needId.slice(0, 8)}.json`, p.details));
     if ($('#finishX')) $('#finishX').addEventListener('click', () => finish(false));
     $('#finishM').addEventListener('click', () => finish(true));
-    if (p.xaman && p.xaman.websocketUrl && /^wss:\/\/xumm\.app\//.test(p.xaman.websocketUrl) && typeof WebSocket !== 'undefined') {
-      try {
-        const pws = new WebSocket(p.xaman.websocketUrl);
-        pws.onmessage = (ev) => {
-          let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; }
-          if (!m || typeof m !== 'object') return;
-          if (m.expired === true && document.body.contains(box)) finish(false, { auto: true, attempts: 2 });
-          if (typeof m.signed === 'boolean') { pws.close(); if (document.body.contains(box)) finish(false, { auto: true, attempts: 4 }); }
-        };
-      } catch (e) { /* the continue button still works */ }
+    if (proofWatch) { proofWatch.close(); proofWatch = null; }
+    if (p.xaman) {
+      const proofButton = $('#finishX');
+      const active = () => {
+        const current = readSign();
+        return Boolean(document.body.contains(box) && proofButton && box.contains(proofButton) && current && current.requestId === p.requestId);
+      };
+      proofWatch = window.VeriCharXamanWatch(p.xaman.websocketUrl, {
+        active,
+        poll: () => finish(false, { auto: true, attempts: 1 }),
+        message: (m, w) => {
+          if (m.expired === true) finish(false, { auto: true, attempts: 2 });
+          if (typeof m.signed === 'boolean') { w.close(); finish(false, { auto: true, attempts: 4 }); }
+        },
+      });
     }
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }

@@ -197,7 +197,13 @@ const ANDROID_ORIGIN_RE = /^android:apk-key-hash:[A-Za-z0-9_-]{43}$/;
 const TESTNET_PREVIEW_ANDROID_ORIGIN = 'android:apk-key-hash:GyyYjfDmFtHU8ZH8CXQnu-DAA5xyJnKoLXPN5HXssvw';
 
 function previewAndroidAllowed(env = process.env) {
-  return env.NETWORK === 'testnet';
+  const { NETWORK, resolveNetwork } = require('./config');
+  if (NETWORK !== 'testnet') return false;
+  try {
+    return resolveNetwork(env).name === 'testnet';
+  } catch {
+    return false; // Mainnet without its enable flag, or an unknown network
+  }
 }
 function normalizeConfig({ rpId, origins, androidOrigins = [], allowLocalhost = false, rpName = 'VeriChar' } = {}) {
   if (typeof rpId !== 'string' || !/^[a-z0-9.-]{1,253}$/.test(rpId) || rpId.startsWith('.') || rpId.endsWith('.')) fail('webauthn_misconfigured');
@@ -324,5 +330,5 @@ function verifyAssertion(credential, { challengeHash, config, stored }) {
 module.exports = {
   ALG_ES256, ALG_RS256, SUPPORTED_ALGS, TRANSPORTS, WebAuthnError,
   decodeCbor, coseToPublicKey, storedPublicKey, parseAuthData, normalizeConfig, verifyRegistration, verifyAssertion,
-  fromB64u, b64u, sha256, checkClientData, TESTNET_PREVIEW_ANDROID_ORIGIN,
+  fromB64u, b64u, sha256, checkClientData, TESTNET_PREVIEW_ANDROID_ORIGIN, previewAndroidAllowed,
 };

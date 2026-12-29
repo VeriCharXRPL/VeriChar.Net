@@ -474,8 +474,9 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
 <!-- QR codes for charity pages are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-NNgBVEs0yLTIrhnb9JyqZc2nqs1G+fjKFYxMLyjpAXzeufLmDaN0iEQmfpxVc1ix"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-gdG8d5uglpi4HuqUoHBFfppLvQo4MJlb64Hin6hVTIWb6FrOLffH/K0W6jiGQzII"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
+<script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
 <script id="vc-donate">
 (function () {
   'use strict';
@@ -835,6 +836,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   // when the gift was signed, so the donor does not have to come back and tap anything. The
   // ledger is still the only source of truth: finish() asks VeriChar to read it.
   let xamanWs = null;
+  let refundWatch = null;
   let xamanPoll = null;
   let xamanVisHandler = null;
   function stopXamanWatch() {
@@ -848,30 +850,19 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
       if (!document.hidden && document.body.contains($('#finishBtn'))) finish(p, { attempts: 2 });
     };
     document.addEventListener('visibilitychange', xamanVisHandler);
-    const startFallbackPoll = () => {
-      if (xamanPoll || !document.body.contains($('#finishBtn'))) return;
-      let ticks = 0;
-      xamanPoll = setInterval(() => {
-        if (!document.body.contains($('#finishBtn')) || ticks >= 24) { clearInterval(xamanPoll); xamanPoll = null; return; }
-        if (!document.hidden) { ticks += 1; finish(p, { attempts: 1 }); }
-      }, 5000);
-    };
     const url = p.xaman && p.xaman.websocketUrl;
-    if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') { startFallbackPoll(); return; }
-    let ws;
-    try { ws = new WebSocket(url); } catch (e) { startFallbackPoll(); return; }
-    xamanWs = ws;
-    ws.onmessage = (ev) => {
-      let m = null;
-      try { m = JSON.parse(ev.data); } catch (e) { return; }
-      if (!m || typeof m !== 'object') return;
-      if (m.opened === true) showMsg($('#finishMsg') || $('#giveMsg'), 'warn', 'Opened in Xaman. Check the amount, the vendor, and the gift tag, then slide to sign.');
-      // Xaman expiry is open/scan before, not resolve before. Ask the server, and keep the socket open for a later signature.
-      if (m.expired === true && document.body.contains($('#finishBtn'))) finish(p, { attempts: 2 });
-      if (typeof m.signed === 'boolean') { ws.close(); if (document.body.contains($('#finishBtn'))) finish(p, { attempts: 6 }); }
-    };
-    ws.onerror = () => { startFallbackPoll(); };
-    ws.onclose = () => { if (xamanWs === ws) { xamanWs = null; startFallbackPoll(); } };
+    const button = $('#finishBtn');
+    const active = () => Boolean(button && document.body.contains(button) && $('#finishBtn') === button);
+    xamanWs = window.VeriCharXamanWatch(url, {
+      active,
+      poll: () => finish(p, { attempts: 1 }),
+      message: (m, w) => {
+        if (m.opened === true) showMsg($('#finishMsg') || $('#giveMsg'), 'warn', 'Opened in Xaman. Check the amount, the vendor, and the gift tag, then slide to sign.');
+        // Xaman expiry is open/scan before, not resolve before. Ask the server, and keep the socket open for a later signature.
+        if (m.expired === true && active()) finish(p, { attempts: 2 });
+        if (typeof m.signed === 'boolean') { w.close(); if (active()) finish(p, { attempts: 6 }); }
+      },
+    });
   }
 
   // ---------------------------------------------------------------- charity page
@@ -1070,17 +1061,28 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
       <p class="note">After you sign, refresh “My gifts” in a minute to see it returned.</p>`;
     const refreshBtn = box.querySelector('[data-refund-refresh]');
     if (refreshBtn) refreshBtn.addEventListener('click', () => { if (mineCsvAccount || $('#mineAcct').value.trim()) loadMine(mineCsvAccount || $('#mineAcct').value.trim()); });
+    if (refundWatch) { refundWatch.close(); refundWatch = null; }
     const wsUrl = r.body.xaman && r.body.xaman.websocketUrl;
-    if (wsUrl && /^wss:\/\/xumm\.app\//.test(wsUrl) && typeof WebSocket !== 'undefined') {
-      try {
-        const rws = new WebSocket(wsUrl);
-        rws.onmessage = (ev) => {
-          let m = null; try { m = JSON.parse(ev.data); } catch (err) { return; }
-          if (m && m.signed === true) { rws.close(); setTimeout(() => { if ($('#mineAcct').value.trim()) loadMine($('#mineAcct').value.trim()); }, 4000); }
-          if (m && m.signed === false) { rws.close(); showMsg(box, 'warn', 'The request was declined in Xaman. You can try again.'); }
-        };
-      } catch (err) { /* manual refresh button still works */ }
-    }
+    const refundAccount = mineCsvAccount || $('#mineAcct').value.trim();
+    refundWatch = window.VeriCharXamanWatch(wsUrl, {
+      active: () => document.body.contains(box) && box.contains(refreshBtn),
+      // Read quietly while unsigned so the QR code stays on screen; redraw only when the gift changes.
+      poll: async (w) => {
+        if (!refundAccount || !CLASSIC_RE.test(refundAccount)) return true;
+        const list = await api('/v1/donor/gifts?account=' + encodeURIComponent(refundAccount));
+        if (!list.ok) return true;
+        const now = (list.body.gifts || []).find((item) => item.escrow && item.escrow.id === g.escrow.id);
+        if (!now || now.escrow.status !== g.escrow.status) {
+          w.close();
+          if (document.body.contains(box)) await loadMine(refundAccount);
+        }
+        return true;
+      },
+      message: (m, w) => {
+        if (m.signed === true) { w.close(); setTimeout(() => { const account = mineCsvAccount || $('#mineAcct').value.trim(); if (account) loadMine(account); }, 4000); }
+        if (m.signed === false) { w.close(); showMsg(box, 'warn', 'The request was declined in Xaman. You can try again.'); }
+      },
+    });
   });
 
   // ---------------------------------------------------------------- boot

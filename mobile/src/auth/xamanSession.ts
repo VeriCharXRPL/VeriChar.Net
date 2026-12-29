@@ -33,6 +33,7 @@ export const POLL_MS = 2_500;
 export const POLL_BACKOFF_MS = [2_000, 2_500, 3_000, 4_000, 5_000, 7_000, 10_000] as const;
 export const POLL_WINDOW_MS = 300_000;
 export const NOT_INSTALLED_MS = 1_500;
+export const CANCEL_CHECK_MS = 5_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REJECTED = new Set(['xaman_rejected', 'signature_rejected', 'signature_declined', 'signature_invalid', 'wallet_proof_failed']);
 const EXPIRED = new Set(['signature_expired', 'signature_request_expired', 'xaman_expired', 'challenge_expired']);
@@ -40,6 +41,10 @@ const EXPIRED = new Set(['signature_expired', 'signature_request_expired', 'xama
 export function createXamanSession(deps: XamanDeps) {
   const now = deps.now ?? Date.now;
   const inflight = new Map<string, Promise<Outcome>>();
+  // Requests the person dismissed. A late status response must not touch a newer request
+  // or bring the dismissed sheet back.
+  const dismissed = new Set<string>();
+  let cancelling: { promise: Promise<Outcome | { state: 'cancelled' }>; force: () => void } | null = null;
 
   async function openXamanUrl(signUrl: string): Promise<void> {
     const safe = assertSafeXamanSignUrl(signUrl);
@@ -56,8 +61,14 @@ export function createXamanSession(deps: XamanDeps) {
     if (!UUID.test(rec.requestId) || !/^[0-9a-f]{64}$/.test(rec.requestSecret)) throw new Error('bad_request_record');
     if (!signUrl) throw new ApiError(503, 'xaman_busy');
     assertSafeXamanSignUrl(signUrl);
+    dismissed.delete(rec.requestId);
     await deps.save(rec);
     await openXamanUrl(signUrl);
+  }
+
+  async function clearResolved(rec: PendingRequest): Promise<void> {
+    if (dismissed.has(rec.requestId)) return;
+    await deps.clear();
   }
 
   async function run(rec: PendingRequest): Promise<Outcome> {
@@ -66,13 +77,13 @@ export function createXamanSession(deps: XamanDeps) {
     try {
       const out = await deps.finish(rec);
       if (out.pending) return { state: 'pending', ...(typeof out.payloadResolved === 'boolean' ? { payloadResolved: out.payloadResolved } : {}) };
-      await deps.clear();
+      await clearResolved(rec);
       return { state: 'done', result: out };
     } catch (e) {
       if (!(e instanceof ApiError)) return { state: 'error', code: 'network' };
       if (e.isStepUpRequired) return { state: 'step_up' }; // keep the record: retry the SAME finish after step-up
       if (e.status === 202) return { state: 'pending' };
-      if (e.code === 'signature_request_used' || e.code === 'xaman_request_used') { await deps.clear(); return { state: 'done', result: { alreadyUsed: true } }; }
+      if (e.code === 'signature_request_used' || e.code === 'xaman_request_used') { await clearResolved(rec); return { state: 'done', result: { alreadyUsed: true } }; }
       // 401 is a missing or ended VeriChar session, not a Xaman decline. Keep the request.
       if (e.status === 401 && !REJECTED.has(e.code)) return { state: 'error', code: e.code };
       if (REJECTED.has(e.code)) {
@@ -84,26 +95,26 @@ export function createXamanSession(deps: XamanDeps) {
             try {
               const again = await deps.finish(rec);
               if (again.pending) return { state: 'pending', ...(typeof again.payloadResolved === 'boolean' ? { payloadResolved: again.payloadResolved } : {}) };
-              await deps.clear();
+              await clearResolved(rec);
               return { state: 'done', result: again };
             } catch (retryErr) {
               if (!(retryErr instanceof ApiError)) return { state: 'error', code: 'network' };
               if (retryErr.status === 202) return { state: 'pending' };
               if (retryErr.isStepUpRequired) return { state: 'step_up' };
               if (REJECTED.has(retryErr.code)) continue;
-              if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await deps.clear(); return { state: 'expired', code: retryErr.code }; }
+              if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await clearResolved(rec); return { state: 'expired', code: retryErr.code }; }
               if (retryErr.status === 401 && !REJECTED.has(retryErr.code)) return { state: 'error', code: retryErr.code };
               return { state: 'error', code: retryErr.code };
             }
           }
         }
-        await deps.clear();
+        await clearResolved(rec);
         return { state: 'rejected', code: e.code };
       }
-      if (EXPIRED.has(e.code) || e.status === 410) { await deps.clear(); return { state: 'expired', code: e.code }; }
+      if (EXPIRED.has(e.code) || e.status === 410) { await clearResolved(rec); return { state: 'expired', code: e.code }; }
       if (e.status === 429 || e.code === 'xaman_unavailable') return { state: 'busy', code: e.code };
       if (e.status >= 400 && e.status < 500) {
-        await deps.clear();
+        await clearResolved(rec);
         return { state: 'error', code: e.code, cleared: true };
       }
       return { state: 'error', code: e.code };
@@ -118,10 +129,11 @@ export function createXamanSession(deps: XamanDeps) {
       if (!hint || !rec || hint.kind !== rec.kind || hint.requestId !== rec.requestId.toLowerCase()) return { state: 'foreign_link' };
     }
     if (!rec) return { state: 'none' };
+    if (dismissed.has(rec.requestId)) return { state: 'none' };
     const key = rec.requestId;
     const existing = inflight.get(key);
     if (existing) return existing;
-    const p = run(rec).finally(() => inflight.delete(key));
+    const p = run(rec).then((o): Outcome => (dismissed.has(key) ? { state: 'none' } : o)).finally(() => inflight.delete(key));
     inflight.set(key, p);
     return p;
   }
@@ -151,25 +163,82 @@ export function createXamanSession(deps: XamanDeps) {
   /**
    * Check payload status on the server before cancelling on ANY close/cancel path
    * (Cancel button, Android back / Modal.onRequestClose). If Xaman already signed,
-   * finish the flow instead of discarding the signature; only report cancelled when
-   * Xaman has not resolved the payload (or no request is pending).
+   * finish the flow instead of discarding the signature. Otherwise always clear the
+   * pending request so the sheet closes and the person can start again.
+   * Pressing Cancel or Back again while the check is running dismisses it immediately.
    */
-  async function tryCancel(): Promise<Outcome | { state: 'cancelled' }> {
-    const rec = await deps.load();
-    if (!rec) return { state: 'cancelled' };
-    const o = await resolvePending('cancel');
-    if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired' || o.state === 'step_up') return o;
-    if (o.state === 'pending' && o.payloadResolved === true) return o;
-    if (o.state === 'error' && o.cleared) return o;
-    if (o.state === 'busy' || o.state === 'error') return o;
-    await deps.clear();
-    return { state: 'cancelled' };
+  function tryCancel(): Promise<Outcome | { state: 'cancelled' }> {
+    if (cancelling) {
+      cancelling.force();
+      return cancelling.promise;
+    }
+    let force!: () => void;
+    const forced = new Promise<'forced'>((resolve) => { force = () => resolve('forced'); });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<'forced'>((resolve) => { timer = setTimeout(() => resolve('forced'), CANCEL_CHECK_MS); });
+
+    const promise = (async (): Promise<Outcome | { state: 'cancelled' }> => {
+      let rec: PendingRequest | null = null;
+      let o: Outcome | 'forced' = { state: 'none' };
+      try {
+        const check = (async (): Promise<Outcome | 'forced'> => {
+          try { rec = await deps.load(); } catch { rec = null; }
+          if (!rec) return { state: 'none' };
+          return resolvePending('cancel');
+        })();
+        o = await Promise.race([check.catch((): Outcome => ({ state: 'error', code: 'network' })), forced, timeout]);
+      } catch {
+        o = { state: 'error', code: 'network' };
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+      const id = (rec as PendingRequest | null)?.requestId;
+      if (o !== 'forced' && (o.state === 'done' || o.state === 'rejected' || o.state === 'expired')) {
+        // The request already finished. Make sure no copy remains for the next app start.
+        if (id) {
+          try {
+            const left = await deps.load();
+            if (left && left.requestId === id) await deps.clear();
+          } catch { /* the UI still closes */ }
+        }
+        return o;
+      }
+      if (id) dismissed.add(id);
+      let remove = true;
+      try {
+        const current = await deps.load();
+        if (current && id && current.requestId !== id) remove = false;
+      } catch { /* try to clear the unreadable record */ }
+      if (remove) {
+        try {
+          await deps.clear();
+        } catch {
+          try { await deps.clear(); } catch {
+            // Keep this request dismissed in memory; callers still close the sheet.
+          }
+        }
+      }
+      return { state: 'cancelled' };
+    })();
+    cancelling = { promise, force };
+    void promise.finally(() => { if (cancelling?.promise === promise) cancelling = null; });
+    return promise;
   }
 
   async function cancel(): Promise<void> { await deps.clear(); }
   const secondsLeft = (rec: PendingRequest) => Math.max(0, Math.floor((Date.parse(rec.expiresAt) - now()) / 1000));
 
-  return { start, resolvePending, reopen, tryCancel, cancel, secondsLeft, load: deps.load };
+  async function load(): Promise<PendingRequest | null> {
+    const rec = await deps.load();
+    if (rec && dismissed.has(rec.requestId)) {
+      // A transient delete failure: do not restore a request the person already dismissed.
+      try { await deps.clear(); } catch { /* still dismissed */ }
+      return null;
+    }
+    return rec;
+  }
+
+  return { start, resolvePending, reopen, tryCancel, cancel, secondsLeft, load };
 }
 export type XamanSession = ReturnType<typeof createXamanSession>;
 

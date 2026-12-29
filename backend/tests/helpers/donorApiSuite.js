@@ -598,6 +598,130 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal(xaman.last().body.custom_meta.blob.verichar.kind, 'donor_escrow_cancel');
   });
 
+  it('Xaman two-memo release keys: register, GET /v1/donor/needs, and verifyPartyKeys with the stored payload UUID', async () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const keypairs = require(require.resolve('ripple-keypairs', { paths: [require.resolve('xrpl')] }));
+    const { verifySignedMemoBlob } = require('../../src/xamanSignIn');
+    const mobileKit = require('../../../mobile/src/crypto/shared/releaseKit.js');
+    const realHex = fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'xaman-signin-brianne-2memo.hex'), 'utf8').trim();
+    const real = xrpl.decode(realHex);
+    const realUuid = Buffer.from(real.Memos[1].Memo.MemoData, 'hex').toString('utf8');
+    const h = (s) => Buffer.from(s, 'utf8').toString('hex').toUpperCase();
+    walletToken = await newWalletSession();
+    const listed = async (need) => (await call('GET', '/v1/donor/needs')).body.needs.find((n) => n.id === need.id);
+    const verifyBoth = async (need, row) => {
+      for (const lib of [kitLib, mobileKit]) {
+        await lib.verifyPartyKeys(row.releaseKeys, { need: { id: need.id, vendorAddress: row.vendor.address }, network: 'testnet' });
+      }
+    };
+    const addCharity = async (need) => {
+      const c = await call('POST', `/v1/custody/needs/${need.id}/release-keys`, { body: keyBody(need.id, 'charity', charityKey, charity) });
+      assert.equal(c.status, 201, JSON.stringify(c.body));
+      assert.equal(c.body.key.payloadUuid, undefined);
+    };
+    const startVendor = async (need) => {
+      const pair = await kitLib.generatePartyKeyPair();
+      const start = await call('POST', `/v1/custody/needs/${need.id}/release-keys`, {
+        body: { role: 'vendor', publicKeyJwk: pair.publicKeyJwk, keyProtection: 'zk_vault', via: 'xaman' },
+      });
+      assert.equal(start.status, 201, JSON.stringify(start.body));
+      const payload = xaman.payloads.get(xaman.last().uuid);
+      return { pair, start, payload, finish: (body = {}) => call('POST', `/v1/custody/release-key-requests/${start.body.requestId}/finish`, { body: { requestSecret: start.body.requestSecret, ...body } }) };
+    };
+    const signed = (wallet, memos) => {
+      const tx = { Account: wallet.classicAddress, SigningPubKey: wallet.publicKey, Memos: memos.map((Memo) => ({ Memo })) };
+      return xrpl.encode({ ...tx, TxnSignature: keypairs.sign(xrpl.encodeForSigning(tx), wallet.privateKey) });
+    };
+    const setSigned = (payload, hex, account) => {
+      Object.assign(payload.meta, { resolved: true, signed: true, app_opened: true });
+      payload.response = { hex, account, txid: null };
+    };
+
+    const need = await publishNeed({}, { keys: false });
+    await addCharity(need);
+    const req = await startVendor(need);
+    // Brianne signed an account-link statement, so her real blob cannot register a release key.
+    setSigned(req.payload, realHex, real.Account);
+    const wrongPurpose = await req.finish();
+    assert.equal(wrongPurpose.status, 400, JSON.stringify(wrongPurpose.body));
+
+    // Same memo order and fields as the real Xaman blob, signing this need's release-key statement.
+    const first = { ...real.Memos[0].Memo, MemoType: req.payload.payload.request_json.Memos[0].Memo.MemoType, MemoData: h(kitLib.canonicalize(req.start.body.statement)) };
+    const second = { ...real.Memos[1].Memo, MemoData: h(req.payload.meta.uuid) };
+    assert.deepEqual(Object.keys(second).sort(), ['MemoData', 'MemoType']);
+    for (const bad of [[second, first], [first, { ...second, MemoFormat: h('text/plain') }]]) {
+      setSigned(req.payload, signed(vendor, bad), vendor.classicAddress);
+      const refused = await req.finish();
+      assert.deepEqual([refused.status, refused.body.error, refused.body.reason], [400, 'key_statement_invalid', 'challenge_mismatch']);
+    }
+    setSigned(req.payload, signed(vendor, [first, second]), vendor.classicAddress);
+    const done = await req.finish();
+    assert.equal(done.status, 201, JSON.stringify(done.body));
+    assert.equal(done.body.key.payloadUuid, req.payload.meta.uuid);
+    const row = await listed(need);
+    assert.equal(row.releaseKeys.vendor.attestation, 'xaman_signin_memo');
+    assert.equal(row.releaseKeys.vendor.payloadUuid, req.payload.meta.uuid);
+    await verifyBoth(need, row);
+    const custody = await call('GET', `/v1/custody/needs/${need.id}/release-keys`);
+    assert.equal(custody.body.vendor.payloadUuid, req.payload.meta.uuid);
+
+    // A key registered before this change keeps no stored UUID. Nothing derives it from the signed blob.
+    const noUuid = structuredClone(row.releaseKeys);
+    delete noUuid.vendor.payloadUuid;
+    await assert.rejects(kitLib.verifyPartyKeys(noUuid, { need: { id: need.id, vendorAddress: row.vendor.address }, network: 'testnet' }), /release_key_unverified: vendor challenge_mismatch/);
+    const otherUuid = structuredClone(row.releaseKeys);
+    otherUuid.vendor.payloadUuid = '00000000-0000-4000-8000-000000000000';
+    await assert.rejects(kitLib.verifyPartyKeys(otherUuid, { need: { id: need.id, vendorAddress: row.vendor.address }, network: 'testnet' }), /release_key_unverified/);
+
+    const legacyNeed = await publishNeed({}, { keys: false });
+    await addCharity(legacyNeed);
+    const legacyPair = await kitLib.generatePartyKeyPair();
+    const legacyStatement = partyKeys.keyStatement({ needId: legacyNeed.id, role: 'vendor', address: vendor.classicAddress, publicKeyJwk: legacyPair.publicKeyJwk });
+    const legacyHex = signed(vendor, [{ ...first, MemoData: h(kitLib.canonicalize(legacyStatement)) }]);
+    const legacyTx = xrpl.decode(legacyHex);
+    await backend.donorStore.registerReleaseKey({
+      needId: legacyNeed.id, role: 'vendor', keyId: legacyStatement.keyId, publicKeyJwk: legacyPair.publicKeyJwk,
+      signerAddress: vendor.classicAddress, signerPublicKey: legacyTx.SigningPubKey, signature: legacyTx.TxnSignature,
+      signedBlob: legacyHex.toUpperCase(), attestation: 'xaman_signin_memo', keyProtection: 'zk_vault',
+    }, clock);
+    const legacyRow = await listed(legacyNeed);
+    assert.equal('payloadUuid' in legacyRow.releaseKeys.vendor, false);
+    await verifyBoth(legacyNeed, legacyRow);
+
+    // A previously stored two-memo key without a UUID is served without one and fails closed.
+    const unboundNeed = await publishNeed({}, { keys: false });
+    await addCharity(unboundNeed);
+    const unboundPair = await kitLib.generatePartyKeyPair();
+    const unboundStatement = partyKeys.keyStatement({ needId: unboundNeed.id, role: 'vendor', address: vendor.classicAddress, publicKeyJwk: unboundPair.publicKeyJwk });
+    const unboundHex = signed(vendor, [{ ...first, MemoData: h(kitLib.canonicalize(unboundStatement)) }, second]);
+    const unboundTx = xrpl.decode(unboundHex);
+    await backend.donorStore.registerReleaseKey({
+      needId: unboundNeed.id, role: 'vendor', keyId: unboundStatement.keyId, publicKeyJwk: unboundPair.publicKeyJwk,
+      signerAddress: vendor.classicAddress, signerPublicKey: unboundTx.SigningPubKey, signature: unboundTx.TxnSignature,
+      signedBlob: unboundHex.toUpperCase(), attestation: 'xaman_signin_memo', keyProtection: 'zk_vault',
+    }, clock);
+    const unboundRow = await listed(unboundNeed);
+    assert.equal('payloadUuid' in unboundRow.releaseKeys.vendor, false);
+    await assert.rejects(kitLib.verifyPartyKeys(unboundRow.releaseKeys, { need: { id: unboundNeed.id, vendorAddress: unboundRow.vendor.address }, network: 'testnet' }), /release_key_unverified: vendor challenge_mismatch/);
+
+    // The real signed blob round-trips through storage and the donor listing with its UUID.
+    const realNeed = await publishNeed({ vendorAddress: real.Account }, { keys: false });
+    await addCharity(realNeed);
+    const realPair = await kitLib.generatePartyKeyPair();
+    await backend.donorStore.registerReleaseKey({
+      needId: realNeed.id, role: 'vendor', keyId: realPair.keyId, publicKeyJwk: realPair.publicKeyJwk,
+      signerAddress: real.Account, signerPublicKey: real.SigningPubKey, signature: real.TxnSignature,
+      signedBlob: realHex, payloadUuid: realUuid, attestation: 'xaman_signin_memo', keyProtection: 'zk_vault',
+    }, clock);
+    const realRow = await listed(realNeed);
+    assert.equal(realRow.releaseKeys.vendor.signedBlob, realHex);
+    assert.equal(realRow.releaseKeys.vendor.payloadUuid, realUuid);
+    const realMessage = Buffer.from(real.Memos[0].Memo.MemoData, 'hex').toString('utf8');
+    assert.equal(verifySignedMemoBlob(realRow.releaseKeys.vendor.signedBlob, { message: realMessage, address: real.Account, payloadUuid: realRow.releaseKeys.vendor.payloadUuid }).valid, true);
+    await assert.rejects(kitLib.verifyPartyKeys(realRow.releaseKeys, { need: { id: realNeed.id, vendorAddress: real.Account }, network: 'testnet' }), /release_key_unverified: vendor challenge_mismatch/);
+  });
+
   it('vendor web page: the vendor key is made in the browser and confirmed in Xaman (no command line), and the payout opens on that device', async () => {
     walletToken = await newWalletSession();
     const need = await publishNeed({}, { keys: false });

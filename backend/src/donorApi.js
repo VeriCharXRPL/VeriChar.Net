@@ -177,6 +177,7 @@ function createDonorRoutes({
     signerPublicKey: k.signerPublicKey, signature: k.signature, attestation: k.attestation || 'wallet_signature',
     keyProtection: k.keyProtection || 'software', registeredAt: k.registeredAt,
     ...(k.signedBlob ? { signedBlob: k.signedBlob } : {}),
+    ...(k.attestation === 'xaman_signin_memo' && k.payloadUuid ? { payloadUuid: k.payloadUuid } : {}),
     ...(k.mlKemPublicKey ? { mlKemPublicKey: k.mlKemPublicKey } : {}),
     postQuantum: Boolean(k.mlKemPublicKey),
   } : null);
@@ -984,6 +985,7 @@ function createDonorRoutes({
     const out = await donorStore.registerReleaseKey({
       needId: rec.needId, role, keyId: rec.statement.keyId, publicKeyJwk: rec.jwk, signerAddress: rec.statement.address,
       signerPublicKey: blob.publicKey, signature: blob.signature, signedBlob: String(payload.response.hex).toUpperCase(),
+      payloadUuid: rec.payloadUuid,
       attestation: 'xaman_signin_memo', keyProtection: rec.keyProtection,
       ...(rec.mlKemPublicKey ? { mlKemPublicKey: rec.mlKemPublicKey } : {}),
     }, now());

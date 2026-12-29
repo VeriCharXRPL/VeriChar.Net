@@ -1013,8 +1013,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <!-- QR codes for your charity page are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-NNgBVEs0yLTIrhnb9JyqZc2nqs1G+fjKFYxMLyjpAXzeufLmDaN0iEQmfpxVc1ix"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-gdG8d5uglpi4HuqUoHBFfppLvQo4MJlb64Hin6hVTIWb6FrOLffH/K0W6jiGQzII"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
+<script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
 <script id="vc-charity">
 (function () {
   'use strict';
@@ -2377,6 +2378,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     return next >= 100 ? slideComplete(el) : undefined;
   });
 
+  let decisionWatch = null;
   function showSignBox(box, d) {
     const verb = d.decision === 'confirm' ? 'confirm this delivery' : 'report this problem';
     box.innerHTML = `${d.xaman ? `<p><b>Sign in Xaman to ${verb}.</b> It shows a sign request, not a payment.</p>
@@ -2390,16 +2392,21 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       </details>
       <div data-signmsg="1" aria-live="polite"></div>`;
     box.querySelectorAll('[data-finish]').forEach((btn) => btn.addEventListener('click', () => finishDecision(box, btn.dataset.finish === 'manual')));
-    if (d.xaman && d.xaman.websocketUrl && /^wss:\/\/xumm\.app\//.test(d.xaman.websocketUrl) && typeof WebSocket !== 'undefined') {
-      try {
-        const dws = new WebSocket(d.xaman.websocketUrl);
-        dws.onmessage = (ev) => {
-          let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; }
-          if (!m || typeof m !== 'object') return;
-          if (m.expired === true && document.body.contains(box)) finishDecision(box, false, { auto: true, attempts: 2 });
-          if (typeof m.signed === 'boolean') { dws.close(); if (document.body.contains(box)) finishDecision(box, false, { auto: true, attempts: 4 }); }
-        };
-      } catch (e) { /* the continue button still works */ }
+    if (decisionWatch) { decisionWatch.close(); decisionWatch = null; }
+    if (d.xaman) {
+      const decisionButton = box.querySelector('[data-finish]');
+      const active = () => {
+        const current = readDecision();
+        return Boolean(document.body.contains(box) && decisionButton && box.contains(decisionButton) && current && current.requestId === d.requestId);
+      };
+      decisionWatch = window.VeriCharXamanWatch(d.xaman.websocketUrl, {
+        active,
+        poll: () => finishDecision(box, false, { auto: true, attempts: 1, quiet: true }),
+        message: (m, w) => {
+          if (m.expired === true) finishDecision(box, false, { auto: true, attempts: 2 });
+          if (typeof m.signed === 'boolean') { w.close(); finishDecision(box, false, { auto: true, attempts: 4 }); }
+        },
+      });
     }
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }

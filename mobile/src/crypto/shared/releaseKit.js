@@ -1078,6 +1078,8 @@
           out.memos[out.memos.length - 1].memoType = toHex(value);
         } else if (inMemo && type === 7 && field === 13 && out.memos.length) {
           out.memos[out.memos.length - 1].memoData = toHex(value);
+        } else if (inMemo && type === 7 && field === 14 && out.memos.length) {
+          out.memos[out.memos.length - 1].memoFormat = toHex(value);
         }
       }
       if (endMarker !== null) throw new Error('undecodable_signature');
@@ -1123,18 +1125,12 @@
     if (address !== undefined && address !== derived) return invalid('signer_mismatch');
     if (tx.memos.length < 1 || tx.memos.length > 2) return invalid('challenge_mismatch');
     const expectedData = toHex(utf8(message));
-    let matchedMessage = false;
-    let matchedXamanMemo = false;
-    for (const memo of tx.memos) {
-      if (!matchedMessage && String(memo.memoData || '') === expectedData) {
-        matchedMessage = true;
-      } else if (!matchedXamanMemo && isXamanSignInMemo(memo, payloadUuid)) {
-        matchedXamanMemo = true;
-      } else {
-        return invalid('challenge_mismatch');
-      }
+    // Xaman appends its memo after VeriChar's: [VeriChar challenge, xaman-signin], with no MemoFormat on Xaman's memo.
+    if (String(tx.memos[0].memoData || '') !== expectedData) return invalid('challenge_mismatch');
+    if (tx.memos.length === 2) {
+      const extra = tx.memos[1];
+      if (extra.memoFormat !== undefined || !isXamanSignInMemo(extra, payloadUuid)) return invalid('challenge_mismatch');
     }
-    if (!matchedMessage) return invalid('challenge_mismatch');
     return { valid: true, reason: null, address: derived, publicKey: tx.signingPubKey, signature: tx.txnSignature };
   }
 

@@ -245,8 +245,16 @@ export async function addAccountPasskey(
   const prfSalt = b64u(salt);
   Vault.wipe(salt);
   const isCancelledErr = (e: unknown): boolean => {
-    const text = String((e as { message?: unknown; code?: unknown } | null)?.message ?? (e as { code?: unknown } | null)?.code ?? e ?? '');
-    return /UserCancelled|NotAllowedError|AbortError|cancel/i.test(text);
+    if (!e || typeof e !== 'object') return false;
+    const err = e as { message?: unknown; code?: unknown; name?: unknown };
+    // iOS: react-native-passkeys UserCancelledException. WebAuthn: NotAllowedError / AbortError.
+    if (err.code === 'ERR_USER_CANCELLED' || err.code === 'UserCancelled') return true;
+    if (err.name === 'NotAllowedError' || err.name === 'AbortError' || err.name === 'UserCancelledException') return true;
+    // Android: react-native-passkeys rejects with the code "Passkey Create" and puts its reason in the message.
+    if (err.code === 'Passkey Create' && typeof err.message === 'string') {
+      return err.message === 'UserCancelled' || /^DomError: (?:NotAllowedError|AbortError|NotAllowed|Abort) - /.test(err.message);
+    }
+    return false;
   };
   const baseCreateReq = {
     challenge: pk.challenge,
