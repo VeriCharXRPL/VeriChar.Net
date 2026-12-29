@@ -124,7 +124,7 @@ function validateApplication(input) {
   if ('publicListing' in input && typeof input.publicListing !== 'boolean') {
     throw new Error('invalid_public_listing');
   }
-  if (input.publicSummary !== undefined && typeof input.publicSummary !== 'string') {
+  if (kind === 'charity' && input.publicSummary !== undefined && typeof input.publicSummary !== 'string') {
     throw new Error('invalid_public_summary');
   }
 
@@ -143,7 +143,7 @@ function validateApplication(input) {
   }
 
   let website = '';
-  if (input.website) {
+  if (kind !== 'donor' && input.website) {
     if (typeof input.website !== 'string' || input.website.length > 2048) {
       throw new Error('invalid_website');
     }
@@ -160,7 +160,8 @@ function validateApplication(input) {
   }
 
   let xrplAccount = null;
-  if (input.xrplAccount) {
+  // The waitlist only asks charities and vendors for an XRPL account.
+  if ((kind === 'charity' || kind === 'vendor') && input.xrplAccount) {
     if (typeof input.xrplAccount !== 'string' || !xrpl.isValidClassicAddress(input.xrplAccount)) {
       throw new Error('invalid_xrpl_account');
     }
@@ -191,7 +192,7 @@ function validateApplication(input) {
   let publicSummary = '';
   if (publicListing) {
     publicSummary = requiredText(input.publicSummary, 'public_summary', 500);
-  } else if (typeof input.publicSummary === 'string') {
+  } else if (kind === 'charity' && typeof input.publicSummary === 'string') {
     publicSummary = input.publicSummary.trim().slice(0, 500);
   }
 
