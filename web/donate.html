@@ -636,8 +636,8 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   }
   // Explorer links come from the API; keep their host on the network this page is showing.
   function explorerHref(url) {
-    try { const u = new URL(String(url)); if (u.protocol === 'https:' && (u.hostname === 'testnet.xrpl.org' || u.hostname === 'livenet.xrpl.org')) { u.hostname = isMainnet() ? 'livenet.xrpl.org' : 'testnet.xrpl.org'; return u.toString(); } } catch (e) { /* keep as given */ }
-    return String(url);
+    try { const u = new URL(String(url)); if (u.protocol === 'https:' && (u.hostname === 'testnet.xrpl.org' || u.hostname === 'livenet.xrpl.org')) { u.hostname = isMainnet() ? 'livenet.xrpl.org' : 'testnet.xrpl.org'; return u.toString(); } } catch (e) { /* fail closed */ }
+    return '';
   }
 
   // ---------------------------------------------------------------- tabs

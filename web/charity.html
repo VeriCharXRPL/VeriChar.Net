@@ -1202,11 +1202,22 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   let editingId = null;
 
   function loadSession() {
-    try { const s = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null'); if (s && Date.parse(s.expiresAt) > Date.now()) return s; } catch (e) { /* ignore */ }
+    try {
+      const s = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null');
+      if (s && Date.parse(s.expiresAt) > Date.now()) {
+        const clean = { expiresAt: s.expiresAt, address: s.address || null, authMethod: s.authMethod || 'wallet' };
+        if (s.token !== undefined) sessionStorage.setItem(STORE_KEY, JSON.stringify(clean));
+        return clean;
+      }
+    } catch (e) { /* ignore */ }
     sessionStorage.removeItem(STORE_KEY);
     return null;
   }
-  function saveSession(s) { session = s; if (s) sessionStorage.setItem(STORE_KEY, JSON.stringify(s)); else sessionStorage.removeItem(STORE_KEY); }
+  function saveSession(s) {
+    session = s ? { expiresAt: s.expiresAt, address: s.address || null, authMethod: s.authMethod || 'wallet' } : null;
+    if (session) sessionStorage.setItem(STORE_KEY, JSON.stringify(session));
+    else sessionStorage.removeItem(STORE_KEY);
+  }
 
   // Account & Privacy Settings (/account): passcode + 2-step verification session for this tab.
   // Mandatory for sensitive actions when the API enforces it (ACCOUNT_SECURITY_ENFORCED).
@@ -1226,7 +1237,6 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const headers = { accept: 'application/json' };
     if (method !== 'GET' && method !== 'HEAD') headers['x-verichar-csrf'] = '1';
     if (body !== undefined) headers['content-type'] = 'application/json';
-    if (auth && session) headers.authorization = 'Bearer ' + session.token;
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 15000);
     try {
@@ -1291,11 +1301,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   let xamanSocket = null;
   let xamanTimer = null;
   let finalizing = false;
-  const readXaman = () => { try { const x = JSON.parse(localStorage.getItem(XAMAN_KEY) || 'null'); if (x && Date.parse(x.expiresAt) > Date.now()) return x; } catch (e) { /* ignore */ } localStorage.removeItem(XAMAN_KEY); return null; };
+  const readXaman = () => { try { localStorage.removeItem(XAMAN_KEY); } catch (e) {} try { const x = JSON.parse(sessionStorage.getItem(XAMAN_KEY) || 'null'); if (x && Date.parse(x.expiresAt) > Date.now()) return x; } catch (e) { /* ignore */ } sessionStorage.removeItem(XAMAN_KEY); return null; };
   function stopXaman(clear) {
     if (xamanSocket) { try { xamanSocket.close(); } catch (e) { /* ignore */ } xamanSocket = null; }
     clearInterval(xamanTimer); xamanTimer = null;
-    if (clear) localStorage.removeItem(XAMAN_KEY);
+    if (clear) { sessionStorage.removeItem(XAMAN_KEY); try { localStorage.removeItem(XAMAN_KEY); } catch (e) {} }
     $('#xamanWait').hidden = true;
     $('#xamanForm').hidden = !options.xaman;
   }
@@ -1337,7 +1347,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#xamanBtn').disabled = false;
     if (!r.ok) return showMsg($('#xamanMsg'), 'err', errorText(r.body, r.status));
     const x = { requestId: r.body.requestId, requestSecret: r.body.requestSecret, signUrl: r.body.signUrl, qrUrl: r.body.qrUrl, websocketUrl: r.body.websocketUrl, expiresAt: r.body.expiresAt, openWithinSeconds: r.body.openWithinSeconds };
-    localStorage.setItem(XAMAN_KEY, JSON.stringify(x));
+    sessionStorage.setItem(XAMAN_KEY, JSON.stringify(x));
     showXamanWait(x);
     $('#xamanWait').scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('#xamanWait').focus({ preventScroll: true });
@@ -1489,7 +1499,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   });
 
   function signedIn(body) {
-    saveSession({ token: body.session.token, expiresAt: body.session.expiresAt, address: body.session.address, authMethod: body.session.authMethod || 'wallet' });
+    saveSession({ expiresAt: body.session.expiresAt, address: body.session.address, authMethod: body.session.authMethod || 'wallet' });
     charity = body.charity;
   }
   const isEmailSession = () => Boolean(session && session.authMethod === 'email');
@@ -1833,7 +1843,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   // A pending signature survives the trip to Xaman and back; it holds only the request id and secret.
   const DECISION_KEY = 'verichar.deliveryDecision.v1';
   let deliveries = null;
-  const readDecision = () => { try { const d = JSON.parse(localStorage.getItem(DECISION_KEY) || 'null'); if (d && Date.parse(d.expiresAt) > Date.now()) return d; } catch (e) { /* ignore */ } localStorage.removeItem(DECISION_KEY); return null; };
+  const readDecision = () => { try { localStorage.removeItem(DECISION_KEY); } catch (e) {} try { const d = JSON.parse(sessionStorage.getItem(DECISION_KEY) || 'null'); if (d && Date.parse(d.expiresAt) > Date.now()) return d; } catch (e) { /* ignore */ } sessionStorage.removeItem(DECISION_KEY); return null; };
   const shortHash = (h) => (h ? h.slice(0, 10) + '…' + h.slice(-6) : '—');
   const STAGE_LABEL = { listed: 'Waiting for a gift', funded: 'Gift locked', delivered: 'Delivered, check it', confirmed: 'Confirmed', disputed: 'Problem reported', released: 'Paid to vendor', refunded: 'Returned to donor', refund_window: 'Refund window open' };
 
@@ -1951,7 +1961,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   }
   async function downloadRecordsCsv() {
     if (!session) return;
-    const headers = { accept: 'text/csv', authorization: 'Bearer ' + session.token };
+    const headers = { accept: 'text/csv' };
     try {
       const res = await fetch(API + '/v1/charity/records.csv', { headers, credentials: 'include' });
       if (!res.ok) return showMsg($('#recordsMsg'), 'err', 'The CSV could not be downloaded. Try again.');
@@ -2074,7 +2084,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       return showMsg(box, 'err', r.body && r.body.error === 'wallet_signature_required' ? ERRORS.wallet_signature_required_delivery : errorText(r.body, r.status));
     }
     const d = { requestId: r.body.requestId, requestSecret: r.body.requestSecret, decision, statement: r.body.statement, xaman: r.body.xaman, expiresAt: r.body.expiresAt, gift: id };
-    localStorage.setItem(DECISION_KEY, JSON.stringify(d));
+    sessionStorage.setItem(DECISION_KEY, JSON.stringify(d));
     showSignBox(box, d);
     return d;
   }
@@ -2368,8 +2378,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (!auto) say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
       return undefined;
     }
-    if (!r.ok) { if (r.status === 409 || r.status === 410) localStorage.removeItem(DECISION_KEY); return quiet ? undefined : say('err', errorText(r.body, r.status)); }
-    localStorage.removeItem(DECISION_KEY);
+    if (!r.ok) { if (r.status === 409 || r.status === 410) sessionStorage.removeItem(DECISION_KEY); return quiet ? undefined : say('err', errorText(r.body, r.status)); }
+    sessionStorage.removeItem(DECISION_KEY);
     showMsg($('#deliveriesMsg'), '', '');
     toast(r.body.decision === 'confirm' ? 'Delivery confirmed' : 'Problem reported');
     await loadDeliveries();
@@ -2583,7 +2593,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   // (Xaman SignIn: off-ledger, sends nothing, no fee). Donors' browsers check that signature
   // before locking any gift to the key, so no one in the middle can swap in a key of its own.
   const CKEY_SIGN = 'verichar.charityKeySign.v1';
-  const readCharityKeySign = () => { try { const k = JSON.parse(localStorage.getItem(CKEY_SIGN) || 'null'); if (k && Date.parse(k.expiresAt) > Date.now()) return k; } catch (e) { /* ignore */ } localStorage.removeItem(CKEY_SIGN); return null; };
+  const readCharityKeySign = () => { try { localStorage.removeItem(CKEY_SIGN); } catch (e) {} try { const k = JSON.parse(sessionStorage.getItem(CKEY_SIGN) || 'null'); if (k && Date.parse(k.expiresAt) > Date.now()) return k; } catch (e) { /* ignore */ } sessionStorage.removeItem(CKEY_SIGN); return null; };
   async function registerDeviceKey(needIds) {
     if (isEmailSession()) return { registered: 0 };
     const pending = readCharityKeySign();
@@ -2602,7 +2612,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (!r.ok) { showCharityKeyMsg(r.body && r.body.error === 'xaman_not_configured' ? 'warn' : 'err', r.body && r.body.error === 'xaman_not_configured' ? 'Your release unlock must be confirmed by your charity’s wallet in Xaman, and Xaman is not available right now. Please try again later.' : errorText(r.body, r.status)); return { registered }; }
       if (r.body.alreadyRegistered) { registered += 1; continue; }
       const k = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, xaman: r.body.xaman, expiresAt: r.body.expiresAt };
-      localStorage.setItem(CKEY_SIGN, JSON.stringify(k));
+      sessionStorage.setItem(CKEY_SIGN, JSON.stringify(k));
       showCharityKeySign(k);
       return { registered, pending: true };
     }
@@ -2629,8 +2639,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (attempts > 1) return setTimeout(() => finishCharityKey(k, { attempts: attempts - 1 }), 2500);
       return say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
     }
-    if (!r.ok) { if ([403, 409, 410].includes(r.status)) localStorage.removeItem(CKEY_SIGN); return say('err', errorText(r.body, r.status)); }
-    localStorage.removeItem(CKEY_SIGN);
+    if (!r.ok) { if ([403, 409, 410].includes(r.status)) sessionStorage.removeItem(CKEY_SIGN); return say('err', errorText(r.body, r.status)); }
+    sessionStorage.removeItem(CKEY_SIGN);
     toast('Release key registered');
     charityKeyBox().innerHTML = '';
     return renderDeviceKey();

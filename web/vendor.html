@@ -1274,7 +1274,7 @@ details.vc-flat > summary{display:none}
     $('#regKey').addEventListener('click', registerKey);
     return undefined;
   }
-  const readKeySign = () => { try { const k = JSON.parse(localStorage.getItem(KEY_SIGN) || 'null'); if (k && Date.parse(k.expiresAt) > Date.now()) return k; } catch (e) { /* ignore */ } localStorage.removeItem(KEY_SIGN); return null; };
+  const readKeySign = () => { try { localStorage.removeItem(KEY_SIGN); } catch (e) {} try { const k = JSON.parse(sessionStorage.getItem(KEY_SIGN) || 'null'); if (k && Date.parse(k.expiresAt) > Date.now()) return k; } catch (e) { /* ignore */ } sessionStorage.removeItem(KEY_SIGN); return null; };
   async function registerKey() {
     const btn = $('#regKey'); if (btn) btn.disabled = true;
     const pub = await vaultPublicKey();
@@ -1285,7 +1285,7 @@ details.vc-flat > summary{display:none}
     if (!r.ok) return showMsg($('#keyStatus'), 'err', errorText(r.body, r.status));
     if (r.body.alreadyRegistered) { toast('Already registered'); return loadKey(); }
     const k = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, xaman: r.body.xaman, expiresAt: r.body.expiresAt };
-    localStorage.setItem(KEY_SIGN, JSON.stringify(k));
+    sessionStorage.setItem(KEY_SIGN, JSON.stringify(k));
     return showKeySign(k);
   }
   function showKeySign(k) {
@@ -1310,8 +1310,8 @@ details.vc-flat > summary{display:none}
       if (attempts > 1) return setTimeout(() => finishKey(k, { attempts: attempts - 1 }), 2500);
       return say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
     }
-    if (!r.ok) { if ([403, 409, 410].includes(r.status)) localStorage.removeItem(KEY_SIGN); return say('err', errorText(r.body, r.status)); }
-    localStorage.removeItem(KEY_SIGN);
+    if (!r.ok) { if ([403, 409, 410].includes(r.status)) sessionStorage.removeItem(KEY_SIGN); return say('err', errorText(r.body, r.status)); }
+    sessionStorage.removeItem(KEY_SIGN);
     toast('Release key registered');
     return loadKey();
   }

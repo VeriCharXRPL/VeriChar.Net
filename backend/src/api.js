@@ -561,6 +561,7 @@ function createApiServer({
     emailSender,
     verifyEmailChallenge,
     portalUrl,
+    corsOrigins,
     loadAccountSession: handleAccount.loadAccountSession,
     revokeAccountSession: handleAccount.revokeAccountSession,
   });
