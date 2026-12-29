@@ -448,23 +448,27 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal(gift.canConfirm, false);
 
     const n4 = await publishNeed();
-    // C-2: an escrow already inside the start buffer cannot be linked at all.
+    // C-2: an escrow already inside the start buffer can still be linked (so its refund can be
+    // recorded), but the vendor cannot start a new proof on it.
     ledger.add(escrowFacts(41, { cancelAfter: rippleIn(0.005) }, n4));
     const tooSoon = await call('POST', `/v1/deliveries/needs/${n4.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 41 } });
-    assert.deepEqual([tooSoon.status, tooSoon.body.error], [409, 'escrow_cancel_after_too_soon']);
+    assert.equal(tooSoon.status, 201, JSON.stringify(tooSoon.body));
+    assert.equal((await startProof(tooSoon.body.escrow.id)).body.error, 'refund_window_too_close');
   });
 
   it('CancelAfter start buffer: inside rejected, outside allowed, already-delivered confirm still works', async () => {
     const startedAt = clock;
     try {
       const insideNeed = await publishNeed();
-      // C-2: linking an escrow already inside the 15-minute buffer is refused immediately.
+      // C-2: an escrow already inside the 15-minute buffer can be linked, but a new proof is refused.
       ledger.add(escrowFacts(42, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 15 * 60 }, insideNeed));
       const tooSoonLink = await call('POST', `/v1/deliveries/needs/${insideNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 42 } });
-      assert.deepEqual([tooSoonLink.status, tooSoonLink.body.error], [409, 'escrow_cancel_after_too_soon']);
+      assert.equal(tooSoonLink.status, 201, JSON.stringify(tooSoonLink.body));
+      assert.equal((await startProof(tooSoonLink.body.escrow.id)).body.error, 'refund_window_too_close');
       // Linking just outside the buffer succeeds, and once time advances into the buffer, starting a new proof is refused.
-      ledger.add(escrowFacts(420, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 20 * 60 }, insideNeed));
-      const inside = await call('POST', `/v1/deliveries/needs/${insideNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 420 } });
+      const laterNeed = await publishNeed();
+      ledger.add(escrowFacts(420, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 20 * 60 }, laterNeed));
+      const inside = await call('POST', `/v1/deliveries/needs/${laterNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 420 } });
       assert.equal(inside.status, 201);
       clock += 5 * 60 * 1000;
       assert.equal((await startProof(inside.body.escrow.id)).body.error, 'refund_window_too_close');

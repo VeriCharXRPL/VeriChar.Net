@@ -171,7 +171,7 @@ function legacyPreTagEligible(facts, need) {
  * @param {{ legacyAmbiguous?: boolean }} [opts] another need shares this vendor and amount
  * @returns {{ reason: string|null, method: 'destination_tag'|'legacy_pre_tag'|null }}
  */
-function matchEscrow(facts, need, { legacyAmbiguous = false, nowMs = Date.now() } = {}) {
+function matchEscrow(facts, need, { legacyAmbiguous = false } = {}) {
   const no = (reason) => ({ reason, method: null });
   if (!facts) return no('escrow_not_found');
   if (typeof facts.amount !== 'string') return no('escrow_not_xrp');
@@ -192,7 +192,9 @@ function matchEscrow(facts, need, { legacyAmbiguous = false, nowMs = Date.now() 
   if (typeof facts.condition !== 'string' || !CONDITION_RE.test(facts.condition)) return no('escrow_invalid_condition');
   if (facts.finishAfter != null) return no('escrow_has_finish_after');
   if (!Number.isInteger(facts.cancelAfter)) return no('escrow_missing_cancel_after');
-  if (deliveryStartTooClose(facts.cancelAfter, nowMs)) return no('escrow_cancel_after_too_soon');
+  // The 15-minute start buffer is enforced when a vendor starts a new proof (deliveryApi),
+  // not when the gift is linked, so a gift with a short refund window can still be linked
+  // and its refund recorded after CancelAfter.
   if (facts.owner === need.vendorAddress) return no('escrow_owner_is_vendor');
   const latest = xrpl.unixTimeToRippleTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;
   if (facts.cancelAfter > latest) return no('escrow_cancel_after_beyond_terms');

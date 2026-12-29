@@ -145,8 +145,11 @@ describe('escrow must fund the need exactly', () => {
     assert.equal(d.escrowMismatch(facts({ condition: 'A0058000810100' }), need, o), 'escrow_invalid_condition');
     assert.equal(d.escrowMismatch(facts({ finishAfter: cancelAfter - 1 }), need, o), 'escrow_has_finish_after');
     assert.equal(d.escrowMismatch(facts({ cancelAfter: null }), need, o), 'escrow_missing_cancel_after');
-    assert.equal(d.escrowMismatch(facts({ cancelAfter: xrpl.unixTimeToRippleTime(NOW) - 3600 }), need, o), 'escrow_cancel_after_too_soon');
-    assert.equal(d.escrowMismatch(facts({ cancelAfter: xrpl.unixTimeToRippleTime(NOW) + d.DELIVERY_START_BUFFER_SECONDS }), need, o), 'escrow_cancel_after_too_soon');
+    // The 15-minute start buffer applies when a vendor starts a new proof, not at linking,
+    // so a gift with a short refund window can still be linked and refunded after CancelAfter.
+    assert.equal(d.escrowMismatch(facts({ cancelAfter: xrpl.unixTimeToRippleTime(NOW) + d.DELIVERY_START_BUFFER_SECONDS }), need, o), null);
+    assert.equal(d.deliveryStartTooClose(xrpl.unixTimeToRippleTime(NOW) - 3600, NOW), true);
+    assert.equal(d.deliveryStartTooClose(xrpl.unixTimeToRippleTime(NOW) + d.DELIVERY_START_BUFFER_SECONDS, NOW), true);
     assert.equal(d.escrowMismatch(facts({ owner: vendor.classicAddress }), need, o), 'escrow_owner_is_vendor');
     assert.equal(d.escrowMismatch(facts({ cancelAfter: cancelAfter + 365 * 86400 }), need, o), 'escrow_cancel_after_beyond_terms');
     // An escrow created before the need was published belongs to something else.

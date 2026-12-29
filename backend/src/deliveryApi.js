@@ -334,7 +334,7 @@ function createDeliveryRoutes({
       const peers = await portalStore.listNeedsByVendorAmount(need.vendorAddress, need.totalDrops);
       legacyAmbiguous = peers.some((n) => n.id !== need.id);
     }
-    return delivery.matchEscrow(facts, need, { legacyAmbiguous, nowMs: now() });
+    return delivery.matchEscrow(facts, need, { legacyAmbiguous });
   }
 
   // ------------------------------------------------------------- public reads
