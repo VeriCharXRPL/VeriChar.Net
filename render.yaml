@@ -361,7 +361,7 @@ services:
         value: application/json
       - path: /*
         name: Strict-Transport-Security
-        value: max-age=31536000; includeSubDomains
+        value: max-age=63072000; includeSubDomains; preload
       - path: /*
         name: X-Frame-Options
         value: DENY
