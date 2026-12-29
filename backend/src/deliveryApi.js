@@ -40,6 +40,7 @@
  */
 
 const { NETWORK } = require('./config');
+const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { xamanReturnUrl } = require('./mobileReturn');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
@@ -92,15 +93,6 @@ function sameSecret(secret, hash) {
 }
 
 
-const PROOF_RESUME_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{64})$/i;
-
-function proofCookieSecure(request) {
-  if (process.env.NODE_ENV === 'production' || process.env.RENDER) return true;
-  const proto = String((request && request.headers && request.headers['x-forwarded-proto']) || '').split(',')[0].trim().toLowerCase();
-  if (proto === 'https') return true;
-  return Boolean(request && request.socket && request.socket.encrypted);
-}
-
 function appendSetCookie(response, cookieStr) {
   if (!response || typeof response.setHeader !== 'function') return;
   const existing = typeof response.getHeader === 'function' ? response.getHeader('set-cookie') : undefined;
@@ -111,26 +103,12 @@ function appendSetCookie(response, cookieStr) {
 
 // HttpOnly resume cookie so a new tab after Xaman can finish a signed vendor proof
 // without putting the request secret in localStorage or the return URL.
-function setProofResumeCookie(request, response, requestId, secret, expiresAt) {
-  const secure = proofCookieSecure(request);
-  const name = secure ? '__Host-vc_xaman_proof' : 'vc_xaman_proof';
-  const maxAge = Math.max(1, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000));
-  const parts = [name + '=' + String(requestId).toLowerCase() + '.' + secret, 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=' + maxAge];
-  if (secure) parts.push('Secure');
-  appendSetCookie(response, parts.join('; '));
+function setProofResumeCookie(request, response, requestId, secretHash, expiresAt) {
+  setXamanResumeCookie(request, response, 'vendorProof', requestId, secretHash, expiresAt);
 }
 
-function readProofResumeCookie(request, requestId) {
-  if (typeof requestId !== 'string') return null;
-  const raw = String((request && request.headers && request.headers.cookie) || '');
-  const accepted = proofCookieSecure(request) ? ['__Host-vc_xaman_proof'] : ['vc_xaman_proof', '__Host-vc_xaman_proof'];
-  for (const part of raw.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx < 0 || !accepted.includes(part.slice(0, idx).trim())) continue;
-    const m = PROOF_RESUME_RE.exec(part.slice(idx + 1).trim());
-    if (m && m[1].toLowerCase() === requestId.toLowerCase()) return m[2].toLowerCase();
-  }
-  return null;
+function readProofResumeCookie(request, requestId, secretHash) {
+  return verifyXamanResumeCookie(request, 'vendorProof', requestId, secretHash);
 }
 
 function createDeliveryRoutes({
@@ -333,7 +311,7 @@ function createDeliveryRoutes({
       const peers = await portalStore.listNeedsByVendorAmount(need.vendorAddress, need.totalDrops);
       legacyAmbiguous = peers.some((n) => n.id !== need.id);
     }
-    return delivery.matchEscrow(facts, need, { legacyAmbiguous });
+    return delivery.matchEscrow(facts, need, { legacyAmbiguous, nowMs: now() });
   }
 
   // ------------------------------------------------------------- public reads
@@ -448,8 +426,18 @@ function createDeliveryRoutes({
     }
     const match = await matchFor(facts, loaded.need);
     const mismatch = match.reason;
-    if (mismatch) return { status: mismatch === 'escrow_not_found' ? 404 : 409, body: { error: mismatch, destinationTag: loaded.need.destinationTag } };
+    if (mismatch) {
+      const rejected = { status: mismatch === 'escrow_not_found' ? 404 : 409, body: { error: mismatch, destinationTag: loaded.need.destinationTag } };
+      // Only the request's own escrow may free its reservation.
+      if (mismatch === 'escrow_cancel_after_passed' && expect.giftRequest) {
+        rejected.releaseReservation = require('./donorGiftOwnership').escrowBelongsToRequest(facts, expect.giftRequest, { originalOwner: expect.originalOwner || null });
+      }
+      return rejected;
+    }
     if (expect.condition && facts.condition !== expect.condition) return { status: 409, body: { error: 'escrow_condition_mismatch' } };
+    if (Number.isInteger(expect.minCancelAfter) && !(facts.cancelAfter > expect.minCancelAfter)) {
+      return { status: 409, body: { error: 'rollover_cancel_after_not_extended' } };
+    }
     const result = await deliveryStore.linkEscrow({
       matchMethod: match.method,
       id: randomUUID(),
@@ -633,7 +621,7 @@ function createDeliveryRoutes({
       return sendJson(response, 503, { error: 'delivery_unavailable' });
     }
     const proof = await deliveryStore.getProof(proofId);
-    setProofResumeCookie(request, response, requestId, requestSecret, expiresAt);
+    setProofResumeCookie(request, response, requestId, sha256(requestSecret), expiresAt);
     return sendJson(response, 201, {
       network: NETWORK,
       proof: delivery.presentProof(proof, { nowMs }),
@@ -652,18 +640,32 @@ function createDeliveryRoutes({
    * SignIn) or manual (a raw statement signature). Sends the error answer itself and
    * returns null, or returns the signature object to store.
    */
-  async function resolveSignature(response, requestRecord, body) {
+  async function resolveSignature(response, requestRecord, body, { resumedByCookie = false, request = null, kind = null, requestId = null } = {}) {
     const nowMs = now();
-    if (!requestRecord || !sameSecret(body.requestSecret, requestRecord.secretHash)) {
+    const secretOk = resumedByCookie && body.requestSecret === undefined
+      ? Boolean(requestRecord)
+      : Boolean(requestRecord) && sameSecret(body.requestSecret, requestRecord.secretHash);
+    if (!secretOk) {
+      if (request && kind && body.requestSecret === undefined) clearGoneXamanResumeCookie(request, response, kind, requestId);
       sendJson(response, 404, { error: 'signature_request_not_found' });
       return null;
     }
+    const endResume = () => {
+      if (request) {
+        const cookieKind = requestRecord.purpose === 'vendor_proof' ? 'vendorProof' : 'charityDecision';
+        if (resumedByCookie || verifyXamanResumeCookie(request, cookieKind, requestRecord.id, requestRecord.secretHash)) {
+          clearXamanResumeCookie(request, response, cookieKind, requestRecord.id);
+        }
+      }
+    };
     if (requestRecord.consumedAt) {
+      endResume();
       sendJson(response, 409, { error: 'signature_request_used' });
       return null;
     }
     if (Date.parse(requestRecord.expiresAt) <= nowMs) {
       await deliveryStore.finishSignatureRequest(requestRecord.id, 'expired', nowMs);
+      endResume();
       sendJson(response, 410, { error: 'signature_request_expired' });
       return null;
     }
@@ -693,6 +695,7 @@ function createDeliveryRoutes({
       }
       if (result.state !== 'signed') {
         await deliveryStore.finishSignatureRequest(requestRecord.id, result.state === 'invalid' ? 'invalid' : result.state, nowMs);
+        endResume();
         sendJson(response, 409, { error: `signature_${result.state}` });
         return null;
       }
@@ -700,6 +703,8 @@ function createDeliveryRoutes({
     }
     const checked = statements.verifyStatementSignature(signature, { statement: requestRecord.statement, address: requestRecord.signerAddress });
     if (!checked.valid) {
+      // A manual signature can be corrected and sent again; a rejected Xaman signature cannot.
+      if (body.signature === undefined) endResume();
       if (checked.reason === 'signer_mismatch') {
         sendJson(response, 403, { error: 'wrong_wallet', expected: requestRecord.signerAddress });
       } else {
@@ -715,16 +720,21 @@ function createDeliveryRoutes({
     if (!body) return undefined;
     const record = await deliveryStore.getSignatureRequest(requestId);
     if (record && record.purpose !== 'vendor_proof') return sendJson(response, 404, { error: 'signature_request_not_found' });
-    if (body.requestSecret === undefined) {
-      const resumed = readProofResumeCookie(request, requestId);
-      if (resumed) body.requestSecret = resumed;
-    }
-    const signature = await resolveSignature(response, record, body);
+    const resumedByCookie = body.requestSecret === undefined && Boolean(record)
+      && readProofResumeCookie(request, requestId, record.secretHash);
+    const signature = await resolveSignature(response, record, body, { resumedByCookie, request, kind: 'vendorProof', requestId });
     if (!signature) return undefined;
     const nowMs = now();
-    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) return sendJson(response, 409, { error: 'signature_request_used' });
+    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) {
+      clearXamanResumeCookie(request, response, 'vendorProof', requestId);
+      return sendJson(response, 409, { error: 'signature_request_used' });
+    }
     const result = await deliveryStore.activateProof(record.proofId, signature, nowMs);
-    if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    if (result.conflict) {
+      clearXamanResumeCookie(request, response, 'vendorProof', requestId);
+      return sendJson(response, 409, { error: result.conflict });
+    }
+    clearXamanResumeCookie(request, response, 'vendorProof', requestId);
     if (pushNotifier) await pushNotifier.notify({ eventType: 'charity_confirmation_requested', resourceId: result.id, role: 'charity', address: result.receiverAddress });
     return sendJson(response, 200, { network: NETWORK, proof: delivery.presentProof(result, { nowMs }) });
   }
@@ -864,6 +874,7 @@ function createDeliveryRoutes({
       console.error(`Delivery decision could not start (${error && error.code ? error.code : 'error'}).`);
       return sendJson(response, 503, { error: 'delivery_unavailable' });
     }
+    setXamanResumeCookie(request, response, 'charityDecision', requestId, sha256(requestSecret), expiresAt);
     return sendJson(response, 201, {
       network: NETWORK,
       requestId,
@@ -913,16 +924,20 @@ function createDeliveryRoutes({
     if (record && (record.applicationId !== ctx.application.id || record.purpose === 'vendor_proof')) {
       return sendJson(response, 404, { error: 'signature_request_not_found' });
     }
+    const resumedByCookie = body.requestSecret === undefined && Boolean(record)
+      && verifyXamanResumeCookie(request, 'charityDecision', requestId, record.secretHash);
     const decision = record && record.purpose === 'charity_confirm' ? 'confirm' : 'dispute';
     if (record && !charityAuth.requireVerified(ctx, response, { allowFlagged: decision === 'dispute' })) return undefined;
     if (record && decision === 'confirm' && !(await charityStepUp(request, response, record.signerAddress))) return undefined;
-    const signature = await resolveSignature(response, record, body);
+    const signature = await resolveSignature(response, record, body, { resumedByCookie, request, kind: 'charityDecision', requestId });
+    const endDecision = () => clearXamanResumeCookie(request, response, 'charityDecision', requestId);
     if (!signature) return undefined;
     const loaded = await loadCharityProof(ctx, response, record.proofId);
     if (!loaded) return undefined;
     const { proof } = loaded;
     if (proof.status !== 'pending') {
       await deliveryStore.finishSignatureRequest(requestId, 'refused', now());
+      endDecision();
       return sendJson(response, 409, { error: 'proof_not_pending', status: proof.status });
     }
     const escrow = await deliveryStore.getEscrow(proof.escrowId);
@@ -942,6 +957,7 @@ function createDeliveryRoutes({
       }
       if (!facts) {
         await deliveryStore.finishSignatureRequest(requestId, 'refused', now());
+        endDecision();
         return sendJson(response, 409, { error: 'escrow_not_on_ledger' });
       }
       const trusted = new Set([...(vendorTrust.trustedReceivers || []), proof.receiverAddress]);
@@ -956,12 +972,13 @@ function createDeliveryRoutes({
       });
       if (!gate.release_authorized) {
         await deliveryStore.finishSignatureRequest(requestId, 'refused', now());
-        return sendJson(response, 409, { error: 'release_gate_refused', reason: gate.reason });
+        endDecision();
+      return sendJson(response, 409, { error: 'release_gate_refused', reason: gate.reason });
       }
       pkg = releasePackage(gate, escrow, proof, now());
     }
     const nowMs = now();
-    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) return sendJson(response, 409, { error: 'signature_request_used' });
+    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) { endDecision(); return sendJson(response, 409, { error: 'signature_request_used' }); }
     const result = await deliveryStore.decideProof(proof.id, {
       decision,
       statement: record.statement,
@@ -970,10 +987,11 @@ function createDeliveryRoutes({
       disputeReason: record.disputeReason,
       releasePackage: pkg,
     }, nowMs);
-    if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    if (result.conflict) { endDecision(); return sendJson(response, 409, { error: result.conflict }); }
     if (pushNotifier && escrow) {
       await pushNotifier.notify({ eventType: decision === 'confirm' ? 'vendor_delivery_confirmed' : 'vendor_delivery_disputed', resourceId: proof.id, role: 'vendor', address: escrow.destination });
     }
+    clearXamanResumeCookie(request, response, 'charityDecision', requestId);
     const need = await portalStore.getNeed(proof.needId);
     return sendJson(response, 200, {
       network: NETWORK,
@@ -1045,4 +1063,4 @@ function createDeliveryRoutes({
   return handleDeliveries;
 }
 
-module.exports = { createDeliveryRoutes, DELIVERY_LABELS: LABELS };
+module.exports = { createDeliveryRoutes, appendSetCookie, DELIVERY_LABELS: LABELS };

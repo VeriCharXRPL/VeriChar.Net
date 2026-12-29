@@ -39,8 +39,9 @@ describe('account security: recovery, regeneration and concurrency', () => {
   /** A fresh session that has passed the passcode step only. */
   async function passcodeSession(role, wallet, authVerifier) {
     const s = await walletSession(base, role, wallet);
-    assert.equal((await call('POST', '/v1/account/passcode/verify', s.token, { authVerifier })).status, 200);
-    return s.token;
+    const pv = await call('POST', '/v1/account/passcode/verify', s.token, { authVerifier });
+    assert.equal(pv.status, 200);
+    return pv.body.sessionToken || s.token;
   }
 
   it('mandatory 2FA covers charity, vendor, enterprise and clinician; donors are optional', async () => {
@@ -80,7 +81,8 @@ describe('account security: recovery, regeneration and concurrency', () => {
     const s = await walletSession(base, 'enterprise', w);
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets('correct horse 42', kdf);
-    await call('POST', '/v1/account/passcode', s.token, { authVerifier, kdf });
+    const ps = await call('POST', '/v1/account/passcode', s.token, { authVerifier, kdf });
+    if (ps.body && ps.body.sessionToken) s.token = ps.body.sessionToken;
     const e = await call('POST', '/v1/account/2fa/email/enroll', s.token, { email: 'ops@example.org' });
     assert.equal(e.status, 201);
     const right = /(\d{6})/.exec(emails.at(-1).text)[1];
@@ -116,6 +118,7 @@ describe('account security: recovery, regeneration and concurrency', () => {
     const next = await Vault.deriveSecrets('a brand new passcode 7', kdf);
     const r = await call('POST', '/v1/account/passcode', full.token, { authVerifier: next.authVerifier, kdf, currentAuthVerifier: full.authVerifier });
     assert.equal(r.status, 200, JSON.stringify(r.body));
+    if (r.body.sessionToken) full.token = r.body.sessionToken;
     assert.equal(r.body.revokedSessions, 1);
     assert.equal((await call('GET', '/v1/account/security', other.token)).body.error, 'account_session_required');
     assert.equal((await call('GET', '/v1/account/security', full.token)).status, 200, 'the session that changed it stays signed in');

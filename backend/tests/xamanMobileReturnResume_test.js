@@ -30,7 +30,7 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
     const h = { ...headers };
     if (body !== undefined) h['content-type'] = 'application/json';
     if (token) h.authorization = 'Bearer ' + token;
-    if (cookie) h.cookie = cookie;
+    if (cookie) { h.cookie = cookie; h['x-verichar-csrf'] = '1'; Object.assign(h, headers); }
     const res = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
     let json = null; try { json = await res.json(); } catch { json = null; }
     return { status: res.status, body: json, cookies: res.headers.getSetCookie() };
@@ -40,13 +40,15 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
     assert.equal(start.status, 202, JSON.stringify(start.body));
     const fin = await call('POST', '/v1/account/contact/finish', { body: { challengeId: start.body.challengeId, code: lastCode() } });
     assert.equal(fin.status, 201, JSON.stringify(fin.body));
-    const token = fin.body.token;
+    let token = fin.body.token;
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
-    assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
+    const sp = await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } });
+    assert.equal(sp.status, 200); if (sp.body.sessionToken) token = sp.body.sessionToken;
     const en = await call('POST', '/v1/account/2fa/totp/enroll', { token, body: {} });
     assert.equal(en.status, 201);
-    assert.equal((await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } })).status, 200);
+    const cf = await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } });
+    assert.equal(cf.status, 200); if (cf.body.sessionToken) token = cf.body.sessionToken;
     return token;
   }
   const cookiePair = (cookies, name) => {
@@ -56,6 +58,7 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
 
   before(async () => {
     server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       tokenRecords: [], corsOrigins: ['https://verichar.net'], rateLimiter: null, applicationDataKey: Buffer.alloc(32, 7).toString('hex'),
       accountSecurityStore: store, now: () => clock, xamanClient: xaman,
       emailSender: { name: 'test', send: async (m) => { emails.push(m); } }, smsSender: null,
@@ -126,7 +129,8 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
     assert.match(set, /SameSite=Lax/);
     assert.match(set, /Max-Age=300/);
     const cookie = cookiePair(ch.cookies, 'vc_xaman_signin');
-    assert.equal(cookie, 'vc_xaman_signin=' + ch.body.challengeId + '.' + ch.body.requestSecret);
+    assert.ok(cookie.startsWith('vc_xaman_signin=' + ch.body.challengeId + '.'));
+    assert.ok(!cookie.includes(ch.body.requestSecret), 'cookie does not carry the request secret');
 
     // Challenge id alone (no cookie) is never enough.
     let r = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId } });
@@ -153,6 +157,116 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
     const r = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, requestSecret: ch.body.requestSecret } });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.cookies.filter((c) => c.includes('vc_xaman_')).length, 0);
+  });
+
+  for (const purpose of ['signin', 'reset']) {
+    it(purpose + ': resume cookie requires CSRF, clears on success, and ends cleanly after cancel, expiry or a second finish', async () => {
+      const wallet = xrpl.Wallet.generate();
+      const ok = purpose === 'signin' ? 201 : 200;
+      const cookieName = 'vc_xaman_' + purpose;
+      async function start() {
+        clock += 60_000;
+        const r = await call('POST', '/v1/account/' + purpose + '/challenge', { body: { role: 'vendor', address: wallet.classicAddress, via: 'xaman' } });
+        assert.equal(r.status, 201, JSON.stringify(r.body));
+        const cookie = cookiePair(r.cookies, cookieName);
+        assert.ok(cookie, JSON.stringify(r.cookies));
+        assert.ok(!cookie.includes(r.body.requestSecret));
+        return { ...r.body, cookie, uuid: xaman.last().uuid };
+      }
+      async function finish(ch, extra = {}) {
+        const body = { challengeId: ch.challengeId, ...(purpose === 'reset' ? { confirm: 'ERASE' } : {}), ...(extra.body || {}) };
+        const r = await call('POST', '/v1/account/' + purpose + '/finish', {
+          body, cookie: extra.noCookie ? undefined : (extra.cookie || ch.cookie), headers: extra.headers || {},
+        });
+        assert.ok(r.status < 300 || r.status >= 400, 'no redirect');
+        return r;
+      }
+      const cleared = (r) => r.cookies.some((c) => c.startsWith(cookieName + '=;') && c.includes('Max-Age=0'));
+
+      const cancelled = await start();
+      let r = await finish(cancelled);
+      assert.deepEqual([r.status, r.body.state], [202, 'waiting_for_signature']);
+      assert.equal(cleared(r), false);
+      xaman.reject(cancelled.uuid);
+      r = await finish(cancelled);
+      assert.deepEqual([r.status, r.body.error], [409, 'signature_declined']);
+      assert.equal(cleared(r), true);
+      assert.equal(r.cookies.some((c) => c.includes('vc_account_session=')), false);
+
+      const forged = await start();
+      xaman.reject(forged.uuid);
+      const stale = cookieName + '=' + forged.challengeId + '.' + 'f'.repeat(64);
+      r = await finish(forged, { cookie: stale, headers: { 'x-verichar-csrf': '' } });
+      assert.deepEqual([r.status, r.body.error], [400, 'invalid_request']);
+      assert.equal(cleared(r), false, 'no cookie is cleared without CSRF');
+      r = await finish(forged, { cookie: stale });
+      assert.deepEqual([r.status, r.body.error], [400, 'invalid_request']);
+      assert.equal(cleared(r), true, 'a stale cookie for this request is cleared');
+
+      const wrongWallet = await start();
+      xaman.sign(wrongWallet.uuid, xrpl.Wallet.generate());
+      r = await finish(wrongWallet);
+      assert.deepEqual([r.status, r.body.error], [400, 'signin_statement_invalid']);
+      assert.equal(cleared(r), true);
+
+      const invalid = await start();
+      xaman.sign(invalid.uuid, wallet, { memoText: 'different statement' });
+      r = await finish(invalid);
+      assert.deepEqual([r.status, r.body.error], [400, 'signin_statement_invalid']);
+      assert.equal(cleared(r), true);
+
+      const expired = await start();
+      xaman.expire(expired.uuid);
+      r = await finish(expired);
+      assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
+      assert.equal(cleared(r), true);
+
+      const late = await start();
+      xaman.sign(late.uuid, wallet);
+      clock += 6 * 60_000;
+      r = await finish(late);
+      assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
+      assert.equal(cleared(r), true);
+      r = await finish(late, { noCookie: true });
+      assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
+
+      const good = await start();
+      xaman.sign(good.uuid, wallet);
+      r = await finish(good, { headers: { 'x-verichar-csrf': '' } });
+      assert.deepEqual([r.status, r.body.error], [400, 'invalid_request']);
+      r = await finish(good, { cookie: cookieName + '=' + good.challengeId + '.' + good.requestSecret });
+      assert.deepEqual([r.status, r.body.error], [400, 'invalid_request'], 'old plaintext cookie is refused');
+      const otherName = purpose === 'signin' ? 'vc_xaman_reset' : 'vc_xaman_signin';
+      r = await finish(good, { cookie: good.cookie.replace(cookieName, otherName) });
+      assert.deepEqual([r.status, r.body.error], [400, 'invalid_request'], 'cookie for another flow is refused');
+      r = await finish(good);
+      assert.equal(r.status, ok, JSON.stringify(r.body));
+      assert.equal(cleared(r), true, JSON.stringify(r.cookies));
+      assert.ok(r.cookies.some((c) => c.startsWith('vc_account_session=') && !c.includes('Max-Age=0')), 'session cookie kept');
+      r = await finish(good);
+      assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
+      assert.equal(cleared(r), true, 'replay clears the cookie');
+      r = await finish(good, { noCookie: true });
+      assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
+
+      const bodySecret = await start();
+      xaman.sign(bodySecret.uuid, wallet);
+      r = await finish(bodySecret, { noCookie: true, body: { requestSecret: bodySecret.requestSecret } });
+      assert.equal(r.status, ok, JSON.stringify(r.body));
+    });
+  }
+
+  it('the account page shows an existing restart message for invalid_request', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const vm = require('node:vm');
+    const root = path.join(__dirname, '..', '..');
+    const src = fs.readFileSync(path.join(root, 'assets', 'verichar-account.js'), 'utf8');
+    const code = src.slice(src.indexOf('  const ERRORS = {'), src.indexOf('  // Session token lives in an HttpOnly'));
+    const errText = vm.runInNewContext(code + '; errText;');
+    const text = 'That signing request is not valid here. Please start again.';
+    assert.equal(errText({ error: 'invalid_request' }, 400), text);
+    assert.ok(fs.readFileSync(path.join(root, 'web', 'charity.html'), 'utf8').includes(text));
   });
 
   it('sign-in: over HTTPS the resume cookie uses the __Host- name', async () => {

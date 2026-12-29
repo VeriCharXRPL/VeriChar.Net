@@ -59,12 +59,12 @@ test('client: email / phone sign-in carries no session and no Xaman; only compan
   await c.client.contactStart('vendor', { method: 'email', email: 'shop@example.com' });
   await c.client.contactStart('vendor', { method: 'sms', phone: '+13125550142' });
   await c.client.contactFinish(UUID_A, '123456');
-  assert.deepEqual(body(c.calls[0]!), { role: 'vendor', method: 'email', email: 'shop@example.com' });
-  assert.deepEqual(body(c.calls[1]!), { role: 'vendor', method: 'sms', phone: '+13125550142' });
+  assert.deepEqual(body(c.calls[0]!), { role: 'vendor', method: 'email', email: 'shop@example.com', client: 'mobile' });
+  assert.deepEqual(body(c.calls[1]!), { role: 'vendor', method: 'sms', phone: '+13125550142', client: 'mobile' });
   assert.deepEqual(body(c.calls[2]!), { challengeId: UUID_A, code: '123456' });
   for (const x of c.calls) {
     assert.equal(x.init.headers.authorization, undefined);
-    assert.ok(!/via|client|xaman|https?:/i.test(x.init.body ?? ''));
+    assert.ok(!/via|xaman|https?:/i.test(x.init.body ?? ''));
   }
   assert.equal(authFor('POST', '/v1/account/contact/start'), 'none');
   assert.equal(authFor('POST', '/v1/account/wallet/link/challenge'), 'account');

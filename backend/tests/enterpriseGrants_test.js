@@ -73,12 +73,14 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     const code = /(\d{6})/.exec(emails[emails.length - 1].text)[1];
     const fin = await call('POST', '/v1/account/contact/finish', { body: { challengeId: start.body.challengeId, code } });
     assert.equal(fin.status, 201, JSON.stringify(fin.body));
-    const token = fin.body.token;
+    let token = fin.body.token;
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
-    assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
+    const sp = await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } });
+    assert.equal(sp.status, 200); if (sp.body.sessionToken) token = sp.body.sessionToken;
     const en = await call('POST', '/v1/account/2fa/totp/enroll', { token, body: {} });
-    assert.equal((await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } })).status, 200);
+    const cf = await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } });
+    assert.equal(cf.status, 200); if (cf.body.sessionToken) token = cf.body.sessionToken;
     return { token, id: fin.body.account.id, authVerifier };
   }
 
@@ -128,6 +130,7 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     vendorKey = await kitLib.generatePartyKeyPair();
     charityKey = await kitLib.generatePartyKeyPair();
     server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       tokenRecords: [], corsOrigins: ['https://verichar.net'], applicationStore: apps, applicationDataKey: DATA_KEY,
       verifyApplication: async () => true, walletProofNonces: createMemoryNonceStore(), charityPortalStore: portalStore,
       rateLimiter: null, railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: '[]' }, resolveCharity: (id) => apps.getForReview(id),

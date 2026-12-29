@@ -448,19 +448,196 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal(gift.canConfirm, false);
 
     const n4 = await publishNeed();
+    // C-2: an escrow already inside the start buffer can still be linked (so its refund can be
+    // recorded), but the vendor cannot start a new proof on it.
     ledger.add(escrowFacts(41, { cancelAfter: rippleIn(0.005) }, n4));
-    const linked = await call('POST', `/v1/deliveries/needs/${n4.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 41 } });
-    assert.equal(linked.status, 201);
-    assert.equal((await startProof(linked.body.escrow.id)).body.error, 'refund_window_too_close');
+    const tooSoon = await call('POST', `/v1/deliveries/needs/${n4.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 41 } });
+    assert.equal(tooSoon.status, 201, JSON.stringify(tooSoon.body));
+    assert.equal((await startProof(tooSoon.body.escrow.id)).body.error, 'refund_window_too_close');
+  });
+
+  it('vendor proof resume cookie requires CSRF, clears once used, and ends cleanly after cancel or expiry', async () => {
+    walletToken = await walletSession();
+    let sequence = 600;
+    async function request(url, body, { cookie, csrf = true, https = false } = {}) {
+      const headers = { 'content-type': 'application/json' };
+      if (cookie) headers.cookie = cookie;
+      if (csrf) headers['x-verichar-csrf'] = '1';
+      if (https) headers['x-forwarded-proto'] = 'https';
+      const r = await fetch(base + url, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual' });
+      return { status: r.status, body: await r.json(), cookies: r.headers.getSetCookie() };
+    }
+    async function start(https = false) {
+      sequence += 1;
+      const { escrow } = await fundedGift(sequence);
+      const r = await request('/v1/deliveries/escrows/' + escrow.id + '/proofs',
+        { evidence: evidenceFor(escrow.id), deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }, { https });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const set = r.cookies.find((c) => c.startsWith((https ? '__Host-' : '') + 'vc_xaman_proof='));
+      assert.ok(set, JSON.stringify(r.cookies));
+      assert.match(set, /HttpOnly/);
+      if (https) assert.match(set, /Secure/);
+      assert.ok(!set.includes(r.body.requestSecret), 'cookie does not carry the request secret');
+      return { ...r.body, cookie: set.split(';')[0], uuid: xaman.last().uuid };
+    }
+    const finish = (p, body = {}, opts = { cookie: p.cookie }) => request('/v1/deliveries/signatures/' + p.requestId + '/finish', body, opts);
+    const cleared = (r) => r.cookies.some((c) => /^(__Host-)?vc_xaman_proof=;.*Max-Age=0/.test(c));
+
+    const cancelled = await start();
+    let r = await finish(cancelled);
+    assert.deepEqual([r.status, r.body.state], [202, 'pending']);
+    assert.equal(cleared(r), false);
+    xaman.reject(cancelled.uuid);
+    r = await finish(cancelled);
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, /^signature_/);
+    assert.equal(cleared(r), true);
+    r = await finish(cancelled);
+    assert.ok(r.status >= 400 && r.status < 500, JSON.stringify(r.body));
+
+    const expired = await start();
+    xaman.expire(expired.uuid);
+    r = await finish(expired, {}, { cookie: expired.cookie, csrf: false });
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found']);
+    assert.equal(cleared(r), false);
+    r = await finish(expired);
+    assert.deepEqual([r.status, r.body.error], [409, 'signature_expired']);
+    assert.equal(cleared(r), true);
+
+    const late = await start();
+    xaman.sign(late.uuid, vendor);
+    const savedClock = clock;
+    clock = Date.parse(late.expiresAt);
+    r = await finish(late);
+    assert.deepEqual([r.status, r.body.error], [410, 'signature_request_expired']);
+    assert.equal(cleared(r), true);
+    // The browser has dropped the expired cookie: still a final error, never a redirect.
+    r = await finish(late, {}, {});
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found']);
+    clock = savedClock;
+
+    const good = await start(true);
+    xaman.sign(good.uuid, vendor);
+    r = await finish(good, {}, { cookie: good.cookie, csrf: false, https: true });
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found']);
+    r = await finish(good, {}, { cookie: '__Host-vc_xaman_proof=' + good.requestId + '.' + good.requestSecret, https: true });
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found'], 'old plaintext cookie is refused');
+    r = await finish(good, {}, { cookie: cancelled.cookie });
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found']);
+    r = await finish(good, {}, { cookie: good.cookie, https: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(cleared(r), true, JSON.stringify(r.cookies));
+    r = await finish(good, {}, { cookie: good.cookie, https: true });
+    assert.deepEqual([r.status, r.body.error], [409, 'signature_request_used']);
+    assert.equal(cleared(r), true);
+
+    const mobile = await start();
+    xaman.sign(mobile.uuid, vendor);
+    r = await finish(mobile, { requestSecret: mobile.requestSecret }, { csrf: false });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await finish(mobile, { requestSecret: mobile.requestSecret }, { csrf: false });
+    assert.deepEqual([r.status, r.body.error], [409, 'signature_request_used']);
+  });
+
+  it('charity and vendor resume cookies clear on every terminal signature outcome', async () => {
+    walletToken = await walletSession();
+    let sequence = 700;
+    const send = async (url, body, { cookie, csrf = true, token } = {}) => {
+      const headers = { 'content-type': 'application/json' };
+      if (cookie) headers.cookie = cookie;
+      if (csrf) headers['x-verichar-csrf'] = '1';
+      if (token) headers.authorization = 'Bearer ' + token;
+      const res = await fetch(base + url, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual' });
+      return { status: res.status, body: await res.json(), cookies: res.headers.getSetCookie() };
+    };
+    for (const flow of ['vendor', 'charity']) {
+      const name = flow === 'vendor' ? 'vc_xaman_proof' : 'vc_xaman_charity_decision';
+      const clearsCookie = (r) => r.cookies.some((c) => c.startsWith(name + '=;') && c.includes('Max-Age=0'));
+      for (const outcome of ['declined', 'expired', 'wrong_wallet', 'invalid', 'stale', 'success']) {
+        clock += 60_000;
+        walletToken = await walletSession();
+        sequence += 1;
+        const { escrow } = await fundedGift(sequence);
+        let start;
+        if (flow === 'vendor') {
+          start = await send('/v1/deliveries/escrows/' + escrow.id + '/proofs',
+            { evidence: evidenceFor(escrow.id), deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) });
+        } else {
+          const proof = await provenProof(escrow.id);
+          start = await send('/v1/charity/deliveries/' + proof.id + '/decision', { decision: 'dispute', reason: 'wrong_items' }, { token: walletToken });
+        }
+        assert.equal(start.status, 201, JSON.stringify(start.body));
+        const set = start.cookies.find((c) => c.startsWith(name + '='));
+        assert.ok(set, JSON.stringify(start.cookies));
+        const cookie = set.split(';')[0];
+        const uuid = xaman.last().uuid;
+        const url = (flow === 'vendor' ? '/v1/deliveries/signatures/' : '/v1/charity/deliveries/signatures/') + start.body.requestId + '/finish';
+        const token = flow === 'charity' ? walletToken : undefined;
+        const label = flow + ' ' + outcome;
+        let r = await send(url, {}, { cookie, token });
+        assert.equal(r.status, 202, label + ' ' + JSON.stringify(r.body));
+        assert.equal(clearsCookie(r), false, label + ': pending keeps cookie');
+
+        const stale = name + '=' + start.body.requestId + '.' + 'f'.repeat(64);
+        r = await send(url, {}, { cookie, csrf: false, token });
+        assert.equal(r.status, 404, label);
+        assert.equal(clearsCookie(r), false, label + ': no CSRF');
+        if (outcome === 'stale') {
+          r = await send(url, {}, { cookie: stale, token });
+          assert.equal(r.status, 404, label);
+          assert.equal(clearsCookie(r), true, label);
+          const missing = '0b6f3c1e-6a7d-4c55-9d0e-2f1a3b4c5d6e';
+          const missingUrl = (flow === 'vendor' ? '/v1/deliveries/signatures/' : '/v1/charity/deliveries/signatures/') + missing + '/finish';
+          r = await send(missingUrl, {}, { cookie: name + '=' + missing + '.' + 'f'.repeat(64), token });
+          assert.equal(r.status, 404, label);
+          assert.equal(clearsCookie(r), true, label + ': missing request');
+          continue;
+        }
+        const signer = flow === 'vendor' ? vendor : charity;
+        if (outcome === 'declined') xaman.reject(uuid);
+        else if (outcome === 'expired') xaman.expire(uuid);
+        else if (outcome === 'wrong_wallet') xaman.sign(uuid, stranger);
+        else if (outcome === 'invalid') xaman.sign(uuid, signer, { memoText: 'different statement' });
+        else xaman.sign(uuid, signer);
+        r = await send(url, {}, { cookie, token });
+        if (outcome === 'success') assert.equal(r.status, 200, label + ' ' + JSON.stringify(r.body));
+        else assert.ok(r.status >= 400 && r.status < 500, label + ' ' + r.status + ' ' + JSON.stringify(r.body));
+        assert.equal(clearsCookie(r), true, label + ' ' + JSON.stringify(r));
+        r = await send(url, {}, { cookie, token });
+        if (outcome === 'wrong_wallet' || outcome === 'invalid') assert.ok(r.status >= 400 && r.status < 500, label + ': replay');
+        else assert.equal(r.status, 409, label + ': replay');
+        assert.equal(clearsCookie(r), true, label + ': replay clears');
+      }
+    }
+  });
+
+  it('public link route returns 409 for an escrow whose CancelAfter has passed', async () => {
+    const n = await publishNeed();
+    for (const [sequence, delta] of [[431, -3600], [432, 0]]) {
+      ledger.add(escrowFacts(sequence, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + delta }, n));
+      const res = await call('POST', '/v1/deliveries/needs/' + n.id + '/escrows', { body: { owner: donor.classicAddress, sequence } });
+      assert.deepEqual([res.status, res.body.error], [409, 'escrow_cancel_after_passed']);
+    }
+    ledger.add(escrowFacts(433, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 20 }, n));
+    const ok = await call('POST', '/v1/deliveries/needs/' + n.id + '/escrows', { body: { owner: donor.classicAddress, sequence: 433 } });
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
   });
 
   it('CancelAfter start buffer: inside rejected, outside allowed, already-delivered confirm still works', async () => {
     const startedAt = clock;
     try {
       const insideNeed = await publishNeed();
+      // C-2: an escrow already inside the 15-minute buffer can be linked, but a new proof is refused.
       ledger.add(escrowFacts(42, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 15 * 60 }, insideNeed));
-      const inside = await call('POST', `/v1/deliveries/needs/${insideNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 42 } });
+      const tooSoonLink = await call('POST', `/v1/deliveries/needs/${insideNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 42 } });
+      assert.equal(tooSoonLink.status, 201, JSON.stringify(tooSoonLink.body));
+      assert.equal((await startProof(tooSoonLink.body.escrow.id)).body.error, 'refund_window_too_close');
+      // Linking just outside the buffer succeeds, and once time advances into the buffer, starting a new proof is refused.
+      const laterNeed = await publishNeed();
+      ledger.add(escrowFacts(420, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 20 * 60 }, laterNeed));
+      const inside = await call('POST', `/v1/deliveries/needs/${laterNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 420 } });
       assert.equal(inside.status, 201);
+      clock += 5 * 60 * 1000;
       assert.equal((await startProof(inside.body.escrow.id)).body.error, 'refund_window_too_close');
 
       const outsideNeed = await publishNeed();
@@ -628,7 +805,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     const asAccount = (method, path, body) => fetch(base2 + path, {
       method, headers: { authorization: `Bearer ${acct}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    }).then(async (r) => { const b = await r.json(); if (r.ok && b && b.sessionToken) acct = b.sessionToken; return { status: r.status, body: b }; });
     try {
       const decide = () => call2('POST', `/v1/charity/deliveries/${proof.id}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
       assert.equal((await decide()).body.error, 'account_security_required');
@@ -704,18 +881,20 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     const asAccount = (method, path, body, session = acct) => fetch(base2 + path, {
       method, headers: { ...(session ? { authorization: 'Bearer ' + session } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }).then(json);
+    }).then(json).then((r) => { if (r.status < 300 && r.body && r.body.sessionToken && session === acct) acct = r.body.sessionToken; return r; });
     // A full vendor session (wallet sign-in, passcode, TOTP) for this wallet.
     async function fullSession(wallet, role = 'vendor') {
       const ch = await asAccount('POST', '/v1/account/signin/challenge', { role, address: wallet.classicAddress }, null);
       const fin = await fetch(base2 + '/v1/account/signin/finish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) }) }).then(json);
       assert.equal(fin.status, 201, JSON.stringify(fin.body));
-      const token = fin.body.token;
+      let token = fin.body.token;
       const kdf = Vault.newKdf();
       const { authVerifier } = await Vault.deriveSecrets('vendor passcode 42', kdf);
-      assert.equal((await asAccount('POST', '/v1/account/passcode', { authVerifier, kdf }, token)).status, 200);
+      const sp = await asAccount('POST', '/v1/account/passcode', { authVerifier, kdf }, token);
+      assert.equal(sp.status, 200); if (sp.body.sessionToken) token = sp.body.sessionToken;
       const en = await asAccount('POST', '/v1/account/2fa/totp/enroll', {}, token);
-      assert.equal((await asAccount('POST', '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) }, token)).status, 200);
+      const cf = await asAccount('POST', '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) }, token);
+      assert.equal(cf.status, 200); if (cf.body.sessionToken) token = cf.body.sessionToken;
       return { token, authVerifier, totpSecret: en.body.secret };
     }
     const proofsFor = (escrowId) => backend.deliveryStore.listProofsForEscrows([escrowId]);
@@ -812,22 +991,27 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     async function fullSession(wallet, role) {
       const ch = await asAccount(null, '/v1/account/signin/challenge', { role, address: wallet.classicAddress });
       const fin = await post('/v1/account/signin/finish', { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) });
+      let tok = fin.body.token;
       const kdf = Vault.newKdf();
       const { authVerifier } = await Vault.deriveSecrets('passkey test 42', kdf);
-      assert.equal((await asAccount(fin.body.token, '/v1/account/passcode', { authVerifier, kdf })).status, 200);
-      const en = await asAccount(fin.body.token, '/v1/account/2fa/totp/enroll', {});
-      assert.equal((await asAccount(fin.body.token, '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) })).status, 200);
-      return fin.body.token;
+      const sp = await asAccount(tok, '/v1/account/passcode', { authVerifier, kdf });
+      assert.equal(sp.status, 200); if (sp.body.sessionToken) tok = sp.body.sessionToken;
+      const en = await asAccount(tok, '/v1/account/2fa/totp/enroll', {});
+      const cf = await asAccount(tok, '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) });
+      assert.equal(cf.status, 200); if (cf.body.sessionToken) tok = cf.body.sessionToken;
+      return tok;
     }
     async function addPasskey(token, a) {
       const o = await asAccount(token, '/v1/account/security/webauthn/register/options', {});
       const r = await asAccount(token, '/v1/account/security/webauthn/register/verify', { challengeId: o.body.challengeId, credential: a.register({ challenge: o.body.publicKey.challenge }) });
       assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.body.sessionToken || token;
     }
     async function tap(token, a) {
       const o = await asAccount(token, '/v1/account/security/webauthn/step-up/options', {});
       const v = await asAccount(token, '/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: a.assert({ challenge: o.body.publicKey.challenge }) });
       assert.equal(v.status, 200, JSON.stringify(v.body));
+      return v.body.sessionToken || token;
     }
     try {
       const { escrow: e1 } = await fundedGift(81);
@@ -836,25 +1020,25 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
 
       // Vendor: ES256 passkey; RS256 for the charity.
       const vendorKey = createSoftAuthenticator({ alg: -7 });
-      const vendorAcct = await fullSession(vendor, 'vendor');
-      await addPasskey(vendorAcct, vendorKey);
+      let vendorAcct = await fullSession(vendor, 'vendor');
+      vendorAcct = await addPasskey(vendorAcct, vendorKey);
       const propose = (escrowId) => post('/v1/deliveries/escrows/' + escrowId + '/proofs', { evidence: evidenceFor(escrowId), deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }, { 'x-verichar-account-session': vendorAcct });
       clock += 6 * 60_000;
       assert.equal((await propose(e1.id)).body.error, 'step_up_required', 'stale');
-      await tap(vendorAcct, vendorKey);
+      vendorAcct = await tap(vendorAcct, vendorKey);
       const p1 = await propose(e1.id);
       assert.equal(p1.status, 201, JSON.stringify(p1.body));
       assert.equal((await propose(e2.id)).body.error, 'step_up_required', 'the tap was spent on one proof');
-      await tap(vendorAcct, vendorKey);
+      vendorAcct = await tap(vendorAcct, vendorKey);
       assert.equal((await propose(e2.id)).status, 201, 'a new tap, a new proof');
 
       const charityKey = createSoftAuthenticator({ alg: -257 });
-      const charityAcct = await fullSession(charity, 'charity');
-      await addPasskey(charityAcct, charityKey);
+      let charityAcct = await fullSession(charity, 'charity');
+      charityAcct = await addPasskey(charityAcct, charityKey);
       const decide = () => post('/v1/charity/deliveries/' + proof.id + '/decision', { decision: 'confirm', location: locationBody(clock) }, { authorization: 'Bearer ' + walletToken, 'x-verichar-account-session': charityAcct });
       clock += 6 * 60_000;
       assert.equal((await decide()).body.error, 'step_up_required');
-      await tap(charityAcct, charityKey);
+      charityAcct = await tap(charityAcct, charityKey);
       const d = await decide();
       assert.equal(d.status, 201, JSON.stringify(d.body));
     } finally {

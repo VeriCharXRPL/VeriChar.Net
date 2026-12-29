@@ -141,23 +141,45 @@ async function accountSettings(client, address) {
 }
 
 /**
- * A validated, successful EscrowCreate by hash (the donor flow's proof that a gift exists).
- * Returns null when it is not found, not validated, not successful, or not an EscrowCreate.
+ * Inspect an EscrowCreate by hash, distinguishing pending (not yet validated/found),
+ * validated failure (e.g. tecINSUFFICIENT_RESERVE), wrong transaction type, and success.
  */
-async function readEscrowCreateTx(client, txHash) {
-  if (typeof txHash !== 'string' || !TX_HASH_RE.test(txHash)) return null;
+async function inspectEscrowCreateTx(client, txHash) {
+  if (typeof txHash !== 'string' || !TX_HASH_RE.test(txHash)) return { status: 'pending' };
   let response;
   try {
     response = await client.request({ command: 'tx', transaction: txHash.toUpperCase(), binary: false, api_version: 2 });
   } catch (error) {
-    if (isNotFound(error)) return null;
+    if (isNotFound(error)) return { status: 'pending' };
     throw error;
   }
   const shape = txShape(response.result);
   const { tx, meta } = shape;
-  if (!shape.validated || !meta || meta.TransactionResult !== 'tesSUCCESS' || tx.TransactionType !== 'EscrowCreate') return null;
+  if (!shape.validated || !meta) return { status: 'pending' };
+  if (tx.TransactionType !== 'EscrowCreate') return { status: 'not_escrow_create', hash: shape.hash };
+  const details = {
+    owner: tx.Account,
+    destination: tx.Destination,
+    destinationTag: Number.isInteger(tx.DestinationTag) ? tx.DestinationTag : null,
+    condition: typeof tx.Condition === 'string' ? tx.Condition.toUpperCase() : null,
+  };
+  const needMemo = require('./needMemo').readNeedMemo(tx.Memos);
+  if (needMemo) details.needMemo = needMemo;
+  if (meta.TransactionResult !== 'tesSUCCESS') {
+    return { status: 'failed', result: String(meta.TransactionResult || 'unknown'), hash: shape.hash, ...details };
+  }
   const sequence = tx.Sequence === 0 && Number.isInteger(tx.TicketSequence) ? tx.TicketSequence : tx.Sequence;
-  return { owner: tx.Account, sequence, hash: shape.hash };
+  return { status: 'ok', ...details, sequence, hash: shape.hash };
+}
+
+/**
+ * A validated, successful EscrowCreate by hash (the donor flow's proof that a gift exists).
+ * Returns null when it is not found, not validated, not successful, or not an EscrowCreate.
+ */
+async function readEscrowCreateTx(client, txHash) {
+  const inspected = await inspectEscrowCreateTx(client, txHash);
+  if (inspected.status !== 'ok') return null;
+  return { owner: inspected.owner, destination: inspected.destination, destinationTag: inspected.destinationTag, condition: inspected.condition, ...(inspected.needMemo ? { needMemo: inspected.needMemo } : {}), sequence: inspected.sequence, hash: inspected.hash };
 }
 
 function txShape(result) {
@@ -272,6 +294,7 @@ function createDeliveryLedger({ openClient }) {
     listEscrowsOwnedBy: (owner, opts) => withClient((c) => listEscrowsOwnedBy(c, owner, opts)),
     accountSettings: (address) => withClient((c) => accountSettings(c, address)),
     readEscrowCreateTx: (txHash) => withClient((c) => readEscrowCreateTx(c, txHash)),
+    inspectEscrowCreateTx: (txHash) => withClient((c) => inspectEscrowCreateTx(c, txHash)),
     // The release gate's own reader (vendorVerification.fetchEscrowFacts), for confirmation.
     escrowFacts: (q) => withClient((c) => fetchEscrowFacts(c, q)),
     checkDonorReserve: (q) => withClient((c) => checkDonorEscrowReserve(c, q)),
@@ -287,6 +310,7 @@ module.exports = {
   listEscrowsOwnedBy,
   accountSettings,
   readEscrowCreateTx,
+  inspectEscrowCreateTx,
   findEscrowOutcome,
   validatedCloseTime,
   validatedLedgerIndex,

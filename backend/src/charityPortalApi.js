@@ -52,6 +52,9 @@ const {
   maskEin,
   portalCurrencies,
   presentNeed,
+  setPortalSessionCookie,
+  clearPortalSessionCookie,
+  extractSessionToken,
   readSessionToken,
   sameHex,
   toClassicAddress,
@@ -69,6 +72,7 @@ const { decryptPrivateData, encryptPrivateData, getApplicationDataKey, getPrevio
 const { normalizeEin } = require('./irsRegistry');
 const { createSlidingWindow } = require('./securityHeaders');
 const xaman = require('./xamanSignIn');
+const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const emailLogin = require('./emailLogin');
 const { createCharityAccountBridge, selectAccountToken, sendBridgeError } = require('./charityAccountBridge');
 
@@ -149,6 +153,8 @@ function createCharityPortalRoutes({
   portalUrl = 'https://verichar.net/charity',
   loadAccountSession = null,
   revokeAccountSession = null,
+  production = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+  corsOrigins = null,
 }) {
   const accountBridge = createCharityAccountBridge({
     loadAccountSession,
@@ -300,7 +306,7 @@ function createCharityPortalRoutes({
    * Shared tail of every sign-in: store a hashed session token and answer 201.
    * authMethod 'wallet' records wallet-proof evidence for the reviewer checklist.
    */
-  async function establishSession(response, { application, privateData, address, authMethod, nowMs }) {
+  async function establishSession(request, response, { application, privateData, address, authMethod, nowMs }) {
     const token = createSessionToken();
     const expiresAt = new Date(nowMs + SESSION_TTL_SECONDS * 1000).toISOString();
     try {
@@ -319,6 +325,7 @@ function createCharityPortalRoutes({
         console.error('Wallet-proof evidence could not be recorded.');
       }
     }
+    setPortalSessionCookie(request, response, token, { production });
     return sendJson(response, 201, {
       session: { token, expiresAt, address, network: NETWORK, authMethod },
       charity: charityProfile(application, privateData, { address, authMethod }),
@@ -339,7 +346,9 @@ function createCharityPortalRoutes({
 
   /** Resolve the bearer session; sends 401 and returns null when it is not valid. */
   async function requireSession(request, response) {
-    const token = readSessionToken(request);
+    const ext = extractSessionToken(request, { production, corsOrigins });
+    if (ext.csrfFailed) { sendJson(response, 403, { error: 'csrf_check_failed' }); return null; }
+    const token = ext.token;
     if (!token) {
       try {
         const accountToken = selectAccountToken(request);
@@ -428,7 +437,7 @@ function createCharityPortalRoutes({
       return sendJson(response, 503, { error: 'application_service_unavailable' });
     }
     if (!linked) return sendJson(response, 403, { error: 'wallet_not_linked' });
-    return establishSession(response, { ...linked, address: challenge.address, authMethod: 'wallet', nowMs });
+    return establishSession(request, response, { ...linked, address: challenge.address, authMethod: 'wallet', nowMs });
   }
 
   function signInOptions() {
@@ -494,6 +503,7 @@ function createCharityPortalRoutes({
       console.error(`Xaman sign-in could not start (${error && error.code ? error.code : 'error'}).`);
       return sendJson(response, 503, { error: 'xaman_unavailable' });
     }
+    setXamanResumeCookie(request, response, 'charitySignIn', requestId, sha256(requestSecret), expiresAt);
     return sendJson(response, 201, {
       requestId,
       requestSecret,
@@ -511,7 +521,8 @@ function createCharityPortalRoutes({
     if (!body) return undefined;
     const requestId = typeof body.requestId === 'string' ? body.requestId.toLowerCase() : '';
     const requestSecret = typeof body.requestSecret === 'string' ? body.requestSecret.toLowerCase() : '';
-    if (!UUID_ONLY.test(requestId) || !HEX64.test(requestSecret)) return sendJson(response, 400, { error: 'invalid_request' });
+    const resumeByCookie = body.requestSecret === undefined;
+    if (!UUID_ONLY.test(requestId) || !(HEX64.test(requestSecret) || resumeByCookie)) return sendJson(response, 400, { error: 'invalid_request' });
     let portalKeys;
     try {
       portalKeys = keys();
@@ -520,13 +531,23 @@ function createCharityPortalRoutes({
       return sendJson(response, 503, { error: 'charity_portal_unavailable' });
     }
     const record = await portalStore.getXamanRequest(requestId);
-    if (!record || !sameHex(record.secretHash, sha256(requestSecret))) {
+    const secretMatches = resumeByCookie
+      ? Boolean(record) && verifyXamanResumeCookie(request, 'charitySignIn', requestId, record.secretHash)
+      : Boolean(record) && sameHex(record.secretHash, sha256(requestSecret));
+    if (!secretMatches) {
+      if (resumeByCookie) clearGoneXamanResumeCookie(request, response, 'charitySignIn', requestId);
       return sendJson(response, 404, { error: 'xaman_request_not_found' });
     }
-    if (record.consumedAt) return sendJson(response, 409, { error: 'xaman_request_used', outcome: record.outcome });
+    const endResume = () => {
+      if (resumeByCookie || verifyXamanResumeCookie(request, 'charitySignIn', requestId, record.secretHash)) {
+        clearXamanResumeCookie(request, response, 'charitySignIn', requestId);
+      }
+    };
+    if (record.consumedAt) { endResume(); return sendJson(response, 409, { error: 'xaman_request_used', outcome: record.outcome }); }
     const nowMs = now();
     if (Date.parse(record.expiresAt) <= nowMs) {
       await portalStore.finishXamanRequest(requestId, 'expired', nowMs);
+      endResume();
       return sendJson(response, 410, { error: 'xaman_expired' });
     }
     const message = xaman.signInMessage({
@@ -546,14 +567,17 @@ function createCharityPortalRoutes({
     if (result.state === 'pending') return sendJson(response, 202, { status: 'pending' });
     if (result.state === 'expired') {
       await portalStore.finishXamanRequest(requestId, 'expired', nowMs);
+      endResume();
       return sendJson(response, 410, { error: 'xaman_expired' });
     }
     if (result.state === 'rejected') {
       await portalStore.finishXamanRequest(requestId, 'rejected', nowMs);
+      endResume();
       return sendJson(response, 401, { error: 'xaman_rejected' });
     }
     if (result.state !== 'signed') {
       await portalStore.finishXamanRequest(requestId, 'invalid', nowMs);
+      endResume();
       return sendJson(response, 401, { error: 'wallet_proof_failed', reason: result.reason });
     }
 
@@ -571,21 +595,25 @@ function createCharityPortalRoutes({
     }
     if (!linked) {
       await portalStore.finishXamanRequest(requestId, 'not_linked', nowMs);
+      endResume();
       return sendJson(response, 403, { error: 'wallet_not_linked', address: result.address });
     }
     // Single use: the request row and the nonce are each consumed exactly once.
     if (!(await portalStore.finishXamanRequest(requestId, 'signed', nowMs))) {
+      endResume();
       return sendJson(response, 409, { error: 'xaman_request_used' });
     }
     let consumed;
     try {
       consumed = await walletProofNonces.consume({ nonce: record.nonce, challengeHash: record.messageHash, nowMs });
     } catch {
+      endResume();
       console.error('Wallet-proof nonce check failed.');
       return sendJson(response, 503, { error: 'wallet_proof_unavailable' });
     }
-    if (!consumed.ok) return sendJson(response, 401, { error: 'wallet_proof_failed', reason: consumed.reason });
-    return establishSession(response, { ...linked, address: result.address, authMethod: 'wallet', nowMs });
+    if (!consumed.ok) { endResume(); return sendJson(response, 401, { error: 'wallet_proof_failed', reason: consumed.reason }); }
+    clearXamanResumeCookie(request, response, 'charitySignIn', requestId);
+    return establishSession(request, response, { ...linked, address: result.address, authMethod: 'wallet', nowMs });
   }
 
   const EMAIL_START_ANSWER = Object.freeze({
@@ -680,7 +708,7 @@ function createCharityPortalRoutes({
       || !sameHex(emailLogin.emailHash(portalKeys.emailKey, privateData.contactEmail) || '', hash)) {
       return sendJson(response, 401, { error: 'email_code_invalid' });
     }
-    return establishSession(response, { application, privateData, address, authMethod: 'email', nowMs });
+    return establishSession(request, response, { application, privateData, address, authMethod: 'email', nowMs });
   }
 
   async function handleSessionRead(request, response) {
@@ -851,7 +879,9 @@ function createCharityPortalRoutes({
 
     if (path === '/v1/charity/session/logout') {
       if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
-      const token = readSessionToken(request);
+      const ext = extractSessionToken(request, { production, corsOrigins });
+      if (ext.csrfFailed) { sendJson(response, 403, { error: 'csrf_check_failed' }); return true; }
+      const token = ext.token;
       if (!token) {
         try {
           const accountToken = selectAccountToken(request);
@@ -873,6 +903,7 @@ function createCharityPortalRoutes({
       }
       try {
         await portalStore.revokeSession(hashSessionToken(token), now());
+        clearPortalSessionCookie(request, response, { production });
         sendJson(response, 200, { signedOut: true });
       } catch {
         console.error('Charity session revoke failed.');

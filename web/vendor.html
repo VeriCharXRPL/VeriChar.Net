@@ -859,7 +859,7 @@ details.vc-flat > summary{display:none}
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-jnq1WoPMiTvSf5fM3Z2rb2mhQkv4iSBqljC2erMNH8N4uzcimf/ELCYDMg2VzsDd"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -970,6 +970,7 @@ details.vc-flat > summary{display:none}
     escrow_wrong_vendor: 'That gift is not payable to the vendor on this need.',
     escrow_has_no_condition: 'That gift is not locked with a delivery condition.',
     escrow_missing_cancel_after: 'That gift has no refund window.',
+    escrow_cancel_after_passed: 'The refund window is already open, so this gift can no longer be paid out.',
     escrow_cancel_after_beyond_terms: 'That gift’s refund window is longer than the need allows.',
     escrow_owner_is_vendor: 'A vendor cannot fund its own order.',
     escrow_predates_need: 'That gift was locked before this need was listed, so it belongs to something else.',
@@ -1274,7 +1275,7 @@ details.vc-flat > summary{display:none}
     $('#regKey').addEventListener('click', registerKey);
     return undefined;
   }
-  const readKeySign = () => { try { const k = JSON.parse(localStorage.getItem(KEY_SIGN) || 'null'); if (k && Date.parse(k.expiresAt) > Date.now()) return k; } catch (e) { /* ignore */ } localStorage.removeItem(KEY_SIGN); return null; };
+  const readKeySign = () => { try { localStorage.removeItem(KEY_SIGN); } catch (e) {} try { const k = JSON.parse(sessionStorage.getItem(KEY_SIGN) || 'null'); if (k && Date.parse(k.expiresAt) > Date.now()) return k; } catch (e) { /* ignore */ } sessionStorage.removeItem(KEY_SIGN); return null; };
   async function registerKey() {
     const btn = $('#regKey'); if (btn) btn.disabled = true;
     const pub = await vaultPublicKey();
@@ -1285,7 +1286,9 @@ details.vc-flat > summary{display:none}
     if (!r.ok) return showMsg($('#keyStatus'), 'err', errorText(r.body, r.status));
     if (r.body.alreadyRegistered) { toast('Already registered'); return loadKey(); }
     const k = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, xaman: r.body.xaman, expiresAt: r.body.expiresAt };
-    localStorage.setItem(KEY_SIGN, JSON.stringify(k));
+    // The request secret stays out of browser storage; the API keeps it in an HttpOnly cookie for this tab.
+    const { requestSecret: _keySecret, ...storedK } = k;
+    sessionStorage.setItem(KEY_SIGN, JSON.stringify(storedK));
     return showKeySign(k);
   }
   function showKeySign(k) {
@@ -1299,19 +1302,25 @@ details.vc-flat > summary{display:none}
     if (url && /^wss:\/\/xumm\.app\//.test(url) && typeof WebSocket !== 'undefined') {
       try {
         const ws = new WebSocket(url); keyWs = ws;
-        ws.onmessage = (ev) => { let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; } if (m && typeof m.signed === 'boolean') { ws.close(); finishKey(k, { attempts: 4 }); } };
+        ws.onmessage = (ev) => { let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; } if (!m || typeof m !== 'object') return; if (m.expired === true) finishKey(k, { attempts: 2 }); if (typeof m.signed === 'boolean') { ws.close(); finishKey(k, { attempts: 4 }); } };
       } catch (e) { /* the button still works */ }
     }
   }
+  let finishingKey = false;
   async function finishKey(k, { attempts = 1 } = {}) {
+    if (finishingKey) return undefined;
+    finishingKey = true;
     const say = (kind, t) => showMsg($('#keyMsg') || $('#keyStatus'), kind, t);
-    const r = await api(`/v1/custody/release-key-requests/${k.requestId}/finish`, { method: 'POST', body: { requestSecret: k.requestSecret } });
+    let r;
+    try {
+      r = await api(`/v1/custody/release-key-requests/${k.requestId}/finish`, { method: 'POST', body: k.requestSecret ? { requestSecret: k.requestSecret } : {} });
+    } finally { finishingKey = false; }
     if (r.status === 202) {
       if (attempts > 1) return setTimeout(() => finishKey(k, { attempts: attempts - 1 }), 2500);
       return say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
     }
-    if (!r.ok) { if ([403, 409, 410].includes(r.status)) localStorage.removeItem(KEY_SIGN); return say('err', errorText(r.body, r.status)); }
-    localStorage.removeItem(KEY_SIGN);
+    if (!r.ok) { if ([403, 409, 410].includes(r.status)) sessionStorage.removeItem(KEY_SIGN); return say('err', errorText(r.body, r.status)); }
+    sessionStorage.removeItem(KEY_SIGN);
     toast('Release key registered');
     return loadKey();
   }
@@ -1927,12 +1936,14 @@ details.vc-flat > summary{display:none}
     // including the GPS fix, so it must not stay in localStorage after the tab closes.
     // Any copy left in localStorage by an older version of this page is cleared first.
     localStorage.removeItem(SIGN_KEY);
-    sessionStorage.setItem(SIGN_KEY, JSON.stringify(p));
+    // The request secret stays out of browser storage; the API keeps a resume proof in an HttpOnly cookie.
+    const { requestSecret: _proofSecret, ...storedP } = p;
+    sessionStorage.setItem(SIGN_KEY, JSON.stringify(storedP));
     showSign(p);
     return undefined;
   });
 
-  const readSign = () => { localStorage.removeItem(SIGN_KEY); try { const p = JSON.parse(sessionStorage.getItem(SIGN_KEY) || 'null'); if (p && Date.parse(p.expiresAt) > Date.now()) return p; } catch (e) { /* ignore */ } sessionStorage.removeItem(SIGN_KEY); return null; };
+  const readSign = () => { localStorage.removeItem(SIGN_KEY); try { const p = JSON.parse(sessionStorage.getItem(SIGN_KEY) || 'null'); if (p && Date.parse(p.expiresAt) > Date.now()) { if (p.requestSecret) { delete p.requestSecret; sessionStorage.setItem(SIGN_KEY, JSON.stringify(p)); } return p; } } catch (e) { /* ignore */ } sessionStorage.removeItem(SIGN_KEY); return null; };
   function showSign(p) {
     const box = $('#signBox');
     box.innerHTML = `<div class="decide">${p.xaman ? `<p><b>Sign in Xaman with the wallet the gift is payable to</b> (<span class="mono">${esc(short(p.signer))}</span>). It shows a sign request, not a payment.</p>
@@ -1947,10 +1958,23 @@ details.vc-flat > summary{display:none}
     if ($('#dlDetails')) $('#dlDetails').addEventListener('click', () => saveFile(`verichar-delivery-details-${p.needId.slice(0, 8)}.json`, p.details));
     if ($('#finishX')) $('#finishX').addEventListener('click', () => finish(false));
     $('#finishM').addEventListener('click', () => finish(true));
+    if (p.xaman && p.xaman.websocketUrl && /^wss:\/\/xumm\.app\//.test(p.xaman.websocketUrl) && typeof WebSocket !== 'undefined') {
+      try {
+        const pws = new WebSocket(p.xaman.websocketUrl);
+        pws.onmessage = (ev) => {
+          let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; }
+          if (!m || typeof m !== 'object') return;
+          if (m.expired === true && document.body.contains(box)) finish(false, { auto: true, attempts: 2 });
+          if (typeof m.signed === 'boolean') { pws.close(); if (document.body.contains(box)) finish(false, { auto: true, attempts: 4 }); }
+        };
+      } catch (e) { /* the continue button still works */ }
+    }
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
+  let finishingProof = false;
   async function finish(manual, { auto = false, attempts = 1 } = {}) {
+    if (finishingProof) return undefined;
     const p = readSign();
     const say = (k, t) => showMsg($('#signMsg') || $('#findMsg'), k, t);
     if (!p) return say('err', ERRORS.signature_request_expired);
@@ -1961,13 +1985,17 @@ details.vc-flat > summary{display:none}
       if (!sig || typeof sig !== 'object') return say('err', ERRORS.invalid_signature);
       body.signature = { format: sig.format, statement: sig.statement, public_key: sig.public_key, signature: sig.signature };
     }
-    const r = await api(`/v1/deliveries/signatures/${p.requestId}/finish`, { method: 'POST', body });
+    finishingProof = true;
+    let r;
+    try {
+      r = await api(`/v1/deliveries/signatures/${p.requestId}/finish`, { method: 'POST', body });
+    } finally { finishingProof = false; }
     if (r.status === 202) {
       if (attempts > 1) return setTimeout(() => finish(false, { auto, attempts: attempts - 1 }), 2500);
       if (!auto) say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
       return undefined;
     }
-    if (!r.ok) { if (r.status === 409 || r.status === 410) sessionStorage.removeItem(SIGN_KEY); return say('err', errorText(r.body, r.status)); }
+    if (!r.ok) { if (r.status === 403 || r.status === 409 || r.status === 410) sessionStorage.removeItem(SIGN_KEY); return say('err', errorText(r.body, r.status)); }
     sessionStorage.removeItem(SIGN_KEY);
     $('#signBox').innerHTML = '';
     files = []; renderFiles();

@@ -336,17 +336,32 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       return n;
     },
     // ---- atomic operations: each body is synchronous (no await), so it runs to completion ----
-    async reservePasscodeAttempt(id, { maxFailures, lockMs }, nowMs = now()) {
+    async reservePasscodeAttempt(id, opts = {}, nowMs = now()) {
       const a = accounts.get(id);
-      if (!a) return { allowed: false, attempt: 0, lockedUntil: null };
-      const lockExpired = a.lockedUntil && Date.parse(a.lockedUntil) <= nowMs;
-      if (a.lockedUntil && !lockExpired) return { allowed: false, attempt: a.failedPasscodeAttempts, lockedUntil: a.lockedUntil };
-      if (!a.lockedUntil && a.failedPasscodeAttempts >= maxFailures) return { allowed: false, attempt: a.failedPasscodeAttempts, lockedUntil: a.lockedUntil };
-      const attempt = lockExpired ? 1 : a.failedPasscodeAttempts + 1;
+      if (!a) return { allowed: false, attempt: 0, lockedUntil: null, requiresStepUp: false };
+      const delayStart = Number.isInteger(opts.delayStart) ? opts.delayStart : (Number.isInteger(opts.maxFailures) ? opts.maxFailures : 5);
+      const hardLockFailures = Number.isInteger(opts.hardLockFailures) ? opts.hardLockFailures : 10;
+      const schedule = Array.isArray(opts.delayScheduleMs) && opts.delayScheduleMs.length > 0
+        ? opts.delayScheduleMs
+        : [Number.isFinite(opts.lockMs) ? opts.lockMs : 60_000, 5 * 60_000, 15 * 60_000];
+      if (a.failedPasscodeAttempts >= hardLockFailures) {
+        return { allowed: false, attempt: a.failedPasscodeAttempts, lockedUntil: null, requiresStepUp: true };
+      }
+      if (a.lockedUntil && Date.parse(a.lockedUntil) > nowMs) {
+        return { allowed: false, attempt: a.failedPasscodeAttempts, lockedUntil: a.lockedUntil, requiresStepUp: false };
+      }
+      const attempt = a.failedPasscodeAttempts + 1;
       a.failedPasscodeAttempts = attempt;
-      a.lockedUntil = attempt >= maxFailures ? iso(nowMs + lockMs) : null;
+      if (attempt >= hardLockFailures) {
+        a.lockedUntil = null;
+      } else if (attempt >= delayStart) {
+        const idx = Math.min(attempt - delayStart, schedule.length - 1);
+        a.lockedUntil = iso(nowMs + schedule[idx]);
+      } else {
+        a.lockedUntil = null;
+      }
       a.updatedAt = iso(nowMs);
-      return { allowed: true, attempt, lockedUntil: a.lockedUntil };
+      return { allowed: true, attempt, lockedUntil: a.lockedUntil, requiresStepUp: attempt >= hardLockFailures };
     },
     async clearPasscodeFailures(id, nowMs = now()) { const a = accounts.get(id); if (a) { a.failedPasscodeAttempts = 0; a.lockedUntil = null; a.updatedAt = iso(nowMs); } },
     async reserveOtpAttempt(id, { accountId, purpose, maxAttempts }, nowMs = now()) {
@@ -397,10 +412,17 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
     async putVault(accountId, record, { expectedVersion = null } = {}, nowMs = now()) {
       const cur = vaults.get(accountId) || null;
       const curVersion = cur ? cur.vaultVersion : null;
-      if ((expectedVersion ?? null) !== curVersion) return { conflict: 'vault_version_conflict', currentVersion: curVersion };
-      if (cur && record.vaultVersion !== cur.vaultVersion + 1) return { conflict: 'vault_version_must_increase', currentVersion: curVersion };
-      if (cur && record.keyVersion < cur.keyVersion) return { conflict: 'key_version_must_not_decrease', currentVersion: curVersion };
-      const v = { record: clone(record), vaultVersion: record.vaultVersion, keyVersion: record.keyVersion, createdAt: cur ? cur.createdAt : iso(nowMs), updatedAt: iso(nowMs) };
+      const at = iso(nowMs);
+      if (expectedVersion == null) {
+        if (cur) return { conflict: 'vault_version_conflict', currentVersion: curVersion };
+        const v = { record: clone(record), vaultVersion: record.vaultVersion, keyVersion: record.keyVersion, createdAt: at, updatedAt: at };
+        vaults.set(accountId, v);
+        return { vault: clone(v) };
+      }
+      if (!cur || cur.vaultVersion !== expectedVersion) return { conflict: 'vault_version_conflict', currentVersion: curVersion };
+      if (record.vaultVersion !== cur.vaultVersion + 1) return { conflict: 'vault_version_must_increase', currentVersion: curVersion };
+      if (record.keyVersion < cur.keyVersion) return { conflict: 'key_version_must_not_decrease', currentVersion: curVersion };
+      const v = { record: clone(record), vaultVersion: record.vaultVersion, keyVersion: record.keyVersion, createdAt: cur.createdAt, updatedAt: at };
       vaults.set(accountId, v);
       return { vault: clone(v) };
     },
@@ -670,15 +692,33 @@ function createPgAccountSecurityStore({ pool } = {}) {
       return rows[0].n;
     },
     // ---- atomic operations: one conditional UPDATE ... RETURNING each (row lock, no read-then-write) ----
-    async reservePasscodeAttempt(id, { maxFailures, lockMs }, nowMs = Date.now()) {
-      const n = 'CASE WHEN locked_until IS NOT NULL AND locked_until <= $4 THEN 1 ELSE failed_passcode_attempts + 1 END';
+    async reservePasscodeAttempt(id, opts = {}, nowMs = Date.now()) {
+      const delayStart = Number.isInteger(opts.delayStart) ? opts.delayStart : (Number.isInteger(opts.maxFailures) ? opts.maxFailures : 5);
+      const hardLockFailures = Number.isInteger(opts.hardLockFailures) ? opts.hardLockFailures : 10;
+      const schedule = Array.isArray(opts.delayScheduleMs) && opts.delayScheduleMs.length > 0
+        ? opts.delayScheduleMs
+        : [Number.isFinite(opts.lockMs) ? opts.lockMs : 60_000, 5 * 60_000, 15 * 60_000];
+      const d0 = schedule[0];
+      const d1 = schedule[Math.min(1, schedule.length - 1)];
+      const d2 = schedule[Math.min(2, schedule.length - 1)];
       const { rows } = await q(
-        'UPDATE account_security SET failed_passcode_attempts = ' + n + ', locked_until = CASE WHEN (' + n + ') >= $2 THEN $3::timestamptz ELSE NULL END, updated_at = $4 '
-        + 'WHERE account_id = $1 AND ((locked_until IS NULL AND failed_passcode_attempts < $2) OR locked_until <= $4) RETURNING failed_passcode_attempts, locked_until',
-        [id, maxFailures, iso(nowMs + lockMs), iso(nowMs)]);
-      if (rows[0]) return { allowed: true, attempt: Number(rows[0].failed_passcode_attempts), lockedUntil: iso(rows[0].locked_until) };
+        'UPDATE account_security SET failed_passcode_attempts = failed_passcode_attempts + 1, '
+        + 'locked_until = CASE '
+        + 'WHEN failed_passcode_attempts + 1 >= $2 THEN NULL '
+        + 'WHEN failed_passcode_attempts + 1 = $3 THEN $4::timestamptz '
+        + 'WHEN failed_passcode_attempts + 1 = $3 + 1 THEN $5::timestamptz '
+        + 'WHEN failed_passcode_attempts + 1 >= $3 + 2 THEN $6::timestamptz '
+        + 'ELSE NULL END, updated_at = $7 '
+        + 'WHERE account_id = $1 AND failed_passcode_attempts < $2 AND (locked_until IS NULL OR locked_until <= $7) '
+        + 'RETURNING failed_passcode_attempts, locked_until',
+        [id, hardLockFailures, delayStart, iso(nowMs + d0), iso(nowMs + d1), iso(nowMs + d2), iso(nowMs)]);
+      if (rows[0]) {
+        const attempt = Number(rows[0].failed_passcode_attempts);
+        return { allowed: true, attempt, lockedUntil: iso(rows[0].locked_until), requiresStepUp: attempt >= hardLockFailures };
+      }
       const cur = await this.getAccountById(id);
-      return { allowed: false, attempt: cur ? cur.failedPasscodeAttempts : 0, lockedUntil: cur ? cur.lockedUntil : null };
+      const att = cur ? cur.failedPasscodeAttempts : 0;
+      return { allowed: false, attempt: att, lockedUntil: att >= hardLockFailures ? null : (cur ? cur.lockedUntil : null), requiresStepUp: att >= hardLockFailures };
     },
     async clearPasscodeFailures(id, nowMs = Date.now()) { await q('UPDATE account_security SET failed_passcode_attempts = 0, locked_until = NULL, updated_at = $2 WHERE account_id = $1', [id, iso(nowMs)]); },
     async reserveOtpAttempt(id, { accountId, purpose, maxAttempts }, nowMs = Date.now()) {
@@ -736,18 +776,34 @@ function createPgAccountSecurityStore({ pool } = {}) {
       const client = await getPool().connect();
       try {
         await client.query('BEGIN');
+        if (expectedVersion == null) {
+          const out = await client.query(
+            'INSERT INTO account_key_vaults (account_id, vault_version, key_version, record, created_at, updated_at) VALUES ($1, $2, $3, $4::jsonb, $5, $5) '
+            + 'ON CONFLICT (account_id) DO NOTHING RETURNING *',
+            [accountId, record.vaultVersion, record.keyVersion, JSON.stringify(record), iso(nowMs)]);
+          if (!out.rows[0]) {
+            const curRow = await client.query('SELECT vault_version FROM account_key_vaults WHERE account_id = $1', [accountId]);
+            await client.query('ROLLBACK');
+            return { conflict: 'vault_version_conflict', currentVersion: curRow.rows[0] ? Number(curRow.rows[0].vault_version) : null };
+          }
+          await client.query('COMMIT');
+          return { vault: vaultFromRow(out.rows[0]) };
+        }
         const { rows } = await client.query('SELECT * FROM account_key_vaults WHERE account_id = $1 FOR UPDATE', [accountId]);
         const cur = vaultFromRow(rows[0]);
         const curVersion = cur ? cur.vaultVersion : null;
         let conflict = null;
-        if ((expectedVersion ?? null) !== curVersion) conflict = 'vault_version_conflict';
-        else if (cur && record.vaultVersion !== cur.vaultVersion + 1) conflict = 'vault_version_must_increase';
-        else if (cur && record.keyVersion < cur.keyVersion) conflict = 'key_version_must_not_decrease';
+        if (!cur || cur.vaultVersion !== expectedVersion) conflict = 'vault_version_conflict';
+        else if (record.vaultVersion !== cur.vaultVersion + 1) conflict = 'vault_version_must_increase';
+        else if (record.keyVersion < cur.keyVersion) conflict = 'key_version_must_not_decrease';
         if (conflict) { await client.query('ROLLBACK'); return { conflict, currentVersion: curVersion }; }
         const out = await client.query(
-          'INSERT INTO account_key_vaults (account_id, vault_version, key_version, record, created_at, updated_at) VALUES ($1, $2, $3, $4::jsonb, $5, $5) '
-          + 'ON CONFLICT (account_id) DO UPDATE SET vault_version = EXCLUDED.vault_version, key_version = EXCLUDED.key_version, record = EXCLUDED.record, updated_at = EXCLUDED.updated_at RETURNING *',
-          [accountId, record.vaultVersion, record.keyVersion, JSON.stringify(record), iso(nowMs)]);
+          'UPDATE account_key_vaults SET vault_version = $2, key_version = $3, record = $4::jsonb, updated_at = $5 WHERE account_id = $1 AND vault_version = $6 RETURNING *',
+          [accountId, record.vaultVersion, record.keyVersion, JSON.stringify(record), iso(nowMs), expectedVersion]);
+        if (!out.rows[0]) {
+          await client.query('ROLLBACK');
+          return { conflict: 'vault_version_conflict', currentVersion: curVersion };
+        }
         await client.query('COMMIT');
         return { vault: vaultFromRow(out.rows[0]) };
       } catch (e) {

@@ -134,9 +134,9 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     return need;
   }
 
-  async function finishGift(giftId, txHash) {
+  async function finishGift(giftId, txHash, requestSecret) {
     for (let i = 0; i < 10; i += 1) {
-      const r = await call('POST', `/v1/donor/gifts/${giftId}/finish`, { body: { txHash } });
+      const r = await call('POST', `/v1/donor/gifts/${giftId}/finish`, { body: { txHash, requestSecret } });
       if (r.status !== 202) return r;
       await sleep(3000);
     }
@@ -249,7 +249,7 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     assert.deepEqual(readNeedMemo(created.Memos), { needId: need.id });
     assert.equal(created.Condition, kit.condition, 'the validated EscrowCreate carries the device condition');
 
-    const linked = await finishGift(start.body.gift.id, sent.hash);
+    const linked = await finishGift(start.body.gift.id, sent.hash, start.body.requestSecret);
     assert.equal(linked.status, 201, JSON.stringify(linked.body));
     assert.equal(linked.body.escrow.matchMethod, 'destination_tag');
     const escrowId = linked.body.gift.escrowId;
@@ -324,7 +324,7 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     const sent = await walletSignAndSubmit(client, donor, shortWindow);
     assert.equal(sent.result, 'tesSUCCESS');
     hashes.refund_escrow_create = sent.hash;
-    const linked = await finishGift(start.body.gift.id, sent.hash);
+    const linked = await finishGift(start.body.gift.id, sent.hash, start.body.requestSecret);
     assert.equal(linked.status, 201, JSON.stringify(linked.body));
     const escrowId = linked.body.gift.escrowId;
 

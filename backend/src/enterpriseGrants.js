@@ -25,6 +25,8 @@ const { NETWORK, REQUIRE_POST_QUANTUM } = require('./config');
 const { randomUUID } = require('node:crypto');
 const xrpl = require('xrpl');
 const gifts = require('./donorGifts');
+const { escrowBelongsToRequest } = require('./donorGiftOwnership');
+const { verifySignedTxPayload } = require('./xamanSignIn');
 const { checkReleaseKitShape, CONDITION_RE } = require('./releaseKit');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
 const { shippingSnapshotOf } = require('./shippingTiers');
@@ -238,12 +240,17 @@ function createEnterpriseGrantRoutes({
       await donorStore.setPayload(started.id, created.uuid);
       out.xaman = { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl };
     } catch {
+      if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(started.id, now());
       return sendJson(response, 503, { error: 'xaman_unavailable' });
     }
     return sendJson(response, 201, out);
   }
 
-  async function txHashFor(reqRecord) {
+  async function releaseIfSupported(id) {
+    if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(id, now());
+  }
+
+  async function txHashFor(reqRecord, expectedAccount) {
     if (reqRecord.method !== 'xaman' || !reqRecord.payloadUuid || !xamanClient) return { state: 'waiting_for_signature' };
     let payload;
     try {
@@ -251,15 +258,13 @@ function createEnterpriseGrantRoutes({
     } catch {
       return { error: 'xaman_unavailable', status: 503 };
     }
-    const meta = payload && payload.meta;
-    if (!meta || meta.exists !== true || String(meta.uuid || '').toLowerCase() !== reqRecord.payloadUuid
-      || !payload.payload || payload.payload.tx_type !== 'EscrowCreate') return { error: 'xaman_payload_mismatch', status: 409 };
-    // Signed, but Xaman has not filled in the result yet: still waiting, never a decline.
-    if (meta.resolved !== true) return { state: meta.expired === true && meta.app_opened !== true ? 'expired' : 'waiting_for_signature' };
-    if (meta.signed !== true) return { state: 'declined' };
-    const txid = payload.response && payload.response.txid;
-    if (typeof txid !== 'string' || !TX_HASH_RE.test(txid)) return { state: 'waiting_for_ledger' };
-    return { hash: txid.toUpperCase() };
+    return verifySignedTxPayload(payload, {
+      payloadUuid: reqRecord.payloadUuid,
+      txType: 'EscrowCreate',
+      expectedAccount,
+      expiresAtMs: Date.parse(reqRecord.expiresAt),
+      nowMs: now(),
+    });
   }
 
   async function handleFinish(request, response, grantId) {
@@ -275,13 +280,41 @@ function createEnterpriseGrantRoutes({
     if (reqRecord.status === 'linked') {
       return sendJson(response, 200, { network, state: 'linked', grant: { id: reqRecord.id, escrowId: reqRecord.escrowId, createTxHash: reqRecord.createTxHash, createTxUrl: gifts.explorerTx(reqRecord.createTxHash) } });
     }
-    const found = await txHashFor(reqRecord);
+    const found = await txHashFor(reqRecord, account);
     if (found.error) return sendJson(response, found.status, { error: found.error });
+    if (found.state === 'wrong_network') {
+      await releaseIfSupported(reqRecord.id);
+      return sendJson(response, 409, { error: 'wrong_network', expected: network, actual: found.dispatchedNetwork });
+    }
+    if (found.state === 'wrong_account') {
+      await releaseIfSupported(reqRecord.id);
+      return sendJson(response, 409, { error: 'grant_wrong_owner', expected: account });
+    }
+    if (found.state === 'tx_failed') {
+      await releaseIfSupported(reqRecord.id);
+      return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: found.txResult, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
+    }
+    if (found.state === 'declined' || found.state === 'expired') {
+      await releaseIfSupported(reqRecord.id);
+      return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt });
+    }
     if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt });
     if (!ledgerAllowed(response)) return undefined;
     let created;
     try {
-      created = await ledger.readEscrowCreateTx(found.hash);
+      if (typeof ledger.inspectEscrowCreateTx === 'function') {
+        const inspected = await ledger.inspectEscrowCreateTx(found.hash);
+        if (inspected.status === 'failed') {
+          if (escrowBelongsToRequest(inspected, reqRecord)) await releaseIfSupported(reqRecord.id);
+          return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: inspected.result, createTxUrl: gifts.explorerTx(found.hash) });
+        }
+        if (inspected.status === 'not_escrow_create') {
+          return sendJson(response, 409, { error: 'not_escrow_create', createTxUrl: gifts.explorerTx(found.hash) });
+        }
+        created = inspected.status === 'ok' ? inspected : null;
+      } else {
+        created = await ledger.readEscrowCreateTx(found.hash);
+      }
     } catch {
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
@@ -291,11 +324,15 @@ function createEnterpriseGrantRoutes({
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
       condition: reqRecord.condition,
+      giftRequest: reqRecord,
       shipping: reqRecord.shippingTier && Number.isInteger(reqRecord.shippingCutoffSeconds)
         ? { shippingTier: reqRecord.shippingTier, shippingCutoffSeconds: reqRecord.shippingCutoffSeconds }
         : shippingSnapshotOf(loaded.need),
     });
-    if (linked.status !== 201) return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
+    if (linked.status !== 201) {
+      if (linked.body && linked.body.error === 'escrow_cancel_after_passed' && linked.releaseReservation) await releaseIfSupported(reqRecord.id);
+      return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
+    }
     await donorStore.markLinked(reqRecord.id, { escrowId: linked.escrow.id, createTxHash: linked.escrow.createTxHash, donorAccount: created.owner }, now());
     return sendJson(response, 201, {
       network,

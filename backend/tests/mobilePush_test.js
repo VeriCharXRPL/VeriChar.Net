@@ -264,6 +264,7 @@ describe('mobile device routes over HTTP (memory stores)', () => {
     const { authVerifier } = await Vault.deriveSecrets('another passcode 7', kdf);
     const ch = await call('POST', '/v1/account/passcode', { token: s.token, body: { authVerifier, kdf, currentAuthVerifier: s.authVerifier } });
     assert.equal(ch.status, 200, JSON.stringify(ch.body));
+    if (ch.body.sessionToken) s.token = ch.body.sessionToken;
     assert.equal((await pushStore._rawDevice(d2)).statusReason, 'passcode_rotated');
 
     clock += 61_000;

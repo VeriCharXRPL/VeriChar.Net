@@ -192,7 +192,14 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
  * subdomain (http://localhost only when allowLocalhost and not production / Mainnet). Throws
  * WebAuthnError('webauthn_misconfigured'): the routes then answer 503 (fail closed).
  */
-function normalizeConfig({ rpId, origins, allowLocalhost = false, rpName = 'VeriChar' } = {}) {
+const ANDROID_ORIGIN_RE = /^android:apk-key-hash:[A-Za-z0-9_-]{43}$/;
+// The preview Android build is for Testnet only; Mainnet never accepts its signing key.
+const TESTNET_PREVIEW_ANDROID_ORIGIN = 'android:apk-key-hash:GyyYjfDmFtHU8ZH8CXQnu-DAA5xyJnKoLXPN5HXssvw';
+
+function previewAndroidAllowed(env = process.env) {
+  return env.NETWORK === 'testnet';
+}
+function normalizeConfig({ rpId, origins, androidOrigins = [], allowLocalhost = false, rpName = 'VeriChar' } = {}) {
   if (typeof rpId !== 'string' || !/^[a-z0-9.-]{1,253}$/.test(rpId) || rpId.startsWith('.') || rpId.endsWith('.')) fail('webauthn_misconfigured');
   const local = LOCAL_HOSTS.has(rpId);
   if (local && !allowLocalhost) fail('webauthn_misconfigured');
@@ -208,7 +215,12 @@ function normalizeConfig({ rpId, origins, allowLocalhost = false, rpName = 'Veri
     if (u.protocol === 'http:' && allowLocalhost && LOCAL_HOSTS.has(u.hostname)) return o;
     return fail('webauthn_misconfigured');
   });
-  return Object.freeze({ rpId, rpName, origins: Object.freeze(list), rpIdHash: sha256(Buffer.from(rpId, 'utf8')) });
+  if (!Array.isArray(androidOrigins) || androidOrigins.length > 8) fail('webauthn_misconfigured');
+  const androidList = androidOrigins.map((o) => {
+    if (typeof o !== 'string' || !ANDROID_ORIGIN_RE.test(o)) fail('webauthn_misconfigured');
+    return o;
+  });
+  return Object.freeze({ rpId, rpName, origins: Object.freeze(list), androidOrigins: Object.freeze(androidList), rpIdHash: sha256(Buffer.from(rpId, 'utf8')) });
 }
 
 // ---------- ceremonies ----------
@@ -223,10 +235,11 @@ function checkClientData(clientDataB64u, { type, challengeHash, config }) {
   let got;
   try { got = fromB64u(cd.challenge, { max: 64, min: 16, reason: 'challenge_mismatch' }); } catch { return fail('challenge_mismatch'); }
   if (!safeEqual(sha256(got), challengeHash)) fail('challenge_mismatch');
-  // Android Credential Manager reports origin as android:apk-key-hash:<base64url SHA-256 of the signing cert>.
-  // Preview signing cert from EAS (net.verichar.companion.preview). Production cert is not on EAS yet.
-  const androidOrigins = new Set(['android:apk-key-hash:GyyYjfDmFtHU8ZH8CXQnu-DAA5xyJnKoLXPN5HXssvw']);
-  if (typeof cd.origin !== 'string' || (!config.origins.includes(cd.origin) && !androidOrigins.has(cd.origin))) fail('origin_mismatch');
+  const configuredAndroid = Array.isArray(config.androidOrigins) ? config.androidOrigins : [];
+  const allowedAndroid = previewAndroidAllowed()
+    ? configuredAndroid
+    : configuredAndroid.filter((o) => o !== TESTNET_PREVIEW_ANDROID_ORIGIN);
+  if (typeof cd.origin !== 'string' || (!config.origins.includes(cd.origin) && !allowedAndroid.includes(cd.origin))) fail('origin_mismatch');
   if (cd.crossOrigin === true) fail('cross_origin');
   if (cd.topOrigin !== undefined) fail('cross_origin');
   return { raw, hash: sha256(raw) };
@@ -311,5 +324,5 @@ function verifyAssertion(credential, { challengeHash, config, stored }) {
 module.exports = {
   ALG_ES256, ALG_RS256, SUPPORTED_ALGS, TRANSPORTS, WebAuthnError,
   decodeCbor, coseToPublicKey, storedPublicKey, parseAuthData, normalizeConfig, verifyRegistration, verifyAssertion,
-  fromB64u, b64u, sha256,
+  fromB64u, b64u, sha256, checkClientData, TESTNET_PREVIEW_ANDROID_ORIGIN,
 };

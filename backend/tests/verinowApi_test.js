@@ -62,6 +62,7 @@ async function startServer({
     emailSender,
     xamanClient,
     walletProofNonces,
+    verifyVeriNowChallenge: async () => true,
     now,
     rateLimiter: null,
   });

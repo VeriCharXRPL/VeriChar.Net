@@ -105,6 +105,7 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const { authVerifier } = await Vault.deriveSecrets('correct horse 42', session.kdf);
     const r = await call('POST', '/v1/account/passcode/verify', { body: { authVerifier }, headers: { authorization: 'Bearer ' + session.token } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
+    if (r.body.sessionToken) session.token = r.body.sessionToken;
   };
 
   /** Account sessions last 30 minutes: sign in again with the wallet, passcode and a fresh TOTP step. */
@@ -116,8 +117,10 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const { authVerifier } = await Vault.deriveSecrets('correct horse 42', session.kdf);
     const p = await call('POST', '/v1/account/passcode/verify', { body: { authVerifier }, headers: { authorization: 'Bearer ' + s.token } });
     assert.equal(p.status, 200, JSON.stringify(p.body));
+    if (p.body.sessionToken) s.token = p.body.sessionToken;
     const t = await call('POST', '/v1/account/2fa/verify', { body: { method: 'totp', code: sec.totpCode(session.totpSecret, clock) }, headers: { authorization: 'Bearer ' + s.token } });
     assert.equal(t.status, 200, JSON.stringify(t.body));
+    if (t.body.sessionToken) s.token = t.body.sessionToken;
     return { ...session, token: s.token };
   }
   let lastLogin = 0;
@@ -257,7 +260,7 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const g = await call('POST', '/v1/donor/needs/' + need.id + '/gifts', { body: { method: 'manual', account: donor.classicAddress, condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares } });
     assert.equal(g.status, 201, JSON.stringify(g.body));
     const landed = landOnLedger(g.body.unsignedTx);
-    const linked = await call('POST', '/v1/donor/gifts/' + g.body.gift.id + '/finish', { body: { txHash: landed.hash } });
+    const linked = await call('POST', '/v1/donor/gifts/' + g.body.gift.id + '/finish', { body: { txHash: landed.hash, requestSecret: g.body.requestSecret } });
     assert.equal(linked.status, 201, JSON.stringify(linked.body));
     return { kit, tx: g.body.unsignedTx, landed, escrowId: linked.body.gift.escrowId };
   }
@@ -443,7 +446,7 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     assert.equal(tx.CancelAfter, xrpl.unixTimeToRippleTime(clock) + 30 * 86400, 'its own refund date');
     assert.deepEqual(readNeedMemo(tx.Memos), { needId: need.id }, 'on-ledger memo: the need UUID only');
     const landed = landOnLedger(tx);
-    const linked = await call('POST', '/v1/donor/gifts/' + g.body.gift.id + '/finish', { body: { txHash: landed.hash } });
+    const linked = await call('POST', '/v1/donor/gifts/' + g.body.gift.id + '/finish', { body: { txHash: landed.hash, requestSecret: g.body.requestSecret } });
     assert.equal(linked.status, 201, JSON.stringify(linked.body));
     const condition = kit.condition;
     const kitUrl = '/v1/custody/release-kits/' + condition;

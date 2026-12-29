@@ -31,6 +31,7 @@ describe('Account & Privacy Settings API', () => {
     if (auth && token) h.authorization = 'Bearer ' + token;
     const res = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
     let json = null; try { json = await res.json(); } catch { json = null; }
+    if (auth && !headers.authorization && json && typeof json.sessionToken === 'string') token = json.sessionToken;
     return { status: res.status, body: json };
   };
 

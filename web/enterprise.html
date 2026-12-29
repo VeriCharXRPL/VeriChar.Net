@@ -4272,7 +4272,7 @@ details.guidebox[open]{padding-bottom:12px}
 </script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-jnq1WoPMiTvSf5fM3Z2rb2mhQkv4iSBqljC2erMNH8N4uzcimf/ELCYDMg2VzsDd"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
 <script id="vc-fund">
 (function () {
   'use strict';
@@ -4326,6 +4326,7 @@ details.guidebox[open]{padding-bottom:12px}
     already_linked: 'This enterprise account already has a linked wallet.',
     address_unavailable: 'That wallet is already linked to another enterprise account. Use a different company wallet.',
     challenge_expired: 'That Xaman request expired. Please start again.',
+    escrow_cancel_after_passed: 'The refund window is already open, so this gift can no longer be paid out.',
     signature_declined: 'The request was declined in Xaman. You can start again.',
     signin_statement_invalid: 'That signature could not be verified. Please start again.',
     xaman_not_configured: 'Xaman is not available right now.',
@@ -4353,6 +4354,9 @@ details.guidebox[open]{padding-bottom:12px}
     donor_busy: 'Many grants are starting right now. Please wait a minute and try again.',
     grant_not_found: 'That grant request was not found. Please start again.',
     grant_wrong_owner: 'That grant was signed by a different wallet than your linked company wallet.',
+    wrong_network: 'Xaman is set to a different network. Switch to the right network in Xaman and prepare the grant again.',
+    escrow_tx_failed: 'That transaction did not go through on the ledger. Check your balance and reserve, then prepare the grant again.',
+    not_escrow_create: 'That transaction did not lock this grant. Please start again.',
     rate_limited: 'Too many tries. Please wait a few minutes.',
     csrf_check_failed: 'Security check failed. Reload this page and try again.'
   };
@@ -4496,8 +4500,12 @@ details.guidebox[open]{padding-bottom:12px}
     return msg('#fundWalletMsg', 'ok', 'Confirmed. Tap “Link company wallet with Xaman” again.');
   });
 
+  var finishingLink = false;
   async function finishLink(id, attempts) {
+    if (finishingLink) return;
+    finishingLink = true;
     linkChallengeId = id;
+    try {
     for (var i = 0; i < (attempts || 1); i += 1) {
       var r = await api('/v1/account/wallet/link/finish', { method: 'POST', body: { challengeId: id } });
       if (r.status === 202) {
@@ -4516,6 +4524,7 @@ details.guidebox[open]{padding-bottom:12px}
       forgetPending();
       return msg('#fundWalletMsg', 'err', errorText(r));
     }
+    } finally { finishingLink = false; }
   }
   $('#fundLinkDone').addEventListener('click', function () { if (linkChallengeId) finishLink(linkChallengeId, 2); });
 
@@ -4546,7 +4555,11 @@ details.guidebox[open]{padding-bottom:12px}
     if (b) prepareGrant(b.getAttribute('data-fund'));
   });
 
+  var preparingGrant = false;
   async function prepareGrant(needId) {
+    if (preparingGrant) return;
+    preparingGrant = true;
+    try {
     var n = needs.find(function (x) { return x.id === needId; });
     if (!n) return;
     var keys = n.releaseKeys || {};
@@ -4576,6 +4589,7 @@ details.guidebox[open]{padding-bottom:12px}
     rememberPending({ kind: 'grant', challengeId: grant.id, needId: n.id, title: grant.title, expiresAt: grant.heldUntil, signUrl: grant.xaman && grant.xaman.signUrl, qrUrl: grant.xaman && grant.xaman.qrUrl });
     msg('#fundMsg', '', '');
     renderGrantSign(grant);
+    } finally { preparingGrant = false; }
   }
 
   function renderGrantSign(g) {
@@ -4596,9 +4610,15 @@ details.guidebox[open]{padding-bottom:12px}
     watch(g);
   }
 
-  function closeWs() { if (ws) { try { ws.close(); } catch (e) { /* closed */ } ws = null; } }
+  var grantVisHandler = null;
+  function closeWs() {
+    if (ws) { try { ws.close(); } catch (e) { /* closed */ } ws = null; }
+    if (grantVisHandler) { document.removeEventListener('visibilitychange', grantVisHandler); grantVisHandler = null; }
+  }
   function watch(g) {
     closeWs();
+    grantVisHandler = function () { if (!document.hidden && grant && grant.id === g.id) finishGrant(g, 2); };
+    document.addEventListener('visibilitychange', grantVisHandler);
     var url = g.xaman && g.xaman.websocketUrl;
     if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') return;
     var s;
@@ -4629,7 +4649,10 @@ details.guidebox[open]{padding-bottom:12px}
           return;
         }
         if (r.status === 0 && i + 1 < attempts) { await sleep(3000); continue; }
-        if (!r.ok) return msg('#fundGrantMsg', 'err', errorText(r));
+        if (!r.ok) {
+          if (r.status === 404 || r.status === 409 || r.status === 410) { forgetPending(); closeWs(); }
+          return msg('#fundGrantMsg', 'err', errorText(r));
+        }
         forgetPending(); closeWs();
         var url = r.body.grant && r.body.grant.createTxUrl;
         $('#fundSign').innerHTML = '<div class="msg ok" role="status"><b>Grant funded.</b> It is locked for the vendor and paid out only on confirmed delivery, or returned to your company after the refund window.'

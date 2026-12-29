@@ -45,6 +45,8 @@ export interface ClientOptions {
   fetchImpl?: FetchLike;
   /** Account session (vcas_...), passcode + 2FA. */
   getAccountToken: () => string | null;
+  /** Called when the server rotates the account session token on privilege upgrade. */
+  onAccountTokenRotated?: (session: { token: string; expiresAt?: string }) => void | Promise<void>;
   /** Charity portal session (vcs_...), Xaman wallet sign-in by EIN. Charity only. */
   getPortalToken: () => string | null;
   /** The chosen role; every route is checked against it. */
@@ -98,13 +100,17 @@ export function createApiClient(opts: ClientOptions) {
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>);
   if (!base.startsWith('https://') && !(opts.config.variant === 'development' && base.startsWith('http://'))) throw new Error('https_required');
 
-  async function call<T>(method: string, rawPath: string, body?: unknown, query?: Record<string, string>): Promise<T> {
+  async function call<T>(method: string, rawPath: string, body?: unknown, query?: Record<string, string>, optionalAccount = false): Promise<T> {
     const path = normalizePath(rawPath);
     assertCompanionRoute(opts.getRole(), method, path);
     assertSafeOutbound(method, path, body);
     const headers: Record<string, string> = { accept: 'application/json', 'x-verichar-client': 'companion/0.1' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     const auth = authFor(method, path);
+    if (optionalAccount) {
+      const t = opts.getAccountToken();
+      if (t && ACCOUNT.test(t)) headers['x-verichar-account-session'] = t;
+    }
     if (auth === 'account' || auth === 'portal+account' || auth === 'account-session') {
       const t = opts.getAccountToken();
       if (!t || !ACCOUNT.test(t)) throw new ApiError(401, 'account_session_required');
@@ -143,6 +149,13 @@ export function createApiClient(opts: ClientOptions) {
       const ra = Number(res.headers?.get('retry-after'));
       throw new ApiError(res.status, code, json, Number.isFinite(ra) && ra > 0 ? ra : null);
     }
+    if (opts.onAccountTokenRotated && path.startsWith('/v1/account/') && json && typeof json === 'object') {
+      const rotated = (json as { sessionToken?: unknown; sessionExpiresAt?: unknown }).sessionToken;
+      if (typeof rotated === 'string' && ACCOUNT.test(rotated)) {
+        const exp = (json as { sessionExpiresAt?: unknown }).sessionExpiresAt;
+        await opts.onAccountTokenRotated({ token: rotated, expiresAt: typeof exp === 'string' ? exp : undefined });
+      }
+    }
     return json as T;
   }
   /** Finish routes answer 202 while Xaman is still waiting. */
@@ -161,7 +174,7 @@ export function createApiClient(opts: ClientOptions) {
     // ---------- account session, M2: email or phone code first (no Xaman), then passcode + 2-step
     contactStart: async (role: CompanionRole, contact: ContactInput) => {
       assertCompanionRole(role);
-      return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email } : { role, method: 'sms', phone: contact.phone });
+      return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email, client: 'mobile' } : { role, method: 'sms', phone: contact.phone, client: 'mobile' });
     },
     contactFinish: (challengeId: string, code: string) => call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code }),
     setPasscode: (authVerifier: string, kdf: NewKdf, currentAuthVerifier?: string) => call<SecurityStatus>('POST', '/v1/account/passcode', currentAuthVerifier ? { authVerifier, kdf, currentAuthVerifier } : { authVerifier, kdf }),
@@ -236,8 +249,9 @@ export function createApiClient(opts: ClientOptions) {
     donorNeeds: () => call<DonorNeeds>('GET', '/v1/donor/needs'),
     startDonorGift: (needId: string, body: { condition: string; sealedEnvelope: unknown; oracleShares: unknown; account: string }) =>
       call<DonorGiftStart>('POST', `/v1/donor/needs/${needId}/gifts`, { method: 'xaman', client: 'mobile', ...body }),
-    finishDonorGift: async (giftId: string) => {
-      const out = await call<Record<string, unknown>>('POST', `/v1/donor/gifts/${giftId}/finish`, {});
+    finishDonorGift: async (giftId: string, requestSecret?: string) => {
+      const hasSecret = typeof requestSecret === 'string' && /^[0-9a-f]{64}$/.test(requestSecret) && requestSecret !== '0'.repeat(64);
+      const out = await call<Record<string, unknown>>('POST', `/v1/donor/gifts/${giftId}/finish`, hasSecret ? { requestSecret } : {}, undefined, !hasSecret);
       const state = out && typeof out.state === 'string' ? out.state : '';
       if (state === 'declined') throw new ApiError(409, 'signature_declined', out);
       if (state === 'expired') throw new ApiError(410, 'signature_expired', out);
@@ -284,6 +298,6 @@ export interface DonorNeed {
   givingPausedReason?: string | null;
 }
 export interface DonorNeeds { network: string; giving: { xaman: boolean; available: boolean; postQuantumRequired?: boolean }; needs: DonorNeed[] }
-export interface DonorGiftStart { network: string; gift: { id: string; heldUntil: string }; unsignedTx: Record<string, unknown>; xaman?: XamanLinks }
+export interface DonorGiftStart { network: string; requestSecret?: string; gift: { id: string; heldUntil: string }; unsignedTx: Record<string, unknown>; xaman?: XamanLinks }
 export interface DonorGiftRow { need: { id: string; item: string; quantity: number; totalXrp: string; amountUsd: string | null; charity?: { name?: string }; vendor: { name: string } }; escrow: { status: string; destinationTag?: number | null } }
 export interface DonorGifts { network: string; gifts: DonorGiftRow[]; pending?: { heldUntil: string }[] }

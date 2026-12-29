@@ -475,7 +475,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-jnq1WoPMiTvSf5fM3Z2rb2mhQkv4iSBqljC2erMNH8N4uzcimf/ELCYDMg2VzsDd"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
 <script id="vc-donate">
 (function () {
   'use strict';
@@ -587,8 +587,14 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     escrow_cancel_after_beyond_terms: 'That gift’s refund window is longer than this need allows.',
     escrow_memo_names_other_need: 'That gift names a different need.',
     refund_window_not_open: 'The refund window has not opened yet.',
+    escrow_cancel_after_passed: 'The refund window is already open, so this gift can no longer be paid out.',
     gift_closed: 'This gift is already paid out or returned.',
     gift_not_found: 'That gift request was not found. Please start again.',
+    wrong_network: 'Xaman is set to a different network. Switch to the right network in Xaman and prepare the gift again.',
+    wrong_wallet: 'That gift was signed by a different wallet than your linked wallet. Prepare the gift again with your linked wallet.',
+    donor_account_mismatch: 'That gift was signed by a different wallet than your linked wallet. Prepare the gift again with your linked wallet.',
+    escrow_tx_failed: 'That transaction did not go through on the ledger. Check your balance and reserve, then prepare the gift again.',
+    not_escrow_create: 'That transaction did not lock this gift. Please start again.',
   };
   const errorText = (body, status) => (body && ERRORS[body.error]) || (status === 0 ? 'Could not reach VeriChar. Check your connection and try again.' : 'Something went wrong. Please try again.');
   function showMsg(el, kind, text) { el.innerHTML = text ? `<div class="msg ${kind}" role="${kind === 'err' ? 'alert' : 'status'}">${esc(text)}</div>` : ''; }
@@ -604,7 +610,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
-      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
+      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...((method !== 'GET' && method !== 'HEAD') || path.startsWith('/v1/donor/gifts?') ? { 'x-verichar-csrf': '1' } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
@@ -636,8 +642,8 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   }
   // Explorer links come from the API; keep their host on the network this page is showing.
   function explorerHref(url) {
-    try { const u = new URL(String(url)); if (u.protocol === 'https:' && (u.hostname === 'testnet.xrpl.org' || u.hostname === 'livenet.xrpl.org')) { u.hostname = isMainnet() ? 'livenet.xrpl.org' : 'testnet.xrpl.org'; return u.toString(); } } catch (e) { /* keep as given */ }
-    return String(url);
+    try { const u = new URL(String(url)); if (u.protocol === 'https:' && (u.hostname === 'testnet.xrpl.org' || u.hostname === 'livenet.xrpl.org')) { u.hostname = isMainnet() ? 'livenet.xrpl.org' : 'testnet.xrpl.org'; return u.toString(); } } catch (e) { /* fail closed */ }
+    return '';
   }
 
   // ---------------------------------------------------------------- tabs
@@ -829,12 +835,31 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   // when the gift was signed, so the donor does not have to come back and tap anything. The
   // ledger is still the only source of truth: finish() asks VeriChar to read it.
   let xamanWs = null;
-  function watchXaman(p) {
+  let xamanPoll = null;
+  let xamanVisHandler = null;
+  function stopXamanWatch() {
     if (xamanWs) { try { xamanWs.close(); } catch (e) { /* closed */ } xamanWs = null; }
+    if (xamanPoll) { clearInterval(xamanPoll); xamanPoll = null; }
+    if (xamanVisHandler) { document.removeEventListener('visibilitychange', xamanVisHandler); xamanVisHandler = null; }
+  }
+  function watchXaman(p) {
+    stopXamanWatch();
+    xamanVisHandler = () => {
+      if (!document.hidden && document.body.contains($('#finishBtn'))) finish(p, { attempts: 2 });
+    };
+    document.addEventListener('visibilitychange', xamanVisHandler);
+    const startFallbackPoll = () => {
+      if (xamanPoll || !document.body.contains($('#finishBtn'))) return;
+      let ticks = 0;
+      xamanPoll = setInterval(() => {
+        if (!document.body.contains($('#finishBtn')) || ticks >= 24) { clearInterval(xamanPoll); xamanPoll = null; return; }
+        if (!document.hidden) { ticks += 1; finish(p, { attempts: 1 }); }
+      }, 5000);
+    };
     const url = p.xaman && p.xaman.websocketUrl;
-    if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') return;
+    if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') { startFallbackPoll(); return; }
     let ws;
-    try { ws = new WebSocket(url); } catch (e) { return; }
+    try { ws = new WebSocket(url); } catch (e) { startFallbackPoll(); return; }
     xamanWs = ws;
     ws.onmessage = (ev) => {
       let m = null;
@@ -845,7 +870,8 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
       if (m.expired === true && document.body.contains($('#finishBtn'))) finish(p, { attempts: 2 });
       if (typeof m.signed === 'boolean') { ws.close(); if (document.body.contains($('#finishBtn'))) finish(p, { attempts: 6 }); }
     };
-    ws.onclose = () => { if (xamanWs === ws) xamanWs = null; };
+    ws.onerror = () => { startFallbackPoll(); };
+    ws.onclose = () => { if (xamanWs === ws) { xamanWs = null; startFallbackPoll(); } };
   }
 
   // ---------------------------------------------------------------- charity page
@@ -913,7 +939,9 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     expired: 'That Xaman request expired. Please prepare the gift again.',
   };
 
+  let finishingGift = false;
   async function finish(p, { attempts = 1 } = {}) {
+    if (finishingGift) return undefined;
     const el = $('#finishMsg') || $('#giveMsg');
     let body = {};
     if (p.method === 'manual') {
@@ -922,6 +950,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
       p.txHash = h.toUpperCase(); store.set(PENDING_KEY, p);
       body = { txHash: p.txHash };
     }
+    finishingGift = true;
     const btn = $('#finishBtn'); if (btn) btn.disabled = true;
     try {
       for (let i = 0; i < Math.max(attempts, 6); i += 1) {
@@ -929,12 +958,17 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
         if (r.status === 202) {
           const s = r.body && r.body.state;
           showMsg(el, s === 'declined' || s === 'expired' ? 'err' : 'warn', STATE_TEXT[s] || 'Still waiting…');
+          if (s === 'declined' || s === 'expired') { stopXamanWatch(); store.del(PENDING_KEY); return undefined; }
           if (s !== 'waiting_for_ledger' && i + 1 >= attempts) return undefined;
-          if (s === 'declined' || s === 'expired') { store.del(PENDING_KEY); return undefined; }
           await sleep(3000);
           continue;
         }
-        if (!r.ok) return showMsg(el, 'err', errorText(r.body, r.status));
+        if (r.status === 0 && i + 1 < attempts) { await sleep(3000); continue; }
+        if (!r.ok) {
+          if (r.status === 404 || r.status === 409 || r.status === 410) { stopXamanWatch(); store.del(PENDING_KEY); }
+          return showMsg(el, 'err', errorText(r.body, r.status));
+        }
+        stopXamanWatch();
         store.del(PENDING_KEY);
         const owner = r.body.escrow ? r.body.escrow.owner : p.account;
         $('#signArea').innerHTML = `<div class="msg ok" role="status"><b>Your gift is locked.</b> It can only be paid to the vendor after delivery is confirmed, or returned to you after the refund window opens.
@@ -946,7 +980,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
         return undefined;
       }
       return undefined;
-    } finally { if (btn && document.body.contains(btn)) btn.disabled = false; }
+    } finally { finishingGift = false; if (btn && document.body.contains(btn)) btn.disabled = false; }
   }
 
   // ---------------------------------------------------------------- my gifts
@@ -1032,8 +1066,21 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     const box = $('#refund-' + i);
     if (!r.ok) return showMsg(box, 'err', errorText(r.body, r.status));
     box.innerHTML = `<div class="qrbox only-desktop"><img src="${esc(r.body.xaman.qrUrl)}" alt="QR code: scan with Xaman to return your gift"></div>
-      <div class="btns"><a class="btn gold" href="${esc(r.body.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a></div>
+      <div class="btns"><a class="btn gold" href="${esc(r.body.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" data-refund-refresh="1">I’ve signed, refresh</button></div>
       <p class="note">After you sign, refresh “My gifts” in a minute to see it returned.</p>`;
+    const refreshBtn = box.querySelector('[data-refund-refresh]');
+    if (refreshBtn) refreshBtn.addEventListener('click', () => { if (mineCsvAccount || $('#mineAcct').value.trim()) loadMine(mineCsvAccount || $('#mineAcct').value.trim()); });
+    const wsUrl = r.body.xaman && r.body.xaman.websocketUrl;
+    if (wsUrl && /^wss:\/\/xumm\.app\//.test(wsUrl) && typeof WebSocket !== 'undefined') {
+      try {
+        const rws = new WebSocket(wsUrl);
+        rws.onmessage = (ev) => {
+          let m = null; try { m = JSON.parse(ev.data); } catch (err) { return; }
+          if (m && m.signed === true) { rws.close(); setTimeout(() => { if ($('#mineAcct').value.trim()) loadMine($('#mineAcct').value.trim()); }, 4000); }
+          if (m && m.signed === false) { rws.close(); showMsg(box, 'warn', 'The request was declined in Xaman. You can try again.'); }
+        };
+      } catch (err) { /* manual refresh button still works */ }
+    }
   });
 
   // ---------------------------------------------------------------- boot

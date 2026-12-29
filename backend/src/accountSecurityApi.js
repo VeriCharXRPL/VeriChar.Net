@@ -107,6 +107,7 @@ const { canonicalize } = require('./releaseKit');
 const { createSlidingWindow } = require('./securityHeaders');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
 const wa = require('./webauthn');
+const resumeCookies = require('./xamanResumeCookie');
 
 const SESSION_TTL_MS = 30 * 60_000;
 const STEP_UP_TTL_MS = 5 * 60_000;
@@ -138,6 +139,7 @@ function createAccountSecurityRoutes({
   emailSender = null,
   smsSender = null,
   xamanClient = null,
+  verifyContactChallenge = null,
   now = Date.now,
   domain = 'verichar.net',
   production = false,
@@ -209,12 +211,8 @@ function createAccountSecurityRoutes({
   const HOST_SESSION_COOKIE_NAME = '__Host-vc_account_session';
   const DEV_SESSION_COOKIE_NAME = 'vc_account_session';
   // Short-lived HttpOnly resume cookies for a Xaman wallet sign-in / reset started on the web.
-  // They hold the challenge id and its one-time request secret, so the browser can finish the
+  // They hold the challenge id and an HMAC proof, so the browser can finish the
   // sign-in after Android Chrome reloads /account (or opens it in a new tab) on return from Xaman.
-  // The secret never goes into localStorage or the return URL. Same __Host- rule as the session.
-  const HOST_XAMAN_COOKIE = { signin: '__Host-vc_xaman_signin', reset: '__Host-vc_xaman_reset' };
-  const DEV_XAMAN_COOKIE = { signin: 'vc_xaman_signin', reset: 'vc_xaman_reset' };
-  const XAMAN_RESUME_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{64})$/;
   const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
   function isSecureRequest(request) {
@@ -245,35 +243,16 @@ function createAccountSecurityRoutes({
     if (secure) parts.push('Secure');
     appendSetCookie(response, parts.join('; '));
   }
-  function setXamanResumeCookie(request, response, purpose, challengeId, secret, expiresAtMs) {
-    const secure = isSecureRequest(request);
-    const name = (secure ? HOST_XAMAN_COOKIE : DEV_XAMAN_COOKIE)[purpose];
-    const maxAge = Math.max(1, Math.ceil((expiresAtMs - now()) / 1000));
-    const parts = [name + '=' + challengeId.toLowerCase() + '.' + secret, 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=' + maxAge];
-    if (secure) parts.push('Secure');
-    appendSetCookie(response, parts.join('; '));
+  const ACCOUNT_RESUME_KIND = { signin: 'accountSignIn', reset: 'accountReset' };
+  function setXamanResumeCookie(request, response, purpose, challengeId, secretHash, expiresAtMs) {
+    resumeCookies.setXamanResumeCookie(request, response, ACCOUNT_RESUME_KIND[purpose], challengeId, secretHash, expiresAtMs, { secure: isSecureRequest(request), nowMs: now() });
   }
-  function clearXamanResumeCookie(request, response, purpose) {
-    // Only when this browser sent the cookie, so ordinary finishes keep their previous headers.
-    const sent = String((request && request.headers && request.headers.cookie) || '');
-    if (!/(^|;\s*)(__Host-)?vc_xaman_(signin|reset)=/.test(sent)) return;
-    const secure = isSecureRequest(request);
-    const clearOne = (name, withSecure) => appendSetCookie(response, [name + '=', 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=0'].concat(withSecure ? ['Secure'] : []).join('; '));
-    if (secure) clearOne(HOST_XAMAN_COOKIE[purpose], true);
-    else { clearOne(DEV_XAMAN_COOKIE[purpose], false); clearOne(HOST_XAMAN_COOKIE[purpose], true); }
+  function clearXamanResumeCookie(request, response, purpose, challengeId) {
+    resumeCookies.clearXamanResumeCookie(request, response, ACCOUNT_RESUME_KIND[purpose], challengeId);
   }
-  /** The request secret from the resume cookie, only when the cookie names this exact challenge. */
-  function readXamanResumeCookie(request, purpose, challengeId) {
-    if (!HOST_XAMAN_COOKIE[purpose] || typeof challengeId !== 'string') return null;
-    const raw = String((request && request.headers && request.headers.cookie) || '');
-    const accepted = isSecureRequest(request) ? [HOST_XAMAN_COOKIE[purpose]] : [DEV_XAMAN_COOKIE[purpose], HOST_XAMAN_COOKIE[purpose]];
-    for (const part of raw.split(';')) {
-      const idx = part.indexOf('=');
-      if (idx < 0 || !accepted.includes(part.slice(0, idx).trim())) continue;
-      const m = XAMAN_RESUME_RE.exec(part.slice(idx + 1).trim());
-      if (m && m[1] === challengeId.toLowerCase()) return m[2];
-    }
-    return null;
+  function verifyAccountResumeCookie(request, purpose, challengeId, secretHash) {
+    if (!Object.hasOwn(ACCOUNT_RESUME_KIND, purpose)) return false;
+    return resumeCookies.verifyXamanResumeCookie(request, ACCOUNT_RESUME_KIND[purpose], challengeId, secretHash, { secure: isSecureRequest(request) });
   }
 
   function clearSessionCookie(request, response) {
@@ -385,6 +364,7 @@ function createAccountSecurityRoutes({
     if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
     const ctx = await loadSession(ext.token);
     if (!ctx) { err(response, 'account_session_required', 401); return null; }
+    ctx.viaCookie = ext.viaCookie;
     if ((level === 'passcode' || level === 'full') && !ctx.session.passcodeOk) { err(response, 'passcode_verification_required', 403); return null; }
     if (level === 'full' && !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
     return ctx;
@@ -569,14 +549,18 @@ function createAccountSecurityRoutes({
     const secret = randomBytes(32).toString('hex');
     rec.payloadUuid = String(created.uuid || '').toLowerCase();
     rec.secretHash = createHash('sha256').update(secret).digest();
-    if (resume && !wantsMobile(body) && !wantsVeriProMobile(body)) setXamanResumeCookie(request, response, resume.purpose, resume.id, secret, rec.expiresAtMs);
+    if (resume && !wantsMobile(body) && !wantsVeriProMobile(body)) setXamanResumeCookie(request, response, resume.purpose, resume.id, rec.secretHash, rec.expiresAtMs);
     Object.assign(out, { requestSecret: secret, xaman: { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl } });
     return true;
   }
 
+  function endUnavailableAccountCookie(request, response, purpose, challengeId) {
+    resumeCookies.clearGoneXamanResumeCookie(request, response, ACCOUNT_RESUME_KIND[purpose], challengeId);
+  }
+
   /** Check the wallet signature over a challenge. Returns true, or false after answering. */
   async function walletSigned(body, rec, response, request, purpose) {
-    let resumeSecret;
+    let resumedByCookie = false;
     if (body.requestSecret === undefined && body.publicKey === undefined && body.signature === undefined && rec.payloadUuid) {
       // Came back from Xaman after the page lost its in-memory state: no request secret was sent.
       if (purpose === 'link') {
@@ -593,25 +577,33 @@ function createAccountSecurityRoutes({
         if (!blob.valid) { err(response, 'signin_statement_invalid', 400, { reason: blob.reason }); return false; }
         return true;
       }
-      // Sign-in / reset: the secret must come from the HttpOnly resume cookie set when this
+      // Sign-in / reset: the proof must come from the HttpOnly resume cookie set when this
       // challenge started in this browser. Knowing the challenge id alone is never enough.
-      resumeSecret = readXamanResumeCookie(request, purpose, body.challengeId);
-      if (!resumeSecret) { err(response, 'invalid_request'); return false; }
+      resumedByCookie = verifyAccountResumeCookie(request, purpose, body.challengeId, rec.secretHash);
+      // A cookie for this request that does not verify cannot resume it.
+      if (!resumedByCookie) { endUnavailableAccountCookie(request, response, purpose, body.challengeId); err(response, 'invalid_request'); return false; }
     }
-    if (body.requestSecret !== undefined || resumeSecret) {
-      const requestSecret = resumeSecret || body.requestSecret;
+    if (body.requestSecret !== undefined || resumedByCookie) {
+      const requestSecret = body.requestSecret;
       if (!rec.payloadUuid || !xamanClient) { err(response, 'invalid_request'); return false; }
-      const given = typeof requestSecret === 'string' && /^[0-9a-f]{64}$/.test(requestSecret) ? createHash('sha256').update(requestSecret).digest() : null;
-      if (!given || !timingSafeEqual(given, rec.secretHash)) { err(response, 'invalid_request_secret', 403); return false; }
+      if (!resumedByCookie) {
+        const given = typeof requestSecret === 'string' && /^[0-9a-f]{64}$/.test(requestSecret) ? createHash('sha256').update(requestSecret).digest() : null;
+        if (!given || !timingSafeEqual(given, rec.secretHash)) { err(response, 'invalid_request_secret', 403); return false; }
+      }
+      const endResume = () => {
+        if (resumedByCookie || verifyAccountResumeCookie(request, purpose, body.challengeId, rec.secretHash)) {
+          clearXamanResumeCookie(request, response, purpose, body.challengeId);
+        }
+      };
       let payload;
       try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { err(response, 'xaman_unavailable', 503); return false; }
       const result = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
       if (result.state === 'pending') { sendJson(response, 202, { state: 'waiting_for_signature' }); return false; }
-      if (result.state === 'expired') { err(response, 'challenge_expired', 410); return false; }
-      if (result.state === 'invalid') { err(response, 'signin_statement_invalid', 400, { reason: result.reason }); return false; }
-      if (result.state !== 'signed') { err(response, 'signature_declined', 409); return false; }
+      if (result.state === 'expired') { endResume(); err(response, 'challenge_expired', 410); return false; }
+      if (result.state === 'invalid') { endResume(); err(response, 'signin_statement_invalid', 400, { reason: result.reason }); return false; }
+      if (result.state !== 'signed') { endResume(); err(response, 'signature_declined', 409); return false; }
       const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
-      if (!blob.valid) { err(response, 'signin_statement_invalid', 400, { reason: blob.reason }); return false; }
+      if (!blob.valid) { endResume(); err(response, 'signin_statement_invalid', 400, { reason: blob.reason }); return false; }
       return true;
     }
     const bad = partyKeys.verifyStatement(rec.statement, { publicKey: body.publicKey, signature: body.signature });
@@ -624,15 +616,69 @@ function createAccountSecurityRoutes({
     if (response) setSessionCookie(request, response, token);
     return { token, expiresAt: new Date(nowMs + SESSION_TTL_MS).toISOString() };
   }
+  async function rotateSession(ctx, patch, nowMs, request, response) {
+    const token = 'vcas_' + randomBytes(32).toString('hex');
+    const tokenHash = sha256(token);
+    const merged = {
+      passcodeOk: patch.passcodeOk !== undefined ? patch.passcodeOk : ctx.session.passcodeOk,
+      secondFactorOk: patch.secondFactorOk !== undefined ? patch.secondFactorOk : ctx.session.secondFactorOk,
+      steppedUpAt: patch.steppedUpAt !== undefined ? patch.steppedUpAt : ctx.session.steppedUpAt,
+      passkeySteppedUpAt: patch.passkeySteppedUpAt !== undefined ? patch.passkeySteppedUpAt : ctx.session.passkeySteppedUpAt,
+      settingsPasscodeAt: patch.settingsPasscodeAt !== undefined ? patch.settingsPasscodeAt : ctx.session.settingsPasscodeAt,
+      settingsSecondAt: patch.settingsSecondAt !== undefined ? patch.settingsSecondAt : ctx.session.settingsSecondAt,
+    };
+    await store.createSession({
+      tokenHash,
+      accountId: ctx.account.id,
+      passcodeOk: merged.passcodeOk,
+      secondFactorOk: merged.secondFactorOk,
+      expiresAt: Date.parse(ctx.session.expiresAt),
+    });
+    await store.updateSession(tokenHash, merged);
+    await store.revokeSession(ctx.tokenHash, nowMs);
+    if (response) setSessionCookie(request, response, token);
+    ctx.tokenHash = tokenHash;
+    ctx.session = { ...ctx.session, ...merged, tokenHash };
+    return ctx.viaCookie ? {} : { sessionToken: token, sessionExpiresAt: ctx.session.expiresAt };
+  }
+  async function checkPasscodeWithLockout(response, account, candidateVerifier, nowMs, limitKey) {
+    if (limitKey && !limiter.hit(limitKey, 10).allowed) {
+      err(response, 'rate_limited', 429);
+      return false;
+    }
+    const slot = await store.reservePasscodeAttempt(account.id, sec.PASSCODE_LOCKOUT_POLICY, nowMs);
+    if (!slot.allowed) {
+      err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil, ...(slot.requiresStepUp ? { requiresStepUp: true } : {}) });
+      return false;
+    }
+    if (!(await sec.verifierMatches(candidateVerifier, account.passcodeVerifier))) {
+      if (slot.requiresStepUp || slot.lockedUntil) {
+        console.warn(JSON.stringify({ event: 'passcode_locked', accountId: account.id, attempt: slot.attempt, requiresStepUp: Boolean(slot.requiresStepUp), lockedUntil: slot.lockedUntil || null }));
+        await stopPush('account', account.id, 'account_locked');
+        err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil, ...(slot.requiresStepUp ? { requiresStepUp: true } : {}) });
+        return false;
+      }
+      err(response, 'passcode_incorrect', 403);
+      return false;
+    }
+    await store.clearPasscodeFailures(account.id, nowMs);
+    return true;
+  }
 
   async function handleFinish(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
     const rec = await loadChallenge(body.challengeId, 'signin');
-    if (!rec) return err(response, 'challenge_expired', 410);
+    if (!rec) {
+      endUnavailableAccountCookie(request, response, 'signin', body.challengeId);
+      return err(response, 'challenge_expired', 410);
+    }
     if (!(await walletSigned(body, rec, response, request, 'signin'))) return;
-    if (!(await consumeChallenge(body.challengeId, 'signin'))) return err(response, 'challenge_expired', 410); // single use, even under concurrency
-    clearXamanResumeCookie(request, response, 'signin');
+    if (!(await consumeChallenge(body.challengeId, 'signin'))) {
+      endUnavailableAccountCookie(request, response, 'signin', body.challengeId);
+      return err(response, 'challenge_expired', 410); // single use, even under concurrency
+    }
+    clearXamanResumeCookie(request, response, 'signin', body.challengeId);
     const nowMs = now();
     const account = await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
     return sendJson(response, 201, { ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
@@ -703,12 +749,35 @@ function createAccountSecurityRoutes({
     return { method: body.method, destination };
   }
 
+  function clientIpKey(request) {
+    const cf = request && request.headers && request.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf.trim()) return cf.trim();
+    const xff = request && request.headers && request.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+    return (request && request.socket && request.socket.remoteAddress) || 'unknown';
+  }
   async function handleContactStart(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, ['role', 'method', 'email', 'phone'])) return err(response, 'unknown_field');
+    if (!onlyFields(body, ['role', 'method', 'email', 'phone', 'challengeToken', 'client'])) return err(response, 'unknown_field');
     if (!CONTACT_ROLES.includes(body.role)) return err(response, 'invalid_role');
+    if (body.client !== undefined && body.client !== 'web' && body.client !== 'mobile') return err(response, 'invalid_client');
     // Donors sign in with email only. No phone number is collected for a donor account.
     if (body.role === 'donor' && body.method !== 'email') return err(response, 'donor_email_required');
+    const isNativeMobile = body.client === 'mobile' && !(request && request.headers && request.headers.origin);
+    const ipKey = clientIpKey(request);
+    if (isNativeMobile) {
+      // Native mobile cannot render a web Turnstile widget; enforce tighter per-IP + per-contact caps.
+      if (!limiter.hit('contact:mobile:ip:' + ipKey, 5).allowed) return err(response, 'rate_limited', 429);
+    } else if (typeof verifyContactChallenge === 'function') {
+      let human;
+      try {
+        human = await verifyContactChallenge(body.challengeToken);
+      } catch {
+        return err(response, 'security_check_unavailable', 503);
+      }
+      if (!human) return err(response, 'security_check_failed', 403);
+    }
+    if (!limiter.hit('contact:ip:' + ipKey, 15).allowed) return err(response, 'rate_limited', 429);
     const c = readContact(body, response); if (!c) return;
     const { method, destination } = c;
     let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
@@ -728,6 +797,9 @@ function createAccountSecurityRoutes({
     for (const h of rec.contactHashes) { account = await store.getAccountByContact(rec.role, rec.method, h); if (account) break; }
     if (!account) {
       account = await store.createContactAccount({ id: rec.newAccountId, role: rec.role, contactMethod: rec.method, contactHash: rec.contactHashes[0], contactEnc: rec.contactEnc }, nowMs);
+    } else if (rec.method === 'email' && account.failedPasscodeAttempts > 0) {
+      await store.clearPasscodeFailures(account.id, nowMs);
+      console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: account.id, method: 'email_otp' }));
     }
     return sendJson(response, 201, { ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
   }
@@ -784,13 +856,7 @@ function createAccountSecurityRoutes({
     try { sec.validateAuthVerifier(body.authVerifier); } catch (e) { return err(response, e.code); }
     if (!limiter.hit('delete:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
     const nowMs = now();
-    const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
-    if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
-    if (!(await sec.verifierMatches(body.authVerifier, a.passcodeVerifier))) {
-      if (slot.lockedUntil) { await stopPush('account', a.id, 'account_locked'); return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }); }
-      return err(response, 'passcode_incorrect', 403);
-    }
-    await store.clearPasscodeFailures(a.id, nowMs);
+    if (!(await checkPasscodeWithLockout(response, a, body.authVerifier, nowMs, null))) return;
     const out = await store.deleteAccount(a.id, { reason: 'user_request' }, nowMs);
     if (!out) return err(response, 'account_session_required', 401);
     // Postgres revokes the push devices in the same transaction; this also covers a separate push store.
@@ -890,10 +956,16 @@ function createAccountSecurityRoutes({
     if (!onlyFields(body, ['challengeId', 'confirm', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
     if (body.confirm !== 'ERASE') return err(response, 'confirmation_required', 400, { note: 'Send confirm: "ERASE". This erases your encrypted key vault, passcode and 2-step verification.' });
     const rec = await loadChallenge(body.challengeId, 'reset');
-    if (!rec) return err(response, 'challenge_expired', 410);
+    if (!rec) {
+      endUnavailableAccountCookie(request, response, 'reset', body.challengeId);
+      return err(response, 'challenge_expired', 410);
+    }
     if (!(await walletSigned(body, rec, response, request, 'reset'))) return;
-    if (!(await consumeChallenge(body.challengeId, 'reset'))) return err(response, 'challenge_expired', 410);
-    clearXamanResumeCookie(request, response, 'reset');
+    if (!(await consumeChallenge(body.challengeId, 'reset'))) {
+      endUnavailableAccountCookie(request, response, 'reset', body.challengeId);
+      return err(response, 'challenge_expired', 410);
+    }
+    clearXamanResumeCookie(request, response, 'reset', body.challengeId);
     const nowMs = now();
     const existing = await store.getAccount(rec.statement.role, rec.statement.address);
     const account = existing
@@ -924,16 +996,16 @@ function createAccountSecurityRoutes({
       const existingVault = await store.getVault(a.id);
       if (existingVault && existingVault.record.slots.some((slot) => slot && slot.kind === 'passcode')) return err(response, 'vault_rewrap_required', 409, { note: 'Change the passcode with POST /v1/account/passcode/rotate, together with the re-wrapped vault.' });
       if (a.passcodeKdf && a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
-      if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) return err(response, 'passcode_incorrect', 403);
+      if (!(await checkPasscodeWithLockout(response, a, body.currentAuthVerifier, now(), 'passcode-change:' + a.id))) return;
     } else if (body.currentAuthVerifier !== undefined) return err(response, 'unknown_field');
     const nowMs = now();
     await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier), passcodeKdf: kdf, passcodeSetAt: nowMs, failedPasscodeAttempts: 0, lockedUntil: null }, nowMs);
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
-    await store.updateSession(ctx.tokenHash, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) });
+    const rotated = await rotateSession(ctx, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) }, nowMs, request, response);
     // A changed passcode signs out every other session of this account.
     const revokedSessions = changing ? await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs) : 0;
     if (changing) await stopPush('account', a.id, 'passcode_rotated');
-    return sendJson(response, 200, { ...(await statusView(await store.getAccountById(a.id))), revokedSessions });
+    return sendJson(response, 200, { ...(await statusView(await store.getAccountById(a.id))), revokedSessions, ...rotated });
   }
   /**
    * Atomic passcode + vault rotation. The browser runs keyVault.changePasscode (the SAME vault
@@ -961,15 +1033,7 @@ function createAccountSecurityRoutes({
     if (a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
     if (kdf.salt === a.passcodeKdf.salt) return err(response, 'kdf_salt_must_change');
     const nowMs = now();
-    if (!limiter.hit('rotate:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
-    // Same rule as /passcode/verify: the attempt is counted atomically BEFORE the slow scrypt check.
-    const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
-    if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
-    if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) {
-      if (slot.lockedUntil) { await stopPush('account', a.id, 'account_locked'); return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }); }
-      return err(response, 'passcode_incorrect', 403);
-    }
-    await store.clearPasscodeFailures(a.id, nowMs);
+    if (!(await checkPasscodeWithLockout(response, a, body.currentAuthVerifier, nowMs, 'rotate:' + a.id))) return;
     if (body.authVerifier === body.currentAuthVerifier) return err(response, 'passcode_unchanged');
     const out = await store.rotatePasscodeAndVault(a.id, {
       expectedPasscodeVerifier: a.passcodeVerifier,
@@ -1001,21 +1065,14 @@ function createAccountSecurityRoutes({
     const a = ctx.account;
     if (!a.passcodeVerifier) return err(response, 'passcode_not_set', 409);
     const nowMs = now();
-    // Count the attempt atomically BEFORE the slow scrypt check: parallel guesses share one cap.
-    const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
-    if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
-    if (!(await sec.verifierMatches(body.authVerifier, a.passcodeVerifier))) {
-      if (slot.lockedUntil) { await stopPush('account', a.id, 'account_locked'); return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }); }
-      return err(response, 'passcode_incorrect', 403);
-    }
-    await store.clearPasscodeFailures(a.id, nowMs);
+    if (!(await checkPasscodeWithLockout(response, a, body.authVerifier, nowMs, null))) return;
     if (sec.verifierNeedsPepperUpgrade(a.passcodeVerifier)) {
       await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier) }, nowMs);
     }
     // On a full session, re-checking the passcode is a step-up.
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
-    await store.updateSession(ctx.tokenHash, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) });
-    return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk || donorPasscodeStepUp) });
+    const rotated = await rotateSession(ctx, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) }, nowMs, request, response);
+    return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk || donorPasscodeStepUp), ...rotated });
   }
 
   // ---------- second factor ----------
@@ -1057,8 +1114,8 @@ function createAccountSecurityRoutes({
     const nowMs = now();
     const recoveryCodes = await issueRecoveryCodesIfFirst(a, nowMs);
     await store.updateAccount(a.id, { totpSecretEnc: a.totpPendingEnc, totpPendingEnc: null, totpLastStep: check.step, totpEnabledAt: nowMs }, nowMs);
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
-    return sendJson(response, 200, { enabled: 'totp', ...(recoveryCodes ? { recoveryCodes } : {}) });
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 200, { enabled: 'totp', ...(recoveryCodes ? { recoveryCodes } : {}), ...rotated });
   }
 
   async function sendOtp(response, account, method, purpose, destination) {
@@ -1123,13 +1180,15 @@ function createAccountSecurityRoutes({
       ? { emailEnc: otp.destinationEnc, emailHash: otp.destinationHash, emailVerifiedAt: nowMs }
       : { phoneEnc: otp.destinationEnc, phoneHash: otp.destinationHash, phoneVerifiedAt: nowMs };
     await store.updateAccount(ctx.account.id, patch, nowMs);
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
-    return sendJson(response, 200, { enabled: otp.method, ...(recoveryCodes ? { recoveryCodes } : {}) });
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 200, { enabled: otp.method, ...(recoveryCodes ? { recoveryCodes } : {}), ...rotated });
   }
   async function handleSend(request, response) {
-    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['method']) || !['email', 'sms'].includes(body.method)) return err(response, 'invalid_method');
+    const unlockingByEmail = body.method === 'email' && ctx.account.failedPasscodeAttempts >= sec.PASSCODE_HARD_LOCK_FAILURES;
+    if (!ctx.session.passcodeOk && !unlockingByEmail) return err(response, 'passcode_verification_required', 403);
     const a = ctx.account;
     const enc = body.method === 'email' ? a.emailEnc : a.phoneEnc;
     if (!(body.method === 'email' ? a.emailVerifiedAt : a.phoneVerifiedAt) || !enc) return err(response, 'method_not_enrolled', 409);
@@ -1137,9 +1196,11 @@ function createAccountSecurityRoutes({
     return sendOtp(response, a, body.method, 'signin', destination);
   }
   async function handleVerify(request, response) {
-    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['method', 'code', 'challengeId'])) return err(response, 'unknown_field');
+    const unlockingByEmail = body.method === 'email' && ctx.account.failedPasscodeAttempts >= sec.PASSCODE_HARD_LOCK_FAILURES;
+    if (!ctx.session.passcodeOk && !unlockingByEmail) return err(response, 'passcode_verification_required', 403);
     const a = ctx.account;
     if (!secondFactorEnabled(a)) return err(response, 'second_factor_not_enrolled', 409);
     if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
@@ -1166,8 +1227,12 @@ function createAccountSecurityRoutes({
       }
       if (!consumed) return err(response, 'invalid_code', 403);
     } else return err(response, 'invalid_method');
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
-    return sendJson(response, 200, { verified: true, method: body.method });
+    if (body.method === 'email' && a.failedPasscodeAttempts > 0) {
+      await store.clearPasscodeFailures(a.id, nowMs);
+      console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: a.id, method: 'email_otp' }));
+    }
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 200, { verified: true, method: body.method, ...rotated });
   }
 
   async function handleRecoveryRegenerate(request, response) {
@@ -1210,7 +1275,7 @@ function createAccountSecurityRoutes({
     if (rotate) {
       if (!current) return err(response, 'vault_not_found', 404);
       if (record.keyVersion !== current.keyVersion + 1 || record.publicKeys.keyId === current.record.publicKeys.keyId) return err(response, 'rotation_requires_new_key', 409);
-    } else if (current && record.keyVersion !== current.keyVersion) return err(response, 'use_rotate_for_new_key', 409);
+    } else if (current && (record.keyVersion !== current.keyVersion || canonicalize(record.publicKeys) !== canonicalize(current.record.publicKeys))) return err(response, 'use_rotate_for_new_key', 409);
     if (!current && record.vaultVersion !== 1) return err(response, 'vault_version_must_start_at_1', 409);
     const out = await store.putVault(ctx.account.id, record, { expectedVersion }, now());
     if (out.conflict) return err(response, out.conflict, 409, { currentVersion: out.currentVersion });
@@ -1227,6 +1292,7 @@ function createAccountSecurityRoutes({
       webauthnConfigCache = wa.normalizeConfig({
         rpId: w.rpId || domain,
         origins: w.origins || ['https://' + domain, 'https://www.' + domain],
+        androidOrigins: w.androidOrigins || [],
         allowLocalhost: Boolean(w.allowLocalhost) && !production && NETWORK !== 'mainnet',
       });
       return webauthnConfigCache;
@@ -1311,8 +1377,8 @@ function createAccountSecurityRoutes({
     const out = await store.addWebauthnCredential({ ...rec, accountId: ctx.account.id, label }, { maxPerAccount: MAX_PASSKEYS }, nowMs);
     if (out.conflict) return err(response, out.conflict, 409);
     // UV passkey registration proves user verification and satisfies the strong factor + settings step-up.
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs });
-    return sendJson(response, 201, { credential: presentPasskey(out.credential) });
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 201, { credential: presentPasskey(out.credential), ...rotated });
   }
   async function handlePasskeyList(request, response) {
     const ctx = await requireLinkSession(request, response); if (!ctx) return;
@@ -1329,7 +1395,7 @@ function createAccountSecurityRoutes({
     return sendJson(response, 200, { revoked: true });
   }
   async function handlePasskeyStepUpOptions(request, response) {
-    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, [])) return err(response, 'unknown_field');
     const cfg = webauthnConfig(response); if (!cfg) return;
@@ -1343,7 +1409,7 @@ function createAccountSecurityRoutes({
     } });
   }
   async function handlePasskeyStepUpVerify(request, response) {
-    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readWebauthnBody(request, response, ['challengeId', 'credential']); if (!body) return;
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-step-up-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
@@ -1362,9 +1428,13 @@ function createAccountSecurityRoutes({
     // Compare-and-set: two parallel assertions with the same counter cannot both pass.
     const nowMs = now();
     if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: ctx.account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) return failed('counter_conflict');
-    // A server-verified UV passkey assertion counts as the strong factor for all roles.
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs });
-    return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000 });
+    // A server-verified UV passkey assertion counts as the strong factor for all roles and unlocks any passcode lockout.
+    if (ctx.account.failedPasscodeAttempts > 0) {
+      await store.clearPasscodeFailures(ctx.account.id, nowMs);
+      console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: ctx.account.id, method: 'passkey' }));
+    }
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000, ...rotated });
   }
 
   async function handleLogout(request, response) {
@@ -1455,6 +1525,20 @@ function createAccountSecurityRoutes({
   handleAccount.requireRoleSession = requireRoleSession;
   // Donor bookkeeping records: same donor sign-in rules as wallet linking (2-step only when enabled).
   handleAccount.requireDonorRecordsSession = requireLinkSession;
+  // Optional proof for donor gift routes: the wallet of a signed-in, unlocked account, or null.
+  handleAccount.signedAccount = async (request) => {
+    const candidates = [];
+    if (request.headers['x-verichar-account-session']) candidates.push(extractToken(request, 'x-verichar-account-session'));
+    candidates.push(extractToken(request, 'authorization'));
+    const cookie = readSessionCookie(request);
+    if (cookie && cookieCsrfAllowed(request)) candidates.push({ token: cookie, csrfFailed: false });
+    for (const ext of candidates) {
+      if (!ext || ext.csrfFailed || !ext.token) continue;
+      const ctx = await loadSession(ext.token);
+      if (ctx && donorLinkSessionOk(ctx) && typeof ctx.account.address === 'string' && ctx.account.address) return ctx.account.address;
+    }
+    return null;
+  };
   // Explicit vcas_ token only (charity portal bridge); never reads cookies.
   handleAccount.loadAccountSession = async (token) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return null;
