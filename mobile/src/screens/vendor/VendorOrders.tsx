@@ -68,17 +68,16 @@ const STATE_COPY: Record<string, string> = {
   refunded: 'Refunded to donor',
   disputed: 'Charity reported a problem',
 };
+// Same stage labels as web/vendor.html.
 const STAGE_LABEL: Record<string, string> = {
-  awaiting_release_keys: 'Waiting for release keys',
   listed: 'Waiting for a gift',
-  open: 'Open for giving',
-  funded: 'Funded · Needs proof',
-  proof_submitted: 'Charity is checking',
+  funded: 'Gift locked',
   delivered: 'Proof sent',
-  confirmed: 'Charity confirmed',
-  released: 'Paid',
-  refunded: 'Refunded to donor',
-  disputed: 'Charity reported a problem',
+  confirmed: 'Confirmed by the charity',
+  disputed: 'Problem reported',
+  released: 'Paid to you',
+  refunded: 'Returned to donor',
+  refund_window: 'Refund window open',
 };
 
 function fmtDate(iso?: string | null): string {
@@ -102,35 +101,21 @@ function settlementText(amount: string | null | undefined, currency?: string | n
   return 'Settles as ' + BigInt(whole!).toLocaleString('en-US') + (frac ? '.' + frac : '');
 }
 
-function payoutAmount(analytics: VendorAnalytics, gifts: VendorGift[] | null): string {
-  const paid = analytics.releasedPayouts;
-  if (paid.totalUsd != null && Number(paid.totalUsd) > 0) {
+// Matches web/vendor.html: only released payouts count. A need's invoice total is never shown as paid.
+function payoutReleasedUsd(paid: VendorAnalytics['releasedPayouts']): string | null {
+  if (paid.totalUsd != null && Number.isFinite(Number(paid.totalUsd)) && Number(paid.totalUsd) > 0) {
     return '$' + Number(paid.totalUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
-  if (paid.count === 0) return '—';
-  const released = (gifts ?? []).filter((g) => g.release.state === 'released');
-  if (released.length === paid.count) {
-    let drops = 0n;
-    let cents = 0;
-    let complete = true;
-    const invoices = new Set<string>();
-    for (let i = 0; i < released.length; i++) {
-      const g = released[i]!;
-      if (!g.gift.amountDrops || !/^\d+$/.test(g.gift.amountDrops) || g.need?.amountUsd == null || !/^\d+(\.\d{1,2})?$/.test(g.need.amountUsd)) {
-        complete = false;
-        break;
-      }
-      drops += BigInt(g.gift.amountDrops);
-      const invoice = g.need.id ?? g.gift.escrowId ?? String(i);
-      if (!invoices.has(invoice)) {
-        invoices.add(invoice);
-        cents += Math.round(Number(g.need.amountUsd) * 100);
-      }
-    }
-    if (complete && cents > 0 && drops.toString() === paid.totalDrops) return amountView({ totalUsd: cents / 100 }).text;
-  }
-  const currencies = new Set(released.map((g) => g.need?.currency).filter((c): c is string => !!c));
-  return settlementText(paid.totalXrp, currencies.size === 1 ? [...currencies][0] : null);
+  return null;
+}
+
+function payoutReleasedTotal(analytics: VendorAnalytics): string {
+  const paid = analytics.releasedPayouts;
+  return `${paid.totalXrp} XRP`;
+}
+
+function payoutAmount(analytics: VendorAnalytics): string {
+  return payoutReleasedUsd(analytics.releasedPayouts) ?? payoutReleasedTotal(analytics);
 }
 
 export function VendorOrders({
@@ -469,9 +454,20 @@ export function VendorOrders({
           <Text style={st.sectionTitle}>Your numbers</Text>
           <View style={st.kpiGrid}>
             <View style={st.kpiCell}><Text style={st.kpiLabel}>Active jobs</Text><Text style={st.kpiVal}>{analytics.awaitingDelivery + analytics.pendingConfirmations}</Text><Text style={st.sub}>{analytics.awaitingDelivery} to deliver · {analytics.pendingConfirmations} with the charity</Text></View>
-            <View style={st.kpiCell}><Text style={st.kpiLabel}>Delivered</Text><Text style={st.kpiVal}>{analytics.totalDeliveries}</Text></View>
-            <View style={st.kpiCell}><Text style={st.kpiLabel}>Paid to you</Text><Text style={st.kpiVal}>{payoutAmount(analytics, gifts)}</Text><Text style={st.sub}>{analytics.releasedPayouts.count} {analytics.releasedPayouts.count === 1 ? 'payout' : 'payouts'} released</Text></View>
-            <View style={st.kpiCell}><Text style={st.kpiLabel}>Avg payout</Text><Text style={st.kpiVal}>{analytics.averageReleaseTime.label}</Text></View>
+            <View style={st.kpiCell}><Text style={st.kpiLabel}>Orders delivered</Text><Text style={st.kpiVal}>{analytics.totalDeliveries}</Text></View>
+            <View style={st.kpiCell}>
+              <Text style={st.kpiLabel}>Paid to you</Text>
+              {payoutReleasedUsd(analytics.releasedPayouts) ? (
+                <>
+                  <Text style={[st.kpiVal, { textDecorationLine: 'underline', textDecorationStyle: 'dotted' }]} accessibilityRole="button"
+                    accessibilityHint="Shows or hides the settlement amount" accessibilityState={{ expanded: revealed === 'released-payouts' }}
+                    onPress={() => setRevealed((o) => toggleReveal(o, 'released-payouts'))}>{payoutAmount(analytics)}</Text>
+                  {revealed === 'released-payouts' ? <Text style={st.reveal}>{payoutReleasedTotal(analytics)}</Text> : null}
+                </>
+              ) : <Text style={st.kpiVal}>{payoutAmount(analytics)}</Text>}
+              <Text style={st.sub}>{analytics.releasedPayouts.count} {analytics.releasedPayouts.count === 1 ? 'payout' : 'payouts'} released</Text>
+            </View>
+            <View style={st.kpiCell}><Text style={st.kpiLabel}>Avg. time to payout</Text><Text style={st.kpiVal}>{analytics.averageReleaseTime.label}</Text></View>
           </View>
           <Body muted>Waiting for the charity: {analytics.pendingConfirmations} · Problems reported: {analytics.disputed} · Returned to donors: {analytics.refundedToDonors}</Body>
           <Body muted>{analytics.feeNote}</Body>

@@ -255,6 +255,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
             onChangeText={setDeliveredNote}
             maxLength={300}
             placeholder="For example, who received it"
+            wrapPlaceholder
           />
           <Button kind="ghost" label="Import delivery details (.json)" onPress={() => { void importDetailsJson(); }} />
         </>

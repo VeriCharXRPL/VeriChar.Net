@@ -122,7 +122,7 @@ export function VendorShipping({
         <Text style={st.sectionTitle}>Attach a tracking number</Text>
         <Body muted>One shipment per gift. Only you and the charity (last 4 characters) ever see it.</Body>
         <Text style={st.fieldLabel}>Carrier</Text>
-        <Choices>
+        <Choices underline>
           {CARRIER_OPTIONS.map((c) => (
             <Choice
               key={c.code}
@@ -154,7 +154,7 @@ export function VendorShipping({
         {activeGifts.length > 0 ? (
           <View style={st.quickList}>
             <Text style={st.fieldLabel}>Active orders</Text>
-            <Choices>
+            <Choices underline>
               {activeGifts.slice(0, 6).map((g) => {
                 const id = g.gift.escrowId || g.gift.id || '';
                 if (!id) return null;

@@ -136,17 +136,32 @@ test('vendor payout check: reports the escrow status returned by the server', as
   }
 });
 
-test('vendor numbers: payout amount uses stored dollar invoices or the stored settlement amount', () => {
+test('vendor numbers: paid amount is the released payout total, never the invoice total', () => {
+  const payoutReleasedTotal = run(VENDOR, 'payoutReleasedTotal', {});
   const payout = run(VENDOR, 'payoutAmount', {
-    AMOUNT_PENDING, amountView, settlement,
-    settlementText: run(VENDOR, 'settlementText', { settlement }),
+    payoutReleasedUsd: run(VENDOR, 'payoutReleasedUsd', {}),
+    payoutReleasedTotal,
   });
   const analytics = { releasedPayouts: { count: 1, totalDrops: '100000000', totalXrp: '100' } };
   const gift = { release: { state: 'released' }, gift: { escrowId: 'e1', amountDrops: '100000000' }, need: { id: UUID_A, amountUsd: '250.00', currency: 'XRP' } };
-  assert.equal(payout(analytics, [gift]), '$250.00');
-  assert.equal(payout(analytics, []), 'Settles as 100');
-  assert.equal(payout(analytics, [{ ...gift, need: { ...gift.need, amountUsd: null } }]), 'Settles as 100 XRP');
-  assert.equal(payout({ releasedPayouts: { ...analytics.releasedPayouts, totalUsd: '99.50' } }, []), '$99.50');
+  assert.equal(payout(analytics, [gift]), '100 XRP');
+  assert.equal(payout(analytics, []), '100 XRP');
+  assert.equal(payout(analytics, [{ ...gift, need: { ...gift.need, amountUsd: null } }]), '100 XRP');
+  assert.equal(payout({ releasedPayouts: { count: 0, totalDrops: '0', totalXrp: '0' } }), '0 XRP');
+  assert.equal(payout({ releasedPayouts: { count: 2, totalDrops: '120000001', totalXrp: '120.000001' } }), '120.000001 XRP');
+  assert.equal(payout({ releasedPayouts: { ...analytics.releasedPayouts, totalUsd: null } }), '100 XRP');
+  assert.equal(payout({ releasedPayouts: { ...analytics.releasedPayouts, totalUsd: '99.50' } }), '$99.50');
+});
+
+test('vendor stages: labels match the web vendor stages exactly', () => {
+  const web = readFileSync(join(root, '..', 'web', 'vendor.html'), 'utf8');
+  const line = web.match(/const STAGE_LABEL = (\{.*\});/);
+  assert.ok(line);
+  const expected = vm.runInNewContext('(' + line[1] + ')');
+  assert.deepEqual({ ...run(VENDOR, 'STAGE_LABEL', {}) }, { ...expected });
+  const src = readFileSync(join(root, VENDOR), 'utf8');
+  assert.ok(src.includes('>Orders delivered</Text>'));
+  assert.ok(src.includes('>Avg. time to payout</Text>'));
 });
 
 test('delivery details import: rejects a different order and keeps an older delivery date', async () => {

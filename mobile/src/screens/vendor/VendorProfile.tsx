@@ -231,7 +231,7 @@ export function VendorProfile({
               maxLength={120}
               placeholder="Winter coats"
             />
-            <Choices>
+            <Choices underline>
               <Choice columns={2} label="Goods" selected={item.kind === 'goods'} onPress={() => updateItem(idx, { kind: 'goods' })} />
               <Choice columns={2} label="Services" selected={item.kind === 'services'} onPress={() => updateItem(idx, { kind: 'services' })} />
             </Choices>
@@ -263,7 +263,7 @@ export function VendorProfile({
 
       <View style={st.section}>
         <Text style={st.subhead}>Partner type</Text>
-        <Choices>
+        <Choices underline>
           {PARTNER_OPTIONS.map((opt) => (
             <Choice
               key={opt.code}
@@ -279,7 +279,7 @@ export function VendorProfile({
         </Choices>
 
         <Text style={st.subhead}>Coverage</Text>
-        <Choices>
+        <Choices underline>
           {COVERAGE_OPTIONS.map((opt) => (
             <Choice
               key={opt.code}
@@ -345,7 +345,7 @@ export function VendorProfile({
       <View style={st.section}>
         <Text style={st.sectionTitle}>Payout preference</Text>
         <Body muted>Bank deposit and PayPal work through your own off-ramp provider.</Body>
-        <Choices>
+        <Choices underline>
           {PAYOUT_OPTIONS.map((opt) => (
             <Choice
               key={opt.code}
