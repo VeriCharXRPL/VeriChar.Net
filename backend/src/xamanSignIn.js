@@ -187,6 +187,9 @@ function verifySignedSignIn(payload, { payloadUuid, message }) {
   if (meta.signed !== true) return { state: 'rejected' };
 
   const responseBody = payload.response || {};
+  // Signed, but the signed blob is not in the payload yet. Treat as still waiting,
+  // never as a decline: a phone return can arrive in that gap.
+  if (responseBody.hex == null || responseBody.hex === '') return { state: 'pending' };
   const checked = verifySignedMemoBlob(responseBody.hex, { message });
   if (!checked.valid) return invalid(checked.reason);
   if (responseBody.account && responseBody.account !== checked.address) return invalid('account_mismatch');

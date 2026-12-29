@@ -4,7 +4,7 @@
  *   403 step_up_required during a finish -> step-up sheet -> retry the SAME finish (same request, same secret)
  *   confirmItsYou(): the step-up sheet on its own (before a decision / before the hand-off)
  */
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppLockedContext } from '../screens/LockScreen.tsx';
 import type { ApiClient } from '../api/client.ts';
 import { createXamanSession, outcomeCopy, type Outcome, type PendingRequest } from '../auth/xamanSession.ts';
@@ -69,10 +69,27 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
   const locked = useContext(AppLockedContext);
   useXamanReturn(session, (o) => { void onOutcome(o); }, true, locked);
 
+  // Cold start after Xaman: the saved request is still there, but the in-memory waiter
+  // and the Approve sheet are gone. Show the sheet again and finish the same request.
+  useEffect(() => {
+    let cancelled = false;
+    void session.load().then(async (rec) => {
+      if (cancelled || !rec || waiter.current) return;
+      const purpose = rec.kind === 'link'
+        ? 'Connect your payment details to VeriChar once. Nothing is sent and there is no fee.'
+        : 'Confirm in Xaman.';
+      waiter.current = () => undefined;
+      setSheet({ purpose, signUrl: typeof rec.signUrl === 'string' ? rec.signUrl : '', expiresAt: rec.expiresAt });
+      const o = await session.resolvePending('boot');
+      if (!cancelled) await onOutcome(o);
+    });
+    return () => { cancelled = true; };
+  }, [session, onOutcome]);
+
   const sign: Signer['sign'] = useCallback(async ({ kind, purpose, ctx, start }) => {
     const info = await start();
     if (!info.signUrl) return { state: 'busy', code: 'xaman_busy' };
-    const rec: PendingRequest = { kind, requestId: info.requestId, requestSecret: info.requestSecret, expiresAt: info.expiresAt, ctx };
+    const rec: PendingRequest = { kind, requestId: info.requestId, requestSecret: info.requestSecret, expiresAt: info.expiresAt, ctx, signUrl: info.signUrl ?? undefined };
     const done = new Promise<Terminal>((resolve) => { waiter.current = resolve; });
     setSheet({ purpose, signUrl: info.signUrl, expiresAt: info.expiresAt });
     await session.start(rec, info.signUrl);
@@ -85,7 +102,7 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
       {children}
       <XamanSheet
         visible={!!sheet} purpose={sheet?.purpose ?? ''} expiresAt={sheet?.expiresAt ?? null} status={status} busy={checking}
-        onOpen={() => (sheet ? openUrl(sheet.signUrl) : Promise.resolve())}
+        onOpen={() => (sheet && sheet.signUrl ? openUrl(sheet.signUrl) : Promise.resolve())}
         onCheck={() => { setChecking(true); void session.resolvePending('manual').then((o) => onOutcome(o)).finally(() => setChecking(false)); }}
         onCancel={() => { void session.cancel(); finishWith({ state: 'cancelled' }); }}
       />

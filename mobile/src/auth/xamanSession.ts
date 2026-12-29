@@ -10,7 +10,7 @@
 import { ApiError } from '../api/client.ts';
 import { assertSafeXamanSignUrl, parseXamanReturn, type XamanKind } from './xaman.ts';
 
-export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string } }
+export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string }; signUrl?: string }
 export type Outcome =
   | { state: 'done'; result: unknown }
   | { state: 'pending' }
@@ -59,7 +59,33 @@ export function createXamanSession(deps: XamanDeps) {
       if (e.isStepUpRequired) return { state: 'step_up' }; // keep the record: retry the SAME finish after step-up
       if (e.status === 202) return { state: 'pending' };
       if (e.code === 'signature_request_used' || e.code === 'xaman_request_used') { await deps.clear(); return { state: 'done', result: { alreadyUsed: true } }; }
-      if (REJECTED.has(e.code) || e.status === 401) { await deps.clear(); return { state: 'rejected', code: e.code }; }
+      // 401 is a missing or ended VeriChar session, not a Xaman decline. Keep the request.
+      if (e.status === 401 && !REJECTED.has(e.code)) return { state: 'error', code: e.code };
+      if (REJECTED.has(e.code)) {
+        // A phone return can land before Xaman's signed result is readable. Ask again
+        // before calling it cancelled. Only a repeated decline is reported as cancelled.
+        if (e.code === 'signature_declined' || e.code === 'xaman_rejected' || e.code === 'signature_rejected') {
+          for (let i = 0; i < 3; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 800));
+            try {
+              const again = await deps.finish(rec);
+              if (again.pending) return { state: 'pending' };
+              await deps.clear();
+              return { state: 'done', result: again };
+            } catch (retryErr) {
+              if (!(retryErr instanceof ApiError)) return { state: 'error', code: 'network' };
+              if (retryErr.status === 202) return { state: 'pending' };
+              if (retryErr.isStepUpRequired) return { state: 'step_up' };
+              if (REJECTED.has(retryErr.code)) continue;
+              if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await deps.clear(); return { state: 'expired', code: retryErr.code }; }
+              if (retryErr.status === 401 && !REJECTED.has(retryErr.code)) return { state: 'error', code: retryErr.code };
+              return { state: 'error', code: retryErr.code };
+            }
+          }
+        }
+        await deps.clear();
+        return { state: 'rejected', code: e.code };
+      }
       if (EXPIRED.has(e.code) || e.status === 410) { await deps.clear(); return { state: 'expired', code: e.code }; }
       if (e.status === 429 || e.code === 'xaman_unavailable') return { state: 'busy', code: e.code };
       if (e.status >= 400 && e.status < 500) await deps.clear();

@@ -119,8 +119,8 @@ describe('Xaman SignIn verification', () => {
     assert.equal(verifySignedSignIn(signedPayload(null, { meta: { resolved: false, signed: false, expired: true, app_opened: false } }), base).state, 'expired');
     // Opened in time: Xaman lets the signer finish after the open-by time.
     assert.equal(verifySignedSignIn(signedPayload(null, { meta: { resolved: false, signed: false, expired: true, app_opened: true } }), base).state, 'pending');
-    // "signed" with no blob is not a sign-in.
-    assert.equal(verifySignedSignIn(signedPayload(null), base).reason, 'missing_signature');
+    // "signed" with no blob yet: still waiting, not a decline.
+    assert.equal(verifySignedSignIn(signedPayload(null), base).state, 'pending');
     assert.equal(verifySignedSignIn(null, base).state, 'invalid');
   });
 });
@@ -192,5 +192,13 @@ describe('Xaman configuration and REST client', () => {
     const down = createXamanClient({ apiKey: KEY, apiSecret: SECRET, fetchImpl: async () => { throw new Error('down'); } });
     await assert.rejects(down.getPayload(UUID), { code: 'xaman_unreachable' });
     await assert.rejects(down.getPayload('../../etc'), { code: 'xaman_bad_request' });
+  });
+});
+
+describe('signed payload whose blob is not ready yet', () => {
+  it('stays pending instead of being treated as declined', () => {
+    const base = { payloadUuid: UUID, message: msg() };
+    assert.equal(verifySignedSignIn(signedPayload(null), base).state, 'pending');
+    assert.equal(verifySignedSignIn(signedPayload(''), base).state, 'pending');
   });
 });

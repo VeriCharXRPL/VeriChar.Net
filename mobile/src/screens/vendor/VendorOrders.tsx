@@ -5,7 +5,7 @@
  * Xaman signature (UI spec 2.1).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ApiClient, VendorGift } from '../../api/client.ts';
 import { Body, Button, Field, Note, Row, Title, Workspace } from '../../ui/kit.tsx';
 import { theme } from '../../ui/theme.ts';
@@ -33,13 +33,23 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
   const [busy, setBusy] = useState(false);
   const [revealed, setRevealed] = useState<string | null>(null);
   const signer = useSigner();
-  useEffect(() => {
+  const refreshLink = useCallback(() => {
     void api.getSecurity().then(async (s) => {
       const linked = linkedAddress(s);
       if (linked) { setAddress(linked); await saveItem('vc.vendorAddress', linked); return; }
       // Only the first-time setup asks for payment details; never reuse another account's cached details.
     }).catch((e) => setErr(say(e)));
   }, [api]);
+  useEffect(() => { refreshLink(); }, [refreshLink]);
+  useEffect(() => {
+    if (address) return undefined;
+    const t = setInterval(() => { refreshLink(); }, 2500);
+    return () => clearInterval(t);
+  }, [address, refreshLink]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') refreshLink(); });
+    return () => sub.remove();
+  }, [refreshLink]);
   const link = async () => {
     setBusy(true); setErr(null);
     try {
