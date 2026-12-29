@@ -58,6 +58,8 @@ import { CharityQueue, type QueueItem } from './screens/charity/CharityQueue.tsx
 import { ConfirmWorkspace } from './screens/charity/ConfirmWorkspace.tsx';
 import { Handoff } from './screens/charity/Handoff.tsx';
 import { VendorOrders } from './screens/vendor/VendorOrders.tsx';
+import { VendorShipping } from './screens/vendor/VendorShipping.tsx';
+import { VendorProfile } from './screens/vendor/VendorProfile.tsx';
 import { ProofWorkspace } from './screens/vendor/ProofWorkspace.tsx';
 import { randomUUID } from 'expo-crypto';
 import { COMPANION_APP_VERSION, createDevicePush } from './notifications/devicePush.ts';
@@ -73,7 +75,7 @@ const hardware = createHardwareSlot(expoSecureSlotStore, sha256Hex);
 type Route =
   | { at: 'signin' } | { at: 'settings' } | { at: 'delete-account' }
   | { at: 'charity-needs' } | { at: 'vendor-earnings' } | { at: 'charity-records' } | { at: 'donor-needs' } | { at: 'donor-gifts' } | { at: 'charity-queue' } | { at: 'charity-confirm'; item: QueueItem } | { at: 'charity-handoff'; item: QueueItem }
-  | { at: 'vendor-orders' } | { at: 'vendor-proof'; gift: VendorGift };
+  | { at: 'vendor-orders' } | { at: 'vendor-shipping' } | { at: 'vendor-profile' } | { at: 'vendor-proof'; gift: VendorGift };
 
 function CompanionApp() {
   const [fontsLoaded] = useFonts({ InstrumentSans_400Regular, InstrumentSans_500Medium, InstrumentSans_600SemiBold, InstrumentSans_700Bold });
@@ -327,7 +329,7 @@ function CompanionApp() {
         screen = signedIn && role === 'charity' ? <CharityRecords api={api} onMenu={openMenu} /> : null;
         break;
       case 'vendor-earnings':
-        screen = signedIn && role === 'vendor' ? <VendorEarnings api={api} onMenu={openMenu} /> : null;
+        screen = signedIn && role === 'vendor' ? <VendorEarnings api={api} onMenu={openMenu} onTab={(t) => setRoute({ at: t })} /> : null;
         break;
       case 'charity-queue':
         screen = <CharityQueue api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onOpen={(item) => setRoute({ at: 'charity-confirm', item })} onHandoff={(item) => setRoute({ at: 'charity-handoff', item })} onMenu={openMenu} />;
@@ -339,7 +341,13 @@ function CompanionApp() {
         screen = <Handoff api={api} item={route.item} onDone={() => setRoute({ at: 'charity-queue' })} />;
         break;
       case 'vendor-orders':
-        screen = <VendorOrders api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onProof={(gift) => setRoute({ at: 'vendor-proof', gift })} onMenu={openMenu} />;
+        screen = <VendorOrders api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onProof={(gift) => setRoute({ at: 'vendor-proof', gift })} onMenu={openMenu} onTab={(t) => setRoute({ at: t })} />;
+        break;
+      case 'vendor-shipping':
+        screen = signedIn && role === 'vendor' ? <VendorShipping api={api} onMenu={openMenu} onTab={(t) => setRoute({ at: t })} /> : null;
+        break;
+      case 'vendor-profile':
+        screen = signedIn && role === 'vendor' ? <VendorProfile api={api} onMenu={openMenu} onTab={(t) => setRoute({ at: t })} /> : null;
         break;
       case 'vendor-proof':
         screen = <ProofWorkspace api={api} gift={route.gift} onBack={() => setRoute({ at: 'vendor-orders' })} onSent={() => setRoute({ at: 'vendor-orders' })} />;

@@ -261,11 +261,34 @@ export function createApiClient(opts: ClientOptions) {
     getReleaseKeys: (needId: string) => call<{ vendor: Record<string, unknown>; charity: Record<string, unknown> }>('GET', `/v1/custody/needs/${needId}/release-keys`),
     postCharityHalf: (condition: string, half: Record<string, unknown>) => call<{ release: { state: string } }>('POST', `/v1/custody/release-kits/${condition}/charity-half`, { half }),
 
+    // ---------- vendor hub (parity with web/vendor.html)
+    vendorAnalytics: () => call<{ network: string; analytics: VendorAnalytics; generatedAt: string }>('GET', '/v1/vendor/analytics'),
+    getVendorProfile: () => call<{ network: string; profile: VendorProfileView; payoutMethods?: { code: string; label: string }[] }>('GET', '/v1/vendor/profile'),
+    saveVendorProfile: (body: VendorProfileUpdate) => call<{ network: string; profile: VendorProfileView }>('PUT', '/v1/vendor/profile', body),
+    listVendorShipments: () => call<{ network: string; shipments: VendorShipment[]; carriers?: { code: string; label: string }[] }>('GET', '/v1/vendor/shipments'),
+    attachVendorShipment: (escrowId: string, body: { carrier: string; trackingNumber: string }) => call<{ network: string; shipment: VendorShipment }>('POST', `/v1/vendor/shipments/${escrowId}`, body),
+    verifyVendorShipment: (escrowId: string) => call<{ network: string; shipment: VendorShipment; charityNotified?: boolean }>('POST', `/v1/vendor/shipments/${escrowId}/verify`, {}),
+    delayVendorShipment: (escrowId: string) => call<{ network: string; shipment: VendorShipment }>('POST', `/v1/vendor/shipments/${escrowId}/delay`, {}),
+    getVendorNeed: (needId: string) => call<VendorNeedView>('GET', `/v1/deliveries/needs/${needId}`),
+    getNeedCandidates: (needId: string) => call<{ candidates: NeedGiftCandidate[]; refused?: RefusedGiftCandidate[]; destinationTag?: number }>('GET', `/v1/deliveries/needs/${needId}/candidates`),
+    linkNeedGift: (needId: string, body: { owner: string; sequence: number }) => call<unknown>('POST', `/v1/deliveries/needs/${needId}/escrows`, body),
+    registerVendorReleaseKey: (needId: string, body: { role: 'vendor'; publicKeyJwk: Record<string, unknown>; mlKemPublicKey: string; keyProtection: 'zk_vault'; via: 'xaman' }) =>
+      call<StartedSignature & { alreadyRegistered?: boolean }>('POST', `/v1/custody/needs/${needId}/release-keys`, {
+        role: body.role,
+        publicKeyJwk: body.publicKeyJwk,
+        mlKemPublicKey: body.mlKemPublicKey,
+        keyProtection: 'zk_vault',
+        via: 'xaman',
+        client: 'mobile',
+      }),
+    finishReleaseKeySignature: (requestId: string, requestSecret: string) => finish<unknown>(`/v1/custody/release-key-requests/${requestId}/finish`, { requestSecret }),
+    getReleaseKitBackup: (condition: string) => call<Record<string, unknown>>('GET', `/v1/custody/release-kits/${condition}/backup`),
+
     // ---------- vendor proof (Flow B; the start carries the account session for the single-use step-up, the Xaman signature is the auth)
     releaseQueue: (vendor: string) => call<{ gifts: VendorGift[] }>('GET', '/v1/custody/release-queue', undefined, { vendor }),
     submitProof: (escrowId: string, p: { evidence: readonly EvidenceCommitment[]; deliveredAt: string; location: LocationBlock }) => call<StartedSignature>('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { ...p, client: 'mobile' }),
     finishVendorSignature: (requestId: string, requestSecret: string) => finish<{ proof: unknown }>(`/v1/deliveries/signatures/${requestId}/finish`, { requestSecret }),
-    checkEscrow: (escrowId: string) => call<unknown>('POST', `/v1/deliveries/escrows/${escrowId}/check`, {}),
+    checkEscrow: (escrowId: string) => call<{ escrow: { id: string; status: string }; changed: boolean; ledger?: string }>('POST', `/v1/deliveries/escrows/${escrowId}/check`, {}),
 
     // ---------- M3 push devices (backend/src/mobilePushApi.js): full session to register / list; 204 on revoke
     registerDevice: (d: DeviceRegistration) => call<{ network: 'testnet'; device: DeviceView }>('POST', '/v1/mobile/devices', d),
@@ -332,3 +355,114 @@ export interface DonorNeeds { network: string; giving: { xaman: boolean; availab
 export interface DonorGiftStart { network: string; requestSecret?: string; gift: { id: string; heldUntil: string }; unsignedTx: Record<string, unknown>; xaman?: XamanLinks }
 export interface DonorGiftRow { need: { id: string; item: string; quantity: number; totalXrp: string; amountUsd: string | null; charity?: { name?: string }; vendor: { name: string } }; escrow: { status: string; destinationTag?: number | null } }
 export interface DonorGifts { network: string; gifts: DonorGiftRow[]; pending?: { heldUntil: string }[] }
+
+export interface VendorAnalytics {
+  vendorAddress: string;
+  totalGifts: number;
+  totalDeliveries: number;
+  pendingConfirmations: number;
+  awaitingDelivery: number;
+  disputed: number;
+  refundedToDonors: number;
+  releasedPayouts: { count: number; totalDrops: string; totalXrp: string; totalUsd?: string | number | null };
+  averageReleaseTime: { seconds: number | null; hours: number | null; label: string; basedOn: number };
+  summary: string;
+  feeNote: string;
+}
+
+export interface VendorProfileView {
+  vendorAddress: string;
+  catalog: { name: string; kind: 'goods' | 'services'; unit?: string | null; description?: string | null }[];
+  serviceRadiusMiles: number | null;
+  websiteUrl: string | null;
+  preferredPayoutMethod: 'bank_offramp' | 'paypal' | 'xrp_wallet';
+  partnerType: 'local_vendor' | 'freight_carrier' | 'national_retail';
+  coverageScope: 'local' | 'regional' | 'nationwide';
+  businessName: string | null;
+  usdotNumber: string | null;
+  mcNumber: string | null;
+  updatedAt?: string | null;
+}
+
+export interface VendorProfileUpdate {
+  catalog: { name: string; kind: 'goods' | 'services'; unit?: string | null; description?: string | null }[];
+  serviceRadiusMiles: number | null;
+  websiteUrl: string | null;
+  preferredPayoutMethod: 'bank_offramp' | 'paypal' | 'xrp_wallet';
+  partnerType: 'local_vendor' | 'freight_carrier' | 'national_retail';
+  coverageScope: 'local' | 'regional' | 'nationwide';
+  businessName: string | null;
+  usdotNumber: string | null;
+  mcNumber: string | null;
+}
+
+export interface VendorShipment {
+  escrowId: string;
+  carrier: string;
+  carrierLabel?: string;
+  trackingNumber: string;
+  trackingUrl?: string | null;
+  status: string;
+  statusLabel?: string;
+  attachedAt: string;
+  carrierDeliveredAt?: string | null;
+  lastCheckedAt?: string | null;
+  events?: { status: string; at: string }[];
+}
+
+export interface VendorNeedGift {
+  escrow: {
+    id: string;
+    owner: string;
+    sequence: number;
+    condition?: string;
+    amountXrp: string;
+    destinationTag?: number | null;
+    visualCode?: string | null;
+    matchNote?: string | null;
+    status: string;
+    refundWindowOpensAt: string;
+  };
+  proof: {
+    id: string;
+    status: string;
+    releasePackage?: Record<string, unknown> | null;
+  } | null;
+  timeline?: { label: string; done?: boolean; at?: string | null }[];
+}
+
+export interface VendorNeedView {
+  stage: string;
+  need: {
+    id: string;
+    item: string;
+    quantity: number;
+    totalXrp: string;
+    amountUsd: string | null;
+    currency?: string | null;
+    destinationTag: number;
+    vendor: { name: string; address: string };
+  };
+  charity: { id?: string; name?: string };
+  gifts: VendorNeedGift[];
+  timeline?: { label: string; done?: boolean; at?: string | null }[];
+}
+
+export interface RefusedGiftCandidate {
+  owner: string;
+  sequence: number;
+  destinationTag?: number | null;
+  reason: string;
+  createTxUrl?: string | null;
+}
+
+export interface NeedGiftCandidate {
+  owner: string;
+  sequence: number;
+  matchMethod?: string;
+  amountUsd?: string | null;
+  amountXrp?: string;
+  amountDrops?: string;
+  destinationTag?: number | null;
+  refundWindowOpensAt?: string | null;
+}

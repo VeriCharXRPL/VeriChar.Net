@@ -542,7 +542,7 @@ for (const c of screenCases) {
       ready: true, currentFix: async () => ({}), getCurrentLocation: async () => ({}), currentLocation: async () => ({}),
       getLocation: async () => ({}), readLocation: async () => ({}),
       buildLocationBlock: () => ({}), clearPrivate() {}, consentAt: 'now', gps: {}, fix: {}, photoMeta: {},
-      items: [], daysAgo: 0, problem: null, gift: { gift: { escrowId: 'item-1' } },
+      items: [], daysAgo: 0, problem: null, currentDeliveredIso: () => new Date().toISOString(), hasDeliveryDetails: false, detailsJson: '', evidenceProblem: () => null, gift: { gift: { escrowId: 'item-1' } },
       proof: { id: 'item-1' }, reason: 'reason',
       onSent: () => { state.sent = (state.sent ?? 0) + 1; },
       onConfirmed: () => { state.confirmed = (state.confirmed ?? 0) + 1; },
