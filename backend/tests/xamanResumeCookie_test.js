@@ -270,6 +270,48 @@ describe('donor gift resume cookie holds several gifts', () => {
     assert.equal(verifies(big, 3), false);
   });
 
+  it('on HTTPS expires a stale non-prefixed cookie and keeps other gifts in the __Host- cookie', () => {
+    const jar = {};
+    start(jar, 1);
+    start(jar, 2);
+    const secureProofs = jar['__Host-vc_xaman_gift'].slice('__Host-vc_xaman_gift='.length);
+    const remainingProof = secureProofs.split('~')[1];
+    const legacy = 'vc_xaman_gift=' + secureProofs;
+    const expired = 'vc_xaman_gift=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0; Secure';
+
+    let response = fakeResponse();
+    clearXamanResumeCookie({ headers: { ...https.headers, cookie: cookieHeader(jar) + '; ' + legacy } }, response, 'donorGift', uuid(1));
+    assert.deepEqual([].concat(response.getHeader('set-cookie')), [
+      expired,
+      '__Host-vc_xaman_gift=' + remainingProof + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=' + (7 * 24 * 60 * 60) + '; Secure',
+    ]);
+
+    // Also expire it when only the stale cookie was sent, or the finished gift is not stored.
+    response = fakeResponse();
+    clearXamanResumeCookie({ headers: { ...https.headers, cookie: legacy } }, response, 'donorGift', uuid(1));
+    assert.deepEqual([].concat(response.getHeader('set-cookie')), [expired]);
+    response = fakeResponse();
+    clearXamanResumeCookie({ headers: { ...https.headers, cookie: cookieHeader(jar) + '; ' + legacy } }, response, 'donorGift', uuid(9));
+    assert.deepEqual([].concat(response.getHeader('set-cookie')), [expired]);
+
+    // Plain HTTP development still keeps the other gifts in the non-prefixed cookie.
+    const previous = { NODE_ENV: process.env.NODE_ENV, RENDER: process.env.RENDER };
+    try {
+      process.env.NODE_ENV = 'test';
+      delete process.env.RENDER;
+      response = fakeResponse();
+      clearXamanResumeCookie({ headers: { cookie: legacy } }, response, 'donorGift', uuid(1));
+      assert.deepEqual([].concat(response.getHeader('set-cookie')), [
+        'vc_xaman_gift=' + remainingProof + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=' + (7 * 24 * 60 * 60),
+      ]);
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   it('reads a single-proof cookie written before the list, and other kinds stay single', () => {
     const legacy = {};
     const response = fakeResponse();

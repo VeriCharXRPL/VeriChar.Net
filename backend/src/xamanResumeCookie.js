@@ -136,6 +136,11 @@ function clearXamanResumeCookie(request, response, kind, requestId) {
       if (name === base || name === '__Host-' + base) present.add(name);
     }
     if (!present.size) return;
+    // HTTPS never honours the non-prefixed cookie: expire a stale one instead of rewriting it.
+    if (isSecure(request) && present.has(base)) {
+      writeDonorGiftCookie(request, response, base, [], 0);
+      present.delete(base);
+    }
     const before = readDonorGiftEntries(request);
     const remaining = before.filter((e) => e.id !== requestId.toLowerCase());
     // Nothing of this gift is stored (and the cookie is readable): leave the other gifts alone.

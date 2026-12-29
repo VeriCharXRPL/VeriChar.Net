@@ -38,6 +38,8 @@ function resolveTokenEscrowEnabled(env = process.env) {
   return raw === 'true';
 }
 
+resolveTokenEscrowEnabled();
+
 const fail = (code, message) => { throw new DonationRailError(code, message); };
 const isClassic = (a) => typeof a === 'string' && xrpl.isValidClassicAddress(a);
 
@@ -146,7 +148,8 @@ async function buildTokenEscrowCreate(p = {}, deps = {}) {
 
 /**
  * Does a ledger Escrow entry (or validated EscrowCreate) match the expected token gift?
- * expected = { account, destination, destinationTag, amount: { currency, issuer, value }, condition, cancelAfter }
+ * expected = { account, destination, destinationTag, amount: { currency, issuer, value }, condition, cancelAfter, finishAfter? }
+ * FinishAfter must equal expected.finishAfter, or be absent when no finishAfter is expected.
  */
 function tokenEscrowMatches(entry, expected) {
   if (!entry || !expected) return false;
@@ -165,7 +168,10 @@ function tokenEscrowMatches(entry, expected) {
     && entry.Destination === expected.destination
     && Number(entry.DestinationTag) === Number(expected.destinationTag)
     && String(entry.Condition || '').toUpperCase() === String(expected.condition || '').toUpperCase()
-    && Number(entry.CancelAfter) === Number(expected.cancelAfter);
+    && Number(entry.CancelAfter) === Number(expected.cancelAfter)
+    && (expected.finishAfter === undefined
+      ? !Object.hasOwn(entry, 'FinishAfter')
+      : Number.isInteger(expected.finishAfter) && entry.FinishAfter === expected.finishAfter);
 }
 
 /** Ledger entries show non-standard currency codes as 40 hex; compare in that form. */

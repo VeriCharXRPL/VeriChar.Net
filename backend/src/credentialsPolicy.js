@@ -8,7 +8,7 @@
  * and CREDENTIALS_MAINNET_ENABLED=true is set. Any other non-empty value refuses to start.
  */
 
-const { NETWORK, resolveNetwork } = require('./config');
+const { NETWORK } = require('./config');
 
 function resolveCredentialsMainnetEnabled(env = process.env) {
   const raw = env.CREDENTIALS_MAINNET_ENABLED === undefined ? '' : String(env.CREDENTIALS_MAINNET_ENABLED).trim();
@@ -17,6 +17,8 @@ function resolveCredentialsMainnetEnabled(env = process.env) {
   }
   return raw === 'true';
 }
+
+resolveCredentialsMainnetEnabled();
 
 /** Are the Credentials modules allowed on this network? Always on Testnet. */
 function credentialsAllowed(network = NETWORK, env = process.env) {

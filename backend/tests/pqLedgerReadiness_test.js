@@ -276,6 +276,27 @@ describe('token escrow prep (off by default)', () => {
     assert.equal(tokenEscrow.tokenEscrowMatches({ ...entry, Destination: donor }, params()), false);
   });
 
+  it('matches only the expected FinishAfter, and no FinishAfter when none is expected', async () => {
+    const deps = { client: clientWithFlags(0x40000000), amendments: caps(true), enabled: true };
+    const entry = await tokenEscrow.buildTokenEscrowCreate(params(), deps);
+    const finishAfter = epoch.toXrplTime(nowMs) + 3600;
+    const timed = await tokenEscrow.buildTokenEscrowCreate({ ...params(), finishAfter }, deps);
+    const expected = { ...params(), finishAfter };
+
+    assert.equal(tokenEscrow.tokenEscrowMatches(entry, params()), true);
+    assert.equal(tokenEscrow.tokenEscrowMatches(timed, expected), true);
+    assert.equal(tokenEscrow.tokenEscrowMatches(entry, expected), false, 'expected FinishAfter is missing');
+    assert.equal(tokenEscrow.tokenEscrowMatches({ ...timed, FinishAfter: finishAfter + 1 }, expected), false);
+    assert.equal(tokenEscrow.tokenEscrowMatches({ ...timed, FinishAfter: finishAfter - 1 }, expected), false);
+    for (const value of [0, finishAfter, params().cancelAfter, String(finishAfter), null]) {
+      assert.equal(tokenEscrow.tokenEscrowMatches({ ...entry, FinishAfter: value }, params()), false, 'unexpected FinishAfter ' + value);
+    }
+    assert.equal(tokenEscrow.tokenEscrowMatches({ ...timed, FinishAfter: String(finishAfter) }, expected), false);
+    assert.equal(tokenEscrow.tokenEscrowMatches({ ...timed, FinishAfter: null }, expected), false);
+    assert.equal(tokenEscrow.tokenEscrowMatches(entry, { ...params(), finishAfter: null }), false);
+    assert.equal(tokenEscrow.tokenEscrowMatches({ ...entry, FinishAfter: null }, { ...params(), finishAfter: null }), false);
+  });
+
   it('refuses XRP amounts, bad tokens, and VeriChar-controlled addresses', async () => {
     const deps = { client: clientWithFlags(0x40000000), amendments: caps(true), enabled: true };
     await assert.rejects(tokenEscrow.buildTokenEscrowCreate({ ...params(), amount: '1000000' }, deps), (e) => e.code === 'invalid_amount');
@@ -294,4 +315,39 @@ describe('Mainnet Credentials policy switch', () => {
     assert.throws(() => credentialsPolicy.resolveCredentialsMainnetEnabled({ CREDENTIALS_MAINNET_ENABLED: 'on' }), /must be "true" or "false"/);
     assert.doesNotThrow(() => credentialsPolicy.assertCredentialsAllowed('testnet', {}));
   });
+});
+
+describe('feature switches are validated when the modules load', () => {
+  const { spawnSync } = require('node:child_process');
+  const load = (module, flag, value) => {
+    const env = { ...process.env };
+    delete env.TOKEN_ESCROW_ENABLED;
+    delete env.CREDENTIALS_MAINNET_ENABLED;
+    if (value !== undefined) env[flag] = value;
+    const result = spawnSync(process.execPath, ['-e', 'require(process.argv[1]); process.exit(0);', require.resolve(module)], {
+      env, encoding: 'utf8', timeout: 30000,
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+
+  for (const [module, flag] of [
+    ['../src/credentialsPolicy', 'CREDENTIALS_MAINNET_ENABLED'],
+    ['../src/tokenEscrow', 'TOKEN_ESCROW_ENABLED'],
+  ]) {
+    it(flag + ' refuses malformed values at load, including server startup', () => {
+      for (const value of ['yes', 'on', '1', 'TRUE']) {
+        const r = load(module, flag, value);
+        assert.notEqual(r.status, 0, flag + '=' + value);
+        assert.ok(r.stderr.includes('SECURITY: ' + flag + ' must be "true" or "false"'), r.stderr);
+      }
+      for (const value of [undefined, '', 'false', 'true']) {
+        const r = load(module, flag, value);
+        assert.equal(r.status, 0, r.stderr);
+      }
+      const boot = load('../src/server', flag, 'yes');
+      assert.notEqual(boot.status, 0);
+      assert.ok(boot.stderr.includes('SECURITY: ' + flag + ' must be "true" or "false"'), boot.stderr);
+    });
+  }
 });
