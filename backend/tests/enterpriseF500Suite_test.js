@@ -391,7 +391,7 @@ describe('enterprise suite: mandatory gate, Plan v8 wording, CSP and zero CDNs',
   it('has no inline event handlers, javascript: URLs, external scripts, or eval', () => {
     assert.doesNotMatch(PAGE, /\son[a-z]+\s*=\s*["']/i);
     assert.doesNotMatch(PAGE, /href=["']\s*javascript:/i);
-    assert.equal([...PAGE.matchAll(/<script[^>]*\bsrc=/g)].length, 0);
+    assert.deepEqual([...PAGE.matchAll(/<script[^>]*\bsrc=["']([^"']+)/g)].map((m) => m[1]), ['/assets/verichar-pq.js', '/assets/verichar-release-kit.js', '/assets/verichar-key-vault.js'], 'only the first-party release-kit, post-quantum, and key-vault files');
     assert.doesNotMatch(PAGE, /\beval\(|new Function\(/);
     assert.doesNotMatch(PAGE, /cdn\.|unpkg|jsdelivr|cdnjs|chart\.js|highcharts/i);
   });
