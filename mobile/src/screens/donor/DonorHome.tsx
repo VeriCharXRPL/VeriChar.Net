@@ -237,9 +237,9 @@ const st = StyleSheet.create({
   tabText: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 14 },
   tabTextOn: { color: theme.btnInk },
   block: { gap: 8, marginTop: 12 },
-  card: { gap: 6, marginTop: 10, padding: 12, borderRadius: theme.radius.field, borderWidth: 1, borderColor: theme.pillBorder },
+  card: { gap: 6, marginTop: 10, paddingTop: 12, paddingHorizontal: 2, borderTopWidth: 1, borderColor: theme.line2 },
   item: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16 },
   amt: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18 },
   reveal: { color: theme.ink, fontSize: 14 },
-  exportText: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 12, lineHeight: 18, flexShrink: 1 },
+  exportText: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 14, lineHeight: 20, flexShrink: 1 },
 });

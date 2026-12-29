@@ -66,12 +66,15 @@ code{font-size:.92em;background:rgba(255,255,255,.08);padding:1px 5px;border-rad
 nav.toc{border:1px solid rgba(227,193,111,.22);border-radius:12px;padding:10px 16px;margin:14px 0}
 nav.toc ol{columns:2;column-gap:28px;margin:6px 0 0;font-size:14.5px}
 @media(max-width:560px){nav.toc ol{columns:1}.brand .wordmark{font-size:17px}.brand img{height:30px}}
-footer.site{border-top:1px solid rgba(212,175,55,.28);padding:18px 16px 26px;text-align:center;color:var(--muted);font-size:13px;line-height:1.7}
+footer.site{border-top:1px solid rgba(212,175,55,.28);padding:18px 16px 26px;text-align:center;color:var(--muted);font-size:14px;line-height:1.7}
 footer.site a{color:var(--teal);text-decoration:none}
 footer.site a:hover{text-decoration:underline}
 .cta{display:inline-block;margin-top:6px;padding:10px 18px;border:1px solid var(--gold);border-radius:10px;background:linear-gradient(135deg,#f8ebc2,var(--gold2));color:#1b1406;font:600 15px 'Instrument Sans',sans-serif;text-decoration:none}
 .err{text-align:center;padding:48px 0 10px}
 .err .code{font:600 clamp(64px,16vw,112px)/1 'Newsreader',Georgia,serif;color:var(--gold);margin:0}
+
+/* Touch targets: buttons, fields and pill links are at least 44px tall. */
+button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),select,textarea,a.btn,.btn,a.pill,.xrplbadge{min-height:44px!important}
 </style>
 </head>
 <body>

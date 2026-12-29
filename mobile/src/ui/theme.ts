@@ -14,7 +14,7 @@ export const web = {
 export const theme = {
   ...web,
   // primary button: web .btn.gold gradient #cdeedd -> #19c37d with #03180e text; RN has no CSS gradient, so the accent is used
-  btn: '#2fd27f', btnInk: '#03180e', pillBorder: 'rgba(110,160,230,.32)',
+  btn: '#2fd27f', btnInk: '#03180e', pillBorder: 'rgba(110,160,230,.60)',
   font: { body: 'InstrumentSans_400Regular', medium: 'InstrumentSans_500Medium', semibold: 'InstrumentSans_600SemiBold', heading: 'InstrumentSans_500Medium', mono: 'Menlo' },
   radius: { card: 14, field: 10, chip: 999, banner: 12 },
   space: { side: 16, gap: 12 },

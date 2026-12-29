@@ -108,7 +108,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
           <AmountReveal sources={[item.need]} open={showSettle} style={ks.body} />
           <Body muted>Refund date {item.gift.escrow.refundWindowOpensAt ? new Date(item.gift.escrow.refundWindowOpensAt).toLocaleDateString() : '—'} · Delivered {proof.deliveredAt ? new Date(proof.deliveredAt).toLocaleDateString() : '—'}</Body>
           <FlatList style={{ maxHeight: 140 }} data={proof.evidence ?? []} keyExtractor={(e, i) => e.sha256 + i}
-            renderItem={({ item: e }) => <Text style={ks.body}>{e.label ?? e.kind} · <Text style={{ fontFamily: 'Menlo', fontSize: 12.5 }}>{short(e.sha256)}</Text></Text>} />
+            renderItem={({ item: e }) => <Text style={ks.body}>{e.label ?? e.kind} · <Text style={{ fontFamily: 'Menlo', fontSize: 14 }}>{short(e.sha256)}</Text></Text>} />
           <Body muted>The vendor sent verification codes for their files, never the files themselves.</Body>
           {item.gift.canDispute ? <Button label="Report a problem" kind="danger" onPress={() => setDispute(true)} /> : null}
         </>
