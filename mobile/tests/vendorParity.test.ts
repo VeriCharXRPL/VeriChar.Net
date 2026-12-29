@@ -155,7 +155,7 @@ test('vendorPrint: printable HTML escapes dynamic input and includes Testnet & z
   assert.match(eHtml, /Testnet only/);
   assert.match(eHtml, /0% VeriChar fee/);
   assert.ok(eHtml.includes('$120.50'));
-  assert.doesNotMatch(eHtml, /<script>/);
+  assert.ok(!eHtml.toLowerCase().includes('<script>'));
   assert.ok(eHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
 
   const dHtml = buildDeliveryReceiptPrintHtml({
