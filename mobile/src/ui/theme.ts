@@ -31,6 +31,6 @@ export const entryTheme = {
   line: 'rgba(159,180,211,.18)', line2: 'rgba(159,180,211,.35)',
   surface: 'rgba(255,255,255,.04)',
   background: 'radial-gradient(110% 70% at 62% -10%,rgba(17,82,169,.38),transparent 62%),radial-gradient(70% 50% at 100% 100%,rgba(15,163,94,.10),transparent 60%)',
-  button: 'linear-gradient(135deg,#13b56b,#0b8a50)',
+  button: 'linear-gradient(135deg,#0e8851,#0b884f)',
   bold: 'InstrumentSans_700Bold',
 } as const;

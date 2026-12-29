@@ -279,7 +279,7 @@ const e = StyleSheet.create({
   muted: { color: t.muted, fontSize: 14, lineHeight: 21 },
   note: { fontSize: 14, lineHeight: 21, textAlign: 'center' },
   btn: { minHeight: 56, paddingHorizontal: 16, paddingVertical: 14, borderRadius: theme.radius.field, borderWidth: 0 },
-  btnPrimary: { backgroundColor: t.accentDark, backgroundImage: t.button, boxShadow: '0 8px 24px rgba(15,163,94,.28)' },
+  btnPrimary: { backgroundColor: '#0b884f', backgroundImage: t.button, boxShadow: '0 8px 24px rgba(15,163,94,.28)' },
   btnDisabled: { backgroundColor: 'rgba(15,163,94,.18)' },
   btnSubtle: { backgroundColor: 'rgba(255,255,255,.06)', minHeight: 52 },
   btnGhost: { backgroundColor: 'transparent', borderWidth: 0, minHeight: 48, paddingVertical: 10 },
