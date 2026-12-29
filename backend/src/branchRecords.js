@@ -378,6 +378,8 @@ async function charityRecords({ portalStore, deliveryStore, applicationId, query
       needsWithoutUsd: usdAll.missing,
       releasedDrops: dropsReleased.toString(),
       releasedXrp: dropsToXrp(dropsReleased),
+      amountDrops: sumDrops(p.all).toString(),
+      amountXrp: dropsToXrp(sumDrops(p.all)),
       vericharFeePercent: 0,
     },
     limit: p.limit,

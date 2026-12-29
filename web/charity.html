@@ -1933,7 +1933,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const b = r.body;
     const t = b.totals || {};
     $('#recordsTotals').innerHTML = '<p class="note">' + esc(t.gifts) + (t.gifts === 1 ? ' gift' : ' gifts') + ' · ' + esc(t.released) + ' released · ' + esc(t.returned) + ' returned to donors'
-      + (t.amountUsd != null ? ' · total ' + amtHtml(t.amountUsd, Number(t.releasedXrp)) : '') + '</p>';
+      + (t.amountUsd != null ? ' · total ' + amtHtml(t.amountUsd, Number(t.amountXrp ?? t.releasedXrp)) : '') + '</p>';
     box.innerHTML = b.records.length ? '<div class="shiplist">' + b.records.map((x) => '<article class="shipcard"><div class="rowh"><b>' + esc(x.need) + (x.quantity ? ' × ' + esc(x.quantity) : '') + '</b><span>' + (x.amountUsd ? amtHtml(x.amountUsd, x.amountXrp) : esc(x.amountXrp + ' XRP')) + '</span></div>'
       + '<dl class="kv"><dt>Vendor</dt><dd>' + esc(x.vendor || '—') + '</dd><dt>Received</dt><dd>' + esc(recDay(x.receivedAt) || '—') + '</dd>'
       + '<dt>Delivered</dt><dd>' + esc(recDay(x.deliveredAt) || 'Not yet') + '</dd><dt>Released</dt><dd>' + esc(recDay(x.releasedAt) || (x.returnedAt ? 'Returned ' + recDay(x.returnedAt) : 'Not yet')) + '</dd>'
