@@ -60,7 +60,7 @@ describe('tracking-number encryption helpers (shippingTracking.js)', () => {
     assert.equal(s1.blindIndex, s2.blindIndex);
     assert.equal(s1.nonce.length, 12);
     assert.equal(s1.authTag.length, 16);
-    assert.equal(s1.ciphertext.length, UPS.length);
+    assert.equal(s1.ciphertext.length, UPS.length + 12, "plaintext plus the 12-byte key id header");
     assert.notDeepEqual(s1.nonce, s2.nonce, 'random nonce per seal');
     assert.notDeepEqual(s1.ciphertext, s2.ciphertext);
     assert.ok(!s1.ciphertext.toString('latin1').includes(UPS));

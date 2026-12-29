@@ -34,6 +34,7 @@ const xrpl = require('xrpl');
 const { readNeedMemo } = require('./needMemo');
 const { assertNetworkUrl } = require('./config');
 const { attachAuditMemo } = require('./auditMemo');
+const { fromXrplTime } = require('./xrplEpoch');
 
 const MAX_UINT32 = 0xFFFFFFFF;
 const PAGE_LIMIT = 400;
@@ -88,7 +89,7 @@ async function resolveOfferSequence(client, entry, owner) {
   // the Ripple-epoch `date`; null if the server returns neither.
   const date = Number.isInteger(tx.date) ? tx.date : response.result.date;
   const createdAt = response.result.close_time_iso
-    || (Number.isInteger(date) ? new Date(xrpl.rippleTimeToUnixTime(date)).toISOString() : null);
+    || (Number.isInteger(date) ? new Date(fromXrplTime(date)).toISOString() : null);
   return {
     offerSequence,
     createTxHash: String(response.result.hash || entry.PreviousTxnID).toUpperCase(),

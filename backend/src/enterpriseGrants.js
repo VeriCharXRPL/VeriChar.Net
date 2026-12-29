@@ -32,6 +32,7 @@ const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredent
 const { shippingSnapshotOf } = require('./shippingTiers');
 const { createSlidingWindow } = require('./securityHeaders');
 const enterprisePortal = require('./enterprisePortal');
+const { toXrplTime } = require('./xrplEpoch');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const START_RE = new RegExp('^/v1/enterprise/needs/(' + UUID + ')/grants$', 'i');
@@ -160,10 +161,10 @@ function createEnterpriseGrantRoutes({
 
     const need = loaded.need;
     const cancelAfterDays = policy.cancel_after_days;
-    const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+    const nowRipple = toXrplTime(nowMs);
     const cancelAfter = nowRipple + cancelAfterDays * 86400;
     // The ledger link check accepts CancelAfter up to the need's listing expiry + its own window.
-    const latest = xrpl.unixTimeToRippleTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;
+    const latest = toXrplTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;
     if (!Number.isFinite(latest) || cancelAfter > latest) {
       return sendJson(response, 409, { error: 'policy_cancel_after_beyond_need_terms', policyCancelAfterDays: cancelAfterDays, needCancelAfterDays: need.cancelAfterDays });
     }

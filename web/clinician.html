@@ -687,8 +687,9 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
   const pad = (n) => String(n).padStart(2, '0');
   // 2026-12-29 15:02:15 UTC. Accepts an ISO string, epoch milliseconds, or XRP Ledger seconds since 2000-01-01.
   function fmtUtc(v) {
+    const RIPPLE_EPOCH = 946684800;
     if (v == null || v === '') return '—';
-    let ms = typeof v === 'number' ? (v < 4e9 ? (v + 946684800) * 1000 : v) : Date.parse(v);
+    let ms = typeof v === 'number' ? (v < 4e9 ? (v + RIPPLE_EPOCH) * 1000 : v) : Date.parse(v);
     if (!Number.isFinite(ms)) return '—';
     const d = new Date(ms);
     return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()) + ' UTC';

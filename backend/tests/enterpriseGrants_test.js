@@ -85,8 +85,8 @@ describe('Enterprise wallet link and grants with Xaman', () => {
   }
 
   const keyBody = (needId, role, pair, wallet) => {
-    const statement = partyKeys.keyStatement({ needId, role, address: wallet.classicAddress, publicKeyJwk: pair.publicKeyJwk });
-    return { role, keyProtection: 'zk_vault', publicKeyJwk: pair.publicKeyJwk, ...partyKeys.signStatement(statement, wallet) };
+    const statement = partyKeys.keyStatement({ needId, role, address: wallet.classicAddress, publicKeyJwk: pair.publicKeyJwk, mlKemPublicKey: pair.mlKemPublicKey });
+    return { role, keyProtection: 'zk_vault', publicKeyJwk: pair.publicKeyJwk, ...(pair.mlKemPublicKey ? { mlKemPublicKey: pair.mlKemPublicKey } : {}), ...partyKeys.signStatement(statement, wallet) };
   };
   async function publishNeed(o = {}) {
     const r = await call('POST', '/v1/charity/needs', {
@@ -106,7 +106,7 @@ describe('Enterprise wallet link and grants with Xaman', () => {
   }
   const kitFor = async (need) => kitLib.createReleaseKit({
     need: { id: need.id, vendorAddress: vendor.classicAddress, destinationTag: need.destinationTag, totalDrops: need.totalDrops },
-    keys: { vendor: { publicKeyJwk: vendorKey.publicKeyJwk }, charity: { publicKeyJwk: charityKey.publicKeyJwk } },
+    keys: { vendor: { publicKeyJwk: vendorKey.publicKeyJwk, mlKemPublicKey: vendorKey.mlKemPublicKey }, charity: { publicKeyJwk: charityKey.publicKeyJwk, mlKemPublicKey: charityKey.mlKemPublicKey } },
   });
   async function startGrant(token, need, policy = POLICY) {
     const kit = await kitFor(need);
@@ -127,8 +127,8 @@ describe('Enterprise wallet link and grants with Xaman', () => {
 
   let ent; let ent2;
   before(async () => {
-    vendorKey = await kitLib.generatePartyKeyPair();
-    charityKey = await kitLib.generatePartyKeyPair();
+    vendorKey = await kitLib.generateHybridPartyKeyPair();
+    charityKey = await kitLib.generateHybridPartyKeyPair();
     server = createApiServer({
       verifyContactStartChallenge: async () => true,
       tokenRecords: [], corsOrigins: ['https://verichar.net'], applicationStore: apps, applicationDataKey: DATA_KEY,

@@ -48,6 +48,7 @@ const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredent
 const xrpl = require('xrpl');
 const { isPreimageSha256Condition } = require('./condition');
 const { assertNoSecretKeys, attachAuditMemo } = require('./auditMemo');
+const { toXrplTime } = require('./xrplEpoch');
 
 const TF_PARTIAL_PAYMENT = 0x00020000;
 const MAX_SOURCE_CURRENCIES = 18;
@@ -260,7 +261,7 @@ function buildXamanEscrowPayload(p = {}) {
   normalizeAmount(amountDrops, 'amountDrops');
   if (!isPreimageSha256Condition(condition)) fail('invalid_condition', 'condition must be a canonical PREIMAGE-SHA-256 condition');
 
-  const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+  const nowRipple = toXrplTime(nowMs);
   if (!Number.isInteger(cancelAfter) || cancelAfter <= nowRipple) {
     fail('invalid_cancel_after', 'cancelAfter is mandatory and must be in the future (Ripple epoch seconds)');
   }

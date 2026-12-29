@@ -56,6 +56,7 @@ const rolloverPrompt = require('./rolloverPrompt');
 const records = require('./branchRecords');
 const location = require('./deliveryLocation');
 const xaman = require('./xamanSignIn');
+const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
@@ -365,7 +366,7 @@ function createDeliveryRoutes({
         destinationTag: facts.destinationTag,
         matchMethod: match.method,
         amountDrops: facts.amount,
-        refundWindowOpensAt: new Date(xrpl.rippleTimeToUnixTime(facts.cancelAfter)).toISOString(),
+        refundWindowOpensAt: new Date(fromXrplTime(facts.cancelAfter)).toISOString(),
         createTxHash: facts.createTxHash,
         createTxUrl: delivery.explorerTx(facts.createTxHash),
       });
@@ -545,7 +546,7 @@ function createDeliveryRoutes({
     await deliveryStore.expireProofs(nowMs);
     const live = (await deliveryStore.listProofsForEscrows([escrowId])).find((p) => ['pending', 'confirmed', 'disputed'].includes(p.status));
     if (live) return sendJson(response, 409, { error: live.status === 'disputed' ? 'gift_disputed' : 'gift_has_live_proof' });
-    const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+    const nowRipple = toXrplTime(nowMs);
     if (delivery.deliveryStartTooClose(escrow.cancelAfter, nowMs)) {
       return sendJson(response, 409, { error: 'refund_window_too_close' });
     }
@@ -903,7 +904,7 @@ function createDeliveryRoutes({
         amount_drops: String(escrow.amountDrops),
         match_method: escrow.matchMethod || 'destination_tag',
         cancel_after: escrow.cancelAfter,
-        refund_window_opens_at: new Date(xrpl.rippleTimeToUnixTime(escrow.cancelAfter)).toISOString(),
+        refund_window_opens_at: new Date(fromXrplTime(escrow.cancelAfter)).toISOString(),
       },
       unsigned_escrow_finish: gate.unsigned_escrow_finish,
       audit_event: gate.audit_event,

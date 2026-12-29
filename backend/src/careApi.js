@@ -50,6 +50,7 @@ const {
   evaluateNppes, evaluateLicense, deriveClinicianDataKey, NPPES_MAX_AGE_MS,
 } = require('./careScreening');
 const { createCareScreeningGate } = require('./screeningGate');
+const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
@@ -434,7 +435,7 @@ function createCareRoutes({
       escrow: {
         owner: escrow.owner, sequence: escrow.sequence, condition: escrow.condition, destination: escrow.destination,
         destination_tag: escrow.destinationTag, amount_drops: String(escrow.amountDrops), match_method: escrow.matchMethod || 'destination_tag',
-        cancel_after: escrow.cancelAfter, refund_window_opens_at: new Date(xrpl.rippleTimeToUnixTime(escrow.cancelAfter)).toISOString(),
+        cancel_after: escrow.cancelAfter, refund_window_opens_at: new Date(fromXrplTime(escrow.cancelAfter)).toISOString(),
       },
       unsigned_escrow_finish: gate.unsigned_escrow_finish, audit_event: gate.audit_event, audit_data: gate.audit_data,
       fulfillment_required: true, signing: 'not_signed_by_verichar',
@@ -630,7 +631,7 @@ function createCareRoutes({
     const liveProof = (await deliveryStore.listProofsForEscrows([escrow.id])).find((p) => ['pending', 'confirmed', 'disputed'].includes(p.status));
     if (liveProof) return err(response, 409, 'gift_has_live_proof');
     if (delivery.deliveryStartTooClose(escrow.cancelAfter, nowMs)) return err(response, 409, 'refund_window_too_close');
-    const secondsLeft = escrow.cancelAfter - xrpl.unixTimeToRippleTime(nowMs);
+    const secondsLeft = escrow.cancelAfter - toXrplTime(nowMs);
     const attestation = care.buildAttestation({
       need_id: needId, escrow_owner: escrow.owner, escrow_sequence: escrow.sequence, condition: escrow.condition.toUpperCase(),
       service_category: block.serviceCategory, redeemed_count: redeemed.length, vouchers_sha256: care.vouchersDigest(redeemed),

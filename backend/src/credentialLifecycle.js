@@ -31,6 +31,7 @@ const xrpl = require('xrpl');
 const { assertNetworkUrl } = require('./config');
 const { attachAuditMemo } = require('./auditMemo');
 const { CREDENTIAL_TYPE, LSF_ACCEPTED } = require('./organizationCredential');
+const { assertCredentialsAllowed } = require('./credentialsPolicy');
 
 const DAY = 24 * 60 * 60;
 // IRS bulk files refresh monthly, so a credential should not outlive its evidence for long.
@@ -103,6 +104,7 @@ async function readCredentialOnLedger(client, { issuer, subject, credentialType 
 
 /** Unsigned CredentialCreate. Expiration is an absolute Ripple-epoch time. */
 function buildCredentialCreateTx({ issuer, subject, credentialType = CREDENTIAL_TYPE, expiration, uri, audit } = {}) {
+  assertCredentialsAllowed();
   assertAddress(issuer, 'issuer');
   assertAddress(subject, 'subject');
   assertHexBlob(credentialType, 'credentialType', 64);
@@ -128,6 +130,7 @@ function buildCredentialCreateTx({ issuer, subject, credentialType = CREDENTIAL_
  * Pass the result to multisig.prepareMultisigTx for a multi-signed issuer account.
  */
 function buildCredentialDeleteTx({ account, issuer, subject, credentialType = CREDENTIAL_TYPE, audit } = {}) {
+  assertCredentialsAllowed();
   assertAddress(account, 'account');
   assertAddress(issuer, 'issuer');
   assertAddress(subject, 'subject');
@@ -153,6 +156,7 @@ async function submitSigned(client, wallet, tx) {
 
 /** Revoke (delete) a credential with a directly signing wallet. */
 async function revokeCredential(client, wallet, { issuer, subject, credentialType, audit } = {}) {
+  assertCredentialsAllowed();
   assertNetworkUrl(client.url);
   return submitSigned(client, wallet, buildCredentialDeleteTx({
     account: wallet.address, issuer, subject, credentialType, audit,
@@ -212,6 +216,7 @@ async function reconcileOrganizationCredential(client, {
   uri,
   codeHash,
 } = {}) {
+  assertCredentialsAllowed();
   assertNetworkUrl(client.url);
   assertReport(report);
   if (!Number.isInteger(expirationSeconds) || expirationSeconds < 1 || expirationSeconds > MAX_EXPIRATION_SECONDS) {

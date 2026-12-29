@@ -36,6 +36,7 @@ const {
   assertCancelAfterWithinCredentialExpiration,
 } = require('./credentialLifecycle');
 const { shippingSnapshotOf } = require('./shippingTiers');
+const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const MAX_CANCEL_AFTER_SECONDS = 365 * 24 * 60 * 60;
 const ROLLOVER_MEMO_TYPE = 'verichar/escrow-rollover';
@@ -85,7 +86,7 @@ function buildDonorEscrowCreate({ need, condition, account = null, nowMs = Date.
   if (!/^\d+$/.test(String(need.totalDrops))) throw new Error('need has no amount');
   if (!isPreimageSha256Condition(condition)) throw new Error('not a PREIMAGE-SHA-256 condition');
   if (account !== null && (!xrpl.isValidClassicAddress(account) || account === need.vendorAddress)) throw new Error('invalid donor account');
-  const cancelAfter = xrpl.unixTimeToRippleTime(nowMs) + need.cancelAfterDays * 86400;
+  const cancelAfter = toXrplTime(nowMs) + need.cancelAfterDays * 86400;
   const tx = {
     TransactionType: 'EscrowCreate',
     ...(account ? { Account: account } : {}),
@@ -124,8 +125,8 @@ function xamanTxPayloadBody(txjson, { returnUrl, instruction, kind }) {
  * CancelAfter anyone may submit it, and the XRP can only go back to the escrow owner.
  */
 function refundPackage(escrow, nowMs = Date.now()) {
-  const opensAt = new Date(xrpl.rippleTimeToUnixTime(escrow.cancelAfter)).toISOString();
-  const open = xrpl.unixTimeToRippleTime(nowMs) > escrow.cancelAfter;
+  const opensAt = new Date(fromXrplTime(escrow.cancelAfter)).toISOString();
+  const open = toXrplTime(nowMs) > escrow.cancelAfter;
   const base = { network: NETWORK, refund_window_opens_at: opensAt, available: open && escrow.status === 'funded' };
   if (!base.available) return base;
   const tx = { TransactionType: 'EscrowCancel', Account: escrow.owner, Owner: escrow.owner, OfferSequence: escrow.sequence };
@@ -165,7 +166,7 @@ function buildDonorEscrowRollover({
   if (escrow.status !== 'funded') {
     rolloverFail('escrow_not_active', `cannot roll over an escrow in status "${escrow.status}"`, { status: escrow.status });
   }
-  const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+  const nowRipple = toXrplTime(nowMs);
   if (!Number.isInteger(escrow.cancelAfter) || nowRipple >= escrow.cancelAfter) {
     rolloverFail('escrow_already_expired', 'original escrow has already reached or passed CancelAfter', {
       previousCancelAfter: escrow.cancelAfter,

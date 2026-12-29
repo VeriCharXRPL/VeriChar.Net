@@ -65,7 +65,7 @@ describe('shippingTracking: freight / LTL and retail fulfillment carriers', () =
     const keys = shipping.deriveTrackingKeys(KEY);
     for (const [carrier, number] of [['ltl_freight', 'AB1234'], ['fedex_freight', '123456789'], ['dhl', '1234567890'], ['amazon_logistics', 'TBA123456789012']]) {
       const sealed = shipping.sealTrackingNumber(keys, { escrowId: E1, carrier, trackingNumber: number });
-      assert.equal(sealed.ciphertext.length, number.length);
+      assert.equal(sealed.ciphertext.length, number.length + 12, "plaintext plus the 12-byte key id header");
       assert.match(sealed.blindIndex, /^[0-9a-f]{64}$/);
       assert.equal(sealed.last4, number.slice(-4));
       assert.equal(shipping.openTrackingNumber(keys, { escrowId: E1, carrier, ...sealed }), number);
@@ -304,7 +304,7 @@ describe('migration 032 file', () => {
   it('is numbered after 031, leaves 025 reserved, and is idempotent in form', () => {
     const files = fs.readdirSync(path.join(__dirname, '..', 'migrations')).filter((f) => f.endsWith('.sql')).sort();
     assert.ok(files.includes('032_freight_retail_onboarding.sql'));
-    assert.equal(files[files.length - 1], '035_account_settings_fallback.sql');
+    assert.equal(files[files.length - 1], '036_sealed_record_key_id.sql');
     assert.ok(!files.some((f) => f.startsWith('025_')));
     assert.match(sql, /ADD COLUMN IF NOT EXISTS partner_type/);
     assert.match(sql, /ltl_freight/);

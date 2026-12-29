@@ -156,6 +156,34 @@ function verifyBackupKeyBinding({ needId, role, address, backupKey } = {}) {
   return verifyStatement(statement, { publicKey: backupKey.publicKey, signature: backupKey.signature });
 }
 
+/*
+ * Algorithm labels for registered release keys (crypto agility). They are stored nowhere and
+ * signed by nobody: they are read off the registered public key and its attestation, so the
+ * statement a party signs in Xaman or with its wallet stays byte-identical (v1). A future
+ * post-quantum signature scheme gets its own label here without changing existing records.
+ */
+const KEY_STATEMENT_VERSION = 1;
+const RELEASE_KEY_ALGS = Object.freeze({
+  classical: 'ECDH-ES-P256+HKDF-SHA256+A256GCM', // share v2
+  hybrid: 'ECDH-ES-P256+ML-KEM-768+HKDF-SHA256+A256GCM', // share v3
+});
+const XRPL_SIGNATURE_ALG = 'xrpl-account-signature'; // secp256k1 or Ed25519 master key, or a Xaman SignIn memo
+
+/**
+ * Algorithm and version labels for one registered release key record.
+ * @returns {{ statementVersion: number, shareVersion: 2|3, keyAlg: string, signatureAlg: string|null }}
+ */
+function releaseKeyAlgorithms(record) {
+  const hybrid = Boolean(record && typeof record.mlKemPublicKey === 'string' && record.mlKemPublicKey.length > 0);
+  const signed = Boolean(record) && record.attestation !== 'charity_wallet_session';
+  return {
+    statementVersion: KEY_STATEMENT_VERSION,
+    shareVersion: hybrid ? 3 : 2,
+    keyAlg: hybrid ? RELEASE_KEY_ALGS.hybrid : RELEASE_KEY_ALGS.classical,
+    signatureAlg: signed ? XRPL_SIGNATURE_ALG : null,
+  };
+}
+
 module.exports = {
   BACKUP_ROLES,
   keyIdFor,
@@ -167,4 +195,7 @@ module.exports = {
   messageHex,
   signStatement,
   verifyStatement,
+  KEY_STATEMENT_VERSION,
+  RELEASE_KEY_ALGS,
+  releaseKeyAlgorithms,
 };
