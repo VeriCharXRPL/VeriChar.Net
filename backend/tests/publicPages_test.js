@@ -153,7 +153,7 @@ describe('index.html: network status pill and API status', () => {
     assert.match(index, /let siteNetwork='testnet';/);
     assert.match(index, /siteNetwork=\(value==='mainnet'&&mainnetEnabled!==false\)\?'mainnet':'testnet';/);
     assert.match(index, /if\(pill\)\{pill\.dataset\.net=siteNetwork;\}/);
-    assert.match(index, /Public preview on XRPL Testnet \(no live mainnet donations yet\)/, 'single Testnet disclosure kept in the footer');
+    assert.match(index, /In development · XRPL Testnet \(no live mainnet donations yet\)/, 'single Testnet disclosure kept in the footer');
   });
 
   it('reads the live network from the public /v1/donor/needs endpoint, never from /v1/config', () => {

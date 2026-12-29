@@ -680,14 +680,14 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <li>Own-oracle confirmation (Plan v8) — the vendor signs proof of delivery and the charity confirms it with a step-up unlock (passcode, fingerprint, or Face ID); together they open the gift’s 2-of-2 key-vault fulfillment, so release needs no third-party oracle. Only hashes of the evidence go on-chain.</li>
      <li><code>EscrowFinish</code> pays the vendor directly. If confirmation never arrives, anyone can cancel the expired escrow after the deadline, and the funds return to the donor.</li>
     </ol>
-    <p><b>Where we are today.</b> The escrow lifecycle is exercised on XRPL Testnet. Application review is not IRS certification.</p>
+    <p><b>Where we are today.</b> The escrow lifecycle is exercised on XRPL Testnet.</p>
     <aside class="sources" aria-labelledby="sources-what">
      <h3 id="sources-what">Verified Sources &amp; Further Reading</h3>
      <p class="sources-lead">Primary, independently published references. Figures are quoted only as they appear in these sources, and current protocol values can change.</p>
      <ul>
      <li><a href="https://xrpl.org/docs/concepts/payment-types/escrow" target="_blank" rel="noopener noreferrer">xrpl.org — Escrow</a> — Official XRP Ledger documentation for time-based and conditional escrows, including crypto-condition release and cancellation after an expiry.</li>
      <li><a href="https://xrpl.org/docs/tutorials/payments/send-a-conditional-escrow" target="_blank" rel="noopener noreferrer">xrpl.org — Send a Conditional Escrow</a> — Step-by-step protocol tutorial for creating a PREIMAGE-SHA-256 conditional escrow and finishing it with the matching fulfillment — the same primitive VeriChar exercises on Testnet.</li>
-     <li><a href="https://www.irs.gov/publications/p526" target="_blank" rel="noopener noreferrer">IRS Publication 526, Charitable Contributions</a> — Official IRS guidance on which gifts may be deductible, which organizations qualify, and the records donors should keep. VeriChar does not issue deductions or tax receipts.</li>
+     <li><a href="https://www.irs.gov/publications/p526" target="_blank" rel="noopener noreferrer">IRS Publication 526, Charitable Contributions</a> — Official IRS guidance on which gifts may be deductible, which organizations qualify, and the records donors should keep.</li>
      </ul>
     </aside>
    </div>
@@ -727,8 +727,8 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
     </aside>
    </div>
   </section>
-  <section class="view" id="trans" hidden><div class="card"><h2>Transparency</h2><p>VeriChar is actively developed. Its XRPL domain-linked accounts are on Mainnet and Testnet; backend escrow integration is exercised on Testnet.</p></div></section>
-  <section class="view" id="sec" hidden><div class="card"><h2>Legal and compliance</h2><p>Ledger controls support transparent records and accountable fund flows. Charity qualification, applicable law, and professional legal and tax review remain essential to deployment.</p></div></section>
+  <section class="view" id="trans" hidden><div class="card"><h2>Transparency</h2><p>VeriChar is actively developed. Its XRPL domain-linked accounts are on Mainnet and Testnet; backend escrow integration is exercised on Testnet.</p><p>VeriChar will not invent customers, bookings, or revenue figures.</p></div></section>
+  <section class="view" id="sec" hidden><div class="card"><h2>Legal and compliance</h2><p>Ledger controls support transparent records and accountable fund flows. Charity qualification, applicable law, and professional legal and tax review remain essential to deployment.</p><p>A VeriChar credential is not a sanctions clearance.</p></div></section>
   <section class="view" id="biz" hidden>
    <div class="card">
     <h2>The Business Model</h2>
@@ -756,7 +756,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
     <h3>How VeriChar sustains itself</h3>
     <p>The giving network stays free. Revenue is designed to come from optional tools around the trail, not from a take-rate on gifts, as set out in the <a href="verichar-whitepaper.html">v0.9.3 whitepaper</a>.</p>
     <ul class="check-list">
-     <li><span><b>Enterprise Analytics</b><small>Optional SaaS for audit-ready CSR and ESG reporting, credential audit trails, compliance workflows, and structured exports. The report schema is built and exercised on Testnet. Giving is not live, and VeriChar will not invent customers, bookings, or revenue figures.</small></span><span class="stat built">Built · Testnet</span></li>
+     <li><span><b>Enterprise Analytics</b><small>Optional SaaS for audit-ready CSR and ESG reporting, credential audit trails, compliance workflows, and structured exports. The report schema is built and exercised on Testnet.</small></span><span class="stat built">Built · Testnet</span></li>
      <li><span><b>Platform support donations</b><small>Donations to VeriChar itself, trackable as the system matures.</small></span><span class="stat road">As the system matures</span></li>
      <li><span><b>Yield for Good and institutional tooling</b><small>A planned endowment option and further enterprise tooling. Yield for Good is not live and would turn on only after the XRPL Lending Protocol has a proven safety record and after independent audit and legal sign-off. Lending carries real risk, including loss of principal. VeriChar promises no yield.</small></span><span class="stat road">Roadmap · Testnet-first</span></li>
     </ul>
@@ -768,7 +768,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
     <h3>Corporate &amp; donor savings model</h3>
     <div class="model" id="bizModel">
      <p><b>Interactive fee and audit comparison</b> <span class="stat road">Illustrative model · User inputs only</span></p>
-     <p class="sim">This calculator runs in your browser. Nothing is sent or saved. It is a comparison you control, not a VeriChar result, forecast, or customer case. There are no live platform totals and no implied partnerships. Change every input to match your own finance assumptions.</p>
+     <p class="sim">This calculator runs in your browser. Nothing is sent or saved. It is a comparison you control, not a VeriChar result, forecast, or customer case. There are no implied partnerships. Change every input to match your own finance assumptions.</p>
      <div class="form-grid">
       <label class="form-field">Annual giving volume (USD)
        <span class="range-head"><span>Your budget</span><output id="bizVolumeRead" for="bizVolumeSlider bizVolume">$250,000</output></span>
@@ -796,10 +796,10 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
       </label>
      </div>
      <div class="model-out" aria-live="polite">
-      <div><span>Estimated direct fee savings</span><output id="bizFeeSave">$0</output></div>
-      <div><span>Estimated cross-border friction saved</span><output id="bizFxSave">$0</output></div>
-      <div><span>Estimated audit-prep hours and cost saved</span><output id="bizAuditSave">$0</output></div>
-      <div><span>Total additional dollars reaching real needs</span><output id="bizReaching">$0</output></div>
+      <div><span>Estimated direct fee savings</span><output id="bizFeeSave">$12,500</output></div>
+      <div><span>Estimated cross-border friction saved</span><output id="bizFxSave">$5,000</output></div>
+      <div><span>Estimated audit-prep hours and cost saved</span><output id="bizAuditSave">$12,000 · 80 hrs</output></div>
+      <div><span>Total additional dollars reaching real needs</span><output id="bizReaching">$17,500</output></div>
      </div>
      <p class="sim" id="bizMath"></p>
      <p class="honest"><b>How the math works.</b> Direct fee savings = annual volume × the traditional fee you entered (VeriChar’s platform fee is 0%). Cross-border friction saved = annual volume × the FX or wire spread you entered. Audit-prep savings = hours saved per campaign × campaigns per year × hourly cost. “Additional dollars reaching real needs” is fee savings plus FX savings only; audit-prep savings are operating costs, shown separately. XRPL network fees (a 10-drop <code>EscrowCreate</code> reference of 0.00001 XRP, and a typical <code>EscrowFinish</code> near 350 drops) are fractions of a penny and are omitted from these dollar totals because they are de minimis next to gift size. They are not zero.</p>
@@ -913,7 +913,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
        <li>The vendor’s XRPL address is the only place funds can ever go.</li>
        <li>No VeriChar Verified badge. Gifts to open pages or to individuals are generally not tax-deductible.</li>
       </ul>
-      <p class="sim"><span class="stat road">Roadmap</span> Open need pages are not live yet.</p>
+      <p class="sim"><span class="stat road">Roadmap</span></p>
      </div>
      <div class="tier verified">
       <h3>VeriChar Verified <span class="verified-badge">On-chain credential</span></h3>
@@ -940,11 +940,11 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <li><span>Automatic re-check; a failed check revokes the credential with <code>CredentialDelete</code> and a hash-only audit memo</span><span class="stat built">Built · Testnet</span></li>
      <li><span>The checker can only revoke, never issue or move funds; issuing requires multi-sign<small>XRPL keys are not scoped by transaction type, so short credential expiry enforces this today.</small></span><span class="stat rule">Design rule</span></li>
     </ul>
-    <p class="honest">Only SHA-256 hashes, reason codes, and credential status go on the ledger. A VeriChar credential is VeriChar’s attestation about a dated public record. It is not an IRS determination, a sanctions clearance, or a tax receipt.</p>
+    <p class="honest">Only SHA-256 hashes, reason codes, and credential status go on the ledger. A VeriChar credential is VeriChar’s attestation about a dated public record. It is not an IRS determination.</p>
     <div class="btns"><button class="cta" type="button" data-track="charity">Join the waitlist as a charity</button></div>
     <p class="spec-link">Machine-readable standard for auditors and integrators: <a href="https://api.verichar.net/v1/verification-standards" target="_blank" rel="noopener noreferrer">/v1/verification-standards</a></p>
     <h3>VeriChar Verified directory</h3>
-    <p class="sec-lead">Public profiles appear only after review and with the charity’s consent. Wallet-based giving is not enabled yet.</p>
+    <p class="sec-lead">Public profiles appear only after review and with the charity’s consent.</p>
     <div id="charityDirectory" class="directory-list" aria-live="polite"><p class="form-status">Loading verified profiles…</p></div>
     <aside class="sources" aria-labelledby="sources-charities">
      <h3 id="sources-charities">Verified Sources &amp; Further Reading</h3>
@@ -952,7 +952,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <ul>
      <li><a href="https://give.org/bbb-standards-for-charity-accountability" target="_blank" rel="noopener noreferrer">BBB Wise Giving Alliance — 20 Standards for Charity Accountability</a> — Give.org publishes 20 accountability standards covering governance and oversight, effectiveness, finances, and fundraising solicitations, and reports whether each standard is met, not met, or unable to be verified.</li>
      <li><a href="https://www.charitynavigator.org/about-us/our-methodology/ratings/" target="_blank" rel="noopener noreferrer">Charity Navigator — How We Rate Charities</a> — Official methodology: eligible U.S. 501(c)(3) public charities receive a 0–100 Encompass score and a zero- to four-star rating based on IRS Form 990 filings and, for a complete rating, data submitted through Charity Navigator’s portal.</li>
-     <li><a href="https://www.irs.gov/charities-non-profits/exempt-organizations-business-master-file-extract-eo-bmf" target="_blank" rel="noopener noreferrer">IRS Exempt Organizations Business Master File (EO BMF)</a> — The Service’s bulk extract of tax-exempt organizations, which VeriChar’s Testnet verification flow uses to check a 501(c)(3) listing under a stated EIN. A match is a public-record check, not an IRS determination letter.</li>
+     <li><a href="https://www.irs.gov/charities-non-profits/exempt-organizations-business-master-file-extract-eo-bmf" target="_blank" rel="noopener noreferrer">IRS Exempt Organizations Business Master File (EO BMF)</a> — The Service’s bulk extract of tax-exempt organizations, which VeriChar’s Testnet verification flow uses to check a 501(c)(3) listing under a stated EIN.</li>
      </ul>
     </aside>
    </div>
@@ -969,7 +969,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
        <li>Your XRPL payout address.</li>
        <li>Your fulfillment tier (below).</li>
       </ul>
-      <p class="sim"><span class="stat road">Roadmap</span> Open vendor listings are not live yet.</p>
+      <p class="sim"><span class="stat road">Roadmap</span></p>
      </div>
      <div class="tier verified">
       <h3>VeriChar Verified vendor <span class="verified-badge">Public records</span></h3>
@@ -1039,7 +1039,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <p class="sim">A related planning view is in the <a href="#estimator">illustrative estimator</a> below. The sustainability context, including why gifts themselves stay at a 0% platform fee, is in <a href="#" data-go="biz">Business model</a>. Neither tool is a VeriChar result or a promise of funds raised.</p>
 
      <h4>Yield and treasury — what is true today, and what would take more</h4>
-     <p><b>Today:</b> VeriChar operates on XRPL Testnet. The intended gift is a non-custodial conditional escrow in native XRP. There are no live donor funds in this product, and VeriChar generates no yield. Funds inside an escrow stay locked and never earn yield.</p>
+     <p><b>Today:</b> VeriChar operates on XRPL Testnet. The intended gift is a non-custodial conditional escrow in native XRP. VeriChar generates no yield. Funds inside an escrow stay locked and never earn yield.</p>
      <p><b>In a future, opt-in, regulated structure — not now:</b> some donors or institutions may want idle balances, or long-dated disaster-reserve tranches, to sit in a transparent, licensed fiduciary or custodial arrangement, or in a regulated tokenized treasury instrument, with only consented yield (if any) directed to verified needs. The existing “Yield for Good” idea on this page is one such roadmap sketch: principal could remain in an XRPL vault in the donor’s own name, and would turn on only after the XRPL Lending Protocol has a proven safety record and after independent audit and legal sign-off. Lending carries real risk, including loss of principal.</p>
      <p class="honest"><b>No yield is promised, and none is active.</b> Any yield-bearing or pooled custodial mechanism would require appropriate legal and regulatory counsel, any required licensing, and explicit donor consent. It is not part of the current non-custodial escrow architecture. VeriChar will not publish an APY, a target rate, or a back-tested return. The estimator’s yield line uses only the hypothetical rate you type.</p>
     </article>
@@ -1054,11 +1054,11 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
       <label class="form-field">Your hypothetical annual rate (%)<input id="estRate" type="number" min="0" max="100" step="0.1" value="0" inputmode="decimal"></label>
      </div>
      <div class="est-out" aria-live="polite">
-      <div><span>Round-ups collected</span><output id="estTotal">0</output></div>
-      <div><span>Escrow gifts funded</span><output id="estGifts">0</output></div>
+      <div><span>Round-ups collected</span><output id="estTotal">60 XRP</output></div>
+      <div><span>Escrow gifts funded</span><output id="estGifts">3</output></div>
       <div><span>VeriChar fee</span><output id="estFee">0%</output></div>
-      <div><span>XRPL network fees (est.)</span><output id="estNet">0</output></div>
-      <div><span>Hypothetical yield</span><output id="estYield">0</output></div>
+      <div><span>XRPL network fees (est.)</span><output id="estNet">0.00108 XRP</output></div>
+      <div><span>Hypothetical yield</span><output id="estYield">—</output></div>
      </div>
      <p class="sim" id="estNote">Network fees assume EscrowCreate at the 10-drop reference cost and EscrowFinish at 350 drops; fees follow validator voting. Each open escrow also locks about 0.2 XRP of owner reserve, which is returned when the escrow finishes or is cancelled. The yield line uses only the rate you typed and is not a promise.</p>
     </div>
@@ -1073,7 +1073,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <li><span><b>2. Fund your wallet your way</b><small>An on-ramp such as MoonPay or Coinbase Onramp can deliver XRP straight to <em>your own</em> XRPL address, never to a VeriChar account. You can also use XRPL tokens you already hold.</small></span><span class="stat road">Adapter ready · Partner keys pending</span></li>
      <li><span><b>3. XRPL converts through XRP and locks the gift</b><small>A payment you sign can convert a token such as RLUSD or USD into XRP in one atomic ledger transaction, using paths through the XRP order books, capped by <code>SendMax</code>. Then you sign a conditional <code>EscrowCreate</code> payable only to the verified vendor.</small></span><span class="stat built">Built · Testnet</span></li>
     </ol>
-    <p class="honest"><b>What is and is not live.</b> These rails run on XRPL Testnet only, and live giving is still closed. VeriChar has no partnership with Xaman, MoonPay, Coinbase, or Ripple. Xaman signing is live on XRPL Testnet (<code>verichar.net/donate</code>); fiat on-ramp adapters stay unconfigured until Mainnet partner accounts and keys exist. On-ramp providers run their own identity checks and fees. VeriChar uses the open XRP Ledger, not Ripple Payments (formerly On-Demand Liquidity), which serves licensed financial institutions. VeriChar escrows XRP today; token escrow (XLS-85) is enabled on the XRP Ledger but is not built into VeriChar yet.</p>
+    <p class="honest">VeriChar has no partnership with Xaman, MoonPay, Coinbase, or Ripple. Xaman signing is live on XRPL Testnet (<code>verichar.net/donate</code>); fiat on-ramp adapters stay unconfigured until Mainnet partner accounts and keys exist. On-ramp providers run their own identity checks and fees. VeriChar uses the open XRP Ledger, not Ripple Payments (formerly On-Demand Liquidity), which serves licensed financial institutions. VeriChar escrows XRP today; token escrow (XLS-85) is enabled on the XRP Ledger but is not built into VeriChar yet.</p>
     <p class="sim">Machine-readable details: <a href="https://api.verichar.net/v1/donation-rails" rel="noopener">api.verichar.net/v1/donation-rails</a> · <a href="DONATION_RAILS.md">DONATION_RAILS.md</a></p>
    </div>
     <aside class="sources" aria-labelledby="sources-donors">
@@ -1083,15 +1083,15 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
      <li><a href="https://www.fidelitycharitable.org/insights/2026-giving-report.html" target="_blank" rel="noopener noreferrer">Fidelity Charitable 2026 Giving Report</a> — Fidelity Charitable reports that donors contributed $362 million in cryptocurrency in 2025, and that cryptocurrency donations since 2015 have reached $1.7 billion. These are Fidelity Charitable’s donor-advised-fund figures, not VeriChar results.</li>
      <li><a href="https://thegivingblock.com/annual-report/" target="_blank" rel="noopener noreferrer">The Giving Block 2026 Annual Report on Crypto Philanthropy</a> — The Giving Block reports that it processed over $100 million in cryptocurrency donations in 2025 (its largest year, up 66% from 2024) and over $300 million since its 2018 founding, with an average crypto gift size of $11,019.</li>
      <li><a href="https://help.coinbase.com/en/coinbase/trading-and-funding/sending-or-receiving-cryptocurrency/remove-dust" target="_blank" rel="noopener noreferrer">Coinbase Help — Remove crypto dust from your account</a> — A major exchange’s definition of dust: a small amount of cryptocurrency under the minimum tradable limit remaining after a transaction, generally any amount valued at less than $0.02 in local currency.</li>
-     <li><a href="https://www.irs.gov/publications/p526" target="_blank" rel="noopener noreferrer">IRS Publication 526, Charitable Contributions</a> — Official rules on deductibility, qualified organizations, and donor records. Joining VeriChar’s waitlist or locking a Testnet escrow is not a tax receipt.</li>
+     <li><a href="https://www.irs.gov/publications/p526" target="_blank" rel="noopener noreferrer">IRS Publication 526, Charitable Contributions</a> — Official rules on deductibility, qualified organizations, and donor records.</li>
      </ul>
     </aside>
   </section>
   <section class="view" id="verify" hidden>
    <div class="card">
     <h2>Early-Access Waitlist</h2>
-    <p>Charities, vendors, corporations, and donors can join this early-access waitlist for customized progress updates as VeriChar moves from XRPL Testnet verification to an own-oracle pilot and, only after legal and security review, toward launch. Wallet-based giving is not live yet. Joining the waitlist is not an IRS certification, a tax receipt, or a commitment to a launch date.</p>
-    <p id="waitlistCurrent" class="sim"><strong>Current stage: XRPL Testnet verification.</strong> Core ledger flows have been exercised on Testnet. Product donation doors remain closed, and a waitlist signup does not enable live donations.</p>
+    <p>Charities, vendors, corporations, and donors can join this early-access waitlist for customized progress updates as VeriChar moves from XRPL Testnet verification to an own-oracle pilot and, only after legal and security review, toward launch.</p>
+    <p id="waitlistCurrent" class="sim"><strong>Current stage: XRPL Testnet verification.</strong> Core ledger flows have been exercised on Testnet.</p>
     <ol class="waitlist-roadmap" id="waitlistRoadmap">
      <li><b>XRPL Testnet verification (current).</b> Architecture checks on Testnet only.</li>
      <li><b>Own-oracle pilot (upcoming).</b> Large vendors may use their own oracle or fulfillment feed; smaller vendors would prove delivery before release.</li>
@@ -1100,41 +1100,41 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
     </ol>
     <form id="applicationForm">
      <div class="form-grid">
-      <label class="form-field">I am joining as
-       <select name="kind" id="applicationKind" required><option value="charity">501(c)(3) charity</option><option value="vendor">Vendor</option><option value="enterprise">Corporation</option><option value="donor">Donor</option></select>
-      </label>
-      <label class="form-field" id="organizationNameField">Legal organization name
-       <input name="organizationName" id="applicationOrganizationName" maxlength="160" autocomplete="organization" required>
-      </label>
       <label class="form-field" id="contactNameField"><span id="contactNameLabel">Primary contact</span>
        <input name="contactName" maxlength="120" autocomplete="name" required>
       </label>
       <label class="form-field">Contact email
        <input name="contactEmail" type="email" maxlength="254" autocomplete="email" required>
       </label>
-      <label class="form-field" id="websiteField">Organization website
-       <input name="website" type="url" inputmode="url" placeholder="https://example.org">
+      <label class="form-field">I am joining as
+       <select name="kind" id="applicationKind" required><option value="" selected disabled hidden>I am joining as</option><option value="charity">501(c)(3) charity</option><option value="vendor">Vendor</option><option value="enterprise">Corporation</option><option value="donor">Donor</option></select>
       </label>
-      <label class="form-field" id="taxIdField">EIN
-       <input name="taxId" id="applicationTaxId" inputmode="numeric" autocomplete="off" pattern="[0-9]{2}-?[0-9]{7}" placeholder="12-3456789">
+      <label class="form-field" id="organizationNameField">Legal organization name
+       <input name="organizationName" id="applicationOrganizationName" maxlength="160" autocomplete="organization" required>
+      </label>
+      <label class="form-field" id="websiteField" hidden>Organization website
+       <input disabled name="website" type="url" inputmode="url" placeholder="https://example.org">
+      </label>
+      <label class="form-field" id="taxIdField" hidden>EIN
+       <input disabled name="taxId" id="applicationTaxId" inputmode="numeric" autocomplete="off" pattern="[0-9]{2}-?[0-9]{7}" placeholder="12-3456789">
       </label>
       <label class="form-field" id="vendorTierField" hidden>Vendor verification track (optional)
-       <select name="vendorTier" id="applicationVendorTier">
+       <select disabled name="vendorTier" id="applicationVendorTier">
         <option value="">Choose a track (optional)</option>
         <option value="oracle_integrated">Oracle-integrated — use our existing fulfillment or oracle feed</option>
         <option value="proof_of_delivery">Proof of delivery — payment releases only after verifiable delivery evidence</option>
        </select>
       </label>
-      <label class="form-field" id="xrplAccountField">XRPL account (optional)
-       <input name="xrplAccount" autocomplete="off" spellcheck="false">
+      <label class="form-field" id="xrplAccountField" hidden>XRPL account (optional)
+       <input disabled name="xrplAccount" autocomplete="off" spellcheck="false">
       </label>
      </div>
-     <label class="form-field" id="publicSummaryField" style="margin-top:12px">Public profile summary (optional)
-      <textarea name="publicSummary" maxlength="500" placeholder="Briefly describe the organization and its work."></textarea>
+     <label class="form-field" id="publicSummaryField" hidden style="margin-top:12px">Public profile summary (optional)
+      <textarea disabled name="publicSummary" maxlength="500" placeholder="Briefly describe the organization and its work."></textarea>
      </label>
-     <label class="form-check" id="publicListingField"><input name="publicListing" type="checkbox"><span>With approval, publish this charity’s name, summary, and XRPL account in the public directory.</span></label>
+     <label class="form-check" id="publicListingField" hidden><input disabled name="publicListing" type="checkbox"><span>With approval, publish this charity’s name, summary, and XRPL account in the public directory.</span></label>
      <p class="sim">Contact details and EIN are encrypted before storage and visible only to authorized reviewers. Do not submit documents or information unrelated to this waitlist. You will be contacted with progress updates only if signup is enabled and your submission is accepted.</p>
-     <label class="form-check"><input name="privacyConsent" type="checkbox" required><span>I agree to the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> (both drafts pending legal review). I understand this is an early-access waitlist, that my information may be used to send customized progress updates as VeriChar moves from XRPL Testnet toward launch, and that private fields are encrypted in storage. Wallet-based giving is not live yet.</span></label>
+     <label class="form-check"><input name="privacyConsent" type="checkbox" required><span>I agree to the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> (both drafts pending legal review). I understand this is an early-access waitlist, that my information may be used to send customized progress updates as VeriChar moves from XRPL Testnet toward launch, and that private fields are encrypted in storage. Joining the waitlist is not an IRS certification, a tax receipt, or a commitment to a launch date.</span></label>
      <div id="applicationChallenge" style="margin-top:12px"></div>
      <div class="btns"><button class="cta" id="applicationSubmit" type="submit">Join the waitlist</button></div>
      <p id="applicationStatus" class="form-status" role="status" aria-live="polite"></p>
@@ -1151,7 +1151,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
   </section>
 </main>
 <footer>
-  <p>© 2026 VeriChar · Verifiable Charity On-Chain · In development · Public preview on XRPL Testnet (no live mainnet donations yet)</p>
+  <p>© 2026 VeriChar · Verifiable Charity On-Chain · In development · XRPL Testnet (no live mainnet donations yet)</p>
   <div class="footlinks">
    <a href="https://xrpl.org/" target="_blank" rel="noopener noreferrer">xrpl.org</a>
    <span aria-hidden="true">·</span>
@@ -1177,7 +1177,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
     <li><b>Board- and auditor-ready exports</b>Deterministic JSON and CSV proof bundles from corporate wallet to verified vendor delivery. Zero personal data.<br><span class="stat built">Built · Testnet</span></li>
     <li><b>Employee giving and matching</b>Your match is its own conditional escrow to the same vendor: 100% delivery verification. If confirmation never arrives, <code>EscrowCancel</code> returns the funds after the deadline.<br><span class="stat road">Roadmap</span></li>
    </ul>
-   <p class="pm"><b>No sample numbers.</b> Giving is not live, so there are no real totals to show yet, and VeriChar will not invent them. Read the report schema at <a class="spec-inline" href="https://api.verichar.net/v1/enterprise/analytics-schema" target="_blank" rel="noopener noreferrer">/v1/enterprise/analytics-schema</a>.</p>
+   <p class="pm"><b>No sample numbers.</b> Read the report schema at <a class="spec-inline" href="https://api.verichar.net/v1/enterprise/analytics-schema" target="_blank" rel="noopener noreferrer">/v1/enterprise/analytics-schema</a>.</p>
    <div class="pfoot"><button class="gbtn" type="button" data-track="enterprise">Join as a corporation</button><a class="ghost" href="mailto:VeriChar@proton.me?subject=Corporate%20%26%20Enterprise%20Analytics">Email VeriChar</a></div>
    <p class="pm"><a class="gbtn" href="/enterprise.html">Open the full Enterprise Portal →</a></p>
   </div>
@@ -1364,23 +1364,39 @@ const vendorTierField=$('#vendorTierField');
 const applicationVendorTier=$('#applicationVendorTier');
 const publicSummaryField=$('#publicSummaryField');
 const publicListingField=$('#publicListingField');
+const xrplAccountField=$('#xrplAccountField');
+const applicationPublicSummary=publicSummaryField.querySelector('textarea');
+const applicationPublicListing=publicListingField.querySelector('input');
 function updateApplicationFields(){
   const kind=applicationKind.value;
   const isCharity=kind==='charity';
   const isVendor=kind==='vendor';
   const isDonor=kind==='donor';
+  const hasVerification=isCharity||isVendor;
   organizationNameField.hidden=isDonor;
-  applicationOrganizationName.required=!isDonor;
+  applicationOrganizationName.required=!!kind&&!isDonor;
   $('#contactNameLabel').textContent=isDonor?'Your name':'Primary contact';
   taxIdField.hidden=!isCharity;
   applicationTaxId.required=isCharity;
-  websiteField.hidden=isDonor;
+  websiteField.hidden=isDonor||!kind;
   vendorTierField.hidden=!isVendor;
   if(!isVendor)applicationVendorTier.value='';
+  xrplAccountField.hidden=!hasVerification;
   publicSummaryField.hidden=!isCharity;
   publicListingField.hidden=!isCharity;
-  if(!isCharity)publicListingField.querySelector('input').checked=false;
+  if(!isCharity)applicationPublicListing.checked=false;
+  applicationPublicSummary.required=isCharity&&applicationPublicListing.checked;
+  for(const field of [organizationNameField,websiteField,taxIdField,vendorTierField,xrplAccountField,publicSummaryField,publicListingField]){
+    field.querySelectorAll('input,select,textarea').forEach(control=>{
+      control.disabled=field.hidden;
+      if(field.hidden)control.required=false;
+    });
+  }
 }
+applicationPublicListing.addEventListener('change',updateApplicationFields);
+applicationKind.addEventListener('input',updateApplicationFields);
+applicationForm.addEventListener('reset',()=>setTimeout(updateApplicationFields,0));
+window.addEventListener('pageshow',updateApplicationFields);
 applicationKind.addEventListener('change',updateApplicationFields);
 updateApplicationFields();
 const applicationSubmit=$('#applicationSubmit');
@@ -1418,7 +1434,7 @@ if(waitlistCurrent&&!(location.protocol==='file:'&&!configuredApiBase)){
         if(!response.ok)throw new Error(`HTTP ${response.status}`);
         const milestones=await response.json();
         if(milestones.currentStage==='testnet_verified'&&milestones.givingLive===false){
-          waitlistCurrent.innerHTML='<strong>Current stage: XRPL Testnet verification.</strong> Core ledger flows have been exercised on Testnet. Product donation doors remain closed, and a waitlist signup does not enable live donations.';
+          waitlistCurrent.innerHTML='<strong>Current stage: XRPL Testnet verification.</strong> Core ledger flows have been exercised on Testnet.';
         }
       })
       .catch(()=>{})
@@ -1445,6 +1461,11 @@ applicationForm.addEventListener('submit',async event=>{
   if(values.kind!=='charity'){
     delete values.taxId;
     delete values.publicSummary;
+    values.publicListing=false;
+  }
+  if(values.kind!=='charity'&&values.kind!=='vendor')delete values.xrplAccount;
+  if(values.kind==='donor'){
+    delete values.website;
   }
   if(values.kind!=='vendor'||!values.vendorTier)delete values.vendorTier;
   if(values.kind==='donor'&&!values.organizationName)delete values.organizationName;
@@ -1460,7 +1481,7 @@ applicationForm.addEventListener('submit',async event=>{
     if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
     applicationForm.reset();
     updateApplicationFields();
-    status.textContent=`You're on the early-access waitlist (${result.application.id}). Status: submitted. We'll share progress updates as VeriChar moves from Testnet toward launch. Wallet-based giving is not live yet.`;
+    status.textContent=`You're on the early-access waitlist (${result.application.id}). Status: submitted. We'll share progress updates as VeriChar moves from Testnet toward launch.`;
   }catch(error){
     status.textContent=error.message==='api_url_invalid'
       ?'Waitlist service unavailable: configure an HTTP(S) API URL.'
