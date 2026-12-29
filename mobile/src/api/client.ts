@@ -170,7 +170,7 @@ export function createApiClient(opts: ClientOptions) {
     // ---------- account session, M2: email or phone code first (no Xaman), then passcode + 2-step
     contactStart: async (role: CompanionRole, contact: ContactInput) => {
       assertCompanionRole(role);
-      return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email } : { role, method: 'sms', phone: contact.phone });
+      return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email, client: 'mobile' } : { role, method: 'sms', phone: contact.phone, client: 'mobile' });
     },
     contactFinish: (challengeId: string, code: string) => call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code }),
     setPasscode: (authVerifier: string, kdf: NewKdf, currentAuthVerifier?: string) => call<SecurityStatus>('POST', '/v1/account/passcode', currentAuthVerifier ? { authVerifier, kdf, currentAuthVerifier } : { authVerifier, kdf }),

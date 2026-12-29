@@ -56,6 +56,7 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
 
   before(async () => {
     server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       tokenRecords: [], corsOrigins: ['https://verichar.net'], rateLimiter: null, applicationDataKey: Buffer.alloc(32, 7).toString('hex'),
       accountSecurityStore: store, now: () => clock, xamanClient: xaman,
       emailSender: { name: 'test', send: async (m) => { emails.push(m); } }, smsSender: null,

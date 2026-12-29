@@ -138,6 +138,7 @@ function createAccountSecurityRoutes({
   emailSender = null,
   smsSender = null,
   xamanClient = null,
+  verifyContactChallenge = null,
   now = Date.now,
   domain = 'verichar.net',
   production = false,
@@ -752,12 +753,35 @@ function createAccountSecurityRoutes({
     return { method: body.method, destination };
   }
 
+  function clientIpKey(request) {
+    const cf = request && request.headers && request.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf.trim()) return cf.trim();
+    const xff = request && request.headers && request.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+    return (request && request.socket && request.socket.remoteAddress) || 'unknown';
+  }
   async function handleContactStart(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, ['role', 'method', 'email', 'phone'])) return err(response, 'unknown_field');
+    if (!onlyFields(body, ['role', 'method', 'email', 'phone', 'challengeToken', 'client'])) return err(response, 'unknown_field');
     if (!CONTACT_ROLES.includes(body.role)) return err(response, 'invalid_role');
+    if (body.client !== undefined && body.client !== 'web' && body.client !== 'mobile') return err(response, 'invalid_client');
     // Donors sign in with email only. No phone number is collected for a donor account.
     if (body.role === 'donor' && body.method !== 'email') return err(response, 'donor_email_required');
+    const isNativeMobile = body.client === 'mobile' && !(request && request.headers && request.headers.origin);
+    const ipKey = clientIpKey(request);
+    if (isNativeMobile) {
+      // Native mobile cannot render a web Turnstile widget; enforce tighter per-IP + per-contact caps.
+      if (!limiter.hit('contact:mobile:ip:' + ipKey, 5).allowed) return err(response, 'rate_limited', 429);
+    } else if (typeof verifyContactChallenge === 'function') {
+      let human;
+      try {
+        human = await verifyContactChallenge(body.challengeToken);
+      } catch {
+        return err(response, 'security_check_unavailable', 503);
+      }
+      if (!human) return err(response, 'security_check_failed', 403);
+    }
+    if (!limiter.hit('contact:ip:' + ipKey, 15).allowed) return err(response, 'rate_limited', 429);
     const c = readContact(body, response); if (!c) return;
     const { method, destination } = c;
     let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }

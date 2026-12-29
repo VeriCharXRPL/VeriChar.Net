@@ -452,9 +452,39 @@ function createSmsSender(env = process.env, { fetchImpl = fetch, log = console.l
     if (!/^AC[0-9a-f]{32}$/.test(sid) || !token || !/^\+[1-9]\d{7,14}$/.test(from)) {
       throw new Error('SMS_PROVIDER=twilio needs TWILIO_ACCOUNT_SID (AC + 32 hex), TWILIO_AUTH_TOKEN and TWILIO_FROM (E.164).');
     }
+    const COUNTRY_PATTERNS = {
+      US: /^\+1[2-9]\d{9}$/,
+      CA: /^\+1[2-9]\d{9}$/,
+      GB: /^\+44\d{9,10}$/,
+      AU: /^\+61\d{9}$/,
+      NZ: /^\+64\d{8,10}$/,
+      IE: /^\+353\d{8,9}$/,
+      DE: /^\+49\d{7,13}$/,
+      FR: /^\+33\d{9}$/,
+    };
+    const allowedCountries = String(env.SMS_ALLOWED_COUNTRIES || 'US')
+      .split(',').map((c) => c.trim().toUpperCase()).filter(Boolean);
+    if (!allowedCountries.length || allowedCountries.some((c) => !COUNTRY_PATTERNS[c])) {
+      throw new Error('SMS_ALLOWED_COUNTRIES contains an unsupported country code.');
+    }
+    const rawCap = env.SMS_DAILY_CAP !== undefined && env.SMS_DAILY_CAP !== '' ? Number(env.SMS_DAILY_CAP) : 200;
+    if (!Number.isInteger(rawCap) || rawCap < 1 || rawCap > 100000) {
+      throw new Error('SMS_DAILY_CAP must be a positive integer.');
+    }
+    let dayKey = '';
+    let dayCount = 0;
     return {
       name: 'twilio',
       async send({ to, text }) {
+        if (typeof to !== 'string' || !allowedCountries.some((c) => COUNTRY_PATTERNS[c].test(to))) {
+          throw new AccountSecurityError('sms_country_not_allowed', 403);
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        if (today !== dayKey) { dayKey = today; dayCount = 0; }
+        if (dayCount >= rawCap) {
+          throw new AccountSecurityError('sms_daily_cap_reached', 429);
+        }
+        dayCount += 1;
         let response;
         try {
           response = await fetchImpl('https://api.twilio.com/2010-04-01/Accounts/' + sid + '/Messages.json', {

@@ -12,6 +12,7 @@
 
 const { randomBytes, randomUUID, createHash, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
+const emailLogin = require('./emailLogin');
 const { evaluateVeriNowGate } = require('./verinowGates');
 const {
   APPLICANT_TYPES,
@@ -65,7 +66,7 @@ const ROUTES = {
 };
 
 const REGISTER_REQUIRED = ['applicantType', 'organizationName', 'jurisdiction', 'xrplAddress', 'publicRecord', 'officialEmail'];
-const REGISTER_OPTIONAL = ['applicationId', 'categories'];
+const REGISTER_OPTIONAL = ['applicationId', 'categories', 'challengeToken'];
 const VERIFY_REQUIRED = ['decision'];
 const VERIFY_OPTIONAL = ['publicRecord', 'officialEmail', 'onboarding', 'sanctionsScreening', 'categories', 'reason'];
 const NEED_REQUIRED = [
@@ -210,6 +211,7 @@ function createVeriNowRoutes({
   charityAuth = null,
   screeningGate = null,
   emailSender = null,
+  verifyChallenge = null,
   controlledAddresses = new Set(),
   // Same Xaman platform client and single-use wallet-proof nonces the Charity Portal sign-in uses.
   xamanClient = null,
@@ -291,6 +293,35 @@ function createVeriNowRoutes({
       return null;
     }
     return { session };
+  }
+
+  const EMAIL_SEND_WINDOW_MS = 15 * 60 * 1000;
+  const EMAIL_MAX_SENDS_PER_WINDOW = 3;
+  const emailSendTimestamps = new Map();
+  function allowEmailSend(emailHash, nowMs) {
+    const cutoff = nowMs - EMAIL_SEND_WINDOW_MS;
+    const prev = (emailSendTimestamps.get(emailHash) || []).filter((t) => t > cutoff);
+    if (prev.length >= EMAIL_MAX_SENDS_PER_WINDOW) {
+      emailSendTimestamps.set(emailHash, prev);
+      return false;
+    }
+    prev.push(nowMs);
+    emailSendTimestamps.set(emailHash, prev);
+    return true;
+  }
+
+  async function authenticateCallerFirst(request, response) {
+    const principal = typeof authenticateReviewer === 'function' ? authenticateReviewer(request) : null;
+    if (principal && Array.isArray(principal.scopes) && principal.scopes.includes('applications:review')) {
+      return { kind: 'reviewer', principal };
+    }
+    if (request.headers['x-charity-session']) {
+      const ctx = await resolveApplicantWalletSession(request, response);
+      if (!ctx) return null;
+      return { kind: 'applicant', ctx };
+    }
+    err(response, 401, 'unauthorized');
+    return null;
   }
 
   async function requireReviewerOrApplicantWallet(request, response, applicant) {
@@ -653,6 +684,15 @@ function createVeriNowRoutes({
     const body = await readJson(request, response);
     if (!body) return undefined;
     exactFields(body, REGISTER_REQUIRED, REGISTER_OPTIONAL);
+    if (typeof verifyChallenge === 'function') {
+      let human;
+      try {
+        human = await verifyChallenge(body.challengeToken);
+      } catch {
+        return err(response, 503, 'security_check_unavailable');
+      }
+      if (!human) return err(response, 403, 'security_check_failed');
+    }
 
     const applicantType = typeof body.applicantType === 'string' ? body.applicantType.trim().toLowerCase() : '';
     const applicantKind = classifyApplicantKind(applicantType);
@@ -693,7 +733,8 @@ function createVeriNowRoutes({
     if (!oe || typeof oe !== 'object' || Array.isArray(oe)) {
       return err(response, 400, 'invalid_official_email', { field: 'officialEmail' });
     }
-    const emailAddress = safeText(oe.address, 'officialEmail.address', 254).toLowerCase();
+    const emailAddress = emailLogin.normalizeEmail(oe.address);
+    if (!emailAddress) return err(response, 400, 'invalid_email', { field: 'officialEmail.address' });
 
     let allowedCategories = [...RELIEF_CATEGORIES];
     if (body.categories !== undefined) {
@@ -760,6 +801,9 @@ function createVeriNowRoutes({
     if (saved.conflict) return err(response, 409, saved.conflict);
 
     if (emailSender && typeof emailSender.send === 'function') {
+      if (!allowEmailSend(sha256Hex(emailAddress), nowMs)) {
+        return err(response, 429, 'too_many_codes');
+      }
       try {
         await emailSender.send({
           to: emailAddress,
@@ -1095,6 +1139,8 @@ function createVeriNowRoutes({
   }
 
   async function handleWithdrawNeed(request, response, needId) {
+    const caller = await authenticateCallerFirst(request, response);
+    if (!caller) return undefined;
     const relief = await verinowStore.getReliefNeed(needId);
     if (!relief) return err(response, 404, 'relief_need_not_found');
     const [need, applicant] = await Promise.all([
@@ -1102,8 +1148,12 @@ function createVeriNowRoutes({
       verinowStore.getApplicant(relief.applicantId),
     ]);
     if (!need || !applicant) return err(response, 404, 'relief_need_not_found');
-    const auth = await requireReviewerOrApplicantWallet(request, response, applicant);
-    if (!auth) return undefined;
+    if (caller.kind === 'applicant' && caller.ctx.session.address !== applicant.xrplAddress) {
+      return err(response, 403, 'wrong_wallet', { expected: applicant.xrplAddress });
+    }
+    const auth = caller.kind === 'reviewer'
+      ? { kind: 'reviewer', actor: { account: applicant.xrplAddress, method: 'reviewer' }, principal: caller.principal }
+      : { kind: 'applicant', actor: { account: caller.ctx.session.address, method: caller.ctx.session.authMethod || 'wallet' }, ctx: caller.ctx };
     const live = deliveryStore ? (await deliveryStore.listEscrowsForNeeds([needId])).some((e) => e.status === 'funded' || e.status === 'released') : false;
     if (live) return err(response, 409, 'need_already_funded');
     const nowMs = now();

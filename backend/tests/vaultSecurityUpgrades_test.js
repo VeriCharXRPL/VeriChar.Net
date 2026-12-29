@@ -189,6 +189,7 @@ describe('Vault Security Upgrades: HttpOnly __Host- Cookie Session, CORS Credent
   before(async () => {
     store = createMemoryAccountSecurityStore();
     server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       accountSecurityStore: store,
       applicationDataKey: '3f9a1c7e5b2d8046a1e3c5f7092b4d6e8a0c2e4f61739b5d7f1a3c5e7092b4d6',
       corsOrigins: ['https://verichar.net', 'https://www.verichar.net'],
@@ -303,6 +304,7 @@ describe('QA follow-up: __Host- cookie pinning and server-side KDF downgrade ref
   let port;
   before(async () => {
     server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       accountSecurityStore: createMemoryAccountSecurityStore(),
       applicationDataKey: '3f9a1c7e5b2d8046a1e3c5f7092b4d6e8a0c2e4f61739b5d7f1a3c5e7092b4d6',
       corsOrigins: ['https://verichar.net', 'https://www.verichar.net'],
@@ -398,6 +400,7 @@ describe('Browser isolation headers, cookie-write Origin/Referer requirement & w
 
   before(async () => {
     server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       accountSecurityStore: store,
       applicationDataKey: '3f9a1c7e5b2d8046a1e3c5f7092b4d6e8a0c2e4f61739b5d7f1a3c5e7092b4d6',
       corsOrigins: ['https://verichar.net', 'https://www.verichar.net'],

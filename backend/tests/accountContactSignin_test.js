@@ -61,6 +61,7 @@ describe('Email / phone-first accounts and deferred wallet linking', () => {
 
   before(async () => {
     server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       tokenRecords: [], corsOrigins: ['https://verichar.net'], rateLimiter: null, applicationDataKey: DATA_KEY,
       accountSecurityStore: store, now: () => clock, xamanClient: xaman,
       emailSender: { name: 'test', send: async (m) => { emails.push(m); } },
@@ -154,7 +155,8 @@ describe('Email / phone-first accounts and deferred wallet linking', () => {
   });
 
   it('answers 503 (fail closed, no fake send) when the channel is not configured', async () => {
-    const s2 = createApiServer({ tokenRecords: [], corsOrigins: [], rateLimiter: null, applicationDataKey: DATA_KEY, accountSecurityStore: createMemoryAccountSecurityStore(), emailSender: null, smsSender: null, screeningGate: null });
+    const s2 = createApiServer({
+      verifyContactStartChallenge: async () => true, tokenRecords: [], corsOrigins: [], rateLimiter: null, applicationDataKey: DATA_KEY, accountSecurityStore: createMemoryAccountSecurityStore(), emailSender: null, smsSender: null, screeningGate: null });
     await new Promise((resolve) => s2.listen(0, '127.0.0.1', resolve));
     try {
       const res = await fetch('http://127.0.0.1:' + s2.address().port + '/v1/account/contact/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'vendor', method: 'sms', phone: '+13125550142' }) });

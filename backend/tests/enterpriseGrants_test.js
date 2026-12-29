@@ -128,6 +128,7 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     vendorKey = await kitLib.generatePartyKeyPair();
     charityKey = await kitLib.generatePartyKeyPair();
     server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       tokenRecords: [], corsOrigins: ['https://verichar.net'], applicationStore: apps, applicationDataKey: DATA_KEY,
       verifyApplication: async () => true, walletProofNonces: createMemoryNonceStore(), charityPortalStore: portalStore,
       rateLimiter: null, railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: '[]' }, resolveCharity: (id) => apps.getForReview(id),

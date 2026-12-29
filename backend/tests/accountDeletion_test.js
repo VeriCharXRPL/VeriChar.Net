@@ -28,6 +28,7 @@ describe('M4: stored contact codes, attach sign-in, account deletion', () => {
   let base;
   const makeServer = async () => {
     const server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       tokenRecords: [], corsOrigins: ['https://verichar.net'], rateLimiter: null, applicationDataKey: DATA_KEY,
       accountSecurityStore: store, mobilePushStore: pushStore, mobilePushEnv: {}, now: () => clock, screeningGate: null,
       emailSender: { name: 'test', send: async (m) => { emails.push(m); } },
