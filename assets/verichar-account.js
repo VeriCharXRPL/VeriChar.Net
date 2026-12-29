@@ -72,6 +72,7 @@
     csrf_check_failed: 'Security check failed. Reload this page and try again.',
     invalid_recovery_key: 'That Recovery Key is not valid. Check for typos and try again.',
     no_recovery_slot: 'No Recovery Kit has been set up for this vault.',
+    recovery_kit_exists: 'This vault already has a Vault Recovery Kit. The saved kit was kept.',
   };
   const CONTACT_ERRORS = {
     sms_unavailable: 'Text-message codes are not available right now. Use your email instead.',
@@ -210,7 +211,9 @@
     $('#vaultState').textContent = vaultSession.isUnlocked() ? 'Unlocked on this device (keys in memory only). Lock when done.' : 'Locked.';
     show('#vaultUnlocked', vaultSession.isUnlocked() || donorNoVault);
     // Download Recovery Kit makes a NEW kit and replaces the stored slot, so offer it only when the server vault has none.
-    show('#recoveryKitBtn', !donorNoVault && s.vault.present === true && s.vault.hasRecoveryKit === false);
+    const openNow = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
+    const legacyOpen = Boolean(openNow && openNow.record && Array.isArray(openNow.record.slots) && openNow.record.slots.some((x) => x && x.kind === 'passcode'));
+    show('#recoveryKitBtn', !donorNoVault && !legacyOpen && s.vault.present === true && s.vault.hasRecoveryKit === false);
     show('#vaultRotate', !donorNoVault);
     show('#vaultLock', !donorNoVault);
     if (s.vault.present && !vaultSession.isUnlocked()) {
@@ -624,6 +627,7 @@
     const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
     const legacy = Boolean(unlocked && hasPasscodeSlot(unlocked.record));
     show('#vaultMigrate', legacy);
+    if (legacy) show('#recoveryKitBtn', false);
     if (!legacy) return;
     const sv = (status && status.vault && Number.isInteger(status.vault.vaultVersion)) ? status.vault.vaultVersion : unlocked.record.vaultVersion;
     if (!migrate) migrate = { kitKey: null, kitConfirmed: false, serverVersion: sv };
@@ -679,6 +683,8 @@
     }
     if (migrate) { migrate.kitKey = null; migrate.kitText = null; migrate.kitId = null; migrate.kitConfirmed = false; }
     if ($('#vaultMigrateKitKey')) $('#vaultMigrateKitKey').textContent = '';
+    if ($('#recoveryKitKey')) $('#recoveryKitKey').textContent = '';
+    show('#recoveryKitBox', false);
     if ($('#vaultMigrateKitConfirm')) $('#vaultMigrateKitConfirm').value = '';
     if (unlocked && stored) unlocked.record = stored;
   }
@@ -708,15 +714,17 @@
     }
     // Hand over a kit made during this update only once the server stored that same kit.
     const madeKit = migrate && migrate.kitKey ? migrate : null;
+    let otherKitWon = false;
     if (madeKit) {
       const storedSlot = (saved.slots || []).find((x) => x && x.kind === 'recovery');
       if (storedSlot && storedSlot.id === madeKit.kitId && madeKit.kitText) downloadText(madeKit.kitText, 'verichar-vault-recovery-kit-' + madeKit.kitId + '.txt');
-      else await dropUnsavedKit(unlocked, saved);
+      else { otherKitWon = true; await dropUnsavedKit(unlocked, saved); }
     }
     unlocked.record = saved;
     migrate = null;
     if ($('#vaultMigrateKitConfirm')) $('#vaultMigrateKitConfirm').value = '';
-    say('#vaultMsg', 'ok', 'Your vault is updated. It opens only with your fingerprint or passkey, or your Vault Recovery Kit.');
+    if (otherKitWon) say('#vaultMsg', 'warn', ERRORS.recovery_kit_exists);
+    else say('#vaultMsg', 'ok', 'Your vault is updated. It opens only with your fingerprint or passkey, or your Vault Recovery Kit.');
     renderMigrate();
     return true;
   }
@@ -896,26 +904,28 @@
   if ($('#recoveryKitBtn')) $('#recoveryKitBtn').addEventListener('click', async () => {
     const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
     if (!unlocked) return undefined;
+    // During a legacy update, the kit is made only by the update's own Create Vault Recovery Kit button.
+    if (hasPasscodeSlot(unlocked.record)) { show('#recoveryKitBtn', false); return undefined; }
     const onServer = await api('/v1/account/vault');
-    if (!onServer.ok || !onServer.body || !onServer.body.vault) return refresh();
-    if (hasRecoverySlot(onServer.body.vault)) { show('#recoveryKitBtn', false); return refresh(); }
+    if (!onServer.ok || !onServer.body || !onServer.body.vault) return say('#vaultMsg', 'err', errText(onServer.body, onServer.status));
+    if (hasRecoverySlot(onServer.body.vault)) { show('#recoveryKitBtn', false); return say('#vaultMsg', 'warn', ERRORS.recovery_kit_exists); }
     say('#vaultMsg', 'warn', 'Generating a 256-bit Vault Recovery Kit on this device…');
     let out;
     try {
       out = await Vault.addRecoverySlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId() });
     } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'Could not generate a Recovery Kit on this device.'); }
     if (hasPasscodeSlot(unlocked.record)) {
-      // Legacy vault: do not upload a record that still contains the passcode slot.
-      unlocked.record = out.record;
-      if (!migrate) migrate = { kitKey: null, kitConfirmed: false };
-      migrate.kitKey = out.recoveryKey; migrate.kitConfirmed = false;
-      if ($('#vaultMigrateKitKey')) $('#vaultMigrateKitKey').textContent = out.recoveryKey;
-      migrate.kitId = out.recoveryId;
-      migrate.kitText = Vault.formatRecoveryKitText({ accountId: accountId(), role: status.account.role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId });
-      say('#vaultMsg', 'warn', 'Save your Vault Recovery Kit, then type its last 4 characters to confirm.');
-      return renderMigrate();
-    } else if (!(await putVault(out.record, unlocked.record.vaultVersion, false))) return undefined;
-    else unlocked.record = out.record;
+      show('#recoveryKitBtn', false);
+      return undefined;
+    }
+    if (!(await putVault(out.record, unlocked.record.vaultVersion, false))) {
+      try {
+        const fresh = await api('/v1/account/vault');
+        if (fresh.ok && fresh.body && fresh.body.vault && hasRecoverySlot(fresh.body.vault)) show('#recoveryKitBtn', false);
+      } catch (e) { /* the save error is already shown */ }
+      return undefined;
+    }
+    unlocked.record = out.record;
     const kitText = Vault.formatRecoveryKitText({
       accountId: accountId(),
       role: status.account.role,
