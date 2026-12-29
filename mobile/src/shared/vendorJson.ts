@@ -3,6 +3,7 @@
  * and carrier tracking number validation (parity with web/vendor.html).
  * Zero React Native imports so Node tests cover every edge case directly.
  */
+import { looksLikeFamilySeed, looksLikeMnemonic } from '../security/seedGuard.ts';
 import type { EarningsReport } from './earningsExport.ts';
 
 export const MAX_JSON_IMPORT_BYTES = 256 * 1024;
@@ -12,7 +13,9 @@ const UUID_FIND = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 // Reject accidental paste/upload of secrets, tokens, or seeds in any imported JSON.
-const SECRET_PATTERN = /\b(sEd[A-Za-z0-9]{20,}|s[1-9A-HJ-NP-Za-km-z]{25,}|vcas_[0-9a-f]{64}|vcs_[0-9a-f]{64}|-----BEGIN [A-Z ]*PRIVATE KEY-----)\b/;
+const SECRET_PATTERN = /\b(sEd[A-Za-z0-9]{20,}|s[1-9A-HJ-NP-Za-km-z]{25,}|vcas_[0-9a-f]{64}|vcs_[0-9a-f]{64})\b/;
+const PEM_PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/i;
+const HEX_SECRET = /[0-9a-f]{64}/i;
 
 export type CatalogKind = 'goods' | 'services';
 export interface VendorCatalogItem {
@@ -128,12 +131,71 @@ export function extractNeedId(raw: string): string | null {
   return m ? m[0].toLowerCase() : null;
 }
 
+function containsSecret(text: string): boolean {
+  const normalized = text.replace(/\s+/g, ' ');
+  return looksLikeFamilySeed(text) || looksLikeMnemonic(text) || looksLikeMnemonic(normalized)
+    || SECRET_PATTERN.test(text) || PEM_PRIVATE_KEY.test(text) || HEX_SECRET.test(text);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Delivery-details files carry public SHA-256 fingerprints. The delivery importer discards these
+ * fields; only the exact fingerprint locations in a delivery-details import are exempt from the hex check.
+ */
+function deliveryFingerprintFields(parsed: unknown): Map<object, Set<string>> {
+  const fields = new Map<object, Set<string>>();
+  if (!isRecord(parsed) || parsed.kind !== 'verichar/delivery-details' || (parsed.v !== 1 && parsed.v !== 2)) return fields;
+  const add = (obj: unknown, key: string) => {
+    if (isRecord(obj) && typeof obj[key] === 'string' && /^[0-9a-f]{64}$/i.test(obj[key] as string)) {
+      let keys = fields.get(obj);
+      if (!keys) { keys = new Set<string>(); fields.set(obj, keys); }
+      keys.add(key);
+    }
+  };
+  if (Array.isArray(parsed.files)) {
+    for (const file of parsed.files) add(file, 'sha256');
+  }
+  add(parsed.photo, 'sha256');
+  add(parsed.photo, 'metaSha256');
+  return fields;
+}
+
+function hasImportedSecret(parsed: unknown, fingerprintFields: Map<object, Set<string>>): boolean {
+  const stack: unknown[] = [parsed];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value === 'string') {
+      if (containsSecret(value)) return true;
+    } else if (Array.isArray(value)) {
+      for (const child of value) stack.push(child);
+    } else if (isRecord(value)) {
+      for (const [key, child] of Object.entries(value)) {
+        if (containsSecret(key)) return true;
+        if (fingerprintFields.get(value)?.has(key) && typeof child === 'string') {
+          if (looksLikeFamilySeed(child) || looksLikeMnemonic(child) || SECRET_PATTERN.test(child) || PEM_PRIVATE_KEY.test(child)) return true;
+          continue;
+        }
+        stack.push(child);
+      }
+    }
+  }
+  return false;
+}
+
 /** Safe JSON parse with size limit, secret-pattern refusal, and prototype-pollution guard. */
 export function safeParseJson(rawText: string): { ok: true; value: unknown } | { ok: false; error: string } {
+  return parseJson(rawText, false);
+}
+
+function parseJson(rawText: string, allowDeliveryFingerprints: boolean): { ok: true; value: unknown } | { ok: false; error: string } {
   if (typeof rawText !== 'string' || !rawText.trim()) return { ok: false, error: 'That file is empty.' };
   const byteLen = new TextEncoder().encode(rawText).byteLength;
   if (byteLen > MAX_JSON_IMPORT_BYTES) return { ok: false, error: 'That JSON file is too large (max 256 KB).' };
-  if (SECRET_PATTERN.test(rawText)) return { ok: false, error: 'Refused: this file looks like it contains a secret or session key.' };
+  const refused = { ok: false as const, error: 'Refused: this file looks like it contains a secret or session key.' };
+  if (SECRET_PATTERN.test(rawText) || PEM_PRIVATE_KEY.test(rawText)) return refused;
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText, (key, value) => {
@@ -149,6 +211,8 @@ export function safeParseJson(rawText: string): { ok: true; value: unknown } | {
   if (parsed === null || typeof parsed !== 'object') {
     return { ok: false, error: 'JSON must be an object or array.' };
   }
+  const fingerprints = allowDeliveryFingerprints ? deliveryFingerprintFields(parsed) : new Map<object, Set<string>>();
+  if (hasImportedSecret(parsed, fingerprints)) return refused;
   return { ok: true, value: parsed };
 }
 
@@ -207,7 +271,7 @@ export function parseCatalogImportJson(rawText: string): { ok: true; items: Vend
  * Strictly validate an imported verichar/delivery-details v2 JSON file.
  */
 export function parseDeliveryDetailsImportJson(rawText: string): { ok: true; details: ImportedDeliveryDetails } | { ok: false; error: string } {
-  const parsed = safeParseJson(rawText);
+  const parsed = parseJson(rawText, true);
   if (!parsed.ok) return parsed;
   if (Array.isArray(parsed.value) || typeof parsed.value !== 'object' || parsed.value === null) {
     return { ok: false, error: 'Delivery details JSON must be an object.' };
@@ -279,14 +343,36 @@ export function buildVendorProfileJson(profile: VendorProfileData): string {
   }, null, 2) + '\n';
 }
 
+export const MAX_EXPORT_FILENAME_LENGTH = 100;
+
+/** Keep export names within a single safe path component, preserving a short extension when truncating. */
+export function sanitizeExportFilename(filename: string): string {
+  const clean = (value: string): string => value
+    .replace(/[^A-Za-z0-9._-]/g, '')
+    .replace(/\.{2,}/g, '');
+  let safe = clean(String(filename)).replace(/^\.+/, '');
+  if (!safe) return 'export';
+  if (safe.length > MAX_EXPORT_FILENAME_LENGTH) {
+    const extMatch = /\.[A-Za-z0-9]{1,10}$/.exec(safe);
+    const ext = extMatch ? extMatch[0] : '';
+    const stem = safe.slice(0, MAX_EXPORT_FILENAME_LENGTH - ext.length).replace(/\.+$/, '');
+    safe = clean(stem + ext);
+  }
+  return safe || 'export';
+}
+
 export function buildDeliveryDetailsFilename(needId: string): string {
-  return 'verichar-delivery-details-' + needId.slice(0, 8).toLowerCase() + '.json';
+  return sanitizeExportFilename('verichar-delivery-details-' + needId.slice(0, 8).toLowerCase() + '.json');
+}
+
+export function buildDeliveryProofFilename(needId: string): string {
+  return sanitizeExportFilename('verichar-delivery-proof-' + needId.slice(0, 8).toLowerCase() + '.pdf');
 }
 
 export function buildReleasePackageFilename(owner: string, sequence: number): string {
-  return 'verichar-release-' + owner.slice(0, 8) + '-' + String(sequence) + '.json';
+  return sanitizeExportFilename('verichar-release-' + owner.slice(0, 8) + '-' + String(sequence) + '.json');
 }
 
 export function buildReleaseKitBackupFilename(condition: string): string {
-  return 'verichar-release-kit-' + condition.slice(0, 12).toLowerCase() + '.json';
+  return sanitizeExportFilename('verichar-release-kit-' + condition.slice(0, 12).toLowerCase() + '.json');
 }

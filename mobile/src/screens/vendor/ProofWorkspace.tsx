@@ -17,6 +17,7 @@ import { CONSENT_TEXT, MAX_EVIDENCE, evidenceProblem, hashFileThenDelete, hashLi
 import { currentFix, fileIO, pickFile, takePhoto } from '../../platform/device.ts';
 import {
   buildDeliveryDetailsFilename,
+  buildDeliveryProofFilename,
   buildDeliveryDetailsJson,
   parseDeliveryDetailsImportJson,
 } from '../../shared/vendorJson.ts';
@@ -116,7 +117,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
       files: items,
     });
     if (savePdf) {
-      const filename = 'verichar-delivery-proof-' + needId.slice(0, 8).toLowerCase() + '.pdf';
+      const filename = buildDeliveryProofFilename(needId);
       const res = await savePrintablePdfToDevice(filename, html);
       if (res.saved) setMsg({ kind: 'ok', text: 'Saved ' + filename + '.' });
       else if (!res.cancelled) setMsg({ kind: 'err', text: res.error || 'Could not save PDF.' });

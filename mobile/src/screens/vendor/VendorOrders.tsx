@@ -34,6 +34,7 @@ import { openVaultPayload } from '../../crypto/vault.ts';
 import { openUrl } from '../../platform/device.ts';
 import {
   buildReleaseKitBackupFilename,
+  sanitizeExportFilename,
   buildReleasePackageFilename,
   extractNeedId,
 } from '../../shared/vendorJson.ts';
@@ -366,7 +367,7 @@ export function VendorOrders({
       refundWindowOpensAt: g?.escrow.refundWindowOpensAt ? fmtDate(g.escrow.refundWindowOpensAt) : null,
     });
     if (savePdf) {
-      const filename = 'verichar-order-' + needView.need.id.slice(0, 8).toLowerCase() + '.pdf';
+      const filename = sanitizeExportFilename('verichar-order-' + needView.need.id.slice(0, 8).toLowerCase() + '.pdf');
       const res = await savePrintablePdfToDevice(filename, html);
       if (res.saved) setNeedMsg({ kind: 'ok', text: 'Saved ' + filename + '.' });
       else if (!res.cancelled) setNeedMsg({ kind: 'err', text: res.error || 'Could not save PDF.' });
