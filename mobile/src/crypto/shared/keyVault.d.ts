@@ -19,7 +19,7 @@ declare const Vault: {
   hasPasscodeSlot(record: VaultRecord): boolean;
   createVaultForPasskey(opts: { accountId: string; kdf?: VaultKdf }): Promise<{ record: VaultRecord; dek: Uint8Array; payload: VaultPayload }>;
   sealAsNewVault(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; accountId: string }): Promise<VaultRecord>;
-  removePasscodeSlot(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; accountId: string }): Promise<VaultRecord>;
+  removePasscodeSlot(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; accountId: string; targetVersion?: number }): Promise<VaultRecord>;
   unlockWithRecoveryKey(record: VaultRecord, recoveryKey: string, opts: { accountId: string }): Promise<{ payload: VaultPayload; dek: Uint8Array }>;
   addRecoverySlot(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; accountId: string }): Promise<{ record: VaultRecord; recoveryKey: string; recoveryId: string }>;
   formatRecoveryKitText(opts: { accountId?: string; role?: string; recoveryId?: string; recoveryKey?: string; keyId?: string; createdAt?: string }): string;

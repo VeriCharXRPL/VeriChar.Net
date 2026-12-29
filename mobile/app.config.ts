@@ -76,8 +76,8 @@ export function validateBuildEnv(env: Env): ValidatedBuildEnv {
   if (v === 'production' && env.VERICHAR_STORE_RELEASE_APPROVED !== 'true') {
     throw new Error('[verichar] The production profile is blocked until Brianne approves the store release (VERICHAR_STORE_RELEASE_APPROVED=true). Mainnet is not part of that approval.');
   }
-  for (const flag of ['EXPO_PUBLIC_ENABLE_DONOR_FLOW', 'EXPO_PUBLIC_ENABLE_CLINICIAN_FLOW', 'EXPO_PUBLIC_ENABLE_CARE_VOUCHERS']) {
-    if (env[flag] !== undefined && env[flag] !== 'false') throw new Error(`[verichar] ${flag} cannot be enabled: this app is charity + vendor only.`);
+  for (const flag of ['EXPO_PUBLIC_ENABLE_CLINICIAN_FLOW', 'EXPO_PUBLIC_ENABLE_CARE_VOUCHERS']) {
+    if (env[flag] !== undefined && env[flag] !== 'false') throw new Error(`[verichar] ${flag} cannot be enabled: this app is charity + vendor + donor only.`);
   }
   return { network: REQUIRED_NETWORK, apiBaseUrl: api as string, variant: v, localDevUrl: isLocal };
 }

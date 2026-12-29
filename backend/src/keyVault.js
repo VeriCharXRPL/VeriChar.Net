@@ -345,12 +345,14 @@
    * Call only after the vault has at least one PRF slot and a recovery slot. The ciphertext is
    * re-sealed for the new vaultVersion (vaultVersion is part of its AAD).
    */
-  async function removePasscodeSlot(record, { dek, payload, accountId } = {}) {
+  async function removePasscodeSlot(record, { dek, payload, accountId, targetVersion } = {}) {
     if (!(dek instanceof Uint8Array) || !payload || typeof accountId !== 'string' || !accountId) throw new Error('reseal_params_required');
     const prf = record.slots.filter((s) => s.kind === 'webauthn_prf').length;
     const recovery = record.slots.filter((s) => s.kind === 'recovery').length;
     if (!prf || !recovery) throw new Error('migration_needs_passkey_and_recovery');
-    const next = bump(copy(record));
+    const next = copy(record);
+    next.vaultVersion = Number.isInteger(targetVersion) && targetVersion >= 1 ? targetVersion : next.vaultVersion + 1;
+    next.updatedAt = new Date().toISOString();
     next.slots = next.slots.filter((s) => s.kind !== 'passcode');
     await encryptPayload(next, dek, payload, accountId);
     assertServerSafe(next);

@@ -3,6 +3,7 @@
  * navigator.credentials get/create. The rpId comes from the server options and must be verichar.net.
  * Only the standard assertion / attestation fields are sent. Extension results stay on the device.
  */
+import { Platform } from 'react-native';
 import { create, get, isSupported } from 'react-native-passkeys';
 import type { ApiClient } from '../api/client.ts';
 import Vault from '../crypto/shared/keyVault.js';
@@ -38,7 +39,16 @@ function credentialForServer(cred: Json, kind: 'get' | 'create'): Json {
   };
 }
 
+// iOS passkeys require an Apple Team ID in /.well-known/apple-app-site-association.
+// Keep iOS passkeys disabled until an Apple Team ID is configured so users never hit an OS association dead end.
+export const IOS_PASSKEYS_ASSOCIATED = false;
+
+export function isIosPasskeysUnavailable(): boolean {
+  return Platform.OS === 'ios' && !IOS_PASSKEYS_ASSOCIATED;
+}
+
 export function passkeysSupported(): boolean {
+  if (isIosPasskeysUnavailable()) return false;
   try { return isSupported(); } catch { return false; }
 }
 
@@ -153,6 +163,64 @@ export async function unlockVaultWithAccountPasskey(record: import('../crypto/sh
     const opened = await Vault.unlockWithPrf(record, { prfOutput, credentialId, accountId });
     return { ok: true, payload: opened.payload, dek: opened.dek };
   } catch { return { ok: false, reason: 'failed' }; } finally { Vault.wipe(prfOutput); }
+}
+
+export type PasskeyOneTapResult =
+  | { ok: true; payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array; steppedUp: boolean }
+  | { ok: false; reason: 'no_server_passkey' | 'no_passkey_in_vault' | 'unsupported' | 'cancelled' | 'failed' };
+
+/**
+ * ONE Face ID / fingerprint prompt for both server step-up and vault unlock (matches web passkeyOneTap):
+ * the server's one-time WebAuthn challenge and the vault's PRF extension ride the same get().
+ * Only the standard WebAuthn assertion (with empty clientExtensionResults) is sent to VeriChar;
+ * the PRF output stays on this phone and is wiped in finally.
+ */
+export async function passkeyStepUpAndUnlockVault(
+  api: ApiClient,
+  record: import('../crypto/shared/keyVault.js').VaultRecord,
+  accountId: string,
+): Promise<PasskeyOneTapResult> {
+  const slots = vaultPasskeySlots(record);
+  if (!slots.length) return { ok: false, reason: 'no_passkey_in_vault' };
+  if (!passkeysSupported()) return { ok: false, reason: 'unsupported' };
+  let options: Awaited<ReturnType<ApiClient['passkeyStepUpOptions']>>;
+  try {
+    options = await api.passkeyStepUpOptions();
+  } catch {
+    return { ok: false, reason: 'no_server_passkey' };
+  }
+  const pk = options.publicKey;
+  const allowIds = new Set((pk.allowCredentials ?? []).map((c) => c.id));
+  const matching = slots.filter((s) => allowIds.has(s.credentialId!));
+  if (!matching.length) return { ok: false, reason: 'no_server_passkey' };
+  const evalByCredential: Record<string, { first: string }> = {};
+  for (const s of matching) evalByCredential[s.credentialId!] = { first: s.prfSalt! };
+  let got: Json | null;
+  try {
+    got = (await get({
+      challenge: pk.challenge,
+      rpId: pk.rpId || PASSKEY_RP_ID,
+      timeout: pk.timeout,
+      userVerification: 'required',
+      allowCredentials: (pk.allowCredentials ?? []).filter((c) => matching.some((s) => s.credentialId === c.id)),
+      extensions: { prf: { evalByCredential } },
+    })) as unknown as Json | null;
+  } catch { return { ok: false, reason: 'cancelled' }; }
+  if (!got) return { ok: false, reason: 'cancelled' };
+  if (!userVerified(got)) return { ok: false, reason: 'failed' };
+  const prfOutput = prfResultOf(got);
+  if (!prfOutput) return { ok: false, reason: 'unsupported' };
+  let opened: { payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array };
+  try {
+    const credentialId = typeof got.rawId === 'string' ? got.rawId : String(got.id ?? '');
+    opened = await Vault.unlockWithPrf(record, { prfOutput, credentialId, accountId });
+  } catch { return { ok: false, reason: 'failed' }; } finally { Vault.wipe(prfOutput); }
+  let steppedUp = false;
+  try {
+    const verified = await api.passkeyStepUpVerify(options.challengeId, credentialForServer(got, 'get'));
+    steppedUp = Boolean(verified.steppedUp);
+  } catch { steppedUp = false; }
+  return { ok: true, payload: opened.payload, dek: opened.dek, steppedUp };
 }
 
 export type PasskeyAdded =

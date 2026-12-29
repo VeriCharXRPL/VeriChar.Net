@@ -15,7 +15,7 @@ import { sessions } from '../state/sessions.ts';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import type { UnlockOptions } from '../auth/appLock.ts';
 import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
-import { addAccountPasskey, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
+import { addAccountPasskey, isIosPasskeysUnavailable, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
 import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
@@ -166,6 +166,8 @@ export function SettingsScreen({
   }, [panel, vaultPresent]);
 
   const fetchVaultOrNone = async () => {
+    // Donors hold no secret after giving and do not need a key vault.
+    if (role === 'donor') return null;
     try { return await api.getVault(); } catch (e) {
       if (e instanceof ApiError && e.status === 404 && e.code === 'vault_not_found') return null;
       throw e;
@@ -223,18 +225,44 @@ export function SettingsScreen({
     vaultChanged();
     setMsg({ kind: 'ok', text: 'Vault saved. It opens only with your fingerprint or passkey, or your Vault Recovery Kit. Only ciphertext and your public key were uploaded.' });
   });
+  const mergeMigrationSlots = (
+    serverRecord: import('../crypto/shared/keyVault.js').VaultRecord,
+    localRecord: import('../crypto/shared/keyVault.js').VaultRecord,
+  ): import('../crypto/shared/keyVault.js').VaultRecord => {
+    const merged = JSON.parse(JSON.stringify(serverRecord)) as import('../crypto/shared/keyVault.js').VaultRecord;
+    const slots = (Array.isArray(merged.slots) ? merged.slots.slice() : []) as Array<{ kind: string; credentialId?: string; recoveryId?: string }>;
+    for (const s of ((localRecord.slots ?? []) as Array<{ kind: string; credentialId?: string; recoveryId?: string }>)) {
+      if (!s || s.kind === 'passcode') continue;
+      if (s.kind === 'webauthn_prf' && !slots.some((x) => x.kind === 'webauthn_prf' && x.credentialId === s.credentialId)) slots.push(s);
+      if (s.kind === 'recovery' && !slots.some((x) => x.kind === 'recovery' && x.recoveryId === s.recoveryId)) slots.push(s);
+    }
+    merged.slots = slots;
+    return merged;
+  };
   const finishMigration = async (): Promise<boolean> => {
     const dek = openVaultDek(); const payload = openVaultPayload();
     const v = await fetchVaultOrNone();
     if (!v || !dek || !payload || !Vault.hasPasscodeSlot(v.vault)) { setLegacy(false); return true; }
-    const baseCheck = pendingRecord && pendingRecord.slots.length >= v.vault.slots.length ? pendingRecord : v.vault;
-    if (!hasSlot(baseCheck, 'webauthn_prf') || !hasSlot(baseCheck, 'recovery')) { setLegacy(true); setMsg({ kind: 'warn', text: 'Add a passkey and a Vault Recovery Kit to finish updating your vault.' }); return false; }
-    if (migrateKit && kitConfirm.replace(/[^A-Za-z0-9]/g, '').toUpperCase() !== last4(migrateKit.key)) { setMsg({ kind: 'err', text: 'Those are not the last 4 characters of your Recovery Key. Check your saved kit and try again.' }); return false; }
     const base = pendingRecord && pendingRecord.slots.length >= v.vault.slots.length ? pendingRecord : v.vault;
-    const next = await Vault.removePasscodeSlot(base, { dek, payload, accountId });
-    await api.saveVault(next, v.vaultVersion);
+    if (!hasSlot(base, 'webauthn_prf') || !hasSlot(base, 'recovery')) { setLegacy(true); setMsg({ kind: 'warn', text: 'Add a passkey and a Vault Recovery Kit to finish updating your vault.' }); return false; }
+    if (migrateKit && kitConfirm.replace(/[^A-Za-z0-9]/g, '').toUpperCase() !== last4(migrateKit.key)) { setMsg({ kind: 'err', text: 'Those are not the last 4 characters of your Recovery Key. Check your saved kit and try again.' }); return false; }
+    const nextRecord = await Vault.removePasscodeSlot(base, { dek, payload, accountId, targetVersion: v.vaultVersion + 1 });
+    try {
+      await api.saveVault(nextRecord, v.vaultVersion);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && (e.code === 'vault_version_conflict' || e.code === 'vault_version_must_increase')) {
+        const fresh = await fetchVaultOrNone();
+        if (!fresh) throw e;
+        const merged = mergeMigrationSlots(fresh.vault, base);
+        const retried = await Vault.removePasscodeSlot(merged, { dek, payload, accountId, targetVersion: fresh.vaultVersion + 1 });
+        await api.saveVault(retried, fresh.vaultVersion);
+      } else {
+        throw e;
+      }
+    }
     setPendingRecord(null);
     setLegacy(false); setMigrateKit(null); setKitConfirm('');
+    await refresh();
     setMsg({ kind: 'ok', text: 'Your vault is updated. It opens only with your fingerprint or passkey, or your Vault Recovery Kit.' });
     return true;
   };
@@ -396,8 +424,14 @@ export function SettingsScreen({
           {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
           <Button label={sec?.passcode.set ? 'Change passcode' : 'Set passcode'} kind="ghost" onPress={() => { setMsg(null); setPanel('passcode'); }} />
           <Button label="Set up or manage 2-step verification" kind="ghost" onPress={() => { setMsg(null); setPanel('twostep'); }} />
-          <Button label="Add a passkey" kind="ghost" onPress={() => { void addPasskey(); }} />
-          <Button label="Key vault and Vault Recovery Kit" kind="ghost" onPress={() => { setMsg(null); setKit(null); setPanel('vault'); }} />
+          {passkeysSupported() ? (
+            <Button label="Add a passkey" kind="ghost" onPress={() => { void addPasskey(); }} />
+          ) : isIosPasskeysUnavailable() ? (
+            <Note kind="info">Passkeys in the iOS app are not enabled yet. Add your passkey on verichar.net in Safari, or use Android.</Note>
+          ) : null}
+          {role !== 'donor' ? (
+            <Button label="Key vault and Vault Recovery Kit" kind="ghost" onPress={() => { setMsg(null); setKit(null); setPanel('vault'); }} />
+          ) : null}
           {summary && !summary.signingLinked ? (
             <Button label="Connect signing account" kind="ghost" onPress={() => { setMsg(null); setPanel('link'); }} />
           ) : null}
@@ -471,10 +505,14 @@ export function SettingsScreen({
           <Body muted>Your release key is made and encrypted on this phone. VeriChar stores only the locked vault and can never open it.</Body>
           {!vaultPresent ? (
             !draftVault ? (
-              <>
-                <Body muted>To create your vault you add a passkey and save a Vault Recovery Kit. Nothing is saved until both are done.</Body>
-                <Button label="Create my vault" busy={busy} onPress={() => { void createVault(); }} />
-              </>
+              passkeysSupported() ? (
+                <>
+                  <Body muted>To create your vault you add a passkey and save a Vault Recovery Kit. Nothing is saved until both are done.</Body>
+                  <Button label="Create my vault" busy={busy} onPress={() => { void createVault(); }} />
+                </>
+              ) : (
+                <Note kind="info">{isIosPasskeysUnavailable() ? 'Passkeys in the iOS app are not enabled yet. Set up your passkey and vault on verichar.net in Safari, or use Android.' : 'This device cannot create a passkey vault. Set up your vault on verichar.net in a supported browser.'}</Note>
+              )
             ) : (
               <>
                 <Body>{'Passkey: ' + (draftVault.record.slots.some((x) => x.kind === 'webauthn_prf') ? 'added' : 'not yet') + ' · Vault Recovery Kit: ' + (draftVault.kitKey ? 'created, confirm it below' : 'not yet')}</Body>

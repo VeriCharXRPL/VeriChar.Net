@@ -75,3 +75,41 @@ test('a refused vault fetch stops the confirmation instead of counting as no vau
   assert.match(settings, /Unlock with Recovery Kit/);
   assert.match(settings, /sign-in recovery codes/);
 });
+
+test('legacy vault migration bumps vaultVersion once when targetVersion is supplied (Issue 1 / B)', async () => {
+  const accountId = 'acct-legacy-mig';
+  const legacy = await Vault.createVault({ passcode: 'correct horse 42', accountId });
+  assert.equal(legacy.record.vaultVersion, 1);
+  const prfOutput = crypto.getRandomValues(new Uint8Array(32));
+  const prfSalt = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  const credentialId = b64u(crypto.getRandomValues(new Uint8Array(16)));
+  const withPrf = await Vault.addPrfSlot(legacy.record, { dek: legacy.dek, payload: legacy.payload, prfOutput, credentialId, prfSalt, rpId: 'verichar.net', accountId });
+  const withKit = await Vault.addRecoverySlot(withPrf, { dek: legacy.dek, payload: legacy.payload, accountId });
+  const migrated = await Vault.removePasscodeSlot(withKit.record, { dek: legacy.dek, payload: legacy.payload, accountId, targetVersion: 2 });
+  assert.equal(migrated.vaultVersion, 2);
+  assert.equal(Vault.hasPasscodeSlot(migrated), false);
+  const byPrf = await Vault.unlockWithPrf(migrated, { prfOutput, credentialId, accountId });
+  assert.equal(byPrf.payload.keys[0]!.keyId, legacy.record.publicKeys.keyId);
+  const byKit = await Vault.unlockWithRecoveryKey(migrated, withKit.recoveryKey, { accountId });
+  assert.equal(byKit.payload.keys[0]!.keyId, legacy.record.publicKeys.keyId);
+});
+
+test('mobile StepUpSheet runs server passkey step-up after 5 min, iOS falls back cleanly, and AASA has no TODO placeholder (Issues 4 & 5 / C & D)', () => {
+  const pk = src('auth/passkeys.ts');
+  assert.match(pk, /export async function passkeyStepUpAndUnlockVault/);
+  assert.ok(pk.includes('api.passkeyStepUpOptions()'));
+  assert.ok(pk.includes('api.passkeyStepUpVerify('));
+  assert.ok(pk.includes('IOS_PASSKEYS_ASSOCIATED = false'));
+  const sheet = src('sheets/StepUpSheet.tsx');
+  assert.ok(sheet.includes('passkeyStepUpAndUnlockVault'));
+  assert.ok(sheet.includes('stepUpWithPasskey'));
+  assert.ok(!sheet.includes("throw Object.assign(new Error(), { code: 'step_up_required' })"));
+  const settings = src('screens/SettingsScreen.tsx');
+  assert.ok(settings.includes('targetVersion: v.vaultVersion + 1'));
+  assert.match(settings, /mergeMigrationSlots/);
+  assert.match(settings, /role !== 'donor'/);
+  const aasa = readFileSync(root + '/../.well-known/apple-app-site-association', 'utf8');
+  assert.doesNotMatch(aasa, /TODO/);
+  const parsed = JSON.parse(aasa);
+  assert.deepEqual(parsed.webcredentials.apps, []);
+});

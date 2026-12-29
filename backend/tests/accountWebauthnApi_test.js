@@ -92,7 +92,7 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
       assert.deepEqual([cred.algorithm, cred.label, cred.credentialId], [alg === -7 ? 'ES256' : 'RS256', 'My phone', a.credentialId]);
       const stored = await store.getWebauthnCredential(a.credentialId);
       assert.deepEqual(Object.keys(stored).sort(), ['aaguid', 'accountId', 'algorithm', 'backedUp', 'backupEligible', 'createdAt', 'credentialId', 'label', 'lastUsedAt', 'publicKeySpki', 'revokedAt', 'signCount', 'transports']);
-      assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required');
+      assert.equal((await call('GET', '/v1/account/security', { token: s.token })).status, 200);
       stale();
       assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required');
       const o = await stepOptions(s.token);
@@ -206,6 +206,7 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     assert.equal((await call('POST', '/v1/account/passcode/verify', { token: s.token, body: { authVerifier: s.authVerifier, clientDataJSON: 'x' } })).body.error, 'forbidden_field');
     // The challenge is still unused (refused before verification), so it works now.
     assert.equal((await regVerify(s.token, o.body.challengeId, cred)).status, 201);
+    stale();
     const locked = await call('GET', '/v1/account/security', { token: s.token });
     assert.equal(locked.body.error, 'passkey_step_up_required');
     const oStep = await stepOptions(s.token);
@@ -245,6 +246,9 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     const s = await fullSession();
     const a = createSoftAuthenticator();
     await register(s, a);
+    // Right after UV passkey registration, the session is freshly stepped up; after 5 minutes it closes.
+    assert.equal((await call('GET', '/v1/account/security', { token: s.token })).status, 200);
+    stale();
     const locked = await call('GET', '/v1/account/security', { token: s.token });
     assert.deepEqual([locked.status, locked.body.error], [403, 'passkey_step_up_required']);
     assert.equal(locked.body.account, undefined);
@@ -263,6 +267,7 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     const other = await fullSession();
     const b = createSoftAuthenticator();
     await register(other, b);
+    stale();
     assert.equal((await call('GET', '/v1/account/security', { token: other.token })).body.error, 'passkey_step_up_required', 'another account session is not unlocked');
 
     clock += 5 * 60_000 + 1;
@@ -273,6 +278,7 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     const s = await fullSession();
     const a = createSoftAuthenticator();
     await register(s, a);
+    stale();
     const light = await call('GET', '/v1/account/session', { token: s.token });
     assert.equal(light.status, 200, JSON.stringify(light.body));
     assert.equal(light.body.signedIn, true);
@@ -297,6 +303,7 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     const s = await fullSession();
     const a = createSoftAuthenticator();
     await register(s, a);
+    stale();
     clock += 31_000;
     assert.equal((await call('POST', '/v1/account/2fa/verify', { token: s.token, body: { method: 'totp', code: sec.totpCode(s.totpSecret, clock) } })).status, 200);
     assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required', '2-step alone is not the fallback');
@@ -352,4 +359,126 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     const fin = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, s.wallet) } });
     assert.equal((await call('GET', '/v1/account/vault', { token: fin.body.token })).body.error, 'passcode_verification_required');
   });
+  it('legacy vault migration composes PRF + Recovery Kit + removePasscodeSlot and saves once at serverVersion + 1 (Issue 1 / B)', async () => {
+    const s = await fullSession('charity');
+    const kdf = (await call('GET', '/v1/account/passcode/kdf', { token: s.token })).body.kdf;
+    // Seed a legacy v1 vault that still has a passcode slot (as existed before fingerprint-only).
+    const legacy = await Vault.createVault({ passcode: 'correct horse 42', accountId: s.accountId, kdf });
+    assert.equal(legacy.record.vaultVersion, 1);
+    assert.equal(Vault.hasPasscodeSlot(legacy.record), true);
+    const seeded = await store.putVault(s.accountId, legacy.record, { expectedVersion: null }, clock);
+    assert.equal(seeded.conflict, undefined);
+
+    // Register a passkey (freshly stamps passkeySteppedUpAt), compose PRF + Recovery + removePasscodeSlot locally.
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    const prfOutput = crypto.getRandomValues(new Uint8Array(32));
+    const prfSalt = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+    const withPrf = await Vault.addPrfSlot(legacy.record, { dek: legacy.dek, payload: legacy.payload, prfOutput, credentialId: a.credentialId, prfSalt, rpId: 'verichar.net', accountId: s.accountId });
+    const withKit = await Vault.addRecoverySlot(withPrf, { dek: legacy.dek, payload: legacy.payload, accountId: s.accountId });
+    // Without targetVersion, local vaultVersion would be 4; with targetVersion = serverVersion + 1 (2), it saves cleanly once.
+    const migrated = await Vault.removePasscodeSlot(withKit.record, { dek: legacy.dek, payload: legacy.payload, accountId: s.accountId, targetVersion: 2 });
+    assert.equal(migrated.vaultVersion, 2);
+    assert.equal(Vault.hasPasscodeSlot(migrated), false);
+
+    const saved = await call('POST', '/v1/account/vault', { token: s.token, body: { record: migrated, expectedVersion: 1 } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(saved.body.vaultVersion, 2);
+
+    const fetched = await call('GET', '/v1/account/vault', { token: s.token });
+    assert.equal(fetched.status, 200);
+    assert.equal(Vault.hasPasscodeSlot(fetched.body.vault), false);
+    // PRF and Recovery Kit both open the migrated vault; passcode no longer can.
+    const byPrf = await Vault.unlockWithPrf(fetched.body.vault, { prfOutput, credentialId: a.credentialId, accountId: s.accountId });
+    assert.equal(byPrf.payload.keys[0].keyId, legacy.record.publicKeys.keyId);
+    const byKit = await Vault.unlockWithRecoveryKey(fetched.body.vault, withKit.recoveryKey, { accountId: s.accountId });
+    assert.equal(byKit.payload.keys[0].keyId, legacy.record.publicKeys.keyId);
+    await assert.rejects(() => Vault.unlockWithPasscode(fetched.body.vault, 'correct horse 42', { accountId: s.accountId }));
+  });
+
+  it('POST /v1/account/passcode (change) requires settings step-up for passkey accounts (Issue 2)', async () => {
+    const s = await fullSession('vendor');
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    stale();
+    const newKdf = Vault.newKdf();
+    const newAuth = (await Vault.deriveSecrets('another long horse 99', newKdf)).authVerifier;
+    const blocked = await call('POST', '/v1/account/passcode', { token: s.token, body: { currentAuthVerifier: s.authVerifier, authVerifier: newAuth, kdf: newKdf } });
+    assert.deepEqual([blocked.status, blocked.body.error], [403, 'passkey_step_up_required']);
+
+    const o = await stepOptions(s.token);
+    assert.equal((await stepVerify(s.token, o.body.challengeId, a.assert({ challenge: o.body.publicKey.challenge }))).status, 200);
+    const ok = await call('POST', '/v1/account/passcode', { token: s.token, body: { currentAuthVerifier: s.authVerifier, authVerifier: newAuth, kdf: newKdf } });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  });
+
+  it('2-step enrollment requires settings step-up for passkey accounts, without blocking brand-new accounts (Issue 3)', async () => {
+    const s = await fullSession('charity');
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    stale();
+    const blockedTotp = await call('POST', '/v1/account/2fa/totp/enroll', { token: s.token, body: {} });
+    assert.deepEqual([blockedTotp.status, blockedTotp.body.error], [403, 'passkey_step_up_required']);
+    const blockedEmail = await call('POST', '/v1/account/2fa/email/enroll', { token: s.token, body: { email: 'second@example.org' } });
+    assert.deepEqual([blockedEmail.status, blockedEmail.body.error], [403, 'passkey_step_up_required']);
+
+    const o = await stepOptions(s.token);
+    assert.equal((await stepVerify(s.token, o.body.challengeId, a.assert({ challenge: o.body.publicKey.challenge }))).status, 200);
+    const allowedTotp = await call('POST', '/v1/account/2fa/totp/enroll', { token: s.token, body: {} });
+    assert.equal(allowedTotp.status, 201, JSON.stringify(allowedTotp.body));
+  });
+
+  it('first-time vault setup completes right after registering passkey #1 without 403 passkey_step_up_required (Finding A)', async () => {
+    const s = await fullSession('vendor');
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    const kdf = (await call('GET', '/v1/account/passcode/kdf', { token: s.token })).body.kdf;
+    const legacy = await Vault.createVault({ passcode: 'correct horse 42', accountId: s.accountId, kdf });
+    const record = await compliantRecord(legacy, s.accountId);
+    const saved = await call('POST', '/v1/account/vault', { token: s.token, body: { record } });
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+  });
+
+  it('donor without 2-step can bootstrap passkey, list credentials, and never hits a step-up loop (Findings C & D)', async () => {
+    const wallet = xrpl.Wallet.generate();
+    const ch = await call('POST', '/v1/account/signin/challenge', { body: { role: 'donor', address: wallet.classicAddress } });
+    const fin = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) } });
+    const token = fin.body.token;
+    const kdf = Vault.newKdf();
+    const authVerifier = (await Vault.deriveSecrets('donor horse battery 42', kdf)).authVerifier;
+    // Brand-new donor sets passcode (no 2-step!).
+    assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
+
+    // Donor can immediately register passkey #1 without 2-step.
+    const a = createSoftAuthenticator();
+    const o = await regOptions(token);
+    assert.equal(o.status, 200, JSON.stringify(o.body));
+    const rv = await regVerify(token, o.body.challengeId, a.register({ challenge: o.body.publicKey.challenge }));
+    assert.equal(rv.status, 201, JSON.stringify(rv.body));
+
+    // Session is now full + fresh; credentials list succeeds; GET /vault returns 404 (not 403).
+    const sess = await call('GET', '/v1/account/session', { token });
+    assert.equal(sess.status, 200);
+    assert.equal(sess.body.session.secondFactorOk, true);
+    assert.equal(sess.body.session.stepUpFresh, true);
+    assert.equal(sess.body.passkeyRegistered, true);
+    const list = await call('GET', '/v1/account/security/webauthn/credentials', { token });
+    assert.equal(list.status, 200);
+    assert.equal(list.body.credentials.length, 1);
+    assert.equal((await call('GET', '/v1/account/vault', { token })).status, 404);
+
+    // After 5 minutes, passcode/verify satisfies stepUpFresh on GET /v1/account/session (no loop), and passkey step-up works too.
+    stale();
+    assert.equal((await call('GET', '/v1/account/session', { token })).body.session.stepUpFresh, false);
+    assert.equal((await call('POST', '/v1/account/passcode/verify', { token, body: { authVerifier } })).status, 200);
+    assert.equal((await call('GET', '/v1/account/session', { token })).body.session.stepUpFresh, true);
+
+    stale();
+    const so = await stepOptions(token);
+    assert.equal(so.status, 200);
+    const sv = await stepVerify(token, so.body.challengeId, a.assert({ challenge: so.body.publicKey.challenge }));
+    assert.equal(sv.status, 200);
+    assert.equal((await call('GET', '/v1/account/session', { token })).body.session.stepUpFresh, true);
+  });
 });
+
