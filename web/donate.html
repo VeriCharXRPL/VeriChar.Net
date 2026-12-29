@@ -1022,25 +1022,25 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   const donorSignedIn = () => Boolean(donorStatus && donorStatus.account && donorStatus.account.role === 'donor');
   const donorLinked = () => donorSignedIn() && typeof donorStatus.account.address === 'string' && CLASSIC_RE.test(donorStatus.account.address);
   const donorReady = () => Boolean(donorStatus && donorStatus.session && donorStatus.session.passcodeOk && (donorStatus.session.secondFactorOk || !(donorStatus.secondFactor && donorStatus.secondFactor.enabled)));
-  const donorHasPasskey = () => Boolean(donorStatus && ((donorStatus.vault && donorStatus.vault.passkeys > 0) || (donorStatus.webauthn && donorStatus.webauthn.credentials && donorStatus.webauthn.credentials.length > 0)));
+  const donorHasPasskey = () => Boolean(donorStatus && (donorStatus.passkeyRegistered === true || (donorStatus.vault && donorStatus.vault.passkeys > 0) || (donorStatus.webauthn && donorStatus.webauthn.credentials && donorStatus.webauthn.credentials.length > 0)));
   function safeXamanUrl(u) { return typeof u === 'string' && /^https:\/\/xumm\.app\//.test(u) ? u : ''; }
   function applyLinkedWallet() {
     const card = $('#donorWalletCard');
     if (!donorSignedIn()) {
       if (card) {
         card.hidden = false;
-        $('#donorWalletBody').innerHTML = '<p class="note">Sign in with your donor email account once. Then add a passkey and link your wallet with Xaman.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account">Account &amp; Privacy Settings</a></div>';
+        $('#donorWalletBody').innerHTML = '<p class="note">Sign in with your donor email account once. Then add a passkey and link your wallet with Xaman.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account?returnPortal=donate">Account &amp; Privacy Settings</a></div>';
       }
       return;
     }
     card.hidden = false;
     const body = $('#donorWalletBody');
     if (!donorReady()) {
-      body.innerHTML = '<p class="note">Finish signing in to link your wallet.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account">Account &amp; Privacy Settings</a></div>';
+      body.innerHTML = '<p class="note">Finish signing in to link your wallet.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account?returnPortal=donate">Account &amp; Privacy Settings</a></div>';
       return;
     }
     if (!donorHasPasskey()) {
-      body.innerHTML = '<p class="note">Add a passkey once in Account &amp; Privacy Settings.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account">Account &amp; Privacy Settings</a></div>';
+      body.innerHTML = '<p class="note">Add a passkey once in Account &amp; Privacy Settings.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account?returnPortal=donate">Account &amp; Privacy Settings</a></div>';
       return;
     }
     if (donorLinked()) {

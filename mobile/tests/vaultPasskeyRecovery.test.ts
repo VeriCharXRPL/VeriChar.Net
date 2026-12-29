@@ -113,3 +113,12 @@ test('mobile StepUpSheet runs server passkey step-up after 5 min, iOS falls back
   const parsed = JSON.parse(aasa);
   assert.deepEqual(parsed.webcredentials.apps, []);
 });
+
+test('iOS hides Unlock with passkey on a locked vault until passkeys are associated; Recovery Kit stays available', () => {
+  const settings = src('screens/SettingsScreen.tsx');
+  const button = '<Button label="Unlock with passkey" busy={busy} onPress={() => { void unlockVaultPasskey(); }} />';
+  assert.ok(settings.includes('{isIosPasskeysUnavailable() ? null : ' + button + '}'));
+  assert.equal(settings.split('label="Unlock with passkey"').length - 1, 1);
+  const at = settings.indexOf(button);
+  assert.ok(settings.slice(at, at + 500).includes('Unlock with Recovery Kit'));
+});

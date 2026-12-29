@@ -356,6 +356,11 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
    <div id="passMsg" aria-live="polite"></div>
   </section>
 
+  <section class="card" id="donorPasskeyCard" hidden>
+   <div id="donorPasskeyAdd"><label>Passkey name (optional)<input id="donorPasskeyLabel" maxlength="64"></label><label id="donorPasskeyPassRow" hidden>Confirm your passcode (turns on one-tap Face ID / fingerprint confirmations)<input type="password" id="donorPasskeyPass" autocomplete="current-password"></label><div class="btns"><button class="btn gold" type="button" id="donorPasskeyAddBtn">Add a passkey</button></div></div>
+   <div id="donorPasskeyMsg" aria-live="polite"></div>
+  </section>
+
   <section class="card">
    <h2>3. 2-step verification (required for charity, vendor and enterprise accounts)</h2>
    <div id="twoVerify" hidden>
@@ -488,6 +493,6 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-jnq1WoPMiTvSf5fM3Z2rb2mhQkv4iSBqljC2erMNH8N4uzcimf/ELCYDMg2VzsDd"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-HI4D7B/Ts844ZmdRkPTTofVyU3lNmRjMR6zozBlbtSG89PU5BBU7HwD2yHLFMD6/"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-lPfNbFkEMIWPEJbSt2PfX2aOMsOjlRwiopuX+Py04LU7A6TyePWNcDJ9e6i57daE"></script>
 </body>
 </html>

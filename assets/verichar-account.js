@@ -179,7 +179,10 @@
     show('#twoEnroll', s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk));
     show('#twoVerify', s.session.passcodeOk && s.secondFactor.enabled && !s.session.secondFactorOk);
     const donorPasscode = s.account.role === 'donor' && s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk);
-    show('#vaultCard', (s.session.passcodeOk && s.session.secondFactorOk) || donorPasscode);
+    const isDonor = s.account.role === 'donor';
+    const securityReady = Boolean((s.session.passcodeOk && s.session.secondFactorOk) || donorPasscode);
+    show('#vaultCard', securityReady && !isDonor);
+    show('#donorPasskeyCard', securityReady && isDonor);
     show('#linkCard', ((s.session.passcodeOk && s.session.secondFactorOk) || donorPasscode) && !s.account.walletLinked);
     // Wallet-first account with no email / phone sign-in yet: add one (never a second account).
     const full = Boolean(s.session.passcodeOk && s.session.secondFactorOk);
@@ -668,12 +671,14 @@
     return render();
   });
   /** Server registration options for a new passkey (fresh step-up needed); null = local-only passkey. */
-  async function passkeyServerOptions() {
+  async function passkeyServerOptions(donor = false) {
+    const passInput = donor ? '#donorPasskeyPass' : '#passkeyPass';
+    const passRow = donor ? '#donorPasskeyPassRow' : '#passkeyPassRow';
     let o = await api('/v1/account/security/webauthn/register/options', { method: 'POST', body: {} });
     if (!o.ok && o.body && o.body.error === 'step_up_required') {
-      const p = $('#passkeyPass').value;
-      if (!p) { $('#passkeyPassRow').hidden = false; return 'ask'; }
-      $('#passkeyPass').value = '';
+      const p = $(passInput).value;
+      if (!p) { $(passRow).hidden = false; return 'ask'; }
+      $(passInput).value = '';
       const k = await api('/v1/account/passcode/kdf');
       if (!k.ok || !k.body) return 'bad';
       let authVerifier;
@@ -697,14 +702,33 @@
     for (let i = 0; i < bytes.length; i += 1) s += String.fromCharCode(bytes[i]);
     return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   };
-  $('#passkeyAddBtn').addEventListener('click', async () => {
-    const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
-    if (!unlocked && status && status.account && status.account.role === 'donor' && !status.vault.present) {
-      if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.create) return say('#vaultMsg', 'err', ERRORS.passkey_not_supported);
-      const server = await passkeyServerOptions();
-      if (server === 'ask') return say('#vaultMsg', 'warn', 'Confirm your passcode, then press Add a passkey again.');
-      if (server === 'bad') return say('#vaultMsg', 'err', 'That passcode is not right.');
-      if (!server || !server.publicKey) return say('#vaultMsg', 'err', 'Could not start passkey setup. Try again.');
+  // No arbitrary redirect: only the fixed /donate page is a return destination.
+  const donorReturn = (() => {
+    if (new URLSearchParams(location.search).get('returnPortal') === 'donate') return '/donate';
+    try {
+      const ref = new URL(document.referrer || '');
+      if (ref.host === location.host && ['/donate', '/donate.html'].includes(ref.pathname)) return '/donate';
+    } catch (e) { /* opened this page directly */ }
+    return null;
+  })();
+  let donorPasskeyBusy = false;
+  if ($('#donorPasskeyAddBtn')) $('#donorPasskeyAddBtn').addEventListener('click', async () => {
+    if (donorPasskeyBusy || !status || !status.account || status.account.role !== 'donor') return undefined;
+    donorPasskeyBusy = true;
+    try {
+      return await addDonorPasskey();
+    } catch (e) {
+      return say('#donorPasskeyMsg', 'err', ERRORS[e && e.message] || 'Could not add a passkey on this device.');
+    } finally {
+      donorPasskeyBusy = false;
+    }
+  });
+  async function addDonorPasskey() {
+      if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.create) return say('#donorPasskeyMsg', 'err', ERRORS.passkey_not_supported);
+      const server = await passkeyServerOptions(true);
+      if (server === 'ask') return say('#donorPasskeyMsg', 'warn', 'Confirm your passcode, then press Add a passkey again.');
+      if (server === 'bad') return say('#donorPasskeyMsg', 'err', 'That passcode is not right.');
+      if (!server || !server.publicKey) return say('#donorPasskeyMsg', 'err', 'Could not start passkey setup. Try again.');
       let created;
       try {
         const pk = server.publicKey;
@@ -721,9 +745,9 @@
           },
         });
       } catch (e) {
-        return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : 'Could not add a passkey on this device.');
+        return say('#donorPasskeyMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : 'Could not add a passkey on this device.');
       }
-      if (!created) return say('#vaultMsg', 'err', 'The passkey prompt was cancelled.');
+      if (!created) return say('#donorPasskeyMsg', 'err', 'The passkey prompt was cancelled.');
       const reg = {
         id: created.id,
         rawId: bytesToB64u(created.rawId),
@@ -734,12 +758,18 @@
         },
         clientExtensionResults: {},
       };
-      const vr = await api('/v1/account/security/webauthn/register/verify', { method: 'POST', body: { challengeId: server.challengeId, credential: reg, label: ($('#passkeyLabel') && $('#passkeyLabel').value) || undefined } });
-      if (!vr.ok) return say('#vaultMsg', 'err', errText(vr.body, vr.status));
-      if ($('#passkeyLabel')) $('#passkeyLabel').value = '';
-      say('#vaultMsg', 'ok', 'Passkey added.');
+      const vr = await api('/v1/account/security/webauthn/register/verify', { method: 'POST', body: { challengeId: server.challengeId, credential: reg, label: ($('#donorPasskeyLabel') && $('#donorPasskeyLabel').value) || undefined } });
+      if (!vr.ok) return say('#donorPasskeyMsg', 'err', errText(vr.body, vr.status));
+      if ($('#donorPasskeyLabel')) $('#donorPasskeyLabel').value = '';
+      show('#donorPasskeyPassRow', false);
+      // The server has just verified this passkey registration with user verification.
+      accountPasskeyOk = true;
+      say('#donorPasskeyMsg', 'ok', 'Passkey added.');
+      if (donorReturn) { location.assign(donorReturn); return undefined; }
       return refresh();
     }
+  $('#passkeyAddBtn').addEventListener('click', async () => {
+    const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
     if (!unlocked) return undefined;
     const server = await passkeyServerOptions();
     if (server === 'ask') return say('#vaultMsg', 'warn', 'Confirm your passcode, then press Add a passkey again. (This turns on one-tap Face ID / fingerprint confirmations.)');

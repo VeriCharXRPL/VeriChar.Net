@@ -532,7 +532,7 @@ export function SettingsScreen({
           ) : !isVaultOpen() || !openVaultDek() ? (
             <>
               <Body>Your vault is locked. It opens with your fingerprint or passkey, or your Vault Recovery Kit.</Body>
-              <Button label="Unlock with passkey" busy={busy} onPress={() => { void unlockVaultPasskey(); }} />
+              {isIosPasskeysUnavailable() ? null : <Button label="Unlock with passkey" busy={busy} onPress={() => { void unlockVaultPasskey(); }} />}
               <Field label="Recovery Key" value={recoveryKey} onChangeText={setRecoveryKey} autoCapitalize="characters" autoCorrect={false} placeholder="VC-RK1-…" />
               <Button label="Unlock with Recovery Kit" kind="ghost" busy={busy} onPress={() => { void unlockVaultRecovery(); }} />
               {legacyKnown ? (
