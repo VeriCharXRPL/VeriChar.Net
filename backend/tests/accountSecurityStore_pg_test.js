@@ -242,7 +242,34 @@ describe('account security store on Postgres (migrations 012, 013, 014, 024)', {
       assert.equal(locked.failedPasscodeAttempts, 5);
       assert.ok(Date.parse(locked.lockedUntil) > now);
       const later = await s8.reservePasscodeAttempt(a.id, { maxFailures: 5, lockMs: 60_000 }, now + 61_000);
-      assert.deepEqual([later.allowed, later.attempt], [true, 1], 'an expired lock restarts the count');
+      // Waiting out a delay permits one more attempt; only clearing the failures restarts the count.
+      assert.deepEqual([later.allowed, later.attempt], [true, 6], 'an expired delay keeps the cumulative count');
+      assert.equal(Date.parse(later.lockedUntil), now + 61_000 + 5 * 60_000);
+
+      const policy = sec.PASSCODE_LOCKOUT_POLICY;
+      let t = Date.parse(later.lockedUntil);
+      for (let n = 7; n <= 10; n++) {
+        const early = await s8.reservePasscodeAttempt(a.id, policy, t - 1);
+        assert.deepEqual([early.allowed, early.attempt], [false, n - 1], 'no attempt before the delay ends');
+        const parallel = await Promise.all(Array.from({ length: 3 }, () => s8.reservePasscodeAttempt(a.id, policy, t)));
+        const allowed = parallel.filter((x) => x.allowed);
+        assert.equal(allowed.length, 1, 'only one concurrent attempt gets through');
+        assert.equal(allowed[0].attempt, n);
+        if (n < 10) {
+          assert.equal(Date.parse(allowed[0].lockedUntil), t + 15 * 60_000);
+          assert.equal(allowed[0].requiresStepUp, false);
+          t = Date.parse(allowed[0].lockedUntil);
+        } else {
+          assert.equal(allowed[0].requiresStepUp, true);
+        }
+      }
+      const hardLocked = await s8.reservePasscodeAttempt(a.id, policy, t + 365 * 24 * 60 * 60_000);
+      assert.deepEqual([hardLocked.allowed, hardLocked.attempt, hardLocked.requiresStepUp], [false, 10, true], 'ten failures stay locked until step-up');
+      await s8.clearPasscodeFailures(a.id, t);
+      const cleared = await s8.getAccountById(a.id);
+      assert.deepEqual([cleared.failedPasscodeAttempts, cleared.lockedUntil], [0, null]);
+      const fresh = await s8.reservePasscodeAttempt(a.id, policy, t);
+      assert.deepEqual([fresh.allowed, fresh.attempt], [true, 1], 'clearing failures restarts the count');
 
       for (const t of ['1', '2', '3']) await s8.createSession({ tokenHash: t.repeat(64), accountId: a.id, passcodeOk: true, secondFactorOk: true, expiresAt: now + 60_000 });
       assert.equal(await s8.revokeAccountSessions(a.id, { exceptTokenHash: '1'.repeat(64) }, now), 2);
