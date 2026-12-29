@@ -1,40 +1,83 @@
 /**
- * Sessions live in memory, mirrored to SecureStore (this device only) so a cold start inside the TTL can resume.
- *  - portal: vcs_... (charity Xaman sign-in, 2 h)   - account: vcas_... (passcode + 2FA, 30 min)
+ * Sessions live in memory, mirrored to SecureStore (this device only).
+ *  - portal: vcs_... (charity Xaman sign-in, 2 h)
+ *  - account: vcas_... (30 min by default; device-bound Companion sessions stay signed in up to 30d idle / 90d absolute)
  * Cleared at sign-out and expiry. Never logged.
  */
 import { clearAllXamanRequests, deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
 
 export interface Session { token: string; expiresAt: string; address?: string }
 const mem: { portal: Session | null; account: Session | null } = { portal: null, account: null };
+let accountGen = 0;
 const KEY = { portal: 'vc.portalSession', account: 'vc.session' } as const;
 const live = (s: Session | null) => (s && Date.parse(s.expiresAt) > Date.now() ? s : null);
+
+// Keep saved account data in order: a delayed expiry update must not restore a session after sign-out.
+let accountStorage: Promise<unknown> = Promise.resolve();
+function serializeAccount<T>(fn: () => Promise<T>): Promise<T> {
+  const p = accountStorage.catch(() => undefined).then(fn);
+  accountStorage = p.catch(() => undefined);
+  return p;
+}
+const remove = (kind: 'portal' | 'account'): Promise<void> =>
+  kind === 'account' ? serializeAccount(() => deleteItem(KEY.account)) : deleteItem(KEY[kind]);
 
 export const sessions = {
   portal: () => live(mem.portal),
   account: () => live(mem.account),
-  async set(kind: 'portal' | 'account', s: Session) { mem[kind] = s; await saveItem(KEY[kind], JSON.stringify(s)); },
+  /** Increments only when the account session is cleared (not on token rotation). */
+  accountGeneration: () => accountGen,
+  async set(kind: 'portal' | 'account', s: Session) {
+    mem[kind] = s;
+    const value = JSON.stringify(s);
+    if (kind === 'account') await serializeAccount(() => saveItem(KEY.account, value));
+    else await saveItem(KEY[kind], value);
+  },
+  /** Save an expiry returned by the server, only for the same session that made the request. */
+  async updateAccountExpiry(token: string, expiresAt: string): Promise<void> {
+    const cur = live(mem.account);
+    if (!cur || cur.token !== token || !Number.isFinite(Date.parse(expiresAt))) return;
+    if (Date.parse(expiresAt) <= Date.parse(cur.expiresAt)) return;
+    const next = { ...cur, expiresAt };
+    mem.account = next;
+    await serializeAccount(() => saveItem(KEY.account, JSON.stringify(next)));
+  },
   async restore() {
     for (const kind of ['portal', 'account'] as const) {
-      try {
-        const v = await loadItem(KEY[kind]);
-        const s = v ? (JSON.parse(v) as Session) : null;
+      const restoreOne = async () => {
+        let v: string | null;
+        try {
+          v = await loadItem(KEY[kind]);
+        } catch { mem[kind] = null; return; }
+        let s: Session | null = null;
+        try {
+          s = v ? (JSON.parse(v) as Session) : null;
+        } catch {
+          // Corrupt saved JSON: drop it so it is not re-read on every start.
+          mem[kind] = null;
+          await deleteItem(KEY[kind]).catch(() => undefined);
+          return;
+        }
         mem[kind] = live(s);
         // Saved Xaman requests remain bound to their account after the session expires.
         if (s && !mem[kind]) await deleteItem(KEY[kind]);
-      } catch { mem[kind] = null; }
+      };
+      if (kind === 'account') await serializeAccount(restoreOne);
+      else await restoreOne();
     }
   },
   /** Drop only the VeriChar account session (vcas_), keeping any portal / member sign-in. */
   async clearAccount() {
+    accountGen += 1;
     mem.account = null;
-    await Promise.all([clearAllXamanRequests(), deleteItem(KEY.account)]);
+    await Promise.all([clearAllXamanRequests(), remove('account')]);
   },
   async clear(options?: { keepXaman?: boolean }) {
+    accountGen += 1;
     mem.portal = null; mem.account = null;
     await Promise.all([
       options?.keepXaman ? Promise.resolve() : clearAllXamanRequests(),
-      deleteItem(KEY.portal), deleteItem(KEY.account),
+      remove('portal'), remove('account'),
     ]);
   },
 };

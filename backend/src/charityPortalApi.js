@@ -352,7 +352,7 @@ function createCharityPortalRoutes({
     if (!token) {
       try {
         const accountToken = selectAccountToken(request);
-        if (accountToken) return await accountBridge.resolve(accountToken);
+        if (accountToken) return await accountBridge.resolve(accountToken, request);
       } catch (error) {
         sendBridgeError(sendJson, response, error);
         return null;
@@ -893,8 +893,8 @@ function createCharityPortalRoutes({
         try {
           const accountToken = selectAccountToken(request);
           if (accountToken && typeof revokeAccountSession === 'function') {
-            await accountBridge.accountFor(accountToken);
-            if (await revokeAccountSession(accountToken)) {
+            await accountBridge.accountFor(accountToken, request);
+            if (await revokeAccountSession(accountToken, request)) {
               sendJson(response, 200, { signedOut: true });
               return true;
             }

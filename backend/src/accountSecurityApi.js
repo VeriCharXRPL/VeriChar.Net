@@ -77,7 +77,8 @@
  * code re-check: POST /v1/account/passcode/verify or /v1/account/2fa/verify on a full
  * session). Anything older is refused with 403 step_up_required.
  * Browser sessions travel in a host-only HttpOnly cookie (__Host-vc_account_session on HTTPS;
- * sessionStorage keeps only non-secret expiry metadata); API/mobile keep the Bearer token. 30-minute lifetime; only
+ * sessionStorage keeps only non-secret expiry metadata); API/mobile keep the Bearer token. 30-minute lifetime by
+ * default; device-bound Companion sessions (DPoP-style P-256 proof) stay signed in with bounded idle (30d) and absolute (90d) caps. Only
  * their SHA-256 is stored. Other routes (charity portal key registration and charity half,
  * Xaman key registration) take the same token in the X-VeriChar-Account-Session header when
  * ACCOUNT_SECURITY_ENFORCED=true (requireFullSession below).
@@ -108,9 +109,30 @@ const { createSlidingWindow } = require('./securityHeaders');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
 const wa = require('./webauthn');
 const resumeCookies = require('./xamanResumeCookie');
+const { DPOP_HEADER, DPOP_NONCE_TTL_MS, DEFAULT_PUBLIC_API_ORIGIN, verifyDeviceProof } = require('./deviceProof');
 
+const DAY_MS = 24 * 60 * 60_000;
 const SESSION_TTL_MS = 30 * 60_000;
+// Device-bound Companion sessions have bounded idle (30d) and absolute (90d) lifetimes by default,
+// configurable via ACCOUNT_REMEMBERED_IDLE_DAYS / ACCOUNT_REMEMBERED_ABSOLUTE_DAYS (or *_TTL_MS).
+const DEFAULT_REMEMBERED_IDLE_TTL_MS = 30 * DAY_MS;
+const DEFAULT_REMEMBERED_ABSOLUTE_TTL_MS = 90 * DAY_MS;
 const STEP_UP_TTL_MS = 5 * 60_000;
+
+function resolveDurationMs(overrideMs, msEnvName, daysEnvName, fallbackMs) {
+  if (typeof overrideMs === 'number' && Number.isFinite(overrideMs) && overrideMs > 0) return Math.floor(overrideMs);
+  const rawMs = process.env[msEnvName];
+  if (rawMs !== undefined && rawMs !== '') {
+    const parsed = Number(rawMs);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+  }
+  const rawDays = process.env[daysEnvName];
+  if (rawDays !== undefined && rawDays !== '') {
+    const parsed = Number(rawDays);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed * DAY_MS);
+  }
+  return fallbackMs;
+}
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const WEBAUTHN_CHALLENGE_TTL_MS = 2 * 60_000;
 const MAX_PASSKEYS = 10;
@@ -143,6 +165,9 @@ function createAccountSecurityRoutes({
   now = Date.now,
   domain = 'verichar.net',
   production = false,
+  publicApiOrigin = null,
+  rememberedIdleTtlMs = null,
+  rememberedAbsoluteTtlMs = null,
   // Mobile push devices (mobilePushStore.js, M3): stopped with the session / account security that registered them.
   pushDevices = null,
   // WebAuthn relying party: { rpId, origins, allowLocalhost }. Default: rpId = domain, origins https://domain and
@@ -156,6 +181,50 @@ function createAccountSecurityRoutes({
   controlledAddresses = new Set(),
 }) {
   const limiter = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
+  const absTtlMs = resolveDurationMs(rememberedAbsoluteTtlMs, 'ACCOUNT_REMEMBERED_ABSOLUTE_TTL_MS', 'ACCOUNT_REMEMBERED_ABSOLUTE_DAYS', DEFAULT_REMEMBERED_ABSOLUTE_TTL_MS);
+  const idleTtlMs = Math.min(
+    resolveDurationMs(rememberedIdleTtlMs, 'ACCOUNT_REMEMBERED_IDLE_TTL_MS', 'ACCOUNT_REMEMBERED_IDLE_DAYS', DEFAULT_REMEMBERED_IDLE_TTL_MS),
+    absTtlMs,
+  );
+  // Memoize verified DPoP proofs per HTTP request so double-checked gates (e.g. bridge + step-up)
+  // on the same request do not self-trigger replay detection.
+  const verifiedRequestProofs = new WeakMap();
+  const originalRequestOf = (req) => (req && req._vericharOriginalRequest) || req;
+
+  // Public origin the Companion calls; device proofs carry it in htu (RFC 9449 section 4.2).
+  const deviceProofOrigin = publicApiOrigin || process.env.PUBLIC_API_ORIGIN || DEFAULT_PUBLIC_API_ORIGIN;
+
+  async function verifyRequestDeviceProof(request, { accessTokenSha256Hex = null, expectedJkt = null, required = false, allowMissingAth = false } = {}) {
+    const raw = request && request.headers && request.headers[DPOP_HEADER];
+    if (!raw || typeof raw !== 'string') {
+      return required ? { ok: false, error: 'device_proof_required', status: 401 } : { ok: true, present: false, proof: null };
+    }
+    const keyReq = originalRequestOf(request);
+    const cached = keyReq && typeof keyReq === 'object' ? verifiedRequestProofs.get(keyReq) : null;
+    if (cached && cached.raw === raw && (!accessTokenSha256Hex || cached.accessTokenSha256Hex === accessTokenSha256Hex)) {
+      if (expectedJkt && cached.proof.jkt !== expectedJkt) {
+        return { ok: false, error: 'device_proof_invalid', reason: 'device_key_mismatch', status: 401 };
+      }
+      return { ok: true, present: true, proof: cached.proof };
+    }
+    const nowMs = now();
+    const v = verifyDeviceProof(raw, {
+      method: request.method,
+      url: request.url,
+      publicApiOrigin: deviceProofOrigin,
+      accessTokenSha256Hex,
+      allowMissingAth,
+      expectedJkt,
+      nowMs,
+    });
+    if (!v.ok) return { ok: false, error: 'device_proof_invalid', reason: v.reason, status: 401 };
+    const fresh = await store.consumeDeviceProofNonce(v.jkt, v.jti, nowMs + DPOP_NONCE_TTL_MS, nowMs);
+    if (!fresh) return { ok: false, error: 'device_proof_replayed', status: 401 };
+    if (keyReq && typeof keyReq === 'object') {
+      verifiedRequestProofs.set(keyReq, { raw, accessTokenSha256Hex: accessTokenSha256Hex || null, proof: v });
+    }
+    return { ok: true, present: true, proof: v };
+  }
   const secretKey = () => sec.deriveAccountSecurityKey(applicationDataKey);
   // Key rotation (APPLICATION_DATA_KEY_PREVIOUS, read-only): writes use secretKey(); opening a
   // sealed secret and checking a keyed hash also accept the previous key's derivation. A malformed
@@ -343,14 +412,44 @@ function createAccountSecurityRoutes({
     linkAddress: (id, address, nowMs) => store.linkAddress(id, address, nowMs),
     now,
   });
-  async function loadSession(token) {
+  async function loadSession(token, request = null, { viaCookie = false } = {}) {
     if (!token) return null;
-    const s = await store.getSession(sha256(token));
-    if (!s || s.revokedAt || Date.parse(s.expiresAt) <= now()) return null;
+    const nowMs = now();
+    const tokenHash = sha256(token);
+    const s = await store.getSession(tokenHash);
+    if (!s) return null;
+    // Reuse detection: presenting an already-rotated remembered/device-bound token revokes the entire session family.
+    if (s.revokedAt && s.replacedByHash && (s.remembered || s.deviceJkt)) {
+      await store.revokeSessionFamily(s.familyId, nowMs);
+      console.warn(JSON.stringify({ event: 'session_token_reuse_detected', accountId: s.accountId, familyId: s.familyId }));
+      return null;
+    }
+    if (s.revokedAt || Date.parse(s.expiresAt) <= nowMs) return null;
+    if (s.absoluteExpiresAt && Date.parse(s.absoluteExpiresAt) <= nowMs) return null;
+    let deviceProof = null;
+    if (s.deviceJkt) {
+      if (viaCookie || !request) return { authError: { error: 'device_proof_required', status: 401 } };
+      const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: tokenHash, expectedJkt: s.deviceJkt, required: true });
+      if (!dp.ok) return { authError: dp };
+      deviceProof = dp.proof;
+    }
     const account = await store.getAccountById(s.accountId);
     // A deleted account (POST /v1/account/delete) can never use a session again, even one not yet revoked.
     if (!account || account.deletedAt) return null;
-    const ctx = { session: s, account, tokenHash: sha256(token) };
+    if (viaCookie && !s.webOrigin) {
+      await store.touchSession(tokenHash, { lastSeenAt: nowMs, webOrigin: true }, nowMs);
+      s.webOrigin = true;
+      s.lastSeenAt = new Date(nowMs).toISOString();
+    } else if (s.remembered && s.absoluteExpiresAt) {
+      const nextExpMs = Math.min(nowMs + idleTtlMs, Date.parse(s.absoluteExpiresAt));
+      await store.touchSession(tokenHash, { lastSeenAt: nowMs, expiresAt: nextExpMs }, nowMs);
+      s.expiresAt = new Date(nextExpMs).toISOString();
+      s.lastSeenAt = new Date(nowMs).toISOString();
+    } else {
+      await store.touchSession(tokenHash, { lastSeenAt: nowMs }, nowMs);
+      s.lastSeenAt = new Date(nowMs).toISOString();
+    }
+    const ctx = { session: s, account, tokenHash, viaCookie, deviceProof };
     // Full email-first charity / vendor sessions with no wallet: bind the wallet on the verified
     // application, so this very request already sees it. Never throws; leaves the account unlinked.
     if (account.address == null && (account.role === 'charity' || account.role === 'vendor')) {
@@ -362,9 +461,9 @@ function createAccountSecurityRoutes({
   async function requireSession(request, response, level = 'wallet') {
     const ext = extractToken(request, 'authorization');
     if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
-    const ctx = await loadSession(ext.token);
+    const ctx = await loadSession(ext.token, request, { viaCookie: ext.viaCookie });
     if (!ctx) { err(response, 'account_session_required', 401); return null; }
-    ctx.viaCookie = ext.viaCookie;
+    if (ctx.authError) { err(response, ctx.authError.error, ctx.authError.status || 401, ctx.authError.reason ? { reason: ctx.authError.reason } : {}); return null; }
     if ((level === 'passcode' || level === 'full') && !ctx.session.passcodeOk) { err(response, 'passcode_verification_required', 403); return null; }
     if (level === 'full' && !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
     return ctx;
@@ -382,8 +481,9 @@ function createAccountSecurityRoutes({
   async function requireLinkSession(request, response) {
     const ext = extractToken(request, 'authorization');
     if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
-    const ctx = await loadSession(ext.token);
+    const ctx = await loadSession(ext.token, request, { viaCookie: ext.viaCookie });
     if (!ctx) { err(response, 'account_session_required', 401); return null; }
+    if (ctx.authError) { err(response, ctx.authError.error, ctx.authError.status || 401, ctx.authError.reason ? { reason: ctx.authError.reason } : {}); return null; }
     if (!ctx.session.passcodeOk) { err(response, 'passcode_verification_required', 403); return null; }
     if (!donorLinkSessionOk(ctx)) { err(response, 'second_factor_required', 403); return null; }
     return ctx;
@@ -402,7 +502,8 @@ function createAccountSecurityRoutes({
   async function requireFullSession(request, response, { role, address, fresh = false }) {
     const ext = extractToken(request, 'x-verichar-account-session');
     if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
-    const ctx = await loadSession(ext.token);
+    const ctx = await loadSession(ext.token, request, { viaCookie: ext.viaCookie });
+    if (ctx && ctx.authError) { err(response, ctx.authError.error, ctx.authError.status || 401, ctx.authError.reason ? { reason: ctx.authError.reason } : {}); return null; }
     if (!ctx) { err(response, 'account_security_required', 403, { note: 'Open Account & Privacy Settings: set your passcode, turn on 2-step verification, and unlock.' }); return null; }
     if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
     if (!ctx.account.address) { err(response, 'wallet_link_required', 403, { note: 'Link your account first (Account & Privacy Settings).' }); return null; }
@@ -420,7 +521,8 @@ function createAccountSecurityRoutes({
   async function requireRoleSession(request, response, { role }) {
     const ext = extractToken(request, 'x-verichar-account-session');
     if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
-    const ctx = await loadSession(ext.token);
+    const ctx = await loadSession(ext.token, request, { viaCookie: ext.viaCookie });
+    if (ctx && ctx.authError) { err(response, ctx.authError.error, ctx.authError.status || 401, ctx.authError.reason ? { reason: ctx.authError.reason } : {}); return null; }
     if (!ctx) { err(response, 'account_security_required', 403, { note: 'Open Account & Privacy Settings: set your passcode, turn on 2-step verification, and unlock.' }); return null; }
     if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
     if (ctx.account.role !== role) { err(response, 'account_mismatch', 403, { expectedRole: role }); return null; }
@@ -611,12 +713,70 @@ function createAccountSecurityRoutes({
     return true;
   }
   async function newSession(account, nowMs, request, response) {
+    let deviceJkt = null;
+    let devicePublicJwk = null;
+    const fromBrowser = Boolean(request && request.headers && request.headers.origin);
+    if (!fromBrowser && request && request.headers && request.headers[DPOP_HEADER]) {
+      const keyReq = originalRequestOf(request);
+      const cached = keyReq && typeof keyReq === 'object' ? verifiedRequestProofs.get(keyReq) : null;
+      if (cached && cached.raw === request.headers[DPOP_HEADER]) {
+        deviceJkt = cached.proof.jkt;
+        devicePublicJwk = cached.proof.jwk;
+      } else {
+        const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: null, required: true });
+        if (!dp.ok) throw new sec.AccountSecurityError(dp.error, dp.status || 401);
+        deviceJkt = dp.proof.jkt;
+        devicePublicJwk = dp.proof.jwk;
+      }
+    }
+    // A browser request (Origin header) is never device-bound, even if it also carries a device proof.
+    const webOrigin = Boolean(request && request.headers && request.headers.origin);
+    if (webOrigin) {
+      deviceJkt = null;
+      devicePublicJwk = null;
+    }
     const token = 'vcas_' + randomBytes(32).toString('hex');
-    await store.createSession({ tokenHash: sha256(token), accountId: account.id, passcodeOk: false, secondFactorOk: false, expiresAt: nowMs + SESSION_TTL_MS });
-    if (response) setSessionCookie(request, response, token);
-    return { token, expiresAt: new Date(nowMs + SESSION_TTL_MS).toISOString() };
+    const expiresAtMs = nowMs + SESSION_TTL_MS;
+    await store.createSession({
+      tokenHash: sha256(token),
+      familyId: randomUUID(),
+      accountId: account.id,
+      passcodeOk: false,
+      secondFactorOk: false,
+      deviceJkt,
+      devicePublicJwk,
+      remembered: false,
+      webOrigin,
+      createdAt: nowMs,
+      lastSeenAt: nowMs,
+      absoluteExpiresAt: null,
+      expiresAt: expiresAtMs,
+    });
+    if (response && !deviceJkt) setSessionCookie(request, response, token);
+    return { token, expiresAt: new Date(expiresAtMs).toISOString() };
   }
-  async function rotateSession(ctx, patch, nowMs, request, response) {
+  function canRememberDeviceBound(ctx, session, deviceProof) {
+    if (!deviceProof || !deviceProof.jkt) return false;
+    // The key must be the one bound when this session was created; a later proof never binds a key.
+    if (!ctx.session.deviceJkt || ctx.session.deviceJkt !== deviceProof.jkt) return false;
+    if (ctx.viaCookie || ctx.session.webOrigin) return false;
+    if (ctx.session.deviceJkt && ctx.session.deviceJkt !== deviceProof.jkt) return false;
+    if (!['charity', 'vendor', 'donor'].includes(ctx.account.role)) return false;
+    if (!session.passcodeOk) return false;
+    return Boolean(session.secondFactorOk || (ctx.account.role === 'donor' && !secondFactorEnabled(ctx.account)));
+  }
+
+  async function rotateSession(ctx, patch, nowMs, request, response, { deviceProof = null } = {}) {
+    let proof = deviceProof || ctx.deviceProof || null;
+    if (!proof && request && request.headers && request.headers[DPOP_HEADER] && !ctx.viaCookie) {
+      const dp = await verifyRequestDeviceProof(request, {
+        accessTokenSha256Hex: ctx.tokenHash || null,
+        expectedJkt: ctx.session.deviceJkt || null,
+        required: true,
+      });
+      if (!dp.ok) throw new sec.AccountSecurityError(dp.error, dp.status || 401);
+      proof = dp.proof;
+    }
     const token = 'vcas_' + randomBytes(32).toString('hex');
     const tokenHash = sha256(token);
     const merged = {
@@ -627,18 +787,62 @@ function createAccountSecurityRoutes({
       settingsPasscodeAt: patch.settingsPasscodeAt !== undefined ? patch.settingsPasscodeAt : ctx.session.settingsPasscodeAt,
       settingsSecondAt: patch.settingsSecondAt !== undefined ? patch.settingsSecondAt : ctx.session.settingsSecondAt,
     };
+    const boundAtCreation = Boolean(ctx.session.deviceJkt);
+    const stillLive = Date.parse(ctx.session.expiresAt) > nowMs
+      && (!ctx.session.absoluteExpiresAt || Date.parse(ctx.session.absoluteExpiresAt) > nowMs);
+    // Only a session already bound to this device at creation can be (or stay) remembered.
+    const remembered = stillLive && Boolean(boundAtCreation) && canRememberDeviceBound(ctx, merged, proof);
+    let absMs = null;
+    let expMs;
+    if (remembered) {
+      absMs = ctx.session.absoluteExpiresAt ? Date.parse(ctx.session.absoluteExpiresAt) : (nowMs + absTtlMs);
+      if (!Number.isFinite(absMs) || absMs <= nowMs) {
+        throw new sec.AccountSecurityError('account_session_required', 401);
+      }
+      expMs = Math.min(nowMs + idleTtlMs, absMs);
+    } else {
+      expMs = Math.min(Date.parse(ctx.session.expiresAt), nowMs + SESSION_TTL_MS);
+    }
+    const familyId = ctx.session.familyId || randomUUID();
+    // Device binding happens only when the session is created (newSession, from the proof on the
+    // sign-in finishing request). A rotation never attaches a key to a session created without one,
+    // so a bearer token for an unbound session cannot be turned into a device-bound one later.
+    const boundJkt = ctx.session.deviceJkt || null;
+    const boundJwk = boundJkt ? (ctx.session.devicePublicJwk || null) : null;
     await store.createSession({
       tokenHash,
+      familyId,
       accountId: ctx.account.id,
       passcodeOk: merged.passcodeOk,
       secondFactorOk: merged.secondFactorOk,
-      expiresAt: Date.parse(ctx.session.expiresAt),
+      deviceJkt: boundJkt,
+      devicePublicJwk: boundJwk,
+      remembered,
+      webOrigin: Boolean(ctx.session.webOrigin || ctx.viaCookie),
+      createdAt: nowMs,
+      lastSeenAt: nowMs,
+      absoluteExpiresAt: absMs,
+      expiresAt: expMs,
     });
     await store.updateSession(tokenHash, merged);
-    await store.revokeSession(ctx.tokenHash, nowMs);
-    if (response) setSessionCookie(request, response, token);
+    await store.revokeSession(ctx.tokenHash, nowMs, { replacedByHash: tokenHash });
+    if (response && !boundJkt) setSessionCookie(request, response, token);
+    const expiresAt = new Date(expMs).toISOString();
+    const absoluteExpiresAt = absMs != null ? new Date(absMs).toISOString() : null;
     ctx.tokenHash = tokenHash;
-    ctx.session = { ...ctx.session, ...merged, tokenHash };
+    ctx.deviceProof = proof;
+    ctx.session = {
+      ...ctx.session,
+      ...merged,
+      familyId,
+      deviceJkt: boundJkt,
+      devicePublicJwk: boundJwk,
+      remembered,
+      expiresAt,
+      absoluteExpiresAt,
+      lastSeenAt: new Date(nowMs).toISOString(),
+      tokenHash,
+    };
     return ctx.viaCookie ? {} : { sessionToken: token, sessionExpiresAt: ctx.session.expiresAt };
   }
   async function checkPasscodeWithLockout(response, account, candidateVerifier, nowMs, limitKey) {
@@ -648,12 +852,14 @@ function createAccountSecurityRoutes({
     }
     const slot = await store.reservePasscodeAttempt(account.id, sec.PASSCODE_LOCKOUT_POLICY, nowMs);
     if (!slot.allowed) {
+      await store.revokeRememberedSessions(account.id, {}, nowMs);
       err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil, ...(slot.requiresStepUp ? { requiresStepUp: true } : {}) });
       return false;
     }
     if (!(await sec.verifierMatches(candidateVerifier, account.passcodeVerifier))) {
       if (slot.requiresStepUp || slot.lockedUntil) {
         console.warn(JSON.stringify({ event: 'passcode_locked', accountId: account.id, attempt: slot.attempt, requiresStepUp: Boolean(slot.requiresStepUp), lockedUntil: slot.lockedUntil || null }));
+        await store.revokeRememberedSessions(account.id, {}, nowMs);
         await stopPush('account', account.id, 'account_locked');
         err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil, ...(slot.requiresStepUp ? { requiresStepUp: true } : {}) });
         return false;
@@ -924,6 +1130,20 @@ function createAccountSecurityRoutes({
     return sendJson(response, 200, { linked: true, ...(await statusView(out.account)) });
   }
 
+  // Verify the device proof before a reset consumes a recovery code or challenge, or erases anything.
+  // newSession reuses the verified proof for this request. Browser requests ignore device proofs.
+  async function verifyResetDeviceProof(request, sessionTokenHash = null) {
+    const headers = request.headers || {};
+    if (headers.origin || !headers[DPOP_HEADER]) return;
+    const presented = bearer(request, 'authorization') || bearer(request, 'x-verichar-account-session');
+    const tokenHash = sessionTokenHash || (presented ? sha256(presented) : null);
+    // Wallet resets are authorized by the wallet signature, so a previously presented token may be
+    // expired; only the match between that token and the proof matters here. As before, a proof that
+    // creates a new session may omit ath. A bound contact session already required ath in loadSession.
+    const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: tokenHash, required: true, allowMissingAth: true });
+    if (!dp.ok) throw new sec.AccountSecurityError(dp.error, dp.status || 401);
+  }
+
   // ---------- recovery for an account with no linked address ----------
   async function handleContactReset(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
@@ -933,6 +1153,7 @@ function createAccountSecurityRoutes({
     const a = ctx.account;
     if (!a.contactHash || a.address) return err(response, 'use_wallet_reset', 409, { note: 'A linked account recovers with a signed statement: POST /v1/account/reset/challenge.' });
     if (!limiter.hit('reset-contact:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
+    await verifyResetDeviceProof(request, ctx.tokenHash);
     const nowMs = now();
     if (secondFactorEnabled(a)) {
       if (typeof body.recoveryCode !== 'string') return err(response, 'recovery_code_required', 403);
@@ -961,6 +1182,7 @@ function createAccountSecurityRoutes({
       return err(response, 'challenge_expired', 410);
     }
     if (!(await walletSigned(body, rec, response, request, 'reset'))) return;
+    await verifyResetDeviceProof(request);
     if (!(await consumeChallenge(body.challengeId, 'reset'))) {
       endUnavailableAccountCookie(request, response, 'reset', body.challengeId);
       return err(response, 'challenge_expired', 410);
@@ -1232,6 +1454,9 @@ function createAccountSecurityRoutes({
       console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: a.id, method: 'email_otp' }));
     }
     const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
+    if (body.method === 'recovery') {
+      await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs);
+    }
     return sendJson(response, 200, { verified: true, method: body.method, ...rotated });
   }
 
@@ -1391,8 +1616,11 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['credentialId']) || typeof body.credentialId !== 'string') return err(response, 'unknown_field');
     if (!linkStepUpFresh(ctx)) return stepUpNeeded(response);
-    if (!(await store.revokeWebauthnCredential(ctx.account.id, body.credentialId, now()))) return err(response, 'passkey_not_found', 404);
-    return sendJson(response, 200, { revoked: true });
+    const nowMs = now();
+    if (!(await store.revokeWebauthnCredential(ctx.account.id, body.credentialId, nowMs))) return err(response, 'passkey_not_found', 404);
+    const revokedSessions = await store.revokeRememberedSessions(ctx.account.id, {}, nowMs);
+    if (revokedSessions > 0) await stopPush('account', ctx.account.id, 'passkey_revoked');
+    return sendJson(response, 200, { revoked: true, revokedSessions });
   }
   async function handlePasskeyStepUpOptions(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
@@ -1451,18 +1679,91 @@ function createAccountSecurityRoutes({
     'POST /v1/account/signin/finish': handleFinish,
     'GET /v1/account/session': async (q, r) => {
       const ctx = await requireSession(q, r); if (!ctx) return;
+      // GET never mutates: no upgrade and no rotation here.
       const creds = await store.listWebauthnCredentials(ctx.account.id);
       const vault = await store.getVault(ctx.account.id);
       return sendJson(r, 200, {
         signedIn: true,
         network: NETWORK,
         account: { id: ctx.account.id, role: ctx.account.role, address: ctx.account.address || null, walletLinked: Boolean(ctx.account.address) },
-        session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, stepUpFresh: linkStepUpFresh(ctx) },
+        session: {
+          passcodeOk: ctx.session.passcodeOk,
+          secondFactorOk: ctx.session.secondFactorOk,
+          expiresAt: ctx.session.expiresAt,
+          absoluteExpiresAt: ctx.session.absoluteExpiresAt || null,
+          remembered: Boolean(ctx.session.remembered),
+          deviceBound: Boolean(ctx.session.deviceJkt),
+          stepUpFresh: linkStepUpFresh(ctx),
+        },
         passcode: { set: Boolean(ctx.account.passcodeVerifier) },
         secondFactor: { enabled: secondFactorEnabled(ctx.account), totp: Boolean(ctx.account.totpEnabledAt), email: Boolean(ctx.account.emailVerifiedAt), sms: Boolean(ctx.account.phoneVerifiedAt) },
         vault: vault ? { present: true, passkeys: vault.record.slots.filter((slot) => slot.kind === 'webauthn_prf').length } : { present: false, passkeys: 0 },
         passkeyRegistered: creds.length > 0,
       });
+    },
+    'POST /v1/account/session/refresh': async (q, r) => {
+      const ctx = await requireSession(q, r); if (!ctx) return;
+      const body = await readSafeBody(q, r); if (!body) return;
+      if (!onlyFields(body, [])) return err(r, 'unknown_field');
+      const nowMs = now();
+      // Refresh never binds a key: a bound session already proved its key in requireSession, and an
+      // unbound session stays unbound and keeps its 30-minute life.
+      const rotated = await rotateSession(ctx, {}, nowMs, q, r, { deviceProof: ctx.deviceProof || null });
+      const creds = await store.listWebauthnCredentials(ctx.account.id);
+      const vault = await store.getVault(ctx.account.id);
+      return sendJson(r, 200, {
+        signedIn: true,
+        network: NETWORK,
+        account: { id: ctx.account.id, role: ctx.account.role, address: ctx.account.address || null, walletLinked: Boolean(ctx.account.address) },
+        session: {
+          passcodeOk: ctx.session.passcodeOk,
+          secondFactorOk: ctx.session.secondFactorOk,
+          expiresAt: ctx.session.expiresAt,
+          absoluteExpiresAt: ctx.session.absoluteExpiresAt || null,
+          remembered: Boolean(ctx.session.remembered),
+          deviceBound: Boolean(ctx.session.deviceJkt),
+          stepUpFresh: linkStepUpFresh(ctx),
+        },
+        passcode: { set: Boolean(ctx.account.passcodeVerifier) },
+        secondFactor: { enabled: secondFactorEnabled(ctx.account), totp: Boolean(ctx.account.totpEnabledAt), email: Boolean(ctx.account.emailVerifiedAt), sms: Boolean(ctx.account.phoneVerifiedAt) },
+        vault: vault ? { present: true, passkeys: vault.record.slots.filter((slot) => slot.kind === 'webauthn_prf').length } : { present: false, passkeys: 0 },
+        passkeyRegistered: creds.length > 0,
+        ...rotated,
+      });
+    },
+    'GET /v1/account/sessions': async (q, r) => {
+      const ctx = await requireLinkSession(q, r); if (!ctx) return;
+      const list = await store.listAccountSessions(ctx.account.id, now());
+      return sendJson(r, 200, {
+        sessions: list.map((s) => ({
+          id: sha256('session-view:' + s.tokenHash).slice(0, 16),
+          current: s.tokenHash === ctx.tokenHash,
+          remembered: Boolean(s.remembered),
+          deviceBound: Boolean(s.deviceJkt),
+          deviceJkt: s.deviceJkt || null,
+          createdAt: s.createdAt || null,
+          lastSeenAt: s.lastSeenAt || null,
+          expiresAt: s.expiresAt,
+          absoluteExpiresAt: s.absoluteExpiresAt || null,
+          passcodeOk: Boolean(s.passcodeOk),
+          secondFactorOk: Boolean(s.secondFactorOk),
+        })),
+      });
+    },
+    'POST /v1/account/sessions/logout-all': async (q, r) => {
+      const ctx = await requireLinkSession(q, r); if (!ctx) return;
+      const body = await readSafeBody(q, r); if (!body) return;
+      if (!onlyFields(body, ['keepCurrent'])) return err(r, 'unknown_field');
+      if (body.keepCurrent !== undefined && typeof body.keepCurrent !== 'boolean') return err(r, 'invalid_request');
+      const keepCurrent = body.keepCurrent === true;
+      const nowMs = now();
+      const revokedCount = await store.revokeAccountSessions(ctx.account.id, { exceptTokenHash: keepCurrent ? ctx.tokenHash : null }, nowMs);
+      if (!keepCurrent) {
+        await stopPush('account', ctx.account.id, 'logout_all');
+        clearSessionCookie(q, r);
+        clearSiteData(r);
+      }
+      return sendJson(r, 200, { signedOutAll: !keepCurrent, revokedOthers: keepCurrent, revokedCount });
     },
     'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (!ctx) return; if (!(await requirePasskeySettingsStepUp(ctx, r))) return; sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: linkStepUpFresh(ctx) }, ...(await statusView(ctx.account)) }); },
     'GET /v1/account/passcode/kdf': handleKdf,
@@ -1534,20 +1835,21 @@ function createAccountSecurityRoutes({
     if (cookie && cookieCsrfAllowed(request)) candidates.push({ token: cookie, csrfFailed: false });
     for (const ext of candidates) {
       if (!ext || ext.csrfFailed || !ext.token) continue;
-      const ctx = await loadSession(ext.token);
-      if (ctx && donorLinkSessionOk(ctx) && typeof ctx.account.address === 'string' && ctx.account.address) return ctx.account.address;
+      const ctx = await loadSession(ext.token, request, { viaCookie: Boolean(ext.viaCookie) });
+      if (ctx && !ctx.authError && donorLinkSessionOk(ctx) && typeof ctx.account.address === 'string' && ctx.account.address) return ctx.account.address;
     }
     return null;
   };
   // Explicit vcas_ token only (charity portal bridge); never reads cookies.
-  handleAccount.loadAccountSession = async (token) => {
+  handleAccount.loadAccountSession = async (token, request = null) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return null;
-    return loadSession(token);
+    const ctx = await loadSession(token, request, { viaCookie: false });
+    return ctx && !ctx.authError ? ctx : null;
   };
-  handleAccount.revokeAccountSession = async (token) => {
+  handleAccount.revokeAccountSession = async (token, request = null) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return false;
-    const ctx = await loadSession(token);
-    if (!ctx || ctx.account.role !== 'charity') return false;
+    const ctx = await loadSession(token, request, { viaCookie: false });
+    if (!ctx || ctx.authError || ctx.account.role !== 'charity') return false;
     await store.revokeSession(ctx.tokenHash, now());
     await stopPush('session', ctx.tokenHash, 'logout');
     return true;
@@ -1556,4 +1858,10 @@ function createAccountSecurityRoutes({
   return handleAccount;
 }
 
-module.exports = { createAccountSecurityRoutes, SESSION_TTL_MS, STEP_UP_TTL_MS };
+module.exports = {
+  createAccountSecurityRoutes,
+  SESSION_TTL_MS,
+  DEFAULT_REMEMBERED_IDLE_TTL_MS,
+  DEFAULT_REMEMBERED_ABSOLUTE_TTL_MS,
+  STEP_UP_TTL_MS,
+};

@@ -123,6 +123,7 @@ export function StepUpSheet(p: StepUpProps) {
       let u;
       try { u = await Vault.unlockWithRecoveryKey(v.vault, recoveryKey.trim(), { accountId: p.accountId }); } catch { setMsg('That Recovery Key did not unlock your vault. Check it and try again.'); return; }
       try { setOpen(u.payload, v.vault.publicKeys.keyId, acct.expiresAt, u.dek); } finally { wipe(u.dek); }
+      await p.api.logoutAllSessions(true).catch(() => undefined);
       setRecoveryKey('');
       if (await fresh()) { reset(); p.onDone(); return; }
       setMsg('Unlocked with your Vault Recovery Kit. Now enter your passcode or a 2-step code to finish.');

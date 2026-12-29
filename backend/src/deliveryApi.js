@@ -186,7 +186,7 @@ function createDeliveryRoutes({
     let checked = request;
     if (request.headers['x-verichar-account-session'] === undefined
         && typeof auth === 'string' && /^Bearer vcas_[0-9a-f]{64}$/.test(auth)) {
-      checked = { headers: { ...request.headers, 'x-verichar-account-session': auth.slice(7) }, method: request.method, url: request.url };
+      checked = { headers: { ...request.headers, 'x-verichar-account-session': auth.slice(7) }, method: request.method, url: request.url, _vericharOriginalRequest: request };
     }
     return Boolean(await accountGate.requireFullSession(checked, response, { role: 'charity', address, fresh: true }));
   }

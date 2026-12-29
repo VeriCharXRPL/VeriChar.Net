@@ -89,6 +89,7 @@
  *     of the account is signed out in the same step.
  */
 
+const { randomUUID } = require('crypto');
 const { Pool } = require('pg');
 
 const ACCOUNT_FIELDS = Object.freeze(['passcodeVerifier', 'passcodeKdf', 'passcodeSetAt', 'failedPasscodeAttempts', 'lockedUntil',
@@ -143,6 +144,10 @@ function checkWebauthnCredential(rec) {
   if (rec.label != null && (typeof rec.label !== 'string' || rec.label.length > 64)) throw new Error('invalid webauthn credential label');
 }
 const MEMORY_WEBAUTHN_CHALLENGE_CAP = 2000;
+const MEMORY_DPOP_NONCE_CAP = 10_000;
+// At most this many unexpired proof nonces per device key (a nonce lives DPOP_NONCE_TTL_MS, 150 s),
+// so one key cannot fill the nonce table. Well above any honest phone's request rate.
+const DPOP_NONCE_PER_JKT_CAP = 600;
 function checkPatch(patch) {
   for (const k of Object.keys(patch)) if (!ACCOUNT_FIELDS.includes(k)) throw new Error('unknown account field ' + k);
 }
@@ -158,6 +163,7 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
   const walletChallenges = new Map();
   const webauthnChallenges = new Map();
   const webauthnCredentials = new Map();
+  const dpopNonces = new Map();
   return {
     kind: 'memory',
     async createWebauthnChallenge(rec) {
@@ -319,14 +325,97 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       a.updatedAt = iso(nowMs);
       return clone(a);
     },
-    async createSession(rec) { sessions.set(rec.tokenHash, { passcodeOk: false, secondFactorOk: false, steppedUpAt: null, passkeySteppedUpAt: null, revokedAt: null, ...clone(rec), expiresAt: iso(rec.expiresAt) }); },
+    async createSession(rec) {
+      const createdAt = iso(rec.createdAt ?? now());
+      sessions.set(rec.tokenHash, {
+        familyId: rec.familyId || randomUUID(),
+        passcodeOk: false,
+        secondFactorOk: false,
+        steppedUpAt: null,
+        passkeySteppedUpAt: null,
+        settingsPasscodeAt: null,
+        settingsSecondAt: null,
+        deviceJkt: null,
+        devicePublicJwk: null,
+        remembered: false,
+        webOrigin: false,
+        createdAt,
+        lastSeenAt: rec.lastSeenAt != null ? iso(rec.lastSeenAt) : createdAt,
+        absoluteExpiresAt: null,
+        replacedByHash: null,
+        revokedAt: null,
+        ...clone(rec),
+        createdAt,
+        lastSeenAt: rec.lastSeenAt != null ? iso(rec.lastSeenAt) : createdAt,
+        absoluteExpiresAt: rec.absoluteExpiresAt != null ? iso(rec.absoluteExpiresAt) : null,
+        expiresAt: iso(rec.expiresAt),
+      });
+    },
     async getSession(tokenHash) { return clone(sessions.get(tokenHash) || null); },
     async updateSession(tokenHash, patch) {
       const s = sessions.get(tokenHash);
-      if (s) Object.assign(s, clone({ ...patch, ...(patch.steppedUpAt !== undefined ? { steppedUpAt: iso(patch.steppedUpAt) } : {}), ...(patch.passkeySteppedUpAt !== undefined ? { passkeySteppedUpAt: iso(patch.passkeySteppedUpAt) } : {}), ...(patch.settingsPasscodeAt !== undefined ? { settingsPasscodeAt: iso(patch.settingsPasscodeAt) } : {}), ...(patch.settingsSecondAt !== undefined ? { settingsSecondAt: iso(patch.settingsSecondAt) } : {}) }));
+      if (s) Object.assign(s, clone({
+        ...patch,
+        ...(patch.steppedUpAt !== undefined ? { steppedUpAt: iso(patch.steppedUpAt) } : {}),
+        ...(patch.passkeySteppedUpAt !== undefined ? { passkeySteppedUpAt: iso(patch.passkeySteppedUpAt) } : {}),
+        ...(patch.settingsPasscodeAt !== undefined ? { settingsPasscodeAt: iso(patch.settingsPasscodeAt) } : {}),
+        ...(patch.settingsSecondAt !== undefined ? { settingsSecondAt: iso(patch.settingsSecondAt) } : {}),
+        ...(patch.lastSeenAt !== undefined ? { lastSeenAt: iso(patch.lastSeenAt) } : {}),
+        ...(patch.expiresAt !== undefined ? { expiresAt: iso(patch.expiresAt) } : {}),
+        ...(patch.absoluteExpiresAt !== undefined ? { absoluteExpiresAt: iso(patch.absoluteExpiresAt) } : {}),
+      }));
       return clone(s || null);
     },
-    async revokeSession(tokenHash, nowMs = now()) { const s = sessions.get(tokenHash); if (s) s.revokedAt = iso(nowMs); },
+    async touchSession(tokenHash, { lastSeenAt, expiresAt = null, webOrigin = null } = {}, nowMs = now()) {
+      const s = sessions.get(tokenHash);
+      if (!s || s.revokedAt || Date.parse(s.expiresAt) <= nowMs) return null;
+      if (s.absoluteExpiresAt && Date.parse(s.absoluteExpiresAt) <= nowMs) return null;
+      if (lastSeenAt !== undefined) s.lastSeenAt = iso(lastSeenAt);
+      if (expiresAt !== null) s.expiresAt = iso(expiresAt);
+      if (webOrigin === true) s.webOrigin = true;
+      return clone(s);
+    },
+    async revokeSession(tokenHash, nowMs = now(), { replacedByHash = null } = {}) {
+      const s = sessions.get(tokenHash);
+      if (s) {
+        if (!s.revokedAt) s.revokedAt = iso(nowMs);
+        if (replacedByHash && !s.replacedByHash) s.replacedByHash = replacedByHash;
+      }
+    },
+    async revokeSessionFamily(familyId, nowMs = now()) {
+      if (!familyId) return 0;
+      let n = 0; const t = iso(nowMs);
+      for (const s of sessions.values()) if (s.familyId === familyId && !s.revokedAt) { s.revokedAt = t; n += 1; }
+      return n;
+    },
+    async revokeRememberedSessions(accountId, { exceptTokenHash = null } = {}, nowMs = now()) {
+      let n = 0; const t = iso(nowMs);
+      for (const s of sessions.values()) {
+        if (s.accountId === accountId && s.remembered && !s.revokedAt && s.tokenHash !== exceptTokenHash) {
+          s.revokedAt = t; n += 1;
+        }
+      }
+      return n;
+    },
+    async listAccountSessions(accountId, nowMs = now()) {
+      return [...sessions.values()]
+        .filter((s) => s.accountId === accountId && !s.revokedAt && Date.parse(s.expiresAt) > nowMs
+          && (!s.absoluteExpiresAt || Date.parse(s.absoluteExpiresAt) > nowMs))
+        .sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))
+        .map(clone);
+    },
+    async consumeDeviceProofNonce(jkt, jti, expiresAtMs, nowMs = now()) {
+      for (const [k, exp] of dpopNonces) if (exp <= nowMs) dpopNonces.delete(k);
+      const key = jkt + ':' + jti;
+      if (dpopNonces.has(key)) return false;
+      let forKey = 0;
+      for (const k of dpopNonces.keys()) if (k.startsWith(jkt + ':')) forKey += 1;
+      if (forKey >= DPOP_NONCE_PER_JKT_CAP) return false;
+      // Expired entries were pruned above. Never evict an unexpired nonce, which would allow its replay.
+      if (dpopNonces.size >= MEMORY_DPOP_NONCE_CAP) return false;
+      dpopNonces.set(key, expiresAtMs);
+      return true;
+    },
     async createOtp(rec) { otps.set(rec.id, { attempts: 0, consumedAt: null, ...clone(rec), expiresAt: iso(rec.expiresAt), createdAt: iso(rec.createdAt) }); },
     async getOtp(id) { return clone(otps.get(id) || null); },
     async updateOtp(id, patch) { const o = otps.get(id); if (o) Object.assign(o, clone(patch)); return clone(o || null); },
@@ -472,7 +561,27 @@ function accountFromRow(r) {
   a.recoveryCodeHashes = r.recovery_code_hashes || [];
   return a;
 }
-const sessionFromRow = (r) => (r ? { tokenHash: r.token_hash, accountId: r.account_id, passcodeOk: r.passcode_ok, secondFactorOk: r.second_factor_ok, steppedUpAt: iso(r.stepped_up_at), passkeySteppedUpAt: iso(r.passkey_stepped_up_at), settingsPasscodeAt: iso(r.settings_passcode_at), settingsSecondAt: iso(r.settings_second_at), expiresAt: iso(r.expires_at), revokedAt: iso(r.revoked_at) } : null);
+const sessionFromRow = (r) => (r ? {
+  tokenHash: r.token_hash,
+  familyId: r.family_id ?? null,
+  accountId: r.account_id,
+  passcodeOk: r.passcode_ok,
+  secondFactorOk: r.second_factor_ok,
+  steppedUpAt: iso(r.stepped_up_at),
+  passkeySteppedUpAt: iso(r.passkey_stepped_up_at),
+  settingsPasscodeAt: iso(r.settings_passcode_at),
+  settingsSecondAt: iso(r.settings_second_at),
+  deviceJkt: r.device_jkt ?? null,
+  devicePublicJwk: r.device_public_jwk ?? null,
+  remembered: Boolean(r.remembered),
+  webOrigin: Boolean(r.web_origin),
+  createdAt: iso(r.created_at),
+  lastSeenAt: iso(r.last_seen_at),
+  absoluteExpiresAt: iso(r.absolute_expires_at),
+  replacedByHash: r.replaced_by_hash ?? null,
+  expiresAt: iso(r.expires_at),
+  revokedAt: iso(r.revoked_at),
+} : null);
 const otpFromRow = (r) => (r ? { id: r.id, accountId: r.account_id, method: r.method, purpose: r.purpose, codeHash: r.code_hash, destinationEnc: r.destination_enc, destinationHash: r.destination_hash, attempts: Number(r.attempts), expiresAt: iso(r.expires_at), consumedAt: iso(r.consumed_at), createdAt: iso(r.created_at) } : null);
 const contactCodeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, role: r.role, method: r.method, accountId: r.account_id ?? null, newAccountId: r.new_account_id ?? null,
   contactHashes: r.contact_hashes, contactHash: r.contact_hash, contactEnc: r.contact_enc, codeHash: r.code_hash, attempts: Number(r.attempts),
@@ -667,16 +776,88 @@ function createPgAccountSecurityStore({ pool } = {}) {
       return rows[0] ? accountFromRow(rows[0]) : null;
     },
     async createSession(rec) {
-      await q('INSERT INTO account_sessions (token_hash, account_id, passcode_ok, second_factor_ok, expires_at) VALUES ($1, $2, $3, $4, $5)',
-        [rec.tokenHash, rec.accountId, Boolean(rec.passcodeOk), Boolean(rec.secondFactorOk), iso(rec.expiresAt)]);
+      const createdAt = iso(rec.createdAt ?? Date.now());
+      const lastSeenAt = rec.lastSeenAt != null ? iso(rec.lastSeenAt) : createdAt;
+      await q(
+        'INSERT INTO account_sessions (token_hash, family_id, account_id, passcode_ok, second_factor_ok, device_jkt, device_public_jwk, remembered, web_origin, created_at, last_seen_at, absolute_expires_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13)',
+        [
+          rec.tokenHash,
+          rec.familyId || randomUUID(),
+          rec.accountId,
+          Boolean(rec.passcodeOk),
+          Boolean(rec.secondFactorOk),
+          rec.deviceJkt || null,
+          rec.devicePublicJwk ? JSON.stringify(rec.devicePublicJwk) : null,
+          Boolean(rec.remembered),
+          Boolean(rec.webOrigin),
+          createdAt,
+          lastSeenAt,
+          rec.absoluteExpiresAt != null ? iso(rec.absoluteExpiresAt) : null,
+          iso(rec.expiresAt),
+        ]
+      );
     },
     async getSession(tokenHash) { const { rows } = await q('SELECT * FROM account_sessions WHERE token_hash = $1', [tokenHash]); return sessionFromRow(rows[0]); },
     async updateSession(tokenHash, patch) {
-      const { rows } = await q('UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at), passkey_stepped_up_at = COALESCE($5, passkey_stepped_up_at), settings_passcode_at = COALESCE($6, settings_passcode_at), settings_second_at = COALESCE($7, settings_second_at) WHERE token_hash = $1 RETURNING *',
-        [tokenHash, patch.passcodeOk ?? null, patch.secondFactorOk ?? null, patch.steppedUpAt != null ? iso(patch.steppedUpAt) : null, patch.passkeySteppedUpAt != null ? iso(patch.passkeySteppedUpAt) : null, patch.settingsPasscodeAt != null ? iso(patch.settingsPasscodeAt) : null, patch.settingsSecondAt != null ? iso(patch.settingsSecondAt) : null]);
+      const { rows } = await q(
+        'UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at), passkey_stepped_up_at = COALESCE($5, passkey_stepped_up_at), settings_passcode_at = COALESCE($6, settings_passcode_at), settings_second_at = COALESCE($7, settings_second_at), last_seen_at = COALESCE($8, last_seen_at), expires_at = COALESCE($9, expires_at), absolute_expires_at = COALESCE($10, absolute_expires_at) WHERE token_hash = $1 RETURNING *',
+        [
+          tokenHash,
+          patch.passcodeOk ?? null,
+          patch.secondFactorOk ?? null,
+          patch.steppedUpAt != null ? iso(patch.steppedUpAt) : null,
+          patch.passkeySteppedUpAt != null ? iso(patch.passkeySteppedUpAt) : null,
+          patch.settingsPasscodeAt != null ? iso(patch.settingsPasscodeAt) : null,
+          patch.settingsSecondAt != null ? iso(patch.settingsSecondAt) : null,
+          patch.lastSeenAt != null ? iso(patch.lastSeenAt) : null,
+          patch.expiresAt != null ? iso(patch.expiresAt) : null,
+          patch.absoluteExpiresAt != null ? iso(patch.absoluteExpiresAt) : null,
+        ]
+      );
       return sessionFromRow(rows[0]);
     },
-    async revokeSession(tokenHash, nowMs = Date.now()) { await q('UPDATE account_sessions SET revoked_at = $2 WHERE token_hash = $1', [tokenHash, iso(nowMs)]); },
+    async touchSession(tokenHash, { lastSeenAt = null, expiresAt = null, webOrigin = null } = {}, nowMs = Date.now()) {
+      const t = iso(nowMs);
+      const { rows } = await q(
+        'UPDATE account_sessions SET last_seen_at = COALESCE($2, last_seen_at), expires_at = COALESCE($3, expires_at), web_origin = CASE WHEN $4 = true THEN true ELSE web_origin END WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $5 AND (absolute_expires_at IS NULL OR absolute_expires_at > $5) RETURNING *',
+        [tokenHash, lastSeenAt != null ? iso(lastSeenAt) : null, expiresAt != null ? iso(expiresAt) : null, webOrigin === true, t]
+      );
+      return sessionFromRow(rows[0]);
+    },
+    async revokeSession(tokenHash, nowMs = Date.now(), { replacedByHash = null } = {}) {
+      await q(
+        'UPDATE account_sessions SET revoked_at = COALESCE(revoked_at, $2), replaced_by_hash = COALESCE(replaced_by_hash, $3) WHERE token_hash = $1',
+        [tokenHash, iso(nowMs), replacedByHash || null]
+      );
+    },
+    async revokeSessionFamily(familyId, nowMs = Date.now()) {
+      if (!familyId) return 0;
+      const { rowCount } = await q('UPDATE account_sessions SET revoked_at = $2 WHERE family_id = $1 AND revoked_at IS NULL', [familyId, iso(nowMs)]);
+      return rowCount;
+    },
+    async revokeRememberedSessions(accountId, { exceptTokenHash = null } = {}, nowMs = Date.now()) {
+      const { rowCount } = await q(
+        'UPDATE account_sessions SET revoked_at = $3 WHERE account_id = $1 AND remembered = true AND revoked_at IS NULL AND ($2::text IS NULL OR token_hash <> $2::text)',
+        [accountId, exceptTokenHash, iso(nowMs)]
+      );
+      return rowCount;
+    },
+    async listAccountSessions(accountId, nowMs = Date.now()) {
+      const t = iso(nowMs);
+      const { rows } = await q(
+        'SELECT * FROM account_sessions WHERE account_id = $1 AND revoked_at IS NULL AND expires_at > $2 AND (absolute_expires_at IS NULL OR absolute_expires_at > $2) ORDER BY created_at DESC',
+        [accountId, t]
+      );
+      return rows.map(sessionFromRow);
+    },
+    async consumeDeviceProofNonce(jkt, jti, expiresAtMs, nowMs = Date.now()) {
+      await q('DELETE FROM account_dpop_nonces WHERE expires_at <= $1', [iso(nowMs)]);
+      const { rows } = await q(
+        'INSERT INTO account_dpop_nonces (jkt, jti, expires_at) SELECT $1, $2, $3 WHERE (SELECT count(*) FROM account_dpop_nonces WHERE jkt = $1 AND expires_at > $4) < $5 ON CONFLICT (jkt, jti) DO NOTHING RETURNING jti',
+        [jkt, jti, iso(expiresAtMs), iso(nowMs), DPOP_NONCE_PER_JKT_CAP]
+      );
+      return rows.length === 1;
+    },
     async createOtp(rec) {
       await q('INSERT INTO account_otp_challenges (id, account_id, method, purpose, code_hash, destination_enc, destination_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)',
         [rec.id, rec.accountId, rec.method, rec.purpose, rec.codeHash, rec.destinationEnc ? JSON.stringify(rec.destinationEnc) : null, rec.destinationHash || null, iso(rec.expiresAt), iso(rec.createdAt)]);

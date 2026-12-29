@@ -47,6 +47,9 @@ export interface ClientOptions {
   getAccountToken: () => string | null;
   /** Called when the server rotates the account session token on privilege upgrade. */
   onAccountTokenRotated?: (session: { token: string; expiresAt?: string }) => void | Promise<void>;
+  /** Companion only: sign a DPoP-style device proof (X-VeriChar-Device-Proof) with this phone's P-256 key. */
+  signDeviceProof?: (input: { method: string; path: string; apiOrigin?: string; accessToken?: string }) => Promise<string>;
+  onAccountSessionChecked?: (token: string, expiresAt: string) => void | Promise<void>;
   /** Charity portal session (vcs_...), Xaman wallet sign-in by EIN. Charity only. */
   getPortalToken: () => string | null;
   /** The chosen role; every route is checked against it. */
@@ -133,6 +136,14 @@ export function createApiClient(opts: ClientOptions) {
         throw new ApiError(401, 'portal_session_required');
       }
     }
+    if (opts.signDeviceProof) {
+      const accountToken = (headers.authorization?.startsWith('Bearer vcas_') ? headers.authorization.slice('Bearer '.length) : null)
+        ?? (headers['x-verichar-account-session'] && ACCOUNT.test(headers['x-verichar-account-session']) ? headers['x-verichar-account-session'] : null);
+      const isSignInFinish = method === 'POST' && (path === '/v1/account/signin/finish' || path === '/v1/account/contact/finish' || path === '/v1/account/reset/finish');
+      if (accountToken || isSignInFinish) {
+        headers['x-verichar-device-proof'] = await opts.signDeviceProof({ method, path, apiOrigin: base, accessToken: accountToken ?? undefined });
+      }
+    }
     const qs = query ? '?' + new URLSearchParams(query).toString() : '';
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     const timer = ctl ? setTimeout(() => ctl.abort(), opts.timeoutMs ?? 15_000) : undefined;
@@ -154,6 +165,13 @@ export function createApiClient(opts: ClientOptions) {
       if (typeof rotated === 'string' && ACCOUNT.test(rotated)) {
         const exp = (json as { sessionExpiresAt?: unknown }).sessionExpiresAt;
         await opts.onAccountTokenRotated({ token: rotated, expiresAt: typeof exp === 'string' ? exp : undefined });
+      }
+    }
+    if (opts.onAccountSessionChecked && method === 'GET' && path === '/v1/account/session'
+        && headers.authorization && json && typeof json === 'object' && !('sessionToken' in json)) {
+      const exp = (json as { session?: { expiresAt?: unknown } }).session?.expiresAt;
+      if (typeof exp === 'string' && Number.isFinite(Date.parse(exp))) {
+        await opts.onAccountSessionChecked(headers.authorization.slice('Bearer '.length), exp);
       }
     }
     return json as T;
@@ -201,7 +219,10 @@ export function createApiClient(opts: ClientOptions) {
     signInFinish: (challengeId: string, requestSecret: string) => finish<{ token: string; expiresAt: string }>('/v1/account/signin/finish', { challengeId, requestSecret }),
     logout: () => call<{ signedOut: true }>('POST', '/v1/account/session/logout'),
     getSecurity: () => call<{ session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; steppedUpAt: string | null; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/security'),
-    getSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/session'),
+    getSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/session'),
+    refreshSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('POST', '/v1/account/session/refresh', {}),
+    listSessions: () => call<{ sessions: { id: string; current: boolean; remembered: boolean; deviceBound: boolean; deviceJkt: string | null; createdAt: string | null; lastSeenAt: string | null; expiresAt: string; absoluteExpiresAt: string | null; passcodeOk: boolean; secondFactorOk: boolean }[] }>('GET', '/v1/account/sessions'),
+    logoutAllSessions: (keepCurrent = false) => call<{ signedOutAll: boolean; revokedOthers: boolean; revokedCount: number }>('POST', '/v1/account/sessions/logout-all', { keepCurrent }),
     getKdf: () => call<{ kdf: { salt: string; iterations: number } }>('GET', '/v1/account/passcode/kdf'),
     passkeyStepUpOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rpId: string; timeout?: number; allowCredentials?: { type: 'public-key'; id: string; transports?: string[] }[] } }>('POST', '/v1/account/security/webauthn/step-up/options', {}),
     passkeyStepUpVerify: (challengeId: string, credential: Record<string, unknown>) => call<{ steppedUp: boolean }>('POST', '/v1/account/security/webauthn/step-up/verify', { challengeId, credential }),

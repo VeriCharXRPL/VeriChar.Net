@@ -39,6 +39,7 @@ import {
 import { lockVault } from './crypto/vault.ts';
 import { createHardwareSlot } from './crypto/hardwareSlot.ts';
 import { expoSecureSlotStore } from './crypto/secureSlotStore.ts';
+import { deviceKey } from './crypto/deviceKeyStore.ts';
 import { SignerProvider } from './flows/signer.tsx';
 import { Body, Button, Title, Workspace } from './ui/kit.tsx';
 import { Sidebar } from './ui/Sidebar.tsx';
@@ -88,7 +89,7 @@ function CompanionApp() {
   // A tapped push waits here until every sign-in step is done; focusId then picks the matching row once.
   const [pendingTap, setPendingTap] = useState<PendingIntent | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const api = useMemo(() => createApiClient({ config, fetchImpl, charityAccountFallback: true, getAccountToken: () => sessions.account()?.token ?? null, onAccountTokenRotated: (s) => { const cur = sessions.account(); return sessions.set('account', { ...(cur || {}), token: s.token, expiresAt: s.expiresAt || cur?.expiresAt || new Date(Date.now() + 30 * 60_000).toISOString() }); }, getPortalToken: () => sessions.portal()?.token ?? null, getRole: () => role }), [role]);
+  const api = useMemo(() => createApiClient({ config, fetchImpl, charityAccountFallback: true, signDeviceProof: deviceKey.signProof, onAccountSessionChecked: sessions.updateAccountExpiry, getAccountToken: () => sessions.account()?.token ?? null, onAccountTokenRotated: (s) => { const cur = sessions.account(); return sessions.set('account', { ...(cur || {}), token: s.token, expiresAt: s.expiresAt || cur?.expiresAt || new Date(Date.now() + 30 * 60_000).toISOString() }); }, getPortalToken: () => sessions.portal()?.token ?? null, getRole: () => role }), [role]);
   // Push (M3): register this phone only after a FULL sign-in; stop pushes before signing out. Never blocks either.
   const devicePush = useMemo(() => createDevicePush({
     api, source: nativePushTokenSource, appVersion: COMPANION_APP_VERSION, newUuid: randomUUID,
@@ -225,6 +226,7 @@ function CompanionApp() {
     lockVault();
     setMenuOpen(false);
     if (accountId) await hardware.disable(accountId).catch(() => undefined);
+    await deviceKey.clear().catch(() => undefined);
     devicePush.forget();
     if (sessions.portal()) await api.charityLogout().catch(() => undefined);
     await sessions.clear();
@@ -237,9 +239,10 @@ function CompanionApp() {
   const coldRestore = useRef(true);
   lockActions.current = {
     verify: async () => {
-      const token = sessions.account()?.token;
-      const sec = await api.getSession();
-      if (!token || sessions.account()?.token !== token) throw new ApiError(401, 'account_session_required');
+      const gen = sessions.accountGeneration();
+      if (!sessions.account()) throw new ApiError(401, 'account_session_required');
+      const sec = await api.refreshSession();
+      if (!sessions.account() || sessions.accountGeneration() !== gen) throw new ApiError(401, 'account_session_required');
       handleIdentity(sec);
       const donorReady = sec.account?.role === 'donor' && sec.session?.passcodeOk === true && (sec.secondFactor?.enabled !== true || sec.session?.secondFactorOk === true);
       const full = donorReady || (sec.session?.passcodeOk === true && sec.session?.secondFactorOk === true && nextStep(sec) === 'done');
