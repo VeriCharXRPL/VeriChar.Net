@@ -180,9 +180,30 @@ describe('hurdles page (/hurdles) and HURDLES_AND_ANSWERS.md', () => {
     const pdf = fs.readFileSync(path.join(out, 'verichar-whitepaper-v0.9.3.pdf'));
     assert.equal(pdf.subarray(0, 5).toString(), '%PDF-', 'v0.9.3 is a real PDF');
     assert.ok(fs.existsSync(path.join(out, 'verichar-whitepaper.html')), 'current white paper page is published');
-    // Archived drafts v0.7-v0.9.2 are not published, so their old URLs fall through to the 301 redirects.
-    const archived = fs.readdirSync(out, { recursive: true }).filter((f) => /(^|\/)verichar-whitepaper-v0\.(7|8|9|9\.1|9\.2)\.(md|pdf)$/.test(String(f)) || String(f).startsWith('archive'));
-    assert.deepEqual(archived, [], 'no v0.7-v0.9.2 white paper files are published');
+    // Archived drafts v0.7-v0.9.2 are published as Markdown, at archive/whitepapers/ and at the
+    // site-root paths earlier links used, so the current paper's links open the archived text.
+    // Their PDFs stay unpublished and their old URLs fall through to the 301 redirects.
+    const archived = fs.readdirSync(out, { recursive: true }).map(String)
+      .filter((f) => /(^|\/)verichar-whitepaper-v0\.(7|8|9|9\.1|9\.2)\.(md|pdf)$/.test(f) || f.startsWith('archive'))
+      .sort();
+    assert.deepEqual(archived, [
+      'archive', 'archive/whitepapers',
+      'archive/whitepapers/README.md',
+      'archive/whitepapers/verichar-whitepaper-v0.7.md',
+      'archive/whitepapers/verichar-whitepaper-v0.8.md',
+      'archive/whitepapers/verichar-whitepaper-v0.9.1.md',
+      'archive/whitepapers/verichar-whitepaper-v0.9.2.md',
+      'archive/whitepapers/verichar-whitepaper-v0.9.md',
+      'verichar-whitepaper-v0.7.md', 'verichar-whitepaper-v0.8.md', 'verichar-whitepaper-v0.9.1.md',
+      'verichar-whitepaper-v0.9.2.md', 'verichar-whitepaper-v0.9.md',
+    ]);
+    for (const v of ['v0.7', 'v0.8', 'v0.9', 'v0.9.1', 'v0.9.2']) {
+      assert.equal(
+        fs.readFileSync(path.join(out, `verichar-whitepaper-${v}.md`), 'utf8'),
+        fs.readFileSync(path.join(ROOT, 'archive', 'whitepapers', `verichar-whitepaper-${v}.md`), 'utf8'),
+        `${v} root copy matches the archive`,
+      );
+    }
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 });

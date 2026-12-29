@@ -47,9 +47,22 @@ cp "$root/backend/src/keyVault.js" "$dest/assets/verichar-key-vault.js"
 # switch og:image / twitter:image URLs to v3 once the head blocks are merged.
 cp "$assets/og-card-v2.png" "$dest/og-card-v2.png"
 cp "$assets/og-card-v3.png" "$dest/og-card-v3.png"
-# Older drafts (v0.7–v0.9.2, including archive/whitepapers/) stay in git as a historical record
-# but are no longer published; render.yaml 301-redirects their old URLs to the current paper
-# (Render only applies a redirect when no file exists at that path).
+# Archived drafts (v0.7–v0.9.2) are published again as Markdown so the current paper's links
+# to them open the archived text. They are served from archive/whitepapers/, and copies of
+# v0.7–v0.9 and of v0.9.1/v0.9.2 also sit at the site-root paths used by earlier links.
+# Their PDFs stay unpublished; render.yaml still 301-redirects the old PDF URLs to the
+# current PDF (Render only applies a redirect when no file exists at that path).
+mkdir -p "$dest/archive/whitepapers"
+cp "$root/archive/whitepapers/README.md" \
+  "$root/archive/whitepapers/verichar-whitepaper-v0.7.md" \
+  "$root/archive/whitepapers/verichar-whitepaper-v0.8.md" \
+  "$root/archive/whitepapers/verichar-whitepaper-v0.9.md" \
+  "$root/archive/whitepapers/verichar-whitepaper-v0.9.1.md" \
+  "$root/archive/whitepapers/verichar-whitepaper-v0.9.2.md" \
+  "$dest/archive/whitepapers/"
+for v in v0.7 v0.8 v0.9 v0.9.1 v0.9.2; do
+  cp "$root/archive/whitepapers/verichar-whitepaper-$v.md" "$dest/verichar-whitepaper-$v.md"
+done
 cp "$assets/verichar-whitepaper-v0.9.3.pdf" "$dest/verichar-whitepaper-v0.9.3.pdf"
 # Privacy Policy and Terms of Use: clean URLs /privacy and /terms (directory index),
 # plus /privacy.html and /terms.html.
