@@ -77,7 +77,8 @@
  * code re-check: POST /v1/account/passcode/verify or /v1/account/2fa/verify on a full
  * session). Anything older is refused with 403 step_up_required.
  * Browser sessions travel in a host-only HttpOnly cookie (__Host-vc_account_session on HTTPS;
- * sessionStorage keeps only non-secret expiry metadata); API/mobile keep the Bearer token. 30-minute lifetime; only
+ * sessionStorage keeps only non-secret expiry metadata); API/mobile keep the Bearer token. 30-minute lifetime by
+ * default; the Companion app can remember a fully signed-in session until sign-out or revocation. Only
  * their SHA-256 is stored. Other routes (charity portal key registration and charity half,
  * Xaman key registration) take the same token in the X-VeriChar-Account-Session header when
  * ACCOUNT_SECURITY_ENFORCED=true (requireFullSession below).
@@ -110,6 +111,9 @@ const wa = require('./webauthn');
 const resumeCookies = require('./xamanResumeCookie');
 
 const SESSION_TTL_MS = 30 * 60_000;
+// Remembered Companion sessions end only at sign-out, revocation or account deletion.
+// Reuse expires_at so every existing session check and revocation path still applies.
+const REMEMBERED_MOBILE_EXPIRES_AT = '9999-12-31T23:59:59.000Z';
 const STEP_UP_TTL_MS = 5 * 60_000;
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const WEBAUTHN_CHALLENGE_TTL_MS = 2 * 60_000;
@@ -616,6 +620,15 @@ function createAccountSecurityRoutes({
     if (response) setSessionCookie(request, response, token);
     return { token, expiresAt: new Date(nowMs + SESSION_TTL_MS).toISOString() };
   }
+  function canRememberMobile(ctx, session, request) {
+    if (!request || ctx.viaCookie || request.headers.origin) return false;
+    if (request.headers['x-verichar-remember-session'] !== '1') return false;
+    if (!bearer(request, 'authorization')) return false;
+    if (!['charity', 'vendor', 'donor'].includes(ctx.account.role)) return false;
+    if (!session.passcodeOk) return false;
+    return Boolean(session.secondFactorOk || (ctx.account.role === 'donor' && !secondFactorEnabled(ctx.account)));
+  }
+
   async function rotateSession(ctx, patch, nowMs, request, response) {
     const token = 'vcas_' + randomBytes(32).toString('hex');
     const tokenHash = sha256(token);
@@ -627,18 +640,20 @@ function createAccountSecurityRoutes({
       settingsPasscodeAt: patch.settingsPasscodeAt !== undefined ? patch.settingsPasscodeAt : ctx.session.settingsPasscodeAt,
       settingsSecondAt: patch.settingsSecondAt !== undefined ? patch.settingsSecondAt : ctx.session.settingsSecondAt,
     };
+    const remembered = canRememberMobile(ctx, merged, request) && Date.parse(ctx.session.expiresAt) > now();
+    const expiresAt = remembered ? REMEMBERED_MOBILE_EXPIRES_AT : ctx.session.expiresAt;
     await store.createSession({
       tokenHash,
       accountId: ctx.account.id,
       passcodeOk: merged.passcodeOk,
       secondFactorOk: merged.secondFactorOk,
-      expiresAt: Date.parse(ctx.session.expiresAt),
+      expiresAt: Date.parse(expiresAt),
     });
     await store.updateSession(tokenHash, merged);
     await store.revokeSession(ctx.tokenHash, nowMs);
     if (response) setSessionCookie(request, response, token);
     ctx.tokenHash = tokenHash;
-    ctx.session = { ...ctx.session, ...merged, tokenHash };
+    ctx.session = { ...ctx.session, ...merged, expiresAt, tokenHash };
     return ctx.viaCookie ? {} : { sessionToken: token, sessionExpiresAt: ctx.session.expiresAt };
   }
   async function checkPasscodeWithLockout(response, account, candidateVerifier, nowMs, limitKey) {
@@ -1451,6 +1466,12 @@ function createAccountSecurityRoutes({
     'POST /v1/account/signin/finish': handleFinish,
     'GET /v1/account/session': async (q, r) => {
       const ctx = await requireSession(q, r); if (!ctx) return;
+      // Upgrade a still-valid session saved by an earlier Companion build after the user unlocks the app.
+      if (ctx.session.expiresAt !== REMEMBERED_MOBILE_EXPIRES_AT && canRememberMobile(ctx, ctx.session, q)) {
+        const saved = await store.rememberSession(ctx.tokenHash, REMEMBERED_MOBILE_EXPIRES_AT, now());
+        if (!saved) return err(r, 'account_session_required', 401);
+        ctx.session.expiresAt = saved.expiresAt;
+      }
       const creds = await store.listWebauthnCredentials(ctx.account.id);
       const vault = await store.getVault(ctx.account.id);
       return sendJson(r, 200, {

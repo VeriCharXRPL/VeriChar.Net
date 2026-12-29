@@ -326,6 +326,12 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       if (s) Object.assign(s, clone({ ...patch, ...(patch.steppedUpAt !== undefined ? { steppedUpAt: iso(patch.steppedUpAt) } : {}), ...(patch.passkeySteppedUpAt !== undefined ? { passkeySteppedUpAt: iso(patch.passkeySteppedUpAt) } : {}), ...(patch.settingsPasscodeAt !== undefined ? { settingsPasscodeAt: iso(patch.settingsPasscodeAt) } : {}), ...(patch.settingsSecondAt !== undefined ? { settingsSecondAt: iso(patch.settingsSecondAt) } : {}) }));
       return clone(s || null);
     },
+    async rememberSession(tokenHash, expiresAt, nowMs = now()) {
+      const s = sessions.get(tokenHash);
+      if (!s || s.revokedAt || Date.parse(s.expiresAt) <= nowMs || !s.passcodeOk) return null;
+      s.expiresAt = iso(expiresAt);
+      return clone(s);
+    },
     async revokeSession(tokenHash, nowMs = now()) { const s = sessions.get(tokenHash); if (s) s.revokedAt = iso(nowMs); },
     async createOtp(rec) { otps.set(rec.id, { attempts: 0, consumedAt: null, ...clone(rec), expiresAt: iso(rec.expiresAt), createdAt: iso(rec.createdAt) }); },
     async getOtp(id) { return clone(otps.get(id) || null); },
@@ -674,6 +680,11 @@ function createPgAccountSecurityStore({ pool } = {}) {
     async updateSession(tokenHash, patch) {
       const { rows } = await q('UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at), passkey_stepped_up_at = COALESCE($5, passkey_stepped_up_at), settings_passcode_at = COALESCE($6, settings_passcode_at), settings_second_at = COALESCE($7, settings_second_at) WHERE token_hash = $1 RETURNING *',
         [tokenHash, patch.passcodeOk ?? null, patch.secondFactorOk ?? null, patch.steppedUpAt != null ? iso(patch.steppedUpAt) : null, patch.passkeySteppedUpAt != null ? iso(patch.passkeySteppedUpAt) : null, patch.settingsPasscodeAt != null ? iso(patch.settingsPasscodeAt) : null, patch.settingsSecondAt != null ? iso(patch.settingsSecondAt) : null]);
+      return sessionFromRow(rows[0]);
+    },
+    async rememberSession(tokenHash, expiresAt, nowMs = Date.now()) {
+      const { rows } = await q('UPDATE account_sessions SET expires_at = $2 WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $3 AND passcode_ok = true RETURNING *',
+        [tokenHash, iso(expiresAt), iso(nowMs)]);
       return sessionFromRow(rows[0]);
     },
     async revokeSession(tokenHash, nowMs = Date.now()) { await q('UPDATE account_sessions SET revoked_at = $2 WHERE token_hash = $1', [tokenHash, iso(nowMs)]); },

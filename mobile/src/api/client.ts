@@ -47,6 +47,9 @@ export interface ClientOptions {
   getAccountToken: () => string | null;
   /** Called when the server rotates the account session token on privilege upgrade. */
   onAccountTokenRotated?: (session: { token: string; expiresAt?: string }) => void | Promise<void>;
+  /** Companion only: remember a fully signed-in session on this device until sign-out or revocation. */
+  rememberAccountSession?: boolean;
+  onAccountSessionChecked?: (token: string, expiresAt: string) => void | Promise<void>;
   /** Charity portal session (vcs_...), Xaman wallet sign-in by EIN. Charity only. */
   getPortalToken: () => string | null;
   /** The chosen role; every route is checked against it. */
@@ -115,6 +118,7 @@ export function createApiClient(opts: ClientOptions) {
       const t = opts.getAccountToken();
       if (!t || !ACCOUNT.test(t)) throw new ApiError(401, 'account_session_required');
       if (auth === 'account') headers.authorization = 'Bearer ' + t; else headers['x-verichar-account-session'] = t;
+      if (opts.rememberAccountSession && auth === 'account' && path !== '/v1/account/session/logout') headers['x-verichar-remember-session'] = '1';
     }
     if (auth === 'portal' || auth === 'portal+account') {
       const t = opts.getPortalToken();
@@ -154,6 +158,13 @@ export function createApiClient(opts: ClientOptions) {
       if (typeof rotated === 'string' && ACCOUNT.test(rotated)) {
         const exp = (json as { sessionExpiresAt?: unknown }).sessionExpiresAt;
         await opts.onAccountTokenRotated({ token: rotated, expiresAt: typeof exp === 'string' ? exp : undefined });
+      }
+    }
+    if (opts.rememberAccountSession && opts.onAccountSessionChecked && method === 'GET' && path === '/v1/account/session'
+        && headers.authorization && json && typeof json === 'object') {
+      const exp = (json as { session?: { expiresAt?: unknown } }).session?.expiresAt;
+      if (typeof exp === 'string' && Number.isFinite(Date.parse(exp))) {
+        await opts.onAccountSessionChecked(headers.authorization.slice('Bearer '.length), exp);
       }
     }
     return json as T;
