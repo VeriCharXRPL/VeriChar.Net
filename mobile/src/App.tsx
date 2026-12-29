@@ -104,6 +104,7 @@ function CompanionApp() {
   const [appLock] = useState(() => createAppLock({
     authenticate: (options) => LocalAuthentication.authenticateAsync(options),
     currentSession: () => sessions.account()?.token ?? null,
+    currentSessionGeneration: () => sessions.accountGeneration(),
     verifySession: async () => { if (!lockActions.current) throw new Error('not_ready'); await lockActions.current.verify(); },
     onExpired: async () => { await lockActions.current?.expired(); },
     onSignOut: async () => { await lockActions.current?.signOut(); },
