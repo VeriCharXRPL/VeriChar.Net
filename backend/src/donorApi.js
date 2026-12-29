@@ -540,7 +540,9 @@ function createDonorRoutes({
       if (typeof ledger.inspectEscrowCreateTx === 'function') {
         const inspected = await ledger.inspectEscrowCreateTx(found.hash);
         if (inspected.status === 'failed') {
-          if (escrowBelongsToRequest(inspected, reqRecord)) {
+          const original = reqRecord.rolledOverFromEscrowId ? await deliveryStore.getEscrow(reqRecord.rolledOverFromEscrowId) : null;
+          const originalKnown = !reqRecord.rolledOverFromEscrowId || Boolean(original && original.owner);
+          if (originalKnown && escrowBelongsToRequest(inspected, reqRecord, { originalOwner: original && original.owner })) {
             await releaseIfSupported(reqRecord.id);
             endGiftCookie();
           }
@@ -948,13 +950,18 @@ function createDonorRoutes({
       return sendJson(response, 410, { error: 'signature_request_expired' });
     }
     if (body.requestSecret === undefined) {
-      if (!verifyXamanResumeCookie(request, 'releaseKey', requestId, rec.secretHash)) return sendJson(response, 403, { error: 'invalid_request_secret' });
+      if (!verifyXamanResumeCookie(request, 'releaseKey', requestId, rec.secretHash)) {
+        clearGoneXamanResumeCookie(request, response, 'releaseKey', requestId);
+        return sendJson(response, 403, { error: 'invalid_request_secret' });
+      }
     } else {
       const given = typeof body.requestSecret === 'string' && /^[0-9a-f]{64}$/.test(body.requestSecret) ? sha256(body.requestSecret) : null;
       if (!given || !timingSafeEqual(given, rec.secretHash)) return sendJson(response, 403, { error: 'invalid_request_secret' });
     }
     const endResume = () => {
-      if (body.requestSecret === undefined) clearXamanResumeCookie(request, response, 'releaseKey', requestId);
+      if (body.requestSecret === undefined || verifyXamanResumeCookie(request, 'releaseKey', requestId, rec.secretHash)) {
+        clearXamanResumeCookie(request, response, 'releaseKey', requestId);
+      }
     };
     let payload;
     try {

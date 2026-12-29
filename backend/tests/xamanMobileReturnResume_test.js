@@ -165,6 +165,7 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
       const ok = purpose === 'signin' ? 201 : 200;
       const cookieName = 'vc_xaman_' + purpose;
       async function start() {
+        clock += 60_000;
         const r = await call('POST', '/v1/account/' + purpose + '/challenge', { body: { role: 'vendor', address: wallet.classicAddress, via: 'xaman' } });
         assert.equal(r.status, 201, JSON.stringify(r.body));
         const cookie = cookiePair(r.cookies, cookieName);
@@ -194,10 +195,24 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
 
       const forged = await start();
       xaman.reject(forged.uuid);
-      r = await finish(forged, { cookie: cookieName + '=' + forged.challengeId + '.' + 'f'.repeat(64) });
+      const stale = cookieName + '=' + forged.challengeId + '.' + 'f'.repeat(64);
+      r = await finish(forged, { cookie: stale, headers: { 'x-verichar-csrf': '' } });
       assert.deepEqual([r.status, r.body.error], [400, 'invalid_request']);
-      assert.equal(cleared(r), false, 'an unverified cookie is not cleared');
-      r = await finish(forged);
+      assert.equal(cleared(r), false, 'no cookie is cleared without CSRF');
+      r = await finish(forged, { cookie: stale });
+      assert.deepEqual([r.status, r.body.error], [400, 'invalid_request']);
+      assert.equal(cleared(r), true, 'a stale cookie for this request is cleared');
+
+      const wrongWallet = await start();
+      xaman.sign(wrongWallet.uuid, xrpl.Wallet.generate());
+      r = await finish(wrongWallet);
+      assert.deepEqual([r.status, r.body.error], [400, 'signin_statement_invalid']);
+      assert.equal(cleared(r), true);
+
+      const invalid = await start();
+      xaman.sign(invalid.uuid, wallet, { memoText: 'different statement' });
+      r = await finish(invalid);
+      assert.deepEqual([r.status, r.body.error], [400, 'signin_statement_invalid']);
       assert.equal(cleared(r), true);
 
       const expired = await start();
@@ -230,6 +245,7 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
       assert.ok(r.cookies.some((c) => c.startsWith('vc_account_session=') && !c.includes('Max-Age=0')), 'session cookie kept');
       r = await finish(good);
       assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
+      assert.equal(cleared(r), true, 'replay clears the cookie');
       r = await finish(good, { noCookie: true });
       assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
 
@@ -239,6 +255,19 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
       assert.equal(r.status, ok, JSON.stringify(r.body));
     });
   }
+
+  it('the account page shows an existing restart message for invalid_request', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const vm = require('node:vm');
+    const root = path.join(__dirname, '..', '..');
+    const src = fs.readFileSync(path.join(root, 'assets', 'verichar-account.js'), 'utf8');
+    const code = src.slice(src.indexOf('  const ERRORS = {'), src.indexOf('  // Session token lives in an HttpOnly'));
+    const errText = vm.runInNewContext(code + '; errText;');
+    const text = 'That signing request is not valid here. Please start again.';
+    assert.equal(errText({ error: 'invalid_request' }, 400), text);
+    assert.ok(fs.readFileSync(path.join(root, 'web', 'charity.html'), 'utf8').includes(text));
+  });
 
   it('sign-in: over HTTPS the resume cookie uses the __Host- name', async () => {
     const wallet = xrpl.Wallet.generate();

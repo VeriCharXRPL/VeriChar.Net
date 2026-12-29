@@ -539,6 +539,78 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.deepEqual([r.status, r.body.error], [409, 'signature_request_used']);
   });
 
+  it('charity and vendor resume cookies clear on every terminal signature outcome', async () => {
+    walletToken = await walletSession();
+    let sequence = 700;
+    const send = async (url, body, { cookie, csrf = true, token } = {}) => {
+      const headers = { 'content-type': 'application/json' };
+      if (cookie) headers.cookie = cookie;
+      if (csrf) headers['x-verichar-csrf'] = '1';
+      if (token) headers.authorization = 'Bearer ' + token;
+      const res = await fetch(base + url, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual' });
+      return { status: res.status, body: await res.json(), cookies: res.headers.getSetCookie() };
+    };
+    for (const flow of ['vendor', 'charity']) {
+      const name = flow === 'vendor' ? 'vc_xaman_proof' : 'vc_xaman_charity_decision';
+      const clearsCookie = (r) => r.cookies.some((c) => c.startsWith(name + '=;') && c.includes('Max-Age=0'));
+      for (const outcome of ['declined', 'expired', 'wrong_wallet', 'invalid', 'stale', 'success']) {
+        clock += 60_000;
+        walletToken = await walletSession();
+        sequence += 1;
+        const { escrow } = await fundedGift(sequence);
+        let start;
+        if (flow === 'vendor') {
+          start = await send('/v1/deliveries/escrows/' + escrow.id + '/proofs',
+            { evidence: evidenceFor(escrow.id), deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) });
+        } else {
+          const proof = await provenProof(escrow.id);
+          start = await send('/v1/charity/deliveries/' + proof.id + '/decision', { decision: 'dispute', reason: 'wrong_items' }, { token: walletToken });
+        }
+        assert.equal(start.status, 201, JSON.stringify(start.body));
+        const set = start.cookies.find((c) => c.startsWith(name + '='));
+        assert.ok(set, JSON.stringify(start.cookies));
+        const cookie = set.split(';')[0];
+        const uuid = xaman.last().uuid;
+        const url = (flow === 'vendor' ? '/v1/deliveries/signatures/' : '/v1/charity/deliveries/signatures/') + start.body.requestId + '/finish';
+        const token = flow === 'charity' ? walletToken : undefined;
+        const label = flow + ' ' + outcome;
+        let r = await send(url, {}, { cookie, token });
+        assert.equal(r.status, 202, label + ' ' + JSON.stringify(r.body));
+        assert.equal(clearsCookie(r), false, label + ': pending keeps cookie');
+
+        const stale = name + '=' + start.body.requestId + '.' + 'f'.repeat(64);
+        r = await send(url, {}, { cookie, csrf: false, token });
+        assert.equal(r.status, 404, label);
+        assert.equal(clearsCookie(r), false, label + ': no CSRF');
+        if (outcome === 'stale') {
+          r = await send(url, {}, { cookie: stale, token });
+          assert.equal(r.status, 404, label);
+          assert.equal(clearsCookie(r), true, label);
+          const missing = '0b6f3c1e-6a7d-4c55-9d0e-2f1a3b4c5d6e';
+          const missingUrl = (flow === 'vendor' ? '/v1/deliveries/signatures/' : '/v1/charity/deliveries/signatures/') + missing + '/finish';
+          r = await send(missingUrl, {}, { cookie: name + '=' + missing + '.' + 'f'.repeat(64), token });
+          assert.equal(r.status, 404, label);
+          assert.equal(clearsCookie(r), true, label + ': missing request');
+          continue;
+        }
+        const signer = flow === 'vendor' ? vendor : charity;
+        if (outcome === 'declined') xaman.reject(uuid);
+        else if (outcome === 'expired') xaman.expire(uuid);
+        else if (outcome === 'wrong_wallet') xaman.sign(uuid, stranger);
+        else if (outcome === 'invalid') xaman.sign(uuid, signer, { memoText: 'different statement' });
+        else xaman.sign(uuid, signer);
+        r = await send(url, {}, { cookie, token });
+        if (outcome === 'success') assert.equal(r.status, 200, label + ' ' + JSON.stringify(r.body));
+        else assert.ok(r.status >= 400 && r.status < 500, label + ' ' + r.status + ' ' + JSON.stringify(r.body));
+        assert.equal(clearsCookie(r), true, label + ' ' + JSON.stringify(r));
+        r = await send(url, {}, { cookie, token });
+        if (outcome === 'wrong_wallet' || outcome === 'invalid') assert.ok(r.status >= 400 && r.status < 500, label + ': replay');
+        else assert.equal(r.status, 409, label + ': replay');
+        assert.equal(clearsCookie(r), true, label + ': replay clears');
+      }
+    }
+  });
+
   it('public link route returns 409 for an escrow whose CancelAfter has passed', async () => {
     const n = await publishNeed();
     for (const [sequence, delta] of [[431, -3600], [432, 0]]) {

@@ -29,6 +29,7 @@
     forbidden_field: 'Blocked: this page tried to send a secret field. Nothing was sent.',
     signin_statement_invalid: 'That signature does not match the wallet address. Sign the exact message shown with the same wallet.',
     challenge_expired: 'The sign-in request expired. Start again.',
+    invalid_request: 'That signing request is not valid here. Please start again.',
     passcode_incorrect: 'That passcode is not right.',
     passcode_locked: 'Too many wrong passcodes. Try again in 15 minutes.',
     passcode_too_short: 'Use at least 12 characters.',

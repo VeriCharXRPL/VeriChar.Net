@@ -955,6 +955,26 @@ describe(`donor API (${label})`, { skip }, () => {
       r = await finish(victim, { txHash: failedHash, requestSecret: victim.body.requestSecret });
       assert.deepEqual([r.status, r.body.error], [409, 'escrow_tx_failed']);
       assert.equal(await held(victim), true);
+      const matching = { status: 'failed', result: 'tecUNFUNDED', hash: failedHash, owner: donor.classicAddress,
+        destination: victim.tx.Destination, destinationTag: victim.tx.DestinationTag, condition: victim.tx.Condition,
+        needMemo: { needId: need.id } };
+      for (const change of [
+        { owner: stranger.classicAddress },
+        { destination: stranger.classicAddress },
+        { condition: otherKit.condition },
+        { destinationTag: victim.tx.DestinationTag + 1 },
+        { needMemo: { needId: '0b6f3c1e-6a7d-4c55-9d0e-2f1a3b4c5d6e' } },
+        { needMemo: { invalid: true } },
+      ]) {
+        ledger.inspectEscrowCreateTx = async () => ({ ...matching, ...change });
+        r = await finish(victim, { txHash: failedHash, requestSecret: victim.body.requestSecret });
+        assert.deepEqual([r.status, r.body.error], [409, 'escrow_tx_failed']);
+        assert.equal(await held(victim), true, JSON.stringify(change));
+      }
+      ledger.inspectEscrowCreateTx = async () => matching;
+      r = await finish(victim, { txHash: failedHash });
+      assert.deepEqual([r.status, r.body.error], [404, 'gift_not_found']);
+      assert.equal(await held(victim), true);
     } finally {
       delete ledger.inspectEscrowCreateTx;
     }
@@ -964,6 +984,22 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.deepEqual([r.status, r.body.error], [409, 'escrow_cancel_after_passed']);
     assert.equal(await held(victim), false);
     assert.equal(cleared(r), true);
+
+    // The donor's own failed transaction for this need releases the reservation.
+    const ownFailed = await start(need);
+    try {
+      ledger.inspectEscrowCreateTx = async (h) => ({
+        status: 'failed', result: 'tecUNFUNDED', hash: h, owner: donor.classicAddress,
+        destination: ownFailed.tx.Destination, destinationTag: ownFailed.tx.DestinationTag,
+        condition: ownFailed.tx.Condition, needMemo: { needId: need.id },
+      });
+      r = await finish(ownFailed, { txHash: failedHash }, { cookie: giftCookie(ownFailed), csrf: true });
+      assert.deepEqual([r.status, r.body.error], [409, 'escrow_tx_failed']);
+      assert.equal(await held(ownFailed), false);
+      assert.equal(cleared(r), true);
+    } finally {
+      delete ledger.inspectEscrowCreateTx;
+    }
 
     // Mobile: the body secret works without a cookie.
     const mobile = await start(need, { method: 'xaman', client: 'mobile' });
@@ -1029,6 +1065,58 @@ describe(`donor API (${label})`, { skip }, () => {
     await webFinish(saved.get('pending'), { attempts: 1 });
     assert.equal(saved.get('pending'), undefined);
     assert.equal(messages[messages.length - 1], 'declined');
+  });
+
+  it('release-key resume cookie stays while pending and clears on each terminal outcome', async () => {
+    walletToken = await newWalletSession();
+    const device = await kitLib.generateDeviceKeyPair();
+    const send = async (url, body, cookie, csrf = true) => {
+      const headers = { 'content-type': 'application/json' };
+      if (cookie) headers.cookie = cookie;
+      if (csrf) headers['x-verichar-csrf'] = '1';
+      const res = await fetch(base + url, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual' });
+      return { status: res.status, body: await res.json(), cookies: res.headers.getSetCookie() };
+    };
+    const clearsCookie = (r) => r.cookies.some((c) => c.startsWith('vc_xaman_release_key=;') && c.includes('Max-Age=0'));
+    for (const outcome of ['declined', 'expired', 'wrong_wallet', 'invalid', 'stale', 'success']) {
+      const need = await publishNeed({}, { keys: false });
+      const start = await send('/v1/custody/needs/' + need.id + '/release-keys',
+        { role: 'vendor', publicKeyJwk: device.publicKeyJwk, keyProtection: 'zk_vault', via: 'xaman' });
+      assert.equal(start.status, 201, JSON.stringify(start.body));
+      const set = start.cookies.find((c) => c.startsWith('vc_xaman_release_key='));
+      assert.ok(set, JSON.stringify(start.cookies));
+      const cookie = set.split(';')[0];
+      const url = '/v1/custody/release-key-requests/' + start.body.requestId + '/finish';
+      const uuid = xaman.last().uuid;
+      let r = await send(url, {}, cookie);
+      assert.equal(r.status, 202, outcome);
+      assert.equal(clearsCookie(r), false, outcome);
+
+      if (outcome === 'stale') {
+        const stale = 'vc_xaman_release_key=' + start.body.requestId + '.' + 'f'.repeat(64);
+        r = await send(url, {}, cookie, false);
+        assert.equal(r.status, 403);
+        assert.equal(clearsCookie(r), false);
+        r = await send(url, {}, stale);
+        assert.equal(r.status, 403);
+        assert.equal(clearsCookie(r), true);
+        continue;
+      }
+      if (outcome === 'declined') xaman.reject(uuid);
+      else if (outcome === 'expired') xaman.expire(uuid);
+      else if (outcome === 'wrong_wallet') xaman.sign(uuid, stranger);
+      else if (outcome === 'invalid') xaman.sign(uuid, vendor, { memoText: 'different statement' });
+      else xaman.sign(uuid, vendor);
+      r = await send(url, {}, cookie);
+      if (outcome === 'success') assert.equal(r.status, 201, JSON.stringify(r.body));
+      else assert.ok(r.status >= 400 && r.status < 500, outcome + ' ' + JSON.stringify(r));
+      assert.equal(clearsCookie(r), true, outcome + ' ' + JSON.stringify(r));
+      if (outcome === 'declined' || outcome === 'expired' || outcome === 'success') {
+        r = await send(url, {}, cookie);
+        assert.equal(r.status, 410, outcome + ': replay');
+        assert.equal(clearsCookie(r), true, outcome + ': replay clears');
+      }
+    }
   });
 
   it('answers only the methods each route supports', async () => {

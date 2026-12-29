@@ -9,6 +9,7 @@ function escrowBelongsToRequest(escrow, reqRecord, { checkOwner = true, original
   if (escrow.condition.toUpperCase() !== reqRecord.condition.toUpperCase()) return false;
   if (!reqRecord.destination || escrow.destination !== reqRecord.destination) return false;
   if (!Number.isInteger(escrow.destinationTag) || escrow.destinationTag !== Number(reqRecord.destinationTag)) return false;
+  if (escrow.needMemo && (escrow.needMemo.invalid || escrow.needMemo.needId !== reqRecord.needId)) return false;
   if (checkOwner) {
     if (!escrow.owner) return false;
     if (reqRecord.donorAccount && escrow.owner !== reqRecord.donorAccount) return false;

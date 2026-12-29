@@ -116,4 +116,75 @@ describe('charity Xaman sign-in resumes from the HttpOnly cookie', () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+  it('clears the charity sign-in cookie on declined, expired, invalid, unlinked and stale requests', async () => {
+    const apps = createFakeApplicationStore();
+    const xaman = createFakeXamanClient();
+    const wallet = xrpl.Wallet.generate();
+    let clock = Date.now();
+    const server = createApiServer({
+      tokenRecords: [], corsOrigins: ['https://verichar.net'], applicationStore: apps,
+      applicationDataKey: Buffer.alloc(32, 5).toString('hex'),
+      verifyApplication: async () => true,
+      walletProofNonces: createMemoryNonceStore(),
+      charityPortalStore: createMemoryCharityPortalStore({ resolveCharity: (id) => apps.getForReview(id) }),
+      rateLimiter: null,
+      railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: '[]' },
+      resolveCharity: (id) => apps.getForReview(id),
+      xamanClient: xaman, emailSender: null,
+      verifyEmailChallenge: async () => true,
+      portalUrl: 'https://verichar.net/charity',
+      now: () => clock,
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const send = async (url, body, cookie, csrf = true) => {
+      const headers = { 'content-type': 'application/json' };
+      if (cookie) headers.cookie = cookie;
+      if (csrf) headers['x-verichar-csrf'] = '1';
+      const res = await fetch(base + url, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual' });
+      return { status: res.status, body: await res.json(), cookies: res.headers.getSetCookie() };
+    };
+    const clearsCookie = (r) => r.cookies.some((c) => c.startsWith('vc_xaman_charity_signin=;') && c.includes('Max-Age=0'));
+    try {
+      for (const [outcome, status, error] of [
+        ['declined', 401, 'xaman_rejected'],
+        ['expired', 410, 'xaman_expired'],
+        ['late', 410, 'xaman_expired'],
+        ['invalid', 401, 'wallet_proof_failed'],
+        ['unlinked', 403, 'wallet_not_linked'],
+        ['stale', 404, 'xaman_request_not_found'],
+      ]) {
+        clock += 60_000;
+        const start = await send('/v1/charity/xaman/start', { ein: '123456789' });
+        assert.equal(start.status, 201, JSON.stringify(start.body));
+        const cookie = start.cookies.find((c) => c.startsWith('vc_xaman_charity_signin=')).split(';')[0];
+        const body = { requestId: start.body.requestId };
+        const finish = (c = cookie, csrf = true) => send('/v1/charity/xaman/finalize', body, c, csrf);
+        let r = await finish();
+        assert.equal(r.status, 202, outcome);
+        assert.equal(clearsCookie(r), false, outcome);
+        const uuid = xaman.last().uuid;
+        if (outcome === 'declined') xaman.reject(uuid);
+        else if (outcome === 'expired') xaman.expire(uuid);
+        else if (outcome === 'late') { xaman.sign(uuid, wallet); clock += 24 * 3600_000; }
+        else if (outcome === 'invalid') xaman.sign(uuid, wallet, { memoText: 'different statement' });
+        else if (outcome === 'unlinked') xaman.sign(uuid, wallet);
+        if (outcome === 'stale') {
+          r = await finish(cookie, false);
+          assert.equal(r.status, 404);
+          assert.equal(clearsCookie(r), false);
+          r = await finish('vc_xaman_charity_signin=' + start.body.requestId + '.' + 'f'.repeat(64));
+        } else r = await finish();
+        assert.deepEqual([r.status, r.body.error], [status, error], outcome + ' ' + JSON.stringify(r.body));
+        assert.equal(clearsCookie(r), true, outcome);
+        if (outcome !== 'stale') {
+          r = await finish();
+          assert.deepEqual([r.status, r.body.error], [409, 'xaman_request_used'], outcome + ': replay');
+          assert.equal(clearsCookie(r), true, outcome + ': replay');
+        }
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });

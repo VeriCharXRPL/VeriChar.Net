@@ -40,7 +40,7 @@
  */
 
 const { NETWORK } = require('./config');
-const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie } = require('./xamanResumeCookie');
+const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { xamanReturnUrl } = require('./mobileReturn');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
@@ -640,19 +640,22 @@ function createDeliveryRoutes({
    * SignIn) or manual (a raw statement signature). Sends the error answer itself and
    * returns null, or returns the signature object to store.
    */
-  async function resolveSignature(response, requestRecord, body, { resumedByCookie = false, request = null } = {}) {
+  async function resolveSignature(response, requestRecord, body, { resumedByCookie = false, request = null, kind = null, requestId = null } = {}) {
     const nowMs = now();
     const secretOk = resumedByCookie && body.requestSecret === undefined
       ? Boolean(requestRecord)
       : Boolean(requestRecord) && sameSecret(body.requestSecret, requestRecord.secretHash);
     if (!secretOk) {
+      if (request && kind && body.requestSecret === undefined) clearGoneXamanResumeCookie(request, response, kind, requestId);
       sendJson(response, 404, { error: 'signature_request_not_found' });
       return null;
     }
     const endResume = () => {
-      if (resumedByCookie && request) {
-        const kind = requestRecord.purpose === 'vendor_proof' ? 'vendorProof' : 'charityDecision';
-        clearXamanResumeCookie(request, response, kind, requestRecord.id);
+      if (request) {
+        const cookieKind = requestRecord.purpose === 'vendor_proof' ? 'vendorProof' : 'charityDecision';
+        if (resumedByCookie || verifyXamanResumeCookie(request, cookieKind, requestRecord.id, requestRecord.secretHash)) {
+          clearXamanResumeCookie(request, response, cookieKind, requestRecord.id);
+        }
       }
     };
     if (requestRecord.consumedAt) {
@@ -719,12 +722,18 @@ function createDeliveryRoutes({
     if (record && record.purpose !== 'vendor_proof') return sendJson(response, 404, { error: 'signature_request_not_found' });
     const resumedByCookie = body.requestSecret === undefined && Boolean(record)
       && readProofResumeCookie(request, requestId, record.secretHash);
-    const signature = await resolveSignature(response, record, body, { resumedByCookie, request });
+    const signature = await resolveSignature(response, record, body, { resumedByCookie, request, kind: 'vendorProof', requestId });
     if (!signature) return undefined;
     const nowMs = now();
-    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) return sendJson(response, 409, { error: 'signature_request_used' });
+    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) {
+      clearXamanResumeCookie(request, response, 'vendorProof', requestId);
+      return sendJson(response, 409, { error: 'signature_request_used' });
+    }
     const result = await deliveryStore.activateProof(record.proofId, signature, nowMs);
-    if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    if (result.conflict) {
+      clearXamanResumeCookie(request, response, 'vendorProof', requestId);
+      return sendJson(response, 409, { error: result.conflict });
+    }
     clearXamanResumeCookie(request, response, 'vendorProof', requestId);
     if (pushNotifier) await pushNotifier.notify({ eventType: 'charity_confirmation_requested', resourceId: result.id, role: 'charity', address: result.receiverAddress });
     return sendJson(response, 200, { network: NETWORK, proof: delivery.presentProof(result, { nowMs }) });
@@ -920,13 +929,15 @@ function createDeliveryRoutes({
     const decision = record && record.purpose === 'charity_confirm' ? 'confirm' : 'dispute';
     if (record && !charityAuth.requireVerified(ctx, response, { allowFlagged: decision === 'dispute' })) return undefined;
     if (record && decision === 'confirm' && !(await charityStepUp(request, response, record.signerAddress))) return undefined;
-    const signature = await resolveSignature(response, record, body, { resumedByCookie, request });
+    const signature = await resolveSignature(response, record, body, { resumedByCookie, request, kind: 'charityDecision', requestId });
+    const endDecision = () => clearXamanResumeCookie(request, response, 'charityDecision', requestId);
     if (!signature) return undefined;
     const loaded = await loadCharityProof(ctx, response, record.proofId);
     if (!loaded) return undefined;
     const { proof } = loaded;
     if (proof.status !== 'pending') {
       await deliveryStore.finishSignatureRequest(requestId, 'refused', now());
+      endDecision();
       return sendJson(response, 409, { error: 'proof_not_pending', status: proof.status });
     }
     const escrow = await deliveryStore.getEscrow(proof.escrowId);
@@ -946,6 +957,7 @@ function createDeliveryRoutes({
       }
       if (!facts) {
         await deliveryStore.finishSignatureRequest(requestId, 'refused', now());
+        endDecision();
         return sendJson(response, 409, { error: 'escrow_not_on_ledger' });
       }
       const trusted = new Set([...(vendorTrust.trustedReceivers || []), proof.receiverAddress]);
@@ -960,12 +972,13 @@ function createDeliveryRoutes({
       });
       if (!gate.release_authorized) {
         await deliveryStore.finishSignatureRequest(requestId, 'refused', now());
-        return sendJson(response, 409, { error: 'release_gate_refused', reason: gate.reason });
+        endDecision();
+      return sendJson(response, 409, { error: 'release_gate_refused', reason: gate.reason });
       }
       pkg = releasePackage(gate, escrow, proof, now());
     }
     const nowMs = now();
-    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) return sendJson(response, 409, { error: 'signature_request_used' });
+    if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) { endDecision(); return sendJson(response, 409, { error: 'signature_request_used' }); }
     const result = await deliveryStore.decideProof(proof.id, {
       decision,
       statement: record.statement,
@@ -974,7 +987,7 @@ function createDeliveryRoutes({
       disputeReason: record.disputeReason,
       releasePackage: pkg,
     }, nowMs);
-    if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+    if (result.conflict) { endDecision(); return sendJson(response, 409, { error: result.conflict }); }
     if (pushNotifier && escrow) {
       await pushNotifier.notify({ eventType: decision === 'confirm' ? 'vendor_delivery_confirmed' : 'vendor_delivery_disputed', resourceId: proof.id, role: 'vendor', address: escrow.destination });
     }

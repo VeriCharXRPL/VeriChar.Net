@@ -163,6 +163,8 @@ async function inspectEscrowCreateTx(client, txHash) {
     destinationTag: Number.isInteger(tx.DestinationTag) ? tx.DestinationTag : null,
     condition: typeof tx.Condition === 'string' ? tx.Condition.toUpperCase() : null,
   };
+  const needMemo = require('./needMemo').readNeedMemo(tx.Memos);
+  if (needMemo) details.needMemo = needMemo;
   if (meta.TransactionResult !== 'tesSUCCESS') {
     return { status: 'failed', result: String(meta.TransactionResult || 'unknown'), hash: shape.hash, ...details };
   }
@@ -177,7 +179,7 @@ async function inspectEscrowCreateTx(client, txHash) {
 async function readEscrowCreateTx(client, txHash) {
   const inspected = await inspectEscrowCreateTx(client, txHash);
   if (inspected.status !== 'ok') return null;
-  return { owner: inspected.owner, destination: inspected.destination, destinationTag: inspected.destinationTag, condition: inspected.condition, sequence: inspected.sequence, hash: inspected.hash };
+  return { owner: inspected.owner, destination: inspected.destination, destinationTag: inspected.destinationTag, condition: inspected.condition, ...(inspected.needMemo ? { needMemo: inspected.needMemo } : {}), sequence: inspected.sequence, hash: inspected.hash };
 }
 
 function txShape(result) {

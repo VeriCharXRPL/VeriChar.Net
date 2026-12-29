@@ -580,7 +580,8 @@ function createAccountSecurityRoutes({
       // Sign-in / reset: the proof must come from the HttpOnly resume cookie set when this
       // challenge started in this browser. Knowing the challenge id alone is never enough.
       resumedByCookie = verifyAccountResumeCookie(request, purpose, body.challengeId, rec.secretHash);
-      if (!resumedByCookie) { err(response, 'invalid_request'); return false; }
+      // A cookie for this request that does not verify cannot resume it.
+      if (!resumedByCookie) { endUnavailableAccountCookie(request, response, purpose, body.challengeId); err(response, 'invalid_request'); return false; }
     }
     if (body.requestSecret !== undefined || resumedByCookie) {
       const requestSecret = body.requestSecret;
@@ -590,7 +591,9 @@ function createAccountSecurityRoutes({
         if (!given || !timingSafeEqual(given, rec.secretHash)) { err(response, 'invalid_request_secret', 403); return false; }
       }
       const endResume = () => {
-        if (resumedByCookie) clearXamanResumeCookie(request, response, purpose, body.challengeId);
+        if (resumedByCookie || verifyAccountResumeCookie(request, purpose, body.challengeId, rec.secretHash)) {
+          clearXamanResumeCookie(request, response, purpose, body.challengeId);
+        }
       };
       let payload;
       try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { err(response, 'xaman_unavailable', 503); return false; }
@@ -671,7 +674,10 @@ function createAccountSecurityRoutes({
       return err(response, 'challenge_expired', 410);
     }
     if (!(await walletSigned(body, rec, response, request, 'signin'))) return;
-    if (!(await consumeChallenge(body.challengeId, 'signin'))) return err(response, 'challenge_expired', 410); // single use, even under concurrency
+    if (!(await consumeChallenge(body.challengeId, 'signin'))) {
+      endUnavailableAccountCookie(request, response, 'signin', body.challengeId);
+      return err(response, 'challenge_expired', 410); // single use, even under concurrency
+    }
     clearXamanResumeCookie(request, response, 'signin', body.challengeId);
     const nowMs = now();
     const account = await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
@@ -955,7 +961,10 @@ function createAccountSecurityRoutes({
       return err(response, 'challenge_expired', 410);
     }
     if (!(await walletSigned(body, rec, response, request, 'reset'))) return;
-    if (!(await consumeChallenge(body.challengeId, 'reset'))) return err(response, 'challenge_expired', 410);
+    if (!(await consumeChallenge(body.challengeId, 'reset'))) {
+      endUnavailableAccountCookie(request, response, 'reset', body.challengeId);
+      return err(response, 'challenge_expired', 410);
+    }
     clearXamanResumeCookie(request, response, 'reset', body.challengeId);
     const nowMs = now();
     const existing = await store.getAccount(rec.statement.role, rec.statement.address);

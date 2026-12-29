@@ -72,7 +72,7 @@ const { decryptPrivateData, encryptPrivateData, getApplicationDataKey, getPrevio
 const { normalizeEin } = require('./irsRegistry');
 const { createSlidingWindow } = require('./securityHeaders');
 const xaman = require('./xamanSignIn');
-const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie } = require('./xamanResumeCookie');
+const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const emailLogin = require('./emailLogin');
 const { createCharityAccountBridge, selectAccountToken, sendBridgeError } = require('./charityAccountBridge');
 
@@ -535,10 +535,13 @@ function createCharityPortalRoutes({
       ? Boolean(record) && verifyXamanResumeCookie(request, 'charitySignIn', requestId, record.secretHash)
       : Boolean(record) && sameHex(record.secretHash, sha256(requestSecret));
     if (!secretMatches) {
+      if (resumeByCookie) clearGoneXamanResumeCookie(request, response, 'charitySignIn', requestId);
       return sendJson(response, 404, { error: 'xaman_request_not_found' });
     }
     const endResume = () => {
-      if (resumeByCookie) clearXamanResumeCookie(request, response, 'charitySignIn', requestId);
+      if (resumeByCookie || verifyXamanResumeCookie(request, 'charitySignIn', requestId, record.secretHash)) {
+        clearXamanResumeCookie(request, response, 'charitySignIn', requestId);
+      }
     };
     if (record.consumedAt) { endResume(); return sendJson(response, 409, { error: 'xaman_request_used', outcome: record.outcome }); }
     const nowMs = now();
@@ -604,6 +607,7 @@ function createCharityPortalRoutes({
     try {
       consumed = await walletProofNonces.consume({ nonce: record.nonce, challengeHash: record.messageHash, nowMs });
     } catch {
+      endResume();
       console.error('Wallet-proof nonce check failed.');
       return sendJson(response, 503, { error: 'wallet_proof_unavailable' });
     }
