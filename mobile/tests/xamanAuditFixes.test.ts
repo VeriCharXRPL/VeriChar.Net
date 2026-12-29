@@ -81,10 +81,9 @@ test('Item 2: tryCancel checks payload status before closing (signed finishes; u
   }
 
   const permanent = make(new ApiError(409, 'wrong_wallet'));
-  assert.equal((await permanent.s.tryCancel()).state, 'deferred');
+  assert.deepEqual(await permanent.s.tryCancel(), { state: 'error', code: 'wrong_wallet', cleared: true });
   assert.equal(permanent.stored, null);
-  assert.equal(permanent.later.length, 1);
-  assert.equal(permanent.later[0]!.request.requestSecret, SECRET);
+  assert.deepEqual(permanent.later, []);
 
   const expired = make(new ApiError(410, 'signature_expired'));
   assert.equal((await expired.s.tryCancel()).state, 'expired');

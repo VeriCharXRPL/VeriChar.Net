@@ -8,6 +8,7 @@ import ts from 'typescript';
 import { ApiError } from '../src/api/client.ts';
 import * as sessionModule from '../src/auth/xamanSession.ts';
 import * as seedGuard from '../src/security/seedGuard.ts';
+import * as xamanRecords from '../src/auth/xamanRecords.ts';
 import type { Outcome, PendingRequest } from '../src/auth/xamanSession.ts';
 import { UUID_A, UUID_B } from './helpers.ts';
 
@@ -104,7 +105,7 @@ function mount(storage: Map<string, string>, answer: () => Promise<Any>, realRet
         setItemAsync: async (k: string, v: string) => { storage.set(k, v); },
         deleteItemAsync: async (k: string) => { storage.delete(k); },
       },
-      '../security/seedGuard.ts': seedGuard,
+      '../security/seedGuard.ts': seedGuard, '../auth/xamanRecords.ts': xamanRecords,
     });
     const mod = loadTsx('src/flows/signer.tsx', {
       react: hooksApi,
@@ -590,7 +591,7 @@ test('SecureStore keeps signer and VeriPro check-later requests separate and sig
       setItemAsync: async (k: string, v: string) => { data.set(k, v); },
       deleteItemAsync: async (k: string) => { data.delete(k); },
     },
-    '../security/seedGuard.ts': seedGuard,
+    '../security/seedGuard.ts': seedGuard, '../auth/xamanRecords.ts': xamanRecords,
   });
   let release!: (v: Any) => void;
   let active: PendingRequest | null = record();

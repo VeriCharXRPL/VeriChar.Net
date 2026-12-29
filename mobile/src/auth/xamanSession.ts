@@ -9,29 +9,13 @@
  */
 import { ApiError } from '../api/client.ts';
 import { assertSafeXamanSignUrl, parseXamanReturn, toNativeXamanSignUrl, type XamanKind } from './xaman.ts';
+import { createdAtOf, minimalActive, minimalDeferred, ownerKey, ownerOfRecord, storedOutcome, withoutSecret } from './xamanRecords.ts';
 
 export interface XamanOwner { accountId: string | null; role: string | null }
-export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string }; signUrl?: string; owner?: XamanOwner; savedAt?: number }
+export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string }; signUrl?: string; owner?: XamanOwner; savedAt?: number; createdAt?: number }
 export interface DeferredRequest { request: PendingRequest; attempts: number; accountId?: string | null; role?: string | null; savedAt?: number; recovered?: Omit<RecoveredSignature, 'request'> }
 export interface RecoveredSignature { request: PendingRequest; result: unknown; discarded?: 'rejected' | 'expired' | 'error'; reason?: string }
 
-function storedResult(result: unknown): unknown {
-  if (!result || typeof result !== 'object') return null;
-  const r = result as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  const account = r.account as { address?: unknown } | undefined;
-  if (typeof account?.address === 'string') out.account = { address: account.address };
-  const session = r.session as Record<string, unknown> | undefined;
-  if (session && typeof session === 'object') {
-    out.session = { token: session.token, expiresAt: session.expiresAt, address: session.address };
-  }
-  const member = r.member as Record<string, unknown> | undefined;
-  if (member && typeof member === 'object') out.member = member;
-  for (const key of ['alreadyUsed', 'state', 'code']) {
-    if (r[key] !== undefined) out[key] = r[key];
-  }
-  return out;
-}
 export type CancelOutcome = Outcome | { state: 'cancelled' } | { state: 'deferred'; requestId?: string };
 
 export type Outcome =
@@ -56,6 +40,7 @@ export interface XamanDeps {
   openUrl(url: string): Promise<void>;
   checkLater?: {
     load(): Promise<DeferredRequest[]>;
+    loadOther?(): Promise<DeferredRequest[]>;
     save(items: DeferredRequest[]): Promise<void>;
     onReset?(fn: () => void): void;
   };
@@ -83,6 +68,33 @@ function pastMaxAge(savedAt: number | undefined, time: number): boolean {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REJECTED = new Set(['xaman_rejected', 'signature_rejected', 'signature_declined', 'signature_invalid', 'wallet_proof_failed']);
 const EXPIRED = new Set(['signature_expired', 'signature_request_expired', 'xaman_expired', 'challenge_expired']);
+// Known server rejections that cannot succeed when the same signed request is checked again.
+const PERMANENT_REJECTIONS = new Set([
+  'wrong_wallet', 'wrong_account', 'wrong_network', 'grant_wrong_owner', 'donor_account_mismatch',
+  'signin_statement_invalid', 'invalid_signature', 'payload_mismatch', 'xaman_payload_mismatch',
+  'challenge_mismatch', 'invalid_request', 'invalid_request_secret', 'unknown_field',
+  'already_linked', 'address_unavailable', 'account_not_found', 'account_mismatch', 'different_account',
+  'charity_link_mismatch', 'wallet_not_linked', 'member_not_verified',
+  'escrow_tx_failed', 'not_escrow_create', 'escrow_cancel_after_passed', 'escrow_condition_mismatch',
+  'rollover_cancel_after_not_extended', 'escrow_not_found', 'escrow_not_on_ledger', 'escrow_already_linked',
+  'escrow_superseded_by_rollover', 'condition_already_used', 'gift_closed', 'gift_not_found',
+  'need_not_found', 'need_already_funded', 'release_gate_refused', 'proof_not_pending', 'proof_not_found',
+  'proof_not_awaiting_signature', 'gift_has_live_proof', 'gift_disputed', 'gift_not_linked',
+  'charity_half_already_set', 'xaman_request_not_found', 'signature_request_not_found',
+  'xaman_tx_hash_not_allowed', 'invalid_tx_hash', 'tx_hash_required', 'signature_required',
+]);
+
+export function isTerminalXamanOutcome(o: Outcome | CancelOutcome): boolean {
+  return o.state === 'done' || o.state === 'rejected' || o.state === 'expired' || (o.state === 'error' && o.cleared === true);
+}
+
+function permanentRejection(e: ApiError): boolean {
+  if (e.status < 400 || e.status >= 500 || [401, 408, 425, 429].includes(e.status)) return false;
+  if (e.isStepUpRequired) return false;
+  const body = e.body as { retryable?: unknown } | null;
+  if (body && typeof body === 'object' && body.retryable === true) return false;
+  return PERMANENT_REJECTIONS.has(e.code);
+}
 
 export function createXamanSession(deps: XamanDeps) {
   const now = deps.now ?? Date.now;
@@ -101,6 +113,27 @@ export function createXamanSession(deps: XamanDeps) {
   let cancelling: { promise: Promise<CancelOutcome>; force: () => void } | null = null;
 
   const inbox = new Map<string, DeferredRequest>();
+  // A newly issued sign-in can be delivered in this process only; it is never written to the Xaman queue.
+  const liveSignIns = new Map<string, unknown>();
+  function inboxEvent(item: DeferredRequest): RecoveredSignature {
+    const saved = item.recovered!;
+    const request = withoutSecret(item.request);
+    const id = request.requestId;
+    if (liveSignIns.has(id)) return { ...saved, request, result: liveSignIns.get(id) };
+    const result = saved.result;
+    if (result && typeof result === 'object' && typeof (result as { address?: unknown }).address === 'string') {
+      return { ...saved, request, result: { ...result, account: { address: (result as { address: string }).address } } };
+    }
+    return { ...saved, request };
+  }
+  function inboxRecord(item: DeferredRequest, event: Omit<RecoveredSignature, 'request'>, o: Outcome): DeferredRequest {
+    const clean = minimalDeferred({ ...item, recovered: storedOutcome(event) });
+    if (o.state === 'done' && item.request.ctx?.screen === 'veripro-signin' && o.result && typeof o.result === 'object') {
+      const r = o.result as { session?: unknown; member?: unknown };
+      if (r.session && r.member) liveSignIns.set(item.request.requestId, o.result);
+    }
+    return clean;
+  }
   const offered = new Set<string>();
   const forgotten = new Set<string>();
   let generation = 0;
@@ -109,6 +142,7 @@ export function createXamanSession(deps: XamanDeps) {
     for (const id of [...quiet.keys(), ...inbox.keys(), ...inflight.keys()]) forgotten.add(id);
     quiet.clear();
     inbox.clear();
+    liveSignIns.clear();
     offered.clear();
     foregroundHeld.clear();
     settled.clear();
@@ -128,8 +162,9 @@ export function createXamanSession(deps: XamanDeps) {
         if (!deps.checkLater) return;
         const items = await deps.checkLater.load();
         if (g !== generation) return;
-        for (const item of items) {
-          if (!item?.request?.requestId) continue;
+        for (const original of items) {
+          if (!original?.request?.requestId) continue;
+          const item = minimalDeferred(original);
           if (item.recovered) {
             if (!inbox.has(item.request.requestId)) inbox.set(item.request.requestId, item);
             moved.add(item.request.requestId);
@@ -170,8 +205,9 @@ export function createXamanSession(deps: XamanDeps) {
         if (g !== generation) return;
         const recovered = inbox.get(id);
         if (recovered) {
+          const createdAt = createdAtOf(recovered);
           recovered.savedAt = now();
-          recovered.request = { ...recovered.request, savedAt: recovered.savedAt };
+          recovered.request = { ...recovered.request, savedAt: recovered.savedAt, ...(createdAt !== undefined ? { createdAt } : {}) };
           try { await persistLater(); } catch { /* retry later */ }
           if (g !== generation) return;
           continue;
@@ -180,6 +216,7 @@ export function createXamanSession(deps: XamanDeps) {
       }
       quiet.delete(id);
       inbox.delete(id);
+      liveSignIns.delete(id);
       offered.delete(id);
       dropped.add(id);
       try { await persistLater(); } catch { /* retry on the next check */ }
@@ -223,7 +260,7 @@ export function createXamanSession(deps: XamanDeps) {
     for (const [id, item] of inbox) {
       if (matchesOwner(item, owner) && !offered.has(id)) {
         offered.add(id);
-        emitRecovered({ ...item.recovered!, request: item.request });
+        emitRecovered(inboxEvent(item));
       }
     }
     return true;
@@ -236,7 +273,7 @@ export function createXamanSession(deps: XamanDeps) {
       // Never overwrite saved quiet requests if reading them initially failed.
       await ensureLater();
       if (g !== generation) return;
-      await deps.checkLater.save([...quiet.values(), ...inbox.values()]);
+      await deps.checkLater.save([...quiet.values(), ...inbox.values()].map(minimalDeferred));
     });
     writes = write;
     return write;
@@ -274,19 +311,19 @@ export function createXamanSession(deps: XamanDeps) {
     }
   }
 
-  const terminalQuiet = (o: Outcome): boolean =>
-    o.state === 'done' || o.state === 'rejected' || o.state === 'expired';
+  const terminalQuiet = (o: Outcome): boolean => isTerminalXamanOutcome(o);
 
   function emitRecovered(e: RecoveredSignature): void {
     notify(e);
   }
 
   function terminalEvent(request: PendingRequest, o: Outcome): RecoveredSignature {
-    if (o.state === 'done') return { request, result: o.result };
+    const safe = withoutSecret(request);
+    if (o.state === 'done') return { request: safe, result: o.result };
     if (o.state === 'rejected' || o.state === 'expired') {
-      return { request, result: o, discarded: o.state, reason: o.code };
+      return { request: safe, result: o, discarded: o.state, reason: o.code };
     }
-    return { request, result: o, discarded: 'error', reason: o.state === 'error' ? o.code : o.state };
+    return { request: safe, result: o, discarded: 'error', reason: o.state === 'error' ? o.code : o.state };
   }
 
   async function settleQuiet(id: string, o: Outcome): Promise<void> {
@@ -298,7 +335,7 @@ export function createXamanSession(deps: XamanDeps) {
     quiet.delete(id);
     dropped.add(id);
     recoveredAt.set(id, item.savedAt ?? 0);
-    inbox.set(id, { ...item, request: { ...item.request, requestSecret: '' }, recovered: { ...savedEvent, result: storedResult(savedEvent.result) } });
+    inbox.set(id, inboxRecord(item, savedEvent, o));
     try {
       await persistLater();
       if (g !== generation) return;
@@ -315,7 +352,8 @@ export function createXamanSession(deps: XamanDeps) {
     if (g !== generation) return;
     if (matchesOwner(item, owner)) {
       offered.add(id);
-      notify(event);
+      const stored = inbox.get(id);
+      if (stored) notify(inboxEvent(stored));
     }
     await clearActive(id);
     if (g !== generation) return;
@@ -348,8 +386,34 @@ export function createXamanSession(deps: XamanDeps) {
       }
       if (g !== generation) throw new ApiError(503, 'xaman_busy');
     }
-    if (quiet.size >= CHECK_LATER_MAX_ENTRIES) throw new ApiError(503, 'xaman_busy');
-    let saved: PendingRequest = { ...rec, savedAt: rec.savedAt ?? now() };
+    const capacityOwner = deps.identity ? await refreshOwner() : undefined;
+    if (g !== generation) throw new ApiError(503, 'xaman_busy');
+    const capacity = async (owner: XamanOwner | undefined): Promise<number> => {
+      let other: DeferredRequest[] = [];
+      try {
+        if (deps.checkLater) {
+          await ensureLater();
+          if (deps.checkLater.loadOther) other = await deps.checkLater.loadOther();
+        }
+      } catch { throw new ApiError(503, 'xaman_busy'); }
+      const ids = new Set<string>();
+      for (const item of [...quiet.values(), ...inbox.values(), ...other]) {
+        if (!item?.request?.requestId) continue;
+        if (!deps.identity || matchesOwner(item, owner)
+            || (!owner && ownerKey(ownerOfRecord(item)) === ownerKey({ accountId: null, role: null }))) {
+          ids.add(item.request.requestId);
+        }
+      }
+      return ids.size;
+    };
+    if (await capacity(capacityOwner) >= CHECK_LATER_MAX_ENTRIES) throw new ApiError(503, 'xaman_busy');
+    if (g !== generation) throw new ApiError(503, 'xaman_busy');
+    let createdAt = now();
+    for (const item of [...quiet.values(), ...inbox.values()]) {
+      const at = createdAtOf(item);
+      if (at !== undefined && at >= createdAt) createdAt = at + 1;
+    }
+    let saved: PendingRequest = { ...rec, savedAt: rec.savedAt ?? now(), createdAt };
     if (deps.identity) {
       const owner = await refreshOwner();
       if (g !== generation) throw new ApiError(503, 'xaman_busy');
@@ -357,12 +421,26 @@ export function createXamanSession(deps: XamanDeps) {
     }
     const previous = await deps.load();
     if (g !== generation) throw new ApiError(503, 'xaman_busy');
+    if (previous) {
+      const at = previous.createdAt ?? previous.savedAt;
+      if (typeof at === 'number' && Number.isFinite(at) && at >= createdAt) {
+        createdAt = at + 1;
+        saved = { ...saved, createdAt };
+      }
+    }
     if (previous && previous.requestId !== rec.requestId && !quiet.has(previous.requestId)
         && !inbox.has(previous.requestId) && !forgotten.has(previous.requestId)) {
       const known = settled.get(previous.requestId);
       if (!known || !terminalQuiet(known)) {
         const owner = previous.owner ?? (deps.identity ? await refreshOwner() : undefined);
         if (g !== generation) throw new ApiError(503, 'xaman_busy');
+        const previousOwnerMatches = !deps.identity || (!!owner && !!capacityOwner && ownerKey(owner) === ownerKey(capacityOwner));
+        const previousCount = await capacity(owner);
+        if (g !== generation) throw new ApiError(503, 'xaman_busy');
+        // Moving the previous request must not exceed the limit, and the new request needs room for its own result.
+        if (previousCount >= CHECK_LATER_MAX_ENTRIES || (previousOwnerMatches && previousCount + 1 >= CHECK_LATER_MAX_ENTRIES)) {
+          throw new ApiError(503, 'xaman_busy');
+        }
         quiet.set(previous.requestId, {
           request: { ...previous },
           attempts: 0,
@@ -382,6 +460,8 @@ export function createXamanSession(deps: XamanDeps) {
         if (g !== generation) throw new ApiError(503, 'xaman_busy');
       }
     }
+    if (await capacity(capacityOwner) >= CHECK_LATER_MAX_ENTRIES) throw new ApiError(503, 'xaman_busy');
+    if (g !== generation) throw new ApiError(503, 'xaman_busy');
     settled.delete(rec.requestId);
     moved.delete(rec.requestId);
     forgotten.delete(rec.requestId);
@@ -389,7 +469,7 @@ export function createXamanSession(deps: XamanDeps) {
     lastErrors.delete(rec.requestId);
     quietOutcomes.delete(rec.requestId);
     latestRequest = rec.requestId;
-    await deps.save(saved);
+    await deps.save(minimalActive(saved));
     if (g !== generation) { await clearActive(rec.requestId); throw new ApiError(503, 'xaman_busy'); }
     await openXamanUrl(signUrl);
   }
@@ -418,8 +498,9 @@ export function createXamanSession(deps: XamanDeps) {
       if (e.isStepUpRequired) return { state: 'step_up' }; // keep the record: retry the SAME finish after step-up
       if (e.status === 202) return { state: 'pending' };
       if (e.code === 'signature_request_used' || e.code === 'xaman_request_used') { await clearResolved(rec); return { state: 'done', result: { alreadyUsed: true } }; }
-      // 401 is a missing or ended VeriChar session, not a Xaman decline. Keep the request.
-      if (e.status === 401) return { state: 'error', code: e.code };
+      // Other 401 responses mean a missing or ended VeriChar session. Keep the request.
+      // Xaman itself reports a declined or invalid signature with specific 401 codes.
+      if (e.status === 401 && e.code !== 'xaman_rejected' && e.code !== 'wallet_proof_failed') return { state: 'error', code: e.code };
       if (REJECTED.has(e.code)) {
         // A phone return can land before Xaman's signed result is readable. Ask again
         // before calling it cancelled. Only a repeated decline is reported as cancelled.
@@ -438,6 +519,7 @@ export function createXamanSession(deps: XamanDeps) {
               if (REJECTED.has(retryErr.code)) continue;
               if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await clearResolved(rec); return { state: 'expired', code: retryErr.code }; }
               if (retryErr.status === 401) return { state: 'error', code: retryErr.code };
+              if (permanentRejection(retryErr)) { await clearResolved(rec); return { state: 'error', code: retryErr.code, cleared: true }; }
               return { state: 'error', code: retryErr.code };
             }
           }
@@ -447,7 +529,8 @@ export function createXamanSession(deps: XamanDeps) {
       }
       if (EXPIRED.has(e.code) || e.status === 410) { await clearResolved(rec); return { state: 'expired', code: e.code }; }
       if (e.status === 429 || e.code === 'xaman_unavailable') return { state: 'busy', code: e.code };
-      // Only done, rejected, or expired server results end a saved request.
+      if (permanentRejection(e)) { await clearResolved(rec); return { state: 'error', code: e.code, cleared: true }; }
+      // Unresolved or unknown results keep the saved request.
       return { state: 'error', code: e.code };
     }
   }
@@ -507,7 +590,7 @@ export function createXamanSession(deps: XamanDeps) {
         quiet.delete(key);
         return { state: 'none' };
       }
-      if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') settled.set(key, o);
+      if (terminalQuiet(o)) settled.set(key, o);
       if (o.state === 'error' && o.cleared) lastErrors.set(key, o);
       if (deps.persistActiveResults && deps.checkLater && terminalQuiet(o)
           && !quiet.has(key) && !moved.has(key) && !dropped.has(key)) {
@@ -522,7 +605,7 @@ export function createXamanSession(deps: XamanDeps) {
           if (owner) { item.accountId = owner.accountId; item.role = owner.role; item.request.owner = { ...owner }; }
         }
         const { request, ...event } = terminalEvent(item.request, o);
-        inbox.set(key, { ...item, request: { ...request, requestSecret: '' }, recovered: { ...event, result: storedResult(event.result) } });
+        inbox.set(key, inboxRecord(item, event, o));
         foregroundHeld.add(key);
         offered.add(key);
         try {
@@ -544,7 +627,8 @@ export function createXamanSession(deps: XamanDeps) {
           quiet.delete(key);
           dropped.add(key);
           foregroundHeld.delete(key);
-          notify(terminalEvent(item.request, o));
+          const stored = inbox.get(key);
+          if (stored) notify(inboxEvent(stored));
           return { state: 'none' };
         }
         return o;
@@ -558,7 +642,7 @@ export function createXamanSession(deps: XamanDeps) {
           // Preserve a terminal result for its original owner, hidden from other accounts.
           if (terminalQuiet(o)) {
             const { request, ...saved } = terminalEvent(item.request, o);
-            inbox.set(key, { ...item, request: { ...request, requestSecret: '' }, recovered: { ...saved, result: storedResult(saved.result) } });
+            inbox.set(key, inboxRecord(item, saved, o));
             quiet.delete(key);
             dropped.add(key);
             try { await persistLater(); } catch {
@@ -580,7 +664,7 @@ export function createXamanSession(deps: XamanDeps) {
         // Finished while the request was being moved; deliver a late signature.
         if (o.state === 'done' && !deliveredMoved.has(key)) {
           deliveredMoved.add(key);
-          notify({ request: rec, result: o.result });
+          notify({ request: withoutSecret(rec), result: o.result });
         }
         return { state: 'none' };
       }
@@ -714,6 +798,12 @@ export function createXamanSession(deps: XamanDeps) {
       }
 
 
+      if (inbox.has(id)) {
+        await persistLater();
+        if (g !== generation) return { state: 'none' };
+        await clearActive(id);
+        return g === generation ? { state: 'deferred', requestId: id } : { state: 'none' };
+      }
       // Mark it before any await so a response arriving now is delivered as a recovered signature.
       quiet.set(id, makeDeferred(request, owner ?? request.owner));
       moved.add(id);
@@ -777,7 +867,7 @@ export function createXamanSession(deps: XamanDeps) {
       if (g !== generation) return;
       return;
     }
-    if (!quiet.has(rec.requestId)) quiet.set(rec.requestId, makeDeferred(rec, owner ?? rec.owner));
+    if (!quiet.has(rec.requestId) && !inbox.has(rec.requestId)) quiet.set(rec.requestId, makeDeferred(rec, owner ?? rec.owner));
     moved.add(rec.requestId);
     await boundLater();
     if (g !== generation) return;
@@ -878,11 +968,21 @@ export function createXamanSession(deps: XamanDeps) {
   async function canRecover(id: string): Promise<boolean> {
     const g = generation;
     if (forgotten.has(id) || (latestRequest !== null && latestRequest !== id)) return false;
+    await ensureLater();
+    if (g !== generation) return false;
     const active = await deps.load();
     if (g !== generation) return false;
-    if (active && active.requestId !== id) return false;
-    const at = recoveredAt.get(id) ?? 0;
-    if ([...quiet.values()].some((other) => other.request.requestId !== id && (other.savedAt ?? 0) >= at)) return false;
+    const current = inbox.get(id) ?? quiet.get(id);
+    const at = (current ? createdAtOf(current) : undefined) ?? recoveredAt.get(id) ?? 0;
+    if (active && active.requestId !== id) {
+      const activeAt = active.createdAt ?? active.savedAt;
+      if (typeof activeAt !== 'number' || !Number.isFinite(activeAt) || activeAt >= at) return false;
+    }
+    for (const other of [...quiet.values(), ...inbox.values()]) {
+      if (other.request.requestId === id) continue;
+      const otherAt = createdAtOf(other);
+      if (otherAt !== undefined && otherAt > at) return false;
+    }
     return true;
   }
 
@@ -920,6 +1020,7 @@ export function createXamanSession(deps: XamanDeps) {
       if (g === generation && !inbox.has(id)) inbox.set(id, item);
       throw e;
     }
+    if (!inbox.has(id)) liveSignIns.delete(id);
   }
 
   async function acknowledgeDeliveredOutcome(o: Outcome): Promise<void> {
@@ -941,6 +1042,7 @@ export function createXamanSession(deps: XamanDeps) {
       if (g === generation && !inbox.has(id)) inbox.set(id, item);
       throw e;
     }
+    if (!inbox.has(id)) liveSignIns.delete(id);
   }
 
   /** Re-offer saved results after unlocking, signing in, or changing the visible screen. */
@@ -953,7 +1055,7 @@ export function createXamanSession(deps: XamanDeps) {
     for (const [id, item] of inbox) {
       if (matchesOwner(item, owner) && !offered.has(id)) {
         offered.add(id);
-        notify({ ...item.recovered!, request: item.request });
+        notify(inboxEvent(item));
       }
     }
   }
@@ -975,7 +1077,15 @@ export function createXamanSession(deps: XamanDeps) {
     undelivered.length = 0;
   }
 
-  return { start, resolvePending, reopen, tryCancel, cancel, secondsLeft, load, checkLater, onRecovered, canRecover, isSupersededOutcome, acknowledge, acknowledgeOutcome, acknowledgeDelivered, acknowledgeDeliveredOutcome, releaseOutcome, replayRecovered, isRecoveredVisible, suspendRecovered };
+  /** Keep every account's saved requests while hiding them from a different signed-in account. */
+  function switchIdentity(): void {
+    foregroundHeld.clear();
+    offered.clear();
+    undelivered.length = 0;
+    latestRequest = null;
+  }
+
+  return { start, resolvePending, reopen, tryCancel, cancel, secondsLeft, load, checkLater, onRecovered, canRecover, isSupersededOutcome, acknowledge, acknowledgeOutcome, acknowledgeDelivered, acknowledgeDeliveredOutcome, releaseOutcome, replayRecovered, isRecoveredVisible, suspendRecovered, switchIdentity };
 }
 export type XamanSession = ReturnType<typeof createXamanSession>;
 

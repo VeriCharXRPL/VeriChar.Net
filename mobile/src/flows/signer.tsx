@@ -8,12 +8,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import { AppLockedContext } from '../screens/LockScreen.tsx';
 import type { ApiClient } from '../api/client.ts';
-import { createXamanSession, outcomeCopy, CHECK_LATER_MAX_ENTRIES, type Outcome, type PendingRequest, type RecoveredSignature, type XamanOwner } from '../auth/xamanSession.ts';
+import { createXamanSession, isTerminalXamanOutcome, outcomeCopy, CHECK_LATER_MAX_ENTRIES, type Outcome, type PendingRequest, type RecoveredSignature, type XamanOwner } from '../auth/xamanSession.ts';
 import { useXamanReturn } from '../auth/useXamanReturn.ts';
 import type { XamanKind } from '../auth/xaman.ts';
 import { XamanSheet } from '../sheets/XamanSheet.tsx';
 import { StepUpSheet } from '../sheets/StepUpSheet.tsx';
-import { clearXamanPending, deleteItem, loadItem, loadXamanCheckLater, migrateXamanPending, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
+import { clearXamanPending, deleteItem, loadItem, loadOtherXamanCheckLater, loadXamanCheckLater, migrateXamanPending, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { openUrl } from '../platform/device.ts';
 import type { createHardwareSlot } from '../crypto/hardwareSlot.ts';
 
@@ -39,19 +39,22 @@ export function useXamanRecovered(handler: (e: RecoveredSignature) => boolean | 
 }
 
 export function recoveredLink(e: RecoveredSignature): string | null {
-  const out = e.result as { account?: { address?: string | null } } | null;
-  return !e.discarded && typeof out?.account?.address === 'string' ? out.account.address : null;
+  const out = e.result as { address?: string | null; account?: { address?: string | null } } | null;
+  if (e.discarded) return null;
+  if (typeof out?.address === 'string') return out.address;
+  return typeof out?.account?.address === 'string' ? out.account.address : null;
 }
 
-export function SignerProvider({ api, accountId, hardware, children, role = null, identityReady = true, loadIdentity, isAuthenticated }: {
+export function SignerProvider({ api, accountId, hardware, children, role = null, identityReady = true, loadIdentity, isAuthenticated, recoverSession }: {
   api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; children: ReactNode;
   role?: string | null; identityReady?: boolean; loadIdentity?: () => Promise<XamanOwner | undefined>;
   isAuthenticated?: () => boolean;
+  recoverSession?: { isAuthenticated(): boolean; onSignInRequired(): void };
 }) {
   const pendingRef = useRef<PendingRequest | null>(null);
   const cancellingRef = useRef(false);
-  const identityRef = useRef({ accountId, role, identityReady, loadIdentity, isAuthenticated });
-  identityRef.current = { accountId, role, identityReady, loadIdentity, isAuthenticated };
+  const identityRef = useRef({ accountId, role, identityReady, loadIdentity, isAuthenticated, recoverSession, api });
+  identityRef.current = { accountId, role, identityReady, loadIdentity, isAuthenticated, recoverSession, api };
   const recoveredQueue = useRef<RecoveredSignature[]>([]);
   const recoveryStepUp = useRef<(rec: PendingRequest) => Promise<boolean>>(async () => false);
   const recoveryCanPrompt = useRef<() => boolean>(() => true);
@@ -88,6 +91,7 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
     },
     checkLater: {
       load: () => loadXamanCheckLater(),
+      loadOther: () => loadOtherXamanCheckLater(),
       save: (items) => saveXamanCheckLater(items),
       onReset: (fn) => {
         onXamanCheckLaterReset(() => {
@@ -137,7 +141,7 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
 
   const onOutcome = useCallback(async (o: Outcome) => {
     const currentWaiter = waiter.current;
-    const terminal = o.state === 'done' || o.state === 'rejected' || o.state === 'expired';
+    const terminal = isTerminalXamanOutcome(o);
     if (terminal) {
       if (!currentWaiter || session.isSupersededOutcome(o)) {
         await session.releaseOutcome(o);
@@ -215,10 +219,54 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
             try { visible = await currentSession.isRecoveredVisible(e.request.requestId); } catch { visible = false; }
             if (epoch !== deliveryEpoch.current) break;
             if (visible && !lockedRef.current) {
+              let delivered = e;
+              let verified = false;
               for (const handler of [...screenHandlers.current]) {
                 if (epoch !== deliveryEpoch.current) break;
                 try {
-                  if ((await handler(e)) === true) { handled = true; break; }
+                  const recovery = identityRef.current.recoverSession;
+                  if (recovery && !verified) {
+                    try {
+                      if (!recovery.isAuthenticated()) { recovery.onSignInRequired(); break; }
+                      const current = identityRef.current;
+                      const fresh = await current.api.getSession();
+                      if (epoch !== deliveryEpoch.current) break;
+                      if (!recovery.isAuthenticated()) { recovery.onSignInRequired(); break; }
+                      const identity = await currentSession.isRecoveredVisible(e.request.requestId);
+                      if (epoch !== deliveryEpoch.current) break;
+                      const expected = identityRef.current;
+                      const expectedOwner = expected.loadIdentity
+                        ? await expected.loadIdentity()
+                        : { accountId: expected.accountId, role: expected.role };
+                      if (epoch !== deliveryEpoch.current) break;
+                      if (!identity || !fresh?.account || !expectedOwner
+                          || fresh.account.id !== expectedOwner.accountId
+                          || (!expected.loadIdentity && fresh.account.role !== expectedOwner.role)) break;
+                      if (!e.discarded && (e.request.kind === 'link' || e.request.kind === 'account' || e.request.kind === 'portal')) {
+                        const saved = e.result && typeof e.result === 'object' ? e.result as Record<string, unknown> : {};
+                        const address = fresh.account.address;
+                        if (typeof saved.address === 'string' || saved.account || e.request.kind !== 'link') {
+                          const { account: _account, address: _address, ...rest } = saved;
+                          delivered = {
+                            ...e,
+                            result: {
+                              ...rest,
+                              ...(typeof address === 'string' ? { address, account: { address } } : {}),
+                            },
+                          };
+                        }
+                      }
+                    } catch (err) {
+                      if (epoch === deliveryEpoch.current && err && typeof err === 'object' && (err as { status?: number }).status === 401) {
+                        recovery.onSignInRequired();
+                      }
+                      // Keep the saved result until the current session can be read from the server.
+                      break;
+                    }
+                    if (lockedRef.current) break;
+                    verified = true;
+                  }
+                  if ((await handler(delivered)) === true) { handled = true; break; }
                 } catch {
                   // Keep the saved result and retry on the next screen mount, sign-in, or foreground.
                   break;
@@ -293,10 +341,14 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
     if (roleChanged || switchedAccount) {
       deliveryEpoch.current++;
       recoveredQueue.current = [];
-      void deleteItem('vc.xamanCheckLater').catch(() => undefined);
-      void deleteItem('vc.xamanPending').catch(() => undefined);
+      // Records remain bound to their original account and role until explicit sign-out, deletion, or the age limit.
+      session.switchIdentity();
+      const w = waiter.current;
       waiter.current = null;
       setSheet(null); setStatus(null);
+      w?.({ state: 'deferred' });
+      void session.checkLater().catch(() => undefined);
+      void session.replayRecovered().catch(() => undefined);
     } else {
       // Session expiry hides saved results; the same account can receive them after signing in again.
       deliveryEpoch.current++;

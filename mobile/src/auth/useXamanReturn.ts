@@ -8,7 +8,7 @@
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import * as Linking from 'expo-linking';
-import { POLL_BACKOFF_MS, POLL_WINDOW_MS, type Outcome, type XamanSession } from './xamanSession.ts';
+import { POLL_BACKOFF_MS, POLL_WINDOW_MS, isTerminalXamanOutcome, type Outcome, type XamanSession } from './xamanSession.ts';
 
 export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) => void, enabled: boolean, locked = false): void {
   const cb = useRef(onOutcome);
@@ -40,7 +40,7 @@ export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) =>
           if (disposed) return;
           if (isLocked.current) {
             stopPoll();
-            if (p.state === 'done' || p.state === 'rejected' || p.state === 'expired') finished = p;
+            if (isTerminalXamanOutcome(p)) finished = p;
             else deferred = deferred ?? { reason: 'appstate' };
             return;
           }
@@ -60,7 +60,7 @@ export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) =>
       const o = await session.resolvePending(reason, url);
       if (disposed || o.state === 'none') return;
       if (isLocked.current) {
-        if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') {
+        if (isTerminalXamanOutcome(o)) {
           // The request finished as the app locked. Deliver its result only after unlocking.
           finished = o;
         } else deferred = { reason: 'appstate' };

@@ -109,9 +109,7 @@ function CompanionApp() {
   const locked = lockState.phase === 'starting' || lockState.phase === 'locked';
 
   const persistProfile = async (next: RememberedProfile) => {
-    const changedRole = next.role !== role;
-    const changedAccount = !!accountId && !!next.accountId && accountId !== next.accountId;
-    if (changedRole || changedAccount) void clearAllXamanRequests().catch(() => undefined);
+    // Explicit role changes clear signing requests in selectRole. Signing in retains other accounts' hidden requests.
     setProfile(next);
     setRole(next.role);
     if (next.accountId) setAccountId(next.accountId);
@@ -351,7 +349,7 @@ function CompanionApp() {
     <SafeAreaView style={[st.root, (!fontsLoaded || !boot?.ok || route.at === 'signin' || locked || appLock.isBlocked()) && st.entryRoot]} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <AppLockedContext.Provider value={locked}>
-        <SignerProvider api={api} accountId={accountId} role={role} identityReady={!!boot} isAuthenticated={() => !!sessions.account()} hardware={bioOk ? hardware : null}>
+        <SignerProvider api={api} accountId={accountId} role={role} identityReady={!!boot} isAuthenticated={() => !!sessions.account()} recoverSession={{ isAuthenticated: () => !!sessions.account(), onSignInRequired: () => { void lockActions.current?.expired(); } }} hardware={bioOk ? hardware : null}>
           {/* Keep the same container while locked so an open workspace retains photos, files, and location. */}
           <View
             style={st.root}

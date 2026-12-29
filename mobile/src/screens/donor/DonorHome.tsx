@@ -12,6 +12,7 @@ import Kit from '../../crypto/shared/releaseKit.js';
 type ReleaseKitMaker = { createVerifiedReleaseKit(input: { need: Record<string, unknown>; keys: Record<string, unknown>; network: string; requirePostQuantum?: boolean }): Promise<{ condition: string; sealedEnvelope: unknown; oracleShares: unknown }> };
 const ReleaseKit = Kit as unknown as ReleaseKitMaker;
 import { recoveredLink, useSigner, useXamanRecovered } from '../../flows/signer.tsx';
+import { codeOf, say } from '../../ui/copy.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { Body, Button, Note, Row, Title, Workspace } from '../../ui/kit.tsx';
 import { toggleReveal } from '../../ui/money.ts';
@@ -22,6 +23,7 @@ const STATUS: Record<string, string> = { funded: 'Locked for the vendor', releas
 
 function message(e: unknown): string {
   const code = e instanceof ApiError ? e.code : '';
+  if (codeOf(e) === 'xaman_busy') return say(e);
   if (code === 'screening_stale') return 'Giving is paused while screening is refreshed. Please try again later.';
   if (code === 'mainnet_closed' || code === 'network_not_allowed') return 'Giving is open on Testnet only right now.';
   if (code === 'step_up_required') return 'Confirm your passcode, then try again.';
@@ -184,6 +186,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
       if (done.state === 'done') { setNote('Your gift is locked.'); setNoteKind('ok'); setChosen(null); await loadNeeds(); await loadGifts(linked); }
       else if (done.state === 'cancelled') { setNote('Signing was cancelled. Nothing was sent.'); setNoteKind('warn'); }
       else if (done.state === 'deferred') { setNote(null); }
+      else if (done.state === 'busy' && done.code === 'xaman_busy') { setNote(say({ code: done.code })); setNoteKind('warn'); }
       else { setNote('The gift is not locked yet. You can check My gifts.'); setNoteKind('warn'); }
     } catch (e) { setNote(message(e)); setNoteKind('err'); }
     finally { setBusy(false); }

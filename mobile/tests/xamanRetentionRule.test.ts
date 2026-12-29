@@ -7,6 +7,7 @@ import ts from 'typescript';
 import { ApiError } from '../src/api/client.ts';
 import { createXamanSession, XAMAN_MAX_AGE_MS, type DeferredRequest, type Outcome, type PendingRequest, type RecoveredSignature, type XamanOwner } from '../src/auth/xamanSession.ts';
 import * as seedGuard from '../src/security/seedGuard.ts';
+import * as xamanRecords from '../src/auth/xamanRecords.ts';
 import { UUID_A, UUID_B } from './helpers.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -21,7 +22,7 @@ function moduleAt(file: string, mocks: Record<string, Any>): Any {
   return module.exports;
 }
 
-type Answer = { name: string; terminal?: 'done' | 'rejected' | 'expired'; response: () => Any; expiry?: 'missing' | 'invalid' };
+type Answer = { name: string; terminal?: 'done' | 'rejected' | 'expired' | 'error'; response: () => Any; expiry?: 'missing' | 'invalid' };
 const fail = (status: number, code: string) => () => { throw new ApiError(status, code); };
 const outcomes: Answer[] = [
   { name: 'done', terminal: 'done', response: () => ({ pending: false, account: { address: 'r-connected' } }) },
@@ -36,7 +37,10 @@ const outcomes: Answer[] = [
   { name: 'busy 429', response: fail(429, 'xaman_busy') },
   { name: 'busy 503', response: fail(503, 'xaman_unavailable') },
   { name: '401', response: fail(401, 'unauthorized') },
-  { name: '409 rejected is unknown', response: fail(409, 'wrong_wallet') },
+  { name: '409 wrong wallet', terminal: 'error', response: fail(409, 'wrong_wallet') },
+  { name: '400 invalid sign-in statement', terminal: 'error', response: fail(400, 'signin_statement_invalid') },
+  { name: '401 xaman rejected', terminal: 'rejected', response: fail(401, 'xaman_rejected') },
+  { name: '401 wallet proof failed', terminal: 'rejected', response: fail(401, 'wallet_proof_failed') },
   { name: 'step-up', response: fail(403, 'step_up_required') },
   { name: 'unknown 400', response: fail(400, 'unknown_error') },
   { name: 'timeout 408', response: fail(408, 'timeout') },
@@ -56,7 +60,7 @@ function fixture(site: string, answer: Answer) {
       setItemAsync: async (k: string, v: string) => { data.set(k, v); },
       deleteItemAsync: async (k: string) => { data.delete(k); },
     },
-    '../security/seedGuard.ts': seedGuard,
+    '../security/seedGuard.ts': seedGuard, '../auth/xamanRecords.ts': xamanRecords,
   });
   const { sessions } = moduleAt('src/state/sessions.ts', { '../storage/sessionStore.ts': store });
   let time = Date.now();
@@ -178,7 +182,7 @@ test('every Xaman outcome follows the retention rule at every storage and deleti
           assert.equal(saved.active, null, label);
           assert.equal(saved.later, undefined, label);
         }
-        if (out && (out.state === 'done' || out.state === 'rejected' || out.state === 'expired')) await s.acknowledgeOutcome(out);
+        if (out && (out.state === 'done' || out.state === 'rejected' || out.state === 'expired' || (out.state === 'error' && out.cleared))) await s.acknowledgeOutcome(out);
         else await s.acknowledge(UUID_A);
         assert.deepEqual(h.stored(), { active: null, later: undefined }, label);
         continue;
@@ -230,6 +234,7 @@ test('every Xaman outcome follows the retention rule at every storage and deleti
       const saved = h.stored();
       if (answer.terminal) {
         assert.ok(saved.later?.recovered, label + ': terminal result is stored before deletion');
+        assert.equal('requestSecret' in saved.later!.request, false, label + ': terminal result has no request secret');
         assert.equal(saved.later!.accountId, owner.accountId, label);
         assert.equal(saved.later!.role, owner.role, label);
         if (answer.terminal === 'done') {
@@ -238,7 +243,7 @@ test('every Xaman outcome follows the retention rule at every storage and deleti
           assert.equal(saved.later!.recovered!.discarded, answer.terminal, label);
           assert.ok(saved.later!.recovered!.reason, label);
         }
-        if (direct && (direct.state === 'done' || direct.state === 'rejected' || direct.state === 'expired')) {
+        if (direct && (direct.state === 'done' || direct.state === 'rejected' || direct.state === 'expired' || (direct.state === 'error' && direct.cleared))) {
           assert.equal(direct.state, answer.terminal, label);
         } else {
           assert.equal(h.events.length, 1, label + ': recovered result delivered');

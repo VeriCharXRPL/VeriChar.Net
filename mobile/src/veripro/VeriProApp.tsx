@@ -22,10 +22,10 @@ import { buildLocationBlock, type EvidenceCommitment, type GpsFix } from '../sec
 import { CONSENT_TEXT, hashFileThenDelete, hashLivePhotoThenDelete } from '../security/evidence.ts';
 import { currentFix, fileIO, openUrl, pickFile, takePhoto } from '../platform/device.ts';
 import { assertSafeXamanSignUrl } from '../auth/xaman.ts';
-import { createXamanSession, outcomeCopy, type Outcome, type PendingRequest, type RecoveredSignature } from '../auth/xamanSession.ts';
+import { createXamanSession, isTerminalXamanOutcome, outcomeCopy, type Outcome, type PendingRequest, type RecoveredSignature } from '../auth/xamanSession.ts';
 import { useXamanReturn } from '../auth/useXamanReturn.ts';
 import { XamanSheet } from '../sheets/XamanSheet.tsx';
-import { clearAllXamanRequests, clearXamanPending, deleteItem, loadItem, migrateXamanPending, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
+import { clearAllXamanRequests, clearXamanPending, deleteItem, loadItem, migrateXamanPending, loadOtherXamanCheckLater, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
 import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
@@ -84,6 +84,7 @@ export function VeriProApp() {
   const [tab, setTab] = useState<Tab>('jobs');
   const [session, setSession] = useState<SavedSession | null>(null);
   const [proofJob, setProofJob] = useState<string | null>(null);
+  const [proofSignIn, setProofSignIn] = useState(0);
 
   const api = useMemo(() => createVeriProClient({
     config, fetchImpl,
@@ -208,7 +209,7 @@ export function VeriProApp() {
 
   const signedIn = !!session?.memberId;
   return (
-    <SignerProvider api={accountApi} accountId={accountId} role="vendor" loadIdentity={loadVeriProIdentity} hardware={bioOk ? hardware : null}>
+    <SignerProvider api={accountApi} accountId={accountId} role="vendor" loadIdentity={loadVeriProIdentity} recoverSession={{ isAuthenticated: () => !!sessions.account(), onSignInRequired: () => { setProofSignIn((n) => n + 1); setTab('proof'); } }} hardware={bioOk ? hardware : null}>
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <View style={st.header}>
@@ -221,7 +222,7 @@ export function VeriProApp() {
       <View style={st.body}>
         {tab === 'jobs' ? <JobsTab api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
-        {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} /> : null}
+        {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} signInRequest={proofSignIn} /> : null}
         {tab === 'earnings' ? <VeriProEarnings api={api} signedIn={signedIn} onSignIn={() => setTab('account')} /> : null}
         <View style={tab === 'account' ? st.body : { display: 'none' }}>
           <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} />
@@ -371,7 +372,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
   );
 }
 
-function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void }) {
+function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest = 0 }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void; signInRequest?: number }) {
   const [jobs, setJobs] = useState<VeriProJob[]>([]);
   const [selected, setSelected] = useState<string | null>(focusId);
   const [live, setLive] = useState<EscrowView | null>(null);
@@ -384,7 +385,8 @@ function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; 
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<{ requestId: string; requestSecret: string } | null>(null);
   const signer = useSigner();
-  const [gate, setGate] = useState<'none' | 'signin' | 'link' | 'mismatch'>('none');
+  const [gate, setGate] = useState<'none' | 'signin' | 'link' | 'mismatch'>(() => signInRequest > 0 && !sessions.account() ? 'signin' : 'none');
+  useEffect(() => { if (signInRequest > 0) setGate('signin'); }, [signInRequest]);
   const [linking, setLinking] = useState(false);
 
   /** Where the professional's VeriChar account sign-in stands for sending a proof. */
@@ -624,6 +626,7 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
     clear: async () => { pendingRef.current = null; await deleteItem('vc.xamanPending'); },
     checkLater: {
       load: () => loadXamanCheckLater('veripro'),
+      loadOther: () => loadOtherXamanCheckLater('veripro'),
       save: (items) => saveXamanCheckLater(items, 'veripro'),
       onReset: (fn) => { onXamanCheckLaterReset(fn); },
     },
@@ -665,7 +668,7 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
   }, [onSession, xamanSession]);
 
   const deliverXamanOutcome = useCallback(async (o: Outcome) => {
-    if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') {
+    if (isTerminalXamanOutcome(o)) {
       if (!mountedAccount.current) { await xamanSession.releaseOutcome(o); return; }
       await onXamanOutcome(o);
       await xamanSession.acknowledgeDeliveredOutcome(o);
@@ -686,6 +689,23 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
       const stored = await loadItem('vc.portalSession');
       if (!mountedAccount.current || reset || signingIn.current) return;
       if (!allowed || revision !== signInRevision.current || currentSession.current || stored) {
+        if (allowed && revision === signInRevision.current && !event.discarded && (currentSession.current || stored)) {
+          const existing = currentSession.current ?? (JSON.parse(stored!) as SavedSession);
+          if (!existing.memberId || !(Date.parse(existing.expiresAt) > Date.now())) {
+            setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' });
+          } else {
+            try {
+              const fresh = await api.getMember(existing.memberId);
+              if (!mountedAccount.current || reset || revision !== signInRevision.current) return;
+              if (!fresh?.member || fresh.member.id !== existing.memberId) throw new ApiError(401, 'unauthorized');
+              setProfile(fresh.member);
+            } catch (err) {
+              if (!mountedAccount.current || reset) return;
+              if (!(err instanceof ApiError) || err.status !== 401) return;
+              setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' });
+            }
+          }
+        }
         await xamanSession.acknowledgeDelivered(event.request.requestId);
         return;
       }
@@ -695,7 +715,13 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
         return;
       }
       const r = event.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
-      if (!r?.session || !r?.member) return;
+      if (!r?.session || !r?.member) {
+        // The server issues a VeriPro session only once. After a relaunch without a session, return to sign-in.
+        setSheet(null); setSheetStatus(null);
+        setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' });
+        if (!reset) await xamanSession.acknowledgeDelivered(event.request.requestId);
+        return;
+      }
       await onXamanOutcome({ state: 'done', result: event.result });
       if (!reset) await xamanSession.acknowledgeDelivered(event.request.requestId);
     } catch {

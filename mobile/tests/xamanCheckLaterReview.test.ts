@@ -8,6 +8,7 @@ import { ApiError } from '../src/api/client.ts';
 import { createXamanSession, type DeferredRequest, type Outcome, type PendingRequest, type RecoveredSignature, type XamanDeps, type XamanOwner } from '../src/auth/xamanSession.ts';
 import { linkAccount } from '../src/flows/linkAccount.ts';
 import * as seedGuard from '../src/security/seedGuard.ts';
+import * as xamanRecords from '../src/auth/xamanRecords.ts';
 import { UUID_A, UUID_B } from './helpers.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -84,7 +85,7 @@ function secureStore(data = new Map<string, string>()) {
     setItemAsync: async (k: string, v: string) => { data.set(k, v); },
     deleteItemAsync: async (k: string) => { data.delete(k); },
   };
-  const store = loadModule('src/storage/sessionStore.ts', { 'expo-secure-store': secure, '../security/seedGuard.ts': seedGuard });
+  const store = loadModule('src/storage/sessionStore.ts', { 'expo-secure-store': secure, '../security/seedGuard.ts': seedGuard, '../auth/xamanRecords.ts': xamanRecords });
   return {
     data, store,
     pauseNextActiveRead() {
@@ -146,10 +147,12 @@ test('check-later storage retains unresolved records and removes only records pa
 
   const { store, data } = secureStore();
   const old = Date.now() - 8 * 24 * 60 * 60_000;
-  await store.saveXamanCheckLater(Array.from({ length: 21 }, (_, i) => ({
+  const legacy = Array.from({ length: 21 }, (_, i) => ({
     request: rec(uuid(i + 1)), attempts: 0, ...ownerA, savedAt: i === 0 ? old : Date.now(),
-  })));
-  assert.equal(JSON.parse(data.get('vc.xamanCheckLater')!).length, 21, 'the owning session handles its own age cleanup');
+  }));
+  await assert.rejects(store.saveXamanCheckLater(legacy), /xaman_busy/);
+  assert.equal(data.has('vc.xamanCheckLater'), false);
+  data.set('vc.xamanCheckLater', JSON.stringify(legacy));
   await store.saveXamanCheckLater([{ request: rec(uuid(30), 'portal', 'veripro-signin'), attempts: 0, savedAt: Date.now() }], 'veripro');
   const saved = JSON.parse(data.get('vc.xamanCheckLater')!) as DeferredRequest[];
   assert.equal(saved.length, 21);
@@ -180,7 +183,7 @@ for (const signed of [true, false]) {
 }
 
 for (const code of ['wrong_wallet', 'wrong_network', 'grant_wrong_owner']) {
-  test('409 keeps the check-later request without reporting a discard: ' + code, async (t) => {
+  test('409 discards the permanently rejected check-later request and deletes it after acknowledgement: ' + code, async (t) => {
     const h = harness();
     await h.session.tryCancel();
     assert.equal(h.later.length, 1);
@@ -192,9 +195,13 @@ for (const code of ['wrong_wallet', 'wrong_network', 'grant_wrong_owner']) {
     await settle();
     await p;
     assert.equal(h.later.length, 1);
-    assert.equal(h.later[0]!.request.requestSecret, 'a'.repeat(64));
+    assert.equal(h.later[0]!.request.requestSecret, undefined);
     assert.equal(h.active, null);
-    assert.deepEqual(h.events, []);
+    assert.equal(h.events.length, 1);
+    assert.equal(h.events[0]!.discarded, 'error');
+    assert.equal(h.events[0]!.reason, code);
+    await h.session.acknowledge(UUID_A);
+    assert.deepEqual(h.later, []);
   });
 }
 
@@ -329,6 +336,8 @@ async function veriproRecovery(options: { session?: Any; stored?: string; newer?
       return options.stored ?? null;
     },
     onXamanOutcome: async (o: Outcome) => { delivered.push(o); },
+    setMsg: () => {}, ApiError,
+    api: { getMember: async (id: string) => ({ member: { id } }) },
   });
   await fn(event);
   return delivered;

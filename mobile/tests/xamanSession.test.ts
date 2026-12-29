@@ -50,7 +50,9 @@ test('hostile / foreign links never trigger a finish and keep the pending reques
 test('outcome mapping: pending, rejected, expired, used, step-up (record kept for the SAME retry)', async () => {
   const cases: [unknown, string, boolean][] = [
     [{ pending: true }, 'pending', true],
-    [new ApiError(401, 'xaman_rejected'), 'error', true],
+    [new ApiError(401, 'xaman_rejected'), 'rejected', false],
+    [new ApiError(401, 'wallet_proof_failed'), 'rejected', false],
+    [new ApiError(401, 'account_session_required'), 'error', true],
     [new ApiError(409, 'signature_rejected'), 'rejected', false],
     [new ApiError(410, 'signature_request_expired'), 'expired', false],
     [new ApiError(409, 'signature_request_used'), 'done', false],
@@ -93,7 +95,7 @@ test('a signed request that first looks declined is finished on retry, and a ses
   assert.equal(s401.stored?.requestId, UUID_A);
 });
 
-test('hardening: wrong_network, wrong_wallet, and escrow_tx_failed retain pending request with plain copy', async () => {
+test('hardening: wrong_network, wrong_wallet, and escrow_tx_failed clear rejected requests with plain copy', async () => {
   for (const code of ['wrong_network', 'wrong_wallet', 'grant_wrong_owner', 'donor_account_mismatch', 'escrow_tx_failed']) {
     let saved: PendingRequest | null = {
       kind: 'gift',
@@ -110,8 +112,8 @@ test('hardening: wrong_network, wrong_wallet, and escrow_tx_failed retain pendin
       finish: async () => { throw new ApiError(409, code); },
     });
     const out = await s.resolvePending('manual');
-    assert.deepEqual(out, { state: 'error', code });
-    assert.equal((saved as PendingRequest | null)?.requestId, '11111111-2222-4333-8444-555555555555');
+    assert.deepEqual(out, { state: 'error', code, cleared: true });
+    assert.equal(saved, null);
     assert.notEqual(outcomeCopy(out), 'Something went wrong. Nothing was sent. Try again.');
   }
 });
