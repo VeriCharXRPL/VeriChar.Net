@@ -11,6 +11,10 @@ import { ApiError } from '../api/client.ts';
 import { assertSafeXamanSignUrl, parseXamanReturn, toNativeXamanSignUrl, type XamanKind } from './xaman.ts';
 
 export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string }; signUrl?: string }
+export interface DeferredRequest { request: PendingRequest; attempts: number }
+export interface RecoveredSignature { request: PendingRequest; result: unknown }
+export type CancelOutcome = Outcome | { state: 'cancelled' } | { state: 'deferred'; requestId?: string };
+
 export type Outcome =
   | { state: 'done'; result: unknown }
   | { state: 'pending'; payloadResolved?: boolean }
@@ -25,6 +29,11 @@ export interface XamanDeps {
   load(): Promise<PendingRequest | null>;
   clear(): Promise<void>;
   openUrl(url: string): Promise<void>;
+  checkLater?: {
+    load(): Promise<DeferredRequest[]>;
+    save(items: DeferredRequest[]): Promise<void>;
+    onReset?(fn: () => void): void;
+  };
   finish(rec: PendingRequest): Promise<{ pending: true; payloadResolved?: boolean } | { pending: false; [k: string]: unknown }>;
   now?: () => number;
 }
@@ -34,6 +43,7 @@ export const POLL_BACKOFF_MS = [2_000, 2_500, 3_000, 4_000, 5_000, 7_000, 10_000
 export const POLL_WINDOW_MS = 300_000;
 export const NOT_INSTALLED_MS = 1_500;
 export const CANCEL_CHECK_MS = 5_000;
+export const CHECK_LATER_MAX_ATTEMPTS = 10;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REJECTED = new Set(['xaman_rejected', 'signature_rejected', 'signature_declined', 'signature_invalid', 'wallet_proof_failed']);
 const EXPIRED = new Set(['signature_expired', 'signature_request_expired', 'xaman_expired', 'challenge_expired']);
@@ -41,10 +51,88 @@ const EXPIRED = new Set(['signature_expired', 'signature_request_expired', 'xama
 export function createXamanSession(deps: XamanDeps) {
   const now = deps.now ?? Date.now;
   const inflight = new Map<string, Promise<Outcome>>();
-  // Requests the person dismissed. A late status response must not touch a newer request
-  // or bring the dismissed sheet back.
-  const dismissed = new Set<string>();
-  let cancelling: { promise: Promise<Outcome | { state: 'cancelled' }>; force: () => void } | null = null;
+  // Closed requests whose result is still unknown. They stay in SecureStore and are checked quietly.
+  const quiet = new Map<string, DeferredRequest>();
+  const settled = new Map<string, Outcome>();
+  let loadedLater: Promise<void> | null = null;
+  let writes: Promise<void> = Promise.resolve();
+  let checkingLater: Promise<void> | null = null;
+  const listeners = new Set<(e: RecoveredSignature) => void>();
+  const undelivered: RecoveredSignature[] = [];
+  let cancelling: { promise: Promise<CancelOutcome>; force: () => void } | null = null;
+
+  const forgotten = new Set<string>();
+  let generation = 0;
+  deps.checkLater?.onReset?.(() => {
+    generation++;
+    for (const id of [...quiet.keys(), ...inflight.keys()]) forgotten.add(id);
+    quiet.clear();
+    settled.clear();
+    undelivered.length = 0;
+  });
+
+  function ensureLater(): Promise<void> {
+    if (!loadedLater) {
+      const g = generation;
+      loadedLater = (async () => {
+        if (!deps.checkLater) return;
+        const items = await deps.checkLater.load();
+        if (g !== generation) return;
+        for (const item of items) {
+          if (item?.request?.requestId && !quiet.has(item.request.requestId)) quiet.set(item.request.requestId, item);
+        }
+      })().catch((e) => { loadedLater = null; throw e; });
+    }
+    return loadedLater;
+  }
+
+  function persistLater(): Promise<void> {
+    const g = generation;
+    const write = writes.catch(() => undefined).then(async () => {
+      if (!deps.checkLater || g !== generation) return;
+      // Never overwrite saved quiet requests if reading them initially failed.
+      await ensureLater();
+      if (g !== generation) return;
+      await deps.checkLater.save([...quiet.values()]);
+    });
+    writes = write;
+    return write;
+  }
+
+  async function clearActive(id?: string): Promise<void> {
+    try {
+      const current = await deps.load();
+      if (!current || (id !== undefined && current.requestId !== id)) return;
+    } catch { if (id === undefined) return; }
+    try { await deps.clear(); } catch {
+      try { await deps.clear(); } catch { /* quiet requests remain hidden until storage recovers */ }
+    }
+  }
+
+  function onRecovered(listener: (e: RecoveredSignature) => void): () => void {
+    listeners.add(listener);
+    while (undelivered.length && listeners.size) {
+      const e = undelivered.shift()!;
+      for (const l of listeners) l(e);
+    }
+    return () => { listeners.delete(listener); };
+  }
+
+  async function settleQuiet(id: string, o: Outcome): Promise<void> {
+    const item = quiet.get(id);
+    if (!item) return;
+    if (o.state !== 'done' && o.state !== 'rejected' && o.state !== 'expired') return;
+    quiet.delete(id);
+    try { await persistLater(); } catch {
+      // A signed result restored again after a storage failure is checked idempotently on the server.
+    }
+    await clearActive(id);
+    if (o.state === 'done') {
+      const e = { request: item.request, result: o.result };
+      if (listeners.size) for (const l of listeners) l(e);
+      else undelivered.push(e);
+    }
+  }
 
   async function openXamanUrl(signUrl: string): Promise<void> {
     const safe = assertSafeXamanSignUrl(signUrl);
@@ -61,15 +149,25 @@ export function createXamanSession(deps: XamanDeps) {
     if (!UUID.test(rec.requestId) || !/^[0-9a-f]{64}$/.test(rec.requestSecret)) throw new Error('bad_request_record');
     if (!signUrl) throw new ApiError(503, 'xaman_busy');
     assertSafeXamanSignUrl(signUrl);
-    dismissed.delete(rec.requestId);
+    try { await ensureLater(); } catch { /* finish can still proceed with the active store */ }
+    if (quiet.size) {
+      try { await persistLater(); } catch {
+        const current = await deps.load();
+        if (current && quiet.has(current.requestId)) throw new ApiError(503, 'xaman_busy');
+      }
+    }
+    settled.delete(rec.requestId);
+    moved.delete(rec.requestId);
+    forgotten.delete(rec.requestId);
     await deps.save(rec);
     await openXamanUrl(signUrl);
   }
 
   async function clearResolved(rec: PendingRequest): Promise<void> {
-    if (dismissed.has(rec.requestId)) return;
+    if (quiet.has(rec.requestId) || moved.has(rec.requestId)) return;
     await deps.clear();
   }
+  const moved = new Set<string>();
 
   async function run(rec: PendingRequest): Promise<Outcome> {
     // Do not drop the request from the local clock alone. Xaman expiry is open/scan before,
@@ -129,14 +227,49 @@ export function createXamanSession(deps: XamanDeps) {
       if (!hint || !rec || hint.kind !== rec.kind || hint.requestId !== rec.requestId.toLowerCase()) return { state: 'foreign_link' };
     }
     if (!rec) return { state: 'none' };
-    if (dismissed.has(rec.requestId)) return { state: 'none' };
+    try { await ensureLater(); } catch { /* retry storage on the next check */ }
+    if (quiet.has(rec.requestId)) return { state: 'none' };
+    if (moved.has(rec.requestId)) {
+      // The quiet request already finished, but removing its active copy failed.
+      await clearActive(rec.requestId);
+      return { state: 'none' };
+    }
+    return check(rec);
+  }
+
+  function check(rec: PendingRequest): Promise<Outcome> {
     const key = rec.requestId;
     const existing = inflight.get(key);
     if (existing) return existing;
-    const p = run(rec).then((o): Outcome => (dismissed.has(key) ? { state: 'none' } : o)).finally(() => inflight.delete(key));
+    const g = generation;
+    const p = run(rec).then(async (o): Promise<Outcome> => {
+      if (g !== generation || forgotten.has(key)) {
+        quiet.delete(key);
+        return { state: 'none' };
+      }
+      if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') settled.set(key, o);
+      if (quiet.has(key)) {
+        await settleQuiet(key, o);
+        // The quiet notification delivers success separately without affecting a newer signing sheet.
+        return { state: 'none' };
+      }
+      if (moved.has(key)) {
+        // Finished while the request was being moved; deliver a late signature.
+        if (o.state === 'done' && !deliveredMoved.has(key)) {
+          deliveredMoved.add(key);
+          const e = { request: rec, result: o.result };
+          if (listeners.size) for (const l of listeners) l(e);
+          else undelivered.push(e);
+        }
+        return { state: 'none' };
+      }
+      return o;
+    }).finally(() => inflight.delete(key));
     inflight.set(key, p);
     return p;
   }
+
+  const deliveredMoved = new Set<string>();
 
   /**
    * "Open Xaman" on the Approve sheet. Never reopen a request Xaman has already resolved:
@@ -163,11 +296,11 @@ export function createXamanSession(deps: XamanDeps) {
   /**
    * Check payload status on the server before cancelling on ANY close/cancel path
    * (Cancel button, Android back / Modal.onRequestClose). If Xaman already signed,
-   * finish the flow instead of discarding the signature. Otherwise always clear the
-   * pending request so the sheet closes and the person can start again.
-   * Pressing Cancel or Back again while the check is running dismisses it immediately.
+   * finish the flow. If the result is unknown, close the sheet but keep the request
+   * and its secret in the persistent check-later slot.
+   * Pressing Cancel or Back again while the check is running closes the sheet immediately.
    */
-  function tryCancel(): Promise<Outcome | { state: 'cancelled' }> {
+  function tryCancel(): Promise<CancelOutcome> {
     if (cancelling) {
       cancelling.force();
       return cancelling.promise;
@@ -177,68 +310,130 @@ export function createXamanSession(deps: XamanDeps) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<'forced'>((resolve) => { timer = setTimeout(() => resolve('forced'), CANCEL_CHECK_MS); });
 
-    const promise = (async (): Promise<Outcome | { state: 'cancelled' }> => {
+    const promise = (async (): Promise<CancelOutcome> => {
       let rec: PendingRequest | null = null;
       let o: Outcome | 'forced' = { state: 'none' };
       try {
-        const check = (async (): Promise<Outcome | 'forced'> => {
+        const status = (async (): Promise<Outcome | 'forced'> => {
           try { rec = await deps.load(); } catch { rec = null; }
           if (!rec) return { state: 'none' };
           return resolvePending('cancel');
         })();
-        o = await Promise.race([check.catch((): Outcome => ({ state: 'error', code: 'network' })), forced, timeout]);
+        o = await Promise.race([status.catch((): Outcome => ({ state: 'error', code: 'network' })), forced, timeout]);
       } catch {
         o = { state: 'error', code: 'network' };
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
-      const id = (rec as PendingRequest | null)?.requestId;
-      if (o !== 'forced' && (o.state === 'done' || o.state === 'rejected' || o.state === 'expired')) {
-        // The request already finished. Make sure no copy remains for the next app start.
-        if (id) {
-          try {
-            const left = await deps.load();
-            if (left && left.requestId === id) await deps.clear();
-          } catch { /* the UI still closes */ }
-        }
-        return o;
+
+      let request = rec as PendingRequest | null;
+      if (!request) {
+        try { request = await deps.load(); } catch { request = null; }
       }
-      if (id) dismissed.add(id);
-      let remove = true;
+      if (!request) return { state: 'cancelled' };
+      const id = request.requestId;
+      const known = settled.get(id) ?? (o !== 'forced' ? o : undefined);
+      if (known && (known.state === 'done' || known.state === 'rejected' || known.state === 'expired')) {
+        await clearActive(id);
+        return known;
+      }
+
+      try { await ensureLater(); } catch { /* keep the request in memory and retry persistence */ }
+      // The in-flight check may have finished while the check-later storage was loading.
+      const late = settled.get(id);
+      if (late && (late.state === 'done' || late.state === 'rejected' || late.state === 'expired')) {
+        await clearActive(id);
+        return late;
+      }
+
+      // Mark it before any await so a response arriving now is delivered as a recovered signature.
+      quiet.set(id, { request, attempts: 0 });
+      moved.add(id);
+      let persisted = true;
       try {
-        const current = await deps.load();
-        if (current && id && current.requestId !== id) remove = false;
-      } catch { /* try to clear the unreadable record */ }
-      if (remove) {
-        try {
-          await deps.clear();
-        } catch {
-          try { await deps.clear(); } catch {
-            // Keep this request dismissed in memory; callers still close the sheet.
-          }
+        await persistLater();
+      } catch {
+        try { await persistLater(); } catch { persisted = false; }
+      }
+      // If both writes fail, retain the original SecureStore copy; starting another request retries the move first.
+      if (persisted && (quiet.has(id) || moved.has(id))) await clearActive(id);
+
+      const duringSave = settled.get(id);
+      if (duringSave?.state === 'done') {
+        // If the success notification has not reached a listener yet, hand it directly to this cancellation.
+        const i = undelivered.findIndex((e) => e.request.requestId === id);
+        if (i >= 0) {
+          undelivered.splice(i, 1);
+          return duringSave;
         }
       }
-      return { state: 'cancelled' };
+      return { state: 'deferred', requestId: id };
     })();
     cancelling = { promise, force };
     void promise.finally(() => { if (cancelling?.promise === promise) cancelling = null; });
     return promise;
   }
 
-  async function cancel(): Promise<void> { await deps.clear(); }
+  /** Close is handled by the UI. Preserve an unresolved request even if cancellation itself failed. */
+  async function deferActive(): Promise<void> {
+    try { await ensureLater(); } catch { /* retain below */ }
+    const rec = await deps.load();
+    if (!rec) return;
+    const known = settled.get(rec.requestId);
+    if (known && (known.state === 'done' || known.state === 'rejected' || known.state === 'expired')) return;
+    if (!quiet.has(rec.requestId)) quiet.set(rec.requestId, { request: rec, attempts: 0 });
+    moved.add(rec.requestId);
+    await persistLater();
+    await clearActive(rec.requestId);
+  }
+
+  async function cancel(): Promise<void> { await deferActive(); }
   const secondsLeft = (rec: PendingRequest) => Math.max(0, Math.floor((Date.parse(rec.expiresAt) - now()) / 1000));
 
   async function load(): Promise<PendingRequest | null> {
+    try { await ensureLater(); } catch { /* the active request can still be read */ }
     const rec = await deps.load();
-    if (rec && dismissed.has(rec.requestId)) {
-      // A transient delete failure: do not restore a request the person already dismissed.
-      try { await deps.clear(); } catch { /* still dismissed */ }
+    if (rec && (quiet.has(rec.requestId) || moved.has(rec.requestId))) {
+      // Crash or transient delete failure between moving the request and removing its active copy.
+      if (quiet.has(rec.requestId)) {
+        try { await persistLater(); } catch { return null; }
+      }
+      await clearActive(rec.requestId);
       return null;
     }
     return rec;
   }
 
-  return { start, resolvePending, reopen, tryCancel, cancel, secondsLeft, load };
+  /** Launch / foreground: quietly check requests whose sheets were closed before their result was known. */
+  function checkLater(): Promise<void> {
+    if (checkingLater) return checkingLater;
+    const p = (async () => {
+      try { await ensureLater(); } catch { return; }
+      const rounds = 2;
+      for (let round = 0; round < rounds; round++) {
+        let retry = false;
+        for (const id of [...quiet.keys()]) {
+          const item = quiet.get(id);
+          if (!item || item.attempts >= CHECK_LATER_MAX_ATTEMPTS) continue;
+          item.attempts += 1;
+          try { await persistLater(); } catch { /* the stored request remains */ }
+          if (!quiet.has(id)) continue;
+          try {
+            await check(item.request);
+          } catch { /* retain the request for another check */ }
+          const remaining = quiet.get(id);
+          if (remaining && remaining.attempts < CHECK_LATER_MAX_ATTEMPTS) retry = true;
+        }
+        if (!retry) break;
+        if (round + 1 < rounds) await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+      // Requests that reach the cap stay stored: only a confirmed result removes their secrets.
+    })().finally(() => { checkingLater = null; });
+    checkingLater = p;
+    return p;
+  }
+
+  return { start, resolvePending, reopen, tryCancel, cancel, secondsLeft, load, checkLater, onRecovered };
 }
 export type XamanSession = ReturnType<typeof createXamanSession>;
 

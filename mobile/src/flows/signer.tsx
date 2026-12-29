@@ -8,16 +8,19 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppLockedContext } from '../screens/LockScreen.tsx';
 import type { ApiClient } from '../api/client.ts';
 import { createXamanSession, outcomeCopy, type Outcome, type PendingRequest } from '../auth/xamanSession.ts';
+import { View } from 'react-native';
+import { Button, Note } from '../ui/kit.tsx';
+import { theme } from '../ui/theme.ts';
 import { useXamanReturn } from '../auth/useXamanReturn.ts';
 import type { XamanKind } from '../auth/xaman.ts';
 import { XamanSheet } from '../sheets/XamanSheet.tsx';
 import { StepUpSheet } from '../sheets/StepUpSheet.tsx';
-import { deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
+import { deleteItem, loadItem, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { openUrl } from '../platform/device.ts';
 import type { createHardwareSlot } from '../crypto/hardwareSlot.ts';
 
 export interface StartInfo { requestId: string; requestSecret: string; signUrl: string | null | undefined; expiresAt: string }
-type Terminal = Exclude<Outcome, { state: 'pending' } | { state: 'step_up' } | { state: 'none' } | { state: 'foreign_link' }> | { state: 'cancelled' };
+type Terminal = Exclude<Outcome, { state: 'pending' } | { state: 'step_up' } | { state: 'none' } | { state: 'foreign_link' }> | { state: 'cancelled' } | { state: 'deferred' };
 interface Signer {
   sign(input: { kind: XamanKind; purpose: string; ctx: PendingRequest['ctx']; start: () => Promise<StartInfo> }): Promise<Terminal>;
   confirmItsYou(): Promise<boolean>;
@@ -42,6 +45,11 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
       }
     },
     clear: async () => { pendingRef.current = null; await deleteItem('vc.xamanPending'); },
+    checkLater: {
+      load: () => loadXamanCheckLater(),
+      save: (items) => saveXamanCheckLater(items),
+      onReset: (fn) => { onXamanCheckLaterReset(fn); },
+    },
     openUrl,
     finish: (rec) => {
       switch (rec.kind) {
@@ -118,6 +126,12 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
     finishWith(o);
   }, [session, confirmItsYou]);
   const locked = useContext(AppLockedContext);
+  const [recovered, setRecovered] = useState<string | null>(null);
+  useEffect(() => session.onRecovered(({ request }) => {
+    setRecovered(request.kind === 'gift' ? 'Your gift is locked.'
+      : request.kind === 'link' ? 'Signing account connected.'
+        : outcomeCopy({ state: 'done', result: null }));
+  }), [session]);
   useXamanReturn(session, (o) => { void onOutcome(o); }, true, locked);
 
   // Cold start after Xaman: the saved request is still there, but the in-memory waiter
@@ -154,7 +168,15 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
   const value = useMemo(() => ({ sign, confirmItsYou }), [sign, confirmItsYou]);
   return (
     <Ctx.Provider value={value}>
+      <View style={{ flex: 1 }}>
       {children}
+      {recovered && !locked ? (
+        <View style={{ paddingHorizontal: theme.space.side, paddingVertical: 8, backgroundColor: theme.bg }}>
+          <Note kind="ok">{recovered}</Note>
+          <Button label="Close" kind="ghost" onPress={() => setRecovered(null)} />
+        </View>
+      ) : null}
+      </View>
       <XamanSheet
         visible={!!sheet} purpose={sheet?.purpose ?? ''} expiresAt={sheet?.expiresAt ?? null} status={status} busy={checking} sendsFunds={sheet?.sendsFunds}
         onOpen={async () => {
@@ -179,11 +201,11 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
             .then(async (o) => {
               if (waiter.current !== current) return;
               if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') await onOutcome(o);
-              else finishWith({ state: 'cancelled' });
+              else finishWith({ state: o.state === 'cancelled' ? 'cancelled' : 'deferred' });
             })
             .catch(async () => {
-              try { await session.cancel(); } catch { /* close the sheet regardless */ }
-              if (waiter.current === current) finishWith({ state: 'cancelled' });
+              try { await session.cancel(); } catch { /* retain storage and close the sheet */ }
+              if (waiter.current === current) finishWith({ state: 'deferred' });
             })
             .finally(() => { cancellingRef.current = false; setChecking(false); });
         }}

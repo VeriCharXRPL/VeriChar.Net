@@ -18,7 +18,7 @@ const BRIANNE_ADDR = 'r4GSgeMUoFkmVad7UZJFTXm61V2WJpi86y';
 const OTHER_UUID = '00000000-0000-4000-8000-000000000000';
 
 describe('Xaman audit fixes regression suite (Items 1, 4, 5)', () => {
-  it('memo order and format: only [VeriChar challenge, xaman-signin without MemoFormat] is accepted', async () => {
+  it('memo order and format: one VeriChar challenge and one bound xaman-signin memo without MemoFormat, in either order', async () => {
     const keypairs = require(require.resolve('ripple-keypairs', { paths: [require.resolve('xrpl')] }));
     const mobileKit = require('../../mobile/src/crypto/shared/releaseKit.js');
     const kit = require('../src/releaseKit');
@@ -43,7 +43,16 @@ describe('Xaman audit fixes regression suite (Items 1, 4, 5)', () => {
     const cases = [
       ['original order', [first, second], true],
       ['single memo', [first], true],
-      ['reversed', [second, first], false],
+      ['reversed', [second, first], true],
+      ['two challenges', [first, first], false],
+      ['two xaman memos', [second, second], false],
+      ['third memo', [first, second, second], false],
+      ['reversed formatted memo', [{ ...second, MemoFormat: h('text/plain') }, first], false],
+      ['unexpected second memo', [first, { ...second, MemoType: h('other') }], false],
+      ['xaman memo alone', [second], false],
+      ['reversed wrong UUID', [{ ...second, MemoData: h(OTHER_UUID) }, first], false],
+      ['UUID with different letter case', [{ ...second, MemoData: h(BRIANNE_UUID.toUpperCase()) }, first], false],
+      ['UUID with trailing whitespace', [first, { ...second, MemoData: h(BRIANNE_UUID + ' ') }], false],
       ['formatted second memo', [first, { ...second, MemoFormat: h('text/plain') }], false],
       ['empty MemoFormat', [first, { ...second, MemoFormat: '' }], false],
       ['wrong UUID', [first, { ...second, MemoData: h(OTHER_UUID) }], false],

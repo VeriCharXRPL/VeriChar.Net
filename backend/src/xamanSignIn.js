@@ -226,9 +226,9 @@ function isXamanSignInMemo(memo, payloadUuid) {
   if (String(memo.MemoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
   const raw = String(memo.MemoData || '');
   if (!/^[0-9A-F]+$/i.test(raw) || raw.length % 2 !== 0) return false;
-  const decoded = Buffer.from(raw, 'hex').toString('utf8').toLowerCase();
+  const decoded = Buffer.from(raw, 'hex').toString('utf8');
   if (!UUID_RE.test(decoded)) return false;
-  return decoded === payloadUuid.toLowerCase();
+  return decoded === payloadUuid;
 }
 
 function verifySignedMemoBlob(blob, { message, address, payloadUuid } = {}) {
@@ -266,11 +266,15 @@ function verifySignedMemoBlob(blob, { message, address, payloadUuid } = {}) {
   const memos = Array.isArray(tx.Memos) ? tx.Memos : [];
   if (memos.length < 1 || memos.length > 2 || memos.some((m) => !m || !m.Memo)) return invalid('challenge_mismatch');
   const expectedData = hex(message);
-  // Xaman appends its memo after VeriChar's: [VeriChar challenge, xaman-signin], with no MemoFormat on Xaman's memo.
-  if (String(memos[0].Memo.MemoData || '').toUpperCase() !== expectedData) return invalid('challenge_mismatch');
-  if (memos.length === 2) {
-    const extra = memos[1].Memo;
-    if (Object.prototype.hasOwnProperty.call(extra, 'MemoFormat') || !isXamanSignInMemo(extra, payloadUuid)) return invalid('challenge_mismatch');
+  const isChallenge = (memo) => String(memo.MemoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE
+    && String(memo.MemoData || '').toUpperCase() === expectedData;
+  const isXaman = (memo) => !Object.prototype.hasOwnProperty.call(memo, 'MemoFormat') && isXamanSignInMemo(memo, payloadUuid);
+  // One legacy challenge memo, or exactly one challenge memo and one bound xaman-signin memo in either order.
+  if (memos.length === 1) {
+    if (!isChallenge(memos[0].Memo)) return invalid('challenge_mismatch');
+  } else {
+    const [a, b] = [memos[0].Memo, memos[1].Memo];
+    if (!((isChallenge(a) && isXaman(b)) || (isXaman(a) && isChallenge(b)))) return invalid('challenge_mismatch');
   }
 
   return {

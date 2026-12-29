@@ -78,9 +78,26 @@ export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) =>
       if (finished) { const f = finished; finished = null; deferred = null; cb.current(f); return; }
       if (deferred) { const d = deferred; deferred = null; void handle(d.reason, d.url); }
     };
+    const checkLater = () => {
+      if (disposed || isLocked.current) return;
+      void session.checkLater?.().catch(() => undefined);
+    };
+    const previousResume = resume.current;
+    let laterLocked = false;
+    const requestLater = () => {
+      if (isLocked.current) { laterLocked = true; return; }
+      checkLater();
+    };
+    resume.current = () => {
+      previousResume?.();
+      if (!isLocked.current && laterLocked) { laterLocked = false; checkLater(); }
+    };
+    requestLater();
     void Linking.getInitialURL().then((u) => (u ? handle('link', u) : handle('boot')));
     const linkSub = Linking.addEventListener('url', (e) => { void handle('link', e.url); });
-    const appSub = AppState.addEventListener('change', (s) => { if (s === 'active') void handle('appstate'); });
+    const appSub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') { void handle('appstate'); requestLater(); }
+    });
     return () => { disposed = true; stopPoll(); resume.current = null; linkSub.remove(); appSub.remove(); };
   }, [session, enabled]);
 }

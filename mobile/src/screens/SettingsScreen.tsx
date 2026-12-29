@@ -161,7 +161,7 @@ export function SettingsScreen({
       setMsg({ kind: 'ok', text: 'Your signing account is connected.' });
       return;
     }
-    setMsg({ kind: r.state === 'cancelled' ? 'warn' : 'err', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code) });
+    setMsg(r.state === 'deferred' ? { kind: 'warn', text: 'Waiting for Xaman…' } : { kind: r.state === 'cancelled' ? 'warn' : 'err', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code) });
   });
 
   const accountId = sec?.account?.id ?? '';

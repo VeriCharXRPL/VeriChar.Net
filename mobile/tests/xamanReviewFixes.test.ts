@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { ApiError } from '../src/api/client.ts';
 import * as sessionModule from '../src/auth/xamanSession.ts';
+import * as seedGuard from '../src/security/seedGuard.ts';
 import type { Outcome, PendingRequest } from '../src/auth/xamanSession.ts';
 import { UUID_A, UUID_B } from './helpers.ts';
 
@@ -48,7 +49,7 @@ const record = (id = UUID_A): PendingRequest => ({
   signUrl: 'https://xumm.app/sign/' + id,
 });
 
-function mount(storage: Map<string, string>, answer: () => Promise<Any>) {
+function mount(storage: Map<string, string>, answer: () => Promise<Any>, realReturn = false) {
   const hooks: Any[] = [];
   let index = 0;
   let mounted = false;
@@ -85,18 +86,41 @@ function mount(storage: Map<string, string>, answer: () => Promise<Any>) {
     let returned: ((o: Outcome) => void) | null = null;
     const jsx = (type: Any, props: Any) => ({ type, props });
     const api = { linkFinish: answer, finishVendorSignature: answer, charityXamanFinalize: answer, finishCharitySignature: answer, finishDonorGift: answer, signInFinish: answer };
+    const appListeners = new Set<(s: string) => void>();
+    const actualReturn = realReturn ? loadTsx('src/auth/useXamanReturn.ts', {
+      react: hooksApi,
+      'react-native': { AppState: { addEventListener: (_: string, fn: (s: string) => void) => {
+        appListeners.add(fn);
+        return { remove: () => appListeners.delete(fn) };
+      } } },
+      'expo-linking': { getInitialURL: async () => null, addEventListener: () => ({ remove() {} }) },
+      './xamanSession.ts': sessionModule,
+    }) : null;
+    const Note = () => null;
     const mod = loadTsx('src/flows/signer.tsx', {
       react: hooksApi,
+      'react-native': { View: 'View' },
+      '../ui/kit.tsx': { Note, Button: () => null },
+      '../ui/theme.ts': { theme: { bg: '#08182e', space: { side: 16 } } },
       'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
       '../screens/LockScreen.tsx': { AppLockedContext: {} },
       '../auth/xamanSession.ts': sessionModule,
-      '../auth/useXamanReturn.ts': { useXamanReturn: (_s: Any, cb: Any) => { returned = cb; } },
+      '../auth/useXamanReturn.ts': { useXamanReturn: (s: Any, cb: Any, enabled: boolean, locked: boolean) => {
+        returned = cb;
+        if (actualReturn) actualReturn.useXamanReturn(s, cb, enabled, locked);
+      } },
       '../sheets/XamanSheet.tsx': { XamanSheet },
       '../sheets/StepUpSheet.tsx': { StepUpSheet },
       '../storage/sessionStore.ts': {
         saveItem: async (k: string, v: string) => { storage.set(k, v); },
         loadItem: async (k: string) => storage.get(k) ?? null,
         deleteItem: async (k: string) => { storage.delete(k); },
+        onXamanCheckLaterReset: () => () => {},
+        loadXamanCheckLater: async () => JSON.parse(storage.get('vc.xamanCheckLater') ?? '[]'),
+        saveXamanCheckLater: async (items: Any[]) => {
+          if (items.length) storage.set('vc.xamanCheckLater', JSON.stringify(items));
+          else storage.delete('vc.xamanCheckLater');
+        },
       },
       '../platform/device.ts': { openUrl: async () => {} },
     });
@@ -109,6 +133,8 @@ function mount(storage: Map<string, string>, answer: () => Promise<Any>) {
       sheet: () => { tree = render(); return elementFind(tree, XamanSheet).props; },
       signer: () => { tree = render(); return tree.props.value; },
       emit: async (o: Outcome) => { returned?.(o); await settle(); },
+      notice: () => { tree = render(); return elementFind(tree, Note)?.props.children ?? null; },
+      foreground: async () => { for (const fn of appListeners) fn('active'); await settle(); },
       unmount: () => { for (const c of cleanups) c(); },
     };
   }
@@ -124,7 +150,7 @@ const cases: { name: string; answer: () => Promise<Any> }[] = [
 
 for (const c of cases) {
   for (const boot of [false, true]) {
-    test('Cancel closes the sheet and clears storage: ' + c.name + (boot ? ' (restored after app kill)' : ''), async () => {
+    test('Cancel closes the sheet and keeps unknown requests quietly: ' + c.name + (boot ? ' (restored after app kill)' : ''), async () => {
       const storage = new Map<string, string>();
       let calls = 0;
       const answer = async () => { calls++; return c.answer(); };
@@ -145,12 +171,15 @@ for (const c of cases) {
       assert.ok(calls > before, 'Cancel checks the server status first');
       assert.equal(app.sheet().visible, false);
       assert.equal(storage.has('vc.xamanPending'), false);
+      const quiet = JSON.parse(storage.get('vc.xamanCheckLater')!);
+      assert.equal(quiet[0].request.requestId, UUID_A);
+      assert.equal(quiet[0].request.requestSecret, 'a'.repeat(64));
 
       // A late return/poll must not restore the dismissed sheet.
       await app.emit({ state: 'pending', payloadResolved: true });
       assert.equal(app.sheet().visible, false);
 
-      if (result) assert.deepEqual(JSON.parse(JSON.stringify(await result)), { state: 'cancelled' });
+      if (result) assert.deepEqual(JSON.parse(JSON.stringify(await result)), { state: 'deferred' });
       app.unmount();
 
       const rebooted = mount(storage, answer);
@@ -203,8 +232,8 @@ test('a second Cancel press dismisses a hung status check, and its late response
   const first = s.tryCancel();
   await settle();
   const second = s.tryCancel();
-  assert.equal((await first).state, 'cancelled');
-  assert.equal((await second).state, 'cancelled');
+  assert.equal((await first).state, 'deferred');
+  assert.equal((await second).state, 'deferred');
   assert.equal(stored, null);
   const next = record(UUID_B);
   await s.start(next, next.signUrl);
@@ -226,7 +255,7 @@ test('a hung status check times out and clears the request', async (t) => {
   const p = s.tryCancel();
   await settle();
   t.mock.timers.tick(sessionModule.CANCEL_CHECK_MS);
-  assert.equal((await p).state, 'cancelled');
+  assert.equal((await p).state, 'deferred');
   assert.equal(stored, null);
 });
 
@@ -241,13 +270,13 @@ test('a failed storage delete is retried; a persistently failing delete does not
     finish: async () => { throw new TypeError('offline'); },
   };
   const s = sessionModule.createXamanSession(deps);
-  assert.equal((await s.tryCancel()).state, 'cancelled');
+  assert.equal((await s.tryCancel()).state, 'deferred');
   assert.equal(stored, null);
 
   stored = record(UUID_B);
   failures = 100;
   const again = sessionModule.createXamanSession(deps);
-  assert.equal((await again.tryCancel()).state, 'cancelled');
+  assert.equal((await again.tryCancel()).state, 'deferred');
   assert.equal(await again.load(), null);
 });
 
@@ -271,7 +300,7 @@ for (const c of [...cases, { name: 'signed', answer: async () => ({ pending: fal
     let message: Any = null;
     const delivered: Outcome[] = [];
     const context: Any = {
-      cancellingRef: { current: false }, xamanSession,
+      cancellingRef: { current: false }, xamanSession, outcomeCopy: sessionModule.outcomeCopy,
       setChecking: () => {}, setSheetStatus: () => {},
       setSheet: (v: Any) => { sheet = v; },
       setMsg: (v: Any) => { message = v; },
@@ -284,7 +313,7 @@ for (const c of [...cases, { name: 'signed', answer: async () => ({ pending: fal
     assert.equal(sheet, null);
     assert.equal(stored, null);
     if (c.name === 'signed') assert.equal(delivered[0]?.state, 'done');
-    else assert.equal(message.text, 'Sign-in was cancelled. You can start again.');
+    else assert.equal(message.text, 'Waiting for Xaman…');
     assert.equal(context.cancellingRef.current, false);
   });
 }
@@ -366,3 +395,191 @@ for (const [name, error] of otherErrors) {
     assert.equal(retry.result.message, 'Could not add a passkey. Try again.');
   });
 }
+
+function startGift(app: ReturnType<typeof mount>) {
+  const rec = { ...record(), kind: 'gift' as const };
+  return app.signer().sign({ kind: 'gift', purpose: 'Confirm in Xaman.', ctx: rec.ctx, start: async () => ({ requestId: rec.requestId, requestSecret: rec.requestSecret, signUrl: rec.signUrl, expiresAt: rec.expiresAt }) });
+}
+const plainResult = (v: Any) => JSON.parse(JSON.stringify(v));
+
+test('a gift whose signed result arrives after 6.5 seconds closes the check without claiming cancellation and then shows success', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const storage = new Map<string, string>();
+  const app = mount(storage, () => new Promise((resolve) => setTimeout(() => resolve({ pending: false, gift: { id: UUID_A } }), 6_500)));
+  await settle();
+  const result = startGift(app);
+  await settle();
+  app.sheet().onCancel();
+  await settle();
+  t.mock.timers.tick(5_000);
+  await settle();
+  assert.equal(app.sheet().visible, false);
+  assert.deepEqual(plainResult(await result), { state: 'deferred' });
+  assert.equal(JSON.parse(storage.get('vc.xamanCheckLater')!)[0].request.requestSecret, 'a'.repeat(64));
+  assert.equal(app.notice(), null);
+
+  t.mock.timers.tick(1_500);
+  await settle();
+  assert.equal(app.notice(), 'Your gift is locked.');
+  assert.equal(app.sheet().visible, false);
+  assert.equal(storage.size, 0);
+  app.unmount();
+});
+
+test('double-tapping Cancel while a gift is being signed honors the late signature only once', async () => {
+  const storage = new Map<string, string>();
+  let release!: (v: Any) => void;
+  let calls = 0;
+  const app = mount(storage, () => { calls++; return new Promise((resolve) => { release = resolve; }); });
+  await settle();
+  const result = startGift(app);
+  await settle();
+  app.sheet().onCancel();
+  await settle();
+  app.sheet().onCancel();
+  await settle();
+  assert.equal(app.sheet().visible, false);
+  assert.deepEqual(plainResult(await result), { state: 'deferred' });
+  assert.equal(JSON.parse(storage.get('vc.xamanCheckLater')!)[0].request.requestId, UUID_A);
+
+  release({ pending: false, gift: { id: UUID_A } });
+  await settle();
+  assert.equal(calls, 1);
+  assert.equal(app.notice(), 'Your gift is locked.');
+  assert.equal(app.sheet().visible, false);
+  assert.equal(storage.size, 0);
+  app.unmount();
+});
+
+test('launch after an app kill quietly checks SecureStore and finishes a signed gift', async () => {
+  const storage = new Map<string, string>();
+  const first = mount(storage, async () => { throw new TypeError('offline'); });
+  await settle();
+  const result = startGift(first);
+  await settle();
+  first.sheet().onCancel();
+  await settle();
+  assert.equal((await result).state, 'deferred');
+  first.unmount();
+
+  let finishCalls = 0;
+  const relaunched = mount(storage, async () => { finishCalls++; return { pending: false, gift: { id: UUID_A } }; }, true);
+  await settle();
+  assert.equal(finishCalls, 1);
+  assert.equal(relaunched.sheet().visible, false);
+  assert.equal(relaunched.notice(), 'Your gift is locked.');
+  assert.equal(storage.size, 0);
+  relaunched.unmount();
+});
+
+for (const terminal of ['rejected', 'expired'] as const) {
+  test('foreground recovery keeps unknown gifts and removes them after confirmed ' + terminal, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const gift = { ...record(), kind: 'gift' as const };
+    const storage = new Map([['vc.xamanCheckLater', JSON.stringify([{ request: gift, attempts: 0 }])]]);
+    let mode: 'pending' | 'step_up' | typeof terminal = 'pending';
+    const app = mount(storage, async () => {
+      if (mode === 'pending') return { pending: true, payloadResolved: true };
+      if (mode === 'step_up') throw new ApiError(403, 'step_up_required');
+      throw new ApiError(terminal === 'expired' ? 410 : 409, terminal === 'expired' ? 'signature_expired' : 'signature_invalid');
+    }, true);
+    await settle();
+    t.mock.timers.tick(2_000);
+    await settle();
+    assert.equal(JSON.parse(storage.get('vc.xamanCheckLater')!)[0].request.requestSecret, gift.requestSecret);
+    assert.equal(app.sheet().visible, false);
+
+    mode = 'step_up';
+    await app.foreground();
+    t.mock.timers.tick(2_000);
+    await settle();
+    assert.equal(storage.has('vc.xamanCheckLater'), true);
+    assert.equal(app.sheet().visible, false);
+
+    mode = terminal;
+    await app.foreground();
+    await settle();
+    assert.equal(storage.size, 0);
+    assert.equal(app.notice(), null);
+    app.unmount();
+  });
+}
+
+test('quiet recovery stops after its retry cap without discarding the stored request', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let later: Any[] = [{ request: record(), attempts: 0 }];
+  let calls = 0;
+  const deps = {
+    save: async () => {}, load: async () => null, clear: async () => {}, openUrl: async () => {},
+    checkLater: { load: async () => structuredClone(later), save: async (items: Any[]) => { later = structuredClone(items); } },
+    finish: async () => { calls++; throw new TypeError('offline'); },
+  };
+  const s = sessionModule.createXamanSession(deps);
+  for (let i = 0; i < 8; i++) {
+    const p = s.checkLater();
+    await settle();
+    t.mock.timers.tick(2_000);
+    await settle();
+    await p;
+  }
+  assert.equal(calls, sessionModule.CHECK_LATER_MAX_ATTEMPTS);
+  assert.equal(later[0].request.requestSecret, 'a'.repeat(64));
+});
+
+test('an unknown cancellation keeps the secret if check-later storage cannot be written', async () => {
+  let stored: PendingRequest | null = record();
+  const s = sessionModule.createXamanSession({
+    save: async (r) => { stored = r; }, load: async () => stored, clear: async () => { stored = null; }, openUrl: async () => {},
+    checkLater: { load: async () => [], save: async () => { throw new Error('SecureStore'); } },
+    finish: async () => ({ pending: true, payloadResolved: true }),
+  });
+  assert.equal((await s.tryCancel()).state, 'deferred');
+  assert.equal((stored as PendingRequest | null)?.requestSecret, 'a'.repeat(64));
+  assert.equal(await s.load(), null);
+  await assert.rejects(s.start(record(UUID_B), record(UUID_B).signUrl));
+  assert.equal((stored as PendingRequest | null)?.requestId, UUID_A);
+});
+
+test('SecureStore keeps signer and VeriPro check-later requests separate and sign-out removes them', async () => {
+  const data = new Map<string, string>();
+  const store = loadTsx('src/storage/sessionStore.ts', {
+    'expo-secure-store': {
+      WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device',
+      getItemAsync: async (k: string) => data.get(k) ?? null,
+      setItemAsync: async (k: string, v: string) => { data.set(k, v); },
+      deleteItemAsync: async (k: string) => { data.delete(k); },
+    },
+    '../security/seedGuard.ts': seedGuard,
+  });
+  let release!: (v: Any) => void;
+  let active: PendingRequest | null = record();
+  const recovered: Any[] = [];
+  const s = sessionModule.createXamanSession({
+    save: async (r) => { active = r; }, load: async () => active, clear: async () => { active = null; }, openUrl: async () => {},
+    checkLater: {
+      load: () => store.loadXamanCheckLater(),
+      save: (items: Any[]) => store.saveXamanCheckLater(items),
+      onReset: (fn: () => void) => { store.onXamanCheckLaterReset(fn); },
+    },
+    finish: () => new Promise((resolve) => { release = resolve; }),
+  });
+  s.onRecovered((e: Any) => recovered.push(e));
+  const p = s.tryCancel();
+  await settle();
+  void s.tryCancel();
+  assert.equal((await p).state, 'deferred');
+
+  const portal = { ...record(UUID_B), kind: 'portal' as const, ctx: { screen: 'veripro-signin' } };
+  await store.saveXamanCheckLater([{ request: portal, attempts: 0 }], 'veripro');
+  assert.equal((await store.loadXamanCheckLater())[0].request.requestId, UUID_A);
+  assert.equal((await store.loadXamanCheckLater('veripro'))[0].request.requestId, UUID_B);
+  await store.saveXamanCheckLater((await store.loadXamanCheckLater()));
+  assert.equal((await store.loadXamanCheckLater('veripro')).length, 1);
+
+  await store.deleteItem('vc.xamanCheckLater');
+  release({ pending: true });
+  await settle();
+  await s.checkLater();
+  assert.equal(data.has('vc.xamanCheckLater'), false);
+  assert.equal(recovered.length, 0);
+});

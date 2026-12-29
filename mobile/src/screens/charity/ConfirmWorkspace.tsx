@@ -66,7 +66,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
       const location = buildLocationBlock({ consentAcceptedAt: consentAt!, gps: live, photoMetadataSha256: photoMeta! });
       const t = await signer.sign({ kind: 'decision', purpose: 'Confirm this delivery for your charity.', ctx: { screen: 'charity-confirm', id: proof.id }, start: async () => { const r = await api.decideDelivery(proof.id, { decision: 'confirm', location }); return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
       clearPrivate();
-      if (t.state === 'done') onConfirmed(); else setMsg({ kind: 'warn', text: t.state === 'cancelled' ? 'Not confirmed. Nothing was sent.' : 'Confirming did not finish. Start again.' });
+      if (t.state === 'done') onConfirmed(); else setMsg({ kind: 'warn', text: t.state === 'deferred' ? 'Waiting for Xaman…' : t.state === 'cancelled' ? 'Not confirmed. Nothing was sent.' : 'Confirming did not finish. Start again.' });
     } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
   };
   const report = async () => {
@@ -75,7 +75,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
     try {
       const t = await signer.sign({ kind: 'decision', purpose: 'Report a problem with this delivery.', ctx: { screen: 'charity-dispute', id: proof.id }, start: async () => { const r = await api.decideDelivery(proof.id, { decision: 'dispute', reason }); return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
       if (t.state === 'done') { setMsg({ kind: 'ok', text: 'Reported. The gift is paused; the donor can get a refund after the refund date.' }); setTimeout(onBack, 1500); }
-      else setMsg({ kind: 'warn', text: 'Not reported. Nothing was sent.' });
+      else setMsg({ kind: 'warn', text: t.state === 'deferred' ? 'Waiting for Xaman…' : 'Not reported. Nothing was sent.' });
     } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
   };
 

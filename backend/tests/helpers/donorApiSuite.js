@@ -650,7 +650,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const first = { ...real.Memos[0].Memo, MemoType: req.payload.payload.request_json.Memos[0].Memo.MemoType, MemoData: h(kitLib.canonicalize(req.start.body.statement)) };
     const second = { ...real.Memos[1].Memo, MemoData: h(req.payload.meta.uuid) };
     assert.deepEqual(Object.keys(second).sort(), ['MemoData', 'MemoType']);
-    for (const bad of [[second, first], [first, { ...second, MemoFormat: h('text/plain') }]]) {
+    for (const bad of [[second, second], [first, { ...second, MemoFormat: h('text/plain') }], [{ ...second, MemoFormat: h('text/plain') }, first]]) {
       setSigned(req.payload, signed(vendor, bad), vendor.classicAddress);
       const refused = await req.finish();
       assert.deepEqual([refused.status, refused.body.error, refused.body.reason], [400, 'key_statement_invalid', 'challenge_mismatch']);

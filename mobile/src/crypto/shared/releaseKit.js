@@ -1104,9 +1104,9 @@
     if (String(memo.memoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
     const raw = String(memo.memoData || '');
     if (!/^[0-9A-Fa-f]+$/.test(raw) || raw.length % 2 !== 0) return false;
-    const decoded = new TextDecoder().decode(fromHex(raw)).toLowerCase();
+    const decoded = new TextDecoder().decode(fromHex(raw));
     if (!UUID_RE.test(decoded)) return false;
-    return decoded === payloadUuid.toLowerCase();
+    return decoded === payloadUuid;
   }
 
   async function verifySignInMemoBlob(blobHex, { message, address, payloadUuid } = {}) {
@@ -1125,11 +1125,15 @@
     if (address !== undefined && address !== derived) return invalid('signer_mismatch');
     if (tx.memos.length < 1 || tx.memos.length > 2) return invalid('challenge_mismatch');
     const expectedData = toHex(utf8(message));
-    // Xaman appends its memo after VeriChar's: [VeriChar challenge, xaman-signin], with no MemoFormat on Xaman's memo.
-    if (String(tx.memos[0].memoData || '') !== expectedData) return invalid('challenge_mismatch');
-    if (tx.memos.length === 2) {
-      const extra = tx.memos[1];
-      if (extra.memoFormat !== undefined || !isXamanSignInMemo(extra, payloadUuid)) return invalid('challenge_mismatch');
+    const isChallenge = (memo) => String(memo.memoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE
+      && String(memo.memoData || '') === expectedData;
+    const isXaman = (memo) => memo.memoFormat === undefined && isXamanSignInMemo(memo, payloadUuid);
+    // One legacy challenge memo, or exactly one challenge memo and one bound xaman-signin memo in either order.
+    if (tx.memos.length === 1) {
+      if (!isChallenge(tx.memos[0])) return invalid('challenge_mismatch');
+    } else {
+      const [a, b] = tx.memos;
+      if (!((isChallenge(a) && isXaman(b)) || (isXaman(a) && isChallenge(b)))) return invalid('challenge_mismatch');
     }
     return { valid: true, reason: null, address: derived, publicKey: tx.signingPubKey, signature: tx.txnSignature };
   }

@@ -55,7 +55,7 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
     try {
       const r = await linkAccount(api, signer, null, { screen: 'vendor-orders' });
       if (r.state === 'linked') { await saveItem('vc.vendorAddress', r.address); setAddress(r.address); }
-      else setErr(r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code));
+      else setErr(r.state === 'deferred' ? 'Waiting for Xaman…' : r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code));
     } finally { setBusy(false); }
   };
   const load = useCallback(async () => {

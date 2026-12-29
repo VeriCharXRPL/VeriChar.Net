@@ -35,44 +35,56 @@ test('Item 4: toNativeXamanSignUrl converts allowlisted https URLs to xumm:// an
   assert.deepEqual(opened, [SIGN_NATIVE, SIGN_HTTPS]);
 });
 
-test('Item 2: tryCancel checks payload status before cancelling (signed finishes; all other results cancel)', async () => {
+test('Item 2: tryCancel checks payload status before closing (signed finishes; unknown results stay stored)', async () => {
   const make = (finishAnswer: { pending: true; payloadResolved?: boolean } | { pending: false; linked: true } | Error) => {
     let stored: PendingRequest | null = {
       kind: 'link', requestId: UUID_A, requestSecret: SECRET,
       expiresAt: new Date(Date.now() + 300_000).toISOString(), ctx: { screen: 'vendor-orders' }, signUrl: SIGN_HTTPS,
     };
+    let later: import('../src/auth/xamanSession.ts').DeferredRequest[] = [];
     const s = createXamanSession({
       save: async (r) => { stored = r; },
       load: async () => stored,
       clear: async () => { stored = null; },
+      checkLater: {
+        load: async () => structuredClone(later),
+        save: async (items) => { later = structuredClone(items); },
+      },
       openUrl: async () => {},
       finish: async () => {
         if (finishAnswer instanceof Error) throw finishAnswer;
         return finishAnswer;
       },
     });
-    return { s, get stored() { return stored; } };
+    return { s, get stored() { return stored; }, get later() { return later; } };
   };
 
-  // Already signed -> tryCancel finishes the link instead of reporting cancelled!
   const signed = make({ pending: false, linked: true });
   assert.equal((await signed.s.tryCancel()).state, 'done');
   assert.equal(signed.stored, null);
+  assert.deepEqual(signed.later, []);
 
-  // Resolved in Xaman (waiting for hex/ledger): an explicit Cancel still clears the local request.
-  const resolved = make({ pending: true, payloadResolved: true });
-  assert.equal((await resolved.s.tryCancel()).state, 'cancelled');
-  assert.equal(resolved.stored, null);
+  const unknown = [
+    { pending: true as const, payloadResolved: true },
+    { pending: true as const, payloadResolved: false },
+    new TypeError('offline'),
+    new ApiError(403, 'step_up_required'),
+    new ApiError(400, 'unknown_error'),
+  ];
+  for (const answer of unknown) {
+    const h = make(answer);
+    assert.equal((await h.s.tryCancel()).state, 'deferred');
+    assert.equal(h.stored, null);
+    assert.equal(h.later.length, 1);
+    assert.equal(h.later[0]!.request.requestId, UUID_A);
+    assert.equal(h.later[0]!.request.requestSecret, SECRET);
+    assert.equal(await h.s.load(), null);
+  }
 
-  // Unresolved -> tryCancel clears and returns cancelled
-  const unresolved = make({ pending: true, payloadResolved: false });
-  assert.equal((await unresolved.s.tryCancel()).state, 'cancelled');
-  assert.equal(unresolved.stored, null);
-
-  // Network error: an explicit Cancel still clears the local request so the person can start again.
-  const offline = make(new TypeError('offline'));
-  assert.equal((await offline.s.tryCancel()).state, 'cancelled');
-  assert.equal(offline.stored, null);
+  const expired = make(new ApiError(410, 'signature_expired'));
+  assert.equal((await expired.s.tryCancel()).state, 'expired');
+  assert.equal(expired.stored, null);
+  assert.deepEqual(expired.later, []);
 });
 
 test('Item 6: finishDonorGift & finish never treat declined/expired/waiting_for_ledger as done, and only pass boolean payloadResolved', async () => {

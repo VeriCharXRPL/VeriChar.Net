@@ -72,7 +72,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
       const t = await signer.sign({ kind: 'proof', purpose: 'Sign your proof of delivery.', ctx: { screen: 'vendor-proof', id: escrowId }, start: async () => { let r: Awaited<ReturnType<typeof submit>>; try { r = await submit(); } catch (e) { if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou())) throw e; r = await submit(); } return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
       clearPrivate();
       if (t.state === 'done') onSent();
-      else setMsg({ kind: 'warn', text: t.state === 'busy' ? 'Signing is busy. Try again in a minute, then send the proof again.' : 'Proof not signed. Start again.' });
+      else setMsg({ kind: 'warn', text: t.state === 'deferred' ? 'Waiting for Xaman…' : t.state === 'busy' ? 'Signing is busy. Try again in a minute, then send the proof again.' : 'Proof not signed. Start again.' });
     } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
   };
   const canNext = step === 0 ? !problem : step === 1 ? !!consentAt && !!photoMeta && !!fix : false;

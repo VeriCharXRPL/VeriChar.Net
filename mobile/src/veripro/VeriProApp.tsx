@@ -25,7 +25,7 @@ import { assertSafeXamanSignUrl } from '../auth/xaman.ts';
 import { createXamanSession, outcomeCopy, type Outcome, type PendingRequest } from '../auth/xamanSession.ts';
 import { useXamanReturn } from '../auth/useXamanReturn.ts';
 import { XamanSheet } from '../sheets/XamanSheet.tsx';
-import { deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
+import { deleteItem, loadItem, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
 import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
@@ -361,7 +361,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; 
     try {
       const r = await linkAccount(accountApi, signer, session.address, { screen: 'veripro-proof' });
       if (r.state === 'linked') { setGate('none'); setMsg({ kind: 'ok', text: 'Linked. Tap Send proof again.' }); }
-      else setMsg({ kind: 'warn', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : 'Linking did not finish. Try again.' });
+      else setMsg({ kind: 'warn', text: r.state === 'deferred' ? 'Waiting for Xaman…' : r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : 'Linking did not finish. Try again.' });
     } finally { setLinking(false); }
   };
 
@@ -542,6 +542,11 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
       }
     },
     clear: async () => { pendingRef.current = null; await deleteItem('vc.xamanPending'); },
+    checkLater: {
+      load: () => loadXamanCheckLater('veripro'),
+      save: (items) => saveXamanCheckLater(items, 'veripro'),
+      onReset: (fn) => { onXamanCheckLaterReset(fn); },
+    },
     openUrl,
     finish: async (rec) => {
       const r = await api.xamanPoll(rec.requestId, rec.requestSecret);
@@ -580,6 +585,18 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
   }, [onSession, xamanSession]);
 
   useXamanReturn(xamanSession, (o) => { void onXamanOutcome(o); }, !session, false);
+  const recoverSignIn = useRef<(result: unknown) => Promise<void>>(async () => undefined);
+  recoverSignIn.current = async (result: unknown) => {
+    const r = result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
+    if (!r?.session || !r?.member) {
+      setMsg({ kind: 'ok', text: outcomeCopy({ state: 'done', result }) });
+      return;
+    }
+    await onSession({ token: r.session.token, expiresAt: r.session.expiresAt, address: r.session.address, memberId: r.member.id, memberRole: r.member.memberRole, organizationName: r.member.organizationName });
+    setProfile(r.member);
+    setMsg({ kind: 'ok', text: 'Signed in.' });
+  };
+  useEffect(() => xamanSession.onRecovered((e) => { void recoverSignIn.current(e.result); }), [xamanSession]);
 
   const register = async () => {
     const built = buildRegisterBody({ memberRole: role, organizationName: org, tradeCategory: trade, jurisdiction: area, xrplAddress: address, recordSource: source, recordId, sourceUrl, contactEmail: email });
@@ -673,13 +690,13 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
             .then((o) => {
               if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') return onXamanOutcome(o);
               setSheet(null); setSheetStatus(null);
-              setMsg({ kind: 'warn', text: 'Sign-in was cancelled. You can start again.' });
+              setMsg(o.state === 'cancelled' ? { kind: 'warn', text: 'Sign-in was cancelled. You can start again.' } : { kind: 'info', text: outcomeCopy({ state: 'pending' }) });
               return undefined;
             })
             .catch(async () => {
-              try { await xamanSession.cancel(); } catch { /* close the sheet regardless */ }
+              try { await xamanSession.cancel(); } catch { /* retain storage and close the sheet */ }
               setSheet(null); setSheetStatus(null);
-              setMsg({ kind: 'warn', text: 'Sign-in was cancelled. You can start again.' });
+              setMsg({ kind: 'info', text: outcomeCopy({ state: 'pending' }) });
             })
             .finally(() => { cancellingRef.current = false; setChecking(false); });
         }}

@@ -206,7 +206,7 @@ function CompanionApp() {
     } finally {
       await sessions.clear();
       await clearRememberedProfile(profileStorage);
-      await Promise.all([deleteItem('vc.xamanPending'), deleteItem('vc.vendorAddress')]);
+      await Promise.all([deleteItem('vc.xamanPending'), deleteItem('vc.xamanCheckLater'), deleteItem('vc.vendorAddress')]);
       setPendingTap(null); setFocusId(null);
       setAccountId(null); setProfile(null); setServerIdentity(null); setRole('charity'); setRoute({ at: 'signin' });
       appLock.cleared();
@@ -221,7 +221,7 @@ function CompanionApp() {
     devicePush.forget();
     if (sessions.portal()) await api.charityLogout().catch(() => undefined);
     await sessions.clear();
-    await Promise.allSettled([deleteItem('vc.role'), deleteItem('vc.accountProfile'), deleteItem('vc.xamanPending'), deleteItem('vc.deviceInstallId'), deleteItem('vc.vendorAddress')]);
+    await Promise.allSettled([deleteItem('vc.role'), deleteItem('vc.accountProfile'), deleteItem('vc.xamanPending'), deleteItem('vc.xamanCheckLater'), deleteItem('vc.deviceInstallId'), deleteItem('vc.vendorAddress')]);
     setPendingTap(null); setFocusId(null);
     setAccountId(null); setProfile(null); setServerIdentity(null); setRole('charity'); setRoute({ at: 'signin' });
     appLock.cleared();

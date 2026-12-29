@@ -120,6 +120,8 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
         const address = await loadAccount();
         setNote(address ? 'Signing account connected.' : 'Connecting your signing account is not finished yet.');
         setNoteKind(address ? 'ok' : 'warn');
+      } else if (done.state === 'deferred') {
+        setNote('Waiting for Xaman…'); setNoteKind('warn');
       } else if (done.state !== 'cancelled') {
         setNote('Your signing account was not connected. You can try again.'); setNoteKind('warn');
       }
@@ -154,6 +156,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
       });
       if (done.state === 'done') { setNote('Your gift is locked.'); setNoteKind('ok'); setChosen(null); await loadNeeds(); await loadGifts(linked); }
       else if (done.state === 'cancelled') { setNote('Signing was cancelled. Nothing was sent.'); setNoteKind('warn'); }
+      else if (done.state === 'deferred') { setNote('Waiting for Xaman…'); setNoteKind('warn'); }
       else { setNote('The gift is not locked yet. You can check My gifts.'); setNoteKind('warn'); }
     } catch (e) { setNote(message(e)); setNoteKind('err'); }
     finally { setBusy(false); }
