@@ -145,6 +145,9 @@ function checkWebauthnCredential(rec) {
 }
 const MEMORY_WEBAUTHN_CHALLENGE_CAP = 2000;
 const MEMORY_DPOP_NONCE_CAP = 10_000;
+// At most this many unexpired proof nonces per device key (a nonce lives DPOP_NONCE_TTL_MS, 150 s),
+// so one key cannot fill the nonce table. Well above any honest phone's request rate.
+const DPOP_NONCE_PER_JKT_CAP = 600;
 function checkPatch(patch) {
   for (const k of Object.keys(patch)) if (!ACCOUNT_FIELDS.includes(k)) throw new Error('unknown account field ' + k);
 }
@@ -405,6 +408,9 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       for (const [k, exp] of dpopNonces) if (exp <= nowMs) dpopNonces.delete(k);
       const key = jkt + ':' + jti;
       if (dpopNonces.has(key)) return false;
+      let forKey = 0;
+      for (const k of dpopNonces.keys()) if (k.startsWith(jkt + ':')) forKey += 1;
+      if (forKey >= DPOP_NONCE_PER_JKT_CAP) return false;
       dpopNonces.set(key, expiresAtMs);
       while (dpopNonces.size > MEMORY_DPOP_NONCE_CAP) dpopNonces.delete(dpopNonces.keys().next().value);
       return true;
@@ -846,8 +852,8 @@ function createPgAccountSecurityStore({ pool } = {}) {
     async consumeDeviceProofNonce(jkt, jti, expiresAtMs, nowMs = Date.now()) {
       await q('DELETE FROM account_dpop_nonces WHERE expires_at <= $1', [iso(nowMs)]);
       const { rows } = await q(
-        'INSERT INTO account_dpop_nonces (jkt, jti, expires_at) VALUES ($1, $2, $3) ON CONFLICT (jkt, jti) DO NOTHING RETURNING jti',
-        [jkt, jti, iso(expiresAtMs)]
+        'INSERT INTO account_dpop_nonces (jkt, jti, expires_at) SELECT $1, $2, $3 WHERE (SELECT count(*) FROM account_dpop_nonces WHERE jkt = $1 AND expires_at > $4) < $5 ON CONFLICT (jkt, jti) DO NOTHING RETURNING jti',
+        [jkt, jti, iso(expiresAtMs), iso(nowMs), DPOP_NONCE_PER_JKT_CAP]
       );
       return rows.length === 1;
     },

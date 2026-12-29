@@ -78,7 +78,22 @@ function constantTimeEqualStr(a, b) {
  * Cryptographically verifies a compact DPoP-style proof header.
  * Replay protection (consuming (jkt, jti)) is enforced by the caller via the store.
  */
-function verifyDeviceProof(proofHeader, { method, url, accessTokenSha256Hex = null, expectedJkt = null, nowMs = Date.now() }) {
+/** scheme://host[:port] of a configured public API origin, or null when it is not a bare origin. */
+function normalizeApiOrigin(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const u = new URL(value.trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (u.username || u.password || (u.pathname !== '/' && u.pathname !== '') || u.search || u.hash) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+const DEFAULT_PUBLIC_API_ORIGIN = 'https://api.verichar.net';
+
+function verifyDeviceProof(proofHeader, { method, url, accessTokenSha256Hex = null, expectedJkt = null, nowMs = Date.now(), publicApiOrigin = DEFAULT_PUBLIC_API_ORIGIN }) {
   if (typeof proofHeader !== 'string' || proofHeader.length === 0 || proofHeader.length > 2048) {
     return { ok: false, reason: 'proof_malformed' };
   }
@@ -105,8 +120,10 @@ function verifyDeviceProof(proofHeader, { method, url, accessTokenSha256Hex = nu
   if (typeof payload.htm !== 'string' || payload.htm !== String(method || '').toUpperCase()) {
     return { ok: false, reason: 'proof_method_mismatch' };
   }
+  // RFC 9449 section 4.2: htu is the full HTTP URI (scheme, host, path) without query or fragment.
   const expectedPath = normalizeProofPath(url);
-  if (typeof payload.htu !== 'string' || !expectedPath || payload.htu !== expectedPath) {
+  const origin = normalizeApiOrigin(publicApiOrigin);
+  if (typeof payload.htu !== 'string' || !expectedPath || !origin || payload.htu !== origin + expectedPath) {
     return { ok: false, reason: 'proof_path_mismatch' };
   }
   if (typeof payload.iat !== 'number' || !Number.isInteger(payload.iat)) {
@@ -158,5 +175,7 @@ module.exports = {
   jwkThumbprint,
   accessTokenHashFromHex,
   normalizeProofPath,
+  normalizeApiOrigin,
+  DEFAULT_PUBLIC_API_ORIGIN,
   verifyDeviceProof,
 };

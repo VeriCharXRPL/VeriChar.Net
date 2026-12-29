@@ -48,7 +48,7 @@ export interface ClientOptions {
   /** Called when the server rotates the account session token on privilege upgrade. */
   onAccountTokenRotated?: (session: { token: string; expiresAt?: string }) => void | Promise<void>;
   /** Companion only: sign a DPoP-style device proof (X-VeriChar-Device-Proof) with this phone's P-256 key. */
-  signDeviceProof?: (input: { method: string; path: string; accessToken?: string }) => Promise<string>;
+  signDeviceProof?: (input: { method: string; path: string; apiOrigin?: string; accessToken?: string }) => Promise<string>;
   onAccountSessionChecked?: (token: string, expiresAt: string) => void | Promise<void>;
   /** Charity portal session (vcs_...), Xaman wallet sign-in by EIN. Charity only. */
   getPortalToken: () => string | null;
@@ -141,7 +141,7 @@ export function createApiClient(opts: ClientOptions) {
         ?? (headers['x-verichar-account-session'] && ACCOUNT.test(headers['x-verichar-account-session']) ? headers['x-verichar-account-session'] : null);
       const isSignInFinish = method === 'POST' && (path === '/v1/account/signin/finish' || path === '/v1/account/contact/finish' || path === '/v1/account/reset/finish');
       if (accountToken || isSignInFinish) {
-        headers['x-verichar-device-proof'] = await opts.signDeviceProof({ method, path, accessToken: accountToken ?? undefined });
+        headers['x-verichar-device-proof'] = await opts.signDeviceProof({ method, path, apiOrigin: base, accessToken: accountToken ?? undefined });
       }
     }
     const qs = query ? '?' + new URLSearchParams(query).toString() : '';

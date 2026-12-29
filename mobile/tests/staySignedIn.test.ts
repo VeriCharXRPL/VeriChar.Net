@@ -37,7 +37,7 @@ describe('Device-bound Companion stay-signed-in', () => {
     assert.equal(await mgr2.getThumbprint(), jkt1);
 
     const token = 'vcas_' + 'a'.repeat(64);
-    const p1 = await mgr2.signProof({ method: 'POST', path: '/v1/account/session/refresh', accessToken: token });
+    const p1 = await mgr2.signProof({ method: 'POST', path: '/v1/account/session/refresh', apiOrigin: 'https://api.verichar.net', accessToken: token });
     const p2 = await mgr2.signProof({ method: 'POST', path: '/v1/account/session/refresh', accessToken: token });
     assert.notEqual(p1, p2); // unique jti nonce per request
 
@@ -51,7 +51,7 @@ describe('Device-bound Companion stay-signed-in', () => {
     assert.equal(header.jwk.crv, 'P-256');
     assert.equal(header.jwk.d, undefined);
     assert.equal(payload.htm, 'POST');
-    assert.equal(payload.htu, '/v1/account/session/refresh');
+    assert.equal(payload.htu, 'https://api.verichar.net/v1/account/session/refresh');
     assert.match(payload.ath, /^[A-Za-z0-9_-]{43}$/);
 
     await mgr2.clear();

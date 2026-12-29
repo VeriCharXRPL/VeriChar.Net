@@ -44,3 +44,11 @@ CREATE TABLE IF NOT EXISTS account_dpop_nonces (
 
 CREATE INDEX IF NOT EXISTS account_dpop_nonces_expires_idx
   ON account_dpop_nonces (expires_at);
+
+-- Sessions that existed before this migration have no device key (device_jkt NULL) and are not
+-- web-marked; they are never bound or remembered later and end within 30 minutes.
+UPDATE account_sessions
+   SET remembered = false,
+       expires_at = LEAST(expires_at, NOW() + INTERVAL '30 minutes')
+ WHERE device_jkt IS NULL
+   AND revoked_at IS NULL;

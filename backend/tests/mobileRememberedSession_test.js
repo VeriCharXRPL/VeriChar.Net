@@ -40,7 +40,7 @@ function makeDeviceKey() {
       const payload = {
         jti,
         htm: method.toUpperCase(),
-        htu: path.split('?')[0],
+        htu: 'https://api.verichar.net' + path.split('?')[0],
         iat: iat !== null ? iat : Math.floor(nowMs / 1000),
         ...(accessToken ? { ath: createHash('sha256').update(accessToken).digest('base64url') } : {}),
         ...extraPayload,
@@ -196,20 +196,101 @@ describe('Device-bound remembered Companion sessions', () => {
     assert.equal(after7d.body.session.stepUpFresh, false);
   });
 
-  it('GET /v1/account/session upgrade rotates the token and binds it to the device key', async () => {
-    // Non-web-origin full session from an earlier build (no device proof at sign-in)
+  it('GET /v1/account/session never upgrades or rotates a session created without a device key', async () => {
+    // Full session created without a device proof at sign-in (earlier build, or a stolen bearer token)
     const s = await signInFull();
     const dk = makeDeviceKey();
     const up = await call('GET', '/v1/account/session', { token: s.token, deviceKey: dk });
     assert.equal(up.status, 200);
-    assert.equal(up.body.session.remembered, true);
-    assert.match(up.body.sessionToken, /^vcas_[0-9a-f]{64}$/);
-    assert.notEqual(up.body.sessionToken, s.token);
-    // New token requires the bound device key
-    const withoutProof = await call('GET', '/v1/account/session', { token: up.body.sessionToken });
-    assert.deepEqual([withoutProof.status, withoutProof.body.error], [401, 'device_proof_required']);
-    const withProof = await call('GET', '/v1/account/session', { token: up.body.sessionToken, deviceKey: dk });
-    assert.equal(withProof.status, 200);
+    assert.equal(up.body.session.remembered, false);
+    assert.equal(up.body.session.deviceBound, false);
+    assert.equal(up.body.sessionToken, undefined);
+    assert.ok(Date.parse(up.body.session.expiresAt) <= clock + SESSION_TTL_MS + 1000);
+    // The original token still works without any proof: nothing was bound to dk.
+    const again = await call('GET', '/v1/account/session', { token: s.token });
+    assert.equal(again.status, 200);
+    assert.equal(again.body.session.deviceBound, false);
+  });
+
+  it('a stolen unbound bearer token cannot be bound to an attacker key through GET /v1/account/session', async () => {
+    const s = await signInFull();
+    const attacker = makeDeviceKey();
+    for (let i = 0; i < 3; i += 1) {
+      const g = await call('GET', '/v1/account/session', { token: s.token, deviceKey: attacker });
+      assert.equal(g.status, 200);
+      assert.equal(g.body.session.remembered, false);
+      assert.equal(g.body.session.deviceBound, false);
+      assert.equal(g.body.sessionToken, undefined);
+    }
+    clock += 31 * 60_000;
+    const expired = await call('GET', '/v1/account/session', { token: s.token, deviceKey: attacker });
+    assert.equal(expired.status, 401);
+  });
+
+  it('a stolen unbound bearer token cannot be bound to an attacker key through POST /v1/account/session/refresh', async () => {
+    const s = await signInFull();
+    const attacker = makeDeviceKey();
+    const ref = await call('POST', '/v1/account/session/refresh', { token: s.token, body: {}, deviceKey: attacker });
+    assert.equal(ref.status, 200);
+    assert.equal(ref.body.session.remembered, false);
+    assert.equal(ref.body.session.deviceBound, false);
+    assert.ok(Date.parse(ref.body.session.expiresAt) <= clock + SESSION_TTL_MS + 1000);
+    const tok = ref.body.sessionToken || s.token;
+    // Usable without the attacker key, so it was never bound, and it still dies at 30 minutes.
+    const plain = await call('GET', '/v1/account/session', { token: tok });
+    assert.equal(plain.status, 200);
+    assert.equal(plain.body.session.deviceBound, false);
+    clock += 31 * 60_000;
+    const expired = await call('POST', '/v1/account/session/refresh', { token: tok, body: {}, deviceKey: attacker });
+    assert.equal(expired.status, 401);
+  });
+
+  it('a step-up rotation on an unbound session does not bind a key sent with it', async () => {
+    const wallet = xrpl.Wallet.generate();
+    const ch = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: wallet.classicAddress } });
+    const fin = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) } });
+    assert.equal(fin.status, 201);
+    const attacker = makeDeviceKey();
+    const kdf = Vault.newKdf();
+    const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
+    const ps = await call('POST', '/v1/account/passcode', { token: fin.body.token, body: { authVerifier, kdf } });
+    assert.equal(ps.status, 200);
+    let tok = ps.body.sessionToken || fin.body.token;
+    const pv = await call('POST', '/v1/account/passcode/verify', { token: tok, body: { authVerifier }, deviceKey: attacker });
+    assert.equal(pv.status, 200);
+    tok = pv.body.sessionToken || tok;
+    const g = await call('GET', '/v1/account/session', { token: tok });
+    assert.equal(g.status, 200);
+    assert.equal(g.body.session.deviceBound, false);
+    assert.equal(g.body.session.remembered, false);
+  });
+
+  it('a sign-in finish that carries a browser Origin header is never device-bound, even with a valid device proof', async () => {
+    const dk = makeDeviceKey();
+    const s = await signInFull({ deviceKey: dk, headers: { origin: 'https://verichar.net' } });
+    const g = await call('GET', '/v1/account/session', { token: s.token, deviceKey: dk });
+    assert.equal(g.status, 200);
+    assert.equal(g.body.session.deviceBound, false);
+    assert.equal(g.body.session.remembered, false);
+    assert.ok(Date.parse(s.expiresAt) <= clock + SESSION_TTL_MS + 1000);
+    const ref = await call('POST', '/v1/account/session/refresh', { token: s.token, body: {}, deviceKey: dk });
+    assert.equal(ref.status, 200);
+    assert.equal(ref.body.session.remembered, false);
+    assert.equal(ref.body.session.deviceBound, false);
+  });
+
+  it('device proof htu must be the full API URI (scheme + host + path)', async () => {
+    const dk = makeDeviceKey();
+    const s = await signInFull({ deviceKey: dk });
+    const bad = dk.signProof({ method: 'GET', path: '/v1/account/session', accessToken: s.token, nowMs: clock, extraPayload: { htu: '/v1/account/session' } });
+    const r1 = await call('GET', '/v1/account/session', { token: s.token, headers: { 'x-verichar-device-proof': bad } });
+    assert.deepEqual([r1.status, r1.body.error, r1.body.reason], [401, 'device_proof_invalid', 'proof_path_mismatch']);
+    const wrongHost = dk.signProof({ method: 'GET', path: '/v1/account/session', accessToken: s.token, nowMs: clock, extraPayload: { htu: 'https://evil.example/v1/account/session' } });
+    const r2 = await call('GET', '/v1/account/session', { token: s.token, headers: { 'x-verichar-device-proof': wrongHost } });
+    assert.deepEqual([r2.status, r2.body.error, r2.body.reason], [401, 'device_proof_invalid', 'proof_path_mismatch']);
+    const ok = await call('GET', '/v1/account/session', { token: s.token, deviceKey: dk });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.sessionToken, undefined);
   });
 
   it('refresh rotates token every time, never extends absolute cap, and reuse revokes the entire session family', async () => {

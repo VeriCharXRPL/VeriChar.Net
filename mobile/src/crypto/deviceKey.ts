@@ -27,6 +27,8 @@ export interface PublicEcJwk {
 export interface DeviceProofInput {
   method: string;
   path: string;
+  /** API origin (scheme + host) the request goes to; htu is this origin plus the path (RFC 9449 section 4.2). */
+  apiOrigin?: string;
   accessToken?: string;
   nowMs?: number;
 }
@@ -53,6 +55,14 @@ async function sha256Base64Url(text: string): Promise<string> {
 function normalizeProofPath(rawPath: string): string {
   const p = rawPath.split('?')[0]!.split('#')[0]!;
   return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
+}
+
+function proofHtu(apiOrigin: string | undefined, path: string): string {
+  const p = normalizeProofPath(path);
+  if (!apiOrigin) return p;
+  let origin = apiOrigin;
+  try { origin = new URL(apiOrigin).origin; } catch { origin = apiOrigin.replace(/\/+$/, ''); }
+  return origin + p;
 }
 
 function randomJti(): string {
@@ -145,7 +155,7 @@ export function createDeviceKeyManager(store: DeviceKeyStore) {
       const payload: Record<string, unknown> = {
         jti: randomJti(),
         htm: input.method.toUpperCase(),
-        htu: normalizeProofPath(input.path),
+        htu: proofHtu(input.apiOrigin, input.path),
         iat: Math.floor((input.nowMs ?? Date.now()) / 1000),
       };
       if (input.accessToken) payload.ath = await sha256Base64Url(input.accessToken);

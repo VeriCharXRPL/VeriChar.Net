@@ -45,13 +45,22 @@ export const sessions = {
   async restore() {
     for (const kind of ['portal', 'account'] as const) {
       const restoreOne = async () => {
+        let v: string | null;
         try {
-          const v = await loadItem(KEY[kind]);
-          const s = v ? (JSON.parse(v) as Session) : null;
-          mem[kind] = live(s);
-          // Saved Xaman requests remain bound to their account after the session expires.
-          if (s && !mem[kind]) await deleteItem(KEY[kind]);
-        } catch { mem[kind] = null; }
+          v = await loadItem(KEY[kind]);
+        } catch { mem[kind] = null; return; }
+        let s: Session | null = null;
+        try {
+          s = v ? (JSON.parse(v) as Session) : null;
+        } catch {
+          // Corrupt saved JSON: drop it so it is not re-read on every start.
+          mem[kind] = null;
+          await deleteItem(KEY[kind]).catch(() => undefined);
+          return;
+        }
+        mem[kind] = live(s);
+        // Saved Xaman requests remain bound to their account after the session expires.
+        if (s && !mem[kind]) await deleteItem(KEY[kind]);
       };
       if (kind === 'account') await serializeAccount(restoreOne);
       else await restoreOne();

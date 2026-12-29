@@ -109,7 +109,7 @@ const { createSlidingWindow } = require('./securityHeaders');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
 const wa = require('./webauthn');
 const resumeCookies = require('./xamanResumeCookie');
-const { DPOP_HEADER, DPOP_NONCE_TTL_MS, verifyDeviceProof } = require('./deviceProof');
+const { DPOP_HEADER, DPOP_NONCE_TTL_MS, DEFAULT_PUBLIC_API_ORIGIN, verifyDeviceProof } = require('./deviceProof');
 
 const DAY_MS = 24 * 60 * 60_000;
 const SESSION_TTL_MS = 30 * 60_000;
@@ -165,6 +165,7 @@ function createAccountSecurityRoutes({
   now = Date.now,
   domain = 'verichar.net',
   production = false,
+  publicApiOrigin = null,
   rememberedIdleTtlMs = null,
   rememberedAbsoluteTtlMs = null,
   // Mobile push devices (mobilePushStore.js, M3): stopped with the session / account security that registered them.
@@ -190,6 +191,9 @@ function createAccountSecurityRoutes({
   const verifiedRequestProofs = new WeakMap();
   const originalRequestOf = (req) => (req && req._vericharOriginalRequest) || req;
 
+  // Public origin the Companion calls; device proofs carry it in htu (RFC 9449 section 4.2).
+  const deviceProofOrigin = publicApiOrigin || process.env.PUBLIC_API_ORIGIN || DEFAULT_PUBLIC_API_ORIGIN;
+
   async function verifyRequestDeviceProof(request, { accessTokenSha256Hex = null, expectedJkt = null, required = false } = {}) {
     const raw = request && request.headers && request.headers[DPOP_HEADER];
     if (!raw || typeof raw !== 'string') {
@@ -207,6 +211,7 @@ function createAccountSecurityRoutes({
     const v = verifyDeviceProof(raw, {
       method: request.method,
       url: request.url,
+      publicApiOrigin: deviceProofOrigin,
       accessTokenSha256Hex,
       expectedJkt,
       nowMs,
@@ -709,7 +714,8 @@ function createAccountSecurityRoutes({
   async function newSession(account, nowMs, request, response) {
     let deviceJkt = null;
     let devicePublicJwk = null;
-    if (request && request.headers && request.headers[DPOP_HEADER]) {
+    const fromBrowser = Boolean(request && request.headers && request.headers.origin);
+    if (!fromBrowser && request && request.headers && request.headers[DPOP_HEADER]) {
       const keyReq = originalRequestOf(request);
       const cached = keyReq && typeof keyReq === 'object' ? verifiedRequestProofs.get(keyReq) : null;
       if (cached && cached.raw === request.headers[DPOP_HEADER]) {
@@ -722,7 +728,12 @@ function createAccountSecurityRoutes({
         devicePublicJwk = dp.proof.jwk;
       }
     }
-    const webOrigin = !deviceJkt && Boolean(request && request.headers && request.headers.origin);
+    // A browser request (Origin header) is never device-bound, even if it also carries a device proof.
+    const webOrigin = Boolean(request && request.headers && request.headers.origin);
+    if (webOrigin) {
+      deviceJkt = null;
+      devicePublicJwk = null;
+    }
     const token = 'vcas_' + randomBytes(32).toString('hex');
     const expiresAtMs = nowMs + SESSION_TTL_MS;
     await store.createSession({
@@ -745,6 +756,8 @@ function createAccountSecurityRoutes({
   }
   function canRememberDeviceBound(ctx, session, deviceProof) {
     if (!deviceProof || !deviceProof.jkt) return false;
+    // The key must be the one bound when this session was created; a later proof never binds a key.
+    if (!ctx.session.deviceJkt || ctx.session.deviceJkt !== deviceProof.jkt) return false;
     if (ctx.viaCookie || ctx.session.webOrigin) return false;
     if (ctx.session.deviceJkt && ctx.session.deviceJkt !== deviceProof.jkt) return false;
     if (!['charity', 'vendor', 'donor'].includes(ctx.account.role)) return false;
@@ -773,9 +786,11 @@ function createAccountSecurityRoutes({
       settingsPasscodeAt: patch.settingsPasscodeAt !== undefined ? patch.settingsPasscodeAt : ctx.session.settingsPasscodeAt,
       settingsSecondAt: patch.settingsSecondAt !== undefined ? patch.settingsSecondAt : ctx.session.settingsSecondAt,
     };
+    const boundAtCreation = Boolean(ctx.session.deviceJkt);
     const stillLive = Date.parse(ctx.session.expiresAt) > nowMs
       && (!ctx.session.absoluteExpiresAt || Date.parse(ctx.session.absoluteExpiresAt) > nowMs);
-    const remembered = stillLive && canRememberDeviceBound(ctx, merged, proof);
+    // Only a session already bound to this device at creation can be (or stay) remembered.
+    const remembered = stillLive && Boolean(boundAtCreation) && canRememberDeviceBound(ctx, merged, proof);
     let absMs = null;
     let expMs;
     if (remembered) {
@@ -788,8 +803,11 @@ function createAccountSecurityRoutes({
       expMs = Math.min(Date.parse(ctx.session.expiresAt), nowMs + SESSION_TTL_MS);
     }
     const familyId = ctx.session.familyId || randomUUID();
-    const boundJkt = remembered ? proof.jkt : (ctx.session.deviceJkt || (proof ? proof.jkt : null));
-    const boundJwk = remembered ? proof.jwk : (ctx.session.devicePublicJwk || (proof ? proof.jwk : null));
+    // Device binding happens only when the session is created (newSession, from the proof on the
+    // sign-in finishing request). A rotation never attaches a key to a session created without one,
+    // so a bearer token for an unbound session cannot be turned into a device-bound one later.
+    const boundJkt = ctx.session.deviceJkt || null;
+    const boundJwk = boundJkt ? (ctx.session.devicePublicJwk || null) : null;
     await store.createSession({
       tokenHash,
       familyId,
@@ -1644,14 +1662,7 @@ function createAccountSecurityRoutes({
     'POST /v1/account/signin/finish': handleFinish,
     'GET /v1/account/session': async (q, r) => {
       const ctx = await requireSession(q, r); if (!ctx) return;
-      let rotated = {};
-      if (!ctx.session.remembered && !ctx.viaCookie && !ctx.session.webOrigin && q.headers && q.headers[DPOP_HEADER]) {
-        const dp = await verifyRequestDeviceProof(q, { accessTokenSha256Hex: ctx.tokenHash, expectedJkt: ctx.session.deviceJkt || null, required: true });
-        if (!dp.ok) return err(r, dp.error, dp.status || 401, dp.reason ? { reason: dp.reason } : {});
-        if (canRememberDeviceBound(ctx, ctx.session, dp.proof)) {
-          rotated = await rotateSession(ctx, {}, now(), q, r, { deviceProof: dp.proof });
-        }
-      }
+      // GET never mutates: no upgrade and no rotation here.
       const creds = await store.listWebauthnCredentials(ctx.account.id);
       const vault = await store.getVault(ctx.account.id);
       return sendJson(r, 200, {
@@ -1671,7 +1682,6 @@ function createAccountSecurityRoutes({
         secondFactor: { enabled: secondFactorEnabled(ctx.account), totp: Boolean(ctx.account.totpEnabledAt), email: Boolean(ctx.account.emailVerifiedAt), sms: Boolean(ctx.account.phoneVerifiedAt) },
         vault: vault ? { present: true, passkeys: vault.record.slots.filter((slot) => slot.kind === 'webauthn_prf').length } : { present: false, passkeys: 0 },
         passkeyRegistered: creds.length > 0,
-        ...rotated,
       });
     },
     'POST /v1/account/session/refresh': async (q, r) => {
@@ -1679,13 +1689,9 @@ function createAccountSecurityRoutes({
       const body = await readSafeBody(q, r); if (!body) return;
       if (!onlyFields(body, [])) return err(r, 'unknown_field');
       const nowMs = now();
-      let proof = ctx.deviceProof || null;
-      if (!proof && !ctx.viaCookie && q.headers && q.headers[DPOP_HEADER]) {
-        const dp = await verifyRequestDeviceProof(q, { accessTokenSha256Hex: ctx.tokenHash, expectedJkt: ctx.session.deviceJkt || null, required: true });
-        if (!dp.ok) return err(r, dp.error, dp.status || 401, dp.reason ? { reason: dp.reason } : {});
-        proof = dp.proof;
-      }
-      const rotated = await rotateSession(ctx, {}, nowMs, q, r, { deviceProof: proof });
+      // Refresh never binds a key: a bound session already proved its key in requireSession, and an
+      // unbound session stays unbound and keeps its 30-minute life.
+      const rotated = await rotateSession(ctx, {}, nowMs, q, r, { deviceProof: ctx.deviceProof || null });
       const creds = await store.listWebauthnCredentials(ctx.account.id);
       const vault = await store.getVault(ctx.account.id);
       return sendJson(r, 200, {
