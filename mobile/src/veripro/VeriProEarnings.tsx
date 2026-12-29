@@ -6,12 +6,12 @@ import { toggleReveal } from '../ui/money.ts';
 import { theme } from '../ui/theme.ts';
 import {
   buildEarningsReport, centsToDecimal, currentTaxYear, EARNINGS_DISCLAIMER, earningsCsv, earningsFileName,
-  earningsSummary, type EarningsRecord,
+  earningsSummary, VERIPRO_USD_NOTE, type EarningsRecord,
 } from '../shared/earningsExport.ts';
 import type { VeriProClient, VeriProEarningsOrder } from './client.ts';
 
 /** The job's stored dollar amount, counted once per job (same rule as the vendor earnings export). */
-export const VERIPRO_USD_NOTE = 'USD amounts are the amounts entered for each job and are counted once per job.';
+export { VERIPRO_USD_NOTE };
 
 export function recordsFromVeriProOrders(orders: readonly VeriProEarningsOrder[]): EarningsRecord[] {
   return orders.map((o) => ({

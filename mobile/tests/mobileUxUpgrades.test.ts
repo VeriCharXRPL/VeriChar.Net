@@ -363,6 +363,21 @@ test('vendor earnings: CSV uses CRLF, quotes special characters, neutralizes for
   assert.ok(earningsSummary(report).includes(EARNINGS_USD_NOTE));
 });
 
+test('VeriPro earnings exports use the per-job USD note', () => {
+  const records = recordsFromCompletedOrders([order({ closedAt: '2026-03-01T00:00:00Z' })]);
+  const report = buildEarningsReport(records, { year: 2026, product: 'VeriPro' });
+  const jobNote = 'USD amounts are the amounts entered for each job and are counted once per job.';
+  for (const output of [earningsCsv(report), earningsSummary(report)]) {
+    assert.ok(output.includes(jobNote));
+    assert.equal(output.includes(EARNINGS_USD_NOTE), false);
+  }
+  const vendor = buildEarningsReport(records, { year: 2026, product: 'VeriChar' });
+  for (const output of [earningsCsv(vendor), earningsSummary(vendor)]) {
+    assert.ok(output.includes(EARNINGS_USD_NOTE));
+    assert.equal(output.includes(jobNote), false);
+  }
+});
+
 test('vendor earnings: adapter calls the authenticated paginated endpoint and refuses partial or invalid data', async () => {
   const backend = require('../../backend/src/earningsExport.js');
   const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');

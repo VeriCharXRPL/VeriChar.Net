@@ -72,7 +72,7 @@ export function charityRecordsCsv(rows: readonly CharityRecord[], totals: { amou
     'escrow_create_tx_hash', 'escrow_close_tx_hash',
   ]];
   for (const r of rows) {
-    lines.push([r.receivedAt, r.needId, r.id, r.need, r.quantity, r.amountUsd, countedUsd(seen, r.needId, r.amountUsd), r.vendor, r.amountXrp,
+    lines.push([r.receivedAt, r.needId, r.id, r.need, r.quantity, r.amountUsd, r.status === 'released' ? countedUsd(seen, r.needId, r.amountUsd) : '', r.vendor, r.amountXrp,
       r.status, r.proofStatus, r.deliveredAt, r.confirmedAt, r.releasedAt, r.returnedAt, r.createTxHash, r.closeTxHash]);
   }
   lines.push([]);

@@ -38,7 +38,7 @@ function parseYear(value, field) {
 }
 
 function encodeCursor(scope, sortAt, id) {
-  return Buffer.from(JSON.stringify({ v: 1, s: scope, t: sortAt, i: String(id).toLowerCase() }), 'utf8').toString('base64url');
+  return Buffer.from(JSON.stringify({ v: 1, s: scope, t: isoOrNull(sortAt), i: String(id).toLowerCase() }), 'utf8').toString('base64url');
 }
 
 function decodeCursor(cursor, scope) {
@@ -46,7 +46,7 @@ function decodeCursor(cursor, scope) {
   try {
     if (typeof cursor !== 'string' || cursor.length > 500 || !/^[A-Za-z0-9_-]+$/.test(cursor)) throw new Error('bad');
     const c = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (!c || c.v !== 1 || c.s !== scope || typeof c.t !== 'string' || new Date(c.t).toISOString() !== c.t
+    if (!c || c.v !== 1 || c.s !== scope || (c.t !== null && (typeof c.t !== 'string' || new Date(c.t).toISOString() !== c.t))
         || typeof c.i !== 'string' || !UUID_RE.test(c.i)) throw new Error('bad');
     return { sortAt: c.t, id: c.i.toLowerCase() };
   } catch {
@@ -98,7 +98,9 @@ function compareDesc(a, b) {
   if (at === null && bt !== null) return 1;
   if (bt === null && at !== null) return -1;
   if (at !== null && bt !== null && at !== bt) return bt - at;
-  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+  const ai = String(a.id).toLowerCase();
+  const bi = String(b.id).toLowerCase();
+  return ai < bi ? 1 : ai > bi ? -1 : 0;
 }
 
 function inYear(value, year) {
@@ -137,7 +139,7 @@ function paginate(records, { scope, year = null, limit = DEFAULT_LIMIT, cursor =
   return {
     all: selected,
     page: page.map(({ sortAt, fallbackAt, ...r }) => r),
-    nextCursor: hasMore && last ? encodeCursor(scope, last.sortAt || new Date(0).toISOString(), last.id) : null,
+    nextCursor: hasMore && last ? encodeCursor(scope, last.sortAt, last.id) : null,
     hasMore,
     undated,
     limit: all ? null : limit,
@@ -357,7 +359,8 @@ async function charityRecords({ portalStore, deliveryStore, applicationId, query
   }
   const p = paginate(records, { ...query, all: query.format === 'csv', dateField: 'receivedAt' });
   const released = p.all.filter((r) => r.status === 'released');
-  const usdAll = sumUsdOnce(p.all, (r) => r.needId, (r) => r.amountUsdCents);
+  const usdReceived = sumUsdOnce(released, (r) => r.needId, (r) => r.amountUsdCents);
+  const needsCount = new Set(p.all.map((r) => r.needId)).size;
   const dropsReleased = sumDrops(released);
   return {
     network,
@@ -368,14 +371,14 @@ async function charityRecords({ portalStore, deliveryStore, applicationId, query
     records: p.page,
     totals: {
       gifts: p.all.length,
-      needs: usdAll.count,
+      needs: needsCount,
       released: released.length,
       returned: p.all.filter((r) => r.status === 'refunded').length,
       inProgress: p.all.filter((r) => r.status === 'funded').length,
       delivered: p.all.filter((r) => r.deliveredAt).length,
-      amountUsdCents: usdAll.usdCents,
-      amountUsd: centsToUsd(usdAll.usdCents),
-      needsWithoutUsd: usdAll.missing,
+      amountUsdCents: usdReceived.usdCents,
+      amountUsd: centsToUsd(usdReceived.usdCents),
+      needsWithoutUsd: usdReceived.missing,
       releasedDrops: dropsReleased.toString(),
       releasedXrp: dropsToXrp(dropsReleased),
       amountDrops: sumDrops(p.all).toString(),
@@ -399,7 +402,7 @@ function charityRecordsCsv(report) {
   const counted = new Set();
   const rows = report.records.map((r) => {
     let c = '';
-    if (!counted.has(r.needId)) { counted.add(r.needId); c = r.amountUsd ?? ''; }
+    if (r.status === 'released' && !counted.has(r.needId)) { counted.add(r.needId); c = r.amountUsd ?? ''; }
     return {
       received_at_utc: r.receivedAt, need_id: r.needId, escrow_id: r.id, need: r.need, quantity: r.quantity,
       amount_usd: r.amountUsd, amount_usd_counted: c, vendor: r.vendor, amount_xrp: r.amountXrp, status: r.status,

@@ -145,7 +145,7 @@ function suite(label, postgres = false, skip = false) {
       assert.equal(r.body.totals.gifts, 3);
       assert.equal(r.body.totals.released, 1);
       assert.equal(r.body.totals.returned, 1);
-      assert.equal(r.body.totals.amountUsdCents, 26500);
+      assert.equal(r.body.totals.amountUsdCents, 25000);
       const p2 = await f.call('GET', '/v1/charity/records?limit=2&cursor=' + encodeURIComponent(r.body.nextCursor), asCharity(acct.token));
       assert.equal(p2.body.records.length, 1);
       assert.equal(p2.body.hasMore, false);
@@ -172,6 +172,71 @@ function suite(label, postgres = false, skip = false) {
       assert.equal((await f.call('GET', '/v1/charity/records?cursor=bad', asCharity(acct.token))).status, 400);
       assert.equal((await f.call('GET', '/v1/charity/records?bogus=1', asCharity(acct.token))).status, 400);
       void vendorAcct;
+    });
+
+    it('charity totals: only released escrows count, once per need, in JSON and CSV', async (t) => {
+      const f = await fixture(t, { postgres });
+      const app = await f.addCharity();
+      const token = await f.walletSession(app);
+      const refunded = await f.addEscrow(app, { status: 'refunded', usd: 10000 });
+
+      let r = await f.call('GET', '/v1/charity/records', { bearer: token });
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.body.totals.amountUsd, '0.00');
+      assert.equal(r.body.totals.amountUsdCents, 0);
+      assert.equal(r.body.totals.released, 0);
+      assert.equal(r.body.totals.returned, 1);
+
+      let csv = await f.call('GET', '/v1/charity/records.csv', { bearer: token });
+      assert.equal(csv.status, 200, csv.text);
+      let rows = parseCsv(csv.text);
+      const counted = rows[0].indexOf('amount_usd_counted');
+      assert.equal(rows.find((x) => x[2] === refunded.id)[counted], '');
+      assert.deepEqual(rows.find((x) => x[0] === 'Total USD (once per need)'), ['Total USD (once per need)', '0.00']);
+
+      const released = await f.addEscrow(app, { status: 'released', usd: 20000 });
+      await f.addEscrow(app, { status: 'funded', usd: 7000 });
+      r = await f.call('GET', '/v1/charity/records?limit=1', { bearer: token });
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.body.totals.amountUsd, '200.00');
+      assert.equal(r.body.totals.amountUsdCents, 20000);
+      assert.equal(r.body.totals.released, 1);
+      assert.equal(r.body.totals.returned, 1);
+      assert.equal(r.body.totals.inProgress, 1);
+      assert.equal(r.body.totals.gifts, 3);
+      csv = await f.call('GET', '/v1/charity/records.csv', { bearer: token });
+      rows = parseCsv(csv.text);
+      assert.equal(rows.find((x) => x[2] === released.id)[counted], '200.00');
+      assert.deepEqual(rows.find((x) => x[0] === 'Total USD (once per need)'), ['Total USD (once per need)', '200.00']);
+
+      const needs = [
+        { id: 'need-1', applicationId: app, status: 'open', amountUsdCents: 10000 },
+        { id: 'need-2', applicationId: app, status: 'open', amountUsdCents: 7000 },
+      ];
+      const escrows = ['refunded', 'released', 'released', 'funded'].map((status, n) => ({
+        id: '00000000-0000-4000-8000-00000000000' + (n === 0 ? 9 : 4 - n),
+        needId: n === 3 ? 'need-2' : 'need-1',
+        status, amountDrops: '1000000',
+        createdOnLedgerAt: '2026-01-01T00:00:00.000Z',
+        closedAt: '2026-01-02T00:00:00.000Z',
+      }));
+      const stores = {
+        portalStore: { listAllNeedsForCharity: async () => needs },
+        deliveryStore: { listAllEscrowsForNeeds: async () => escrows, listAllProofsForEscrows: async () => [] },
+        applicationId: app,
+      };
+      for (const format of ['json', 'csv']) {
+        const query = records.parseRecordsQuery(new URLSearchParams({ format }), { scope: 'charity' });
+        const report = await records.charityRecords({ ...stores, query });
+        assert.equal(report.totals.amountUsd, '100.00');
+        assert.equal(report.totals.amountUsdCents, 10000);
+        if (format === 'csv') {
+          const out = parseCsv(records.charityRecordsCsv(report));
+          assert.equal(out[1][out[0].indexOf('status')], 'refunded');
+          assert.deepEqual(out.slice(1, 5).map((x) => x[counted]), ['', '100.00', '', '']);
+          assert.deepEqual(out.find((x) => x[0] === 'Total USD (once per need)'), ['Total USD (once per need)', '100.00']);
+        }
+      }
     });
 
     it('donor gift records: every gift from one address, complete CSV, pagination', async (t) => {
@@ -303,4 +368,67 @@ describe('clinician payouts CSV', () => {
     assert.ok(csv.includes('Released XRP,2'));
     assert.ok(csv.includes(records.CLINICIAN_NOTE));
   });
+});
+
+describe('branch records pagination', () => {
+  const id = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+
+  function collect(input, limit, scope = 'charity') {
+    const pages = [];
+    let next = null;
+    do {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (next) params.set('cursor', next);
+      const q = records.parseRecordsQuery(params, { scope });
+      const result = records.paginate(input, { ...q, dateField: 'at' });
+      pages.push(result.page.map((r) => r.id));
+      next = result.nextCursor;
+      assert.equal(result.hasMore, Boolean(next));
+      assert.ok(pages.length <= input.length + 1, 'pagination did not end');
+    } while (next);
+    return pages;
+  }
+
+  it('returns five undated records over three pages without repeats', () => {
+    const input = [3, 1, 5, 2, 4].map((n) => ({ id: id(n), at: null }));
+    for (const scope of ['charity', 'donor']) {
+      const pages = collect(input, 2, scope);
+      assert.deepEqual(pages.map((p) => p.length), [2, 2, 1]);
+      assert.deepEqual(pages.flat(), [5, 4, 3, 2, 1].map(id));
+    }
+  });
+
+  it('orders dated records, equal dates and undated records consistently across pages', () => {
+    const input = [
+      { id: id(1), at: null },
+      { id: id(2), at: '1970-01-01T00:00:00.000Z' },
+      { id: id(3), at: '2026-01-01T00:00:00.000Z' },
+      { id: id(4), at: null, fallbackAt: '2026-01-01T00:00:00.000Z' },
+      { id: id(5), at: null },
+      { id: id(6), at: '2026-02-01T00:00:00.000Z' },
+      { id: id(7), at: 'invalid' },
+    ];
+    const expected = [6, 4, 3, 2, 7, 5, 1].map(id);
+    for (const limit of [1, 2, 3]) {
+      assert.deepEqual(collect(input, limit).flat(), expected);
+      assert.deepEqual(collect([...input].reverse(), limit).flat(), expected);
+    }
+  });
+});
+
+it('charity web total shows the USD and XRP of released escrows', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'web', 'charity.html'), 'utf8');
+  const vm = require('node:vm');
+  const start = html.indexOf("    $('#recordsTotals').innerHTML = ");
+  assert.ok(start >= 0);
+  const end = html.indexOf('    box.innerHTML = ', start);
+  assert.ok(end > start);
+  const amounts = [];
+  vm.runInNewContext(html.slice(start, end), {
+    $: () => ({ innerHTML: '' }),
+    esc: (v) => String(v),
+    amtHtml: (usd, xrp) => { amounts.push([usd, xrp]); return '$' + usd; },
+    t: { gifts: 3, released: 1, returned: 1, amountUsd: '100.00', amountXrp: '9', releasedXrp: '3' },
+  });
+  assert.deepEqual(amounts, [['100.00', 3]]);
 });
