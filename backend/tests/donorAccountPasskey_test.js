@@ -33,9 +33,15 @@ function makeDom() {
   });
   const stack = [];
   const voids = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-  const clean = HTML.replace(/<!--[\s\S]*?-->/g, '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  const clean = HTML;
+  let skipUntil = '';
   for (const m of clean.matchAll(/<\/?([a-zA-Z][\w-]*)\b([^>]*)>/g)) {
     const tag = m[1].toLowerCase();
+    if (skipUntil) {
+      if (m[0].startsWith('</') && tag === skipUntil) skipUntil = '';
+      continue;
+    }
+    if (!m[0].startsWith('</') && (tag === 'script' || tag === 'style')) { skipUntil = tag; continue; }
     if (m[0].startsWith('</')) {
       for (let i = stack.length - 1; i >= 0; i--) if (stack[i].tag === tag) { stack.length = i; break; }
       continue;
