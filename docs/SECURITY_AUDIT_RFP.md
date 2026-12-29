@@ -92,7 +92,7 @@ Testers may reproduce equivalent flows on **their own** Testnet accounts. Do not
 
 ### 2.6 Static frontend
 
-`index.html` and `enterprise.html` as served at `https://verichar.net` and `https://verichar.net/enterprise` (plus `demo.html`, whitepapers, and other static assets on the same origin). Review XSS, open redirects, dependency and third-party script risk (including Cloudflare Turnstile), clickjacking, and leakage of secrets or personal data in page source or browser storage. The Enterprise portal uses sandbox / fictional data only.
+`index.html` and `enterprise.html` as served at `https://verichar.net` and `https://verichar.net/enterprise` (plus `how-it-works.html`, whitepapers, and other static assets on the same origin). Review XSS, open redirects, dependency and third-party script risk (including Cloudflare Turnstile), clickjacking, and leakage of secrets or personal data in page source or browser storage. The Enterprise portal uses sandbox / fictional data only.
 
 ### 2.7 Out of scope
 

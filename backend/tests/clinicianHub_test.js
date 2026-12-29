@@ -527,7 +527,7 @@ describe('clinician hub: CSP, Permissions-Policy and static hygiene', () => {
 
   it('did not loosen any other route: the sensors stay on /vendor and /charity only', () => {
     for (const p of ['/vendor', '/charity']) assert.match(headerValue(p, 'Permissions-Policy'), /^camera=\(self\), geolocation=\(self\)/);
-    for (const p of ['/', '/enterprise', '/donate', '/account', '/review', '/demo']) assert.match(headerValue(p, 'Permissions-Policy'), /^camera=\(\), geolocation=\(\)/);
+    for (const p of ['/', '/enterprise', '/donate', '/account', '/review', '/how-it-works']) assert.match(headerValue(p, 'Permissions-Policy'), /^camera=\(\), geolocation=\(\)/);
   });
 
   it('inline script is valid, there are no CDN URLs, no third parties, no inline event handlers', () => {

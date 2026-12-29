@@ -12,7 +12,7 @@ Related packets: [`KEY_CEREMONY_PROTOCOL.md`](KEY_CEREMONY_PROTOCOL.md), [`PRIVA
 
 | Target | What it is | Hosting |
 | --- | --- | --- |
-| `https://verichar.net` (and `www`) | Static site: `index.html`, `demo.html`, whitepapers, `DONATION_RAILS.md`. Application form with Cloudflare Turnstile (site key `0x4AAAAAAGaifTetgq1SppMC`) | Render static site behind Cloudflare |
+| `https://verichar.net` (and `www`) | Static site: `index.html`, `how-it-works.html`, whitepapers, `DONATION_RAILS.md`. Application form with Cloudflare Turnstile (site key `0x4AAAAAAGaifTetgq1SppMC`) | Render static site behind Cloudflare |
 | `https://api.verichar.net` | Node.js HTTP API (`backend/src/api.js`), no framework | Render web service behind Cloudflare, Render Postgres |
 | This repository | All of `backend/src`, `backend/migrations`, `scripts/`, `render.yaml`, `.github/workflows` | GitHub `VeriCharXRPL/VeriChar.Net` |
 | XRPL Testnet behavior | Escrow, multisig, credentials, DepositAuth, Permissioned Domains, memos | Public Testnet (hosts allowlisted in `backend/src/config.js`) |

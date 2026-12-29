@@ -45,7 +45,7 @@ describe('privacy, terms, 404 and favicon', () => {
   });
 
   it('every public page links to /privacy and /terms', () => {
-    for (const f of ['index.html', 'enterprise.html', 'demo.html', 'verichar-whitepaper.html', '404.html', 'privacy.html', 'terms.html']) {
+    for (const f of ['index.html', 'enterprise.html', 'how-it-works.html', 'verichar-whitepaper.html', '404.html', 'privacy.html', 'terms.html']) {
       const html = read(f);
       assert.match(html, /href="\/privacy"/, `${f} -> /privacy`);
       assert.match(html, /href="\/terms"/, `${f} -> /terms`);

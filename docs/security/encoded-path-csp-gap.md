@@ -34,7 +34,7 @@ Live results (curl `--path-as-is`):
 | `/charity.html%20?x=1` | 200 | charity.html | **no** | **no** |
 | `/vendor.html%20` | 200 | vendor.html | **no** | **no** |
 | `/index.html%20`, `/%20`, `/%09` | 200 | index.html | **no** | **no** |
-| `/account.html%20`, `/donate.html%20`, `/demo.html%20`, `/enterprise.html%20`, `/clinician.html%20`, `/review.html%20`, `/privacy.html%20`, `/terms.html%20`, `/hurdles.html%20`, `/verichar-whitepaper.html%20` | 200 | that page | **no** | **no** |
+| `/account.html%20`, `/donate.html%20`, `/how-it-works.html%20`, `/enterprise.html%20`, `/clinician.html%20`, `/review.html%20`, `/privacy.html%20`, `/terms.html%20`, `/hurdles.html%20`, `/verichar-whitepaper.html%20` | 200 | that page | **no** | **no** |
 | `/charity.html.`, `/charity.html%2e`, `/charity.html%2ehtml`, `/charity.html/`, `/charity.html%2F`, `/charity.html%3F`, `/charity.html+`, `/charity.html%2b`, `/charity.html%2520`, `/charity.html%EF%BB%BF`, `/charity.html%7f`, `/Charity.html`, `/charity%20`, `/%20charity.html` | 404 | 404.html | no header, but 404.html has a CSP `<meta>` tag | no |
 | `/charity.html%00` | 400 | Cloudflare error | n/a | n/a |
 | `/charity.html%1f`, `%85` | 200 | empty body, no content-type, no `/*` headers | no | no |
@@ -49,7 +49,7 @@ home page at `/%20`. Directory-style URLs such as `/charity/%20` are already cov
 `/page/*` rules, except when the trailing whitespace includes a line feed (`%0a`):
 `/charity/%0a` and `/charity/index.html%0a` are served without CSP or Permissions-Policy.
 
-Side effect: path-specific `X-Robots-Tag: noindex` rules (`/review`, `/account`, `/demo`,
+Side effect: path-specific `X-Robots-Tag: noindex` rules (`/review`, `/account`, `/how-it-works`,
 `/clinician`) are also skipped on these variants. Those pages still carry
 `<meta name="robots" content="noindex...">`, so they stay noindex.
 

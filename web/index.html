@@ -569,7 +569,7 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
    <button class="tab" data-v="what">What we do</button>
    <a class="tab" href="#services" data-go="home" data-anchor="services">Services</a>
    <button class="tab" data-v="why">Why Ripple &amp; XRPL</button>
-   <button class="tab" data-go="demo">Interactive demo</button>
+   <button class="tab" data-go="demo">See how it works</button>
    <p class="slabel">Portals</p>
    <button class="tab portal" id="pOpen" type="button" aria-haspopup="dialog">Enterprise Portal</button>
    <button class="tab" data-v="charities">Charities</button>
@@ -643,10 +643,10 @@ footer a,.official-links a,.card p a,.card li a,.statement a,.spec-link a,.sim a
   </section>
   <section class="view" id="demo" hidden>
    <div class="card">
-    <div class="steps" role="group" aria-label="Demo steps"><button class="st" aria-label="Step 1">1</button><button class="st" aria-label="Step 2">2</button><button class="st" aria-label="Step 3">3</button><button class="st" aria-label="Step 4">4</button></div>
+    <div class="steps" role="group" aria-label="Walkthrough steps"><button class="st" aria-label="Step 1">1</button><button class="st" aria-label="Step 2">2</button><button class="st" aria-label="Step 3">3</button><button class="st" aria-label="Step 4">4</button></div>
     <h2 id="dT">A charity lists a need</h2><p id="dD"></p><dl id="dR"></dl><span class="chip" id="dS"></span>
-    <div class="btns"><button class="cta" id="dN">Next step</button><a class="ghost" id="dFull" href="demo.html" hidden>Explore the full demo</a></div>
-    <p class="sim"><strong>Interactive demo with sample data.</strong> No wallet, XRPL transaction, charity verification, proof upload, or payment occurs.</p>
+    <div class="btns"><button class="cta" id="dN">Next step</button><a class="ghost" id="dFull" href="/how-it-works" hidden>Explore the full walkthrough</a></div>
+    <p class="sim"><strong>Interactive walkthrough with sample data.</strong> No wallet, XRPL transaction, charity verification, proof upload, or payment occurs.</p>
    </div>
   </section>
   <section class="view" id="who" hidden><div class="card"><h2>Who we are</h2><p>Traditional donations often disappear into a black box. Large sums leave the donor’s hands, yet almost no one can see exactly how, when, or whether those funds were used for their intended purpose. Annual reports arrive later. By then the trail is already gone.</p><p>We built VeriChar because accountability should not be an afterthought. It should be written into the ledger itself.</p><p>Large organizations sometimes treat philanthropy as a public-relations exercise. Conditional escrows change that. The platform does not ask anyone to trust a promise. It locks the funds until the charity hits a verified milestone. Both sides are protected: the organization only releases money when the work is done, and the charity can show clear, public proof that it was done.</p><p>Too much donated money is lost to intermediary fees, administration, and compliance overhead. By removing the middleman custodian entirely, more of every dollar can reach the ground.</p><p>Brianne Salato founded and architects VeriChar. She kept following the same pattern until the truth was unavoidable: the problem was not generosity. The problem was the exploitation of it. The need was as real as the charities it serves. She built this because the answer was clear—code must enforce integrity where trust has failed.</p><p>VeriChar is a hands-on, founder-led project. The software should make its rules visible and its limits clear. The project is being built transparently, one verifiable step at a time.</p>
@@ -1261,7 +1261,7 @@ function step(n){
   $('#dR').innerHTML=s.r.map(r=>'<dt>'+r[0]+'</dt><dd>'+r[1]+'</dd>').join('');
   const c=$('#dS');c.textContent=s.s;c.dataset.s=n;
   $$('.st').forEach((b,k)=>{b.classList.toggle('done',k<n);if(k===n)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current')});
-  $('#dN').textContent=n<3?'Next step':'Replay demo';$('#dFull').hidden=n<3;
+  $('#dN').textContent=n<3?'Next step':'Replay walkthrough';$('#dFull').hidden=n<3;
 }
 $('#dN').addEventListener('click',()=>step(i<3?i+1:0));
 $$('.st').forEach((b,k)=>b.addEventListener('click',()=>step(k)));

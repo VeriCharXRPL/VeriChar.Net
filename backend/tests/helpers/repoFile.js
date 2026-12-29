@@ -9,7 +9,7 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..', '..', '..');
 
 const WEB_FILES = new Set([
-  '404.html', 'account.html', 'charity.html', 'clinician.html', 'demo.html',
+  '404.html', 'account.html', 'charity.html', 'clinician.html', 'how-it-works.html',
   'donate.html', 'enterprise.html', 'hurdles.html', 'index.html', 'llms.txt',
   'privacy.html', 'review.html', 'robots.txt', 'sitemap.xml', 'terms.html',
   'vendor.html', 'verichar-whitepaper.html',
