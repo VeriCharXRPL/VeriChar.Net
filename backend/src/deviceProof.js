@@ -3,8 +3,9 @@
 /**
  * DPoP-style proof-of-possession verification for device-bound mobile sessions (RFC 9449 pattern).
  *
- * The Companion app holds a P-256 keypair in device-only hardware-backed storage (Android Keystore /
- * iOS Keychain, WHEN_UNLOCKED_THIS_DEVICE_ONLY) and signs every authenticated request with a compact
+ * The Companion app stores a P-256 keypair as a device-only, OS-encrypted SecureStore blob
+ * (WHEN_UNLOCKED_THIS_DEVICE_ONLY; exportable at rest and not hardware-bound yet) and signs every
+ * authenticated request with a compact
  * JWS in the X-VeriChar-Device-Proof header:
  *   header:  { typ: 'verichar-dpop+jwt', alg: 'ES256', jwk: { kty: 'EC', crv: 'P-256', x, y } }
  *   payload: { jti, htm, htu, iat, ath? }
@@ -93,7 +94,7 @@ function normalizeApiOrigin(value) {
 
 const DEFAULT_PUBLIC_API_ORIGIN = 'https://api.verichar.net';
 
-function verifyDeviceProof(proofHeader, { method, url, accessTokenSha256Hex = null, expectedJkt = null, nowMs = Date.now(), publicApiOrigin = DEFAULT_PUBLIC_API_ORIGIN }) {
+function verifyDeviceProof(proofHeader, { method, url, accessTokenSha256Hex = null, expectedJkt = null, nowMs = Date.now(), publicApiOrigin = DEFAULT_PUBLIC_API_ORIGIN, allowMissingAth = false }) {
   if (typeof proofHeader !== 'string' || proofHeader.length === 0 || proofHeader.length > 2048) {
     return { ok: false, reason: 'proof_malformed' };
   }
@@ -134,7 +135,7 @@ function verifyDeviceProof(proofHeader, { method, url, accessTokenSha256Hex = nu
     return { ok: false, reason: 'proof_expired' };
   }
 
-  if (accessTokenSha256Hex) {
+  if (accessTokenSha256Hex && !(allowMissingAth && payload.ath === undefined)) {
     const expectedAth = accessTokenHashFromHex(accessTokenSha256Hex);
     if (!expectedAth || !constantTimeEqualStr(payload.ath, expectedAth)) {
       return { ok: false, reason: 'proof_ath_mismatch' };

@@ -194,7 +194,7 @@ function createAccountSecurityRoutes({
   // Public origin the Companion calls; device proofs carry it in htu (RFC 9449 section 4.2).
   const deviceProofOrigin = publicApiOrigin || process.env.PUBLIC_API_ORIGIN || DEFAULT_PUBLIC_API_ORIGIN;
 
-  async function verifyRequestDeviceProof(request, { accessTokenSha256Hex = null, expectedJkt = null, required = false } = {}) {
+  async function verifyRequestDeviceProof(request, { accessTokenSha256Hex = null, expectedJkt = null, required = false, allowMissingAth = false } = {}) {
     const raw = request && request.headers && request.headers[DPOP_HEADER];
     if (!raw || typeof raw !== 'string') {
       return required ? { ok: false, error: 'device_proof_required', status: 401 } : { ok: true, present: false, proof: null };
@@ -213,6 +213,7 @@ function createAccountSecurityRoutes({
       url: request.url,
       publicApiOrigin: deviceProofOrigin,
       accessTokenSha256Hex,
+      allowMissingAth,
       expectedJkt,
       nowMs,
     });
@@ -1129,6 +1130,20 @@ function createAccountSecurityRoutes({
     return sendJson(response, 200, { linked: true, ...(await statusView(out.account)) });
   }
 
+  // Verify the device proof before a reset consumes a recovery code or challenge, or erases anything.
+  // newSession reuses the verified proof for this request. Browser requests ignore device proofs.
+  async function verifyResetDeviceProof(request, sessionTokenHash = null) {
+    const headers = request.headers || {};
+    if (headers.origin || !headers[DPOP_HEADER]) return;
+    const presented = bearer(request, 'authorization') || bearer(request, 'x-verichar-account-session');
+    const tokenHash = sessionTokenHash || (presented ? sha256(presented) : null);
+    // Wallet resets are authorized by the wallet signature, so a previously presented token may be
+    // expired; only the match between that token and the proof matters here. As before, a proof that
+    // creates a new session may omit ath. A bound contact session already required ath in loadSession.
+    const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: tokenHash, required: true, allowMissingAth: true });
+    if (!dp.ok) throw new sec.AccountSecurityError(dp.error, dp.status || 401);
+  }
+
   // ---------- recovery for an account with no linked address ----------
   async function handleContactReset(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
@@ -1138,6 +1153,7 @@ function createAccountSecurityRoutes({
     const a = ctx.account;
     if (!a.contactHash || a.address) return err(response, 'use_wallet_reset', 409, { note: 'A linked account recovers with a signed statement: POST /v1/account/reset/challenge.' });
     if (!limiter.hit('reset-contact:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
+    await verifyResetDeviceProof(request, ctx.tokenHash);
     const nowMs = now();
     if (secondFactorEnabled(a)) {
       if (typeof body.recoveryCode !== 'string') return err(response, 'recovery_code_required', 403);
@@ -1166,6 +1182,7 @@ function createAccountSecurityRoutes({
       return err(response, 'challenge_expired', 410);
     }
     if (!(await walletSigned(body, rec, response, request, 'reset'))) return;
+    await verifyResetDeviceProof(request);
     if (!(await consumeChallenge(body.challengeId, 'reset'))) {
       endUnavailableAccountCookie(request, response, 'reset', body.challengeId);
       return err(response, 'challenge_expired', 410);

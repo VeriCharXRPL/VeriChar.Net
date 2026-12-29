@@ -411,8 +411,9 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       let forKey = 0;
       for (const k of dpopNonces.keys()) if (k.startsWith(jkt + ':')) forKey += 1;
       if (forKey >= DPOP_NONCE_PER_JKT_CAP) return false;
+      // Expired entries were pruned above. Never evict an unexpired nonce, which would allow its replay.
+      if (dpopNonces.size >= MEMORY_DPOP_NONCE_CAP) return false;
       dpopNonces.set(key, expiresAtMs);
-      while (dpopNonces.size > MEMORY_DPOP_NONCE_CAP) dpopNonces.delete(dpopNonces.keys().next().value);
       return true;
     },
     async createOtp(rec) { otps.set(rec.id, { attempts: 0, consumedAt: null, ...clone(rec), expiresAt: iso(rec.expiresAt), createdAt: iso(rec.createdAt) }); },

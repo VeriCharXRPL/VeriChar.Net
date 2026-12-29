@@ -2,8 +2,8 @@ import * as SecureStore from 'expo-secure-store';
 import { createDeviceKeyManager, type DeviceKeyStore } from './deviceKey.ts';
 
 /**
- * Hardware-backed device-only SecureStore adapter (Android Keystore / iOS Keychain,
- * WHEN_UNLOCKED_THIS_DEVICE_ONLY, never synced or backed up).
+ * Device-only, OS-encrypted SecureStore adapter (WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+ * never synced or backed up; not hardware-bound yet).
  */
 const OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,

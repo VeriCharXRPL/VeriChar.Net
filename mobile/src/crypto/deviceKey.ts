@@ -3,8 +3,8 @@
  *
  * - Generates an ECDSA P-256 keypair via Web Crypto (crypto.subtle, installed by
  *   react-native-quick-crypto on Hermes and native in Node 22).
- * - Persists the key material only inside hardware-backed device-only storage
- *   (Android Keystore / iOS Keychain, WHEN_UNLOCKED_THIS_DEVICE_ONLY, never synced or backed up).
+ * - Persists the key material only as a device-only, OS-encrypted SecureStore blob
+ *   (WHEN_UNLOCKED_THIS_DEVICE_ONLY, never synced or backed up; not hardware-bound yet).
  * - Imports the runtime signing handle with extractable: false so nothing outside this module
  *   can read private key material. Only the public JWK and per-request ES256 signatures leave.
  * - A future dedicated StrongBox / Secure Enclave native signing module can replace DeviceKeyStore

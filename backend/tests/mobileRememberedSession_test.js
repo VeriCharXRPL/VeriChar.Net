@@ -425,4 +425,172 @@ describe('Device-bound remembered Companion sessions', () => {
     assert.equal(revAll.body.signedOutAll, true);
     assert.equal((await call('GET', '/v1/account/session', { token: recVer.body.sessionToken })).status, 401);
   });
+
+  // ---------- account resets with device proofs ----------
+  const resetHash = (token) => createHash('sha256').update(token).digest('hex');
+  let resetSeq = 0;
+
+  async function contactResetAccount({ initialDevice = null } = {}) {
+    clock += 11 * 60_000;
+    const email = 'reset.' + (++resetSeq) + '@example.org';
+    const start = await call('POST', '/v1/account/contact/start', { body: { role: 'vendor', method: 'email', email, client: 'mobile' } });
+    assert.equal(start.status, 202, JSON.stringify(start.body));
+    const fin = await call('POST', '/v1/account/contact/finish', { body: { challengeId: start.body.challengeId, code: lastCode(emails) }, deviceKey: initialDevice });
+    assert.equal(fin.status, 201, JSON.stringify(fin.body));
+    let token = fin.body.token;
+    let recoveryCodes = [];
+    const kdf = Vault.newKdf();
+    const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
+    const ps = await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf }, deviceKey: initialDevice });
+    assert.equal(ps.status, 200, JSON.stringify(ps.body));
+    if (ps.body.sessionToken) token = ps.body.sessionToken;
+    const enr = await call('POST', '/v1/account/2fa/email/enroll', { token, body: { email: 'factor.' + email }, deviceKey: initialDevice });
+    assert.equal(enr.status, 201, JSON.stringify(enr.body));
+    const conf = await call('POST', '/v1/account/2fa/confirm', { token, body: { challengeId: enr.body.challengeId, code: lastCode(emails) }, deviceKey: initialDevice });
+    assert.equal(conf.status, 200, JSON.stringify(conf.body));
+    if (conf.body.sessionToken) token = conf.body.sessionToken;
+    recoveryCodes = conf.body.recoveryCodes;
+    const session = await store.getSession(resetHash(token));
+    return { token, recoveryCodes, accountId: session.accountId };
+  }
+
+  async function walletResetAccount() {
+    clock += 11 * 60_000;
+    const s = await signInFull();
+    const ch = await call('POST', '/v1/account/reset/challenge', { body: { role: 'charity', address: s.wallet.classicAddress } });
+    assert.equal(ch.status, 201, JSON.stringify(ch.body));
+    const session = await store.getSession(resetHash(s.token));
+    return { ...s, accountId: session.accountId, body: { challengeId: ch.body.challengeId, confirm: 'ERASE', ...partyKeys.signStatement(ch.body.statement, s.wallet) } };
+  }
+
+  async function assertResetResult(res, oldToken, device) {
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.reset, true);
+    assert.ok(res.body.token);
+    const old = await store.getSession(resetHash(oldToken));
+    assert.ok(old.revokedAt, 'old session revoked by the reset');
+    const created = await store.getSession(resetHash(res.body.token));
+    const get = await call('GET', '/v1/account/session', { token: res.body.token, deviceKey: device });
+    assert.equal(get.status, 200, JSON.stringify(get.body));
+    assert.equal(get.body.session.deviceBound, Boolean(device));
+    if (device) {
+      assert.equal(created.deviceJkt, device.jkt);
+      assert.equal(created.webOrigin, false);
+      const missing = await call('GET', '/v1/account/session', { token: res.body.token });
+      assert.deepEqual([missing.status, missing.body.error], [401, 'device_proof_required']);
+    } else {
+      assert.equal(created.deviceJkt || null, null);
+      assert.equal(created.webOrigin, true);
+      assert.equal(created.remembered, false);
+      assert.ok(Date.parse(created.expiresAt) <= clock + SESSION_TTL_MS);
+    }
+  }
+
+  const tampered = (proof) => {
+    const [h, p, sig] = proof.split('.');
+    const bytes = Buffer.from(sig, 'base64url');
+    bytes[0] ^= 1;
+    return [h, p, bytes.toString('base64url')].join('.');
+  };
+
+  for (const kind of ['contact', 'wallet']) {
+    const path = kind === 'contact' ? '/v1/account/reset/contact' : '/v1/account/reset/finish';
+    async function fixture(opts) {
+      if (kind === 'wallet') return walletResetAccount();
+      const c = await contactResetAccount(opts);
+      return { ...c, body: { confirm: 'ERASE', recoveryCode: c.recoveryCodes[0] } };
+    }
+
+    it(kind + ' reset succeeds with a mobile-style proof bound to the presented token', async () => {
+      const f = await fixture();
+      const dk = makeDeviceKey();
+      const res = await call('POST', path, { token: f.token, body: f.body, deviceKey: dk });
+      await assertResetResult(res, f.token, dk);
+    });
+
+    it(kind + ' reset rejects bad, mismatched and replayed device proofs without changing the account', async () => {
+      const f = await fixture();
+      const dk = makeDeviceKey();
+      const before = await store.getAccountById(f.accountId);
+      assert.ok(before.passcodeVerifier);
+
+      const used = dk.signProof({ method: 'POST', path, accessToken: f.token, nowMs: clock });
+      const parts = JSON.parse(Buffer.from(used.split('.')[1], 'base64url').toString());
+      assert.equal(await store.consumeDeviceProofNonce(dk.jkt, parts.jti, clock + 150_000, clock), true);
+
+      const cases = [
+        ['malformed', 'device_proof_invalid'],
+        [tampered(dk.signProof({ method: 'POST', path, accessToken: f.token, nowMs: clock })), 'device_proof_invalid'],
+        [dk.signProof({ method: 'POST', path, accessToken: 'vcas_' + 'a'.repeat(64), nowMs: clock }), 'device_proof_invalid'],
+        [used, 'device_proof_replayed'],
+      ];
+      for (const [proof, error] of cases) {
+        const res = await call('POST', path, { token: f.token, body: f.body, headers: { 'x-verichar-device-proof': proof } });
+        assert.deepEqual([res.status, res.body && res.body.error], [401, error], JSON.stringify(res.body));
+        const current = await store.getSession(resetHash(f.token));
+        assert.ok(!current.revokedAt, 'existing session remains active');
+        assert.deepEqual(await store.getAccountById(f.accountId), before, 'account unchanged');
+        const alive = await call('GET', '/v1/account/session', { token: f.token });
+        assert.equal(alive.status, 200);
+      }
+      // The same recovery code or wallet challenge is still usable.
+      const retry = await call('POST', path, { token: f.token, body: f.body, deviceKey: dk });
+      // Contact resets allow five attempts per minute; this retry is the fifth.
+      await assertResetResult(retry, f.token, dk);
+    });
+
+    for (const withProof of [false, true]) {
+      it(kind + ' reset from a web Origin works and leaves the session unbound' + (withProof ? ' even with a device proof' : ''), async () => {
+        const f = await fixture();
+        const headers = { origin: 'https://verichar.net', 'x-verichar-csrf': '1' };
+        if (withProof) {
+          headers['x-verichar-device-proof'] = makeDeviceKey().signProof({ method: 'POST', path, accessToken: f.token, nowMs: clock });
+        }
+        const res = await call('POST', path, { token: f.token, body: f.body, headers });
+        await assertResetResult(res, f.token, null);
+      });
+    }
+  }
+
+  it('contact reset from an already device-bound session reuses its verified proof', async () => {
+    const dk = makeDeviceKey();
+    const f = await contactResetAccount({ initialDevice: dk });
+    const res = await call('POST', '/v1/account/reset/contact', { token: f.token, body: { confirm: 'ERASE', recoveryCode: f.recoveryCodes[0] }, deviceKey: dk });
+    await assertResetResult(res, f.token, dk);
+  });
+
+  it('wallet reset accepts a proof without a token and rejects ath when no token is presented', async () => {
+    const f = await walletResetAccount();
+    const dk = makeDeviceKey();
+    const path = '/v1/account/reset/finish';
+    const orphan = dk.signProof({ method: 'POST', path, accessToken: f.token, nowMs: clock });
+    const bad = await call('POST', path, { body: f.body, headers: { 'x-verichar-device-proof': orphan } });
+    assert.deepEqual([bad.status, bad.body.error], [401, 'device_proof_invalid']);
+    assert.ok(!(await store.getSession(resetHash(f.token))).revokedAt);
+    const res = await call('POST', path, { body: f.body, deviceKey: dk });
+    await assertResetResult(res, f.token, dk);
+  });
+
+  it('wallet reset accepts the mobile account-session header', async () => {
+    const f = await walletResetAccount();
+    const dk = makeDeviceKey();
+    const path = '/v1/account/reset/finish';
+    const proof = dk.signProof({ method: 'POST', path, accessToken: f.token, nowMs: clock });
+    const res = await call('POST', path, { body: f.body, headers: { 'x-verichar-account-session': f.token, 'x-verichar-device-proof': proof } });
+    await assertResetResult(res, f.token, dk);
+  });
+
+  it('in-memory device proof nonce store rejects new nonces when full and recovers after expiry', async () => {
+    const t = Date.parse('2026-12-29T18:00:00Z');
+    const mem = createMemoryAccountSecurityStore({ now: () => t });
+    for (let i = 0; i < 10_000; i++) {
+      const ok = await mem.consumeDeviceProofNonce('key-' + Math.floor(i / 500), 'nonce-' + i, t + 150_000, t);
+      assert.equal(ok, true);
+    }
+    assert.equal(await mem.consumeDeviceProofNonce('another-key', 'another-nonce', t + 150_000, t + 1), false);
+    assert.equal(await mem.consumeDeviceProofNonce('key-0', 'nonce-0', t + 150_000, t + 1), false, 'original nonce is still remembered');
+    assert.equal(await mem.consumeDeviceProofNonce('another-key', 'another-nonce', t + 150_000, t + 149_999), false);
+    assert.equal(await mem.consumeDeviceProofNonce('another-key', 'another-nonce', t + 300_000, t + 150_000), true, 'expired entries are pruned');
+    assert.equal(await mem.consumeDeviceProofNonce('another-key', 'another-nonce', t + 300_000, t + 150_000), false);
+  });
 });
