@@ -333,7 +333,7 @@ function createDeliveryRoutes({
       const peers = await portalStore.listNeedsByVendorAmount(need.vendorAddress, need.totalDrops);
       legacyAmbiguous = peers.some((n) => n.id !== need.id);
     }
-    return delivery.matchEscrow(facts, need, { legacyAmbiguous });
+    return delivery.matchEscrow(facts, need, { legacyAmbiguous, nowMs: now() });
   }
 
   // ------------------------------------------------------------- public reads
@@ -450,6 +450,9 @@ function createDeliveryRoutes({
     const mismatch = match.reason;
     if (mismatch) return { status: mismatch === 'escrow_not_found' ? 404 : 409, body: { error: mismatch, destinationTag: loaded.need.destinationTag } };
     if (expect.condition && facts.condition !== expect.condition) return { status: 409, body: { error: 'escrow_condition_mismatch' } };
+    if (Number.isInteger(expect.minCancelAfter) && !(facts.cancelAfter > expect.minCancelAfter)) {
+      return { status: 409, body: { error: 'rollover_cancel_after_not_extended' } };
+    }
     const result = await deliveryStore.linkEscrow({
       matchMethod: match.method,
       id: randomUUID(),

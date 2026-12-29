@@ -812,6 +812,52 @@ describe(`donor API (${label})`, { skip }, () => {
     }
   });
 
+  it('C-5: gift finish binds Xaman payload, donorAccount, and rollover owner + CancelAfter', async () => {
+    const need = await publishNeed({ item: 'Winter blankets', quantity: 2, unitPriceXrp: '5' });
+    // 1. Xaman gift refuses a caller-supplied txHash
+    const xGift = await give(need, { method: 'xaman', account: donor.classicAddress });
+    assert.equal(xGift.status, 201, JSON.stringify(xGift.body));
+    const landedX = landOnLedger(xGift.body.unsignedTx);
+    const badTxHash = await call('POST', `/v1/donor/gifts/${xGift.body.gift.id}/finish`, { body: { txHash: landedX.hash } });
+    assert.deepEqual([badTxHash.status, badTxHash.body.error], [400, 'xaman_tx_hash_not_allowed']);
+
+    // 2. Manual gift enforces created.owner === reqRecord.donorAccount
+    const need2 = await publishNeed({ item: 'Warm socks', quantity: 4, unitPriceXrp: '5' });
+    const mGift = await give(need2, { method: 'manual', account: donor.classicAddress });
+    assert.equal(mGift.status, 201, JSON.stringify(mGift.body));
+    const wrongOwnerLanded = landOnLedger(mGift.body.unsignedTx, { owner: stranger.classicAddress });
+    const wrongOwnerRes = await call('POST', `/v1/donor/gifts/${mGift.body.gift.id}/finish`, { body: { txHash: wrongOwnerLanded.hash } });
+    assert.deepEqual([wrongOwnerRes.status, wrongOwnerRes.body.error], [409, 'donor_account_mismatch']);
+
+    // Link the genuine gift from donor, then test rollover binding (same owner + strictly later CancelAfter)
+    const rightOwnerLanded = landOnLedger(mGift.body.unsignedTx);
+    const linked = await call('POST', `/v1/donor/gifts/${mGift.body.gift.id}/finish`, { body: { txHash: rightOwnerLanded.hash } });
+    assert.equal(linked.status, 201, JSON.stringify(linked.body));
+    const origCancelAfter = linked.body.escrow.cancelAfter;
+    const rollKit = await kitFor(need2);
+    const rollStart = await call('POST', `/v1/donor/gifts/${mGift.body.gift.id}/rollover`, {
+      body: {
+        method: 'manual',
+        account: donor.classicAddress,
+        newCancelAfter: origCancelAfter + 3 * 86400,
+        condition: rollKit.condition,
+        sealedEnvelope: rollKit.sealedEnvelope,
+        oracleShares: rollKit.oracleShares,
+      },
+    });
+    assert.equal(rollStart.status, 201, JSON.stringify(rollStart.body));
+
+    // Rollover with CancelAfter <= original CancelAfter is refused
+    const notExtended = landOnLedger({ ...rollStart.body.unsignedTx, CancelAfter: origCancelAfter });
+    const notExtRes = await call('POST', `/v1/donor/gifts/${rollStart.body.gift.id}/finish`, { body: { txHash: notExtended.hash } });
+    assert.deepEqual([notExtRes.status, notExtRes.body.error], [409, 'rollover_cancel_after_not_extended']);
+
+    // Rollover with a different owner is refused
+    const otherOwnerRoll = landOnLedger(rollStart.body.unsignedTx, { owner: stranger.classicAddress });
+    const otherOwnerRes = await call('POST', `/v1/donor/gifts/${rollStart.body.gift.id}/finish`, { body: { txHash: otherOwnerRoll.hash } });
+    assert.deepEqual([otherOwnerRes.status, otherOwnerRes.body.error], [409, 'donor_account_mismatch']);
+  });
+
   it('answers only the methods each route supports', async () => {
     assert.equal((await call('POST', '/v1/donor/needs', { body: {} })).status, 405);
     assert.equal((await call('GET', `/v1/donor/gifts/${manualGift.id}/finish`)).status, 405);

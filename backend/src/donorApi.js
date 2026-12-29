@@ -435,6 +435,7 @@ function createDonorRoutes({
   /** The EscrowCreate hash for a request: from Xaman's signed payload, or the donor. */
   async function txHashFor(reqRecord, body) {
     if (body.txHash !== undefined) {
+      if (reqRecord.method === 'xaman') return { error: 'xaman_tx_hash_not_allowed', status: 400 };
       if (typeof body.txHash !== 'string' || !TX_HASH_RE.test(body.txHash)) return { error: 'invalid_tx_hash', status: 400 };
       return { hash: body.txHash.toUpperCase() };
     }
@@ -477,10 +478,22 @@ function createDonorRoutes({
     }
     // Not validated yet (or not a successful EscrowCreate): the browser asks again shortly.
     if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
+    if (reqRecord.donorAccount && created.owner !== reqRecord.donorAccount) {
+      return sendJson(response, 409, { error: 'donor_account_mismatch' });
+    }
+    let originalEscrow = null;
+    if (reqRecord.rolledOverFromEscrowId) {
+      originalEscrow = await deliveryStore.getEscrow(reqRecord.rolledOverFromEscrowId);
+      if (!originalEscrow) return sendJson(response, 404, { error: 'escrow_not_found' });
+      if (created.owner !== originalEscrow.owner) {
+        return sendJson(response, 409, { error: 'donor_account_mismatch' });
+      }
+    }
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
       condition: reqRecord.condition,
+      ...(originalEscrow ? { minCancelAfter: originalEscrow.cancelAfter } : {}),
       // The escrow keeps the shipping snapshot taken when this gift (or rollover) was started.
       shipping: reqRecord.shippingTier && Number.isInteger(reqRecord.shippingCutoffSeconds)
         ? { shippingTier: reqRecord.shippingTier, shippingCutoffSeconds: reqRecord.shippingCutoffSeconds }

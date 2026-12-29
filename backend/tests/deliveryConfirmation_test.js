@@ -128,43 +128,49 @@ const facts = (o = {}) => ({
 
 describe('escrow must fund the need exactly', () => {
   it('accepts an exact match and names every mismatch', () => {
-    assert.equal(d.escrowMismatch(facts(), need), null);
-    assert.equal(d.escrowMismatch(null, need), 'escrow_not_found');
-    assert.equal(d.escrowMismatch(facts({ amount: { currency: 'USD', value: '42', issuer: donor.classicAddress } }), need), 'escrow_not_xrp');
-    assert.equal(d.escrowMismatch(facts({ destination: stranger.classicAddress }), need), 'escrow_wrong_vendor');
-    assert.equal(d.escrowMismatch(facts({ destinationTag: 7 }), need), 'escrow_wrong_destination_tag');
-    assert.equal(d.escrowMismatch(facts({ destinationTag: null }), need), 'escrow_missing_destination_tag');
-    assert.deepEqual(d.matchEscrow(facts(), need), { reason: null, method: 'destination_tag' });
+    const o = { nowMs: NOW };
+    assert.equal(d.escrowMismatch(facts(), need, o), null);
+    assert.equal(d.escrowMismatch(null, need, o), 'escrow_not_found');
+    assert.equal(d.escrowMismatch(facts({ amount: { currency: 'USD', value: '42', issuer: donor.classicAddress } }), need, o), 'escrow_not_xrp');
+    assert.equal(d.escrowMismatch(facts({ destination: stranger.classicAddress }), need, o), 'escrow_wrong_vendor');
+    assert.equal(d.escrowMismatch(facts({ destinationTag: 7 }), need, o), 'escrow_wrong_destination_tag');
+    assert.equal(d.escrowMismatch(facts({ destinationTag: null }), need, o), 'escrow_missing_destination_tag');
+    assert.deepEqual(d.matchEscrow(facts(), need, o), { reason: null, method: 'destination_tag' });
     // The need memo is optional; when present it must name this need and be well formed.
-    assert.equal(d.escrowMismatch(facts({ needMemo: { needId: NEED } }), need), null);
-    assert.equal(d.escrowMismatch(facts({ needMemo: { needId: randomUUID() } }), need), 'escrow_memo_names_other_need');
-    assert.equal(d.escrowMismatch(facts({ needMemo: { invalid: true } }), need), 'escrow_need_memo_invalid');
-    assert.equal(d.escrowMismatch(facts({ amount: '41999999' }), need), 'escrow_amount_mismatch');
-    assert.equal(d.escrowMismatch(facts({ condition: null }), need), 'escrow_has_no_condition');
-    assert.equal(d.escrowMismatch(facts({ cancelAfter: null }), need), 'escrow_missing_cancel_after');
-    assert.equal(d.escrowMismatch(facts({ owner: vendor.classicAddress }), need), 'escrow_owner_is_vendor');
-    assert.equal(d.escrowMismatch(facts({ cancelAfter: cancelAfter + 365 * 86400 }), need), 'escrow_cancel_after_beyond_terms');
+    assert.equal(d.escrowMismatch(facts({ needMemo: { needId: NEED } }), need, o), null);
+    assert.equal(d.escrowMismatch(facts({ needMemo: { needId: randomUUID() } }), need, o), 'escrow_memo_names_other_need');
+    assert.equal(d.escrowMismatch(facts({ needMemo: { invalid: true } }), need, o), 'escrow_need_memo_invalid');
+    assert.equal(d.escrowMismatch(facts({ amount: '41999999' }), need, o), 'escrow_amount_mismatch');
+    assert.equal(d.escrowMismatch(facts({ condition: null }), need, o), 'escrow_has_no_condition');
+    assert.equal(d.escrowMismatch(facts({ condition: 'A0058000810100' }), need, o), 'escrow_invalid_condition');
+    assert.equal(d.escrowMismatch(facts({ finishAfter: cancelAfter - 1 }), need, o), 'escrow_has_finish_after');
+    assert.equal(d.escrowMismatch(facts({ cancelAfter: null }), need, o), 'escrow_missing_cancel_after');
+    assert.equal(d.escrowMismatch(facts({ cancelAfter: xrpl.unixTimeToRippleTime(NOW) - 3600 }), need, o), 'escrow_cancel_after_too_soon');
+    assert.equal(d.escrowMismatch(facts({ cancelAfter: xrpl.unixTimeToRippleTime(NOW) + d.DELIVERY_START_BUFFER_SECONDS }), need, o), 'escrow_cancel_after_too_soon');
+    assert.equal(d.escrowMismatch(facts({ owner: vendor.classicAddress }), need, o), 'escrow_owner_is_vendor');
+    assert.equal(d.escrowMismatch(facts({ cancelAfter: cancelAfter + 365 * 86400 }), need, o), 'escrow_cancel_after_beyond_terms');
     // An escrow created before the need was published belongs to something else.
-    assert.equal(d.escrowMismatch(facts({ createdAt: new Date(NOW - 2 * 86400_000).toISOString() }), need), 'escrow_predates_need');
-    assert.equal(d.escrowMismatch(facts({ createdAt: new Date(Date.parse(need.publishedAt) - 30_000).toISOString() }), need), null, 'close-time rounding');
-    assert.equal(d.escrowMismatch(facts({ createdAt: null }), need), 'escrow_created_time_unknown');
+    assert.equal(d.escrowMismatch(facts({ createdAt: new Date(NOW - 2 * 86400_000).toISOString() }), need, o), 'escrow_predates_need');
+    assert.equal(d.escrowMismatch(facts({ createdAt: new Date(Date.parse(need.publishedAt) - 30_000).toISOString() }), need, o), null, 'close-time rounding');
+    assert.equal(d.escrowMismatch(facts({ createdAt: null }), need, o), 'escrow_created_time_unknown');
   });
 
   it('legacy fallback only for a backfilled need and an escrow locked before its tag existed', () => {
+    const o = { nowMs: NOW };
     const tagAt = new Date(NOW + 3600_000).toISOString(); // migration 008 ran after the escrow
     const legacy = { ...need, destinationTagSource: 'backfilled', destinationTagAssignedAt: tagAt };
     const untagged = facts({ destinationTag: null });
-    assert.deepEqual(d.matchEscrow(untagged, legacy), { reason: null, method: 'legacy_pre_tag' });
-    assert.equal(d.escrowMismatch(untagged, legacy, { legacyAmbiguous: true }), 'legacy_escrow_ambiguous');
+    assert.deepEqual(d.matchEscrow(untagged, legacy, o), { reason: null, method: 'legacy_pre_tag' });
+    assert.equal(d.escrowMismatch(untagged, legacy, { legacyAmbiguous: true, nowMs: NOW }), 'legacy_escrow_ambiguous');
     // Not for a need that was tagged from the start, or an escrow made after the tag existed.
-    assert.equal(d.escrowMismatch(untagged, need), 'escrow_missing_destination_tag');
-    assert.equal(d.escrowMismatch(facts({ destinationTag: null, createdAt: new Date(NOW + 7200_000).toISOString() }), legacy), 'escrow_missing_destination_tag');
+    assert.equal(d.escrowMismatch(untagged, need, o), 'escrow_missing_destination_tag');
+    assert.equal(d.escrowMismatch(facts({ destinationTag: null, createdAt: new Date(NOW + 7200_000).toISOString() }), legacy, o), 'escrow_missing_destination_tag');
     // The old vendor tag is what an earlier gift carried.
     const vendorTagged = { ...legacy, destinationTagSource: 'legacy_vendor_tag', vendorDestinationTag: 7 };
-    assert.equal(d.matchEscrow(facts({ destinationTag: 7 }), vendorTagged).method, 'legacy_pre_tag');
-    assert.equal(d.escrowMismatch(untagged, vendorTagged), 'escrow_missing_destination_tag');
+    assert.equal(d.matchEscrow(facts({ destinationTag: 7 }), vendorTagged, o).method, 'legacy_pre_tag');
+    assert.equal(d.escrowMismatch(untagged, vendorTagged, o), 'escrow_missing_destination_tag');
     // Legacy matches still pass every other check.
-    assert.equal(d.escrowMismatch(facts({ destinationTag: null, amount: '1' }), legacy), 'escrow_amount_mismatch');
+    assert.equal(d.escrowMismatch(facts({ destinationTag: null, amount: '1' }), legacy, o), 'escrow_amount_mismatch');
   });
 
   it('requires an itemized invoice and a proof of delivery', () => {

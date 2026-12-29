@@ -171,7 +171,7 @@ function legacyPreTagEligible(facts, need) {
  * @param {{ legacyAmbiguous?: boolean }} [opts] another need shares this vendor and amount
  * @returns {{ reason: string|null, method: 'destination_tag'|'legacy_pre_tag'|null }}
  */
-function matchEscrow(facts, need, { legacyAmbiguous = false } = {}) {
+function matchEscrow(facts, need, { legacyAmbiguous = false, nowMs = Date.now() } = {}) {
   const no = (reason) => ({ reason, method: null });
   if (!facts) return no('escrow_not_found');
   if (typeof facts.amount !== 'string') return no('escrow_not_xrp');
@@ -189,7 +189,10 @@ function matchEscrow(facts, need, { legacyAmbiguous = false } = {}) {
   if (facts.needMemo && facts.needMemo.needId !== need.id) return no('escrow_memo_names_other_need');
   if (facts.amount !== String(need.totalDrops)) return no('escrow_amount_mismatch');
   if (!facts.condition) return no('escrow_has_no_condition');
+  if (typeof facts.condition !== 'string' || !CONDITION_RE.test(facts.condition)) return no('escrow_invalid_condition');
+  if (facts.finishAfter != null) return no('escrow_has_finish_after');
   if (!Number.isInteger(facts.cancelAfter)) return no('escrow_missing_cancel_after');
+  if (deliveryStartTooClose(facts.cancelAfter, nowMs)) return no('escrow_cancel_after_too_soon');
   if (facts.owner === need.vendorAddress) return no('escrow_owner_is_vendor');
   const latest = xrpl.unixTimeToRippleTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;
   if (facts.cancelAfter > latest) return no('escrow_cancel_after_beyond_terms');
