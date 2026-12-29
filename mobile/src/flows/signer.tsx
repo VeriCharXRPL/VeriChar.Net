@@ -128,7 +128,11 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
       {children}
       <XamanSheet
         visible={!!sheet} purpose={sheet?.purpose ?? ''} expiresAt={sheet?.expiresAt ?? null} status={status} busy={checking} sendsFunds={sheet?.sendsFunds}
-        onOpen={() => (sheet && sheet.signUrl ? openUrl(sheet.signUrl) : Promise.resolve())}
+        onOpen={async () => {
+          // Check the request first: a resolved Xaman request is never reopened (signer checks status).
+          const o = await session.reopen();
+          if (o.state !== 'opened') await onOutcome(o);
+        }}
         onCheck={() => { setChecking(true); void session.resolvePending('manual').then((o) => onOutcome(o)).finally(() => setChecking(false)); }}
         onCancel={() => { void session.cancel(); finishWith({ state: 'cancelled' }); }}
       />

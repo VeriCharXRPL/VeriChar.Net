@@ -13,7 +13,7 @@ import { assertSafeXamanSignUrl, parseXamanReturn, type XamanKind } from './xama
 export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string }; signUrl?: string }
 export type Outcome =
   | { state: 'done'; result: unknown }
-  | { state: 'pending' }
+  | { state: 'pending'; payloadResolved?: boolean }
   | { state: 'rejected' | 'expired' | 'busy' | 'error'; code: string }
   | { state: 'step_up' }
   | { state: 'none' }
@@ -24,7 +24,7 @@ export interface XamanDeps {
   load(): Promise<PendingRequest | null>;
   clear(): Promise<void>;
   openUrl(url: string): Promise<void>;
-  finish(rec: PendingRequest): Promise<{ pending: true } | { pending: false; [k: string]: unknown }>;
+  finish(rec: PendingRequest): Promise<{ pending: true; payloadResolved?: boolean } | { pending: false; [k: string]: unknown }>;
   now?: () => number;
 }
 
@@ -52,7 +52,7 @@ export function createXamanSession(deps: XamanDeps) {
     // not resolve before, so an opened payload can still be signed. The server decides.
     try {
       const out = await deps.finish(rec);
-      if (out.pending) return { state: 'pending' };
+      if (out.pending) return { state: 'pending', ...(typeof out.payloadResolved === 'boolean' ? { payloadResolved: out.payloadResolved } : {}) };
       await deps.clear();
       return { state: 'done', result: out };
     } catch (e) {
@@ -70,7 +70,7 @@ export function createXamanSession(deps: XamanDeps) {
             await new Promise((resolve) => setTimeout(resolve, 800));
             try {
               const again = await deps.finish(rec);
-              if (again.pending) return { state: 'pending' };
+              if (again.pending) return { state: 'pending', ...(typeof again.payloadResolved === 'boolean' ? { payloadResolved: again.payloadResolved } : {}) };
               await deps.clear();
               return { state: 'done', result: again };
             } catch (retryErr) {
@@ -110,10 +110,32 @@ export function createXamanSession(deps: XamanDeps) {
     return p;
   }
 
+  /**
+   * "Open Xaman" on the Approve sheet. Never reopen a request Xaman has already resolved:
+   * Xaman then shows "This payload has already been signed or rejected". Check the status first.
+   *  - finished (signed): the flow completes here, no extra step.
+   *  - still waiting and Xaman reports it resolved (signed, blob or ledger result not in yet): keep waiting.
+   *  - still waiting and not resolved: open the same request again.
+   *  - status unknown (older server, network error): do not open; the poll / "I've signed" keeps checking.
+   */
+  async function reopen(): Promise<Outcome | { state: 'opened' }> {
+    const rec = await deps.load();
+    if (!rec) return { state: 'none' };
+    const o = await resolvePending('manual');
+    if (o.state !== 'pending') return o;
+    if (o.payloadResolved !== false) return o;
+    const current = await deps.load();
+    if (!current || current.requestId !== rec.requestId) return o;
+    const url = typeof current.signUrl === 'string' ? current.signUrl : rec.signUrl;
+    if (!url) return o;
+    try { await deps.openUrl(assertSafeXamanSignUrl(url)); } catch { return o; }
+    return { state: 'opened' };
+  }
+
   async function cancel(): Promise<void> { await deps.clear(); }
   const secondsLeft = (rec: PendingRequest) => Math.max(0, Math.floor((Date.parse(rec.expiresAt) - now()) / 1000));
 
-  return { start, resolvePending, cancel, secondsLeft, load: deps.load };
+  return { start, resolvePending, reopen, cancel, secondsLeft, load: deps.load };
 }
 export type XamanSession = ReturnType<typeof createXamanSession>;
 

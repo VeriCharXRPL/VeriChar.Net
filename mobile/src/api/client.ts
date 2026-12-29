@@ -159,9 +159,9 @@ export function createApiClient(opts: ClientOptions) {
     return json as T;
   }
   /** Finish routes answer 202 while Xaman is still waiting. */
-  async function finish<T>(path: string, body: Record<string, string>): Promise<{ pending: true } | ({ pending: false } & T)> {
+  async function finish<T>(path: string, body: Record<string, string>): Promise<{ pending: true; payloadResolved?: boolean } | ({ pending: false } & T)> {
     const out = await call<Record<string, unknown>>('POST', path, body);
-    if (out && (out.state === 'pending' || out.status === 'pending' || out.state === 'waiting_for_signature') && !('token' in out) && !('session' in out) && !('proof' in out) && !('decision' in out)) return { pending: true };
+    if (out && (out.state === 'pending' || out.status === 'pending' || out.state === 'waiting_for_signature') && !('token' in out) && !('session' in out) && !('proof' in out) && !('decision' in out)) return { pending: true, ...(typeof out.payloadResolved === 'boolean' ? { payloadResolved: out.payloadResolved } : {}) };
     return { pending: false, ...(out as T) };
   }
 
@@ -255,7 +255,7 @@ export function createApiClient(opts: ClientOptions) {
       const state = out && typeof out.state === 'string' ? out.state : '';
       if (state === 'declined') throw new ApiError(409, 'signature_declined', out);
       if (state === 'expired') throw new ApiError(410, 'signature_expired', out);
-      if (state === 'waiting_for_signature' || state === 'waiting_for_ledger') return { pending: true as const };
+      if (state === 'waiting_for_signature' || state === 'waiting_for_ledger') return { pending: true as const, payloadResolved: state === 'waiting_for_ledger' || out.payloadResolved === true };
       return { pending: false as const, ...out };
     },
     donorGifts: (account: string) => call<DonorGifts>('GET', '/v1/donor/gifts', undefined, { account }),

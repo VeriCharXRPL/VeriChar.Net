@@ -533,7 +533,7 @@ function createDonorRoutes({
       endGiftCookie();
       return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
     }
-    if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
+    if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
     if (!ledgerAllowed(response)) return undefined;
     let created;
     try {
@@ -559,7 +559,7 @@ function createDonorRoutes({
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
     // Not validated yet: the browser asks again shortly.
-    if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
+    if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
     // Signed by another wallet: release only if this is still this request's own transaction.
     async function rejectWrongOwner(extra) {
       if (escrowBelongsToRequest(created, reqRecord, { checkOwner: false })) {
@@ -970,7 +970,7 @@ function createDonorRoutes({
       return sendJson(response, 503, { error: 'xaman_unavailable' });
     }
     const result = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
-    if (result.state === 'pending') return sendJson(response, 202, { state: 'waiting_for_signature' });
+    if (result.state === 'pending') return sendJson(response, 202, { state: 'waiting_for_signature', payloadResolved: result.payloadResolved === true });
     if (result.state === 'rejected' || result.state === 'expired') {
       keyRequests.delete(requestId);
       endResume();

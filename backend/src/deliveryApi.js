@@ -690,7 +690,7 @@ function createDeliveryRoutes({
       }
       const result = xaman.verifySignedSignIn(payload, { payloadUuid: requestRecord.payloadUuid, message: requestRecord.statement });
       if (result.state === 'pending') {
-        sendJson(response, 202, { state: 'pending' });
+        sendJson(response, 202, { state: 'pending', payloadResolved: result.payloadResolved === true });
         return null;
       }
       if (result.state !== 'signed') {

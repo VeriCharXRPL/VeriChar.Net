@@ -192,13 +192,15 @@ function verifySignedSignIn(payload, { payloadUuid, message, expiresAtMs = null,
   if (meta.exists !== true || String(meta.uuid || '').toLowerCase() !== payloadUuid) return invalid('payload_mismatch');
   if (payload.payload.tx_type !== 'SignIn') return invalid('not_signin');
   if (meta.cancelled === true) return { state: 'rejected' };
-  if (meta.resolved !== true) return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'pending' };
+  // payloadResolved: Xaman refuses to show a resolved (signed or rejected) request again
+  // ("This payload has already been signed or rejected"), so the app must not reopen it.
+  if (meta.resolved !== true) return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'pending', payloadResolved: false };
   if (meta.signed !== true) return { state: 'rejected' };
 
   const responseBody = payload.response || {};
   // Signed, but the signed blob is not in the payload yet. Treat as still waiting,
   // never as a decline: a phone return can arrive in that gap.
-  if (responseBody.hex == null || responseBody.hex === '') return { state: 'pending' };
+  if (responseBody.hex == null || responseBody.hex === '') return { state: 'pending', payloadResolved: true };
   const checked = verifySignedMemoBlob(responseBody.hex, { message });
   if (!checked.valid) return invalid(checked.reason);
   if (responseBody.account && responseBody.account !== checked.address) return invalid('account_mismatch');
@@ -279,7 +281,7 @@ function verifySignedTxPayload(payload, {
   }
   if (meta.cancelled === true) return { state: 'declined' };
   if (meta.resolved !== true) {
-    return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'waiting_for_signature' };
+    return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'waiting_for_signature', payloadResolved: false };
   }
   if (meta.signed !== true) return { state: 'declined' };
   const resp = payload.response || {};
@@ -296,7 +298,7 @@ function verifySignedTxPayload(payload, {
   if (dispatchedResult && dispatchedResult !== 'tesSUCCESS' && !dispatchedResult.startsWith('ter')) {
     return { state: 'tx_failed', txResult: dispatchedResult, hash: txid };
   }
-  if (!txid) return { state: 'waiting_for_ledger' };
+  if (!txid) return { state: 'waiting_for_ledger', payloadResolved: true };
   return { hash: txid };
 }
 
