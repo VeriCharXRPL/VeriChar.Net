@@ -408,7 +408,9 @@ export function SettingsScreen({
     const out = await addAccountPasskey(api, v && dek && payload ? { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId } : null, { deferSave: legacyVault });
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
     if (legacyVault && out.record) setPendingRecord(out.record);
-    await refresh();
+    try { await refresh(); } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'passkey_step_up_required')) throw e;
+    }
     if (v && !out.vaultSlot) return setMsg({ kind: 'warn', text: 'Passkey added, but this phone did not let it open your vault. Your Vault Recovery Kit still opens it.' });
     setMsg({ kind: 'ok', text: out.vaultSlot ? 'Passkey added. It can open your vault on every device where the passkey syncs.' : 'Passkey added.' });
   });

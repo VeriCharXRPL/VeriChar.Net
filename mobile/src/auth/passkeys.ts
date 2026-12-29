@@ -250,6 +250,19 @@ export async function addAccountPasskey(
   vault: { record: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number; dek: Uint8Array; payload: import('../crypto/shared/keyVault.js').VaultPayload; accountId: string } | null,
   opts: { deferSave?: boolean } = {},
 ): Promise<PasskeyAdded> {
+  try {
+    return await addAccountPasskeyInner(api, vault, opts);
+  } catch (e) {
+    if (e instanceof ApiError) return { ok: false, message: plain(e.code) === 'Something went wrong. Nothing was sent. Try again.' ? 'Could not add a passkey. Try again.' : plain(e.code) };
+    return { ok: false, message: 'Could not add a passkey. Try again.' };
+  }
+}
+
+async function addAccountPasskeyInner(
+  api: ApiClient,
+  vault: { record: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number; dek: Uint8Array; payload: import('../crypto/shared/keyVault.js').VaultPayload; accountId: string } | null,
+  opts: { deferSave?: boolean } = {},
+): Promise<PasskeyAdded> {
   if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
   const options = await api.passkeyRegisterOptions();
   const pk = options.publicKey;
@@ -283,12 +296,20 @@ export async function addAccountPasskey(
     },
     excludeCredentials: pk.excludeCredentials,
   };
+  const errText = (e: unknown): string => {
+    if (!e || typeof e !== 'object') return String(e ?? '');
+    const err = e as { message?: unknown; code?: unknown; name?: unknown };
+    return `${String(err.code ?? '')} ${String(err.name ?? '')} ${String(err.message ?? '')}`;
+  };
+  // Android reports "this passkey is already on this phone" as InvalidStateError.
+  const isAlreadyPresent = (e: unknown) => /InvalidStateError/i.test(errText(e));
+  // Do not retry when this phone already has the passkey: a retry opens the provider sheet again.
   let created: Json | null;
   try {
     created = (await create(vault ? { ...baseCreateReq, extensions: { prf: { eval: { first: prfSalt } } } } : baseCreateReq)) as unknown as Json | null;
   } catch (e) {
     if (isCancelledErr(e)) return { ok: false, message: 'The passkey prompt was cancelled.' };
-    if (vault) {
+    if (vault && !isAlreadyPresent(e)) {
       // Some Android Credential Manager providers reject PRF on create(); retry without PRF so registration still succeeds.
       try {
         created = (await create(baseCreateReq)) as unknown as Json | null;
@@ -306,28 +327,21 @@ export async function addAccountPasskey(
   let nextRecord: import('../crypto/shared/keyVault.js').VaultRecord | undefined;
   let prfMissing = false;
   if (vault) {
-    let prfOutput = prfResultOf(created);
-    if (!prfOutput) {
-      // Some authenticators only return the PRF output on get().
-      let got: Json | null = null;
-      try {
-        got = (await get({
-          challenge: b64u(crypto.getRandomValues(new Uint8Array(32))),
-          rpId: pk.rp.id || PASSKEY_RP_ID,
-          timeout: 120000,
-          userVerification: 'required',
-          allowCredentials: [{ type: 'public-key', id: credentialId }],
-          extensions: { prf: { eval: { first: prfSalt } } },
-        })) as unknown as Json | null;
-      } catch { got = null; }
-      if (got && userVerified(got)) prfOutput = prfResultOf(got);
-    }
+    // PRF is optional for registration. A provider that returns no PRF, or a PRF result this phone
+    // cannot read, must not stop the new passkey from being saved on the server.
+    // Do not open a second passkey prompt here: that second sheet is what switches providers.
+    let prfOutput: Uint8Array | null = null;
+    try { prfOutput = prfResultOf(created); } catch { prfOutput = null; }
     if (!prfOutput) prfMissing = true;
     if (prfOutput) {
       try {
         nextRecord = await Vault.addPrfSlot(vault.record, { dek: vault.dek, payload: vault.payload, prfOutput, credentialId, prfSalt, rpId: PASSKEY_RP_ID, accountId: vault.accountId });
         if (!opts.deferSave) await api.saveVault(nextRecord, vault.vaultVersion);
         vaultSlot = true;
+      } catch {
+        nextRecord = undefined;
+        vaultSlot = false;
+        prfMissing = true;
       } finally { Vault.wipe(prfOutput); }
     }
   }
