@@ -4,7 +4,7 @@
  * Passcode, 2-step, and the Xaman signing account are managed here with the existing account-session routes.
  * Account deletion stays on its own two-step screen (App Store 5.1.1(v)).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as Linking from 'expo-linking';
 import { Share, View } from 'react-native';
 import { Body, Button, Check, Field, FOOTER_LINE, Note, Row, Title, Workspace } from '../ui/kit.tsx';
@@ -22,6 +22,12 @@ import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../
 import { linkAccount } from '../flows/linkAccount.ts';
 import { useSigner } from '../flows/signer.tsx';
 import { plain, say } from '../ui/copy.ts';
+import { usePrivateScreen } from '../platform/privacyScreen.ts';
+
+function PrivateSecretBlock({ id, children }: { id: string; children: ReactNode }) {
+  usePrivateScreen(id);
+  return <>{children}</>;
+}
 
 type Panel = 'home' | 'passcode' | 'twostep' | 'link' | 'vault';
 type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; challengeId: string; sentTo: string } | null;
@@ -455,13 +461,13 @@ export function SettingsScreen({
 
       {acct && unlocked && panel === 'twostep' ? (
         codes ? (
-          <>
+          <PrivateSecretBlock id="settings-recovery-codes">
             <Title>Save your sign-in recovery codes</Title>
             <Body>Each code works once if you lose your phone or 2-step. Keep them somewhere safe, away from this phone.</Body>
             <Body>{codes.join('\n')}</Body>
             <Check label="I saved these codes" value={saved} onChange={setSaved} />
             <Button label="Done" disabled={!saved} onPress={() => { setCodes(null); void refresh().then(() => { setPanel('home'); setMsg({ kind: 'ok', text: '2-step verification is on.' }); }); }} />
-          </>
+          </PrivateSecretBlock>
         ) : (
           <>
             <Title>2-step verification</Title>
@@ -475,11 +481,11 @@ export function SettingsScreen({
             </Row>
             {enrollBy === 'app' ? (
               enroll && enroll.kind === 'totp' ? (
-                <>
+                <PrivateSecretBlock id="settings-totp-key">
                   <Button label="Open my authenticator app" kind="ghost" onPress={() => { void Linking.openURL(enroll.uri); }} />
                   <Body muted>{'Or type this setup key in the app: ' + enroll.key}</Body>
                   <Field label="6-digit code from the app" value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType="number-pad" maxLength={6} />
-                </>
+                </PrivateSecretBlock>
               ) : <Button label={sec?.secondFactor?.totp ? 'Replace authenticator app' : 'Set up an authenticator app'} onPress={() => { void startApp(); }} busy={busy} />
             ) : enroll && enroll.kind === 'code' ? (
               <>
@@ -519,13 +525,13 @@ export function SettingsScreen({
                 {!draftVault.record.slots.some((x) => x.kind === 'webauthn_prf') ? <Button label="Add a passkey for your vault" busy={busy} onPress={() => { void setupPasskey(); }} /> : null}
                 {draftVault.record.slots.some((x) => x.kind === 'webauthn_prf') && !draftVault.kitKey ? <Button label="Create Vault Recovery Kit" busy={busy} onPress={() => { void setupKit(); }} /> : null}
                 {draftVault.kitKey ? (
-                  <>
+                  <PrivateSecretBlock id="settings-recovery-kit">
                     <Note kind="warn">Save this Vault Recovery Kit offline now. VeriChar never holds a copy. It will not be shown again.</Note>
                     <Body>{draftVault.kitKey}</Body>
                     <Button label="Share or save Vault Recovery Kit" kind="ghost" onPress={() => { void Share.share({ title: 'VeriChar Vault Recovery Kit', message: draftVault.kitText ?? draftVault.kitKey ?? '' }); }} />
                     <Field label="Last 4 characters of your Recovery Key" value={kitConfirm} onChangeText={setKitConfirm} autoCapitalize="characters" autoCorrect={false} maxLength={8} />
                     <Button label="Confirm and save my vault" busy={busy} onPress={() => { void setupConfirm(); }} />
-                  </>
+                  </PrivateSecretBlock>
                 ) : null}
               </>
             )
@@ -551,23 +557,23 @@ export function SettingsScreen({
                   <Button label="Add a passkey for your vault" kind="ghost" busy={busy} onPress={() => { void migratePasskey(); }} />
                   <Button label="Create Vault Recovery Kit" kind="ghost" busy={busy} onPress={() => { void createRecoveryKit(); }} />
                   {migrateKit ? (
-                    <>
+                    <PrivateSecretBlock id="settings-migrate-kit">
                       <Note kind="warn">Save this Vault Recovery Kit offline now. VeriChar never holds a copy. It will not be shown again.</Note>
                       <Body>{migrateKit.key}</Body>
                       <Button label="Share or save Vault Recovery Kit" kind="ghost" onPress={() => { void Share.share({ title: 'VeriChar Vault Recovery Kit', message: migrateKit.text }); }} />
                       <Field label="Last 4 characters of your Recovery Key" value={kitConfirm} onChangeText={setKitConfirm} autoCapitalize="characters" autoCorrect={false} maxLength={8} />
-                    </>
+                    </PrivateSecretBlock>
                   ) : null}
                   <Button label="Finish update" busy={busy} onPress={() => { void run(async () => { await finishMigration(); }); }} />
                 </>
               ) : null}
               {kit ? (
-                <>
+                <PrivateSecretBlock id="settings-kit">
                   <Note kind="warn">Save this Vault Recovery Kit offline now. VeriChar never holds a copy. It will not be shown again.</Note>
                   <Body>{kit.key}</Body>
                   <Button label="Share or save Vault Recovery Kit" onPress={() => { void Share.share({ title: 'VeriChar Vault Recovery Kit', message: kit.text }); }} />
                   <Button label="I saved my Vault Recovery Kit" kind="ghost" onPress={() => setKit(null)} />
-                </>
+                </PrivateSecretBlock>
               ) : !legacy ? <Button label="Create Vault Recovery Kit" busy={busy} onPress={() => { void createRecoveryKit(); }} /> : null}
               <Button label="Lock" kind="ghost" onPress={() => { lockVault(); setKit(null); vaultChanged(); }} />
             </>

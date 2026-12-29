@@ -132,8 +132,8 @@ export function Button({ label, onPress, kind = 'primary', disabled, busy, hint,
         kind === 'primary' ? (off && !busy ? e.btnDisabled : e.btnPrimary) : [e.btnGhost, subtle && e.btnSubtle],
         kind === 'danger' && { borderColor: theme.rose },
         off && kind !== 'primary' && s.off,
-        pressed && !off && s.pressed,
-      ] : [s.btn, kind === 'primary' ? s.btnPrimary : s.btnGhost, kind === 'danger' && { borderColor: theme.rose }, off && s.off, pressed && !off && s.pressed]}
+        pressed && !off && (kind === 'primary' ? e.btnPrimaryPressed : s.pressed),
+      ] : [s.btn, kind === 'primary' ? s.btnPrimary : s.btnGhost, kind === 'danger' && { borderColor: theme.rose }, off && s.off, pressed && !off && (kind === 'primary' ? s.btnPrimaryPressed : s.pressed)]}
     >
       {busy ? <ActivityIndicator color={kind === 'primary' ? (entry ? t.white : theme.btnInk) : (entry ? t.green : theme.champ)} /> : (
         <Text style={[s.btnText, kind === 'primary' ? { color: theme.btnInk } : { color: kind === 'danger' ? theme.rose : theme.ink },
@@ -238,6 +238,7 @@ export const s = StyleSheet.create({
   note: { fontFamily: theme.font.medium, fontSize: 13.5, lineHeight: 20 },
   btn: { minHeight: theme.minTarget, minWidth: theme.minTarget, width: '100%', maxWidth: theme.maxWidth, borderRadius: theme.radius.field, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10 },
   btnPrimary: { backgroundColor: theme.btn },
+  btnPrimaryPressed: { backgroundColor: '#25b56c' },
   btnGhost: { borderWidth: 1, borderColor: theme.pillBorder },
   btnText: { fontFamily: theme.font.semibold, fontSize: 15, textAlign: 'center' },
   off: { opacity: 0.45 }, pressed: { opacity: 0.85 },
@@ -280,6 +281,7 @@ const e = StyleSheet.create({
   note: { fontSize: 14, lineHeight: 21, textAlign: 'center' },
   btn: { minHeight: 56, paddingHorizontal: 16, paddingVertical: 14, borderRadius: theme.radius.field, borderWidth: 0 },
   btnPrimary: { backgroundColor: '#0b884f', backgroundImage: t.button, boxShadow: '0 8px 24px rgba(15,163,94,.28)' },
+  btnPrimaryPressed: { backgroundColor: '#096e40', backgroundImage: 'linear-gradient(135deg,#0c7a48,#096e40)' },
   btnDisabled: { backgroundColor: 'rgba(15,163,94,.18)' },
   btnSubtle: { backgroundColor: 'rgba(255,255,255,.06)', minHeight: 52 },
   btnGhost: { backgroundColor: 'transparent', borderWidth: 0, minHeight: 48, paddingVertical: 10 },
