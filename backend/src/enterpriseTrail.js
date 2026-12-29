@@ -33,6 +33,7 @@ const { NETWORK, NETWORK_CONFIG } = require('./config');
 const { hashCanonical } = require('./auditMemo');
 const { decryptPrivateData, getApplicationDataKey } = require('./applicationData');
 const { presentShipmentSummary } = require('./shippingTracking');
+const { XRPL_EPOCH_OFFSET_SECONDS } = require('./xrplEpoch');
 
 const VERSION = 1;
 const POLICY = 'verichar/enterprise-audit-trail/v1';
@@ -334,7 +335,7 @@ function createTrailLoader({
           destination: escrow.destination,
           destinationTag: escrow.destinationTag,
           cancelAfter: escrow.cancelAfter,
-          cancelAfterAt: Number.isInteger(escrow.cancelAfter) ? new Date((escrow.cancelAfter + 946684800) * 1000).toISOString() : null,
+          cancelAfterAt: Number.isInteger(escrow.cancelAfter) ? new Date((escrow.cancelAfter + XRPL_EPOCH_OFFSET_SECONDS) * 1000).toISOString() : null,
           status: escrow.status,
           createTxHash: escrow.createTxHash,
           createLedgerIndex: escrow.createLedgerIndex ?? null,

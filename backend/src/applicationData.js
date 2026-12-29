@@ -2,6 +2,7 @@
 
 const { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
+const { withKeyHeader, openSealedBytes } = require('./sealedRecordKey');
 
 const APPLICATION_KINDS = new Set(['charity', 'vendor', 'enterprise', 'donor']);
 const VENDOR_TIERS = new Set(['oracle_integrated', 'proof_of_delivery']);
@@ -57,21 +58,28 @@ function getApplicationDataKeys(currentValue = process.env.APPLICATION_DATA_KEY,
   return { current, previous: getPreviousApplicationDataKey(previousValue, current) };
 }
 
+/**
+ * Seal private data under the current key. The stored bytes carry the key id header
+ * (sealedRecordKey.js), authenticated as additional data.
+ */
 function encryptPrivateData(value, key = getApplicationDataKey()) {
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  const header = withKeyHeader(key, Buffer.alloc(0));
+  cipher.setAAD(header);
   const data = Buffer.concat([
     cipher.update(JSON.stringify(value), 'utf8'),
     cipher.final(),
   ]);
-  return { data, nonce, authTag: cipher.getAuthTag() };
+  return { data: Buffer.concat([header, data]), nonce, authTag: cipher.getAuthTag() };
 }
 
-function openAesGcm(record, key) {
+function openAesGcm(record, key, body = record.private_data, aad = null) {
   const decipher = createDecipheriv('aes-256-gcm', key, record.private_nonce);
+  if (aad) decipher.setAAD(aad);
   decipher.setAuthTag(record.private_auth_tag);
   return Buffer.concat([
-    decipher.update(record.private_data),
+    decipher.update(body),
     decipher.final(),
   ]).toString('utf8');
 }
@@ -84,20 +92,18 @@ function openAesGcm(record, key) {
  */
 function decryptPrivateDataWithKeyInfo(record, key = getApplicationDataKey(), previousKey) {
   const previous = getPreviousApplicationDataKey(previousKey, key);
-  let data;
-  let usedPrevious = false;
-  try {
-    data = openAesGcm(record, key);
-  } catch (error) {
-    if (!previous) throw error;
-    try {
-      data = openAesGcm(record, previous);
-      usedPrevious = true;
-    } catch {
-      throw error; // report the current-key failure; never reveal which key was tried
-    }
+  // Records with a key id header and records written before it (no header) are both read;
+  // the current key is tried first, then the previous key.
+  const opened = openSealedBytes(Buffer.from(record.private_data), null, [
+    { key, open: (body, aad) => openAesGcm(record, key, body, aad) },
+    { key: previous, open: (body, aad) => openAesGcm(record, previous, body, aad) },
+  ]);
+  if (!opened) {
+    // Same error as before for a record that does not authenticate.
+    openAesGcm(record, key);
   }
-  return { value: JSON.parse(data), usedPrevious };
+  const usedPrevious = Boolean(previous) && opened.key === previous;
+  return { value: JSON.parse(opened.plaintext), usedPrevious };
 }
 
 function decryptPrivateData(record, key = getApplicationDataKey(), previousKey) {

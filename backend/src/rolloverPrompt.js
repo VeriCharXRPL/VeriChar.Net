@@ -14,6 +14,7 @@
 const xrpl = require('xrpl');
 const { shippingSnapshotOf } = require('./shippingTiers');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS } = require('./credentialLifecycle');
+const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const ROLLOVER_PROMPT_WINDOW_SECONDS = 48 * 60 * 60;
 const ROLLOVER_EXTENSION_SECONDS = 7 * 24 * 60 * 60;
@@ -123,7 +124,7 @@ function evaluateRolloverPrompt({
   rolloverSubmitted = false,
   promptWindowSeconds = ROLLOVER_PROMPT_WINDOW_SECONDS,
 } = {}) {
-  const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+  const nowRipple = toXrplTime(nowMs);
   const shipping = shippingSnapshotOf(escrow);
   const cancelAfter = escrow && Number.isInteger(escrow.cancelAfter) ? escrow.cancelAfter : null;
   const remainingSeconds = cancelAfter === null ? null : cancelAfter - nowRipple;
@@ -191,7 +192,7 @@ function evaluateRolloverPrompt({
     rolloverPromptStatus: submitted ? 'rollover_submitted' : 'rollover_pending_unapproved',
     trigger: delayed ? 'delayed_in_transit' : (windowHit ? 'within_prompt_window' : 'rollover_submitted'),
     suggestedNewCancelAfter: feasible ? suggested : null,
-    suggestedNewCancelAfterIso: feasible ? new Date(xrpl.rippleTimeToUnixTime(suggested)).toISOString() : null,
+    suggestedNewCancelAfterIso: feasible ? new Date(fromXrplTime(suggested)).toISOString() : null,
     extensionSeconds: ROLLOVER_EXTENSION_SECONDS,
     warnings,
   };

@@ -14,6 +14,7 @@ const { xrpl } = require('./client');
 const { generateConditionPair, validateFulfillment } = require('./condition');
 const { attachAuditMemo } = require('./auditMemo');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
+const { toXrplTime, isoToXrplTime } = require('./xrplEpoch');
 
 // Policy ceiling for CancelAfter (xrpl.org Escrow: funds stay locked until CancelAfter).
 // Matches donationRails.MAX_CANCEL_AFTER_SECONDS; Mainnet value to be confirmed with counsel.
@@ -73,7 +74,7 @@ async function createConditionalEscrow(client, senderWallet, opts) {
     throw new Error('provided fulfillment does not match condition');
   }
 
-  const cancelAfter = xrpl.isoTimeToRippleTime(
+  const cancelAfter = isoToXrplTime(
     new Date(Date.now() + cancelAfterSeconds * 1000).toISOString()
   );
 
@@ -87,7 +88,7 @@ async function createConditionalEscrow(client, senderWallet, opts) {
       credentialExpiration: opts.recipientCredentialExpiration ?? null,
       credentialAccepted: opts.recipientCredentialAccepted,
       bufferSeconds: opts.credentialExpiryBufferSeconds ?? DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
-      nowRipple: xrpl.unixTimeToRippleTime(Date.now()),
+      nowRipple: toXrplTime(Date.now()),
       enforceMinShippableWindow: opts.enforceMinShippableWindow !== false,
     });
   }

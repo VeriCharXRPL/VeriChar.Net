@@ -152,7 +152,7 @@ export function VendorEarnings({
       {report ? (
         <>
           <View style={st.total}>
-            <Body muted>Total earned</Body>
+            <Text style={st.totalLabel}>Total earned</Text>
             <Text style={st.totalText} accessibilityRole="text">{report.totalUsd}</Text>
             <Body>{report.completedCount === 1 ? '1 completed order' : report.completedCount + ' completed orders'}</Body>
             {report.missingUsdCount ? <Note kind="warn">{report.missingUsdCount + (report.missingUsdCount === 1 ? ' order has' : ' orders have') + ' no dollar amount and ' + (report.missingUsdCount === 1 ? 'is' : 'are') + ' not included in this total.'}</Note> : null}
@@ -217,13 +217,14 @@ export function VendorEarnings({
 
 const st = StyleSheet.create({
   year: { flexGrow: 1, flexBasis: '28%', minWidth: 0 },
+  totalLabel: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
   half: { flex: 1, minWidth: 0 },
   total: { borderTopWidth: 1, borderBottomWidth: 1, borderColor: theme.line2, paddingVertical: 14, gap: 4 },
   totalText: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 28, flexShrink: 1 },
   row: { borderTopWidth: 1, borderColor: theme.line2, paddingTop: 12, gap: 4, minWidth: 0 },
   heading: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, flexShrink: 1 },
   amount: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 17, paddingVertical: 10 },
-  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13 },
+  sub: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
   preview: { gap: 8 },
-  export: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 12, lineHeight: 18, flexShrink: 1 },
+  export: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 14, lineHeight: 20, flexShrink: 1 },
 });

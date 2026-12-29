@@ -65,6 +65,7 @@ const statements = require('./deliveryStatements');
 // Same ripple-keypairs copy xrpl.js uses (as in walletProof.js). Used only by the
 // reference signing helpers below (tests / the signer's own machine).
 const keypairs = require(require.resolve('ripple-keypairs', { paths: [require.resolve('xrpl')] }));
+const { toXrplTime } = require('./xrplEpoch');
 
 const VERSION = 1;
 const ORACLE_HEADER = 'VeriChar vendor oracle attestation v1';
@@ -706,7 +707,7 @@ async function fetchEscrowFacts(client, { owner, sequence }) {
 }
 
 function checkEscrowTiming(escrow, nowMs) {
-  const now = xrpl.unixTimeToRippleTime(nowMs);
+  const now = toXrplTime(nowMs);
   if (escrow.cancel_after === undefined) return 'escrow_missing_cancel_after';
   if (now + CANCEL_AFTER_MARGIN_SECONDS >= escrow.cancel_after) return 'escrow_expired';
   if (escrow.finish_after !== undefined && now < escrow.finish_after) return 'escrow_not_yet_finishable';

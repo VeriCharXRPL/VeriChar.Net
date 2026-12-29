@@ -71,7 +71,8 @@ describe(`donor API (${label})`, { skip }, () => {
     return { status: response.status, body: json };
   };
 
-  const partyKeysFor = () => ({ vendor: { publicKeyJwk: vendorKey.publicKeyJwk }, charity: { publicKeyJwk: charityKey.publicKeyJwk } });
+  const pub = (k) => ({ publicKeyJwk: k.publicKeyJwk, ...(k.mlKemPublicKey ? { mlKemPublicKey: k.mlKemPublicKey } : {}) });
+  const partyKeysFor = () => ({ vendor: pub(vendorKey), charity: pub(charityKey) });
   /** What the donor's browser does: make the release kit for this need on the device. */
   const kitFor = (need, keys = partyKeysFor()) => kitLib.createReleaseKit({
     need: { id: need.id, vendorAddress: need.vendorAddress || vendor.classicAddress, destinationTag: need.destinationTag, totalDrops: need.totalDrops },
@@ -79,8 +80,8 @@ describe(`donor API (${label})`, { skip }, () => {
   });
   /** What a party's machine does: sign a key statement for one need (oracleKeys.js register). */
   const keyBody = (needId, role, pair, wallet) => {
-    const statement = partyKeys.keyStatement({ needId, role, address: wallet.classicAddress, publicKeyJwk: pair.publicKeyJwk });
-    return { role, keyProtection: 'zk_vault', publicKeyJwk: pair.publicKeyJwk, ...partyKeys.signStatement(statement, wallet) };
+    const statement = partyKeys.keyStatement({ needId, role, address: wallet.classicAddress, publicKeyJwk: pair.publicKeyJwk, mlKemPublicKey: pair.mlKemPublicKey });
+    return { role, keyProtection: 'zk_vault', publicKeyJwk: pair.publicKeyJwk, ...(pair.mlKemPublicKey ? { mlKemPublicKey: pair.mlKemPublicKey } : {}), ...partyKeys.signStatement(statement, wallet) };
   };
   const registerKeys = async (need) => {
     for (const [role, pair, wallet] of [['vendor', vendorKey, vendor], ['charity', charityKey, charity]]) {
@@ -123,8 +124,8 @@ describe(`donor API (${label})`, { skip }, () => {
   }
 
   before(async () => {
-    vendorKey = await kitLib.generatePartyKeyPair();
-    charityKey = await kitLib.generatePartyKeyPair();
+    vendorKey = await kitLib.generateHybridPartyKeyPair();
+    charityKey = await kitLib.generateHybridPartyKeyPair();
     backend = await makeBackend();
     const apps = backend.applicationStore;
     server = createApiServer({
@@ -186,7 +187,7 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal(row.vendor.address, vendor.classicAddress);
     assert.deepEqual(r.body.giving, {
       xaman: true, manual: true, available: true, releaseLock: 'made_on_donor_device', oracleModel: 'vendor_and_charity_keys',
-      keyVerification: 'donor_browser_verifies_wallet_signatures', shareWrapping: 'hybrid_ml_kem_768_p256_when_both_keys_are_hybrid', postQuantumRequired: false,
+      keyVerification: 'donor_browser_verifies_wallet_signatures', shareWrapping: 'hybrid_ml_kem_768_p256_when_both_keys_are_hybrid', postQuantumRequired: true,
     });
     assert.equal(row.givingPausedReason, null);
     // H2 follow-up: the charity's linked wallet is in the listing, and it is the charity key's signer.
@@ -258,7 +259,7 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal(ok.status, 201, JSON.stringify(ok.body));
     assert.equal(partyKeys.verifyStatement(ok.body.statement, ok.body.key.signerPublicKey ? { publicKey: ok.body.key.signerPublicKey, signature: ok.body.key.signature } : {}), null, 'anyone can re-check the statement');
     assert.equal((await post(vendorBody)).status, 200, 'registering the same key again is a no-op');
-    const other = await kitLib.generatePartyKeyPair();
+    const other = await kitLib.generateHybridPartyKeyPair();
     assert.deepEqual([(await post(keyBody(need.id, 'vendor', other, vendor))).body.error], ['release_key_already_registered']);
     assert.equal((await post(keyBody(need.id, 'charity', vendorKey, charity))).body.error, 'release_key_reused', 'vendor and charity never share a key');
     assert.equal((await post(keyBody(need.id, 'charity', charityKey, charity))).status, 201);
@@ -292,8 +293,8 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal((await start({ method: 'manual', ...kitBody(kit), condition: otherKit.condition })).body.error, 'release_kit_wrong_gift');
     assert.equal((await start({ method: 'manual', ...kitBody(kit), oracleShares: [kit.oracleShares[0]] })).body.error, 'release_kit_shares_invalid');
     // R10: a kit locked to any key other than this need's registered vendor and charity keys.
-    const outsider = await kitLib.generatePartyKeyPair();
-    const wrongKeys = await kitFor(need, { vendor: { publicKeyJwk: outsider.publicKeyJwk }, charity: { publicKeyJwk: charityKey.publicKeyJwk } });
+    const outsider = await kitLib.generateHybridPartyKeyPair();
+    const wrongKeys = await kitFor(need, { vendor: pub(outsider), charity: pub(charityKey) });
     assert.equal((await start({ method: 'manual', ...kitBody(wrongKeys) })).body.error, 'release_kit_wrong_key');
     assert.equal((await start({ method: 'manual', ...kitBody(kit), oracleShares: [kit.oracleShares[1], kit.oracleShares[0]] })).body.error, 'release_kit_wrong_key');
     const readable = { ...kitBody(kit), oracleShares: [{ v: 1, threshold: 2, x: 1, y: 'ab'.repeat(32) }, kit.oracleShares[1]] };
@@ -398,7 +399,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const fakeClient = createFakeXrplClient(ledger, { closeTime: () => xrpl.unixTimeToRippleTime(clock) });
     const engine = createReleaseEngine({ api: createHttpApi(base), client: fakeClient, wallet: vendor, vendorPrivateKeyJwk: vendorKey.privateKeyJwk });
     const halfFor = async (o = {}) => charityHalfBody({
-      kit: (await call('GET', kitUrl)).body, vendorKey: { publicKeyJwk: vendorKey.publicKeyJwk }, charityPrivateKeyJwk: charityKey.privateKeyJwk, wallet: charity, ...o,
+      kit: (await call('GET', kitUrl)).body, vendorKey: pub(vendorKey), charityPrivateKeyJwk: charityKey.privateKeyJwk, wallet: charity, ...o,
     });
     assert.equal(await stateOf(), 'waiting_for_delivery_proof');
     const early = await halfFor();
@@ -430,7 +431,7 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal((await post({ ...half.body, note: 1 })).body.error, 'unknown_field');
     const byStranger = await halfFor({ wallet: stranger });
     assert.deepEqual([(await post(byStranger.body)).body.error, (await post(byStranger.body)).body.reason], ['charity_half_statement_invalid', 'address_mismatch']);
-    const toCharity = await kitLib.relockCharityHalf({ kit: (await call('GET', kitUrl)).body, charityPrivateKeyJwk: charityKey.privateKeyJwk, vendorKey: { publicKeyJwk: charityKey.publicKeyJwk } });
+    const toCharity = await kitLib.relockCharityHalf({ kit: (await call('GET', kitUrl)).body, charityPrivateKeyJwk: charityKey.privateKeyJwk, vendorKey: pub(charityKey) });
     assert.equal((await post({ ...half.body, half: toCharity })).body.error, 'charity_half_wrong_key');
     assert.equal((await post({ ...half.body, half: given.kit.oracleShares[1] })).body.error, 'charity_half_invalid', 'the un-relocked charity share is refused');
     const ok = await post(half.body);
@@ -471,10 +472,11 @@ describe(`donor API (${label})`, { skip }, () => {
   it('charity portal: the charity key is device-bound (non-extractable, registered under the wallet sign-in), the half is posted from the browser, and release is automatic', async () => {
     walletToken = await newWalletSession();
     const need = await publishNeed({}, { keys: false });
-    const device = await kitLib.generateDeviceKeyPair(); // what charityDevice.setup() makes in the browser
-    await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', device.privateKey), 'the device key cannot be exported or copied');
+    const legacyDevice = await kitLib.generateDeviceKeyPair(); // what charityDevice.setup() made in the browser before
+    const device = await kitLib.generateHybridPartyKeyPair(); // new charity keys come from the account vault, hybrid
+    await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', legacyDevice.privateKey), 'the device key cannot be exported or copied');
     const keysUrl = `/v1/custody/needs/${need.id}/release-keys`;
-    const unsignedBody = { role: 'charity', publicKeyJwk: device.publicKeyJwk, keyProtection: 'zk_vault' };
+    const unsignedBody = { role: 'charity', publicKeyJwk: device.publicKeyJwk, mlKemPublicKey: device.mlKemPublicKey, keyProtection: 'zk_vault' };
     // H2: the session alone is no longer enough; the charity wallet signs the key statement.
     const unsigned = await call('POST', keysUrl, { token: walletToken, body: unsignedBody });
     assert.deepEqual([unsigned.status, unsigned.body.error, unsigned.body.reason], [400, 'key_statement_invalid', 'wallet_signature_required']);
@@ -494,7 +496,7 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal(v.status, 201, JSON.stringify(v.body));
 
     const given = await give(need, { method: 'manual', account: donor.classicAddress },
-      await kitFor(need, { vendor: { publicKeyJwk: vendorKey.publicKeyJwk }, charity: { publicKeyJwk: device.publicKeyJwk } }));
+      await kitFor(need, { vendor: pub(vendorKey), charity: pub(device) }));
     assert.equal(given.status, 201, JSON.stringify(given.body));
     const landed = landOnLedger(given.body.unsignedTx);
     const linked = await call('POST', `/v1/donor/gifts/${given.body.gift.id}/finish`, { body: { txHash: landed.hash } });
@@ -514,7 +516,7 @@ describe(`donor API (${label})`, { skip }, () => {
     // The charity's browser, after the device unlock, re-locks its half with the device key.
     const kit = (await call('GET', kitUrl)).body;
     assert.equal(kit.release.state, 'waiting_for_charity_half');
-    const half = await kitLib.relockCharityHalf({ kit, charityDeviceKey: { privateKey: device.privateKey, publicKeyJwk: device.publicKeyJwk }, vendorKey: { publicKeyJwk: vendorKey.publicKeyJwk } });
+    const half = await kitLib.relockCharityHalf({ kit, charityPrivateKeyJwk: device.privateKeyJwk, vendorKey: pub(vendorKey) });
     assert.equal((await call('POST', `${kitUrl}/charity-half`, { body: { half } })).body.error, 'charity_half_statement_invalid', 'without the wallet sign-in a signed statement is required');
     assert.equal((await call('POST', `${kitUrl}/charity-half`, { token: walletToken, body: { half, publicKey: 'x' } })).body.error, 'unknown_field');
     const posted = await call('POST', `${kitUrl}/charity-half`, { token: walletToken, body: { half } });
@@ -621,9 +623,9 @@ describe(`donor API (${label})`, { skip }, () => {
       assert.equal(c.body.key.payloadUuid, undefined);
     };
     const startVendor = async (need) => {
-      const pair = await kitLib.generatePartyKeyPair();
+      const pair = await kitLib.generateHybridPartyKeyPair();
       const start = await call('POST', `/v1/custody/needs/${need.id}/release-keys`, {
-        body: { role: 'vendor', publicKeyJwk: pair.publicKeyJwk, keyProtection: 'zk_vault', via: 'xaman' },
+        body: { role: 'vendor', ...pub(pair), keyProtection: 'zk_vault', via: 'xaman' },
       });
       assert.equal(start.status, 201, JSON.stringify(start.body));
       const payload = xaman.payloads.get(xaman.last().uuid);
@@ -726,9 +728,10 @@ describe(`donor API (${label})`, { skip }, () => {
     walletToken = await newWalletSession();
     const need = await publishNeed({}, { keys: false });
     const keysUrl = `/v1/custody/needs/${need.id}/release-keys`;
-    const vendorDevice = await kitLib.generateDeviceKeyPair(); // what vendorDevice.setup() makes in vendor.html
-    await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', vendorDevice.privateKey), 'the vendor device key cannot be exported');
-    const xBody = { role: 'vendor', publicKeyJwk: vendorDevice.publicKeyJwk, keyProtection: 'zk_vault', via: 'xaman' };
+    const legacyVendorDevice = await kitLib.generateDeviceKeyPair(); // what vendorDevice.setup() made in vendor.html before
+    const vendorDevice = await kitLib.generateHybridPartyKeyPair(); // new vendor keys come from the account vault, hybrid
+    await assert.rejects(globalThis.crypto.subtle.exportKey('jwk', legacyVendorDevice.privateKey), 'the vendor device key cannot be exported');
+    const xBody = { role: 'vendor', publicKeyJwk: vendorDevice.publicKeyJwk, mlKemPublicKey: vendorDevice.mlKemPublicKey, keyProtection: 'zk_vault', via: 'xaman' };
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, role: 'donor' } })).body.error, 'invalid_role', 'only vendor or charity keys');
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, signature: 'AB' } })).body.error, 'unknown_field');
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, keyProtection: 'cloud' } })).body.error, 'invalid_key_protection');
@@ -737,7 +740,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const start = await call('POST', keysUrl, { body: xBody });
     assert.equal(start.status, 201, JSON.stringify(start.body));
     assert.match(start.body.xaman.websocketUrl, /^wss:\/\/xumm\.app\//);
-    const statement = partyKeys.keyStatement({ needId: need.id, role: 'vendor', address: vendor.classicAddress, publicKeyJwk: vendorDevice.publicKeyJwk });
+    const statement = partyKeys.keyStatement({ needId: need.id, role: 'vendor', address: vendor.classicAddress, publicKeyJwk: vendorDevice.publicKeyJwk, mlKemPublicKey: vendorDevice.mlKemPublicKey });
     assert.deepEqual(start.body.statement, statement);
     const created = xaman.last();
     assert.equal(Buffer.from(created.body.txjson.Memos[0].Memo.MemoData, 'hex').toString('utf8'), kitLib.canonicalize(statement), 'Xaman signs exactly the key statement');
@@ -761,12 +764,12 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, publicKeyJwk: other.publicKeyJwk } })).body.error, 'release_key_already_registered');
 
     // Charity: device-bound key from the portal. Donor gives; vendor proves; charity confirms and hands its half.
-    const charityDevice = await kitLib.generateDeviceKeyPair();
-    const cStatement = partyKeys.keyStatement({ needId: need.id, role: 'charity', address: charity.classicAddress, publicKeyJwk: charityDevice.publicKeyJwk });
-    const c = await call('POST', keysUrl, { token: walletToken, body: { role: 'charity', publicKeyJwk: charityDevice.publicKeyJwk, keyProtection: 'zk_vault', ...partyKeys.signStatement(cStatement, charity) } });
+    const charityDevice = await kitLib.generateHybridPartyKeyPair();
+    const cStatement = partyKeys.keyStatement({ needId: need.id, role: 'charity', address: charity.classicAddress, publicKeyJwk: charityDevice.publicKeyJwk, mlKemPublicKey: charityDevice.mlKemPublicKey });
+    const c = await call('POST', keysUrl, { token: walletToken, body: { role: 'charity', publicKeyJwk: charityDevice.publicKeyJwk, mlKemPublicKey: charityDevice.mlKemPublicKey, keyProtection: 'zk_vault', ...partyKeys.signStatement(cStatement, charity) } });
     assert.equal(c.status, 201, JSON.stringify(c.body));
     const given = await give(need, { method: 'manual', account: donor.classicAddress },
-      await kitFor(need, { vendor: { publicKeyJwk: vendorDevice.publicKeyJwk }, charity: { publicKeyJwk: charityDevice.publicKeyJwk } }));
+      await kitFor(need, { vendor: pub(vendorDevice), charity: pub(charityDevice) }));
     assert.equal(given.status, 201, JSON.stringify(given.body));
     const landed = landOnLedger(given.body.unsignedTx);
     const linked = await call('POST', `/v1/donor/gifts/${given.body.gift.id}/finish`, { body: { txHash: landed.hash } });
@@ -785,7 +788,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const cf = await call('POST', `/v1/charity/deliveries/signatures/${d.body.requestId}/finish`, { token: walletToken, body: { requestSecret: d.body.requestSecret, signature: signStatement(d.body.statement, charity.seed) } });
     assert.equal(cf.status, 200, JSON.stringify(cf.body));
     const kit = (await call('GET', kitUrl)).body;
-    const half = await kitLib.relockCharityHalf({ kit, charityDeviceKey: { privateKey: charityDevice.privateKey, publicKeyJwk: charityDevice.publicKeyJwk }, vendorKey: { publicKeyJwk: vendorDevice.publicKeyJwk } });
+    const half = await kitLib.relockCharityHalf({ kit, charityPrivateKeyJwk: charityDevice.privateKeyJwk, vendorKey: pub(vendorDevice) });
     assert.equal((await call('POST', `${kitUrl}/charity-half`, { token: walletToken, body: { half } })).status, 201);
 
     // vendor.html "Your payouts": the queue shows it ready; the vendor's device opens it locally.
@@ -793,7 +796,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const g = queue.body.gifts.find((x) => x.condition === condition);
     assert.equal(g.release.state, 'ready');
     const fulfillment = await kitLib.recoverFulfillmentAsVendor({ kit: g, charityHalf: g.charityHalf,
-      vendorPrivateKeyJwk: { privateKey: vendorDevice.privateKey, publicKeyJwk: vendorDevice.publicKeyJwk },
+      vendorPrivateKeyJwk: vendorDevice.privateKeyJwk,
       expectedBinding: { condition, needId: g.gift.needId, destination: g.gift.destination, destinationTag: g.gift.destinationTag, amountDrops: g.gift.amountDrops } });
     assert.ok(validateFulfillment(fulfillment, condition));
     const base = g.release.releasePackage.unsigned_escrow_finish;
@@ -1194,7 +1197,7 @@ describe(`donor API (${label})`, { skip }, () => {
 
   it('release-key resume cookie stays while pending and clears on each terminal outcome', async () => {
     walletToken = await newWalletSession();
-    const device = await kitLib.generateDeviceKeyPair();
+    const device = await kitLib.generateHybridPartyKeyPair(); // new release keys are hybrid on Testnet too
     const send = async (url, body, cookie, csrf = true) => {
       const headers = { 'content-type': 'application/json' };
       if (cookie) headers.cookie = cookie;
@@ -1206,7 +1209,7 @@ describe(`donor API (${label})`, { skip }, () => {
     for (const outcome of ['declined', 'expired', 'wrong_wallet', 'invalid', 'stale', 'success']) {
       const need = await publishNeed({}, { keys: false });
       const start = await send('/v1/custody/needs/' + need.id + '/release-keys',
-        { role: 'vendor', publicKeyJwk: device.publicKeyJwk, keyProtection: 'zk_vault', via: 'xaman' });
+        { role: 'vendor', publicKeyJwk: device.publicKeyJwk, mlKemPublicKey: device.mlKemPublicKey, keyProtection: 'zk_vault', via: 'xaman' });
       assert.equal(start.status, 201, JSON.stringify(start.body));
       const set = start.cookies.find((c) => c.startsWith('vc_xaman_release_key='));
       assert.ok(set, JSON.stringify(start.cookies));
@@ -1242,6 +1245,78 @@ describe(`donor API (${label})`, { skip }, () => {
         assert.equal(clearsCookie(r), true, outcome + ': replay clears');
       }
     }
+  });
+
+  it('two gifts open in one browser resume independently from the donor gift cookie', async () => {
+    clock += 61 * 1000;
+    walletToken = await newWalletSession();
+    const raw = async (method, url, { body, cookie, csrf = false } = {}) => {
+      const headers = {};
+      if (body !== undefined) headers['content-type'] = 'application/json';
+      if (cookie) headers.cookie = cookie;
+      if (csrf) { headers['x-verichar-csrf'] = '1'; headers.origin = 'https://verichar.net'; }
+      const res = await fetch(base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
+      return { status: res.status, body: await res.json(), cookies: res.headers.getSetCookie() };
+    };
+    // Browser jar for the donor gift cookie.
+    const jar = { value: null };
+    const apply = (r) => {
+      for (const c of r.cookies.filter((x) => x.startsWith('vc_xaman_gift='))) {
+        jar.value = /Max-Age=0(;|$)/.test(c) ? null : c.split(';')[0];
+      }
+      return r;
+    };
+    const start = async (need) => {
+      clock += 61 * 1000;
+      const kit = await kitFor(need);
+      const r = apply(await raw('POST', '/v1/donor/needs/' + need.id + '/gifts', {
+        body: { method: 'xaman', account: donor.classicAddress, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, condition: kit.condition },
+        cookie: jar.value,
+      }));
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return { id: r.body.gift.id, payload: xaman.last().uuid };
+    };
+    const finish = (g) => raw('POST', '/v1/donor/gifts/' + g.id + '/finish', { body: {}, cookie: jar.value, csrf: true });
+    const listed = async (g) => {
+      const r = await raw('GET', '/v1/donor/gifts?account=' + donor.classicAddress, { cookie: jar.value, csrf: true });
+      return r.body.pending.some((p) => p.id === g.id);
+    };
+
+    const needA = await publishNeed();
+    const needB = await publishNeed({ item: 'Blankets' });
+    const a = await start(needA);
+    const b = await start(needB);
+    assert.equal(jar.value.split('~').length, 2, 'starting the second gift keeps the first gift proof');
+    assert.equal(await listed(a), true, 'first gift still resumes after the second started');
+    assert.equal(await listed(b), true);
+    const noCsrf = await raw('GET', '/v1/donor/gifts?account=' + donor.classicAddress, { cookie: jar.value });
+    assert.ok(!JSON.stringify(noCsrf.body.pending).includes(a.id) && !JSON.stringify(noCsrf.body.pending).includes(b.id), 'CSRF header still required');
+
+    // Both are still waiting for a signature: pending answers, and both proofs stay.
+    for (const g of [a, b, a]) {
+      const r = apply(await finish(g));
+      assert.deepEqual([r.status, r.body.state], [202, 'waiting_for_signature'], JSON.stringify(r.body));
+    }
+    assert.equal(jar.value.split('~').length, 2);
+
+    // The second gift is declined: only its proof is removed, and the first gift still resumes.
+    xaman.reject(b.payload);
+    let r = apply(await finish(b));
+    assert.deepEqual([r.status, r.body.state], [202, 'declined'], JSON.stringify(r.body));
+    assert.ok(jar.value && !jar.value.includes(b.id), 'declined gift proof removed');
+    assert.ok(jar.value.includes(a.id), 'first gift proof kept');
+    r = apply(await finish(a));
+    assert.deepEqual([r.status, r.body.state], [202, 'waiting_for_signature'], JSON.stringify(r.body));
+    // Asking again about the ended gift is a clean answer, not a loop, and leaves the first gift alone.
+    r = apply(await finish(b));
+    assert.ok([202, 404, 409, 410].includes(r.status), JSON.stringify(r.body));
+    assert.ok(jar.value && jar.value.includes(a.id));
+
+    // The first gift is declined too: now the cookie is cleared.
+    xaman.reject(a.payload);
+    r = apply(await finish(a));
+    assert.deepEqual([r.status, r.body.state], [202, 'declined'], JSON.stringify(r.body));
+    assert.equal(jar.value, null, 'last gift ending clears the cookie');
   });
 
   it('answers only the methods each route supports', async () => {

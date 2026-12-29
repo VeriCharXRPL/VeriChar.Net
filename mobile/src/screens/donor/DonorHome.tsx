@@ -263,5 +263,5 @@ const st = StyleSheet.create({
   item: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18, lineHeight: 24 },
   amt: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 22, lineHeight: 28, marginVertical: 4, fontVariant: ['tabular-nums'] },
   reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
-  exportText: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 12, lineHeight: 18, flexShrink: 1 },
+  exportText: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 14, lineHeight: 20, flexShrink: 1 },
 });

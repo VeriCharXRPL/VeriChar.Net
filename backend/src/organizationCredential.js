@@ -3,6 +3,7 @@
 const { convertStringToHex } = require('xrpl');
 const { connectClient, fundWallet, xrpl } = require('./client');
 const { attachAuditMemo } = require('./auditMemo');
+const { assertCredentialsAllowed } = require('./credentialsPolicy');
 
 /**
  * Testnet exercise for a VeriChar-defined organization-review credential.
@@ -27,6 +28,7 @@ const CREDENTIAL_TYPE = convertStringToHex('VERICHAR_ORGANIZATION_REVIEW_V1').to
  * @returns {Promise<import('xrpl').SubmitResponse>}
  */
 async function issueOrganizationCredential(client, issuerWallet, subjectAddress, opts = {}) {
+  assertCredentialsAllowed();
   const tx = attachAuditMemo({
     TransactionType: 'CredentialCreate',
     Account: issuerWallet.address,
@@ -50,6 +52,7 @@ async function issueOrganizationCredential(client, issuerWallet, subjectAddress,
  * @returns {Promise<import('xrpl').SubmitResponse>}
  */
 async function acceptOrganizationCredential(client, subjectWallet, issuerAddress, opts = {}) {
+  assertCredentialsAllowed();
   const tx = attachAuditMemo({
     TransactionType: 'CredentialAccept',
     Account: subjectWallet.address,
@@ -120,6 +123,7 @@ async function verifyOrganizationCredential(client, subjectAddress, issuerAddres
  * @returns {Promise<{ result: import('xrpl').SubmitResponse, domainID: string | null }>}
  */
 async function createOrganizationPermissionedDomain(client, ownerWallet, issuerAddress, opts = {}) {
+  assertCredentialsAllowed();
   const tx = attachAuditMemo({
     TransactionType: 'PermissionedDomainSet',
     Account: ownerWallet.address,
@@ -157,6 +161,7 @@ async function createOrganizationPermissionedDomain(client, ownerWallet, issuerA
  * @returns {Promise<object>}
  */
 async function runOrganizationCredentialFlow(opts = {}) {
+  assertCredentialsAllowed();
   const client = await connectClient();
   try {
     // One faucet request; the subject is funded by an XRPL Payment from the issuer.

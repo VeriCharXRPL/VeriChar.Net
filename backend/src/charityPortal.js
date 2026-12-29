@@ -53,8 +53,9 @@ const SESSION_TOKEN_RE = /^vcs_[0-9a-f]{64}$/;
 const PORTAL_PROOF_DOMAINS = Object.freeze(['verichar.net', 'www.verichar.net']);
 
 const { normalizeShippingTier, snapshotForTier, shippingSnapshotOf, ShippingTierError } = require('./shippingTiers');
+const { XRPL_EPOCH_OFFSET_SECONDS, toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
-const RIPPLE_EPOCH_UNIX = 946684800;
+const RIPPLE_EPOCH_UNIX = XRPL_EPOCH_OFFSET_SECONDS;
 const MAX_XRP_DROPS = 100000000000000000n; // 10^17 drops: the entire XRP supply
 // M6: a need's dollar invoice total, in cents (migration 023 CHECK): $0.01 .. $100,000,000.00.
 const MAX_USD_CENTS = 10_000_000_000;
@@ -407,7 +408,7 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
   }
   // The last possible escrow CancelAfter (a gift made at the listing's final second)
   // must fit the XRPL UInt32 Ripple-epoch field.
-  const latestCancelAfter = xrpl.unixTimeToRippleTime(expiresMs) + cancelAfterDays * 86400;
+  const latestCancelAfter = toXrplTime(expiresMs) + cancelAfterDays * 86400;
   if (latestCancelAfter > UINT32_MAX) fail('invalid_listing_expires_at', 'listingExpiresAt');
 
   return {
@@ -469,7 +470,7 @@ function isDestinationTag(value) {
  * Informational only: VeriChar does not build, sign, or submit anything here.
  */
 function escrowTermsForNeed(need, nowMs = Date.now()) {
-  const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+  const nowRipple = toXrplTime(nowMs);
   const cancelAfter = nowRipple + need.cancelAfterDays * 86400;
   return {
     destination: need.vendorAddress,
@@ -478,7 +479,7 @@ function escrowTermsForNeed(need, nowMs = Date.now()) {
     amountDrops: need.totalDrops,
     cancelAfterSeconds: need.cancelAfterDays * 86400,
     cancelAfterIfSignedNow: cancelAfter,
-    cancelAfterIfSignedNowIso: new Date(xrpl.rippleTimeToUnixTime(cancelAfter)).toISOString(),
+    cancelAfterIfSignedNowIso: new Date(fromXrplTime(cancelAfter)).toISOString(),
     rippleEpochUnix: RIPPLE_EPOCH_UNIX,
     condition: 'PREIMAGE-SHA-256, required',
   };

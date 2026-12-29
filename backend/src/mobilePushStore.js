@@ -34,6 +34,7 @@
 const { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { getApplicationDataKey, getPreviousApplicationDataKey } = require('./applicationData');
+const { withKeyHeader, openSealedBytes } = require('./sealedRecordKey');
 const { eventAllowedForRole } = require('./mobilePushContract');
 
 const ENC_INFO = 'verichar mobile push token encryption v1';
@@ -72,22 +73,30 @@ function pushTokenBlindIndexes(keys, provider, token) {
 function sealPushToken(keys, binding, token) {
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', keys.encKey, nonce);
-  cipher.setAAD(aad(binding));
-  const ciphertext = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+  const header = withKeyHeader(keys.encKey, Buffer.alloc(0));
+  cipher.setAAD(Buffer.concat([aad(binding), header]));
+  const ciphertext = withKeyHeader(keys.encKey, Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]));
   return { ciphertext, nonce, authTag: cipher.getAuthTag() };
 }
 function openWith(encKey, binding, sealed) {
-  const d = createDecipheriv('aes-256-gcm', encKey, sealed.nonce);
-  d.setAAD(aad(binding));
-  d.setAuthTag(sealed.authTag);
-  return Buffer.concat([d.update(sealed.ciphertext), d.final()]).toString('utf8');
+  return (body, bodyAad) => {
+    const d = createDecipheriv('aes-256-gcm', encKey, sealed.nonce);
+    d.setAAD(bodyAad || aad(binding));
+    d.setAuthTag(sealed.authTag);
+    return Buffer.concat([d.update(body), d.final()]).toString('utf8');
+  };
 }
-/** Opens under the current key, then the previous key. Throws when neither authenticates. */
+/**
+ * Opens under the current key, then the previous key. Throws when neither authenticates.
+ * Tokens with a key id header and tokens sealed before it (no header) are both read.
+ */
 function openPushToken(keys, binding, sealed) {
-  try { return openWith(keys.encKey, binding, sealed); } catch {
-    if (!keys.previous) throw new Error('push_token_unreadable');
-  }
-  try { return openWith(keys.previous.encKey, binding, sealed); } catch { throw new Error('push_token_unreadable'); }
+  const opened = openSealedBytes(Buffer.from(sealed.ciphertext), aad(binding), [
+    { key: keys.encKey, open: openWith(keys.encKey, binding, sealed) },
+    { key: keys.previous ? keys.previous.encKey : null, open: openWith(keys.previous ? keys.previous.encKey : null, binding, sealed) },
+  ]);
+  if (!opened) throw new Error('push_token_unreadable');
+  return opened.plaintext;
 }
 
 // ---------------------------------------------------------------- views

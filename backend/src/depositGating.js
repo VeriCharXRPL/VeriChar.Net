@@ -40,6 +40,7 @@ const xrpl = require('xrpl');
 const { assertNetworkUrl } = require('./config');
 const { attachAuditMemo } = require('./auditMemo');
 const { CREDENTIAL_TYPE, LSF_ACCEPTED } = require('./organizationCredential');
+const { assertCredentialsAllowed } = require('./credentialsPolicy');
 
 const ASF_DEPOSIT_AUTH = 9;
 const LSF_DEPOSIT_AUTH = 0x01000000;
@@ -137,14 +138,17 @@ async function submitSigned(client, wallet, tx) {
 }
 
 async function enableDepositAuth(client, wallet, { audit } = {}) {
+  assertCredentialsAllowed();
   return submitSigned(client, wallet, buildEnableDepositAuthTx({ account: wallet.address, audit }));
 }
 
 async function authorizeCredentialDeposit(client, wallet, { credentials, audit } = {}) {
+  assertCredentialsAllowed();
   return submitSigned(client, wallet, buildDepositPreauthByCredentialTx({ account: wallet.address, credentials, audit }));
 }
 
 async function unauthorizeCredentialDeposit(client, wallet, { credentials, audit } = {}) {
+  assertCredentialsAllowed();
   return submitSigned(client, wallet, buildDepositPreauthByCredentialTx({
     account: wallet.address, credentials, unauthorize: true, audit,
   }));

@@ -84,10 +84,10 @@ ul,ol{padding-left:1.4em}
 li{margin:.25em 0}
 strong{color:#0d1b2a}
 hr{border:0;border-top:1px solid var(--line);margin:2.2em 0}
-code{font:500 .86em/1.4 'IBM Plex Mono','DejaVu Sans Mono',ui-monospace,monospace;background:var(--code);border:1px solid #e3e9f1;border-radius:4px;padding:.05em .3em;overflow-wrap:anywhere;color:#12314f}
+code{font:500 max(.86em,12px)/1.4 'IBM Plex Mono','DejaVu Sans Mono',ui-monospace,monospace;background:var(--code);border:1px solid #e3e9f1;border-radius:4px;padding:.05em .3em;overflow-wrap:anywhere;color:#12314f}
 pre{background:var(--navy);color:#e8eef7;border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:13px;line-height:1.45;border-left:4px solid var(--gold2)}
 pre code{background:none;border:0;padding:0;color:inherit;font-size:inherit;overflow-wrap:normal;white-space:pre}
-table{width:100%;border-collapse:collapse;margin:1.1em 0 1.4em;font-size:.9em;line-height:1.45}
+table{width:100%;border-collapse:collapse;margin:1.1em 0 1.4em;font-size:max(.9em,14px);line-height:1.45}
 thead th{background:var(--navy);color:#fff;font-weight:600;text-align:left;padding:8px 10px;border:1px solid var(--navy)}
 td{padding:8px 10px;border:1px solid var(--line);vertical-align:top}
 tbody tr:nth-child(even) td{background:#f7f9fc}
@@ -110,7 +110,7 @@ td:first-child{font-weight:600;color:var(--navy);width:18%}
 .toc ol ol{padding-left:1.2em;margin:.15em 0 .4em;font-weight:400;font-size:.94em}
 .toc ol ol li{margin:.12em 0}
 .toc a{border:0}
-.toc .toc-label{font:600 11px/1 'Instrument Sans',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#7a6016;margin:1em 0 .4em}
+.toc .toc-label{font:600 12px/1.3 'Instrument Sans',sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#7a6016;margin:1em 0 .4em}
 
 /* Web page chrome */
 .topbar{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;border-bottom:2px solid var(--gold2)}
@@ -135,9 +135,9 @@ article{max-width:780px}
 .web .cover .logo{background:#fff;border-radius:12px;padding:12px 18px;width:210px}
 .web .cover .dl{margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
 .web .cover .dl .btn.ghost{color:#fff}
-footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:13px;text-align:center;padding:20px}
+footer.site{border-top:1px solid var(--line);color:var(--muted);font-size:14px;text-align:center;padding:20px}
 @media (max-width:900px){.layout{grid-template-columns:minmax(0,1fr);gap:0}.layout aside.toc{position:static;max-height:280px;border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:24px}}
-@media (max-width:560px){body{font-size:15px}.web .cover{padding:28px 18px}.cover h1.cover-title{font-size:2.2em}.topbar .in{padding:8px 12px}.brand{font-size:17px}.btn{padding:6px 10px;font-size:12px}table{font-size:.82em}td:first-child{width:auto}article{overflow-wrap:anywhere}.tablewrap{overflow-x:auto}}
+@media (max-width:560px){body{font-size:15px}.web .cover{padding:28px 18px}.cover h1.cover-title{font-size:2.2em}.topbar .in{padding:8px 12px}.brand{font-size:17px}.btn{padding:6px 10px;font-size:12px}table{font-size:max(.82em,14px)}td:first-child{width:auto}article{overflow-wrap:anywhere}.tablewrap{overflow-x:auto}}
 
 /* Print / PDF */
 @page{size:Letter;margin:20mm 18mm 20mm 18mm;
@@ -212,7 +212,10 @@ def page(mode):
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 {'<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,500;0,600;1,500&amp;family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&amp;family=IBM+Plex+Mono:wght@500&amp;display=swap" rel="stylesheet">' if mode == "web" else ''}
-<style>{CSS}</style>
+<style>{CSS}
+/* Touch targets: buttons, fields and pill links are at least 44px tall. */
+button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),select,textarea,a.btn,.btn,a.pill,.xrplbadge{{min-height:44px!important}}
+</style>
 </head>
 """
     kicker = ''

@@ -72,5 +72,5 @@ export function XamanSheet(p: XamanSheetProps) {
 const st = StyleSheet.create({
   scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,.6)' },
   sheet: { backgroundColor: theme.panel, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card, borderColor: theme.line2, borderWidth: 1, padding: 18, gap: 10, alignItems: 'stretch' },
-  timer: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 13.5 },
+  timer: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 14 },
 });

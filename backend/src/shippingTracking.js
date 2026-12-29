@@ -49,6 +49,7 @@
  */
 
 const { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } = require('node:crypto');
+const { withKeyHeader, openSealedBytes } = require('./sealedRecordKey');
 const { canonicalize } = require('./auditMemo');
 const { getApplicationDataKey, getPreviousApplicationDataKey } = require('./applicationData');
 
@@ -311,8 +312,9 @@ function sealTrackingNumber(keys, { escrowId, carrier, trackingNumber }) {
   const p = normalizeTrackingPair(carrier, trackingNumber);
   const nonce = randomBytes(TRACKING_NONCE_BYTES);
   const cipher = createCipheriv('aes-256-gcm', keys.encKey, nonce, { authTagLength: TRACKING_TAG_BYTES });
-  cipher.setAAD(trackingAad(escrowId, p.carrier));
-  const ciphertext = Buffer.concat([cipher.update(p.trackingNumber, 'utf8'), cipher.final()]);
+  const header = withKeyHeader(keys.encKey, Buffer.alloc(0));
+  cipher.setAAD(Buffer.concat([trackingAad(escrowId, p.carrier), header]));
+  const ciphertext = withKeyHeader(keys.encKey, Buffer.concat([cipher.update(p.trackingNumber, 'utf8'), cipher.final()]));
   return {
     carrier: p.carrier,
     trackingNumber: p.trackingNumber,
@@ -336,22 +338,25 @@ function openTrackingNumberWithKeyInfo(keys, { escrowId, carrier, ciphertext, no
     throw new Error('tracking_ciphertext_invalid');
   }
   const aad = trackingAad(escrowId, String(carrier).toLowerCase());
-  const open = (encKey) => {
+  const open = (encKey) => (body, bodyAad) => {
     const decipher = createDecipheriv('aes-256-gcm', encKey, nonce, { authTagLength: TRACKING_TAG_BYTES });
-    decipher.setAAD(aad);
+    decipher.setAAD(bodyAad || aad);
     decipher.setAuthTag(authTag);
-    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
   };
+  // Rows with a key id header and rows written before it (no header) are both read.
+  const previousKey = keys.previous ? keys.previous.encKey : null;
+  const opened = openSealedBytes(ciphertext, aad, [
+    { key: keys.encKey, open: open(keys.encKey) },
+    { key: previousKey, open: open(previousKey) },
+  ]);
+  if (opened) return { trackingNumber: opened.plaintext, usedPrevious: Boolean(previousKey) && opened.key === previousKey };
   try {
-    return { trackingNumber: open(keys.encKey), usedPrevious: false };
+    open(keys.encKey)(ciphertext, aad);
   } catch (error) {
-    if (!keys.previous) throw error;
-    try {
-      return { trackingNumber: open(keys.previous.encKey), usedPrevious: true };
-    } catch {
-      throw error; // the current-key failure; never reveal which key was tried
-    }
+    throw error; // the current-key failure; never reveal which key was tried
   }
+  throw new Error('tracking_ciphertext_invalid');
 }
 
 /** Open a sealed tracking number (current key, then the previous key during a rotation). */

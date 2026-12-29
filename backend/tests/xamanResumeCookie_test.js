@@ -189,3 +189,141 @@ describe('charity Xaman sign-in resumes from the HttpOnly cookie', () => {
     }
   });
 });
+// Donor gifts: one browser can hold several open gifts. The donor gift cookie keeps a small
+// bounded list of gift proofs, so starting a second gift or a rollover does not drop the
+// first gift's web resume proof.
+const resumeCookies = require('../src/xamanResumeCookie');
+const { clearXamanResumeCookie } = resumeCookies;
+
+describe('donor gift resume cookie holds several gifts', () => {
+  const https = { headers: { 'x-forwarded-proto': 'https' } };
+  const uuid = (n) => `0b6f3c1e-6a7d-4c55-9d0e-2f1a3b4c5d${n.toString(16).padStart(2, '0')}`;
+  const hashFor = (n) => createHash('sha256').update('gift-' + n).digest();
+  // Minimal browser cookie jar for this one cookie name.
+  function apply(jar, response) {
+    const set = response.getHeader('set-cookie') || [];
+    for (const c of [].concat(set)) {
+      const pair = c.split(';')[0];
+      const name = pair.slice(0, pair.indexOf('='));
+      if (/Max-Age=0(;|$)/.test(c)) delete jar[name];
+      else jar[name] = pair;
+    }
+    return jar;
+  }
+  const cookieHeader = (jar) => Object.values(jar).join('; ');
+  const start = (jar, n) => {
+    const response = fakeResponse();
+    setXamanResumeCookie({ headers: { ...https.headers, ...(cookieHeader(jar) ? { cookie: cookieHeader(jar) } : {}) } }, response, 'donorGift', uuid(n), hashFor(n), Date.now() + 7 * 86400000);
+    return apply(jar, response);
+  };
+  const req = (jar, csrf = true) => ({ headers: { ...https.headers, cookie: cookieHeader(jar), ...(csrf ? { 'x-verichar-csrf': '1' } : {}) } });
+  const verifies = (jar, n, csrf = true) => verifyXamanResumeCookie(req(jar, csrf), 'donorGift', uuid(n), hashFor(n));
+
+  it('a second gift keeps the first gift, and each verifies only its own proof', () => {
+    const jar = {};
+    start(jar, 1);
+    assert.match(jar['__Host-vc_xaman_gift'], /^__Host-vc_xaman_gift=[0-9a-f-]{36}\.[0-9a-f]{64}$/, 'one gift keeps the earlier single-proof format');
+    start(jar, 2);
+    assert.equal(jar['__Host-vc_xaman_gift'].split('~').length, 2);
+    assert.equal(verifies(jar, 1), true);
+    assert.equal(verifies(jar, 2), true);
+    assert.equal(verifies(jar, 1, false), false, 'CSRF header still required');
+    // A proof moved to another gift id does not verify.
+    const [a, b] = jar['__Host-vc_xaman_gift'].slice('__Host-vc_xaman_gift='.length).split('~');
+    const swapped = { '__Host-vc_xaman_gift': `__Host-vc_xaman_gift=${a.split('.')[0]}.${b.split('.')[1]}~${b.split('.')[0]}.${a.split('.')[1]}` };
+    assert.equal(verifies(swapped, 1), false);
+    assert.equal(verifies(swapped, 2), false);
+  });
+
+  it('ending one gift removes only that gift, and the last one clears the cookie', () => {
+    const jar = {};
+    start(jar, 1);
+    start(jar, 2);
+    let response = fakeResponse();
+    clearXamanResumeCookie(req(jar), response, 'donorGift', uuid(1));
+    apply(jar, response);
+    assert.equal(verifies(jar, 1), false);
+    assert.equal(verifies(jar, 2), true, 'the other gift still resumes');
+    assert.match([].concat(response.getHeader('set-cookie'))[0], /HttpOnly/);
+    // Ending a gift that is not stored leaves the others alone.
+    response = fakeResponse();
+    clearXamanResumeCookie(req(jar), response, 'donorGift', uuid(9));
+    assert.equal(response.getHeader('set-cookie'), undefined);
+    response = fakeResponse();
+    clearXamanResumeCookie(req(jar), response, 'donorGift', uuid(2));
+    assert.match([].concat(response.getHeader('set-cookie'))[0], /^__Host-vc_xaman_gift=; .*Max-Age=0/);
+    apply(jar, response);
+    assert.equal(cookieHeader(jar), '');
+  });
+
+  it('keeps at most the last five gifts, drops repeats of the same gift, and ignores an oversized value', () => {
+    const jar = {};
+    for (let n = 1; n <= 7; n += 1) start(jar, n);
+    const entries = jar['__Host-vc_xaman_gift'].slice('__Host-vc_xaman_gift='.length).split('~');
+    assert.equal(entries.length, resumeCookies.DONOR_GIFT_MAX_PROOFS);
+    assert.equal(verifies(jar, 1), false);
+    assert.equal(verifies(jar, 2), false);
+    for (let n = 3; n <= 7; n += 1) assert.equal(verifies(jar, n), true, 'gift ' + n);
+    start(jar, 5);
+    assert.equal(jar['__Host-vc_xaman_gift'].slice('__Host-vc_xaman_gift='.length).split('~').length, 5, 'restarting a gift does not add a duplicate');
+    assert.equal(verifies(jar, 5), true);
+    const big = { '__Host-vc_xaman_gift': '__Host-vc_xaman_gift=' + Array.from({ length: 6 }, (_, i) => `${uuid(i + 3)}.${'a'.repeat(64)}`).join('~') };
+    assert.equal(verifies(big, 3), false);
+  });
+
+  it('on HTTPS expires a stale non-prefixed cookie and keeps other gifts in the __Host- cookie', () => {
+    const jar = {};
+    start(jar, 1);
+    start(jar, 2);
+    const secureProofs = jar['__Host-vc_xaman_gift'].slice('__Host-vc_xaman_gift='.length);
+    const remainingProof = secureProofs.split('~')[1];
+    const legacy = 'vc_xaman_gift=' + secureProofs;
+    const expired = 'vc_xaman_gift=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0; Secure';
+
+    let response = fakeResponse();
+    clearXamanResumeCookie({ headers: { ...https.headers, cookie: cookieHeader(jar) + '; ' + legacy } }, response, 'donorGift', uuid(1));
+    assert.deepEqual([].concat(response.getHeader('set-cookie')), [
+      expired,
+      '__Host-vc_xaman_gift=' + remainingProof + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=' + (7 * 24 * 60 * 60) + '; Secure',
+    ]);
+
+    // Also expire it when only the stale cookie was sent, or the finished gift is not stored.
+    response = fakeResponse();
+    clearXamanResumeCookie({ headers: { ...https.headers, cookie: legacy } }, response, 'donorGift', uuid(1));
+    assert.deepEqual([].concat(response.getHeader('set-cookie')), [expired]);
+    response = fakeResponse();
+    clearXamanResumeCookie({ headers: { ...https.headers, cookie: cookieHeader(jar) + '; ' + legacy } }, response, 'donorGift', uuid(9));
+    assert.deepEqual([].concat(response.getHeader('set-cookie')), [expired]);
+
+    // Plain HTTP development still keeps the other gifts in the non-prefixed cookie.
+    const previous = { NODE_ENV: process.env.NODE_ENV, RENDER: process.env.RENDER };
+    try {
+      process.env.NODE_ENV = 'test';
+      delete process.env.RENDER;
+      response = fakeResponse();
+      clearXamanResumeCookie({ headers: { cookie: legacy } }, response, 'donorGift', uuid(1));
+      assert.deepEqual([].concat(response.getHeader('set-cookie')), [
+        'vc_xaman_gift=' + remainingProof + '; HttpOnly; Path=/; SameSite=Lax; Max-Age=' + (7 * 24 * 60 * 60),
+      ]);
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it('reads a single-proof cookie written before the list, and other kinds stay single', () => {
+    const legacy = {};
+    const response = fakeResponse();
+    setXamanResumeCookie(https, response, 'donorGift', uuid(1), hashFor(1), Date.now() + 600000);
+    apply(legacy, response);
+    start(legacy, 2);
+    assert.equal(verifies(legacy, 1), true);
+    assert.equal(verifies(legacy, 2), true);
+
+    const other = fakeResponse();
+    setXamanResumeCookie({ headers: { ...https.headers, cookie: cookieHeader(legacy) } }, other, 'releaseKey', uuid(3), hashFor(3), Date.now() + 600000);
+    assert.match([].concat(other.getHeader('set-cookie'))[0], /^__Host-vc_xaman_release_key=[0-9a-f-]{36}\.[0-9a-f]{64};/);
+  });
+});

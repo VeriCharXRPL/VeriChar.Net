@@ -4,6 +4,9 @@ const { createApiServer } = require('./api');
 const { runMigrations } = require('./migrate');
 const { createRateLimiter } = require('./securityHeaders');
 const { resolveNetwork } = require('./config');
+// Loading these modules validates their feature switches before migrations or listening.
+require('./credentialsPolicy');
+require('./tokenEscrow');
 const { evaluateMainnetReadiness } = require('./mainnetReadiness');
 const { mainnetBootEnvProblems } = require('./compliance');
 

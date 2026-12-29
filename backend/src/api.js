@@ -35,6 +35,7 @@ const {
 } = require('./depositGating');
 const { findExpiredEscrows, buildEscrowCancelTx } = require('./escrowAutoCancel');
 const { readCredentialOnLedger } = require('./credentialLifecycle');
+const { credentialsAllowed } = require('./credentialsPolicy');
 const { CREDENTIAL_TYPE } = require('./organizationCredential');
 const {
   CURRENT_STAGE,
@@ -1479,6 +1480,8 @@ function createApiServer({
     }
 
     if (networkPath.kind === 'credentials') {
+      // Mainnet policy switch (counsel-gated, default off). Testnet is unchanged.
+      if (!credentialsAllowed(NETWORK)) return sendJson(response, 404, { error: 'network_unavailable' });
       const issuer = url.searchParams.get('issuer');
       const subject = url.searchParams.get('subject');
       const typeParam = url.searchParams.get('type');

@@ -719,10 +719,13 @@ describe('live XRPL Testnet: oracle liveness, signer-list drift, escrow-expiry w
 });
 
 describe('Mainnet hardening: REQUIRE_POST_QUANTUM fail-closed config', () => {
-  it('enforces ML-KEM-768 hybrid release keys on Mainnet and allows opt-in on Testnet', () => {
-    assert.equal(resolveRequirePostQuantum({}, 'testnet'), false);
+  it('enforces ML-KEM-768 hybrid release keys on Mainnet and on Testnet', () => {
+    assert.equal(resolveRequirePostQuantum({}, 'testnet'), true);
     assert.equal(resolveRequirePostQuantum({ REQUIRE_POST_QUANTUM: 'true' }, 'testnet'), true);
-    assert.equal(resolveRequirePostQuantum({ REQUIRE_POST_QUANTUM: 'false' }, 'testnet'), false);
+    assert.throws(
+      () => resolveRequirePostQuantum({ REQUIRE_POST_QUANTUM: 'false' }, 'testnet'),
+      /cannot be disabled on Testnet/
+    );
     assert.equal(resolveRequirePostQuantum({ NETWORK: 'mainnet', MAINNET_ENABLED: 'true' }, 'mainnet'), true);
     assert.equal(resolveRequirePostQuantum({ NETWORK: 'mainnet', MAINNET_ENABLED: 'true', REQUIRE_POST_QUANTUM: 'true' }, 'mainnet'), true);
     assert.throws(

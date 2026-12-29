@@ -64,6 +64,7 @@ const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
 const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
+const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
@@ -180,6 +181,8 @@ function createDonorRoutes({
     ...(k.attestation === 'xaman_signin_memo' && k.payloadUuid ? { payloadUuid: k.payloadUuid } : {}),
     ...(k.mlKemPublicKey ? { mlKemPublicKey: k.mlKemPublicKey } : {}),
     postQuantum: Boolean(k.mlKemPublicKey),
+    // Additive labels (partyKeys.releaseKeyAlgorithms); the signed statement is unchanged.
+    ...partyKeys.releaseKeyAlgorithms(k),
   } : null);
 
   /**
@@ -350,7 +353,7 @@ function createDonorRoutes({
       }
     }
     const need = loaded.need;
-    const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+    const nowRipple = toXrplTime(nowMs);
     const cancelAfter = nowRipple + need.cancelAfterDays * 86400;
     // Shipping tier snapshot: the need's tier and resolved cutoff at the moment the donor starts the gift.
     const shipping = shippingSnapshotOf(need);
@@ -1184,7 +1187,7 @@ function createDonorRoutes({
         condition,
         newCancelAfter,
         account,
-        nowMs: credState && Number.isInteger(credState.closeTime) ? xrpl.rippleTimeToUnixTime(credState.closeTime) : nowMs,
+        nowMs: credState && Number.isInteger(credState.closeTime) ? fromXrplTime(credState.closeTime) : nowMs,
         lastLedgerSequence,
         credentialExpiration: credState ? credState.expiration : null,
         credentialAccepted: credState ? credState.accepted : undefined,
@@ -1301,7 +1304,7 @@ function createDonorRoutes({
     }
     return sendJson(response, 200, {
       network: NETWORK,
-      serverNowRipple: xrpl.unixTimeToRippleTime(nowMs),
+      serverNowRipple: toXrplTime(nowMs),
       vendor,
       gifts,
       ...(ledgerFee ? { ledgerFee } : {}),

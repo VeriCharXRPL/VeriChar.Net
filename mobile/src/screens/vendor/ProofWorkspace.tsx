@@ -238,7 +238,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
             <View style={{ flex: 1 }}><Button kind="ghost" label="Take a photo" onPress={() => { void add('camera'); }} /></View>
           </Row>
           <FlatList style={{ maxHeight: 110 }} data={evidence} keyExtractor={(i) => i.kind + i.sha256}
-            renderItem={({ item }) => <Text style={ks.body}>{KIND_LABEL[item.kind]} · <Text style={{ fontFamily: 'Menlo', fontSize: 12.5 }}>{short(item.sha256)}</Text></Text>} />
+            renderItem={({ item }) => <Text style={ks.body}>{KIND_LABEL[item.kind]} · <Text style={{ fontFamily: 'Menlo', fontSize: 14 }}>{short(item.sha256)}</Text></Text>} />
           <Body muted>{evidence.length} / {MAX_EVIDENCE} · {problem ?? 'Ready.'}</Body>
           <Row>{[0, 1, 2].map((d) => <View key={d} style={{ flex: 1 }}><Button kind={!importedDeliveredAt && daysAgo === d ? 'primary' : 'ghost'} label={d === 0 ? 'Delivered today' : d === 1 ? 'Yesterday' : '2 days ago'} onPress={() => { setImportedDeliveredAt(null); setDeliveryBase(new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')); setDaysAgo(d); }} /></View>)}</Row>
           {importedDeliveredAt ? <Body muted>Delivered on {new Date(importedDeliveredAt).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</Body> : null}

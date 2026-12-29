@@ -132,19 +132,19 @@ services:
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /clinician
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-NF0jkMlch52fEuorzga6g152hmClkm9Nq55jkzLDjhI='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-rSZjvBHEVDhxKTLDpNGZQEOYMwFW5qpf2HGeLQTqWpo='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /clinician
         name: Permissions-Policy
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /clinician.html
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-NF0jkMlch52fEuorzga6g152hmClkm9Nq55jkzLDjhI='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-rSZjvBHEVDhxKTLDpNGZQEOYMwFW5qpf2HGeLQTqWpo='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /clinician.html
         name: Permissions-Policy
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /clinician/*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-NF0jkMlch52fEuorzga6g152hmClkm9Nq55jkzLDjhI='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-rSZjvBHEVDhxKTLDpNGZQEOYMwFW5qpf2HGeLQTqWpo='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.verichar.net; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /clinician/*
         name: Permissions-Policy
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
@@ -168,37 +168,37 @@ services:
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /verinow
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-gkSopFm/lO0Ak4+eqt0Tqxqf5PnTOMH6eHwaYk5Y/No='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-hoST22rL9wJdbgbk1lExzue8pPNnS+iEyYv1ZpmwCWw='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /verinow
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /verinow.html
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-gkSopFm/lO0Ak4+eqt0Tqxqf5PnTOMH6eHwaYk5Y/No='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-hoST22rL9wJdbgbk1lExzue8pPNnS+iEyYv1ZpmwCWw='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /verinow.html
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /verinow/*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-gkSopFm/lO0Ak4+eqt0Tqxqf5PnTOMH6eHwaYk5Y/No='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-hoST22rL9wJdbgbk1lExzue8pPNnS+iEyYv1ZpmwCWw='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /verinow/*
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /veripro
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-W6LPH1P4JTbEvU4ash2m2TnyT0zB4xcMdwC/zD25ntU='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-7OIvYehU6/M54GmlniH+6Me54EZTcpQ2oXaRlR1Oz0w='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /veripro
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /veripro.html
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-W6LPH1P4JTbEvU4ash2m2TnyT0zB4xcMdwC/zD25ntU='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-7OIvYehU6/M54GmlniH+6Me54EZTcpQ2oXaRlR1Oz0w='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /veripro.html
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /veripro/*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-W6LPH1P4JTbEvU4ash2m2TnyT0zB4xcMdwC/zD25ntU='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-7OIvYehU6/M54GmlniH+6Me54EZTcpQ2oXaRlR1Oz0w='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /veripro/*
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
@@ -451,49 +451,17 @@ services:
       - type: redirect
         source: /whitepaper/
         destination: /verichar-whitepaper.html
-    # Archived white paper drafts (v0.7–v0.9.2) are kept in git but no longer published
-    # (scripts/publish-static-site.sh). Their old Markdown/PDF URLs 301-redirect to the
-    # current paper: Markdown and archive index paths to /verichar-whitepaper.html, PDFs to
+    # Archived white paper drafts (v0.7–v0.9.2) are published as Markdown again
+    # (scripts/publish-static-site.sh), so the current paper's links to them open the
+    # archived text. /archive/whitepapers and /archive/whitepapers/ redirect to the
+    # archive index, README.md. Old PDF URLs still 301-redirect to
     # /verichar-whitepaper-v0.9.3.pdf. Render redirect rules answer with 301.
       - type: redirect
-        source: /verichar-whitepaper-v0.7.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /verichar-whitepaper-v0.8.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /verichar-whitepaper-v0.9.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /verichar-whitepaper-v0.9.1.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /verichar-whitepaper-v0.9.2.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
         source: /archive/whitepapers
-        destination: /verichar-whitepaper.html
+        destination: /archive/whitepapers/README.md
       - type: redirect
         source: /archive/whitepapers/
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /archive/whitepapers/README.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /archive/whitepapers/verichar-whitepaper-v0.7.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /archive/whitepapers/verichar-whitepaper-v0.8.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /archive/whitepapers/verichar-whitepaper-v0.9.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /archive/whitepapers/verichar-whitepaper-v0.9.1.md
-        destination: /verichar-whitepaper.html
-      - type: redirect
-        source: /archive/whitepapers/verichar-whitepaper-v0.9.2.md
-        destination: /verichar-whitepaper.html
+        destination: /archive/whitepapers/README.md
       - type: redirect
         source: /verichar-whitepaper-v0.7.pdf
         destination: /verichar-whitepaper-v0.9.3.pdf

@@ -41,6 +41,7 @@ const { parseStatement, verifyStatementSignature } = require('./deliveryStatemen
 const {
   validateBundle, bundleHash, normalizeItemText, isValidDate, isValidIso, escrowId,
 } = require('./oracleBundle');
+const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const REPORT_KIND = 'verichar-oracle-rules-report';
 const REPORT_VERSION = 1;
@@ -81,7 +82,7 @@ function safeParse(text) {
 function latestCancelAfter(need) {
   const expiresMs = parseMs(need.listingExpiresAt);
   if (!Number.isFinite(expiresMs) || !Number.isInteger(need.cancelAfterDays)) return null;
-  return xrpl.unixTimeToRippleTime(expiresMs) + need.cancelAfterDays * 86400;
+  return toXrplTime(expiresMs) + need.cancelAfterDays * 86400;
 }
 
 function utcDate(ms) {
@@ -151,7 +152,7 @@ const RULES = {
     if (!f.escrow || !Number.isInteger(f.escrow.cancelAfter) || !Number.isFinite(f.nowMs)) return missing('refund_window_open');
     // Ledger times are seconds since the Ripple epoch; the escrow is expired once
     // CancelAfter has passed, so a step must happen strictly before it.
-    return f.nowMs < xrpl.rippleTimeToUnixTime(f.escrow.cancelAfter) ? pass() : failWith('refund_window_open');
+    return f.nowMs < fromXrplTime(f.escrow.cancelAfter) ? pass() : failWith('refund_window_open');
   },
 
   // ---------------------------------------------------------------- who signed

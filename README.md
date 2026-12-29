@@ -12,7 +12,7 @@ VeriChar is non-custodial charitable-giving infrastructure on the XRP Ledger (XR
 
 **Status:** In development on XRPL Testnet (mainnet release gated on final readiness checks). Details: [MAINNET_READINESS.md](docs/MAINNET_READINESS.md) · Audit scope: [SECURITY_AUDIT_SCOPE.md](docs/SECURITY_AUDIT_SCOPE.md).
 
-One zero-custody XRPL escrow and proof-of-delivery engine, built for **VeriChar** first, with folders here showing how the same core extends to **VeriNow** (emergency relief), **VeriCare** (care), and **VeriPro** (job connector)—all in development and not yet on verichar.net.
+One zero-custody XRPL escrow and proof-of-delivery engine, built for **VeriChar** first, with folders here showing how the same core extends to **VeriNow** (emergency relief), **VeriCare** (care), and **VeriPro** (job connector)—all not yet on verichar.net.
 
 **Never Sell Data:** VeriChar — along with VeriNow, VeriCare, VeriPro, and any future subsidiary or pillar — will **never** sell, rent, trade, or broker user data to anyone. No data brokers, no ad networks, no exceptions.
 
@@ -27,7 +27,7 @@ Testnet XRP has no value, and these are not real donations.
 
 **Official links:** [verichar.net](https://verichar.net) · [GitHub: VeriCharXRPL/VeriChar.Net](https://github.com/VeriCharXRPL/VeriChar.Net) · [X: @VeriCharOnChain](https://x.com/VeriCharOnChain) · [Hard questions, straight answers](https://verichar.net/hurdles) · [Whitepaper](https://verichar.net/verichar-whitepaper.html)
 
-VeriChar is the umbrella for related services that reuse the same zero-custody escrow core. VeriChar (charitable giving) runs on XRPL Testnet. VeriNow (emergency and disaster relief) and VeriCare (care and medical) are in development.
+VeriChar is the umbrella for related services that reuse the same zero-custody escrow core. VeriChar (charitable giving) runs on XRPL Testnet. VeriNow (emergency and disaster relief) and VeriCare (care and medical) are not yet on verichar.net.
 
 ## How it works
 
@@ -45,9 +45,9 @@ VeriChar charges no platform fee. XRPL network fees are destroyed by the ledger 
 ```
 .
 ├── web/                         Public site sources (published at the site root)
-├── verinow/                     VeriNow — Verifiable Emergency Relief On-Chain (in development; not deployed)
-├── vericare/                    VeriCare — Verifiable Care On-Chain (in development; not deployed)
-├── veripro/                     VeriPro Job Connector (in development; not deployed)
+├── verinow/                     VeriNow — Verifiable Emergency Relief On-Chain (not deployed)
+├── vericare/                    VeriCare — Verifiable Care On-Chain (not deployed)
+├── veripro/                     VeriPro Job Connector (not deployed)
 ├── assets/                      Logos, social cards, favicon, current white paper PDF
 ├── docs/                        Design, readiness, audit, and current white paper
 ├── archive/whitepapers/         Historical white paper drafts

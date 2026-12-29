@@ -75,12 +75,17 @@ export function trailingWhitespaceRedirect(request) {
   // Absolute URL on the request's own origin. The path is copied verbatim (no decoding or
   // re-encoding) and the query string is preserved byte for byte.
   const location = url.origin + target + url.search;
+  // HSTS is only meaningful on HTTPS responses; over plain HTTP it is ignored by browsers
+  // and hstspreload.org warns about it ("Unnecessary HSTS header over HTTP").
+  const baseline = url.protocol === 'https:'
+    ? BASELINE_SECURITY_HEADERS
+    : Object.fromEntries(Object.entries(BASELINE_SECURITY_HEADERS).filter(([name]) => name !== 'Strict-Transport-Security'));
   return new Response(null, {
     status: 308,
     headers: {
       Location: location,
       'Cache-Control': 'no-store',
-      ...BASELINE_SECURITY_HEADERS,
+      ...baseline,
       'Content-Security-Policy': BASIC_CSP,
       'Permissions-Policy': RESTRICTED_PERMISSIONS,
     },
@@ -106,8 +111,9 @@ const BASELINE_SECURITY_HEADERS = Object.freeze({
  * - Backfills baseline headers (HSTS, nosniff, XFO, Referrer-Policy, COOP) on responses when
  *   absent, without overwriting any header Render already set (preserving camera=(self) and
  *   geolocation=(self) on /charity and /vendor).
- * - Sets Strict-Transport-Security to the HSTS preload policy on every response except 304,
- *   replacing Render's value, so exactly one HSTS header is sent.
+ * - Sets Strict-Transport-Security to the HSTS preload policy on every HTTPS response except 304,
+ *   replacing Render's value, so exactly one HSTS header is sent. Plain HTTP responses never
+ *   carry it.
  */
 export function withMissingSecurityHeaders(request, response) {
   const type = (response.headers.get('Content-Type') || '').toLowerCase();
@@ -135,13 +141,18 @@ export function withMissingSecurityHeaders(request, response) {
     if (!headers.has('Content-Security-Policy')) { headers.set('Content-Security-Policy', csp); changed = true; }
     if (!headers.has('Permissions-Policy')) { headers.set('Permissions-Policy', RESTRICTED_PERMISSIONS); changed = true; }
   }
+  const https = new URL(request.url).protocol === 'https:';
   for (const [name, value] of Object.entries(BASELINE_SECURITY_HEADERS)) {
+    if (name === 'Strict-Transport-Security' && !https) continue;
     if (!headers.has(name)) { headers.set(name, value); changed = true; }
   }
-  // HSTS preload (hstspreload.org): every response leaves with exactly one
-  // Strict-Transport-Security header carrying the preload policy, replacing the
-  // value Render sends so the two never disagree or appear twice.
-  if (headers.get('Strict-Transport-Security') !== BASELINE_SECURITY_HEADERS['Strict-Transport-Security']) {
+  if (!https) {
+    // Plain HTTP (normally Cloudflare's own redirect to HTTPS): never send HSTS here.
+    if (headers.has('Strict-Transport-Security')) { headers.delete('Strict-Transport-Security'); changed = true; }
+  } else if (headers.get('Strict-Transport-Security') !== BASELINE_SECURITY_HEADERS['Strict-Transport-Security']) {
+    // HSTS preload (hstspreload.org): every HTTPS response leaves with exactly one
+    // Strict-Transport-Security header carrying the preload policy, replacing the
+    // value Render sends so the two never disagree or appear twice.
     headers.set('Strict-Transport-Security', BASELINE_SECURITY_HEADERS['Strict-Transport-Security']);
     changed = true;
   }

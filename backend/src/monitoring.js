@@ -24,6 +24,7 @@ const { NETWORK, XRPL_WS_URL, NETWORKS, XRPL_MAINNET_DEDICATED } = require('./co
 const { validateDedicatedMainnetWssUrl } = require('./xrplEndpoint');
 const { getApplicationDataKey } = require('./applicationData');
 const { assertNoSecretKeys } = require('./auditMemo');
+const { XRPL_EPOCH_OFFSET_SECONDS } = require('./xrplEpoch');
 
 const POLICY = 'verichar/monitoring/v1';
 const DEFAULT_TIMEOUT_MS = 2500;
@@ -278,7 +279,7 @@ async function evaluateOperationalStatus({
 //   https://xrpl.org/docs/references/protocol/ledger-data/ledger-entry-types/signerlist
 // ---------------------------------------------------------------------------------------
 
-const RIPPLE_EPOCH_UNIX = 946684800;
+const RIPPLE_EPOCH_UNIX = XRPL_EPOCH_OFFSET_SECONDS;
 const LSF_DISABLE_MASTER = 0x00100000;
 const SEVERITY_RANK = Object.freeze({ ok: 0, warning: 1, critical: 2 });
 const CLASSIC_ADDRESS_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;

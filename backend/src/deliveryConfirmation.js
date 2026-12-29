@@ -33,6 +33,7 @@ const { NETWORK_CONFIG } = require('./config');
 const { createHash, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const { dropsToXrpString } = require('./charityPortal');
+const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const EXPLORER_TX = `${NETWORK_CONFIG.explorer}transactions/`;
 const EXPLORER_ACCOUNT = `${NETWORK_CONFIG.explorer}accounts/`;
@@ -53,7 +54,7 @@ const DELIVERY_START_BUFFER_SECONDS = 15 * 60;
  */
 function deliveryStartTooClose(cancelAfter, nowMs) {
   if (!Number.isInteger(cancelAfter) || !Number.isFinite(nowMs)) return true;
-  return cancelAfter - xrpl.unixTimeToRippleTime(nowMs) <= DELIVERY_START_BUFFER_SECONDS;
+  return cancelAfter - toXrplTime(nowMs) <= DELIVERY_START_BUFFER_SECONDS;
 }
 // Ship-at-the-buzzer protection: refuse attaching a new shipment / marking an order shipped
 // when remaining time before CancelAfter is at or below 72 hours, so transit + confirmation
@@ -69,7 +70,7 @@ const VISUAL_CODE_LENGTH = 6;
  */
 function shipmentCutoffStatus(cancelAfter, nowMs = Date.now(), bufferSeconds = SHIPMENT_CUTOFF_BUFFER_SECONDS) {
   const safeBuffer = Number.isInteger(bufferSeconds) && bufferSeconds >= 0 ? bufferSeconds : SHIPMENT_CUTOFF_BUFFER_SECONDS;
-  const serverNowRipple = Number.isFinite(nowMs) ? xrpl.unixTimeToRippleTime(nowMs) : null;
+  const serverNowRipple = Number.isFinite(nowMs) ? toXrplTime(nowMs) : null;
   if (!Number.isInteger(cancelAfter) || serverNowRipple === null || !Number.isInteger(bufferSeconds) || bufferSeconds < 0) {
     return {
       blocked: true,
@@ -140,7 +141,7 @@ const DISPUTE_REASON_LABELS = Object.freeze({
 });
 
 const explorerTx = (hash) => (hash ? `${EXPLORER_TX}${hash}` : null);
-const rippleToIso = (seconds) => (Number.isInteger(seconds) ? new Date(xrpl.rippleTimeToUnixTime(seconds)).toISOString() : null);
+const rippleToIso = (seconds) => (Number.isInteger(seconds) ? new Date(fromXrplTime(seconds)).toISOString() : null);
 
 // Ledger close times are rounded (close time resolution); allow a minute of skew.
 const PUBLISH_SKEW_MS = 60_000;
@@ -194,9 +195,9 @@ function matchEscrow(facts, need, { legacyAmbiguous = false, nowMs = Date.now() 
   if (!Number.isInteger(facts.cancelAfter)) return no('escrow_missing_cancel_after');
   // An escrow whose CancelAfter has passed cannot take the need's slot. Shorter refund
   // windows can still be linked; the 15-minute start buffer applies when a vendor starts a proof.
-  if (!Number.isFinite(nowMs) || facts.cancelAfter <= xrpl.unixTimeToRippleTime(nowMs)) return no('escrow_cancel_after_passed');
+  if (!Number.isFinite(nowMs) || facts.cancelAfter <= toXrplTime(nowMs)) return no('escrow_cancel_after_passed');
   if (facts.owner === need.vendorAddress) return no('escrow_owner_is_vendor');
-  const latest = xrpl.unixTimeToRippleTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;
+  const latest = toXrplTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;
   if (facts.cancelAfter > latest) return no('escrow_cancel_after_beyond_terms');
   // A gift for this need cannot predate it: an older escrow with the same amount and vendor
   // belongs to something else. Fail closed when the ledger gives no creation time.
@@ -298,7 +299,7 @@ function presentEscrow(escrow) {
 function giftTimeline({ need, escrow, proof, nowMs = Date.now() }) {
   const pStatus = proofStatus(proof, nowMs);
   const refundOpens = escrow ? rippleToIso(escrow.cancelAfter) : null;
-  const refundOpen = escrow && Number.isInteger(escrow.cancelAfter) && xrpl.unixTimeToRippleTime(nowMs) > escrow.cancelAfter;
+  const refundOpen = escrow && Number.isInteger(escrow.cancelAfter) && toXrplTime(nowMs) > escrow.cancelAfter;
   const steps = [];
   const step = (key, label, state, extra = {}) => steps.push({ key, label, state, at: null, txHash: null, explorerUrl: null, note: '', ...extra });
 

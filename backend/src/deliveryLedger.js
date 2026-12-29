@@ -24,6 +24,7 @@ const xrpl = require('xrpl');
 const { resolveOfferSequence } = require('./escrowAutoCancel');
 const { fetchEscrowFacts } = require('./vendorVerification');
 const { checkDonorEscrowReserve } = require('./reserves');
+const { fromXrplTime } = require('./xrplEpoch');
 
 const TX_HASH_RE = /^[0-9A-F]{64}$/i;
 const MAX_CANDIDATES = 20;
@@ -315,5 +316,5 @@ module.exports = {
   validatedCloseTime,
   validatedLedgerIndex,
   createDeliveryLedger,
-  xrplTimeToIso: (rippleSeconds) => new Date(xrpl.rippleTimeToUnixTime(rippleSeconds)).toISOString(),
+  xrplTimeToIso: (rippleSeconds) => new Date(fromXrplTime(rippleSeconds)).toISOString(),
 };

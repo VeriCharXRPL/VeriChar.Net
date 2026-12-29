@@ -259,7 +259,7 @@ const st = StyleSheet.create({
   heading: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, flexShrink: 1 },
   amount: { gap: 4 },
   amountText: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 17, paddingVertical: 10 },
-  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13 },
+  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 14 },
   half: { flexBasis: '45%', flexGrow: 1, minWidth: 0 },
   third: { flexGrow: 1, flexBasis: 0, minWidth: 0 },
 });

@@ -184,11 +184,11 @@ test('canonicalPathFor edge cases', async () => {
 });
 
 // Adds Content-Security-Policy and Permissions-Policy where Render's response lacks them.
-async function runWithOrigin(pathname, originResponse) {
+async function runWithOrigin(pathname, originResponse, { origin = ORIGIN } = {}) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => originResponse;
   try {
-    return await worker.default.fetch(new Request(ORIGIN + pathname, { redirect: 'manual' }));
+    return await worker.default.fetch(new Request(origin + pathname, { redirect: 'manual' }));
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -385,4 +385,36 @@ test('every response carries exactly one HSTS preload header, replacing the valu
   assert.equal(redirect.status, 308);
   assert.equal(redirect.headers.get('strict-transport-security'), PRELOAD);
   assert.equal(count(redirect), 1);
+});
+
+test('plain HTTP responses never carry HSTS; HTTPS responses keep exactly one preload header', async () => {
+  const PRELOAD = 'max-age=63072000; includeSubDomains; preload';
+  const HTTP = 'http://verichar.net';
+  const hsts = (res) => [...res.headers].filter(([name]) => name === 'strict-transport-security');
+  const html = (status, extra = {}) => new Response(status === 301 ? null : '<!doctype html><p>x</p>', {
+    status, headers: { 'Content-Type': 'text/html; charset=utf-8', ...extra },
+  });
+
+  // The Worker passes the request through; Cloudflare answers plain HTTP with its redirect to HTTPS.
+  const httpRedirect = await runWithOrigin('/', html(301, { Location: 'https://verichar.net/', 'Strict-Transport-Security': PRELOAD }), { origin: HTTP });
+  assert.equal(httpRedirect.status, 301);
+  assert.equal(httpRedirect.headers.get('location'), 'https://verichar.net/');
+  assert.deepEqual(hsts(httpRedirect), [], 'no HSTS on the plain HTTP redirect');
+  assert.equal(httpRedirect.headers.get('x-content-type-options'), 'nosniff', 'other headers unchanged');
+
+  const httpPage = await runWithOrigin('/does-not-exist-xyz', html(404), { origin: HTTP });
+  assert.deepEqual(hsts(httpPage), []);
+  assert.match(httpPage.headers.get('content-security-policy'), /script-src 'self'/);
+
+  // The Worker's own trailing-whitespace redirect.
+  const { res: httpWs } = await run('/charity.html%20', { origin: HTTP });
+  assert.equal(httpWs.status, 308);
+  assert.equal(httpWs.headers.get('location'), 'http://verichar.net/charity.html');
+  assert.deepEqual(hsts(httpWs), []);
+  assert.equal(httpWs.headers.get('x-frame-options'), 'DENY');
+
+  const httpsPage = await runWithOrigin('/', html(200));
+  assert.deepEqual(hsts(httpsPage), [['strict-transport-security', PRELOAD]]);
+  const { res: httpsWs } = await run('/charity.html%20');
+  assert.deepEqual(hsts(httpsWs), [['strict-transport-security', PRELOAD]]);
 });

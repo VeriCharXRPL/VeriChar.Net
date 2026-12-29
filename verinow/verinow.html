@@ -1342,9 +1342,10 @@ body.vn-ws .ws:not([hidden]){display:flex;flex-direction:column;min-height:0;min
       list.appendChild(row);
     });
   }
+  var RIPPLE_EPOCH = 946684800;
   function vnDate(v) {
     if (v === undefined || v === null || v === '') return '\u2014';
-    var d = typeof v === 'number' ? new Date((v + 946684800) * 1000) : new Date(v);
+    var d = typeof v === 'number' ? new Date((v + RIPPLE_EPOCH) * 1000) : new Date(v);
     return isNaN(d.getTime()) ? String(v) : d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
   }
   function vnLoadNeeds() {
