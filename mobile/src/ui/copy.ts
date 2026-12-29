@@ -7,6 +7,7 @@ const COPY: Record<string, string> = {
   wallet_not_linked: "That Xaman account is not linked to this charity. Use the one you set up with.",
   wallet_signature_required: "Approve this delivery in Xaman to confirm it.",
   wrong_wallet: "Please approve in Xaman using the account linked to this order.",
+  donor_account_mismatch: "Please approve in Xaman using the account linked to this order.",
   grant_wrong_owner: "Please approve in Xaman using the account linked to this order.",
   wrong_network: "Xaman is set to a different network. Switch to Testnet in Xaman and try again.",
   escrow_tx_failed: "That gift did not go through. Check your balance and try again.",

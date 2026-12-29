@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ApiError } from '../src/api/client.ts';
 import { createXamanSession, outcomeCopy, type PendingRequest } from '../src/auth/xamanSession.ts';
 import { UUID_A, UUID_B } from './helpers.ts';
+import { plain } from '../src/ui/copy.ts';
 
 const SIGN = 'https://xumm.app/sign/' + UUID_B;
 function harness(finish: () => Promise<{ pending: true } | { pending: false; [k: string]: unknown }>) {
@@ -92,7 +93,7 @@ test('a signed request that first looks declined is finished on retry, and a ses
 });
 
 test('hardening: wrong_network, wrong_wallet, and escrow_tx_failed clear pending request with plain copy', async () => {
-  for (const code of ['wrong_network', 'wrong_wallet', 'grant_wrong_owner', 'escrow_tx_failed']) {
+  for (const code of ['wrong_network', 'wrong_wallet', 'grant_wrong_owner', 'donor_account_mismatch', 'escrow_tx_failed']) {
     let saved: PendingRequest | null = {
       kind: 'gift',
       requestId: '11111111-2222-4333-8444-555555555555',
@@ -112,4 +113,12 @@ test('hardening: wrong_network, wrong_wallet, and escrow_tx_failed clear pending
     assert.equal(saved, null);
     assert.notEqual(outcomeCopy(out), 'Something went wrong. Nothing was sent. Try again.');
   }
+});
+
+test('donor_account_mismatch uses the existing wrong_wallet message in mobile outcome and plain copy', () => {
+  const expected = 'Please approve in Xaman using the account linked to this order.';
+  assert.equal(outcomeCopy({ state: 'error', code: 'wrong_wallet' }), expected);
+  assert.equal(outcomeCopy({ state: 'error', code: 'donor_account_mismatch' }), expected);
+  assert.equal(plain('wrong_wallet'), expected);
+  assert.equal(plain('donor_account_mismatch'), expected);
 });

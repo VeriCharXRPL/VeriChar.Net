@@ -218,6 +218,22 @@ describe('Reservation release prevents 15-minute lockout on failed/declined Xama
 
 describe('Web Xaman flows have single-flight guards and socket/error hardening', () => {
   const repoRoot = path.resolve(__dirname, '../..');
+  it('donate page shows the existing wrong-wallet message for donor_account_mismatch', () => {
+    const vm = require('node:vm');
+    const donate = fs.readFileSync(path.join(repoRoot, 'web/donate.html'), 'utf8');
+    const start = donate.indexOf('  const ERRORS = {');
+    const end = donate.indexOf('  function showMsg(', start);
+    assert.ok(start >= 0 && end > start);
+    const errorText = vm.runInNewContext(donate.slice(start, end) + '\nerrorText;');
+    const expected = errorText({ error: 'wrong_wallet' }, 409);
+    assert.equal(expected, 'That gift was signed by a different wallet than your linked wallet. Prepare the gift again with your linked wallet.');
+    assert.equal(errorText({ error: 'donor_account_mismatch' }, 409), expected);
+
+    const donorApi = fs.readFileSync(path.join(repoRoot, 'backend/src/donorApi.js'), 'utf8');
+    const releases = donorApi.match(/await releaseIfSupported\(reqRecord\.id\);\n\s+return sendJson\(response, 409, \{ error: 'donor_account_mismatch'/g) || [];
+    assert.equal(releases.length, 2, 'both donor and rollover mismatches release the reservation');
+  });
+
   it('donate, enterprise, charity, vendor, and account JS include single-flight guards and error codes', () => {
     const donate = fs.readFileSync(path.join(repoRoot, 'web/donate.html'), 'utf8');
     assert.match(donate, /let finishingGift = false/);
