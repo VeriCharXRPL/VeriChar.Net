@@ -45,6 +45,7 @@ const COPY: Record<string, string> = {
   signature_request_expired: 'That request expired. Start again to get a fresh one.',
   xaman_expired: 'That request expired. Start again to get a fresh one.',
   vault_not_found: "Secure approvals are not set up on this account yet.",
+  recovery_kit_exists: 'This vault already has a Vault Recovery Kit. The saved kit was kept.',
   vault_unlock_failed: "That did not unlock your vault. Use your fingerprint or passkey, or your Vault Recovery Kit.",
   code_incorrect: 'That code is not right. Check it and try again.',
   invalid_code: 'That code is not right. Check it and try again.',

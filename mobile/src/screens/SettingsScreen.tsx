@@ -331,7 +331,19 @@ export function SettingsScreen({
   const finishMigration = async (): Promise<boolean> => {
     const dek = openVaultDek(); const payload = openVaultPayload();
     const v = await fetchVaultOrNone();
-    if (!v || !dek || !payload || !Vault.hasPasscodeSlot(v.vault)) { setLegacy(false); return true; }
+    if (!v || !dek || !payload || !Vault.hasPasscodeSlot(v.vault)) {
+      setLegacy(false);
+      // Another device finished the update first. Tell the person if the kit shown on this phone was not stored.
+      if (v && !Vault.hasPasscodeSlot(v.vault) && migrateKit) {
+        const stored = recoverySlotId(v.vault);
+        if (stored && stored !== migrateKit.id) {
+          setMigrateKit(null); setPendingRecord(null); setKitConfirm(''); setKit(null);
+          setKitOnServer('yes');
+          setMsg({ kind: 'warn', text: plain('recovery_kit_exists') });
+        }
+      }
+      return true;
+    }
     const base = pendingRecord && pendingRecord.slots.length >= v.vault.slots.length ? pendingRecord : v.vault;
     if (!hasSlot(base, 'webauthn_prf') || !hasSlot(base, 'recovery')) { setLegacy(true); setMsg({ kind: 'warn', text: 'Add a passkey and a Vault Recovery Kit to finish updating your vault.' }); return false; }
     if (migrateKit && kitConfirm.replace(/[^A-Za-z0-9]/g, '').toUpperCase() !== last4(migrateKit.key)) { setMsg({ kind: 'err', text: 'Those are not the last 4 characters of your Recovery Key. Check your saved kit and try again.' }); return false; }
@@ -360,10 +372,13 @@ export function SettingsScreen({
     const storedThisKit = Boolean(madeKit && recoverySlotId(nextRecord) === madeKit.id);
     setPendingRecord(null);
     setLegacy(false); setMigrateKit(null); setKitConfirm('');
+    const otherKitWon = Boolean(madeKit && !storedThisKit);
     if (storedThisKit && madeKit) setKit({ key: madeKit.key, text: madeKit.text });
+    else if (otherKitWon) setKit(null);
     setKitOnServer('yes');
     await refresh();
-    setMsg({ kind: 'ok', text: 'Your vault is updated. It opens only with your fingerprint or passkey, or your Vault Recovery Kit.' });
+    if (otherKitWon) setMsg({ kind: 'warn', text: plain('recovery_kit_exists') });
+    else setMsg({ kind: 'ok', text: 'Your vault is updated. It opens only with your fingerprint or passkey, or your Vault Recovery Kit.' });
     return true;
   };
   const afterVaultUnlock = async (record: { slots: { kind: string }[] }) => {
@@ -451,7 +466,12 @@ export function SettingsScreen({
     try {
       await api.saveVault(out.record, v.vaultVersion);
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'recovery_kit_exists') { await refreshKitState(); return; }
+      if (e instanceof ApiError && e.code === 'recovery_kit_exists') { await refreshKitState(); throw e; }
+      if (e instanceof ApiError && e.status === 409 && (e.code === 'vault_version_conflict' || e.code === 'vault_version_must_increase')) {
+        const fresh = await refreshKitState();
+        if (fresh && hasRecoverySlot(fresh.vault)) { setMsg({ kind: 'warn', text: plain('recovery_kit_exists') }); return; }
+        throw e;
+      }
       throw e;
     }
     setKitOnServer('yes');
