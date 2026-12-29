@@ -38,6 +38,7 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
         case 'proof': return api.finishVendorSignature(rec.requestId, rec.requestSecret);
         case 'decision': return api.finishCharitySignature(rec.requestId, rec.requestSecret);
         case 'link': return api.linkFinish(rec.requestId, rec.requestSecret);
+        case 'gift': return api.finishDonorGift(rec.requestId);
         default: return Promise.reject(Object.assign(new Error(), { code: 'unsupported' })); // 'key': release-key registration stays on the web (O-2)
       }
     },

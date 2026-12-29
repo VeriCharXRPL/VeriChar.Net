@@ -943,7 +943,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    <div class="card"><h3>Zero-knowledge key vault</h3><p class="sub">Your release key lives in your account’s encrypted vault, never on VeriChar’s side.</p>
     <ul class="plain">
      <li>Encrypted on your device before it is saved. VeriChar stores only the locked copy and can never open it.</li>
-     <li>Opens only with your passcode or a passkey (Face ID, fingerprint or device PIN), in this tab only.</li>
+     <li>Opens only with your fingerprint or passkey, or your Vault Recovery Kit, in this tab only.</li>
      <li>Locks by itself when your 30-minute session ends, when you tap <b>Lock now</b>, or when you close the tab.</li>
      <li>Post-quantum protected release key (hybrid, quantum-resistant). Only its public part is registered with your charity; raw keys are never shown.</li>
      <li>Zero custody: no one, including VeriChar, ever holds the funds. Each gift stays locked on the XRP Ledger until it is paid to the vendor or returned to the donor.</li>
@@ -1006,7 +1006,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-uYNR7LJQq4acIZIsb4xQZnW2Ly0GWtJa7SkYAWJ0VdgCrqtT82VA1Ys5GirmOx63"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-jnq1WoPMiTvSf5fM3Z2rb2mhQkv4iSBqljC2erMNH8N4uzcimf/ELCYDMg2VzsDd"></script>
 <script id="vc-charity">
 (function () {
   'use strict';
@@ -1647,7 +1647,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const st = await renderVault();
     if (isEmailSession()) return showMsg(box, '', '');
     if (st === 'locked' || st === 'open') {
-      showMsg(box, 'ok', 'Release unlock is on. Your charity’s part of every gift is sealed in your encrypted vault, which opens only with your passcode or Face ID / fingerprint. No one, including VeriChar, can open it.');
+      showMsg(box, 'ok', 'Release unlock is on. Your charity’s part of every gift is sealed in your encrypted vault, which opens only with your fingerprint or passkey, or your Vault Recovery Kit. No one, including VeriChar, can open it.');
       const open = needs.filter((n) => n.status === 'open').map((n) => n.id);
       if (open.length) await registerDeviceKey(open);
       return undefined;
@@ -1852,7 +1852,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
        <p class="note">Delivered ${fmtDateTime(p.deliveredAt)} · vendor <span class="mono">${esc(short(p.vendorAddress))}</span></p>
        <p class="note">${p.evidence.some((e) => e.kind === 'photo') ? 'Includes a live delivery photo and the vendor’s location-stamped delivery record. ' : ''}The exact drop-off location is encrypted and kept private. It is never shown on your public page, to donors, or on shelter pages.</p>`;
       if (p.status === 'confirmed' && p.releasePackage && g.escrow.status === 'funded') {
-        body += `<div class="msg ok">Confirmed. To release the gift, unlock with your passcode or Face ID / fingerprint. Your charity’s sealed part is then handed to the vendor, and the vendor’s system releases the gift automatically. VeriChar cannot move the funds and never sees the release secret.</div>
+        body += `<div class="msg ok">Confirmed. To release the gift, unlock with your fingerprint or passkey, or your Vault Recovery Kit. Your charity’s sealed part is then handed to the vendor, and the vendor’s system releases the gift automatically. VeriChar cannot move the funds and never sees the release secret.</div>
          <div id="${id}-release" aria-live="polite"></div>
          <div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-release="${id}">Unlock and release</button>
          <button class="btn sm" type="button" data-download="${id}">Download the release package</button><button class="btn sm" type="button" data-download-kit="${id}">Download release-kit backup</button></div>`;
@@ -2115,7 +2115,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   }
   /** Is this session's step-up still fresh? (Older APIs don't report it: treat as fresh.) */
   async function stepUpFresh() {
-    const r = await acctGet('/v1/account/security');
+    const r = await acctGet('/v1/account/session');
     return !(r.ok && r.body && r.body.session && r.body.session.stepUpFresh === false);
   }
   /**
@@ -2181,18 +2181,23 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
         lockVault(null, { quiet: true }); // always a fresh check here, even if it was already unlocked
         renderVault();
         const passkey = Boolean(vaultInfo && vaultInfo.vault.passkeys > 0 && Vault.passkeySupported());
-        box.innerHTML = '<div class="msg ok"><form data-stepform novalidate><b>Confirm it’s you.</b> ' + (passkey ? 'Use Face ID or fingerprint, or enter your VeriChar passcode.' : 'Enter your VeriChar passcode.')
-          + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" data-steppass autocomplete="current-password"></label>'
-          + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Confirm with passcode</button>' + (passkey ? '<button class="btn sm" type="button" data-steppasskey>Use Face ID or fingerprint</button>' : '') + '<button class="btn sm" type="button" data-stepcancel>Cancel</button></div>'
+        box.innerHTML = '<div class="msg ok"><form data-stepform novalidate><b>Confirm it’s you.</b> Use Face ID or fingerprint, or your Vault Recovery Kit.'
+          + '<input type="password" data-steppass autocomplete="off" hidden>'
+          + '<details style="margin-top:8px"><summary>Use Vault Recovery Kit</summary><label class="f">Recovery Key<input data-steprecovery autocomplete="off" spellcheck="false" placeholder="VC-RK1-…"></label><div class="btns"><button class="btn sm" type="button" data-steprecoverybtn>Confirm with Recovery Kit</button></div></details>'
+          + '<div data-steplegacy hidden><label class="f" style="margin-top:8px">Passcode (one last time, to update this vault)<input type="password" data-steplegacypass autocomplete="current-password"></label><div class="btns"><button class="btn sm" type="submit">Confirm with passcode</button></div></div>'
+          + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-steppasskey>Use Face ID or fingerprint</button><button class="btn sm" type="button" data-stepcancel>Cancel</button></div>'
           + '<div data-stepmsg aria-live="polite"></div></form></div>';
         const pass = box.querySelector('[data-steppass]');
+        acctGet('/v1/account/vault').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault)) { const lg = box.querySelector('[data-steplegacy]'); if (lg) lg.hidden = false; } }).catch(() => undefined);
         const msg = box.querySelector('[data-stepmsg]');
         let done = false;
         const finish = (ok) => { if (done) return; done = true; pass.value = ''; box.innerHTML = ''; renderVault(); resolve(ok); };
         const attempt = async (how) => {
           if (done) return undefined;
-          const passcode = pass.value;
+          const legacyInput = box.querySelector('[data-steplegacypass]');
+          const passcode = how === 'passcode' && legacyInput ? legacyInput.value : '';
           if (how === 'passcode' && !passcode) return showMsg(msg, 'err', 'Enter your passcode.');
+          if (how === 'recovery') { const rk = box.querySelector('[data-steprecovery]'); if ($('#vaultRecovery')) $('#vaultRecovery').value = rk ? rk.value : ''; else pendingRecoveryKey = rk ? rk.value : ''; }
           showMsg(msg, 'warn', how === 'passkey' ? 'Waiting for Face ID or fingerprint…' : 'Checking…');
           const problem = await openVault(how, passcode, { serverStepUp: true });
           pass.value = '';
@@ -2211,7 +2216,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
           return finish(true);
         };
         box.querySelector('[data-stepform]').addEventListener('submit', (ev) => { ev.preventDefault(); attempt('passcode'); });
-        if (passkey) box.querySelector('[data-steppasskey]').addEventListener('click', () => attempt('passkey'));
+        box.querySelector('[data-steppasskey]').addEventListener('click', () => attempt('passkey'));
+        box.querySelector('[data-steprecoverybtn]').addEventListener('click', () => attempt('recovery'));
         box.querySelector('[data-stepcancel]').addEventListener('click', () => finish(false));
         if (passkey) attempt('passkey'); else pass.focus();
       })();
@@ -2387,7 +2393,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (isVaultOpen()) return 'open';
     if (vaultOpen) lockVault(VAULT_ENDED, { quiet: true });
     if (!accountSessionInfo()) { vaultInfo = null; return 'signin'; }
-    const r = await acctGet('/v1/account/security');
+    const r = await acctGet('/v1/account/session');
     if (!r.ok || !r.body) { vaultInfo = null; return 'signin'; }
     vaultInfo = r.body;
     const want = vaultAddress();
@@ -2412,19 +2418,22 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       el.innerHTML = '<div class="msg ok"><b>Release unlock is on in this tab.</b> <span id="vaultLeft"></span> <button class="btn sm" type="button" id="vaultLockNow">Lock now</button></div>';
       const tick = () => { const left = $('#vaultLeft'); if (left && vaultOpen) left.textContent = 'It locks by itself at ' + clockTime(vaultOpen.until) + ' (' + minutesLeft(vaultOpen.until) + ' min left) or when you close this tab.'; };
       tick(); vaultTickTimer = setInterval(tick, 30000);
-      $('#vaultLockNow').addEventListener('click', () => { lockVault('Locked. Unlock again with your passcode or Face ID / fingerprint when you need it.'); toast('Locked'); });
+      $('#vaultLockNow').addEventListener('click', () => { lockVault('Locked. Unlock again with your fingerprint or passkey, or your Vault Recovery Kit, when you need it.'); toast('Locked'); });
       return st;
     }
     if (st === 'locked') {
       const s = accountSessionInfo();
       const passkey = Boolean(vaultInfo && vaultInfo.vault.passkeys > 0 && Vault.passkeySupported());
       el.innerHTML = note + '<div class="msg warn"><form id="vaultForm" novalidate><b>Unlock to ' + VAULT_PURPOSE + '.</b>'
-        + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" id="vaultPass" autocomplete="current-password" required></label>'
-        + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Unlock</button>' + (passkey ? '<button class="btn sm" type="button" id="vaultPasskey">Use Face ID or fingerprint</button>' : '') + '</div>'
-        + '<p class="note" style="margin-top:6px">Stays unlocked in this tab only, until your account session ends at ' + esc(clockTime(s.expiresAt)) + ' (' + minutesLeft(s.expiresAt) + ' min). Your passcode never leaves this device, and VeriChar cannot open your vault.</p>'
+        + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" id="vaultPasskey">Use Face ID or fingerprint</button></div>'
+        + '<details style="margin-top:8px"><summary>Unlock with Recovery Kit</summary><label class="f">Recovery Key<input id="vaultRecovery" autocomplete="off" spellcheck="false" placeholder="VC-RK1-…"></label><div class="btns"><button class="btn sm" type="button" id="vaultRecoveryBtn">Unlock with Recovery Kit</button></div></details>'
+        + '<div id="vaultLegacyPass" hidden><label class="f" style="margin-top:8px">Passcode (one last time, to update this vault)<input type="password" id="vaultPass" autocomplete="current-password"></label><div class="btns" style="margin-top:8px"><button class="btn sm" type="submit">Unlock with passcode</button></div></div>'
+        + '<p class="note" style="margin-top:6px">Your vault opens only with your fingerprint or passkey, or your Vault Recovery Kit. Stays unlocked in this tab only, until your account session ends at ' + esc(clockTime(s.expiresAt)) + ' (' + minutesLeft(s.expiresAt) + ' min). VeriChar cannot open your vault.</p>'
         + '<div id="vaultMsg" aria-live="polite"></div></form></div>';
       $('#vaultForm').addEventListener('submit', (ev) => { ev.preventDefault(); unlockVault('passcode'); });
       if ($('#vaultPasskey')) $('#vaultPasskey').addEventListener('click', () => unlockVault('passkey'));
+      if ($('#vaultRecoveryBtn')) $('#vaultRecoveryBtn').addEventListener('click', () => unlockVault('recovery'));
+      acctGet('/v1/account/vault').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault) && $('#vaultLegacyPass')) $('#vaultLegacyPass').hidden = false; }).catch(() => undefined);
       clearTimeout(vaultLockTimer);
       vaultLockTimer = setTimeout(() => { vaultNote = VAULT_ENDED; renderVault(); }, Math.max(0, Date.parse(s.expiresAt) - Date.now()));
       return st;
@@ -2458,6 +2467,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    * Open the vault right now (passcode or passkey). Returns null on success, or a plain message.
    * serverStepUp: a passkey registered with VeriChar does the server step-up in the same tap.
    */
+  // Recovery Key typed in the vault bar or in a confirm sheet.
+  let pendingRecoveryKey = '';
+  function recoveryKeyInput() { const el = $('#vaultRecovery'); const v = (el && el.value) || pendingRecoveryKey; pendingRecoveryKey = ''; if (el) el.value = ''; return String(v || '').trim(); }
   async function openVault(how, passcode, { serverStepUp = false } = {}) {
     const s = accountSessionInfo();
     if (!s || !vaultInfo) return VAULT_ENDED;
@@ -2468,9 +2480,13 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       const tap = serverStepUp && how === 'passkey' ? await passkeyOneTap(v.body.vault) : null;
       opened = tap ? tap.opened : how === 'passkey'
         ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
-        : await Vault.unlockWithPasscode(v.body.vault, passcode, { accountId: vaultInfo.account.id });
+        : how === 'recovery'
+        ? await Vault.unlockWithRecoveryKey(v.body.vault, recoveryKeyInput(), { accountId: vaultInfo.account.id })
+        : Vault.hasPasscodeSlot(v.body.vault)
+          ? await Vault.unlockWithPasscode(v.body.vault, passcode, { accountId: vaultInfo.account.id }) // legacy vault, migration only
+          : await Promise.reject(new Error('passkey_or_recovery_required'));
     } catch (e) {
-      return e && e.name === 'NotAllowedError' ? 'Face ID / fingerprint was cancelled. Try again, or use your passcode.' : how === 'passkey' ? 'That passkey could not unlock your vault. Use your passcode instead.' : 'That passcode did not unlock your vault. Check it and try again.';
+      return e && e.name === 'NotAllowedError' ? 'Face ID / fingerprint was cancelled. Try again, or use your Vault Recovery Kit.' : how === 'passkey' ? 'That passkey could not unlock your vault. Use your Vault Recovery Kit instead.' : how === 'recovery' ? 'That Recovery Key did not unlock your vault. Check it and try again.' : 'Your vault opens only with your fingerprint or passkey, or your Vault Recovery Kit.';
     }
     Vault.wipe(opened.dek);
     vaultOpen = { payload: opened.payload, keyId: v.body.vault.publicKeys.keyId, until: s.expiresAt };
@@ -2596,7 +2612,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
         if (!isVaultOpen()) {
           if (quiet) return undefined;
           focusVault();
-          return showMsg(out, 'warn', 'Unlock first: enter your passcode (or use Face ID / fingerprint) at the top of this page, then tap “Unlock and release” again.');
+          return showMsg(out, 'warn', 'Unlock first with your fingerprint or passkey, or your Vault Recovery Kit, at the top of this page, then tap “Unlock and release” again.');
         }
         const key = vaultReleaseKey(reg.keyId);
         if (!key) return showMsg(out, 'err', 'This gift was set up with a different VeriChar account. Sign in at Account & Privacy Settings with the charity wallet that listed this need.');
@@ -2752,7 +2768,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       rows.innerHTML = row('Account session', 'Not signed in in this tab', false) + row('Passcode', 'Required for every charity account', false) + row('2-step verification', 'Required for every charity account', false) + row('Key vault', 'Created in Account & Privacy Settings', null);
       return;
     }
-    const r = await acctGet('/v1/account/security');
+    const r = await acctGet('/v1/account/session');
     if (!r.ok || !r.body || !r.body.account) { rows.innerHTML = row('Account session', errorText(r.body, r.status), false); return; }
     const b = r.body;
     const sess = b.session || {};

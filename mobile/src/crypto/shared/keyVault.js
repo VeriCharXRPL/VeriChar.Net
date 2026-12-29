@@ -305,6 +305,59 @@
     return { record, authVerifier, kdf, dek, payload: body };
   }
 
+  /**
+   * New vaults (Brianne's rule, Dec 28 2026): the vault opens ONLY with a passkey (WebAuthn PRF) or the
+   * Vault Recovery Kit. The typed passcode stays a sign-in factor and never wraps the vault key.
+   * Builds the release key and a random DEK on this device, with NO slot yet. The record is not
+   * uploadable until addPrfSlot and addRecoverySlot have both run (the server requires at least one
+   * PRF slot plus a recovery slot, and refuses any passcode slot). kdf is the account's public
+   * passcode parameters, kept only as record metadata.
+   */
+  async function createVaultForPasskey({ accountId, kdf: givenKdf, payload } = {}) {
+    if (typeof accountId !== 'string' || !accountId) throw new Error('accountId required');
+    const kdf = givenKdf ? cloneKdf(givenKdf) : newKdf();
+    const body = payload || { v: VAULT_VERSION, keys: [await newKeyEntry(1)] };
+    const key = currentKey(body);
+    const dek = rand(DEK_BYTES);
+    const now = new Date().toISOString();
+    const record = {
+      v: VAULT_VERSION, alg: 'AES-256-GCM', vaultVersion: 1, keyVersion: key.keyVersion, iv: '', ciphertext: '', tag: '', kdf,
+      slots: [], publicKeys: publicKeysOf(key), createdAt: now, updatedAt: now,
+    };
+    await encryptPayload(record, dek, body, accountId);
+    return { record, dek, payload: body };
+  }
+  /**
+   * Before the FIRST upload of a new vault, set vaultVersion back to 1 (the server requires a new
+   * vault to start at 1) and re-seal the ciphertext, since vaultVersion is part of its AAD.
+   */
+  async function sealAsNewVault(record, { dek, payload, accountId } = {}) {
+    if (!(dek instanceof Uint8Array) || !payload || typeof accountId !== 'string' || !accountId) throw new Error('reseal_params_required');
+    const next = copy(record);
+    next.vaultVersion = 1;
+    await encryptPayload(next, dek, payload, accountId);
+    assertServerSafe(next);
+    return next;
+  }
+  const hasPasscodeSlot = (record) => Boolean(record && Array.isArray(record.slots) && record.slots.some((s) => s && s.kind === 'passcode'));
+  /**
+   * Legacy migration: drop the passcode slot so the passcode can never decrypt this vault again.
+   * Call only after the vault has at least one PRF slot and a recovery slot. The ciphertext is
+   * re-sealed for the new vaultVersion (vaultVersion is part of its AAD).
+   */
+  async function removePasscodeSlot(record, { dek, payload, accountId, targetVersion } = {}) {
+    if (!(dek instanceof Uint8Array) || !payload || typeof accountId !== 'string' || !accountId) throw new Error('reseal_params_required');
+    const prf = record.slots.filter((s) => s.kind === 'webauthn_prf').length;
+    const recovery = record.slots.filter((s) => s.kind === 'recovery').length;
+    if (!prf || !recovery) throw new Error('migration_needs_passkey_and_recovery');
+    const next = copy(record);
+    next.vaultVersion = Number.isInteger(targetVersion) && targetVersion >= 1 ? targetVersion : next.vaultVersion + 1;
+    next.updatedAt = new Date().toISOString();
+    next.slots = next.slots.filter((s) => s.kind !== 'passcode');
+    await encryptPayload(next, dek, payload, accountId);
+    assertServerSafe(next);
+    return next;
+  }
   async function decryptPayload(record, dek, accountId) {
     const pt = await open(await aesKey(dek), { iv: record.iv, ct: record.ciphertext, tag: record.tag }, dataAad(accountId, record));
     try { return JSON.parse(fromUtf8(pt)); } finally { wipe(pt); }
@@ -823,7 +876,7 @@
     VAULT_VERSION, PBKDF2_ITERATIONS, ARGON2ID_VERSION, ARGON2ID_MEMORY_KIB, ARGON2ID_ITERATIONS, ARGON2ID_PARALLELISM,
     MIN_PASSCODE_LENGTH, LEGACY_MIN_PASSCODE_LENGTH, DEFAULT_IDLE_LOCK_MS,
     INFO_VAULT_KEY, INFO_AUTH_VERIFIER, INFO_PRF_KEK, INFO_RECOVERY_KEK,
-    checkPasscode, deriveSecrets, newKdf, newLegacyPbkdf2Kdf, createVault, unlockWithPasscode, unlockWithPrf,
+    checkPasscode, deriveSecrets, newKdf, newLegacyPbkdf2Kdf, createVault, createVaultForPasskey, sealAsNewVault, hasPasscodeSlot, removePasscodeSlot, unlockWithPasscode, unlockWithPrf,
     addPrfSlot, removePrfSlot, resealVault, changePasscode, rotateReleaseKey, releaseKeyFor, currentKey,
     generateRecoveryKey, parseRecoveryKey, addRecoverySlot, unlockWithRecoveryKey, removeRecoverySlot, formatRecoveryKitText,
     wipePayload, createMemoryVaultSession,

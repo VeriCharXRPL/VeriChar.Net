@@ -30,7 +30,8 @@ test('client: POST /v1/account/delete with confirm DELETE + the verifier only, o
   assert.equal(authFor('POST', '/v1/account/delete'), 'account');
   assert.doesNotThrow(() => assertCompanionRoute('charity', 'POST', '/v1/account/delete'));
   assert.throws(() => assertCompanionRoute('charity', 'GET', '/v1/account/delete'), ScopeError);
-  assert.throws(() => assertCompanionRoute('donor' as never, 'POST', '/v1/account/delete'), ScopeError);
+  assert.throws(() => assertCompanionRoute('clinician' as never, 'POST', '/v1/account/delete'), ScopeError);
+  assert.doesNotThrow(() => assertCompanionRoute('donor', 'POST', '/v1/account/delete'));
   const signedOut = createApiClient({ config: loadRuntimeConfig(GOOD_ENV), fetchImpl, getAccountToken: () => null, getPortalToken: () => null, getRole: () => 'vendor' });
   await assert.rejects(signedOut.deleteAccount(VERIFIER), (e: unknown) => e instanceof ApiError && e.code === 'account_session_required');
 });

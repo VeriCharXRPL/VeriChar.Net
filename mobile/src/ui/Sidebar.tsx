@@ -27,6 +27,7 @@ export interface SidebarProps {
   onOpenSigning: () => void;
   onOpenNeeds: () => void;
   onOpenEarnings: () => void;
+  onOpenGifts: () => void;
   onSignOut: () => void;
 }
 
@@ -45,11 +46,12 @@ export function Sidebar({
   onOpenSigning,
   onOpenNeeds,
   onOpenEarnings,
+  onOpenGifts,
   onSignOut,
 }: SidebarProps) {
   const insets = useSafeAreaInsets();
   const accountLabel = contact || (accountId ? 'Account ' + short(accountId) : 'VeriChar account');
-  const workspaceLabel = role === 'charity' ? 'Deliveries' : 'Orders';
+  const workspaceLabel = role === 'charity' ? 'Deliveries' : role === 'vendor' ? 'Orders' : 'Needs';
 
   return (
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
@@ -80,8 +82,10 @@ export function Sidebar({
                 <Button label={workspaceLabel} onPress={() => { onClose(); onOpenWorkspace(); }} />
                 {role === 'charity' ? (
                   <Button label="Items needed" kind="ghost" onPress={() => { onClose(); onOpenNeeds(); }} />
-                ) : (
+                ) : role === 'vendor' ? (
                   <Button label="Completed orders & earnings" kind="ghost" onPress={() => { onClose(); onOpenEarnings(); }} />
+                ) : (
+                  <Button label="My gifts" kind="ghost" onPress={() => { onClose(); onOpenGifts(); }} />
                 )}
               </View>
             ) : null}
@@ -103,10 +107,10 @@ export function Sidebar({
             <View style={st.section}>
               <Text style={st.sectionLabel}>Type of account</Text>
               <Text style={st.sub}>
-                {role === 'charity' ? 'Charity — confirm deliveries' : 'Vendor — send proof of delivery'}
+                {role === 'charity' ? 'Charity — confirm deliveries' : role === 'vendor' ? 'Vendor — send proof of delivery' : 'Donor — give to a verified need'}
               </Text>
               <View style={st.roleRow}>
-                {(['charity', 'vendor'] as const).map((r) => {
+                {(['charity', 'vendor', 'donor'] as const).map((r) => {
                   const active = role === r;
                   return (
                     <Pressable
@@ -114,10 +118,10 @@ export function Sidebar({
                       onPress={() => onSelectRole(r)}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
-                      accessibilityLabel={r === 'charity' ? 'Charity account' : 'Vendor account'}
+                      accessibilityLabel={r === 'charity' ? 'Charity account' : r === 'vendor' ? 'Vendor account' : 'Donor account'}
                       style={({ pressed }) => [st.rolePill, active && st.rolePillOn, pressed && st.pressed]}
                     >
-                      <Text style={[st.roleText, active && st.roleTextOn]}>{r === 'charity' ? 'Charity' : 'Vendor'}</Text>
+                      <Text style={[st.roleText, active && st.roleTextOn]}>{r === 'charity' ? 'Charity' : r === 'vendor' ? 'Vendor' : 'Donor'}</Text>
                     </Pressable>
                   );
                 })}

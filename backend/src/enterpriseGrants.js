@@ -1,0 +1,327 @@
+'use strict';
+
+/**
+ * Enterprise grants (December 2026): a signed-in enterprise account funds a verified charity
+ * need from ITS OWN linked company wallet, signed in Xaman. Same escrow as the Donate flow
+ * (donorApi.js / donorGifts.js): the release lock is made on the company's own device, the
+ * EscrowCreate is payable only to the need's vendor, carries the device's PREIMAGE-SHA-256
+ * Condition, and uses the company's policy cancel_after_days for CancelAfter.
+ * Zero custody: VeriChar prepares an unsigned transaction; the company's Xaman signs and
+ * submits it. VeriChar never signs, submits, or holds funds or keys. 0% platform fee.
+ *
+ *   POST /v1/enterprise/needs/:needId/grants   { condition, sealedEnvelope, oracleShares, policy }
+ *        full enterprise session (passcode + 2-step) with a linked wallet
+ *   POST /v1/enterprise/grants/:grantId/finish {}
+ *        links the grant once the validated ledger shows the EscrowCreate, and only when its
+ *        owner is this enterprise account's linked wallet (so it lands in this company's trail)
+ *
+ * Gates, in order: enterprise session + linked wallet, Testnet only, release keys, charity
+ * wallet binding, release kit shape, need open, not funded, OFAC / IRS / SAM screening
+ * (screening_stale pauses giving), policy valid, dual sign-off threshold (blocked, not
+ * multisig), per-grant cap, policy CancelAfter within the need's terms, credential window.
+ */
+
+const { NETWORK, REQUIRE_POST_QUANTUM } = require('./config');
+const { randomUUID } = require('node:crypto');
+const xrpl = require('xrpl');
+const gifts = require('./donorGifts');
+const { checkReleaseKitShape, CONDITION_RE } = require('./releaseKit');
+const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
+const { shippingSnapshotOf } = require('./shippingTiers');
+const { createSlidingWindow } = require('./securityHeaders');
+const enterprisePortal = require('./enterprisePortal');
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const START_RE = new RegExp('^/v1/enterprise/needs/(' + UUID + ')/grants$', 'i');
+const FINISH_RE = new RegExp('^/v1/enterprise/grants/(' + UUID + ')/finish$', 'i');
+const TX_HASH_RE = /^[0-9A-Fa-f]{64}$/;
+const START_FIELDS = ['condition', 'sealedEnvelope', 'oracleShares', 'policy'];
+const STARTS_PER_MINUTE = 20;
+
+function createEnterpriseGrantRoutes({
+  sendJson,
+  portalStore,
+  deliveryStore,
+  donorStore,
+  shared,
+  requireRoleSession,
+  ledger,
+  xamanClient = null,
+  screeningGate = null,
+  enterprisePortalUrl = 'https://verichar.net/enterprise',
+  now = Date.now,
+  network = NETWORK,
+  requirePostQuantum = REQUIRE_POST_QUANTUM,
+}) {
+  const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
+  const { loadNeed, linkFromLedger, ledgerAllowed, readObjectBody, methodNotAllowed, charityWallet } = shared;
+
+  const keyUnsigned = (k) => Boolean(k && (k.attestation === 'charity_wallet_session' || (!k.signature && k.attestation !== 'xaman_signin_memo')));
+  const keysPostQuantum = (keys) => Boolean(keys && keys.vendor && keys.charity && keys.vendor.mlKemPublicKey && keys.charity.mlKemPublicKey);
+  function pausedReason(keys) {
+    if (!keys || !keys.vendor || !keys.charity) return 'release_keys_not_registered';
+    if (keyUnsigned(keys.vendor) || keyUnsigned(keys.charity)) return 'release_key_unsigned';
+    if (requirePostQuantum && !keysPostQuantum(keys)) return 'release_key_not_post_quantum';
+    return null;
+  }
+  function charityWalletReason(keys, walletAddress) {
+    if (!walletAddress) return 'charity_wallet_unavailable';
+    if (keys && keys.charity && keys.charity.signerAddress !== walletAddress) return 'charity_wallet_mismatch';
+    return null;
+  }
+  async function screen(response, input) {
+    if (!screeningGate) return true;
+    const g = await screeningGate.check(input);
+    if (g && g.ok) return true;
+    sendJson(response, (g && g.status) || 503, {
+      error: (g && g.error) || 'screening_unavailable', ...(g && g.datasets ? { datasets: g.datasets } : {}), ...(g && g.list ? { list: g.list } : {}),
+    });
+    return false;
+  }
+  async function readRecipientCredentialState(address) {
+    if (!ledger) return null;
+    if (typeof ledger.readRecipientCredential === 'function') {
+      const state = await ledger.readRecipientCredential(address);
+      if (!state) return null;
+      return {
+        exists: state.exists !== false,
+        accepted: Boolean(state.accepted),
+        expiration: state.expiration ?? null,
+        closeTime: Number.isInteger(state.closeTime) ? state.closeTime : null,
+      };
+    }
+    return null;
+  }
+
+  async function handleStart(request, response, needId) {
+    const ctx = await requireRoleSession(request, response, { role: 'enterprise' });
+    if (!ctx) return undefined;
+    const account = ctx.account.address;
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    if (Object.keys(body).some((k) => !START_FIELDS.includes(k))) return sendJson(response, 400, { error: 'unknown_field' });
+    // Testnet only: Mainnet grants stay closed until every readiness gate is signed off.
+    if (network !== 'testnet') return sendJson(response, 403, { error: 'mainnet_grants_closed' });
+    if (!xamanClient) return sendJson(response, 503, { error: 'xaman_not_configured' });
+    const condition = typeof body.condition === 'string' ? body.condition.toUpperCase() : '';
+    if (!CONDITION_RE.test(condition)) return sendJson(response, 400, { error: 'invalid_condition' });
+
+    // The company's giving policy, validated by the same validator as POST /v1/enterprise/policy/validate.
+    let policyResult;
+    try {
+      policyResult = enterprisePortal.validatePolicy(body.policy);
+    } catch (e) {
+      return sendJson(response, 400, { error: (e && e.code) || 'invalid_policy' });
+    }
+    if (!policyResult || policyResult.valid !== true || !policyResult.normalized_policy) {
+      return sendJson(response, 400, { error: 'invalid_policy', errors: (policyResult && policyResult.errors) || [] });
+    }
+    const policy = policyResult.normalized_policy;
+
+    const nowMs = now();
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    const keys = await donorStore.getReleaseKeys(needId);
+    const paused = pausedReason(keys);
+    if (paused) return sendJson(response, 409, { error: paused });
+    let charityAddress = null;
+    try { charityAddress = charityWallet(loaded.charity); } catch { charityAddress = null; }
+    const walletProblem = charityWalletReason(keys, charityAddress);
+    if (walletProblem) return sendJson(response, 409, { error: walletProblem });
+    let kitError;
+    try {
+      kitError = await checkReleaseKitShape({ sealedEnvelope: body.sealedEnvelope, oracleShares: body.oracleShares }, {
+        condition, needId, destination: loaded.need.vendorAddress, destinationTag: loaded.need.destinationTag, amountDrops: String(loaded.need.totalDrops),
+      }, keys, { requirePostQuantum });
+    } catch {
+      kitError = 'release_kit_wrong_gift';
+    }
+    if (kitError) return sendJson(response, 400, { error: kitError });
+    const publicRow = (await portalStore.listPublicNeeds({ nowMs, charityId: loaded.need.applicationId })).find((n) => n.id === needId);
+    if (!publicRow) return sendJson(response, 409, { error: 'need_not_open' });
+    if (account === loaded.need.vendorAddress) return sendJson(response, 400, { error: 'donor_is_vendor' });
+    const live = (await deliveryStore.listEscrowsForNeeds([needId])).some((e) => e.status === 'funded' || e.status === 'released');
+    if (live) return sendJson(response, 409, { error: 'need_already_funded' });
+    if (!(await screen(response, { vendorAddress: loaded.need.vendorAddress, vendorName: loaded.need.vendorName, donorAccount: account }))) return undefined;
+
+    // Policy: dual sign-off is not built yet (no multisig), so a grant at or above the
+    // threshold is refused rather than allowed with one signature.
+    const cents = loaded.need.amountUsdCents;
+    if (!Number.isSafeInteger(Number(cents)) || cents == null || Number(cents) < 1) return sendJson(response, 409, { error: 'need_amount_usd_missing' });
+    const amountUsd = Number(cents) / 100;
+    if (amountUsd >= policy.dual_approval_threshold_usd) {
+      return sendJson(response, 409, { error: 'dual_signoff_required', amountUsd, dualApprovalThresholdUsd: policy.dual_approval_threshold_usd });
+    }
+    if (policy.caps && Number.isFinite(policy.caps.per_grant_usd) && amountUsd > policy.caps.per_grant_usd) {
+      return sendJson(response, 409, { error: 'over_per_grant_cap', amountUsd, perGrantUsd: policy.caps.per_grant_usd });
+    }
+
+    const need = loaded.need;
+    const cancelAfterDays = policy.cancel_after_days;
+    const nowRipple = xrpl.unixTimeToRippleTime(nowMs);
+    const cancelAfter = nowRipple + cancelAfterDays * 86400;
+    // The ledger link check accepts CancelAfter up to the need's listing expiry + its own window.
+    const latest = xrpl.unixTimeToRippleTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;
+    if (!Number.isFinite(latest) || cancelAfter > latest) {
+      return sendJson(response, 409, { error: 'policy_cancel_after_beyond_need_terms', policyCancelAfterDays: cancelAfterDays, needCancelAfterDays: need.cancelAfterDays });
+    }
+    if (!starts.hit('start', STARTS_PER_MINUTE).allowed) {
+      response.setHeader('retry-after', '60');
+      return sendJson(response, 429, { error: 'donor_busy' });
+    }
+    const shipping = shippingSnapshotOf(need);
+    const credState = await readRecipientCredentialState(need.vendorAddress);
+    if (credState && credState.exists === false) return sendJson(response, 409, { error: 'credential_not_accepted' });
+    try {
+      assertCancelAfterWithinCredentialExpiration({
+        cancelAfter,
+        credentialExpiration: credState ? credState.expiration : null,
+        credentialAccepted: credState ? credState.accepted : undefined,
+        bufferSeconds: DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS,
+        nowRipple: credState && Number.isInteger(credState.closeTime) ? credState.closeTime : nowRipple,
+        shipmentCutoffSeconds: shipping.shippingCutoffSeconds,
+        enforceMinShippableWindow: true,
+      });
+    } catch (err) {
+      return sendJson(response, 409, { error: err.code || 'cancel_after_exceeds_credential_expiration' });
+    }
+
+    const started = await donorStore.startRequest({
+      id: randomUUID(),
+      needId,
+      condition,
+      sealedEnvelope: body.sealedEnvelope,
+      oracleShares: body.oracleShares,
+      destination: need.vendorAddress,
+      destinationTag: need.destinationTag,
+      amountDrops: String(need.totalDrops),
+      cancelAfter,
+      method: 'xaman',
+      donorAccount: account,
+      lastLedgerSequence: null,
+      expiresAt: nowMs + gifts.RESERVATION_SECONDS * 1000,
+      shippingTier: shipping.shippingTier,
+      shippingCutoffSeconds: shipping.shippingCutoffSeconds,
+    }, nowMs);
+    if (started.conflict) return sendJson(response, 409, { error: started.conflict });
+    // Same builder as Donate, with the policy's CancelAfter and the company's linked wallet as Account,
+    // so only that wallet can sign it.
+    const tx = gifts.buildDonorEscrowCreate({
+      need: { ...need, cancelAfterDays }, condition: started.condition, account, nowMs, lastLedgerSequence: null,
+    });
+    if (tx.CancelAfter !== cancelAfter || tx.Account !== account || tx.Destination !== need.vendorAddress) {
+      return sendJson(response, 500, { error: 'grant_tx_mismatch' });
+    }
+    await deliveryStore.logNeedEvent(needId, 'gift_requested', account, 'donor',
+      { requestId: started.id, method: 'xaman', destinationTag: need.destinationTag, enterprise: true, policyHash: policyResult.policy_hash }, nowMs);
+
+    const out = {
+      network,
+      grant: {
+        id: started.id, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt, condition: started.condition,
+        account, amountUsd, cancelAfterDays, policyHash: policyResult.policy_hash,
+      },
+      releaseKit: { url: '/v1/custody/release-kits/' + started.condition },
+      unsignedTx: tx,
+      custody: 'none',
+      platformFee: '0%',
+    };
+    try {
+      const url = new URL(enterprisePortalUrl);
+      url.searchParams.set('xaman', 'grant');
+      url.searchParams.set('challenge', started.id);
+      const created = await xamanClient.createPayload(gifts.xamanTxPayloadBody(tx, {
+        returnUrl: url.toString(),
+        instruction: ('Fund ' + need.quantity + ' × ' + need.item + ' (XRPL Testnet). Locked for ' + need.vendorName + ', gift tag ' + need.destinationTag + '. Paid out only on confirmed delivery, or returned to your company after the refund window.').slice(0, 280),
+        kind: 'enterprise_escrow_create',
+      }));
+      await donorStore.setPayload(started.id, created.uuid);
+      out.xaman = { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl };
+    } catch {
+      return sendJson(response, 503, { error: 'xaman_unavailable' });
+    }
+    return sendJson(response, 201, out);
+  }
+
+  async function txHashFor(reqRecord) {
+    if (reqRecord.method !== 'xaman' || !reqRecord.payloadUuid || !xamanClient) return { state: 'waiting_for_signature' };
+    let payload;
+    try {
+      payload = await xamanClient.getPayload(reqRecord.payloadUuid);
+    } catch {
+      return { error: 'xaman_unavailable', status: 503 };
+    }
+    const meta = payload && payload.meta;
+    if (!meta || meta.exists !== true || String(meta.uuid || '').toLowerCase() !== reqRecord.payloadUuid
+      || !payload.payload || payload.payload.tx_type !== 'EscrowCreate') return { error: 'xaman_payload_mismatch', status: 409 };
+    // Signed, but Xaman has not filled in the result yet: still waiting, never a decline.
+    if (meta.resolved !== true) return { state: meta.expired === true && meta.app_opened !== true ? 'expired' : 'waiting_for_signature' };
+    if (meta.signed !== true) return { state: 'declined' };
+    const txid = payload.response && payload.response.txid;
+    if (typeof txid !== 'string' || !TX_HASH_RE.test(txid)) return { state: 'waiting_for_ledger' };
+    return { hash: txid.toUpperCase() };
+  }
+
+  async function handleFinish(request, response, grantId) {
+    const ctx = await requireRoleSession(request, response, { role: 'enterprise' });
+    if (!ctx) return undefined;
+    const account = ctx.account.address;
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    if (Object.keys(body).length) return sendJson(response, 400, { error: 'unknown_field' });
+    const reqRecord = await donorStore.getRequest(grantId);
+    // Only the grant this company started from its own linked wallet.
+    if (!reqRecord || reqRecord.donorAccount !== account) return sendJson(response, 404, { error: 'grant_not_found' });
+    if (reqRecord.status === 'linked') {
+      return sendJson(response, 200, { network, state: 'linked', grant: { id: reqRecord.id, escrowId: reqRecord.escrowId, createTxHash: reqRecord.createTxHash, createTxUrl: gifts.explorerTx(reqRecord.createTxHash) } });
+    }
+    const found = await txHashFor(reqRecord);
+    if (found.error) return sendJson(response, found.status, { error: found.error });
+    if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt });
+    if (!ledgerAllowed(response)) return undefined;
+    let created;
+    try {
+      created = await ledger.readEscrowCreateTx(found.hash);
+    } catch {
+      return sendJson(response, 502, { error: 'testnet_unavailable' });
+    }
+    if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
+    if (created.owner !== account) return sendJson(response, 409, { error: 'grant_wrong_owner' });
+    const loaded = await loadNeed(reqRecord.needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
+      condition: reqRecord.condition,
+      shipping: reqRecord.shippingTier && Number.isInteger(reqRecord.shippingCutoffSeconds)
+        ? { shippingTier: reqRecord.shippingTier, shippingCutoffSeconds: reqRecord.shippingCutoffSeconds }
+        : shippingSnapshotOf(loaded.need),
+    });
+    if (linked.status !== 201) return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
+    await donorStore.markLinked(reqRecord.id, { escrowId: linked.escrow.id, createTxHash: linked.escrow.createTxHash, donorAccount: created.owner }, now());
+    return sendJson(response, 201, {
+      network,
+      state: 'linked',
+      grant: { id: reqRecord.id, escrowId: linked.escrow.id, createTxHash: linked.escrow.createTxHash, createTxUrl: gifts.explorerTx(linked.escrow.createTxHash) },
+      escrow: linked.body.escrow,
+    });
+  }
+
+  return async function handleEnterpriseGrants(request, response, url) {
+    const path = url.pathname;
+    const start = START_RE.exec(path);
+    const finish = start ? null : FINISH_RE.exec(path);
+    if (!start && !finish) return false;
+    try {
+      if (request.method !== 'POST') { methodNotAllowed(response, 'POST'); return true; }
+      if (start) await handleStart(request, response, start[1].toLowerCase());
+      else await handleFinish(request, response, finish[1].toLowerCase());
+      return true;
+    } catch (error) {
+      if (error && error.name === 'JsonDepthError') throw error;
+      console.error('Enterprise grant request failed.');
+      if (!response.headersSent) sendJson(response, 503, { error: 'enterprise_unavailable' });
+      return true;
+    }
+  };
+}
+
+module.exports = { createEnterpriseGrantRoutes };

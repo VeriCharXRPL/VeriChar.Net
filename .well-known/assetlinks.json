@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "net.verichar.companion.preview",
+      "sha256_cert_fingerprints": [
+        "1B:2C:98:8D:F0:E6:16:D1:D4:F1:91:FC:09:74:27:BB:E0:C0:03:9C:72:26:72:A8:2D:73:CD:E4:75:EC:B2:FC"
+      ]
+    }
+  }
+]

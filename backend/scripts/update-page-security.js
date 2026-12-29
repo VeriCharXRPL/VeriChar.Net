@@ -62,8 +62,8 @@ const YT = ['https://www.youtube.com', 'https://www.youtube-nocookie.com'];
 const PAGES = [
   // /index and /index/ also serve index.html on Render (extensionless alias), so they get the same headers.
   { file: 'index.html', paths: ['/', '/index.html', '/index', '/index/'], api: true, turnstile: true, youtube: true },
-  { file: 'enterprise.html', paths: ['/enterprise', '/enterprise.html', '/enterprise/*'], api: true },
-  { file: 'demo.html', paths: ['/demo', '/demo.html', '/demo/*'] },
+  { file: 'enterprise.html', paths: ['/enterprise', '/enterprise.html', '/enterprise/*'], api: true, xaman: true },
+  { file: 'how-it-works.html', paths: ['/how-it-works', '/how-it-works.html', '/how-it-works/*'] },
   { file: 'charity.html', paths: ['/charity', '/charity.html', '/charity/*'], api: true, turnstile: true, xaman: true, sensors: true },
   { file: 'vendor.html', paths: ['/vendor', '/vendor.html', '/vendor/*'], api: true, xaman: true, sensors: true },
   { file: 'clinician.html', paths: ['/clinician', '/clinician.html', '/clinician/*'], api: true },

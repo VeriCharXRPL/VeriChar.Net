@@ -71,7 +71,8 @@ test('identity: derives authoritative role, contact, and Xaman signing address f
     secondFactor: { enabled: true },
   };
   assert.equal(resolveAccountRole(sec, 'charity'), 'vendor');
-  assert.equal(resolveAccountRole({ ...sec, account: { ...sec.account, role: 'donor' } }, 'charity'), 'charity');
+  assert.equal(resolveAccountRole({ ...sec, account: { ...sec.account, role: 'donor' } }, 'charity'), 'donor');
+  assert.equal(resolveAccountRole({ ...sec, account: { ...sec.account, role: 'clinician' } }, 'charity'), 'charity');
   assert.deepEqual(profileFromSecurity(sec, null, 'charity'), {
     role: 'vendor',
     contact: 'v***@verichar.net',

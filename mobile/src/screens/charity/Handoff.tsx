@@ -32,6 +32,7 @@ export function Handoff({ api, item, onDone }: { api: ApiClient; item: QueueItem
       if (kit.release.state === 'ready' || kit.release.state === 'released') { setDone(['confirmed', 'unlocked', 'sealed', 'handed']); return; }
       if (kit.release.state !== 'waiting_for_charity_half') { setMsg({ kind: 'warn', text: 'Not ready yet. Try again in a moment.' }); return; }
       if (!isVaultOpen() && !(await signer.confirmItsYou())) { setMsg({ kind: 'warn', text: 'Unlock to hand your part to the vendor.' }); return; }
+      if (!isVaultOpen()) { setMsg({ kind: 'warn', text: 'Your vault is still locked. Open it with your fingerprint or passkey, or your Vault Recovery Kit.' }); return; }
       setDone(['confirmed', 'unlocked']);
       const keys = await api.getReleaseKeys(kit.gift.needId);
       const vendorAddress = item.gift.proof?.vendorAddress ?? item.need.vendor?.address;

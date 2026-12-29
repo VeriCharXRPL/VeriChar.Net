@@ -39,18 +39,18 @@ export function twoStepMethods(sec: SecuritySnapshot): string[] {
   return out;
 }
 
-export function securitySummary(sec: SecuritySnapshot, role: 'charity' | 'vendor'): SecuritySummary {
+export function securitySummary(sec: SecuritySnapshot, role: 'charity' | 'vendor' | 'donor'): SecuritySummary {
   const contact = sec.account.signInContact;
   const signedInAs = contact?.sentTo
     ? contact.sentTo
     : 'Your VeriChar account';
-  const accountRole = sec.account.role === 'vendor' || sec.account.role === 'charity' ? sec.account.role : role;
+  const accountRole = sec.account.role === 'vendor' || sec.account.role === 'charity' || sec.account.role === 'donor' ? sec.account.role : role;
   const methods = twoStepMethods(sec);
   const on = sec.secondFactor?.enabled === true || methods.length > 0;
   const linked = linkedAddress(sec);
   return {
     signedInAs,
-    accountType: accountRole === 'vendor' ? 'Vendor' : 'Charity',
+    accountType: accountRole === 'vendor' ? 'Vendor' : accountRole === 'donor' ? 'Donor' : 'Charity',
     passcode: sec.passcode.set ? 'Set' : 'Not set yet',
     twoStep: on ? (methods.length ? 'On: ' + methods.join(', ') : 'On') : 'Off',
     signing: linked ? 'Connected (' + short(linked) + ')' : 'Not connected yet',
@@ -101,7 +101,12 @@ export async function saveAccountPasscode(
       return { ok: true };
     }
     const sec = await api.getSecurity() as SecuritySnapshot;
-    if (sec.vault?.present) return await rotateWithVault(api, sec.account.id, input.current, input.next);
+    if (sec.vault?.present) {
+      const v = await api.getVault();
+      // Only a legacy vault still wrapped by the passcode must change together with it.
+      // A vault opened by a passkey or the Recovery Kit is not tied to the sign-in passcode.
+      if (Vault.hasPasscodeSlot(v.vault)) return { ok: false, code: 'vault_update_required', message: 'Update your vault first in Key vault: add a passkey and your Vault Recovery Kit. Then you can change your passcode.' };
+    }
     const currentAuthVerifier = await deriveAuthVerifier(input.current, (await api.getKdf()).kdf);
     const fresh = await newPasscodeVerifier(input.next);
     try {

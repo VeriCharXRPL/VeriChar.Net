@@ -76,12 +76,15 @@ export function AccountSignIn({
   /** Ask the server where this account stands, then show the next step (or finish). */
   const advance = async (enteredContact?: string) => {
     if (lockedRef.current) return;
-    const sec = await api.getSecurity();
+    const sec = await api.getSession();
     if (lockedRef.current) return;
     onAccount(sec.account.id);
     onIdentity?.(sec, enteredContact);
     const next = nextStep(sec);
     setCode(''); setChallengeId(undefined);
+    // Donor 2-step is optional. After email sign-in and the passcode, the donor continues;
+    // a passkey and the Xaman link are finished once, from Account & Security or Donate.
+    if (role === 'donor' && sec.account.role === 'donor' && sec.session.passcodeOk && (!sec.secondFactor?.enabled || sec.session.secondFactorOk)) { onReady(sec); return; }
     if (next === 'done') { onReady(sec); return; }
     setStage(next);
   };
@@ -89,6 +92,7 @@ export function AccountSignIn({
 
   const sendSignInCode = () => run(async () => {
     const c = parseContact(contact);
+    if (role === 'donor' && (!c || c.method !== 'email')) return setMsg({ kind: 'err', text: 'Enter your email.' });
     if (!c) return setMsg({ kind: 'err', text: 'Enter your email, or your mobile number with area code.' });
     const r = await api.contactStart(role, c);
     setChallengeId(r.challengeId); setSentTo(r.sentTo); setCode(''); setStage('code');
@@ -138,7 +142,7 @@ export function AccountSignIn({
   const footer = <Body muted>{FOOTER_LINE}</Body>;
 
   return (
-    <Workspace subtitle={role === 'charity' ? 'Charity' : 'Vendor'} footer={footer} onMenu={onMenu}>
+    <Workspace subtitle={role === 'charity' ? 'Charity' : role === 'donor' ? 'Donor' : 'Vendor'} footer={footer} onMenu={onMenu}>
       <Steps labels={STEPS} at={AT[stage]} />
       {stage === 'contact' ? (
         <>
@@ -150,14 +154,14 @@ export function AccountSignIn({
           </Body>
           {onPickRole ? (
             <Row>
-              {(['charity', 'vendor'] as const).map((r) => (
-                <View key={r} style={{ flexBasis: '45%', flexGrow: 1 }}>
-                  <Button kind={role === r ? 'primary' : 'ghost'} label={r === 'charity' ? 'Charity' : 'Vendor'} onPress={() => onPickRole(r)} disabled={busy} />
+              {(['charity', 'vendor', 'donor'] as const).map((r) => (
+                <View key={r} style={{ flexBasis: '30%', flexGrow: 1 }}>
+                  <Button kind={role === r ? 'primary' : 'ghost'} label={r === 'charity' ? 'Charity' : r === 'vendor' ? 'Vendor' : 'Donor'} onPress={() => onPickRole(r)} disabled={busy} />
                 </View>
               ))}
             </Row>
           ) : null}
-          <Field label="Email or mobile number" value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
+          <Field label={role === 'donor' ? 'Email' : 'Email or mobile number'} value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
           <Button label="Send me a code" onPress={() => { void sendSignInCode(); }} busy={busy} disabled={!contact.trim()} />
         </>
       ) : stage === 'code' ? (
@@ -218,16 +222,16 @@ export function AccountSignIn({
           <Title>2-step code</Title>
           <Row>
             {(['totp', 'email', 'sms', 'recovery'] as const).map((m) => (
-              <View key={m} style={{ flexBasis: '22%', flexGrow: 1 }}><Button kind={method === m ? 'primary' : 'ghost'} label={m === 'totp' ? 'App' : m === 'sms' ? 'Text' : m === 'email' ? 'Email' : 'Recovery'} onPress={() => { setMethod(m); setChallengeId(undefined); }} /></View>
+              <View key={m} style={{ flexBasis: '22%', flexGrow: 1 }}><Button kind={method === m ? 'primary' : 'ghost'} label={m === 'totp' ? 'App' : m === 'sms' ? 'Text' : m === 'email' ? 'Email' : 'Sign-in recovery'} onPress={() => { setMethod(m); setChallengeId(undefined); }} /></View>
             ))}
           </Row>
           {method === 'email' || method === 'sms' ? <Button kind="ghost" label={challengeId ? 'Send a new code' : 'Send me a code'} onPress={() => { void sendCode(method); }} disabled={busy} /> : null}
-          <Field label={method === 'recovery' ? 'Recovery code' : '6-digit code'} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType={method === 'recovery' ? 'default' : 'number-pad'} />
+          <Field label={method === 'recovery' ? 'Sign-in recovery code' : '6-digit code'} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType={method === 'recovery' ? 'default' : 'number-pad'} />
           <Button label="Finish" onPress={() => { void verifyCode(); }} busy={busy} disabled={!code.trim()} />
         </>
       ) : (
         <>
-          <Title>Save your recovery codes</Title>
+          <Title>Save your sign-in recovery codes</Title>
           <Body>Each code works once if you lose your phone or 2-step. Keep them somewhere safe, away from this phone.</Body>
           <Body>{(codes ?? []).join('\n')}</Body>
           <Check label="I saved these codes" value={saved} onChange={setSaved} />

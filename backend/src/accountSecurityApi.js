@@ -120,6 +120,7 @@ const OTP_WINDOW_MS = 10 * 60_000;
 const SIGNIN_MEMO_TYPE = 'verichar/account-signin';
 const RESET_MEMO_TYPE = 'verichar/account-reset';
 const LINK_MEMO_TYPE = 'verichar/account-link';
+  const DISCOVER_LINK_ROLES = new Set(['enterprise', 'donor', 'charity', 'vendor']);
 const LINK_EFFECT = 'Link this XRPL address to this VeriChar account so it can receive and release gifts. This sends nothing and costs nothing.';
 // Email / phone-first accounts: every gated role except Phase 2 clinicians (care stays wallet-first and dark).
 const CONTACT_ROLES = Object.freeze(['vendor', 'charity', 'enterprise', 'donor']);
@@ -389,6 +390,32 @@ function createAccountSecurityRoutes({
     return ctx;
   }
   /**
+   * Donor wallet linking only. Donor 2-step verification is optional, so a donor who has not
+   * turned it on is signed in once the passcode is checked. A donor who did turn it on still
+   * needs the second factor. Every other role keeps the full-session rule.
+   */
+  function donorLinkSessionOk(ctx) {
+    if (!ctx || !ctx.session.passcodeOk) return false;
+    if (ctx.session.secondFactorOk) return true;
+    return ctx.account.role === 'donor' && !secondFactorEnabled(ctx.account);
+  }
+  async function requireLinkSession(request, response) {
+    const ext = extractToken(request, 'authorization');
+    if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
+    const ctx = await loadSession(ext.token);
+    if (!ctx) { err(response, 'account_session_required', 401); return null; }
+    if (!ctx.session.passcodeOk) { err(response, 'passcode_verification_required', 403); return null; }
+    if (!donorLinkSessionOk(ctx)) { err(response, 'second_factor_required', 403); return null; }
+    return ctx;
+  }
+  function linkStepUpFresh(ctx) {
+    if (stepUpFresh(ctx.session)) return true;
+    if (!donorLinkSessionOk(ctx) || ctx.account.role !== 'donor' || secondFactorEnabled(ctx.account)) return false;
+    const at = ctx.session.steppedUpAt ? Date.parse(ctx.session.steppedUpAt) : NaN;
+    const nowMs = now();
+    return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= STEP_UP_TTL_MS;
+  }
+  /**
    * For other route modules: a FULL session (passcode + second factor) for exactly this role
    * and address, from X-VeriChar-Account-Session header or HttpOnly session cookie. Returns ctx, or null after answering.
    */
@@ -435,6 +462,30 @@ function createAccountSecurityRoutes({
     }
     return true;
   }
+  function passkeyStepUpFresh(session) {
+    const at = session && session.passkeySteppedUpAt ? Date.parse(session.passkeySteppedUpAt) : NaN;
+    const nowMs = now();
+    return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= STEP_UP_TTL_MS;
+  }
+  function recentStamp(value) {
+    const at = value ? Date.parse(value) : NaN;
+    const nowMs = now();
+    return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= STEP_UP_TTL_MS;
+  }
+  /** Fallback: a fresh passcode check AND a fresh 2-step check. A passcode alone is not enough. */
+  function settingsFallbackFresh(session) {
+    return Boolean(session && session.passcodeOk && session.secondFactorOk)
+      && recentStamp(session.settingsPasscodeAt) && recentStamp(session.settingsSecondAt);
+  }
+  /** Accounts with a server passkey need a fresh passkey step-up, or the passcode + 2-step fallback. */
+  async function requirePasskeySettingsStepUp(ctx, response) {
+    const creds = await store.listWebauthnCredentials(ctx.account.id);
+    if (!creds.length) return true;
+    if (passkeyStepUpFresh(ctx.session) || settingsFallbackFresh(ctx.session)) return true;
+    err(response, 'passkey_step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Confirm with your passkey, or with your passcode and a 2-step code, to open account settings.' });
+    return false;
+  }
+
   /** A full session that proved the passcode or a second factor within STEP_UP_TTL_MS. */
   function stepUpFresh(session) {
     const at = session && session.steppedUpAt ? Date.parse(session.steppedUpAt) : NaN;
@@ -656,6 +707,8 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['role', 'method', 'email', 'phone'])) return err(response, 'unknown_field');
     if (!CONTACT_ROLES.includes(body.role)) return err(response, 'invalid_role');
+    // Donors sign in with email only. No phone number is collected for a donor account.
+    if (body.role === 'donor' && body.method !== 'email') return err(response, 'donor_email_required');
     const c = readContact(body, response); if (!c) return;
     const { method, destination } = c;
     let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
@@ -720,6 +773,7 @@ function createAccountSecurityRoutes({
   // ---------- self-service account deletion (app and https://verichar.net/account) ----------
   async function handleAccountDelete(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['confirm', 'authVerifier'])) return err(response, 'unknown_field');
     if (body.confirm !== 'DELETE') return err(response, 'confirmation_required', 400, { note: 'Send confirm: "DELETE" with your current passcode check. Deleting your account cannot be undone.' });
@@ -748,38 +802,58 @@ function createAccountSecurityRoutes({
 
   // ---------- deferred wallet linking (only when funds move or a release needs a signature) ----------
   async function handleLinkChallenge(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, ['address', 'via', 'client'])) return err(response, 'unknown_field');
+    if (!onlyFields(body, ['address', 'via', 'client', 'returnPortal'])) return err(response, 'unknown_field');
     if (!validClientField(body)) return err(response, 'invalid_client');
-    let address; try { address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); }
+    // Enterprise portal and signed-in donors (December 2026): link the wallet from Xaman alone. No address
+    // is typed: the statement names no address, and the wallet that signs it in Xaman is the one linked.
+    // Only an enterprise or donor account, only with via 'xaman'. Every other request keeps the address rule.
+    const discover = body.address === undefined;
+    if (body.returnPortal !== undefined && body.returnPortal !== 'enterprise' && body.returnPortal !== 'donate') return err(response, 'invalid_return_portal');
+    let address = null;
+    if (!discover) { try { address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); } }
     const a = ctx.account;
+    if (discover && (!DISCOVER_LINK_ROLES.has(a.role) || body.via !== 'xaman')) return err(response, 'invalid_address');
+    if (body.returnPortal === 'enterprise' && a.role !== 'enterprise') return err(response, 'invalid_return_portal');
+    if (body.returnPortal === 'donate' && a.role !== 'donor') return err(response, 'invalid_return_portal');
     if (a.address) return err(response, 'already_linked', 409);
-    if (!stepUpFresh(ctx.session)) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
+    if (!linkStepUpFresh(ctx)) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
     if (!limiter.hit('link:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
-    if (await store.getAccount(a.role, address)) return err(response, 'address_unavailable', 409);
+    if (!discover && await store.getAccount(a.role, address)) return err(response, 'address_unavailable', 409);
     const nowMs = now();
     const statement = {
-      account: a.id, address, domain, effect: LINK_EFFECT, expiresAt: new Date(nowMs + CHALLENGE_TTL_MS).toISOString(), issuedAt: new Date(nowMs).toISOString(),
+      account: a.id, ...(discover ? {} : { address }), domain, effect: LINK_EFFECT, expiresAt: new Date(nowMs + CHALLENGE_TTL_MS).toISOString(), issuedAt: new Date(nowMs).toISOString(),
       kind: LINK_MEMO_TYPE, network: NETWORK, nonce: randomBytes(16).toString('hex'), role: a.role, v: 1,
     };
     const id = randomUUID();
     const rec = { purpose: 'link', accountId: a.id, statement, message: canonicalize(statement), expiresAtMs: nowMs + CHALLENGE_TTL_MS };
     const out = { network: NETWORK, challengeId: id, statement, message: rec.message, messageHex: partyKeys.messageHex(statement), expiresAt: statement.expiresAt };
     const instruction = 'Link this account to VeriChar. This sends nothing and costs nothing.';
-    if (!(await attachXaman(request, response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'link', id, 'https://' + domain + '/account?xaman=link&challenge=' + id) }))) return;
+    if (!(await attachXaman(request, response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'link', id, 'https://' + domain + (body.returnPortal === 'enterprise' ? '/enterprise' : body.returnPortal === 'donate' ? '/donate' : '/account') + '?xaman=link&challenge=' + id) }))) return;
     await saveChallenge(id, rec, nowMs);
     return sendJson(response, 201, out);
   }
   async function handleLinkFinish(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
     const rec = await loadChallenge(body.challengeId, 'link', ctx.account.id);
     if (!rec) return err(response, 'challenge_expired', 410);
     if (!(await walletSigned(body, rec, response, request, 'link'))) return;
+    let linkTo = rec.statement.address;
+    if (linkTo === undefined) {
+      // Discover link (enterprise, Xaman only): the linked wallet is the one that signed the statement.
+      if (!rec.payloadUuid || !xamanClient || !DISCOVER_LINK_ROLES.has(ctx.account.role)) return err(response, 'invalid_request');
+      let payload;
+      try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { return err(response, 'xaman_unavailable', 503); }
+      const signed = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
+      if (signed.state !== 'signed' || typeof signed.address !== 'string') return err(response, 'signin_statement_invalid', 400, { reason: signed.reason || signed.state });
+      linkTo = signed.address;
+      if (await store.getAccount(ctx.account.role, linkTo)) return err(response, 'address_unavailable', 409);
+    }
     if (!(await consumeChallenge(body.challengeId, 'link', ctx.account.id))) return err(response, 'challenge_expired', 410);
-    const out = await store.linkAddress(ctx.account.id, rec.statement.address, now());
+    const out = await store.linkAddress(ctx.account.id, linkTo, now());
     if (out.conflict) return err(response, out.conflict, out.conflict === 'account_not_found' ? 404 : 409);
     return sendJson(response, 200, { linked: true, ...(await statusView(out.account)) });
   }
@@ -841,16 +915,21 @@ function createAccountSecurityRoutes({
     const a = ctx.account;
     const changing = Boolean(a.passcodeVerifier);
     if (changing) {
-      // Changing it: a full session AND the current passcode (as its verifier).
-      if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) return err(response, 'second_factor_required', 403);
+      // Changing it: a full session (or donor without 2-step), settings step-up for passkey accounts, AND the current passcode.
+      if (!donorLinkSessionOk(ctx)) return err(response, 'second_factor_required', 403);
+      if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
       // With a vault, the passcode slot must be re-wrapped in the same step (no split-brain).
-      if (await store.getVault(a.id)) return err(response, 'vault_rewrap_required', 409, { note: 'Change the passcode with POST /v1/account/passcode/rotate, together with the re-wrapped vault.' });
+      // Only a legacy vault that still has a passcode slot is tied to the passcode. Vaults that open
+      // with a passkey or the Recovery Kit do not change when the sign-in passcode changes.
+      const existingVault = await store.getVault(a.id);
+      if (existingVault && existingVault.record.slots.some((slot) => slot && slot.kind === 'passcode')) return err(response, 'vault_rewrap_required', 409, { note: 'Change the passcode with POST /v1/account/passcode/rotate, together with the re-wrapped vault.' });
       if (a.passcodeKdf && a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
       if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) return err(response, 'passcode_incorrect', 403);
     } else if (body.currentAuthVerifier !== undefined) return err(response, 'unknown_field');
     const nowMs = now();
     await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier), passcodeKdf: kdf, passcodeSetAt: nowMs, failedPasscodeAttempts: 0, lockedUntil: null }, nowMs);
-    await store.updateSession(ctx.tokenHash, { passcodeOk: true, ...(ctx.session.secondFactorOk ? { steppedUpAt: nowMs } : {}) });
+    const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
+    await store.updateSession(ctx.tokenHash, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) });
     // A changed passcode signs out every other session of this account.
     const revokedSessions = changing ? await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs) : 0;
     if (changing) await stopPush('account', a.id, 'passcode_rotated');
@@ -864,6 +943,7 @@ function createAccountSecurityRoutes({
    */
   async function handlePasscodeRotate(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['currentAuthVerifier', 'authVerifier', 'kdf', 'record', 'expectedVersion'])) return err(response, 'unknown_field');
     let kdf; let record;
@@ -899,7 +979,7 @@ function createAccountSecurityRoutes({
       expectedVersion: body.expectedVersion,
       keepSessionTokenHash: ctx.tokenHash,
     }, nowMs);
-    if (!out.conflict) { await store.updateSession(ctx.tokenHash, { steppedUpAt: nowMs }); await stopPush('account', a.id, 'passcode_rotated'); }
+    if (!out.conflict) { await store.updateSession(ctx.tokenHash, { steppedUpAt: nowMs, settingsPasscodeAt: nowMs }); await stopPush('account', a.id, 'passcode_rotated'); }
     if (out.conflict) {
       const status = out.conflict === 'vault_not_found' || out.conflict === 'account_not_found' ? 404 : 409;
       return err(response, out.conflict, status, out.currentVersion !== undefined ? { currentVersion: out.currentVersion } : {});
@@ -933,8 +1013,9 @@ function createAccountSecurityRoutes({
       await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier) }, nowMs);
     }
     // On a full session, re-checking the passcode is a step-up.
-    await store.updateSession(ctx.tokenHash, { passcodeOk: true, ...(ctx.session.secondFactorOk ? { steppedUpAt: nowMs } : {}) });
-    return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk) });
+    const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
+    await store.updateSession(ctx.tokenHash, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) });
+    return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk || donorPasscodeStepUp) });
   }
 
   // ---------- second factor ----------
@@ -948,6 +1029,8 @@ function createAccountSecurityRoutes({
   async function enrollmentAllowed(ctx, response) {
     // First factor: a passcode-verified session. Adding more later: a full session.
     if (secondFactorEnabled(ctx.account) && !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return false; }
+    // Passkey accounts must pass the settings gate before enrolling or replacing a 2-step factor.
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return false;
     return true;
   }
   async function handleTotpEnroll(request, response) {
@@ -964,6 +1047,7 @@ function createAccountSecurityRoutes({
     const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['code'])) return err(response, 'unknown_field');
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const a = ctx.account;
     if (!a.totpPendingEnc) return err(response, 'totp_not_started', 409);
     if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
@@ -973,7 +1057,7 @@ function createAccountSecurityRoutes({
     const nowMs = now();
     const recoveryCodes = await issueRecoveryCodesIfFirst(a, nowMs);
     await store.updateAccount(a.id, { totpSecretEnc: a.totpPendingEnc, totpPendingEnc: null, totpLastStep: check.step, totpEnabledAt: nowMs }, nowMs);
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs });
+    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
     return sendJson(response, 200, { enabled: 'totp', ...(recoveryCodes ? { recoveryCodes } : {}) });
   }
 
@@ -1031,6 +1115,7 @@ function createAccountSecurityRoutes({
     const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'code'])) return err(response, 'unknown_field');
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const otp = await checkOtp(response, ctx.account, body.challengeId, body.code, 'enroll'); if (!otp) return;
     const nowMs = now();
     const recoveryCodes = await issueRecoveryCodesIfFirst(ctx.account, nowMs);
@@ -1038,7 +1123,7 @@ function createAccountSecurityRoutes({
       ? { emailEnc: otp.destinationEnc, emailHash: otp.destinationHash, emailVerifiedAt: nowMs }
       : { phoneEnc: otp.destinationEnc, phoneHash: otp.destinationHash, phoneVerifiedAt: nowMs };
     await store.updateAccount(ctx.account.id, patch, nowMs);
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs });
+    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
     return sendJson(response, 200, { enabled: otp.method, ...(recoveryCodes ? { recoveryCodes } : {}) });
   }
   async function handleSend(request, response) {
@@ -1081,12 +1166,13 @@ function createAccountSecurityRoutes({
       }
       if (!consumed) return err(response, 'invalid_code', 403);
     } else return err(response, 'invalid_method');
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs });
+    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
     return sendJson(response, 200, { verified: true, method: body.method });
   }
 
   async function handleRecoveryRegenerate(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (Object.keys(body).length) return err(response, 'unknown_field');
     if (!secondFactorEnabled(ctx.account)) return err(response, 'second_factor_not_enrolled', 409);
@@ -1098,18 +1184,26 @@ function createAccountSecurityRoutes({
 
   // ---------- zero-knowledge vault ----------
   async function handleVaultGet(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    // Ciphertext only. Delivery and release unlocks fetch it before their own vault unlock (passkey PRF,
+    // passcode, or Recovery Kit) on the device, so the settings gate is not required here. A full
+    // signed-in session (or donor passcode session) is required. Saving, rotating, and replacing
+    // the vault stay behind the settings gate.
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const vault = await store.getVault(ctx.account.id);
     if (!vault) return err(response, 'vault_not_found', 404);
     return sendJson(response, 200, { vault: vault.record, vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt });
   }
   async function handleVaultPut(request, response, { rotate = false } = {}) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['record', 'expectedVersion'])) return err(response, 'unknown_field');
     let record;
     try { record = sec.validateVaultRecord(body.record); } catch (e) { return err(response, e.code === 'forbidden_field' ? 'forbidden_field' : e.code); }
-    if (!ctx.account.passcodeKdf || canonicalize(record.kdf) !== canonicalize(ctx.account.passcodeKdf)) return err(response, 'vault_kdf_mismatch', 409, { note: 'Set or change the passcode first; the vault must use the same passcode parameters.' });
+    if (!ctx.account.passcodeKdf) return err(response, 'vault_kdf_mismatch', 409, { note: 'Set your passcode first.' });
+    // A legacy record's passcode slot is wrapped with the account passcode parameters, so they must match.
+    // Records without a passcode slot are not wrapped by the passcode, so their kdf is metadata only.
+    if (record.slots.some((slot) => slot && slot.kind === 'passcode') && canonicalize(record.kdf) !== canonicalize(ctx.account.passcodeKdf)) return err(response, 'vault_kdf_mismatch', 409, { note: 'Set or change the passcode first; the vault must use the same passcode parameters.' });
     const expectedVersion = body.expectedVersion === undefined ? null : body.expectedVersion;
     if (expectedVersion !== null && !Number.isInteger(expectedVersion)) return err(response, 'invalid_expected_version');
     const current = await store.getVault(ctx.account.id);
@@ -1176,14 +1270,15 @@ function createAccountSecurityRoutes({
   const stepUpNeeded = (response) => err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
 
   async function handlePasskeyRegisterOptions(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, [])) return err(response, 'unknown_field');
     // Adding a factor that can step up needs a fresh check, so a stolen session token alone cannot add one.
-    if (!stepUpFresh(ctx.session)) return stepUpNeeded(response);
+    if (!linkStepUpFresh(ctx)) return stepUpNeeded(response);
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-register:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
     const existing = await store.listWebauthnCredentials(ctx.account.id);
+    if (existing.length && !(await requirePasskeySettingsStepUp(ctx, response))) return;
     if (existing.length >= MAX_PASSKEYS) return err(response, 'too_many_passkeys', 409, { max: MAX_PASSKEYS });
     const { challengeId, challenge } = await issueWebauthnChallenge(ctx, 'register');
     const name = 'VeriChar ' + ctx.account.role;
@@ -1195,8 +1290,9 @@ function createAccountSecurityRoutes({
     } });
   }
   async function handlePasskeyRegisterVerify(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readWebauthnBody(request, response, ['challengeId', 'credential', 'label']); if (!body) return;
+    if ((await store.listWebauthnCredentials(ctx.account.id)).length && !(await requirePasskeySettingsStepUp(ctx, response))) return;
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-register-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
     const challengeHash = await takeWebauthnChallenge(ctx, body.challengeId, 'register');
@@ -1211,24 +1307,29 @@ function createAccountSecurityRoutes({
       if (e instanceof wa.WebAuthnError) return err(response, 'passkey_registration_failed', 400, { reason: e.reason });
       throw e;
     }
-    const out = await store.addWebauthnCredential({ ...rec, accountId: ctx.account.id, label }, { maxPerAccount: MAX_PASSKEYS }, now());
+    const nowMs = now();
+    const out = await store.addWebauthnCredential({ ...rec, accountId: ctx.account.id, label }, { maxPerAccount: MAX_PASSKEYS }, nowMs);
     if (out.conflict) return err(response, out.conflict, 409);
+    // UV passkey registration proves user verification and satisfies the strong factor + settings step-up.
+    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs });
     return sendJson(response, 201, { credential: presentPasskey(out.credential) });
   }
   async function handlePasskeyList(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     return sendJson(response, 200, { credentials: (await store.listWebauthnCredentials(ctx.account.id)).map(presentPasskey) });
   }
   async function handlePasskeyRevoke(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['credentialId']) || typeof body.credentialId !== 'string') return err(response, 'unknown_field');
-    if (!stepUpFresh(ctx.session)) return stepUpNeeded(response);
+    if (!linkStepUpFresh(ctx)) return stepUpNeeded(response);
     if (!(await store.revokeWebauthnCredential(ctx.account.id, body.credentialId, now()))) return err(response, 'passkey_not_found', 404);
     return sendJson(response, 200, { revoked: true });
   }
   async function handlePasskeyStepUpOptions(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, [])) return err(response, 'unknown_field');
     const cfg = webauthnConfig(response); if (!cfg) return;
@@ -1242,7 +1343,7 @@ function createAccountSecurityRoutes({
     } });
   }
   async function handlePasskeyStepUpVerify(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
     const body = await readWebauthnBody(request, response, ['challengeId', 'credential']); if (!body) return;
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-step-up-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
@@ -1261,7 +1362,8 @@ function createAccountSecurityRoutes({
     // Compare-and-set: two parallel assertions with the same counter cannot both pass.
     const nowMs = now();
     if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: ctx.account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) return failed('counter_conflict');
-    await store.updateSession(ctx.tokenHash, { steppedUpAt: nowMs });
+    // A server-verified UV passkey assertion counts as the strong factor for all roles.
+    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs });
     return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000 });
   }
 
@@ -1277,7 +1379,22 @@ function createAccountSecurityRoutes({
   const ROUTES = {
     'POST /v1/account/signin/challenge': (q, r) => handleChallenge(q, r, 'signin'),
     'POST /v1/account/signin/finish': handleFinish,
-    'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (ctx) sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: stepUpFresh(ctx.session) }, ...(await statusView(ctx.account)) }); },
+    'GET /v1/account/session': async (q, r) => {
+      const ctx = await requireSession(q, r); if (!ctx) return;
+      const creds = await store.listWebauthnCredentials(ctx.account.id);
+      const vault = await store.getVault(ctx.account.id);
+      return sendJson(r, 200, {
+        signedIn: true,
+        network: NETWORK,
+        account: { id: ctx.account.id, role: ctx.account.role, address: ctx.account.address || null, walletLinked: Boolean(ctx.account.address) },
+        session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, stepUpFresh: linkStepUpFresh(ctx) },
+        passcode: { set: Boolean(ctx.account.passcodeVerifier) },
+        secondFactor: { enabled: secondFactorEnabled(ctx.account), totp: Boolean(ctx.account.totpEnabledAt), email: Boolean(ctx.account.emailVerifiedAt), sms: Boolean(ctx.account.phoneVerifiedAt) },
+        vault: vault ? { present: true, passkeys: vault.record.slots.filter((slot) => slot.kind === 'webauthn_prf').length } : { present: false, passkeys: 0 },
+        passkeyRegistered: creds.length > 0,
+      });
+    },
+    'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (!ctx) return; if (!(await requirePasskeySettingsStepUp(ctx, r))) return; sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: linkStepUpFresh(ctx) }, ...(await statusView(ctx.account)) }); },
     'GET /v1/account/passcode/kdf': handleKdf,
     'POST /v1/account/passcode': handlePasscodeSet,
     'POST /v1/account/passcode/rotate': handlePasscodeRotate,

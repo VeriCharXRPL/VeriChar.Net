@@ -223,7 +223,10 @@ function checkClientData(clientDataB64u, { type, challengeHash, config }) {
   let got;
   try { got = fromB64u(cd.challenge, { max: 64, min: 16, reason: 'challenge_mismatch' }); } catch { return fail('challenge_mismatch'); }
   if (!safeEqual(sha256(got), challengeHash)) fail('challenge_mismatch');
-  if (typeof cd.origin !== 'string' || !config.origins.includes(cd.origin)) fail('origin_mismatch');
+  // Android Credential Manager reports origin as android:apk-key-hash:<base64url SHA-256 of the signing cert>.
+  // Preview signing cert from EAS (net.verichar.companion.preview). Production cert is not on EAS yet.
+  const androidOrigins = new Set(['android:apk-key-hash:GyyYjfDmFtHU8ZH8CXQnu-DAA5xyJnKoLXPN5HXssvw']);
+  if (typeof cd.origin !== 'string' || (!config.origins.includes(cd.origin) && !androidOrigins.has(cd.origin))) fail('origin_mismatch');
   if (cd.crossOrigin === true) fail('cross_origin');
   if (cd.topOrigin !== undefined) fail('cross_origin');
   return { raw, hash: sha256(raw) };

@@ -76,8 +76,8 @@ export function validateBuildEnv(env: Env): ValidatedBuildEnv {
   if (v === 'production' && env.VERICHAR_STORE_RELEASE_APPROVED !== 'true') {
     throw new Error('[verichar] The production profile is blocked until Brianne approves the store release (VERICHAR_STORE_RELEASE_APPROVED=true). Mainnet is not part of that approval.');
   }
-  for (const flag of ['EXPO_PUBLIC_ENABLE_DONOR_FLOW', 'EXPO_PUBLIC_ENABLE_CLINICIAN_FLOW', 'EXPO_PUBLIC_ENABLE_CARE_VOUCHERS']) {
-    if (env[flag] !== undefined && env[flag] !== 'false') throw new Error(`[verichar] ${flag} cannot be enabled: this app is charity + vendor only.`);
+  for (const flag of ['EXPO_PUBLIC_ENABLE_CLINICIAN_FLOW', 'EXPO_PUBLIC_ENABLE_CARE_VOUCHERS']) {
+    if (env[flag] !== undefined && env[flag] !== 'false') throw new Error(`[verichar] ${flag} cannot be enabled: this app is charity + vendor + donor only.`);
   }
   return { network: REQUIRED_NETWORK, apiBaseUrl: api as string, variant: v, localDevUrl: isLocal };
 }
@@ -108,6 +108,7 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
     ios: {
       bundleIdentifier: id,
       supportsTablet: false,
+      associatedDomains: ['webcredentials:verichar.net'],
       infoPlist: {
         NSAppTransportSecurity: {
           NSAllowsArbitraryLoads: false,
@@ -140,7 +141,7 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
       ['expo-image-picker', { cameraPermission: `${brand} uses the camera to check a delivery. Only a fingerprint (hash) of the photo is sent; the photo is deleted right away.`, photosPermission: false, microphonePermission: false }],
       ['expo-location', { locationWhenInUsePermission: `${brand} checks your location once, only when you confirm a delivery. It is sealed on the server and never shown.`, isIosBackgroundLocationEnabled: false, isAndroidBackgroundLocationEnabled: false }],
       'expo-font',
-      ['expo-build-properties', { android: { usesCleartextTraffic: localDevUrl }, ios: {} }],
+      ['expo-build-properties', { android: { usesCleartextTraffic: localDevUrl }, ios: { deploymentTarget: '15.0' } }],
     ],
     extra: product === 'veripro' ? { network, apiBaseUrl, variant, product } : { network, apiBaseUrl, variant, eas: { projectId: VERICHAR_EAS_PROJECT_ID } },
     experiments: { typedRoutes: false },

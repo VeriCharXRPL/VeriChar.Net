@@ -48,7 +48,8 @@ export function createXamanSession(deps: XamanDeps) {
   }
 
   async function run(rec: PendingRequest): Promise<Outcome> {
-    if (Date.parse(rec.expiresAt) <= now()) { await deps.clear(); return { state: 'expired', code: 'expired' }; }
+    // Do not drop the request from the local clock alone. Xaman expiry is open/scan before,
+    // not resolve before, so an opened payload can still be signed. The server decides.
     try {
       const out = await deps.finish(rec);
       if (out.pending) return { state: 'pending' };

@@ -67,7 +67,7 @@ test('query strings on canonical paths pass through unchanged, including whitesp
 test('every listed trailing whitespace encoding redirects to the canonical page', async () => {
   const suffixes = ['%20', '%09', '%0a', '%0A', '%0d', '%0D', '%0b', '%0c', '%C2%A0', '%c2%a0', '%E3%80%80'];
   for (const page of ['/charity.html', '/vendor.html', '/index.html', '/account.html', '/donate.html',
-    '/demo.html', '/enterprise.html', '/clinician.html', '/review.html', '/privacy.html',
+    '/how-it-works.html', '/enterprise.html', '/clinician.html', '/review.html', '/privacy.html',
     '/terms.html', '/hurdles.html', '/verichar-whitepaper.html', '/404.html']) {
     for (const s of suffixes) await expectRedirect(page + s, ORIGIN + page);
   }
@@ -203,7 +203,7 @@ const RESTRICTED = 'camera=(), geolocation=(), microphone=(), payment=(), usb=()
 test('/index/ without headers gets the home page CSP and Permissions-Policy', async () => {
   const res = await runWithOrigin('/index/', htmlResponse(200));
   assert.equal(res.status, 200);
-  assert.match(res.headers.get('content-security-policy'), /'sha256-YuF0OXfl32a9rL8S2Uri0uiyeUS1wicBRpSl9Fc7ux8='/);
+  assert.match(res.headers.get('content-security-policy'), /'sha256-QDJOTRJb7t9PkLWqeWwdQvhwUdkiBDpAG383HPiP6hU='/);
   assert.match(res.headers.get('content-security-policy'), /frame-src https:\/\/challenges\.cloudflare\.com https:\/\/www\.youtube\.com/);
   assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
   assert.equal(await res.text(), '<!doctype html><title>page</title>');
@@ -337,7 +337,7 @@ test('bodyless 302 redirect gets full security headers and 304 Not Modified is l
 test('percent-encoded /index/ and /verichar-whitepaper/ get CSP and Permissions-Policy', async () => {
   const idx = await runWithOrigin('/%69ndex/', htmlResponse(200));
   assert.equal(idx.status, 200);
-  assert.match(idx.headers.get('content-security-policy'), /'sha256-YuF0OXfl32a9rL8S2Uri0uiyeUS1wicBRpSl9Fc7ux8='/);
+  assert.match(idx.headers.get('content-security-policy'), /'sha256-QDJOTRJb7t9PkLWqeWwdQvhwUdkiBDpAG383HPiP6hU='/);
   assert.equal(idx.headers.get('permissions-policy'), RESTRICTED);
 
   const wp = await runWithOrigin('/%76erichar-whitepaper/', htmlResponse(200));
@@ -348,7 +348,7 @@ test('percent-encoded /index/ and /verichar-whitepaper/ get CSP and Permissions-
   for (const p of ['/index%2F', '/index%2f', '/%69ndex%2F', '/%2Findex/', '//index/']) {
     const res = await runWithOrigin(p, htmlResponse(200));
     assert.equal(res.status, 200, p);
-    assert.match(res.headers.get('content-security-policy') || '', /'sha256-YuF0OXfl32a9rL8S2Uri0uiyeUS1wicBRpSl9Fc7ux8='/, p);
+    assert.match(res.headers.get('content-security-policy') || '', /'sha256-QDJOTRJb7t9PkLWqeWwdQvhwUdkiBDpAG383HPiP6hU='/, p);
     assert.equal(res.headers.get('permissions-policy'), RESTRICTED, p);
   }
   for (const p of ['/verichar-whitepaper%2F', '/%76erichar-whitepaper%2F', '/%2Fverichar-whitepaper/']) {

@@ -27,8 +27,8 @@ test('build config: production is blocked until store release is approved, and s
   assert.throws(() => validateBuildEnv({ ...GOOD_ENV, APP_VARIANT: 'production', VERICHAR_STORE_RELEASE_APPROVED: 'true', EXPO_PUBLIC_NETWORK: 'mainnet' }), /testnet/);
   assert.equal(validateBuildEnv({ ...GOOD_ENV, APP_VARIANT: 'production', VERICHAR_STORE_RELEASE_APPROVED: 'true' }).variant, 'production');
 });
-test('build config: donor / clinician / care-voucher flags cannot be enabled', () => {
-  for (const f of ['EXPO_PUBLIC_ENABLE_DONOR_FLOW', 'EXPO_PUBLIC_ENABLE_CLINICIAN_FLOW', 'EXPO_PUBLIC_ENABLE_CARE_VOUCHERS']) {
+test('build config: clinician / care-voucher flags cannot be enabled', () => {
+  for (const f of ['EXPO_PUBLIC_ENABLE_CLINICIAN_FLOW', 'EXPO_PUBLIC_ENABLE_CARE_VOUCHERS']) {
     assert.throws(() => validateBuildEnv({ ...GOOD_ENV, [f]: 'true' }), /cannot be enabled/);
   }
 });

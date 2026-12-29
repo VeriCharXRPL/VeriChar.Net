@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { Wallet } = require('xrpl');
+const { compliantRecord } = require('./helpers/compliantVault');
 const Vault = require('../src/keyVault');
 const sec = require('../src/accountSecurity');
 const { createApiServer } = require('../src/api');
@@ -107,7 +108,7 @@ describe('Vault Security Upgrades: Client-Side Recovery Kit (24-bit Checksum, Ze
     const made = await Vault.createVault({ passcode: PASS, accountId: ACCOUNT });
     const added = await Vault.addRecoverySlot(made.record, { dek: made.dek, payload: made.payload, accountId: ACCOUNT });
     assert.match(added.recoveryKey, /^VC-RK1-([A-Z2-9]{4}-){13}[A-Z2-9]{4}$/);
-    assert.doesNotThrow(() => sec.validateVaultRecord(added.record));
+    assert.throws(() => sec.validateVaultRecord(added.record), /passcode_slot_not_allowed/);
     assert.equal(sec.findForbiddenFields(added.record).length, 0);
 
     // Single-character typo is caught immediately by the 24-bit checksum
@@ -136,7 +137,7 @@ describe('Vault Security Upgrades: Client-Side Recovery Kit (24-bit Checksum, Ze
 
     // Remove recovery slot cleanly
     const removed = await Vault.removeRecoverySlot(added.record, { dek: made.dek, payload: made.payload, accountId: ACCOUNT });
-    assert.doesNotThrow(() => sec.validateVaultRecord(removed));
+    assert.throws(() => sec.validateVaultRecord(removed), /passcode_slot_not_allowed/);
     await assert.rejects(Vault.unlockWithRecoveryKey(removed, added.recoveryKey, { accountId: ACCOUNT }), /no_recovery_slot/);
     Vault.wipe(made.dek);
   });
@@ -363,20 +364,23 @@ describe('QA follow-up: __Host- cookie pinning and server-side KDF downgrade ref
     const bearer = { authorization: 'Bearer ' + full.token };
     const made = await Vault.createVault({ passcode: PASS, accountId: full.account.id, kdf: full.kdf });
     const { jsonCall } = require('./helpers/accountSession');
-    const put = await jsonCall(base, 'POST', '/v1/account/vault', { token: full.token, body: { record: made.record } });
+    const put = await jsonCall(base, 'POST', '/v1/account/vault', { token: full.token, body: { record: await compliantRecord(made, full.account.id) } });
     assert.ok(put.status === 200 || put.status === 201, JSON.stringify(put.body));
 
     const legacyKdf = Vault.newLegacyPbkdf2Kdf();
     const legacyVerifier = (await Vault.deriveSecrets('another long passphrase 5', legacyKdf, { legacyPasscode: true })).authVerifier;
-    const legacyRecord = { ...made.record, vaultVersion: made.record.vaultVersion + 1, kdf: legacyKdf };
+    const compliant = await compliantRecord(made, full.account.id);
+    const legacyRecord = { ...compliant, vaultVersion: compliant.vaultVersion + 1, kdf: legacyKdf };
     const down = await jsonCall(base, 'POST', '/v1/account/passcode/rotate', { token: full.token, body: { currentAuthVerifier: full.authVerifier, authVerifier: legacyVerifier, kdf: legacyKdf, record: legacyRecord, expectedVersion: made.record.vaultVersion } });
     assert.equal(down.status, 400, JSON.stringify(down.body));
     assert.equal(down.body.error, 'kdf_downgrade_refused');
 
     // An Argon2id rotation still succeeds.
     const nextKdf = Vault.newKdf();
-    const up = await Vault.changePasscode(made.record, { oldPasscode: PASS, newPasscode: 'another long passphrase 5', accountId: full.account.id, kdf: nextKdf });
-    const okRot = await jsonCall(base, 'POST', '/v1/account/passcode/rotate', { token: full.token, body: { currentAuthVerifier: up.currentAuthVerifier, authVerifier: up.authVerifier, kdf: up.kdf, record: up.record, expectedVersion: made.record.vaultVersion } });
+    // The stored vault has no passcode slot, so the sign-in passcode changes on its own.
+    const currentAuthVerifier = (await Vault.deriveSecrets(PASS, full.kdf)).authVerifier;
+    const up = { currentAuthVerifier, ...(await Vault.deriveSecrets('another long passphrase 5', nextKdf)), kdf: nextKdf };
+    const okRot = await jsonCall(base, 'POST', '/v1/account/passcode', { token: full.token, body: { currentAuthVerifier: up.currentAuthVerifier, authVerifier: up.authVerifier, kdf: up.kdf } });
     assert.equal(okRot.status, 200, JSON.stringify(okRot.body));
     Vault.wipe(made.dek);
   });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertTestnetRuntimeConfig, loadRuntimeConfig, RuntimeConfigError, ENABLE_CARE_VOUCHERS, ENABLE_CLINICIAN_FLOW, ENABLE_DONOR_FLOW, SEED_STORAGE_ALLOWED } from '../src/config/runtimeConfig.ts';
+import { assertTestnetRuntimeConfig, loadRuntimeConfig, RuntimeConfigError, ENABLE_CARE_VOUCHERS, ENABLE_CLINICIAN_FLOW, SEED_STORAGE_ALLOWED } from '../src/config/runtimeConfig.ts';
 import { GOOD_ENV } from './helpers.ts';
 
 const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as RuntimeConfigError).code; } return 'no_throw'; };
@@ -10,7 +10,7 @@ test('runtime: valid Testnet config loads, frozen, flags off', () => {
   assert.equal(c.network, 'testnet');
   assert.equal(c.apiBaseUrl, 'https://api.verichar.net');
   assert.ok(Object.isFrozen(c));
-  assert.deepEqual([ENABLE_DONOR_FLOW, ENABLE_CLINICIAN_FLOW, ENABLE_CARE_VOUCHERS, SEED_STORAGE_ALLOWED], [false, false, false, false]);
+  assert.deepEqual([ENABLE_CLINICIAN_FLOW, ENABLE_CARE_VOUCHERS, SEED_STORAGE_ALLOWED], [false, false, false]);
 });
 test('runtime: Mainnet network throws (fail-closed)', () => {
   for (const n of ['mainnet', 'MAINNET', '', undefined]) assert.equal(code(() => loadRuntimeConfig({ ...GOOD_ENV, EXPO_PUBLIC_NETWORK: n })), 'network_not_testnet');
@@ -25,8 +25,8 @@ test('runtime: local dev URL only in the development variant', () => {
   assert.equal(code(() => loadRuntimeConfig({ ...GOOD_ENV, APP_VARIANT: 'preview', EXPO_PUBLIC_API_BASE_URL: 'http://localhost:3000' })), 'api_base_url_forbidden');
   assert.equal(code(() => loadRuntimeConfig({ ...GOOD_ENV, APP_VARIANT: 'production', EXPO_PUBLIC_API_BASE_URL: 'http://localhost:3000' })), 'api_base_url_forbidden');
 });
-test('runtime: donor / clinician / care-voucher flags and seed storage cannot be turned on', () => {
-  for (const f of ['EXPO_PUBLIC_ENABLE_DONOR_FLOW', 'EXPO_PUBLIC_ENABLE_CLINICIAN_FLOW', 'EXPO_PUBLIC_ENABLE_CARE_VOUCHERS']) {
+test('runtime: clinician / care-voucher flags and seed storage cannot be turned on', () => {
+  for (const f of ['EXPO_PUBLIC_ENABLE_CLINICIAN_FLOW', 'EXPO_PUBLIC_ENABLE_CARE_VOUCHERS']) {
     assert.equal(code(() => loadRuntimeConfig({ ...GOOD_ENV, [f]: 'true' })), 'feature_flag_forbidden');
   }
   const ok = loadRuntimeConfig(GOOD_ENV);

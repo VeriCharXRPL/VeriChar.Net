@@ -801,7 +801,7 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
   async function loadSecurity() {
     if (S.demo) { S.sec = { account: { role: 'clinician', address: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe' }, passcode: { set: true }, secondFactor: { enabled: true }, session: { passcodeOk: true, secondFactorOk: true }, vault: { present: true, passkeys: 1 } }; renderSecurity(); return; }
     if (!accountSessionInfo()) { S.sec = null; renderSecurity(); return; }
-    const r = await req('/v1/account/security', { bearer: true });
+    const r = await req('/v1/account/session', { bearer: true });
     S.sec = r.ok && r.body && r.body.account ? r.body : null; S.secErr = r;
     renderSecurity();
   }

@@ -19,7 +19,7 @@ export interface PushTokenSource { readonly platform: 'ios' | 'android'; getDevi
 /** The random per-install id (SecureStore 'vc.deviceInstallId'); never derived from the phone or the person. */
 export interface InstallIdStore { load(): Promise<string | null>; save(id: string): Promise<void> }
 
-type Api = Pick<ApiClient, 'getSecurity' | 'registerDevice' | 'listDevices' | 'revokeDevice'>;
+type Api = Pick<ApiClient, 'getSession' | 'registerDevice' | 'listDevices' | 'revokeDevice'>;
 export type RegisterResult = { registered: DeviceView } | { skipped: 'push_unavailable' | 'session_not_full' | 'registration_failed' };
 
 /** Must equal app.config.ts version and package.json version (tests/devicePush.test.ts). */
@@ -43,7 +43,7 @@ export function createDevicePush(opts: { api: Api; source: PushTokenSource | nul
   return {
     async registerAfterSignIn(): Promise<RegisterResult> {
       try {
-        const sec = await opts.api.getSecurity();
+        const sec = await opts.api.getSession();
         if (!sec.session.passcodeOk || !sec.session.secondFactorOk) return { skipped: 'session_not_full' };
         if (!opts.source) return { skipped: 'push_unavailable' };
         const pushToken = await opts.source.getDeviceToken();
@@ -79,10 +79,11 @@ export function createDevicePush(opts: { api: Api; source: PushTokenSource | nul
 }
 
 /** In-app destinations (App.tsx routes). Detail screens are opened from these lists after sign-in. */
-export type PushTarget = { at: 'charity-queue' | 'vendor-orders' | 'settings'; resourceId: string };
+export type PushTarget = { at: 'charity-queue' | 'vendor-orders' | 'donor-needs' | 'settings'; resourceId: string };
 const TARGET: Record<CompanionRole, Record<PushScreen, PushTarget['at']>> = {
   charity: { CharityConfirmations: 'charity-queue', ReleaseStatus: 'charity-queue', AccountSecurity: 'settings', VendorAssignments: 'charity-queue' },
   vendor: { VendorAssignments: 'vendor-orders', ReleaseStatus: 'vendor-orders', AccountSecurity: 'settings', CharityConfirmations: 'vendor-orders' },
+  donor: { VendorAssignments: 'donor-needs', ReleaseStatus: 'donor-needs', AccountSecurity: 'settings', CharityConfirmations: 'donor-needs' },
 };
 // Keys the operating system itself adds around a remote notification's data (never ours, never read).
 const ENVELOPE = (k: string) => k === 'aps' || k === 'from' || k === 'collapse_key' || k.startsWith('google.') || k.startsWith('gcm.');

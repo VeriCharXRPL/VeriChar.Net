@@ -79,22 +79,44 @@ test('passcode: first set sends only the verifier; a change with no vault sends 
   assert.equal(typeof calls[1]!.args[2], 'string');
 });
 
-test('passcode: a change with a vault re-wraps it and rotates passcode and vault together', async () => {
+test('passcode: a legacy vault with a passcode slot must be updated before the sign-in passcode changes', async () => {
   const accountId = '3f1c2a9e-8b7d-4c6a-9e51-2d4f6a8b0c1d';
   const created = await Vault.createVault({ passcode: 'current-passcode', accountId });
-  const rotated: { record: unknown; expectedVersion: number }[] = [];
   const api = {
     getSecurity: async () => ({ account: { id: accountId, role: 'charity', address: null }, passcode: { set: true, lockedUntil: null }, vault: { present: true } }),
-    getKdf: async () => { throw new Error('kdf not used when a vault exists'); },
-    setPasscode: async () => { throw new Error('plain change must not run when a vault exists'); },
+    getKdf: async () => { throw new Error('kdf not used'); },
+    setPasscode: async () => { throw new Error('must not change the passcode while a legacy vault still uses it'); },
     getVault: async () => ({ vault: created.record, vaultVersion: 1 }),
-    rotatePasscode: async (body: { record: unknown; expectedVersion: number }) => { rotated.push(body); return { passcodeRotated: true, vaultVersion: 2 }; },
+    rotatePasscode: async () => { throw new Error('must not re-wrap a legacy vault under a new passcode'); },
+  } as unknown as Pick<ApiClient, 'getSecurity' | 'getKdf' | 'setPasscode' | 'getVault' | 'rotatePasscode'>;
+  const out = await saveAccountPasscode(api, { current: 'current-passcode', next: 'a-newer-passcode', again: 'a-newer-passcode', alreadySet: true });
+  assert.equal(out.ok, false);
+  assert.equal((out as { code: string }).code, 'vault_update_required');
+});
+
+test('passcode: changing the sign-in passcode does not touch a vault that has no passcode slot', async () => {
+  const accountId = '3f1c2a9e-8b7d-4c6a-9e51-2d4f6a8b0c1d';
+  const created = await Vault.createVault({ passcode: 'current-passcode', accountId });
+  const withPrf = await Vault.addPrfSlot(created.record, {
+    dek: created.dek, payload: created.payload, prfOutput: new Uint8Array(32).fill(1),
+    credentialId: Buffer.alloc(16, 2).toString('base64url'), prfSalt: Buffer.alloc(32, 3).toString('base64url'),
+    rpId: 'verichar.net', accountId,
+  });
+  const kit = await Vault.addRecoverySlot(withPrf, { dek: created.dek, payload: created.payload, accountId });
+  const migrated = await Vault.removePasscodeSlot(kit.record, { dek: created.dek, payload: created.payload, accountId });
+  const record = await Vault.sealAsNewVault(migrated, { dek: created.dek, payload: created.payload, accountId });
+  const kdf = Vault.newKdf();
+  const calls: string[] = [];
+  const api = {
+    getSecurity: async () => ({ account: { id: accountId, role: 'charity', address: null }, passcode: { set: true, lockedUntil: null }, vault: { present: true } }),
+    getKdf: async () => ({ kdf }),
+    setPasscode: async () => { calls.push('set'); return { ok: true }; },
+    getVault: async () => ({ vault: record, vaultVersion: 1 }),
+    rotatePasscode: async () => { throw new Error('a migrated vault is not re-wrapped by the passcode'); },
   } as unknown as Pick<ApiClient, 'getSecurity' | 'getKdf' | 'setPasscode' | 'getVault' | 'rotatePasscode'>;
   const out = await saveAccountPasscode(api, { current: 'current-passcode', next: 'a-newer-passcode', again: 'a-newer-passcode', alreadySet: true });
   assert.deepEqual(out, { ok: true });
-  assert.equal(rotated.length, 1);
-  assert.equal(rotated[0]!.expectedVersion, 1);
-  assert.ok(rotated[0]!.record);
+  assert.deepEqual(calls, ['set']);
 });
 
 test('Settings keeps Account & Security in the app: biometric gate, no verichar.net/account redirect', () => {

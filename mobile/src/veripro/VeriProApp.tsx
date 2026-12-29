@@ -336,8 +336,8 @@ function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; 
   /** Where the professional's VeriChar account sign-in stands for sending a proof. */
   const accountState = async (): Promise<'ready' | 'signin' | 'link' | 'mismatch'> => {
     if (!sessions.account()) return 'signin';
-    let sec: Awaited<ReturnType<ApiClient['getSecurity']>>;
-    try { sec = await accountApi.getSecurity(); } catch (e) {
+    let sec: Awaited<ReturnType<ApiClient['getSession']>>;
+    try { sec = await accountApi.getSession(); } catch (e) {
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return 'signin';
       throw e;
     }

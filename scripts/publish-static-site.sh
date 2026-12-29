@@ -11,7 +11,7 @@ assets="$root/assets"
 rm -rf "$dest"
 mkdir -p "$dest"
 cp "$web/index.html" \
-  "$web/demo.html" \
+  "$web/how-it-works.html" \
   "$web/robots.txt" \
   "$web/sitemap.xml" \
   "$web/llms.txt" \

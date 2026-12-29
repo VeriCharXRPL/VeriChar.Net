@@ -11,6 +11,7 @@ const { createApiServer } = require('../src/api');
 const { createMemoryAccountSecurityStore } = require('../src/accountSecurityStore');
 const partyKeys = require('../src/partyKeys');
 const sec = require('../src/accountSecurity');
+const { compliantRecord } = require('./helpers/compliantVault');
 const Vault = require('../src/keyVault');
 const { jsonCall, walletSession, fullSession } = require('./helpers/accountSession');
 
@@ -139,7 +140,7 @@ describe('account security: recovery, regeneration and concurrency', () => {
     const w = xrpl.Wallet.generate();
     const full = await fullSession(base, 'charity', w, now);
     const made = await Vault.createVault({ passcode: 'correct horse 42', accountId: full.account.id, kdf: full.kdf });
-    assert.equal((await call('POST', '/v1/account/vault', full.token, { record: made.record })).status, 201);
+    assert.equal((await call('POST', '/v1/account/vault', full.token, { record: await compliantRecord(made, full.account.id) })).status, 201);
     const ch = await call('POST', '/v1/account/reset/challenge', undefined, { role: 'charity', address: w.classicAddress });
     assert.equal(ch.status, 201);
     assert.equal(ch.body.statement.kind, 'verichar/account-reset');

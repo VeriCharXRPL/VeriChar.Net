@@ -880,6 +880,7 @@ details.guidebox[open]{padding-bottom:12px}
    <button role="tab" type="button" id="t-uploads" data-tab="uploads" aria-controls="tab-uploads" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 20h16"/></svg><span class="tl">Uploads</span><span class="nb" id="nbUploads" aria-hidden="true"></span></button>
    <button role="tab" type="button" id="t-profile" data-tab="profile" aria-controls="tab-profile" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21V8l8-5 8 5v13M9.5 21v-5.5h5V21"/></svg><span class="tl">Profile</span></button>
    <div class="snavsep" role="presentation" aria-hidden="true">Programs &amp; compliance</div>
+   <button role="tab" type="button" id="t-fund" data-tab="fund" aria-controls="tab-fund" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7h18v12H3z"/><path d="M3 11h18"/><circle cx="16.5" cy="15" r="1.4"/></svg><span class="tl">Fund a grant</span></button>
    <button role="tab" type="button" id="t-rules" data-tab="rules" aria-controls="tab-rules" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 6h14M5 12h14M5 18h9"/></svg><span class="tl">Giving rules</span></button>
    <button role="tab" type="button" id="t-chooser" data-tab="chooser" aria-controls="tab-chooser" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l2.5 5.3 5.8.7-4.3 4 1.1 5.7L12 16.4l-5.1 2.8 1.1-5.7-4.3-4 5.8-.7z"/></svg><span class="tl">Charity chooser</span></button>
    <button role="tab" type="button" id="t-irs" data-tab="irs" aria-controls="tab-irs" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.6-3.4 7.9-8 9-4.6-1.1-8-4.4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span class="tl">IRS &amp; compliance</span></button>
@@ -1207,6 +1208,31 @@ details.guidebox[open]{padding-bottom:12px}
    <div class="card"><h3>Preview</h3><p class="sub">How your profile reads to partners.</p><div class="preview" id="profilePreview"></div></div>
   </div>
  </section>
+
+ <!-- VIEW: Fund a grant -->
+ <section class="tab" id="tab-fund" role="tabpanel" aria-labelledby="t-fund" tabindex="-1" hidden>
+ <div class="vhead"><div><p class="eyebrow">Fund a grant</p><h2>Fund a verified need</h2><p class="lede">Link your company’s wallet once, then fund a verified charity need from that wallet in Xaman. Each grant is your company’s own conditional escrow, payable only to the vendor on verified delivery. VeriChar never holds funds or keys. 0% fee on giving.</p></div></div>
+  <div class="split">
+   <div class="card" id="fundWallet">
+    <div class="rowh"><h3>Company wallet</h3><span class="chip" id="fundWalletState">Checking…</span></div>
+    <div id="fundWalletBody"><p class="note">Checking your enterprise session…</p></div>
+    <div id="fundLinkStepUp" hidden style="margin-top:10px"><label class="f">Passcode<input id="fundLinkPass" name="fundLinkPass" type="password" autocomplete="current-password"></label><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="fundLinkStepUpBtn">Confirm passcode</button></div></div>
+    <div id="fundLinkXaman" hidden style="margin-top:10px">
+     <p class="note">Approve the request in Xaman with your company’s wallet. It is a sign request, not a payment, and costs nothing.</p>
+     <div class="qrbox" id="fundLinkQrBox" style="display:grid;place-items:center;padding:12px;background:#fff;border-radius:14px;width:max-content;margin:8px 0"><img id="fundLinkQr" alt="QR code: scan with Xaman to link your company wallet" width="180" height="180"></div>
+     <div class="btns"><a class="btn gold" id="fundLinkOpen" href="#" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" id="fundLinkDone">I’ve signed</button></div>
+    </div>
+    <div id="fundWalletMsg" role="status" aria-live="polite"></div>
+   </div>
+   <div class="card" id="fundNeedsCard">
+    <div class="rowh"><h3 id="fundRightTitle">Verified charity needs</h3><button class="btn sm" type="button" id="fundNeedsReload">Refresh</button></div>
+    <div id="fundNeeds"><p class="note">Link your company wallet to see needs you can fund.</p></div>
+    <div id="fundSign" hidden></div>
+    <div id="fundMsg" role="status" aria-live="polite"></div>
+   </div>
+  </div>
+ </section>
+
 <footer class="foot"><div>VeriChar · Verifiable charity on chain · XRPL Testnet only — Mainnet grants are disabled until every readiness gate is signed off. Sandbox data is fictional and labeled. <a href="/index.html">verichar.net</a> · <a href="/account">Account &amp; Privacy Settings</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a> · <a href="mailto:VeriChar@proton.me?subject=VeriChar%20Enterprise">VeriChar@proton.me</a></div></footer>
 </main>
 </div>
@@ -4242,6 +4268,417 @@ details.guidebox[open]{padding-bottom:12px}
   }
   if (mq.addEventListener) mq.addEventListener('change', place); else mq.addListener(place);
   place();
+})();
+</script>
+<script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-jnq1WoPMiTvSf5fM3Z2rb2mhQkv4iSBqljC2erMNH8N4uzcimf/ELCYDMg2VzsDd"></script>
+<script id="vc-fund">
+(function () {
+  'use strict';
+  // Fund a grant: link the company wallet once with Xaman, then sign an EscrowCreate from that
+  // wallet. The release lock is made on this device, as on the Donate page. Nothing secret is
+  // kept in the browser: the pending marker holds only the kind, the request id, and expiry.
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var panel = $('#tab-fund');
+  if (!panel) return;
+  var metaApi = document.querySelector('meta[name="verichar-api"]');
+  var API = (metaApi && metaApi.content) || 'https://api.verichar.net';
+  var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  var PENDING_KEY = 'verichar.enterpriseXaman.v1';
+  var PENDING_MAX_MS = 15 * 60 * 1000;
+  var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var safeXamanUrl = function (u) { return typeof u === 'string' && /^https:\/\/(xumm\.app|xaman\.app)\//.test(u) ? u : null; };
+  var usdText = function (v) { var n = Number(v); return v != null && v !== '' && Number.isFinite(n) && n > 0 ? '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null; };
+  var xrpText = function (v) { var n = Number(v); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : ''; };
+  // Plain USD; the XRP amount shows on hover or focus (web) and on tap (touch), via the page's .usd tooltip.
+  var amountHtml = function (n) {
+    var label = usdText(n.amountUsd);
+    var tip = xrpText(n.totalXrp);
+    if (!label) return esc(tip || '—');
+    return '<span class="usd" role="button" tabindex="0" aria-expanded="false" data-xrp="' + esc(tip) + '">' + esc(label) + '<span class="sr">, ' + esc(tip) + '</span></span>';
+  };
+  function msg(sel, kind, text) { var el = $(sel); if (el) el.innerHTML = text ? '<div class="msg ' + kind + '" role="' + (kind === 'err' ? 'alert' : 'status') + '" style="margin-top:10px">' + esc(text) + '</div>' : ''; }
+  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+  async function api(path, opts) {
+    var o = opts || {};
+    var ctl = new AbortController(); var t = setTimeout(function () { ctl.abort(); }, 20000);
+    try {
+      var method = o.method || 'GET';
+      var headers = { accept: 'application/json' };
+      if (o.body !== undefined) headers['content-type'] = 'application/json';
+      if (method !== 'GET' && method !== 'HEAD') headers['x-verichar-csrf'] = '1';
+      var res = await fetch(API + path, { method: method, credentials: 'include', headers: headers, body: o.body === undefined ? undefined : JSON.stringify(o.body), signal: ctl.signal });
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      return { ok: res.ok, status: res.status, body: data };
+    } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(t); }
+  }
+
+  var ERRORS = {
+    account_session_required: 'Sign in to your enterprise account first.',
+    account_security_required: 'Sign in to your enterprise account first (Account & Privacy Settings).',
+    passcode_verification_required: 'Enter your passcode in Account & Privacy Settings, then come back.',
+    second_factor_required: 'Finish 2-step verification in Account & Privacy Settings, then come back.',
+    wallet_link_required: 'Link your company wallet first.',
+    step_up_required: 'For your safety, confirm your passcode, then try again.',
+    already_linked: 'This enterprise account already has a linked wallet.',
+    address_unavailable: 'That wallet is already linked to another enterprise account. Use a different company wallet.',
+    challenge_expired: 'That Xaman request expired. Please start again.',
+    signature_declined: 'The request was declined in Xaman. You can start again.',
+    signin_statement_invalid: 'That signature could not be verified. Please start again.',
+    xaman_not_configured: 'Xaman is not available right now.',
+    xaman_unavailable: 'Xaman did not answer. Please try again shortly.',
+    screening_stale: 'Giving is paused while the OFAC, IRS, and SAM screening data is refreshed. Please try again later.',
+    screening_unavailable: 'Giving is paused because screening could not be checked. Please try again later.',
+    vendor_screening_hit: 'This need’s vendor needs a compliance review before it can be funded.',
+    donor_screening_hit: 'Your company wallet needs a compliance review before it can fund grants.',
+    dual_signoff_required: 'This grant is at or above your dual sign-off amount. Dual sign-off is coming, so it cannot be funded with one signature yet.',
+    over_per_grant_cap: 'This need is above your policy’s per-grant cap.',
+    invalid_policy: 'Your giving policy on the Giving rules tab is not valid. Check it there first.',
+    policy_cancel_after_beyond_need_terms: 'Your policy’s escrow expiry is longer than this need allows. Lower “Escrow expiry” on the Giving rules tab.',
+    mainnet_grants_closed: 'Grants are available on XRPL Testnet only. Mainnet grants are disabled.',
+    release_keys_not_registered: 'This need is not ready for funding yet: its vendor and charity have not both set up release.',
+    release_key_unsigned: 'This need is not ready for funding yet.',
+    release_key_not_post_quantum: 'This need is not ready for funding yet.',
+    charity_wallet_unavailable: 'This need’s charity has no linked wallet yet, so it cannot be funded.',
+    charity_wallet_mismatch: 'This need’s charity changed its wallet, so giving to it is paused.',
+    need_not_open: 'This need is no longer open.',
+    need_already_funded: 'This need is already funded.',
+    need_reserved: 'Someone is funding this need right now. Please try again in a few minutes.',
+    need_amount_usd_missing: 'This need has no dollar amount on file, so it cannot be checked against your policy.',
+    donor_is_vendor: 'The vendor cannot fund its own order.',
+    condition_already_used: 'Please prepare this grant again.',
+    donor_busy: 'Many grants are starting right now. Please wait a minute and try again.',
+    grant_not_found: 'That grant request was not found. Please start again.',
+    grant_wrong_owner: 'That grant was signed by a different wallet than your linked company wallet.',
+    rate_limited: 'Too many tries. Please wait a few minutes.',
+    csrf_check_failed: 'Security check failed. Reload this page and try again.'
+  };
+  var errorText = function (r) { return (r.body && ERRORS[r.body.error]) || (r.status === 0 ? 'Could not reach VeriChar. Check your connection and try again.' : 'Something went wrong. Please try again.'); };
+  var STATE_TEXT = {
+    waiting_for_signature: 'Not signed yet. Finish in Xaman, then tap “I’ve signed”.',
+    waiting_for_ledger: 'Signed. Waiting for the ledger to confirm it (usually a few seconds)…',
+    declined: 'The request was declined in Xaman. You can prepare the grant again.',
+    expired: 'That Xaman request expired. Please prepare the grant again.'
+  };
+
+  // ---------- pending marker (non-secret only) ----------
+  function readPending() {
+    var p = null;
+    try { p = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null'); } catch (e) { p = null; }
+    if (!p) return null;
+    var until = Math.min(Date.parse(p.expiresAt), Number(p.savedAt) + PENDING_MAX_MS);
+    if ((p.kind !== 'link' && p.kind !== 'grant') || !UUID_RE.test(String(p.challengeId || '')) || !(until > Date.now())) { forgetPending(); return null; }
+    return p;
+  }
+  function rememberPending(p) {
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify({ kind: p.kind, challengeId: p.challengeId, needId: p.needId || null, title: p.title || null, expiresAt: p.expiresAt, savedAt: Date.now(), signUrl: safeXamanUrl(p.signUrl), qrUrl: safeXamanUrl(p.qrUrl) })); } catch (e) { /* storage unavailable: the return link still names the request */ }
+  }
+  function forgetPending() { try { localStorage.removeItem(PENDING_KEY); } catch (e) { /* ignore */ } }
+  function takeReturn() {
+    var params = new URLSearchParams(location.search);
+    var kind = params.get('xaman'); var id = params.get('challenge');
+    if (kind === null && id === null) return null;
+    params.delete('xaman'); params.delete('challenge');
+    var rest = params.toString();
+    try { history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash); } catch (e) { /* ignore */ }
+    return (kind === 'link' || kind === 'grant') && UUID_RE.test(String(id || '')) ? { kind: kind, challengeId: id.toLowerCase() } : null;
+  }
+  function showFundTab() {
+    var b = $('#t-fund');
+    if (b) b.click();
+  }
+
+  // ---------- policy from the Giving rules tab ----------
+  function readPolicy() {
+    var f = $('#policyForm');
+    if (!f) return null;
+    var v = function (n) { var el = f.elements[n]; return el ? String(el.value).trim() : ''; };
+    var numOr = function (n) { var x = v(n); return x === '' ? undefined : Number(x); };
+    var list = function (n) { return v(n).split(/[\s,]+/).map(function (s) { return s.trim(); }).filter(Boolean); };
+    var caps = {};
+    ['annual_usd', 'monthly_usd', 'per_grant_usd', 'per_vendor_usd', 'per_charity_pct', 'annual_xrp', 'per_grant_xrp'].forEach(function (k) { var x = numOr('caps.' + k); if (x !== undefined) caps[k] = x; });
+    var policy = {
+      policy_name: v('policy_name'), caps: caps, dual_approval_threshold_usd: numOr('dual_approval_threshold_usd'), cadence: v('cadence'),
+      trigger: v('cadence') === 'trigger' ? (v('trigger') || undefined) : undefined, cancel_after_days: numOr('cancel_after_days'),
+      eligibility: {
+        require_irs_501c3: f.elements['eligibility.require_irs_501c3'].checked, require_pub78: f.elements['eligibility.require_pub78'].checked,
+        require_ofac_clean: true, max_form990_age_years: numOr('eligibility.max_form990_age_years'), max_overhead_pct: numOr('eligibility.max_overhead_pct'),
+        min_transparency_score: numOr('eligibility.min_transparency_score'),
+        verification_tiers: ['tier1', 'tier2'].filter(function (t) { return f.elements['tier.' + t].checked; }),
+        categories: Array.prototype.map.call(f.querySelectorAll('#polCats input:checked'), function (i) { return i.value; }),
+        countries: list('eligibility.countries'), states: list('eligibility.states').map(function (s) { return s.toUpperCase(); })
+      },
+      random_chooser: { enabled: v('random_chooser.enabled') === 'true', picks_per_cycle: numOr('random_chooser.picks_per_cycle'), exclude_funded_within_days: numOr('random_chooser.exclude_funded_within_days'), seed_mode: v('random_chooser.seed_mode') }
+    };
+    var prune = function (o) { Object.keys(o).forEach(function (k) { if (o[k] === undefined) delete o[k]; }); return o; };
+    prune(policy); prune(policy.eligibility); prune(policy.random_chooser);
+    return policy;
+  }
+
+  // ---------- wallet ----------
+  var status = null;
+  var needs = [];
+  var linkChallengeId = null;
+  var grant = null;
+  var ws = null;
+
+  function fullSession() { return Boolean(status && status.session && status.session.passcodeOk && status.session.secondFactorOk); }
+  function linked() { return Boolean(status && status.account && status.account.role === 'enterprise' && status.account.walletLinked); }
+
+  function renderWallet() {
+    var st = $('#fundWalletState'); var body = $('#fundWalletBody');
+    $('#fundLinkXaman').hidden = true;
+    if (!status) {
+      st.textContent = 'Signed out';
+      body.innerHTML = '<p class="note">Sign in to your enterprise account to link your company wallet and fund grants.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account">Account &amp; Privacy Settings</a></div>';
+      return;
+    }
+    if (status.account.role !== 'enterprise') {
+      st.textContent = 'Not enterprise';
+      body.innerHTML = '<p class="note">This page is for enterprise accounts. You are signed in with a different kind of account.</p>';
+      return;
+    }
+    if (!fullSession()) {
+      st.textContent = 'Needs 2-step';
+      body.innerHTML = '<p class="note">Finish your passcode and 2-step verification to link your wallet and fund grants.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account">Account &amp; Privacy Settings</a></div>';
+      return;
+    }
+    if (linked()) {
+      st.textContent = 'Linked';
+      body.innerHTML = '<p class="note">Your company wallet is linked. Grants are signed from this wallet in Xaman.</p><p class="mono" style="margin-top:6px;word-break:break-all">' + esc(status.account.address) + '</p>';
+      return;
+    }
+    st.textContent = 'Not linked';
+    body.innerHTML = '<p class="note">Link your company’s wallet once with Xaman. You will not be asked for it again.</p><div class="btns" style="margin-top:10px"><button class="btn gold" type="button" id="fundLinkStart">Link company wallet with Xaman</button></div>';
+    $('#fundLinkStart').addEventListener('click', startLink);
+  }
+
+  async function refreshStatus() {
+    var r = await api('/v1/account/session');
+    status = r.ok && r.body && r.body.account ? r.body : null;
+    renderWallet();
+    if (linked()) await loadNeeds();
+    else $('#fundNeeds').innerHTML = '<p class="note">Link your company wallet to see needs you can fund.</p>';
+  }
+
+  async function startLink() {
+    msg('#fundWalletMsg', 'warn', 'Preparing the Xaman request…');
+    var r = await api('/v1/account/wallet/link/challenge', { method: 'POST', body: { via: 'xaman', returnPortal: 'enterprise' } });
+    if (!r.ok) {
+      $('#fundLinkStepUp').hidden = !(r.body && r.body.error === 'step_up_required');
+      return msg('#fundWalletMsg', 'err', errorText(r));
+    }
+    $('#fundLinkStepUp').hidden = true;
+    linkChallengeId = r.body.challengeId;
+    rememberPending({ kind: 'link', challengeId: linkChallengeId, expiresAt: r.body.expiresAt, signUrl: r.body.xaman && r.body.xaman.signUrl, qrUrl: r.body.xaman && r.body.xaman.qrUrl });
+    showLinkWait(r.body.xaman || {});
+    msg('#fundWalletMsg', '', '');
+  }
+  function showLinkWait(x) {
+    var box = $('#fundLinkXaman');
+    var sign = safeXamanUrl(x.signUrl); var qr = safeXamanUrl(x.qrUrl);
+    if (sign) { $('#fundLinkOpen').href = sign; $('#fundLinkOpen').hidden = false; } else $('#fundLinkOpen').hidden = true;
+    if (qr) { $('#fundLinkQr').src = qr; $('#fundLinkQrBox').hidden = false; } else $('#fundLinkQrBox').hidden = true;
+    box.hidden = false;
+  }
+  $('#fundLinkStepUpBtn').addEventListener('click', async function () {
+    var k = await api('/v1/account/passcode/kdf');
+    if (!k.ok) return msg('#fundWalletMsg', 'err', errorText(k));
+    var authVerifier;
+    try { authVerifier = (await window.VeriCharKeyVault.deriveSecrets($('#fundLinkPass').value, k.body.kdf)).authVerifier; } catch (e) { return msg('#fundWalletMsg', 'err', 'That passcode is not right.'); }
+    var r = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier: authVerifier } });
+    $('#fundLinkPass').value = '';
+    if (!r.ok) return msg('#fundWalletMsg', 'err', errorText(r));
+    $('#fundLinkStepUp').hidden = true;
+    return msg('#fundWalletMsg', 'ok', 'Confirmed. Tap “Link company wallet with Xaman” again.');
+  });
+
+  async function finishLink(id, attempts) {
+    linkChallengeId = id;
+    for (var i = 0; i < (attempts || 1); i += 1) {
+      var r = await api('/v1/account/wallet/link/finish', { method: 'POST', body: { challengeId: id } });
+      if (r.status === 202) {
+        msg('#fundWalletMsg', 'warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed”.');
+        if (i + 1 < attempts) { await sleep(2500); continue; }
+        return;
+      }
+      if (r.ok) {
+        forgetPending(); linkChallengeId = null;
+        await refreshStatus();
+        return msg('#fundWalletMsg', 'ok', 'Company wallet linked.');
+      }
+      if (r.status === 0 && i + 1 < attempts) { await sleep(2500); continue; }
+      if (r.body && r.body.error === 'already_linked') { forgetPending(); await refreshStatus(); return; }
+      if (r.status === 401 || r.status === 403) { msg('#fundWalletMsg', 'err', errorText(r)); return; }
+      forgetPending();
+      return msg('#fundWalletMsg', 'err', errorText(r));
+    }
+  }
+  $('#fundLinkDone').addEventListener('click', function () { if (linkChallengeId) finishLink(linkChallengeId, 2); });
+
+  // ---------- needs ----------
+  var needsInfo = null;
+  async function loadNeeds() {
+    var box = $('#fundNeeds');
+    var r = await api('/v1/donor/needs');
+    if (!r.ok || !r.body || !Array.isArray(r.body.needs)) { box.innerHTML = '<p class="note">Needs could not be loaded right now.</p>'; return; }
+    needsInfo = r.body;
+    needs = r.body.needs.filter(function (n) { return !n.funded; });
+    $('#fundSign').hidden = true; box.hidden = false;
+    if (needsInfo.network && needsInfo.network !== 'testnet') { box.innerHTML = '<p class="note">' + esc(ERRORS.mainnet_grants_closed) + '</p>'; return; }
+    if (!needs.length) { box.innerHTML = '<div class="empty"><b>No open needs right now</b></div>'; return; }
+    var policy = readPolicy();
+    var dual = policy && Number(policy.dual_approval_threshold_usd);
+    box.innerHTML = '<div class="tablewrap" style="max-height:52vh"><table class="ledger"><thead><tr><th scope="col">Need</th><th scope="col">Charity</th><th scope="col">Amount</th><th scope="col"><span class="sr">Action</span></th></tr></thead><tbody>'
+      + needs.map(function (n) {
+        var ready = !n.givingPausedReason;
+        var overDual = Number.isFinite(dual) && Number(n.amountUsd) >= dual;
+        var action = !ready ? '<span class="note">Not ready yet</span>' : overDual ? '<span class="note">Dual sign-off coming</span>' : '<button class="btn sm gold" type="button" data-fund="' + esc(n.id) + '">Fund</button>';
+        return '<tr><td class="lead" data-label="Need">' + esc(n.quantity) + ' × ' + esc(n.item) + '</td><td data-label="Charity">' + esc(n.charity && n.charity.name ? n.charity.name : '—') + '</td><td class="n" data-label="Amount">' + amountHtml(n) + '</td><td data-label="">' + action + '</td></tr>';
+      }).join('') + '</tbody></table></div><p class="note" style="margin-top:8px">Checked against your policy on the Giving rules tab. Grants at or above your dual sign-off amount wait for dual sign-off, which is coming.</p>';
+  }
+  $('#fundNeedsReload').addEventListener('click', function () { if (linked()) loadNeeds(); });
+  $('#fundNeeds').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-fund]');
+    if (b) prepareGrant(b.getAttribute('data-fund'));
+  });
+
+  async function prepareGrant(needId) {
+    var n = needs.find(function (x) { return x.id === needId; });
+    if (!n) return;
+    var keys = n.releaseKeys || {};
+    if (!needsInfo.giving || !needsInfo.giving.available || !keys.vendor || !keys.charity) return msg('#fundMsg', 'err', ERRORS.release_keys_not_registered);
+    var charityWallet = n.charity && typeof n.charity.walletAddress === 'string' ? n.charity.walletAddress : null;
+    if (n.charity && 'walletAddress' in n.charity && !charityWallet) return msg('#fundMsg', 'err', ERRORS.charity_wallet_unavailable);
+    if (charityWallet && keys.charity.signerAddress !== charityWallet) return msg('#fundMsg', 'err', ERRORS.charity_wallet_mismatch);
+    var policy = readPolicy();
+    if (!policy) return msg('#fundMsg', 'err', ERRORS.invalid_policy);
+    msg('#fundMsg', 'warn', 'Making this grant’s release lock on this device…');
+    var kit;
+    try {
+      kit = await window.VeriCharReleaseKit.createVerifiedReleaseKit({
+        need: { id: n.id, vendorAddress: n.vendor.address, destinationTag: n.destinationTag, totalDrops: n.totalDrops },
+        keys: { vendor: keys.vendor, charity: keys.charity },
+        network: needsInfo.network || 'testnet',
+        requirePostQuantum: Boolean(needsInfo.giving.postQuantumRequired)
+      });
+    } catch (e) { return msg('#fundMsg', 'err', 'The release lock could not be made on this device. Please try again.'); }
+    if (charityWallet && (!kit.verifiedKeys || !kit.verifiedKeys.charity || kit.verifiedKeys.charity.address !== charityWallet)) return msg('#fundMsg', 'err', ERRORS.charity_wallet_mismatch);
+    var r = await api('/v1/enterprise/needs/' + encodeURIComponent(n.id) + '/grants', { method: 'POST', body: { condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, policy: policy } });
+    if (!r.ok) return msg('#fundMsg', 'err', errorText(r));
+    var t = r.body.unsignedTx || {};
+    if (t.TransactionType !== 'EscrowCreate' || t.Condition !== kit.condition || t.Destination !== n.vendor.address || t.DestinationTag !== n.destinationTag
+      || t.Amount !== String(n.totalDrops) || t.Account !== status.account.address) return msg('#fundMsg', 'err', 'The prepared grant did not match this need. Nothing was signed.');
+    grant = { id: r.body.grant.id, needId: n.id, xaman: r.body.xaman || null, heldUntil: r.body.grant.heldUntil, title: n.quantity + ' × ' + n.item, need: n, cancelAfterDays: r.body.grant.cancelAfterDays };
+    rememberPending({ kind: 'grant', challengeId: grant.id, needId: n.id, title: grant.title, expiresAt: grant.heldUntil, signUrl: grant.xaman && grant.xaman.signUrl, qrUrl: grant.xaman && grant.xaman.qrUrl });
+    msg('#fundMsg', '', '');
+    renderGrantSign(grant);
+  }
+
+  function renderGrantSign(g) {
+    var n = g.need;
+    var x = g.xaman || {};
+    var sign = safeXamanUrl(x.signUrl); var qr = safeXamanUrl(x.qrUrl);
+    $('#fundNeeds').hidden = true;
+    var box = $('#fundSign');
+    box.hidden = false;
+    box.innerHTML = '<h3 style="margin-top:0">' + esc(g.title) + (n ? ' · ' + amountHtml(n) : '') + '</h3>'
+      + (n ? '<p class="note">For ' + esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity') + ' · paid only to ' + esc(n.vendor.name) + ' · gift tag <span class="tag">' + esc(n.destinationTag) + '</span>' + (g.cancelAfterDays ? ' · refund window opens ' + esc(g.cancelAfterDays) + ' days after funding' : '') + '</p>' : '')
+      + '<p class="note" style="margin-top:8px">Scan with Xaman on your phone, or tap “Open Xaman”. Check the amount, the vendor, and the gift tag, then slide to sign. It is signed from your linked company wallet.</p>'
+      + (qr ? '<div style="display:grid;place-items:center;padding:12px;background:#fff;border-radius:14px;width:max-content;margin:8px 0"><img src="' + esc(qr) + '" alt="QR code: scan with Xaman to sign this grant" width="180" height="180"></div>' : '')
+      + '<div class="btns">' + (sign ? '<a class="btn gold" href="' + esc(sign) + '" rel="noopener noreferrer">Open Xaman</a>' : '') + '<button class="btn" type="button" id="fundGrantDone">I’ve signed</button><button class="btn sm" type="button" id="fundGrantBack">Back to needs</button></div>'
+      + '<div id="fundGrantMsg" role="status" aria-live="polite"></div>';
+    $('#fundGrantDone').addEventListener('click', function () { finishGrant(g, 2); });
+    $('#fundGrantBack').addEventListener('click', function () { closeWs(); forgetPending(); box.hidden = true; loadNeeds(); });
+    watch(g);
+  }
+
+  function closeWs() { if (ws) { try { ws.close(); } catch (e) { /* closed */ } ws = null; } }
+  function watch(g) {
+    closeWs();
+    var url = g.xaman && g.xaman.websocketUrl;
+    if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') return;
+    var s;
+    try { s = new WebSocket(url); } catch (e) { return; }
+    ws = s;
+    s.onmessage = function (ev) {
+      var m = null;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m || typeof m !== 'object') return;
+      // Xaman expiry is open/scan before, not resolve before. Ask the server, and keep the socket open for a later signature.
+      if (m.expired === true) finishGrant(g, 2);
+      if (typeof m.signed === 'boolean') { s.close(); finishGrant(g, 6); }
+    };
+  }
+
+  var finishing = false;
+  async function finishGrant(g, attempts) {
+    if (finishing) return;
+    finishing = true;
+    try {
+      for (var i = 0; i < (attempts || 1); i += 1) {
+        var r = await api('/v1/enterprise/grants/' + encodeURIComponent(g.id) + '/finish', { method: 'POST', body: {} });
+        if (r.status === 202) {
+          var s = r.body && r.body.state;
+          msg('#fundGrantMsg', s === 'declined' || s === 'expired' ? 'err' : 'warn', STATE_TEXT[s] || 'Still waiting…');
+          if (s === 'declined' || s === 'expired') { forgetPending(); return; }
+          if (i + 1 < attempts) { await sleep(3000); continue; }
+          return;
+        }
+        if (r.status === 0 && i + 1 < attempts) { await sleep(3000); continue; }
+        if (!r.ok) return msg('#fundGrantMsg', 'err', errorText(r));
+        forgetPending(); closeWs();
+        var url = r.body.grant && r.body.grant.createTxUrl;
+        $('#fundSign').innerHTML = '<div class="msg ok" role="status"><b>Grant funded.</b> It is locked for the vendor and paid out only on confirmed delivery, or returned to your company after the refund window.'
+          + (url && /^https:\/\//.test(url) ? ' <a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">View it on the ledger<span class="sr"> (opens in a new tab)</span></a>' : '') + '</div>'
+          + '<p class="note" style="margin-top:8px">It now appears in your Audit Trail.</p><div class="btns" style="margin-top:10px"><button class="btn gold" type="button" data-goto-tab="audit">Open Audit Trail</button><button class="btn" type="button" id="fundAgain">Fund another need</button></div>';
+        var again = $('#fundAgain');
+        if (again) again.addEventListener('click', function () { $('#fundSign').hidden = true; loadNeeds(); });
+        return;
+      }
+    } finally { finishing = false; }
+  }
+
+  // ---------- back from Xaman ----------
+  var resuming = false;
+  async function resume() {
+    var returned = takeReturn();
+    var stored = readPending();
+    var p = stored;
+    if (returned && (!stored || stored.challengeId.toLowerCase() !== returned.challengeId)) {
+      p = { kind: returned.kind, challengeId: returned.challengeId, needId: stored && stored.needId, title: stored && stored.title, expiresAt: new Date(Date.now() + PENDING_MAX_MS).toISOString() };
+    }
+    if (!p || resuming) return;
+    resuming = true;
+    try {
+      showFundTab();
+      await refreshStatus();
+      if (!status) return; // keep the marker until sign-in or expiry
+      if (p.kind === 'link') {
+        if (linked()) { forgetPending(); return; }
+        if (!fullSession()) return;
+        linkChallengeId = p.challengeId;
+        showLinkWait({ signUrl: p.signUrl, qrUrl: p.qrUrl });
+        await finishLink(p.challengeId, 4);
+        return;
+      }
+      if (!linked()) return;
+      grant = { id: p.challengeId, needId: p.needId, title: p.title || 'Your grant', need: needs.find(function (n) { return n.id === p.needId; }) || null, xaman: { signUrl: p.signUrl, qrUrl: p.qrUrl } };
+      renderGrantSign(grant);
+      await finishGrant(grant, 4);
+    } finally { resuming = false; }
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-tab="fund"]');
+    if (b && !resuming) refreshStatus();
+  });
+  window.addEventListener('pageshow', function (ev) { if (ev && ev.persisted) resume(); });
+  if (/[?&]xaman=(link|grant)\b/.test(location.search)) resume();
+  else refreshStatus();
 })();
 </script>
 </body>

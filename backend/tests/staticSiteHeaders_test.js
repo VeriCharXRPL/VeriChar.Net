@@ -17,7 +17,7 @@ const pageSecurity = require('../scripts/update-page-security');
 const ROOT = path.join(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(repoFile(file), 'utf8');
 const renderYaml = read('render.yaml');
-const PAGES = ['index.html', 'enterprise.html', 'demo.html', 'charity.html', 'review.html', 'vendor.html', 'donate.html', 'account.html'];
+const PAGES = ['index.html', 'enterprise.html', 'how-it-works.html', 'charity.html', 'review.html', 'vendor.html', 'donate.html', 'account.html'];
 
 /** Header rules of the static service: [{ path, name, value }]. */
 function staticHeaders() {
@@ -124,13 +124,13 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
     }
   });
 
-  it('H3: no page loads the Tailwind CDN (demo.html uses inline, pre-built Tailwind CSS)', () => {
-    for (const f of ['donate.html', 'charity.html', 'vendor.html', 'account.html', 'index.html', 'demo.html']) {
+  it('H3: no page loads the Tailwind CDN (how-it-works.html uses inline, pre-built Tailwind CSS)', () => {
+    for (const f of ['donate.html', 'charity.html', 'vendor.html', 'account.html', 'index.html', 'how-it-works.html']) {
       assert.doesNotMatch(read(f), /cdn\.tailwindcss\.com/, f);
       assert.ok(!cspDirectives(f)['script-src'].includes('https://cdn.tailwindcss.com'), f);
     }
     for (const r of cspRules()) assert.ok(!r.value.includes('cdn.tailwindcss.com'), r.path + ': no Tailwind CDN in any CSP');
-    assert.doesNotMatch(read('demo.html'), /<script[^>]+src="https?:/, 'demo.html loads no external script');
+    assert.doesNotMatch(read('how-it-works.html'), /<script[^>]+src="https?:/, 'how-it-works.html loads no external script');
     assert.ok(!cspDirectives('account.html')['script-src'].some((s) => s.startsWith("'sha256-")), 'account.html has no inline script at all');
   });
 

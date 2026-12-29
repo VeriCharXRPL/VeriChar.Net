@@ -21,9 +21,9 @@ const UUID = '3F1C2A9E-8B7D-4C6A-9E51-2D4F6A8B0C1D';
 const LINK = /^verichar:\/\/xaman\/return\?k=(portal|account|proof|decision|key|link)&r=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 describe('mobileReturn helper', () => {
-  it('builds exactly verichar://xaman/return?k=<kind>&r=<uuid> for the 6 kinds only', () => {
+  it('builds exactly verichar://xaman/return?k=<kind>&r=<uuid> for the 7 kinds only', () => {
     assert.equal(m.APP_SCHEME, 'verichar');
-    assert.deepEqual([...m.KINDS], ['portal', 'account', 'proof', 'decision', 'key', 'link']);
+    assert.deepEqual([...m.KINDS], ['portal', 'account', 'proof', 'decision', 'key', 'link', 'gift']);
     for (const k of m.KINDS) assert.equal(m.mobileReturnUrl(k, UUID), 'verichar://xaman/return?k=' + k + '&r=' + UUID.toLowerCase());
     assert.ok(Object.isFrozen(m.KINDS));
   });
@@ -60,7 +60,7 @@ describe('the 6 Xaman start sites are wired, with the original web URL as the fa
   const sites = [
     ['charityPortalApi.js', "xamanReturnUrl(body, 'portal', requestId, `" + D + "{portalUrl}?xaman=" + D + "{requestId}`)"],
     ['accountSecurityApi.js', "xamanReturnUrl(body, 'account', id, 'https://' + domain + '/account?xaman=' + purpose + '&challenge=' + id)"],
-    ['accountSecurityApi.js', "xamanReturnUrl(body, 'link', id, 'https://' + domain + '/account?xaman=link&challenge=' + id)"],
+    ['accountSecurityApi.js', "xamanReturnUrl(body, 'link', id, 'https://' + domain + (body.returnPortal === 'enterprise' ? '/enterprise' : body.returnPortal === 'donate' ? '/donate' : '/account') + '?xaman=link&challenge=' + id)"],
     ['deliveryApi.js', "xamanReturnUrl(body, 'proof', requestId, `" + D + "{vendorPortalUrl}?need=" + D + "{escrow.needId}&sign=" + D + "{requestId}`)"],
     ['deliveryApi.js', "xamanReturnUrl(body, 'decision', requestId, `" + D + "{charityPortalUrl}?decision=" + D + "{requestId}`)"],
     ['donorApi.js', "xamanReturnUrl(body, 'key', id, back.toString())"],

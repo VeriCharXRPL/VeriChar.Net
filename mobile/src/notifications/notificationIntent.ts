@@ -19,7 +19,7 @@ export type IntentDecision = { action: 'wait' } | { action: 'drop'; reason: 'sta
 
 export const INTENT_TTL_MS = 10 * 60_000;
 /** The first screens reached only after every sign-in step for the role (App.tsx afterSignIn / CharitySignIn). */
-export const SIGNED_IN_HOME = { charity: 'charity-queue', vendor: 'vendor-orders' } as const satisfies Record<CompanionRole, PushTarget['at']>;
+export const SIGNED_IN_HOME = { charity: 'charity-queue', vendor: 'vendor-orders', donor: 'donor-needs' } as const satisfies Record<CompanionRole, PushTarget['at']>;
 
 export function pendingFromTap(content: unknown, nowMs: number): PendingIntent | null {
   if (!content || typeof content !== 'object' || Array.isArray(content)) return null;

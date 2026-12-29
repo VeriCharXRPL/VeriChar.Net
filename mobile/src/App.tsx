@@ -41,6 +41,7 @@ import { expoSecureSlotStore } from './crypto/secureSlotStore.ts';
 import { SignerProvider } from './flows/signer.tsx';
 import { Body, Button, Title, Workspace } from './ui/kit.tsx';
 import { Sidebar } from './ui/Sidebar.tsx';
+import { DonorHome } from './screens/donor/DonorHome.tsx';
 import { theme } from './ui/theme.ts';
 import { AccountSignIn } from './screens/AccountSignIn.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
@@ -68,7 +69,7 @@ const hardware = createHardwareSlot(expoSecureSlotStore, sha256Hex);
 
 type Route =
   | { at: 'signin' } | { at: 'settings' } | { at: 'delete-account' }
-  | { at: 'charity-needs' } | { at: 'vendor-earnings' } | { at: 'charity-queue' } | { at: 'charity-confirm'; item: QueueItem } | { at: 'charity-handoff'; item: QueueItem }
+  | { at: 'charity-needs' } | { at: 'vendor-earnings' } | { at: 'donor-needs' } | { at: 'donor-gifts' } | { at: 'charity-queue' } | { at: 'charity-confirm'; item: QueueItem } | { at: 'charity-handoff'; item: QueueItem }
   | { at: 'vendor-orders' } | { at: 'vendor-proof'; gift: VendorGift };
 
 function CompanionApp() {
@@ -163,7 +164,7 @@ function CompanionApp() {
   useEffect(() => { void runBoot(); void hardware.available().then(setBioOk).catch(() => setBioOk(false)); }, []);
   useEffect(() => {
     if (boot?.ok && !locked && sessions.account() && !accountId) {
-      void api.getSecurity().then((s) => handleIdentity(s)).catch(() => undefined);
+      void api.getSession().then((s) => handleIdentity(s)).catch(() => undefined);
     }
   }, [role, boot, api, accountId, locked]);
   useEffect(() => {
@@ -228,10 +229,11 @@ function CompanionApp() {
   lockActions.current = {
     verify: async () => {
       const token = sessions.account()?.token;
-      const sec = await api.getSecurity();
+      const sec = await api.getSession();
       if (!token || sessions.account()?.token !== token) throw new ApiError(401, 'account_session_required');
       handleIdentity(sec);
-      const full = sec.session?.passcodeOk === true && sec.session?.secondFactorOk === true && nextStep(sec) === 'done';
+      const donorReady = sec.account?.role === 'donor' && sec.session?.passcodeOk === true && (sec.secondFactor?.enabled !== true || sec.session?.secondFactorOk === true);
+      const full = donorReady || (sec.session?.passcodeOk === true && sec.session?.secondFactorOk === true && nextStep(sec) === 'done');
       if (!full) setRoute({ at: 'signin' });
       else if (coldRestore.current) setRoute(workspaceRoute(resolveAccountRole(sec, role)));
       coldRestore.current = false;
@@ -272,7 +274,8 @@ function CompanionApp() {
             onReady={(sec) => {
               const status = sec as StatusWithSession | undefined;
               if (appLock.isBlocked()) return;
-              if (!sessions.account() || !status?.session || status.session.passcodeOk !== true || status.session.secondFactorOk !== true) return;
+              const donorReady = status?.account?.role === 'donor' && status.session?.passcodeOk === true && (status.secondFactor?.enabled !== true || status.session?.secondFactorOk === true);
+              if (!sessions.account() || !status?.session || (!donorReady && (status.session.passcodeOk !== true || status.session.secondFactorOk !== true))) return;
               if (!appLock.signedIn()) return;
               const effectiveRole = resolveAccountRole(sec, role);
               setServerIdentity(status);
@@ -303,6 +306,12 @@ function CompanionApp() {
         break;
       case 'charity-needs':
         screen = signedIn && role === 'charity' ? <CharityNeeds api={api} onMenu={openMenu} /> : null;
+        break;
+      case 'donor-needs':
+        screen = signedIn && role === 'donor' ? <DonorHome api={api} view="needs" onMenu={openMenu} /> : null;
+        break;
+      case 'donor-gifts':
+        screen = signedIn && role === 'donor' ? <DonorHome api={api} view="gifts" onMenu={openMenu} /> : null;
         break;
       case 'vendor-earnings':
         screen = signedIn && role === 'vendor' ? <VendorEarnings api={api} onMenu={openMenu} /> : null;
@@ -361,6 +370,7 @@ function CompanionApp() {
         onOpenSettings={() => setRoute({ at: 'settings' })}
         onOpenNeeds={() => { if (!appLock.isBlocked() && sessions.account() && role === 'charity') setRoute({ at: 'charity-needs' }); }}
         onOpenEarnings={() => { if (!appLock.isBlocked() && sessions.account() && role === 'vendor') setRoute({ at: 'vendor-earnings' }); }}
+        onOpenGifts={() => { if (!appLock.isBlocked() && sessions.account() && role === 'donor') setRoute({ at: 'donor-gifts' }); }}
         onOpenSigning={() => { if (!appLock.isBlocked()) setRoute(workspaceRoute(role)); }}
         onSignOut={() => { void signOut(); }}
       />

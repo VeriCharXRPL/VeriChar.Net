@@ -34,7 +34,7 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
   const [revealed, setRevealed] = useState<string | null>(null);
   const signer = useSigner();
   const refreshLink = useCallback(() => {
-    void api.getSecurity().then(async (s) => {
+    void api.getSession().then(async (s) => {
       const linked = linkedAddress(s);
       if (linked) { setAddress(linked); await saveItem('vc.vendorAddress', linked); return; }
       // Only the first-time setup asks for payment details; never reuse another account's cached details.
@@ -53,7 +53,7 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
   const link = async () => {
     setBusy(true); setErr(null);
     try {
-      const r = await linkAccount(api, signer, draft, { screen: 'vendor-orders' });
+      const r = await linkAccount(api, signer, null, { screen: 'vendor-orders' });
       if (r.state === 'linked') { await saveItem('vc.vendorAddress', r.address); setAddress(r.address); }
       else setErr(r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code));
     } finally { setBusy(false); }
@@ -78,8 +78,7 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
       <Workspace subtitle="Vendor" onMenu={onMenu}>
         <Title>Set up payments</Title>
         <Body>Add your payment details once, then confirm in Xaman. After this, your VeriChar account remembers them. Nothing is sent and there is no fee.</Body>
-        <Field label="Payment details (first-time setup)" value={draft} onChangeText={(t) => setDraft(t.trim())} autoCapitalize="none" autoCorrect={false} />
-        <Button label="Confirm in Xaman" disabled={!CLASSIC.test(draft)} busy={busy} onPress={() => { void link(); }} />
+                <Button label="Confirm in Xaman" busy={busy} onPress={() => { void link(); }} />
         {err ? <Note kind="err">{err}</Note> : null}
       </Workspace>
     );

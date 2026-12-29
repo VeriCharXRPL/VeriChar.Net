@@ -37,7 +37,7 @@ const COPY: Record<string, string> = {
   signature_declined: 'Signing was cancelled. You can start again.',
   challenge_expired: 'That request expired. Start again to get a fresh one.',
   vault_not_found: "Secure approvals are not set up on this account yet.",
-  vault_unlock_failed: "That passcode did not unlock your approvals. Check it and try again.",
+  vault_unlock_failed: "That did not unlock your vault. Use your fingerprint or passkey, or your Vault Recovery Kit.",
   code_incorrect: 'That code is not right. Check it and try again.',
   invalid_code: 'That code is not right. Check it and try again.',
   step_up_required: "Confirm it's you to finish.",

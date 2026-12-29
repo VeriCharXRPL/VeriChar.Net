@@ -319,11 +319,11 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       a.updatedAt = iso(nowMs);
       return clone(a);
     },
-    async createSession(rec) { sessions.set(rec.tokenHash, { passcodeOk: false, secondFactorOk: false, steppedUpAt: null, revokedAt: null, ...clone(rec), expiresAt: iso(rec.expiresAt) }); },
+    async createSession(rec) { sessions.set(rec.tokenHash, { passcodeOk: false, secondFactorOk: false, steppedUpAt: null, passkeySteppedUpAt: null, revokedAt: null, ...clone(rec), expiresAt: iso(rec.expiresAt) }); },
     async getSession(tokenHash) { return clone(sessions.get(tokenHash) || null); },
     async updateSession(tokenHash, patch) {
       const s = sessions.get(tokenHash);
-      if (s) Object.assign(s, clone({ ...patch, ...(patch.steppedUpAt !== undefined ? { steppedUpAt: iso(patch.steppedUpAt) } : {}) }));
+      if (s) Object.assign(s, clone({ ...patch, ...(patch.steppedUpAt !== undefined ? { steppedUpAt: iso(patch.steppedUpAt) } : {}), ...(patch.passkeySteppedUpAt !== undefined ? { passkeySteppedUpAt: iso(patch.passkeySteppedUpAt) } : {}), ...(patch.settingsPasscodeAt !== undefined ? { settingsPasscodeAt: iso(patch.settingsPasscodeAt) } : {}), ...(patch.settingsSecondAt !== undefined ? { settingsSecondAt: iso(patch.settingsSecondAt) } : {}) }));
       return clone(s || null);
     },
     async revokeSession(tokenHash, nowMs = now()) { const s = sessions.get(tokenHash); if (s) s.revokedAt = iso(nowMs); },
@@ -450,7 +450,7 @@ function accountFromRow(r) {
   a.recoveryCodeHashes = r.recovery_code_hashes || [];
   return a;
 }
-const sessionFromRow = (r) => (r ? { tokenHash: r.token_hash, accountId: r.account_id, passcodeOk: r.passcode_ok, secondFactorOk: r.second_factor_ok, steppedUpAt: iso(r.stepped_up_at), expiresAt: iso(r.expires_at), revokedAt: iso(r.revoked_at) } : null);
+const sessionFromRow = (r) => (r ? { tokenHash: r.token_hash, accountId: r.account_id, passcodeOk: r.passcode_ok, secondFactorOk: r.second_factor_ok, steppedUpAt: iso(r.stepped_up_at), passkeySteppedUpAt: iso(r.passkey_stepped_up_at), settingsPasscodeAt: iso(r.settings_passcode_at), settingsSecondAt: iso(r.settings_second_at), expiresAt: iso(r.expires_at), revokedAt: iso(r.revoked_at) } : null);
 const otpFromRow = (r) => (r ? { id: r.id, accountId: r.account_id, method: r.method, purpose: r.purpose, codeHash: r.code_hash, destinationEnc: r.destination_enc, destinationHash: r.destination_hash, attempts: Number(r.attempts), expiresAt: iso(r.expires_at), consumedAt: iso(r.consumed_at), createdAt: iso(r.created_at) } : null);
 const contactCodeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, role: r.role, method: r.method, accountId: r.account_id ?? null, newAccountId: r.new_account_id ?? null,
   contactHashes: r.contact_hashes, contactHash: r.contact_hash, contactEnc: r.contact_enc, codeHash: r.code_hash, attempts: Number(r.attempts),
@@ -650,8 +650,8 @@ function createPgAccountSecurityStore({ pool } = {}) {
     },
     async getSession(tokenHash) { const { rows } = await q('SELECT * FROM account_sessions WHERE token_hash = $1', [tokenHash]); return sessionFromRow(rows[0]); },
     async updateSession(tokenHash, patch) {
-      const { rows } = await q('UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at) WHERE token_hash = $1 RETURNING *',
-        [tokenHash, patch.passcodeOk ?? null, patch.secondFactorOk ?? null, patch.steppedUpAt != null ? iso(patch.steppedUpAt) : null]);
+      const { rows } = await q('UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at), passkey_stepped_up_at = COALESCE($5, passkey_stepped_up_at), settings_passcode_at = COALESCE($6, settings_passcode_at), settings_second_at = COALESCE($7, settings_second_at) WHERE token_hash = $1 RETURNING *',
+        [tokenHash, patch.passcodeOk ?? null, patch.secondFactorOk ?? null, patch.steppedUpAt != null ? iso(patch.steppedUpAt) : null, patch.passkeySteppedUpAt != null ? iso(patch.passkeySteppedUpAt) : null, patch.settingsPasscodeAt != null ? iso(patch.settingsPasscodeAt) : null, patch.settingsSecondAt != null ? iso(patch.settingsSecondAt) : null]);
       return sessionFromRow(rows[0]);
     },
     async revokeSession(tokenHash, nowMs = Date.now()) { await q('UPDATE account_sessions SET revoked_at = $2 WHERE token_hash = $1', [tokenHash, iso(nowMs)]); },

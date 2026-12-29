@@ -17,7 +17,7 @@ export class VaultError extends Error {
   constructor(code: string) { super(code); this.name = 'VaultError'; this.code = code; }
 }
 
-interface OpenVault { payload: VaultPayload; keyId: string; until: number }
+interface OpenVault { payload: VaultPayload; keyId: string; until: number; dek: Uint8Array | null }
 let opened: OpenVault | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -45,17 +45,19 @@ export async function openVaultWithPasscode(
   try { res = await Vault.unlockWithPasscode(record, passcode, { accountId: opts.accountId }); } catch { throw new VaultError('vault_unlock_failed'); }
   try {
     if (opts.beforeWipe) await opts.beforeWipe(res.dek, res.payload).catch(() => undefined); // optional Face ID enrolment; never blocks the unlock
-    setOpen(res.payload, record.publicKeys.keyId, opts.sessionExpiresAt);
+    setOpen(res.payload, record.publicKeys.keyId, opts.sessionExpiresAt, res.dek);
     return res.authVerifier;
   } finally { Vault.wipe(res.dek); }
 }
 
 /** Used by the hardware slot: the DEK was unwrapped by Face ID / fingerprint on this phone. */
-export function setOpen(payload: VaultPayload, keyId: string, sessionExpiresAt: string): void {
+/** The DEK is kept in memory only while the vault is open, so Account & Security can add a passkey slot or a
+ * Recovery Kit slot (as the web vault session does). lockVault() wipes it. */
+export function setOpen(payload: VaultPayload, keyId: string, sessionExpiresAt: string, dek?: Uint8Array): void {
   lockVault();
   const until = Date.parse(sessionExpiresAt);
   if (!Number.isFinite(until) || until <= Date.now()) throw new VaultError('session_expired');
-  opened = { payload, keyId, until };
+  opened = { payload, keyId, until, dek: dek ? new Uint8Array(dek) : null };
   timer = setTimeout(lockVault, until - Date.now());
 }
 
@@ -68,7 +70,16 @@ export function lockVault(): void {
     // best-effort: blank the private parts of every key entry ({ p256: { d }, mlKemSeed }, keyVault.js newKeyEntry)
     for (const k of opened.payload.keys ?? []) { const e = k as unknown as { p256?: { d?: string }; mlKemSeed?: string }; if (e.p256 && typeof e.p256 === 'object') e.p256.d = ''; if (typeof e.mlKemSeed === 'string') e.mlKemSeed = ''; }
   }
+  if (opened?.dek) Vault.wipe(opened.dek);
   opened = null;
+}
+
+/** The open vault's DEK, or null when locked or opened without it. */
+export function openVaultDek(): Uint8Array | null {
+  return isVaultOpen() && opened?.dek ? opened.dek : null;
+}
+export function openVaultPayload(): VaultPayload | null {
+  return isVaultOpen() && opened ? opened.payload : null;
 }
 
 /** The open vault's release key for a registered keyId, or null (web vaultReleaseKey). */

@@ -68,7 +68,7 @@ test('client: email / phone sign-in carries no session and no Xaman; only compan
   }
   assert.equal(authFor('POST', '/v1/account/contact/start'), 'none');
   assert.equal(authFor('POST', '/v1/account/wallet/link/challenge'), 'account');
-  await assert.rejects(() => c.client.contactStart('donor' as never, { method: 'email', email: 'a@example.com' }), { code: 'role_not_supported' });
+  await assert.rejects(() => c.client.contactStart('clinician' as never, { method: 'email', email: 'a@example.com' }), { code: 'role_not_supported' });
 });
 
 test('client: first-time passcode and 2-step set-up send only a verifier and public KDF fields', async () => {
@@ -102,7 +102,9 @@ test('scope: the new account routes are allowed for both roles; donor / enterpri
     for (const p of ['/v1/account/contact/start', '/v1/account/contact/finish', '/v1/account/passcode', '/v1/account/2fa/totp/enroll', '/v1/account/2fa/totp/confirm', '/v1/account/2fa/email/enroll', '/v1/account/2fa/sms/enroll', '/v1/account/2fa/confirm', '/v1/account/wallet/link/challenge', '/v1/account/wallet/link/finish']) {
       assert.doesNotThrow(() => assertCompanionRoute(role, 'POST', p), p);
     }
-    for (const p of ['/v1/account/vault', '/v1/account/reset/contact']) {
+    // Vault create, passkey slot, and Recovery Kit slot upload ciphertext only (POST /v1/account/vault).
+    assert.doesNotThrow(() => assertCompanionRoute(role, 'POST', '/v1/account/vault'));
+    for (const p of ['/v1/account/reset/contact']) {
       assert.throws(() => assertCompanionRoute(role, 'POST', p), (e: unknown) => (e as ScopeError).code === 'route_not_allowlisted', p);
     }
     // In-app passcode change once a vault exists: read the vault, then rotate passcode + re-wrapped vault together.
@@ -110,11 +112,12 @@ test('scope: the new account routes are allowed for both roles; donor / enterpri
     assert.doesNotThrow(() => assertCompanionRoute(role, 'POST', '/v1/account/passcode/rotate'));
     assert.throws(() => assertCompanionRoute(role, 'POST', '/v1/account/reset/contact'), (e: unknown) => (e as ScopeError).code === 'route_not_allowlisted');
   }
-  assert.throws(() => assertCompanionRoute('donor', 'POST', '/v1/account/contact/start'));
+  assert.doesNotThrow(() => assertCompanionRoute('donor', 'POST', '/v1/account/contact/start'));
+  assert.throws(() => assertCompanionRoute('clinician', 'POST', '/v1/account/contact/start'));
 });
 
 test('xaman: the "link" return kind parses strictly, like the server allowlist (mobileReturn.js)', () => {
-  assert.deepEqual([...RETURN_KINDS], ['portal', 'account', 'proof', 'decision', 'key', 'link']);
+  assert.deepEqual([...RETURN_KINDS], ['portal', 'account', 'proof', 'decision', 'key', 'link', 'gift']);
   assert.deepEqual(parseXamanReturn('verichar://xaman/return?k=link&r=' + UUID_A), { kind: 'link', requestId: UUID_A });
   for (const bad of ['verichar://xaman/return?k=LINK&r=' + UUID_A, 'verichar://xaman/return?k=link&r=' + UUID_A + '&x=1', 'https://evil.example/?k=link&r=' + UUID_A]) assert.equal(parseXamanReturn(bad), null, bad);
 });

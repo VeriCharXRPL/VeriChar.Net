@@ -87,6 +87,8 @@ export async function clearRememberedProfile(store: ProfileStorage): Promise<voi
 }
 
 /** Decide where a signed-in user should land once VeriChar account sign-in is complete. */
-export function workspaceRouteFor(role: CompanionRole): 'charity-queue' | 'vendor-orders' {
-  return role === 'vendor' ? 'vendor-orders' : 'charity-queue';
+export function workspaceRouteFor(role: CompanionRole): 'charity-queue' | 'vendor-orders' | 'donor-needs' {
+  if (role === 'vendor') return 'vendor-orders';
+  if (role === 'donor') return 'donor-needs';
+  return 'charity-queue';
 }

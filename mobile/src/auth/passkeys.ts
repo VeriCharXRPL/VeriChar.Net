@@ -1,0 +1,304 @@
+/**
+ * Server-verified passkeys on the phone. Uses react-native-passkeys, which follows
+ * navigator.credentials get/create. The rpId comes from the server options and must be verichar.net.
+ * Only the standard assertion / attestation fields are sent. Extension results stay on the device.
+ */
+import { Platform } from 'react-native';
+import { create, get, isSupported } from 'react-native-passkeys';
+import type { ApiClient } from '../api/client.ts';
+import Vault from '../crypto/shared/keyVault.js';
+
+type Json = Record<string, unknown>;
+
+function credentialForServer(cred: Json, kind: 'get' | 'create'): Json {
+  const response = (cred.response && typeof cred.response === 'object' ? cred.response : {}) as Json;
+  const id = typeof cred.id === 'string' ? cred.id : '';
+  if (kind === 'get') {
+    return {
+      id,
+      rawId: typeof cred.rawId === 'string' ? cred.rawId : id,
+      type: 'public-key',
+      response: {
+        clientDataJSON: response.clientDataJSON,
+        authenticatorData: response.authenticatorData,
+        signature: response.signature,
+        ...(typeof response.userHandle === 'string' ? { userHandle: response.userHandle } : {}),
+      },
+      clientExtensionResults: {},
+    };
+  }
+  return {
+    id,
+    rawId: typeof cred.rawId === 'string' ? cred.rawId : id,
+    type: 'public-key',
+    response: {
+      clientDataJSON: response.clientDataJSON,
+      attestationObject: response.attestationObject,
+    },
+    clientExtensionResults: {},
+  };
+}
+
+// iOS passkeys require an Apple Team ID in /.well-known/apple-app-site-association.
+// Keep iOS passkeys disabled until an Apple Team ID is configured so users never hit an OS association dead end.
+export const IOS_PASSKEYS_ASSOCIATED = false;
+
+export function isIosPasskeysUnavailable(): boolean {
+  return Platform.OS === 'ios' && !IOS_PASSKEYS_ASSOCIATED;
+}
+
+export function passkeysSupported(): boolean {
+  if (isIosPasskeysUnavailable()) return false;
+  try { return isSupported(); } catch { return false; }
+}
+
+export async function stepUpWithPasskey(api: ApiClient): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
+  const options = await api.passkeyStepUpOptions();
+  const pk = options.publicKey;
+  const got = await get({
+    challenge: pk.challenge,
+    rpId: pk.rpId,
+    timeout: pk.timeout,
+    userVerification: 'required',
+    allowCredentials: pk.allowCredentials,
+  });
+  if (!got) return { ok: false, message: 'The passkey prompt was cancelled. Account & Security is still locked.' };
+  const verified = await api.passkeyStepUpVerify(options.challengeId, credentialForServer(got as unknown as Json, 'get'));
+  if (!verified.steppedUp) return { ok: false, message: 'Could not confirm with your passkey.' };
+  return { ok: true };
+}
+
+export async function registerPasskey(api: ApiClient): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
+  const options = await api.passkeyRegisterOptions();
+  const pk = options.publicKey;
+  const created = await create({
+    challenge: pk.challenge,
+    rp: pk.rp,
+    user: pk.user,
+    pubKeyCredParams: pk.pubKeyCredParams,
+    timeout: pk.timeout,
+    attestation: pk.attestation,
+    authenticatorSelection: {
+      userVerification: 'required',
+      residentKey: (['required', 'preferred', 'discouraged'] as const).includes(pk.authenticatorSelection?.residentKey as 'required')
+        ? (pk.authenticatorSelection?.residentKey as 'required' | 'preferred' | 'discouraged')
+        : undefined,
+    },
+    excludeCredentials: pk.excludeCredentials,
+  });
+  if (!created) return { ok: false, message: 'The passkey prompt was cancelled.' };
+  await api.passkeyRegisterVerify(options.challengeId, credentialForServer(created as unknown as Json, 'create'));
+  return { ok: true };
+}
+
+// ---------- account passkey opens the vault (WebAuthn PRF), same slot format as the website ----------
+// react-native-passkeys 0.4.x takes and returns PRF values as base64url strings (W3C WebAuthn PRF extension).
+// The PRF output stays on this phone: it opens the vault here and is wiped. It is never sent to VeriChar.
+
+export const PASSKEY_RP_ID = 'verichar.net';
+
+type PrfSlot = { kind: string; credentialId?: string; prfSalt?: string; rpId?: string };
+type ExtResults = { prf?: { enabled?: boolean; results?: { first?: string } } };
+
+const b64u = (b: Uint8Array) => {
+  let s = '';
+  for (const x of b) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const unb64u = (t: string) => {
+  const s = atob(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+};
+
+function prfResultOf(cred: Json): Uint8Array | null {
+  const first = ((cred.clientExtensionResults ?? {}) as ExtResults).prf?.results?.first;
+  if (typeof first !== 'string' || !first) return null;
+  const out = unb64u(first);
+  return out.length === 32 ? out : null;
+}
+
+/** User verification flag (UV, 0x04) in authenticatorData, as the website checks before using a PRF output. */
+function userVerified(cred: Json): boolean {
+  const data = (cred.response as Json | undefined)?.authenticatorData;
+  if (typeof data !== 'string') return false;
+  const bytes = unb64u(data);
+  return bytes.length > 32 && (bytes[32]! & 0x04) !== 0;
+}
+
+export function vaultPasskeySlots(record: { slots: { kind: string }[] }): PrfSlot[] {
+  return (record.slots as PrfSlot[]).filter((s) => s.kind === 'webauthn_prf' && s.rpId === PASSKEY_RP_ID && typeof s.credentialId === 'string' && typeof s.prfSalt === 'string');
+}
+
+export type PasskeyVaultOpen =
+  | { ok: true; payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array }
+  | { ok: false; reason: 'no_passkey_in_vault' | 'unsupported' | 'cancelled' | 'failed' };
+
+/** Open the vault with an account passkey: one get() with the PRF extension, then keyVault.unlockWithPrf. */
+export async function unlockVaultWithAccountPasskey(record: import('../crypto/shared/keyVault.js').VaultRecord, accountId: string): Promise<PasskeyVaultOpen> {
+  const slots = vaultPasskeySlots(record);
+  if (!slots.length) return { ok: false, reason: 'no_passkey_in_vault' };
+  if (!passkeysSupported()) return { ok: false, reason: 'unsupported' };
+  const evalByCredential: Record<string, { first: string }> = {};
+  for (const s of slots) evalByCredential[s.credentialId!] = { first: s.prfSalt! };
+  const challenge = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  let got: Json | null;
+  try {
+    got = (await get({
+      challenge,
+      rpId: PASSKEY_RP_ID,
+      timeout: 120000,
+      userVerification: 'required',
+      allowCredentials: slots.map((s) => ({ type: 'public-key' as const, id: s.credentialId! })),
+      extensions: { prf: { evalByCredential } },
+    })) as unknown as Json | null;
+  } catch { return { ok: false, reason: 'cancelled' }; }
+  if (!got) return { ok: false, reason: 'cancelled' };
+  if (!userVerified(got)) return { ok: false, reason: 'failed' };
+  const prfOutput = prfResultOf(got);
+  if (!prfOutput) return { ok: false, reason: 'unsupported' };
+  try {
+    const credentialId = typeof got.rawId === 'string' ? got.rawId : String(got.id ?? '');
+    const opened = await Vault.unlockWithPrf(record, { prfOutput, credentialId, accountId });
+    return { ok: true, payload: opened.payload, dek: opened.dek };
+  } catch { return { ok: false, reason: 'failed' }; } finally { Vault.wipe(prfOutput); }
+}
+
+export type PasskeyOneTapResult =
+  | { ok: true; payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array; steppedUp: boolean }
+  | { ok: false; reason: 'no_server_passkey' | 'no_passkey_in_vault' | 'unsupported' | 'cancelled' | 'failed' };
+
+/**
+ * ONE Face ID / fingerprint prompt for both server step-up and vault unlock (matches web passkeyOneTap):
+ * the server's one-time WebAuthn challenge and the vault's PRF extension ride the same get().
+ * Only the standard WebAuthn assertion (with empty clientExtensionResults) is sent to VeriChar;
+ * the PRF output stays on this phone and is wiped in finally.
+ */
+export async function passkeyStepUpAndUnlockVault(
+  api: ApiClient,
+  record: import('../crypto/shared/keyVault.js').VaultRecord,
+  accountId: string,
+): Promise<PasskeyOneTapResult> {
+  const slots = vaultPasskeySlots(record);
+  if (!slots.length) return { ok: false, reason: 'no_passkey_in_vault' };
+  if (!passkeysSupported()) return { ok: false, reason: 'unsupported' };
+  let options: Awaited<ReturnType<ApiClient['passkeyStepUpOptions']>>;
+  try {
+    options = await api.passkeyStepUpOptions();
+  } catch {
+    return { ok: false, reason: 'no_server_passkey' };
+  }
+  const pk = options.publicKey;
+  const allowIds = new Set((pk.allowCredentials ?? []).map((c) => c.id));
+  const matching = slots.filter((s) => allowIds.has(s.credentialId!));
+  if (!matching.length) return { ok: false, reason: 'no_server_passkey' };
+  const evalByCredential: Record<string, { first: string }> = {};
+  for (const s of matching) evalByCredential[s.credentialId!] = { first: s.prfSalt! };
+  let got: Json | null;
+  try {
+    got = (await get({
+      challenge: pk.challenge,
+      rpId: pk.rpId || PASSKEY_RP_ID,
+      timeout: pk.timeout,
+      userVerification: 'required',
+      allowCredentials: (pk.allowCredentials ?? []).filter((c) => matching.some((s) => s.credentialId === c.id)),
+      extensions: { prf: { evalByCredential } },
+    })) as unknown as Json | null;
+  } catch { return { ok: false, reason: 'cancelled' }; }
+  if (!got) return { ok: false, reason: 'cancelled' };
+  if (!userVerified(got)) return { ok: false, reason: 'failed' };
+  const prfOutput = prfResultOf(got);
+  if (!prfOutput) return { ok: false, reason: 'unsupported' };
+  let opened: { payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array };
+  try {
+    const credentialId = typeof got.rawId === 'string' ? got.rawId : String(got.id ?? '');
+    opened = await Vault.unlockWithPrf(record, { prfOutput, credentialId, accountId });
+  } catch { return { ok: false, reason: 'failed' }; } finally { Vault.wipe(prfOutput); }
+  let steppedUp = false;
+  try {
+    const verified = await api.passkeyStepUpVerify(options.challengeId, credentialForServer(got, 'get'));
+    steppedUp = Boolean(verified.steppedUp);
+  } catch { steppedUp = false; }
+  return { ok: true, payload: opened.payload, dek: opened.dek, steppedUp };
+}
+
+export type PasskeyAdded =
+  | { ok: true; vaultSlot: boolean; oneTap: boolean; record?: import('../crypto/shared/keyVault.js').VaultRecord; prfMissing?: boolean }
+  | { ok: false; message: string };
+
+/**
+ * "Add a passkey", like the website: register with the PRF extension and, when the vault is open, add a
+ * vault PRF slot (credential ID + random salt + wrapped key) so this passkey opens the vault on any device
+ * where it syncs. Without an open vault it only registers the passkey for server step-up.
+ */
+export async function addAccountPasskey(
+  api: ApiClient,
+  vault: { record: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number; dek: Uint8Array; payload: import('../crypto/shared/keyVault.js').VaultPayload; accountId: string } | null,
+  opts: { deferSave?: boolean } = {},
+): Promise<PasskeyAdded> {
+  if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
+  const options = await api.passkeyRegisterOptions();
+  const pk = options.publicKey;
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const prfSalt = b64u(salt);
+  Vault.wipe(salt);
+  let created: Json | null;
+  try {
+    created = (await create({
+      challenge: pk.challenge,
+      rp: pk.rp,
+      user: pk.user,
+      pubKeyCredParams: pk.pubKeyCredParams,
+      timeout: pk.timeout,
+      attestation: pk.attestation,
+      authenticatorSelection: {
+        userVerification: 'required',
+        residentKey: (['required', 'preferred', 'discouraged'] as const).includes(pk.authenticatorSelection?.residentKey as 'required')
+          ? (pk.authenticatorSelection?.residentKey as 'required' | 'preferred' | 'discouraged')
+          : undefined,
+      },
+      excludeCredentials: pk.excludeCredentials,
+      extensions: { prf: { eval: { first: prfSalt } } },
+    })) as unknown as Json | null;
+  } catch { return { ok: false, message: 'The passkey prompt was cancelled.' }; }
+  if (!created) return { ok: false, message: 'The passkey prompt was cancelled.' };
+  const credentialId = typeof created.rawId === 'string' ? created.rawId : String(created.id ?? '');
+
+  let vaultSlot = false;
+  let nextRecord: import('../crypto/shared/keyVault.js').VaultRecord | undefined;
+  let prfMissing = false;
+  if (vault) {
+    let prfOutput = prfResultOf(created);
+    if (!prfOutput) {
+      // Some authenticators only return the PRF output on get().
+      let got: Json | null = null;
+      try {
+        got = (await get({
+          challenge: b64u(crypto.getRandomValues(new Uint8Array(32))),
+          rpId: pk.rp.id || PASSKEY_RP_ID,
+          timeout: 120000,
+          userVerification: 'required',
+          allowCredentials: [{ type: 'public-key', id: credentialId }],
+          extensions: { prf: { eval: { first: prfSalt } } },
+        })) as unknown as Json | null;
+      } catch { got = null; }
+      if (got && userVerified(got)) prfOutput = prfResultOf(got);
+    }
+    if (!prfOutput) prfMissing = true;
+    if (prfOutput) {
+      try {
+        nextRecord = await Vault.addPrfSlot(vault.record, { dek: vault.dek, payload: vault.payload, prfOutput, credentialId, prfSalt, rpId: PASSKEY_RP_ID, accountId: vault.accountId });
+        if (!opts.deferSave) await api.saveVault(nextRecord, vault.vaultVersion);
+        vaultSlot = true;
+      } finally { Vault.wipe(prfOutput); }
+    }
+  }
+  let oneTap = false;
+  try {
+    await api.passkeyRegisterVerify(options.challengeId, credentialForServer(created, 'create'));
+    oneTap = true;
+  } catch { oneTap = false; }
+  if (!oneTap && !vaultSlot) return { ok: false, message: 'Could not add a passkey. Try again.' };
+  return { ok: true, vaultSlot, oneTap, record: nextRecord, prfMissing };
+}

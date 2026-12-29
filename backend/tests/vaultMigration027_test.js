@@ -49,7 +49,7 @@ describe('migration 027 file and runner', () => {
     const applied = await runMigrations({ pool, log: () => {} });
     assert.ok(applied.includes(FILE_027));
     assert.ok(applied.indexOf(FILE_027) > applied.indexOf('026_registry_sync_record_counts.sql'));
-    assert.equal(applied[applied.length - 1], '033_charity_account_session_events.sql');
+    assert.equal(applied[applied.length - 1], '035_account_settings_fallback.sql');
     assert.equal(queries.length, applied.length);
   });
 
@@ -127,7 +127,9 @@ describe('migration 027 constraint compatibility with accountSecurity', () => {
     const created = await Vault.createVault({ passcode: 'correct horse battery 42', accountId: ACCOUNT });
     const withRecovery = await Vault.addRecoverySlot(created.record, { dek: created.dek, payload: created.payload, accountId: ACCOUNT });
     const record = withRecovery.record;
-    assert.doesNotThrow(() => sec.validateVaultRecord(record));
+    assert.throws(() => sec.validateVaultRecord(record), /passcode_slot_not_allowed/, 'legacy passcode slot');
+    const { compliantRecord } = require('./helpers/compliantVault');
+    sec.validateVaultRecord(await compliantRecord(created, ACCOUNT));
     assert.ok(record.slots.some((s) => s.kind === 'recovery'));
     assert.equal(record.kdf.alg, 'Argon2id');
     assert.deepEqual(sec.findForbiddenFields(record), []);

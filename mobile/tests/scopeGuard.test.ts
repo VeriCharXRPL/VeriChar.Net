@@ -5,9 +5,9 @@ import { HASH_A, UUID_A } from './helpers.ts';
 
 const code = (fn: () => unknown) => { try { fn(); } catch (e) { return (e as ScopeError).code; } return 'no_throw'; };
 
-test('roles: only charity and vendor', () => {
+test('roles: charity, vendor, and donor', () => {
   assert.ok(isCompanionRole('charity') && isCompanionRole('vendor'));
-  for (const r of ['donor', 'clinician', 'enterprise', 'admin', '', null, undefined, 'Charity']) assert.equal(code(() => assertCompanionRole(r)), 'role_not_supported', String(r));
+  for (const r of ['clinician', 'enterprise', 'admin', '', null, undefined, 'Charity']) assert.equal(code(() => assertCompanionRole(r)), 'role_not_supported', String(r));
   assert.equal(code(() => assertSignInBodyRole({ role: 'clinician' })), 'role_not_supported');
   assert.doesNotThrow(() => assertSignInBodyRole({ role: 'vendor' }));
 });
@@ -29,8 +29,9 @@ test('routes: care-voucher, clinician, donor, enterprise and money-moving paths 
     }
   }
 });
-test('routes: donor / clinician sessions are refused outright', () => {
-  for (const role of ['donor', 'clinician', 'enterprise']) assert.equal(code(() => assertCompanionRoute(role, 'GET', '/v1/account/security')), 'role_not_supported');
+test('routes: clinician and enterprise sessions are refused outright; donor can read its own account', () => {
+  assert.doesNotThrow(() => assertCompanionRoute('donor', 'GET', '/v1/account/security'));
+  for (const role of ['clinician', 'enterprise']) assert.equal(code(() => assertCompanionRoute(role, 'GET', '/v1/account/security')), 'role_not_supported');
 });
 test('routes: wrong method, unknown path, traversal and encoded tricks fail closed', () => {
   assert.equal(code(() => assertCompanionRoute('charity', 'DELETE', '/v1/charity/deliveries')), 'route_not_allowlisted');

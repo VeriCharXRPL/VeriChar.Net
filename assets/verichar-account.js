@@ -47,9 +47,9 @@
     vault_version_conflict: 'Your vault changed on another device. Reload and try again.',
     vault_kdf_mismatch: 'Set your passcode before saving a vault.',
     rate_limited: 'Too many tries. Wait a minute.',
-    prf_not_supported: 'This passkey or browser cannot unlock a vault (no WebAuthn PRF). Use your passcode, or a current browser with a synced passkey.',
+    prf_not_supported: 'This passkey or browser cannot unlock a vault (no WebAuthn PRF). Use a supported phone or browser, or your Vault Recovery Kit.',
     passkey_not_supported: 'This browser does not support passkeys.',
-    vault_unlock_failed: 'Could not unlock the vault with that passcode or passkey.',
+    vault_unlock_failed: 'Could not unlock the vault. Use your fingerprint or passkey, or your Vault Recovery Kit.',
     second_factor_must_differ: 'Use an authenticator app, or a different email or phone than the one you sign in with.',
     invalid_email: 'Enter a valid email address.',
     invalid_phone: 'Enter your mobile number with the country code, like +1 555 123 4567.',
@@ -138,14 +138,32 @@
     if (r.ok && r.body) {
       status = r.body;
       if (r.body.session && r.body.session.expiresAt) saveSession({ expiresAt: r.body.session.expiresAt });
+    } else if (r.status === 403 && r.body && r.body.error === 'passkey_step_up_required') {
+      // Signed in, but account settings stay closed until this session's passkey step-up is fresh.
+      status = { accountSettingsLocked: true, account: { role: '', address: null }, session: {}, passcode: {}, secondFactor: {}, vault: {}, webauthn: { credentials: [{}] } };
+      accountPasskeyOk = false;
     } else {
       status = null;
     }
     return render();
   }
+  let accountPasskeyOk = false;
+  function passkeyCount() {
+    if (!status) return 0;
+    return status.webauthn && Array.isArray(status.webauthn.credentials) ? status.webauthn.credentials.length : 0;
+  }
+  function b64uBytes(s) {
+    const pad = s.replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(pad + '==='.slice((pad.length + 3) % 4));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  }
   function render() {
     show('#signinCard', !status);
-    show('#securityCards', Boolean(status));
+    const needsPasskey = Boolean(status) && passkeyCount() > 0 && !accountPasskeyOk;
+    show('#accountPasskeyGate', needsPasskey);
+    show('#securityCards', Boolean(status) && !needsPasskey);
     if (!status) return;
     const s = status;
     const contact = s.account.signInContact && s.account.signInContact.sentTo;
@@ -160,8 +178,12 @@
     show('#passUnlock', s.passcode.set && !s.session.passcodeOk);
     show('#twoEnroll', s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk));
     show('#twoVerify', s.session.passcodeOk && s.secondFactor.enabled && !s.session.secondFactorOk);
-    show('#vaultCard', s.session.passcodeOk && s.session.secondFactorOk);
-    show('#linkCard', s.session.passcodeOk && s.session.secondFactorOk && !s.account.walletLinked);
+    const donorPasscode = s.account.role === 'donor' && s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk);
+    const isDonor = s.account.role === 'donor';
+    const securityReady = Boolean((s.session.passcodeOk && s.session.secondFactorOk) || donorPasscode);
+    show('#vaultCard', securityReady && !isDonor);
+    show('#donorPasskeyCard', securityReady && isDonor);
+    show('#linkCard', ((s.session.passcodeOk && s.session.secondFactorOk) || donorPasscode) && !s.account.walletLinked);
     // Wallet-first account with no email / phone sign-in yet: add one (never a second account).
     const full = Boolean(s.session.passcodeOk && s.session.secondFactorOk);
     show('#attachCard', full && !s.account.signInContact && (s.secondFactor.emailAvailable || s.secondFactor.smsAvailable));
@@ -181,10 +203,23 @@
     $('#contactResetCodeNote').textContent = s.secondFactor.recoveryCodesLeft > 0
       ? 'Because 2-step verification is on, enter one of your recovery codes. Each recovery code works once.'
       : 'Because 2-step verification is on, a recovery code is needed, and this account has none left. Email VeriChar@proton.me for help.';
-    show('#vaultCreate', !s.vault.present);
+    const donorNoVault = s.account.role === 'donor' && !s.vault.present;
+    show('#vaultCreate', !s.vault.present && !donorNoVault);
     show('#vaultHave', s.vault.present);
     $('#vaultState').textContent = vaultSession.isUnlocked() ? 'Unlocked on this device (keys in memory only). Lock when done.' : 'Locked.';
-    show('#vaultUnlocked', vaultSession.isUnlocked());
+    show('#vaultUnlocked', vaultSession.isUnlocked() || donorNoVault);
+    show('#recoveryKitBtn', !donorNoVault);
+    show('#vaultRotate', !donorNoVault);
+    show('#vaultLock', !donorNoVault);
+    if (s.vault.present && !vaultSession.isUnlocked()) {
+      // Legacy vaults (with a passcode slot) may use the passcode one last time, to migrate only.
+      api('/v1/account/vault').then((vr) => {
+        const legacy = Boolean(vr.ok && vr.body && vr.body.vault && hasPasscodeSlot(vr.body.vault));
+        show('#vaultLegacyPassRow', legacy); show('#vaultUnlockPass', legacy);
+        if (vr.ok && vr.body && vr.body.vault && !hasRecoverySlot(vr.body.vault)) show('#recoveryUnlockBox', false);
+      }).catch(() => undefined);
+    } else { show('#vaultLegacyPassRow', false); show('#vaultUnlockPass', false); }
+    renderMigrate();
     show('#vaultBackupPrompt', Boolean(s.vault.present && s.vault.passkeys < 2 && !s.vault.hasRecoveryKit));
     show('#recoveryUnlockBox', Boolean(s.vault.present && s.vault.hasRecoveryKit && !vaultSession.isUnlocked()));
     const pkBtn = $('#vaultUnlockPasskey');
@@ -414,34 +449,215 @@
     if (!r.ok) { say('#vaultMsg', 'err', errText(r.body, r.status)); return null; }
     return r.body;
   }
+  async function putVaultResult(record, expectedVersion, rotate) {
+    return api(rotate ? '/v1/account/vault/rotate' : '/v1/account/vault', { method: 'POST', body: expectedVersion === null ? { record } : { record, expectedVersion } });
+  }
   async function putVault(record, expectedVersion, rotate) {
-    const r = await api(rotate ? '/v1/account/vault/rotate' : '/v1/account/vault', { method: 'POST', body: expectedVersion === null ? { record } : { record, expectedVersion } });
+    const r = await putVaultResult(record, expectedVersion, rotate);
     if (!r.ok) { say('#vaultMsg', 'err', errText(r.body, r.status)); return false; }
     return true;
   }
   $('#vaultLock').addEventListener('click', () => { lockVault(); say('#vaultMsg', '', ''); render(); });
+  // ---------- vault setup and legacy migration (Brianne's rule, Dec 28 2026) ----------
+  // The vault opens ONLY with a passkey (WebAuthn PRF) or the Vault Recovery Kit. The typed passcode
+  // stays a sign-in factor and never decrypts the vault. A new vault is saved only after a PRF passkey
+  // slot AND a confirmed Recovery Kit exist. If the browser or device cannot do PRF, setup stops with a
+  // message instead of falling back to the passcode.
+  //
+  // Legacy vaults (made before this rule) still carry a passcode slot. They may be opened with the
+  // passcode ONE LAST TIME, only to migrate: add a PRF passkey slot and a Recovery Kit if missing, then
+  // remove the passcode slot and re-save (behind the settings gate). After that the passcode never
+  // decrypts the vault again.
+  const PRF_UNSUPPORTED = 'This browser or device cannot lock your vault with a passkey (no WebAuthn PRF). Use a supported phone or browser, such as a current Chrome, Safari or Edge with a synced passkey.';
+  const hasPasscodeSlot = (record) => Boolean(record && Array.isArray(record.slots) && record.slots.some((x) => x && x.kind === 'passcode'));
+  const hasPrfSlot = (record) => Boolean(record && record.slots.some((x) => x && x.kind === 'webauthn_prf' && x.rpId === RP_ID));
+  const hasRecoverySlot = (record) => Boolean(record && record.slots.some((x) => x && x.kind === 'recovery'));
+  const last4 = (key) => String(key || '').replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase();
+  const confirmedLast4 = (typed, key) => String(typed || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase() === last4(key) && last4(key).length === 4;
+  let setup = null; // { record, dek, payload, kitKey, kitText } kept in memory only until the vault is saved
+  let migrate = null; // { kitKey, kitConfirmed } while a legacy vault is being updated
+  const downloadText = (text, name) => {
+    try {
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { /* the key is still shown for copying or printing */ }
+  };
+  async function addPrfPasskeyTo(record, dek, payload) {
+    const server = await passkeyServerOptions();
+    if (server === 'ask') { say('#vaultMsg', 'warn', 'Confirm your passcode, then press the passkey button again. (This turns on one-tap Face ID / fingerprint confirmations.)'); return null; }
+    if (server === 'bad') { say('#vaultMsg', 'err', 'That passcode is not right.'); return null; }
+    let pk;
+    try { pk = await Vault.registerPasskey({ rpId: RP_ID, userName: 'VeriChar ' + status.account.role + ' ' + (status.account.address || status.account.id).slice(0, 8), server: server && server.publicKey }); }
+    catch (e) {
+      const cancelled = e && e.name === 'NotAllowedError';
+      say('#vaultMsg', 'err', cancelled ? 'The passkey prompt was cancelled.' : (e && e.message === 'prf_not_supported' ? PRF_UNSUPPORTED : (ERRORS[e && e.message] || 'Could not add a passkey on this device.')));
+      return null;
+    }
+    try {
+      const next = await Vault.addPrfSlot(record, { dek, payload, prfOutput: pk.prfOutput, credentialId: pk.credentialId, prfSalt: pk.prfSalt, rpId: pk.rpId, label: $('#passkeyLabel') ? $('#passkeyLabel').value : '', accountId: accountId() });
+      if (server && pk.registration) {
+        await api('/v1/account/security/webauthn/register/verify', { method: 'POST', body: { challengeId: server.challengeId, credential: pk.registration, label: ($('#passkeyLabel') && $('#passkeyLabel').value) || undefined } });
+      }
+      return next;
+    } finally { Vault.wipe(pk.prfOutput); }
+  }
+  function renderSetup() {
+    if (!setup) return;
+    show('#vaultSetupSteps', true);
+    const pk = hasPrfSlot(setup.record); const kit = Boolean(setup.kitKey);
+    $('#vaultSetupState').textContent = 'Passkey: ' + (pk ? 'added' : 'not yet') + ' · Vault Recovery Kit: ' + (kit ? 'created, confirm it below' : 'not yet');
+    show('#vaultSetupPasskeyBtn', !pk);
+    show('#vaultSetupKitBtn', pk && !kit);
+    show('#vaultSetupKitBox', kit);
+  }
   $('#vaultCreateBtn').addEventListener('click', async () => {
-    const passcode = pendingPasscode || $('#vaultPass').value;
-    if (!passcode) return say('#vaultMsg', 'err', 'Enter your passcode.');
-    say('#vaultMsg', 'warn', 'Making your release key and encrypting it on this device…');
+    if (!Vault.passkeySupported()) return say('#vaultMsg', 'err', PRF_UNSUPPORTED);
     const k = await api('/v1/account/passcode/kdf');
     if (!k.ok) return say('#vaultMsg', 'err', errText(k.body, k.status));
-    let made;
-    try { made = await Vault.createVault({ passcode, accountId: accountId(), kdf: k.body.kdf }); } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'Could not create the vault on this device.'); }
-    $('#vaultPass').value = '';
-    if (!(await putVault(made.record, null, false))) { Vault.wipe(made.dek); return undefined; }
-    vaultSession.unlock({ payload: made.payload, dek: made.dek, record: made.record });
-    say('#vaultMsg', 'ok', 'Vault saved. Only ciphertext and your public key were uploaded. Add a passkey so Face ID, fingerprint or your device PIN can open it on all your devices.');
+    try {
+      const made = await Vault.createVaultForPasskey({ accountId: accountId(), kdf: k.body.kdf });
+      setup = { record: made.record, dek: made.dek, payload: made.payload, kitKey: null, kitText: null };
+    } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'Could not create the vault on this device.'); }
+    say('#vaultMsg', 'warn', 'Vault made on this device. Now add a passkey, then create and confirm your Vault Recovery Kit.');
+    renderSetup();
+  });
+  if ($('#vaultSetupPasskeyBtn')) $('#vaultSetupPasskeyBtn').addEventListener('click', async () => {
+    if (!setup) return undefined;
+    const next = await addPrfPasskeyTo(setup.record, setup.dek, setup.payload);
+    if (!next) return undefined;
+    setup.record = next;
+    say('#vaultMsg', 'ok', 'Passkey added. Now create your Vault Recovery Kit.');
+    return renderSetup();
+  });
+  if ($('#vaultSetupKitBtn')) $('#vaultSetupKitBtn').addEventListener('click', async () => {
+    if (!setup || !hasPrfSlot(setup.record)) return undefined;
+    let out;
+    try { out = await Vault.addRecoverySlot(setup.record, { dek: setup.dek, payload: setup.payload, accountId: accountId() }); }
+    catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'Could not generate a Recovery Kit on this device.'); }
+    setup.record = out.record; setup.kitKey = out.recoveryKey;
+    setup.kitText = Vault.formatRecoveryKitText({ accountId: accountId(), role: status.account.role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId });
+    $('#vaultSetupKitKey').textContent = out.recoveryKey;
+    downloadText(setup.kitText, 'verichar-vault-recovery-kit-' + out.recoveryId + '.txt');
+    say('#vaultMsg', 'warn', 'Save your Vault Recovery Kit, then type its last 4 characters to confirm.');
+    return renderSetup();
+  });
+  if ($('#vaultSetupKitConfirmBtn')) $('#vaultSetupKitConfirmBtn').addEventListener('click', async () => {
+    if (!setup || !setup.kitKey) return undefined;
+    if (!hasPrfSlot(setup.record) || !hasRecoverySlot(setup.record)) return say('#vaultMsg', 'err', 'Add a passkey and create your Vault Recovery Kit first.');
+    if (!confirmedLast4($('#vaultSetupKitConfirm').value, setup.kitKey)) return say('#vaultMsg', 'err', 'Those are not the last 4 characters of your Recovery Key. Check your saved kit and try again.');
+    const record = await Vault.sealAsNewVault(setup.record, { dek: setup.dek, payload: setup.payload, accountId: accountId() });
+    if (!(await putVault(record, null, false))) return undefined;
+    vaultSession.unlock({ payload: setup.payload, dek: setup.dek, record });
+    Vault.wipe(setup.dek);
+    setup = null;
+    $('#vaultSetupKitConfirm').value = ''; $('#vaultSetupKitKey').textContent = '';
+    show('#vaultSetupSteps', false);
+    say('#vaultMsg', 'ok', 'Vault saved. It opens only with your fingerprint or passkey, or your Vault Recovery Kit. Only ciphertext and your public key were uploaded.');
     return refresh();
   });
+
+  // Legacy migration UI.
+  function renderMigrate() {
+    const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
+    const legacy = Boolean(unlocked && hasPasscodeSlot(unlocked.record));
+    show('#vaultMigrate', legacy);
+    if (!legacy) return;
+    const sv = (status && status.vault && Number.isInteger(status.vault.vaultVersion)) ? status.vault.vaultVersion : unlocked.record.vaultVersion;
+    if (!migrate) migrate = { kitKey: null, kitConfirmed: false, serverVersion: sv };
+    else if (!Number.isInteger(migrate.serverVersion)) migrate.serverVersion = sv;
+    const pk = hasPrfSlot(unlocked.record); const kit = hasRecoverySlot(unlocked.record);
+    $('#vaultMigrateState').textContent = 'Passkey: ' + (pk ? 'added' : 'needed') + ' · Vault Recovery Kit: ' + (kit ? (migrate.kitKey && !migrate.kitConfirmed ? 'created, confirm it below' : 'ready to save') : 'needed');
+    show('#vaultMigratePasskeyBtn', !pk);
+    show('#vaultMigrateKitBtn', pk && !kit);
+    show('#vaultMigrateKitBox', Boolean(migrate.kitKey) && !migrate.kitConfirmed);
+  }
+  if ($('#vaultMigratePasskeyBtn')) $('#vaultMigratePasskeyBtn').addEventListener('click', async () => {
+    const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
+    if (!unlocked) return undefined;
+    const next = await addPrfPasskeyTo(unlocked.record, unlocked.dek, unlocked.payload);
+    if (!next) return undefined;
+    unlocked.record = next;
+    say('#vaultMsg', 'ok', 'Passkey added.');
+    return renderMigrate();
+  });
+  if ($('#vaultMigrateKitBtn')) $('#vaultMigrateKitBtn').addEventListener('click', async () => {
+    const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
+    if (!unlocked) return undefined;
+    let out;
+    try { out = await Vault.addRecoverySlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId() }); }
+    catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'Could not generate a Recovery Kit on this device.'); }
+    unlocked.record = out.record;
+    if (!migrate) migrate = { kitKey: null, kitConfirmed: false };
+    migrate.kitKey = out.recoveryKey; migrate.kitConfirmed = false;
+    $('#vaultMigrateKitKey').textContent = out.recoveryKey;
+    downloadText(Vault.formatRecoveryKitText({ accountId: accountId(), role: status.account.role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId }), 'verichar-vault-recovery-kit-' + out.recoveryId + '.txt');
+    say('#vaultMsg', 'warn', 'Save your Vault Recovery Kit, then type its last 4 characters to confirm.');
+    return renderMigrate();
+  });
+  function mergeMigrationSlots(serverRecord, localRecord) {
+    const merged = JSON.parse(JSON.stringify(serverRecord));
+    const slots = Array.isArray(merged.slots) ? merged.slots.slice() : [];
+    for (const s of (localRecord.slots || [])) {
+      if (!s || s.kind === 'passcode') continue;
+      if (s.kind === 'webauthn_prf' && !slots.some((x) => x.kind === 'webauthn_prf' && x.credentialId === s.credentialId)) slots.push(s);
+      if (s.kind === 'recovery' && !slots.some((x) => x.kind === 'recovery' && x.recoveryId === s.recoveryId)) slots.push(s);
+    }
+    merged.slots = slots;
+    return merged;
+  }
+  async function finishMigration() {
+    const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
+    if (!unlocked || !hasPasscodeSlot(unlocked.record)) return true;
+    if (!hasPrfSlot(unlocked.record) || !hasRecoverySlot(unlocked.record)) { renderMigrate(); say('#vaultMsg', 'warn', 'Add a passkey and a Vault Recovery Kit to finish updating your vault.'); return false; }
+    if (migrate && migrate.kitKey && !migrate.kitConfirmed) {
+      if (!confirmedLast4($('#vaultMigrateKitConfirm').value, migrate.kitKey)) { say('#vaultMsg', 'err', 'Those are not the last 4 characters of your Recovery Key. Check your saved kit and try again.'); return false; }
+      migrate.kitConfirmed = true;
+    }
+    const baseVersion = (migrate && Number.isInteger(migrate.serverVersion)) ? migrate.serverVersion
+      : (status && status.vault && Number.isInteger(status.vault.vaultVersion) ? status.vault.vaultVersion : unlocked.record.vaultVersion);
+    let saved = await Vault.removePasscodeSlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId(), targetVersion: baseVersion + 1 });
+    let res = await putVaultResult(saved, baseVersion, false);
+    if (!res.ok && res.status === 409 && res.body && (res.body.error === 'vault_version_conflict' || res.body.error === 'vault_version_must_increase')) {
+      const fresh = await api('/v1/account/vault');
+      if (fresh.ok && fresh.body && fresh.body.vault) {
+        const merged = mergeMigrationSlots(fresh.body.vault, unlocked.record);
+        saved = await Vault.removePasscodeSlot(merged, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId(), targetVersion: fresh.body.vaultVersion + 1 });
+        res = await putVaultResult(saved, fresh.body.vaultVersion, false);
+      }
+    }
+    if (!res.ok) { say('#vaultMsg', 'err', errText(res.body, res.status)); renderMigrate(); return false; }
+    unlocked.record = saved;
+    migrate = null;
+    if ($('#vaultMigrateKitConfirm')) $('#vaultMigrateKitConfirm').value = '';
+    say('#vaultMsg', 'ok', 'Your vault is updated. It opens only with your fingerprint or passkey, or your Vault Recovery Kit.');
+    renderMigrate();
+    return true;
+  }
+  if ($('#vaultMigrateFinishBtn')) $('#vaultMigrateFinishBtn').addEventListener('click', async () => { await finishMigration(); return refresh(); });
+  async function afterUnlock(record) {
+    if (hasPasscodeSlot(record)) {
+      migrate = { kitKey: null, kitConfirmed: false };
+      if (hasPrfSlot(record) && hasRecoverySlot(record)) await finishMigration();
+      else say('#vaultMsg', 'warn', 'Unlocked. Update your vault now: it will open only with your fingerprint or passkey, or your Vault Recovery Kit.');
+    }
+    renderMigrate();
+  }
+
   $('#vaultUnlockPass').addEventListener('click', async () => {
     const v = await fetchVault(); if (!v) return undefined;
+    // Migration only: the passcode opens a legacy vault one last time, and never a migrated one.
+    if (!hasPasscodeSlot(v.vault)) { $('#vaultPass2').value = ''; return say('#vaultMsg', 'err', 'Your vault opens only with your fingerprint or passkey, or your Vault Recovery Kit.'); }
+    let u;
     try {
-      const u = await Vault.unlockWithPasscode(v.vault, pendingPasscode || $('#vaultPass2').value, { accountId: accountId() });
+      u = await Vault.unlockWithPasscode(v.vault, pendingPasscode || $('#vaultPass2').value, { accountId: accountId() });
       vaultSession.unlock({ payload: u.payload, dek: u.dek, record: v.vault });
     } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || ERRORS.vault_unlock_failed); }
     $('#vaultPass2').value = '';
     say('#vaultMsg', 'ok', 'Unlocked on this device.');
+    await afterUnlock(v.vault);
     return render();
   });
   $('#vaultUnlockPasskey').addEventListener('click', async () => {
@@ -451,15 +667,18 @@
       vaultSession.unlock({ payload: u.payload, dek: u.dek, record: v.vault });
     } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed)); }
     say('#vaultMsg', 'ok', 'Unlocked with your passkey.');
+    await afterUnlock(v.vault);
     return render();
   });
   /** Server registration options for a new passkey (fresh step-up needed); null = local-only passkey. */
-  async function passkeyServerOptions() {
+  async function passkeyServerOptions(donor = false) {
+    const passInput = donor ? '#donorPasskeyPass' : '#passkeyPass';
+    const passRow = donor ? '#donorPasskeyPassRow' : '#passkeyPassRow';
     let o = await api('/v1/account/security/webauthn/register/options', { method: 'POST', body: {} });
     if (!o.ok && o.body && o.body.error === 'step_up_required') {
-      const p = $('#passkeyPass').value;
-      if (!p) { $('#passkeyPassRow').hidden = false; return 'ask'; }
-      $('#passkeyPass').value = '';
+      const p = $(passInput).value;
+      if (!p) { $(passRow).hidden = false; return 'ask'; }
+      $(passInput).value = '';
       const k = await api('/v1/account/passcode/kdf');
       if (!k.ok || !k.body) return 'bad';
       let authVerifier;
@@ -470,8 +689,87 @@
     }
     return o.ok && o.body && o.body.publicKey ? o.body : null;
   }
+  const b64uToBytes = (s) => {
+    const p = String(s || '').replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s || '').length + 3) % 4);
+    const bin = atob(p);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  };
+  const bytesToB64u = (buf) => {
+    const bytes = new Uint8Array(buf);
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 1) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  // No arbitrary redirect: only the fixed /donate page is a return destination.
+  const donorReturn = (() => {
+    if (new URLSearchParams(location.search).get('returnPortal') === 'donate') return '/donate';
+    try {
+      const ref = new URL(document.referrer || '');
+      if (ref.host === location.host && ['/donate', '/donate.html'].includes(ref.pathname)) return '/donate';
+    } catch (e) { /* opened this page directly */ }
+    return null;
+  })();
+  let donorPasskeyBusy = false;
+  if ($('#donorPasskeyAddBtn')) $('#donorPasskeyAddBtn').addEventListener('click', async () => {
+    if (donorPasskeyBusy || !status || !status.account || status.account.role !== 'donor') return undefined;
+    donorPasskeyBusy = true;
+    try {
+      return await addDonorPasskey();
+    } catch (e) {
+      return say('#donorPasskeyMsg', 'err', ERRORS[e && e.message] || 'Could not add a passkey on this device.');
+    } finally {
+      donorPasskeyBusy = false;
+    }
+  });
+  async function addDonorPasskey() {
+      if (!window.PublicKeyCredential || !navigator.credentials || !navigator.credentials.create) return say('#donorPasskeyMsg', 'err', ERRORS.passkey_not_supported);
+      const server = await passkeyServerOptions(true);
+      if (server === 'ask') return say('#donorPasskeyMsg', 'warn', 'Confirm your passcode, then press Add a passkey again.');
+      if (server === 'bad') return say('#donorPasskeyMsg', 'err', 'That passcode is not right.');
+      if (!server || !server.publicKey) return say('#donorPasskeyMsg', 'err', 'Could not start passkey setup. Try again.');
+      let created;
+      try {
+        const pk = server.publicKey;
+        created = await navigator.credentials.create({
+          publicKey: {
+            challenge: b64uToBytes(pk.challenge),
+            rp: pk.rp,
+            user: { id: b64uToBytes(pk.user.id), name: pk.user.name, displayName: pk.user.displayName },
+            pubKeyCredParams: pk.pubKeyCredParams,
+            timeout: pk.timeout,
+            attestation: pk.attestation || 'none',
+            authenticatorSelection: pk.authenticatorSelection,
+            excludeCredentials: (pk.excludeCredentials || []).map((c) => ({ type: 'public-key', id: b64uToBytes(c.id), transports: c.transports })),
+          },
+        });
+      } catch (e) {
+        return say('#donorPasskeyMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : 'Could not add a passkey on this device.');
+      }
+      if (!created) return say('#donorPasskeyMsg', 'err', 'The passkey prompt was cancelled.');
+      const reg = {
+        id: created.id,
+        rawId: bytesToB64u(created.rawId),
+        type: 'public-key',
+        response: {
+          clientDataJSON: bytesToB64u(created.response.clientDataJSON),
+          attestationObject: bytesToB64u(created.response.attestationObject),
+        },
+        clientExtensionResults: {},
+      };
+      const vr = await api('/v1/account/security/webauthn/register/verify', { method: 'POST', body: { challengeId: server.challengeId, credential: reg, label: ($('#donorPasskeyLabel') && $('#donorPasskeyLabel').value) || undefined } });
+      if (!vr.ok) return say('#donorPasskeyMsg', 'err', errText(vr.body, vr.status));
+      if ($('#donorPasskeyLabel')) $('#donorPasskeyLabel').value = '';
+      show('#donorPasskeyPassRow', false);
+      // The server has just verified this passkey registration with user verification.
+      accountPasskeyOk = true;
+      say('#donorPasskeyMsg', 'ok', 'Passkey added.');
+      if (donorReturn) { location.assign(donorReturn); return undefined; }
+      return refresh();
+    }
   $('#passkeyAddBtn').addEventListener('click', async () => {
-    const unlocked = vaultSession.get();
+    const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
     if (!unlocked) return undefined;
     const server = await passkeyServerOptions();
     if (server === 'ask') return say('#vaultMsg', 'warn', 'Confirm your passcode, then press Add a passkey again. (This turns on one-tap Face ID / fingerprint confirmations.)');
@@ -480,8 +778,15 @@
     try { pk = await Vault.registerPasskey({ rpId: RP_ID, userName: 'VeriChar ' + status.account.role + ' ' + (status.account.address || status.account.id).slice(0, 8), server: server && server.publicKey }); } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || 'Could not add a passkey on this device.')); }
     try {
       const next = await Vault.addPrfSlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, prfOutput: pk.prfOutput, credentialId: pk.credentialId, prfSalt: pk.prfSalt, rpId: pk.rpId, label: $('#passkeyLabel').value, accountId: accountId() });
-      if (!(await putVault(next, unlocked.record.vaultVersion, false))) return undefined;
-      unlocked.record = next;
+      // A legacy vault still has a passcode slot, and the server rejects any save that contains one.
+      // Keep the new passkey slot in this tab until migration removes the passcode slot and saves once.
+      if (hasPasscodeSlot(unlocked.record)) {
+        unlocked.record = next;
+        renderMigrate();
+      } else {
+        if (!(await putVault(next, unlocked.record.vaultVersion, false))) return undefined;
+        unlocked.record = next;
+      }
     } finally { Vault.wipe(pk.prfOutput); }
     // Its PUBLIC key only (from the same create()): VeriChar can then verify one-tap step-ups itself.
     let oneTap = false;
@@ -494,9 +799,10 @@
     return refresh();
   });
   $('#vaultRotate').addEventListener('click', async () => {
-    const unlocked = vaultSession.get();
+    const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
     if (!unlocked) return undefined;
     say('#vaultMsg', 'warn', 'Making a new release key on this device…');
+    if (hasPasscodeSlot(unlocked.record)) return say('#vaultMsg', 'warn', 'Finish updating your vault first. Then you can rotate your release key.');
     const out = await Vault.rotateReleaseKey(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId() });
     if (!(await putVault(out.record, unlocked.record.vaultVersion, true))) return undefined;
     unlocked.record = out.record; unlocked.payload = out.payload;
@@ -504,15 +810,22 @@
     return refresh();
   });
   if ($('#recoveryKitBtn')) $('#recoveryKitBtn').addEventListener('click', async () => {
-    const unlocked = vaultSession.get();
+    const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
     if (!unlocked) return undefined;
     say('#vaultMsg', 'warn', 'Generating a 256-bit Vault Recovery Kit on this device…');
     let out;
     try {
       out = await Vault.addRecoverySlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId() });
     } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'Could not generate a Recovery Kit on this device.'); }
-    if (!(await putVault(out.record, unlocked.record.vaultVersion, false))) return undefined;
-    unlocked.record = out.record;
+    if (hasPasscodeSlot(unlocked.record)) {
+      // Legacy vault: do not upload a record that still contains the passcode slot.
+      unlocked.record = out.record;
+      if (!migrate) migrate = { kitKey: null, kitConfirmed: false };
+      migrate.kitKey = out.recoveryKey; migrate.kitConfirmed = false;
+      if ($('#vaultMigrateKitKey')) $('#vaultMigrateKitKey').textContent = out.recoveryKey;
+      renderMigrate();
+    } else if (!(await putVault(out.record, unlocked.record.vaultVersion, false))) return undefined;
+    else unlocked.record = out.record;
     const kitText = Vault.formatRecoveryKitText({
       accountId: accountId(),
       role: status.account.role,
@@ -546,6 +859,7 @@
     } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || ERRORS.vault_unlock_failed); }
     $('#recoveryKeyInput').value = '';
     say('#vaultMsg', 'ok', 'Unlocked with your Recovery Kit on this device.');
+    await afterUnlock(v.vault);
     return render();
   });
   $('#passChangeBtn').addEventListener('click', async () => {
@@ -553,14 +867,12 @@
     try { Vault.checkPasscode(newP); } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || e.message); }
     const v = status.vault.present ? await fetchVault() : null;
     if (status.vault.present && !v) return undefined;
+    if (v && hasPasscodeSlot(v.vault)) return say('#vaultMsg', 'warn', 'Update your vault first: add a passkey and your Vault Recovery Kit. Then you can change your passcode.');
     let next = null; let authVerifier; let currentAuthVerifier; let kdf;
     try {
-      if (v) ({ record: next, authVerifier, currentAuthVerifier, kdf } = await Vault.changePasscode(v.vault, { oldPasscode: oldP, newPasscode: newP, accountId: accountId() }));
-      else {
         const k = await api('/v1/account/passcode/kdf');
         currentAuthVerifier = (await Vault.deriveSecrets(oldP, k.body.kdf)).authVerifier;
         kdf = Vault.newKdf(); authVerifier = (await Vault.deriveSecrets(newP, kdf)).authVerifier;
-      }
     } catch (e) { return say('#vaultMsg', 'err', ERRORS[e.message] || 'That passcode is not right.'); }
     if (next) {
       // With a vault, the passcode and the re-wrapped vault change together in ONE step
@@ -657,18 +969,20 @@
 
   // ---------- link a signing account (only when money moves or a release needs a signature) ----------
   let linkChallenge = null;
+  const syncLinkAddress = () => { const wrap = $('#linkAddressWrap'); if (wrap) wrap.hidden = $('#linkViaXaman').checked; };
+  if ($('#linkViaXaman')) { $('#linkViaXaman').addEventListener('change', syncLinkAddress); syncLinkAddress(); }
   $('#linkStart').addEventListener('click', async () => {
-    const address = $('#linkAddress').value.trim();
-    if (!CLASSIC_RE.test(address)) return say('#linkMsg', 'err', 'Enter your XRPL wallet address (starts with r).');
     const via = $('#linkViaXaman').checked ? 'xaman' : undefined;
-    const r = await api('/v1/account/wallet/link/challenge', { method: 'POST', body: via ? { address, via } : { address } });
+    const address = $('#linkAddress').value.trim();
+    if (!via && !CLASSIC_RE.test(address)) return say('#linkMsg', 'err', 'Enter your XRPL wallet address (starts with r).');
+    const r = await api('/v1/account/wallet/link/challenge', { method: 'POST', body: via ? { via } : { address } });
     if (!r.ok) {
       show('#linkStepUp', Boolean(r.body && r.body.error === 'step_up_required'));
       return say('#linkMsg', 'err', errText(r.body, r.status));
     }
     show('#linkStepUp', false);
     linkChallenge = r.body;
-    if (via && r.body.xaman) rememberXaman({ kind: 'link', challengeId: r.body.challengeId, accountId: status && status.account ? status.account.id : null, address: address, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
+    if (via && r.body.xaman) rememberXaman({ kind: 'link', challengeId: r.body.challengeId, accountId: status && status.account ? status.account.id : null, address: via ? null : address, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
     else forgetXaman('link');
     show('#linkManual', !via); show('#linkXaman', Boolean(via));
     if (via) { $('#linkXamanLink').href = r.body.xaman.signUrl; $('#linkQr').src = r.body.xaman.qrUrl; }
@@ -707,7 +1021,14 @@
   const PENDING_XAMAN_MAX_MS = 15 * 60_000;
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const XAMAN_KINDS = ['signin', 'reset', 'link'];
-  const safeXamanUrl = (u) => (typeof u === 'string' && /^https:\/\/(xumm\.app|xaman\.app)\//.test(u) ? u : null);
+  const safeXamanUrl = (u) => {
+    if (typeof u !== 'string') return null;
+    try {
+      const parsed = new URL(u);
+      if (parsed.protocol !== 'https:' || (parsed.hostname !== 'xumm.app' && parsed.hostname !== 'xaman.app')) return null;
+      return parsed.href;
+    } catch (e) { return null; }
+  };
   function readPendingXaman() {
     let p = null;
     try { p = JSON.parse(localStorage.getItem(PENDING_XAMAN_KEY) || 'null'); } catch (e) { p = null; }
@@ -818,6 +1139,66 @@
     } finally { resuming = false; }
   }
 
+  const unlockBtn = $('#accountPasskeyUnlock');
+  if (unlockBtn) unlockBtn.addEventListener('click', async () => {
+    const msg = '#accountPasskeyMsg';
+    if (!status || !Vault.passkeySupported()) return say(msg, 'err', 'This browser does not support passkeys.');
+    const o = await api('/v1/account/security/webauthn/step-up/options', { method: 'POST', body: {} });
+    if (!o.ok || !o.body || !o.body.publicKey) return say(msg, 'err', errText(o.body, o.status));
+    const pk = o.body.publicKey;
+    let got;
+    try {
+      got = await navigator.credentials.get({ publicKey: {
+        challenge: b64uBytes(pk.challenge),
+        rpId: pk.rpId,
+        timeout: pk.timeout || 120000,
+        userVerification: 'required',
+        allowCredentials: (pk.allowCredentials || []).map((c) => ({ type: 'public-key', id: b64uBytes(c.id), transports: c.transports })),
+      } });
+    } catch (e) {
+      return say(msg, 'err', e && e.name === 'NotAllowedError' ? 'The passkey prompt was cancelled.' : 'Could not confirm with your passkey.');
+    }
+    const v = await api('/v1/account/security/webauthn/step-up/verify', { method: 'POST', body: { challengeId: o.body.challengeId, credential: Vault.assertionJSON(got) } });
+    if (!v.ok || !v.body || v.body.steppedUp !== true) return say(msg, 'err', errText(v.body, v.status));
+    accountPasskeyOk = true;
+    say(msg, '', '');
+    return refresh();
+  });
+
+  let fallbackChallenge = null;
+  const fallbackSend = $('#accountFallbackSend');
+  if (fallbackSend) fallbackSend.addEventListener('click', async () => {
+    const method = $('#accountFallbackMethod').value;
+    if (method !== 'email' && method !== 'sms') return say('#accountPasskeyMsg', 'warn', 'Open your authenticator app, or use a recovery code.');
+    const r = await api('/v1/account/2fa/send', { method: 'POST', body: { method } });
+    if (!r.ok) return say('#accountPasskeyMsg', 'err', errText(r.body, r.status));
+    fallbackChallenge = r.body.challengeId;
+    return say('#accountPasskeyMsg', 'ok', 'Code sent to ' + r.body.sentTo + '.');
+  });
+  const fallbackGo = $('#accountFallbackGo');
+  if (fallbackGo) fallbackGo.addEventListener('click', async () => {
+    const msg = '#accountPasskeyMsg';
+    const pass = $('#accountFallbackPass').value;
+    const method = $('#accountFallbackMethod').value;
+    const code = $('#accountFallbackCode').value.trim();
+    if (!pass || !code) return say(msg, 'warn', 'Enter your passcode and a 2-step code.');
+    const k = await api('/v1/account/passcode/kdf');
+    if (!k.ok || !k.body || !k.body.kdf) return say(msg, 'err', errText(k.body, k.status));
+    let authVerifier;
+    try { ({ authVerifier } = await Vault.deriveSecrets(pass, k.body.kdf)); } catch (e) { return say(msg, 'err', 'That passcode is not right.'); }
+    const p = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
+    if (!p.ok) return say(msg, 'err', errText(p.body, p.status));
+    const body = { method, code };
+    if (method === 'email' || method === 'sms') body.challengeId = fallbackChallenge;
+    const v = await api('/v1/account/2fa/verify', { method: 'POST', body });
+    if (!v.ok) return say(msg, 'err', errText(v.body, v.status));
+    $('#accountFallbackPass').value = '';
+    $('#accountFallbackCode').value = '';
+    accountPasskeyOk = true;
+    say(msg, '', '');
+    return refresh();
+  });
+
   refresh().then(resumeXaman);
-  window.addEventListener('pageshow', (ev) => { if (ev && ev.persisted) refresh().then(resumeXaman); });
+  window.addEventListener('pageshow', (ev) => { if (ev && ev.persisted) { accountPasskeyOk = false; refresh().then(resumeXaman); } });
 })();
