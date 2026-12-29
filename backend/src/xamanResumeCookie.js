@@ -19,14 +19,6 @@ function isSecure(request) {
   return Boolean(request && request.socket && request.socket.encrypted);
 }
 
-function appendSetCookie(response, cookie) {
-  if (!response || typeof response.setHeader !== 'function') return;
-  const existing = typeof response.getHeader === 'function' ? response.getHeader('set-cookie') : undefined;
-  if (!existing) response.setHeader('set-cookie', [cookie]);
-  else if (Array.isArray(existing)) response.setHeader('set-cookie', existing.concat(cookie));
-  else response.setHeader('set-cookie', [String(existing), cookie]);
-}
-
 function setXamanResumeCookie(request, response, kind, requestId, secret, expiresAt) {
   const base = KINDS[kind];
   if (!base) throw new Error('unknown Xaman resume cookie kind');
@@ -36,7 +28,8 @@ function setXamanResumeCookie(request, response, kind, requestId, secret, expire
   const maxAge = Math.max(1, Math.ceil((endMs - Date.now()) / 1000));
   const parts = [name + '=' + String(requestId).toLowerCase() + '.' + String(secret).toLowerCase(), 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=' + maxAge];
   if (secure) parts.push('Secure');
-  appendSetCookie(response, parts.join('; '));
+  // Reuse deliveryApi's existing Set-Cookie helper (loaded lazily to avoid a require cycle).
+  require('./deliveryApi').appendSetCookie(response, parts.join('; '));
 }
 
 // The cookie is only honoured when the page sends its CSRF header, which a cross-site form cannot set.

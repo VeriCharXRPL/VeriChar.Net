@@ -1054,4 +1054,4 @@ function createDeliveryRoutes({
   return handleDeliveries;
 }
 
-module.exports = { createDeliveryRoutes, DELIVERY_LABELS: LABELS };
+module.exports = { createDeliveryRoutes, appendSetCookie, DELIVERY_LABELS: LABELS };
