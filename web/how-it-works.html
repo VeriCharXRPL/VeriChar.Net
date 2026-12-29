@@ -367,7 +367,14 @@ $("onboard").addEventListener("submit",e=>{e.preventDefault();
   setTimeout(()=>{const id=++nextId;charities.unshift({id,name,city:"EIN "+einV+" · wallet "+wallet.slice(0,8)+"…"});
    needs.push({id:id+1000,c:id,title:"First need: 20 Winter Blankets",cost:300,vendor:"Warmth Supply Co.",status:"open",hash:"",relHash:"",inv:false,photo:false,busy:"",matching:false});
    sel=id;newId=id;resetFilters();
-   f.innerHTML=`<div class="pop rounded-lg p-3" style="background:rgba(52,224,127,.12);border:1px solid var(--go)"><div class="font-semibold" style="color:var(--go)">Sample charity shown as approved. No identity, wallet, EIN, or IRS record was verified.</div><p class="text-sm mt-2">${name}</p><p class="hash mt-1">${wallet} · Sample EIN ${einV}</p><p class="mute text-xs mt-2">This sample entry is not a verified charity. Do not use real tax information on this walkthrough page.</p></div><button type="button" id="again" class="up btn">Run the signup walkthrough again</button>`;
+   const result=document.createElement("div");result.className="pop rounded-lg p-3";result.style.background="rgba(52,224,127,.12)";result.style.border="1px solid var(--go)";
+   const entry=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;el.textContent=text;result.appendChild(el);return el;};
+   entry("div","font-semibold","Sample charity shown as approved. No identity, wallet, EIN, or IRS record was verified.").style.color="var(--go)";
+   entry("p","text-sm mt-2",$("fName").value.trim());
+   entry("p","hash mt-1",$("fWallet").value.trim()+" · Sample EIN "+einV);
+   entry("p","mute text-xs mt-2","This sample entry is not a verified charity. Do not use real tax information on this walkthrough page.");
+   const again=document.createElement("button");again.type="button";again.id="again";again.className="up btn";again.textContent="Run the signup walkthrough again";
+   f.replaceChildren(result,again);
    render();setTimeout(()=>{newId=null},1500);},400);},170);});
 render();
 </script>
