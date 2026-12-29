@@ -6,6 +6,7 @@
 VeriChar is built with institutional-grade security for moving sensitive charitable and emergency funds at scale—combining non-custodial XRPL escrows, modern hybrid cryptography, and verifiable on-ledger proof-of-delivery so every dollar can be audited in code rather than taken on faith.
 
 - **Active hybrid P-256 + ML-KEM-768 release-key wrapping (`backend/src/partyKeys.js`, `backend/src/releaseKit.js`):** Every conditional escrow's 2-of-2 release-key shares are wrapped with hybrid P-256 + ML-KEM-768 cryptography, protecting the release path against long-term decryption risk today.
+- **ML-DSA-65 retained for future XRPL support:** Post-quantum ML-DSA-65 signature verification is set aside and retained in the architecture (separate from active ML-KEM-768 release-key wrapping) for when the XRP Ledger natively supports post-quantum signatures.
 - **Fast, verifiable real-world aid with the code as the audit trail:** Designed so urgent funds—spanning charitable giving, disaster relief, emergency housing, and medical assistance—lock in an on-ledger conditional escrow and settle directly to the named vendor on the ground in minutes once both the vendor and the verified charity confirm delivery. No intermediary ever holds the funds, and every step from escrow creation to proof-of-delivery to payout is cryptographically verifiable in the open code and on the XRP Ledger.
 
 ## Live on XRPL Testnet right now
