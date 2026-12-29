@@ -251,6 +251,7 @@ describe('second-factor API: TOTP and recovery codes issued before a rotation st
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       let json = null; try { json = await res.json(); } catch { json = null; }
+      if (res.ok && json && json.sessionToken) token = json.sessionToken;
       return { status: res.status, body: json };
     };
     const signIn = async (expectStatus = 201) => {

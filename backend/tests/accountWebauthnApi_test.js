@@ -19,12 +19,16 @@ const DATA_KEY = Buffer.alloc(32, 9).toString('hex');
 describe('Account passkeys: server-side WebAuthn registration and one-tap step-up', () => {
   let server; let base; let clock = Date.parse('2026-12-17T18:00:00Z');
   const store = createMemoryAccountSecurityStore();
-  const call = async (method, path, { body, token } = {}) => {
-    const h = {};
+  const rotated = new Map();
+  const resolveToken = (t) => { let cur = t; while (cur && rotated.has(cur)) cur = rotated.get(cur); return cur; };
+  const call = async (method, path, { body, token, headers = {} } = {}) => {
+    const h = { ...headers };
     if (body !== undefined) h['content-type'] = 'application/json';
-    if (token) h.authorization = 'Bearer ' + token;
+    const eff = resolveToken(token);
+    if (eff) h.authorization = 'Bearer ' + eff;
     const res = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
     let json = null; try { json = await res.json(); } catch { json = null; }
+    if (eff && json && typeof json.sessionToken === 'string') rotated.set(eff, json.sessionToken);
     return { status: res.status, body: json };
   };
   /** A full session (wallet sign-in, passcode verifier, TOTP) for a new wallet. */
@@ -32,12 +36,16 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     const wallet = xrpl.Wallet.generate();
     const ch = await call('POST', '/v1/account/signin/challenge', { body: { role, address: wallet.classicAddress } });
     const fin = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) } });
-    const token = fin.body.token;
+    let token = fin.body.token;
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets('correct horse 42', kdf);
-    assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
+    const ps = await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } });
+    assert.equal(ps.status, 200);
+    if (ps.body.sessionToken) token = ps.body.sessionToken;
     const en = await call('POST', '/v1/account/2fa/totp/enroll', { token, body: {} });
-    assert.equal((await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } })).status, 200);
+    const cf = await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } });
+    assert.equal(cf.status, 200);
+    if (cf.body.sessionToken) token = cf.body.sessionToken;
     return { token, accountId: fin.body.account.id, authVerifier, wallet, totpSecret: en.body.secret };
   }
   const regOptions = (token) => call('POST', '/v1/account/security/webauthn/register/options', { token, body: {} });
@@ -50,6 +58,7 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     assert.equal(o.status, 200, JSON.stringify(o.body));
     const r = await regVerify(s.token, o.body.challengeId, a.register({ challenge: o.body.publicKey.challenge, publicKey: a.publicKeySpki, publicKeyAlgorithm: a.alg }), label);
     assert.equal(r.status, 201, JSON.stringify(r.body));
+    if (r.body.sessionToken) s.token = r.body.sessionToken;
     return r.body.credential;
   }
   /** Make the session stale (> 5 minutes since the last check). */

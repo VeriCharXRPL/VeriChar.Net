@@ -94,7 +94,7 @@ const REGISTER_REQUIRED = [
   'memberRole', 'organizationName', 'tradeCategory', 'jurisdiction',
   'xrplAddress', 'publicRecord', 'contactEmail',
 ];
-const REGISTER_OPTIONAL = ['applicationId'];
+const REGISTER_OPTIONAL = ['applicationId', 'challengeToken'];
 const VERIFY_REQUIRED = ['decision'];
 const VERIFY_OPTIONAL = ['publicRecord', 'contactEmail', 'sanctionsScreening', 'reason'];
 const JOB_REQUIRED = [
@@ -247,6 +247,7 @@ function createVeriProRoutes({
   authenticateReviewer,
   screeningGate,
   emailSender = null,
+  verifyChallenge = null,
   xamanClient = null,
   walletProofNonces = null,
   controlledAddresses = new Set(),
@@ -366,6 +367,36 @@ function createVeriProRoutes({
       return null;
     }
     return { session, member };
+  }
+
+  const EMAIL_SEND_WINDOW_MS = 15 * 60 * 1000;
+  const EMAIL_MAX_SENDS_PER_WINDOW = 3;
+  const emailSendTimestamps = new Map();
+  function allowEmailSend(emailHash, nowMs) {
+    const cutoff = nowMs - EMAIL_SEND_WINDOW_MS;
+    const prev = (emailSendTimestamps.get(emailHash) || []).filter((t) => t > cutoff);
+    if (prev.length >= EMAIL_MAX_SENDS_PER_WINDOW) {
+      emailSendTimestamps.set(emailHash, prev);
+      return false;
+    }
+    prev.push(nowMs);
+    emailSendTimestamps.set(emailHash, prev);
+    return true;
+  }
+
+  /** B-6: authenticate caller (reviewer or member wallet) before checking resource existence. */
+  async function authenticateCallerFirst(request, response) {
+    const principal = typeof authenticateReviewer === 'function' ? authenticateReviewer(request) : null;
+    if (principal && Array.isArray(principal.scopes) && principal.scopes.includes('applications:review')) {
+      return { kind: 'reviewer', principal };
+    }
+    if (extractMemberToken(request)) {
+      const ctx = await resolveMemberWalletSession(request, response);
+      if (!ctx) return null;
+      return { kind: 'member', ctx, member: ctx.member };
+    }
+    err(response, 401, 'unauthorized');
+    return null;
   }
 
   async function requireReviewerOrMemberWallet(request, response, expectedMember) {
@@ -749,9 +780,21 @@ function createVeriProRoutes({
   }
 
   async function handleRegisterMember(request, response) {
+    if (!emailSender || typeof emailSender.send !== 'function') {
+      return err(response, 503, 'email_unavailable');
+    }
     const body = await readJson(request, response);
     if (!body) return undefined;
     exactFields(body, REGISTER_REQUIRED, REGISTER_OPTIONAL);
+    if (typeof verifyChallenge === 'function') {
+      let human;
+      try {
+        human = await verifyChallenge(body.challengeToken);
+      } catch {
+        return err(response, 503, 'security_check_unavailable');
+      }
+      if (!human) return err(response, 403, 'security_check_failed');
+    }
 
     const memberRole = typeof body.memberRole === 'string' ? body.memberRole.trim().toLowerCase() : '';
     if (!MEMBER_ROLES.includes(memberRole)) {
@@ -835,18 +878,21 @@ function createVeriProRoutes({
       return err(response, 409, created.conflict);
     }
 
+    const emailHash = sha256Hex(emailRaw.toLowerCase());
+    if (!allowEmailSend(emailHash, nowMs)) {
+      return err(response, 429, 'too_many_codes');
+    }
+
     let emailDelivery = 'pending_delivery';
-    if (emailSender && typeof emailSender.send === 'function') {
-      try {
-        await emailSender.send({
-          to: emailRaw,
-          subject: 'VeriPro — verify your contact email',
-          text: 'Verification token for ' + organizationName + ': ' + rawChallenge,
-        });
-        emailDelivery = 'sent';
-      } catch {
-        emailDelivery = 'delivery_failed';
-      }
+    try {
+      await emailSender.send({
+        to: emailRaw,
+        subject: 'VeriPro — verify your contact email',
+        text: 'Verification token for ' + organizationName + ': ' + rawChallenge,
+      });
+      emailDelivery = 'sent';
+    } catch {
+      emailDelivery = 'delivery_failed';
     }
 
     return sendJson(response, 201, {
@@ -855,7 +901,6 @@ function createVeriProRoutes({
       emailVerification: {
         delivery: emailDelivery,
         expiresAt: challengeExpiresAt,
-        ...(emailSender ? {} : { testChallengeToken: rawChallenge }),
       },
     });
   }
@@ -870,10 +915,13 @@ function createVeriProRoutes({
   }
 
   async function handleGetMember(request, response, id) {
+    const caller = await authenticateCallerFirst(request, response);
+    if (!caller) return undefined;
     const member = await veriproStore.getMember(id);
     if (!member) return err(response, 404, 'member_not_found');
-    const auth = await requireReviewerOrMemberWallet(request, response, member);
-    if (!auth) return undefined;
+    if (caller.kind === 'member' && (caller.member.id !== member.id || caller.ctx.session.address !== member.xrplAddress)) {
+      return err(response, 403, 'wrong_wallet', { expected: member.xrplAddress });
+    }
     return sendJson(response, 200, { network, member: presentMember(member) });
   }
 
@@ -969,6 +1017,8 @@ function createVeriProRoutes({
   }
 
   async function handleCreateJob(request, response) {
+    const caller = await authenticateCallerFirst(request, response);
+    if (!caller) return undefined;
     const body = await readJson(request, response);
     if (!body) return undefined;
     exactFields(body, JOB_REQUIRED, JOB_OPTIONAL);
@@ -978,9 +1028,12 @@ function createVeriProRoutes({
     const poster = await veriproStore.getMember(posterMemberId.toLowerCase());
     if (!poster) return err(response, 404, 'member_not_found');
     if (poster.status !== 'verified') return err(response, 403, 'member_not_verified');
-
-    const auth = await requireReviewerOrMemberWallet(request, response, poster);
-    if (!auth) return undefined;
+    if (caller.kind === 'member' && (caller.member.id !== poster.id || caller.ctx.session.address !== poster.xrplAddress)) {
+      return err(response, 403, 'wrong_wallet', { expected: poster.xrplAddress });
+    }
+    const auth = caller.kind === 'reviewer'
+      ? { kind: 'reviewer', actor: { account: poster.xrplAddress, method: 'reviewer' }, principal: caller.principal, member: poster }
+      : { kind: 'member', actor: { account: caller.ctx.session.address, method: caller.ctx.session.authMethod || 'wallet' }, ctx: caller.ctx, member: caller.member };
 
     const tradeCategory = typeof body.tradeCategory === 'string' ? body.tradeCategory.trim().toLowerCase() : '';
     if (!TRADE_CATEGORIES.includes(tradeCategory)) {
@@ -1102,6 +1155,9 @@ function createVeriProRoutes({
   }
 
   async function handleAcceptJob(request, response, needId) {
+    const caller = await authenticateCallerFirst(request, response);
+    if (!caller) return undefined;
+
     const job = await veriproStore.getJob(needId);
     if (!job) return err(response, 404, 'job_not_found');
     const need = await portalStore.getNeed(needId);
@@ -1113,23 +1169,18 @@ function createVeriProRoutes({
 
     let pro = null;
     let actor = null;
-    const principal = typeof authenticateReviewer === 'function' ? authenticateReviewer(request) : null;
-    if (principal && Array.isArray(principal.scopes) && principal.scopes.includes('applications:review')) {
+    if (caller.kind === 'reviewer') {
       const proId = body.proMemberId ? safeText(body.proMemberId, 'proMemberId', 80).toLowerCase() : '';
       if (!UUID_RE.test(proId)) return err(response, 400, 'missing_field', { field: 'proMemberId' });
       pro = await veriproStore.getMember(proId);
       if (!pro) return err(response, 404, 'member_not_found');
       actor = { account: pro.xrplAddress, method: 'reviewer' };
-    } else if (extractMemberToken(request)) {
-      const ctx = await resolveMemberWalletSession(request, response);
-      if (!ctx) return undefined;
-      pro = ctx.member;
+    } else {
+      pro = caller.member;
       if (body.proMemberId && body.proMemberId.toLowerCase() !== pro.id) {
         return err(response, 403, 'wrong_wallet', { expected: pro.xrplAddress });
       }
-      actor = { account: ctx.session.address, method: ctx.session.authMethod || 'wallet' };
-    } else {
-      return err(response, 401, 'unauthorized');
+      actor = { account: caller.ctx.session.address, method: caller.ctx.session.authMethod || 'wallet' };
     }
 
     if (pro.status !== 'verified') return err(response, 403, 'member_not_verified');
@@ -1236,6 +1287,8 @@ function createVeriProRoutes({
   }
 
   async function handleWithdrawJob(request, response, needId) {
+    const caller = await authenticateCallerFirst(request, response);
+    if (!caller) return undefined;
     const job = await veriproStore.getJob(needId);
     if (!job) return err(response, 404, 'job_not_found');
     const [need, poster] = await Promise.all([
@@ -1243,8 +1296,12 @@ function createVeriProRoutes({
       veriproStore.getMember(job.posterMemberId),
     ]);
     if (!need || !poster) return err(response, 404, 'job_not_found');
-    const auth = await requireReviewerOrMemberWallet(request, response, poster);
-    if (!auth) return undefined;
+    if (caller.kind === 'member' && (caller.member.id !== poster.id || caller.ctx.session.address !== poster.xrplAddress)) {
+      return err(response, 403, 'wrong_wallet', { expected: poster.xrplAddress });
+    }
+    const auth = caller.kind === 'reviewer'
+      ? { kind: 'reviewer', actor: { account: poster.xrplAddress, method: 'reviewer' }, principal: caller.principal, member: poster }
+      : { kind: 'member', actor: { account: caller.ctx.session.address, method: caller.ctx.session.authMethod || 'wallet' }, ctx: caller.ctx, member: caller.member };
     const live = deliveryStore
       ? (await deliveryStore.listEscrowsForNeeds([needId])).some((e) => e.status === 'funded' || e.status === 'released')
       : false;

@@ -322,7 +322,7 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
       msg($('signinMsg'), 'err', status === 403 ? 'This token does not have the applications:review scope.' : 'Token not accepted.');
       return;
     }
-    sessionStorage.setItem(KEY, candidate);
+    sessionStorage.removeItem(KEY); // token stays in memory only
     $('tokenInput').value = '';
     msg($('signinMsg'), 'err', '');
     $('signinView').hidden = true;
@@ -589,8 +589,7 @@ footer.foot{border-top:1px solid rgba(212,175,55,.28);padding:26px 0 40px;color:
   $('signOut').addEventListener('click', () => signOut(''));
   ['click', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { lastActive = Date.now(); }));
   setInterval(() => { if (token && Date.now() - lastActive > IDLE_MS) signOut('Signed out after 30 minutes idle.'); }, 30000);
-  const saved = sessionStorage.getItem(KEY);
-  if (saved) signIn(saved);
+  sessionStorage.removeItem(KEY); // clear any legacy stored reviewer token
 }());
 </script>
 </body>

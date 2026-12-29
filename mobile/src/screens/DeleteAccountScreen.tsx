@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Body, Button, Field, Note, Steps, Title, Workspace } from '../ui/kit.tsx';
 import { plain } from '../ui/copy.ts';
 import { DELETE_WORD, deleteAccount, deleteProblem, type DeleteDeps } from '../flows/deleteAccount.ts';
+import { usePrivateScreen } from '../platform/privacyScreen.ts';
 
 /** What deleting does, in plain words (shown before the confirmation step). */
 export const DELETE_ACCOUNT_POINTS = [
@@ -13,6 +14,7 @@ export const DELETE_ACCOUNT_POINTS = [
 
 /** S2: delete account. Step 1 explains, step 2 asks for the passcode and the word DELETE. */
 export function DeleteAccountScreen({ deps, onBack, onDeleted }: { deps: DeleteDeps; onBack: () => void; onDeleted: () => void }) {
+  usePrivateScreen('delete-account');
   const [step, setStep] = useState(0);
   const [passcode, setPasscode] = useState('');
   const [typed, setTyped] = useState('');

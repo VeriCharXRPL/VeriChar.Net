@@ -51,6 +51,7 @@ describe('Audit polish bundle (96 -> 100)', () => {
     it('fails closed at boot if tokenRecords contains a malformed keyHash', () => {
       assert.throws(
         () => createApiServer({
+      verifyContactStartChallenge: async () => true,
           tokenRecords: [{ keyHash: 'not-a-valid-sha256', tenantId: 't1', scopes: ['read'] }],
           applicationStore: createApplicationStore(),
           applicationDataKey: DATA_KEY,
@@ -60,6 +61,7 @@ describe('Audit polish bundle (96 -> 100)', () => {
       );
       assert.throws(
         () => createApiServer({
+      verifyContactStartChallenge: async () => true,
           tokenRecords: 'not-an-array',
           applicationStore: createApplicationStore(),
           applicationDataKey: DATA_KEY,
@@ -71,6 +73,7 @@ describe('Audit polish bundle (96 -> 100)', () => {
 
     it('returns 413 payload_too_large on oversized (> 16 KiB) account-security payloads', async () => {
       const server = createApiServer({
+      verifyContactStartChallenge: async () => true,
         tokenRecords: [],
         corsOrigins: ['https://verichar.net'],
         applicationStore: createApplicationStore(),

@@ -104,7 +104,7 @@ describe('donate.html: dynamic, fail-closed network labels', () => {
     assert.equal(el('#netFoot').textContent, 'XRPL Mainnet.');
     assert.equal(ctx.document.title, 'Give What a Charity Needs | VeriChar (XRPL Mainnet)');
     assert.equal(t.explorerHref('https://testnet.xrpl.org/transactions/AB'), 'https://livenet.xrpl.org/transactions/AB');
-    assert.equal(t.explorerHref('https://xrpl.org/docs'), 'https://xrpl.org/docs');
+    assert.equal(t.explorerHref('https://xrpl.org/docs'), '');
     t.applyNetwork(undefined);
     assert.equal(t.network, 'testnet', 'falls back to Testnet');
     assert.equal(ctx.document.title, 'Give What a Charity Needs | VeriChar (XRPL Testnet)', 'falls back to the SEO Testnet title');

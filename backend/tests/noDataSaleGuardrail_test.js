@@ -22,7 +22,7 @@ const assert = require('node:assert/strict');
 const ROOT = path.join(__dirname, '..', '..');
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage']);
-const TEXT_EXT = new Set(['.html', '.htm', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '.yaml', '.yml', '.toml', '.txt', '.xml']);
+const TEXT_EXT = new Set(['.html', '.htm', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '.yaml', '.yml', '.toml', '.txt', '.xml', '.sh']);
 
 function abs(rel) {
   return path.join(ROOT, rel);
@@ -128,9 +128,56 @@ const TRACKER_HOSTS = [
 ];
 
 // Pure string host-boundary scan (no RegExp over hostname literals) so "cheap" or base64 blobs never match.
+/**
+ * Normalize common obfuscation/evasion forms so tracker hosts and forbidden routes
+ * cannot slip past literal substring scans:
+ *   - String.fromCharCode(...) / String.fromCodePoint(...)
+ *   - \uXXXX, \u{X...}, \xXX escapes
+ *   - %XX percent-encoding (printable ASCII)
+ *   - Adjacent string literal concatenation ('a' + 'b', "a" + "b", `a` + `b`)
+ *   - Literal array join (['a', 'b'].join(''))
+ */
+function deobfuscateForScan(text) {
+  let s = String(text);
+  // Decode String.fromCharCode / fromCodePoint with numeric arguments
+  s = s.replace(/String\.(?:fromCharCode|fromCodePoint)\s*\(([0-9a-fA-FxX,\s]+)\)/g, (full, args) => {
+    try {
+      const codes = args.split(',').map((t) => Number(t.trim())).filter((n) => Number.isInteger(n) && n >= 0 && n <= 0x10ffff);
+      if (codes.length === 0) return full;
+      return "'" + String.fromCodePoint(...codes) + "'";
+    } catch { return full; }
+  });
+  // Decode \u{...}, \uXXXX, \xXX escapes
+  s = s.replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (_, h) => String.fromCodePoint(parseInt(h, 16)));
+  s = s.replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  s = s.replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  // Decode printable ASCII percent-encoding (%20..%7E)
+  s = s.replace(/%([2-6][0-9a-fA-F]|7[0-9a-eA-E])/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  // Collapse ['a', 'b', ...].join('')
+  s = s.replace(/\[\s*((?:['"`][^'"`\\]*['"`]\s*,\s*)*['"`][^'"`\\]*['"`])\s*\]\s*\.join\(\s*['"`]['"`]\s*\)/g, (full, inner) => {
+    const parts = [];
+    const rx = /['"`]([^'"`\\]*)['"`]/g;
+    let m;
+    while ((m = rx.exec(inner)) !== null) parts.push(m[1]);
+    return parts.length ? "'" + parts.join('') + "'" : full;
+  });
+  // Collapse repeated string literal concatenation ('a' + 'b' + 'c')
+  for (let i = 0; i < 8; i += 1) {
+    const next = s.replace(/(['"`])([^'"`\n]{0,200})\1\s*\+\s*(['"`])([^'"`\n]{0,200})\3/g, (_, q, a, _q2, b) => q + a + b + q);
+    if (next === s) break;
+    s = next;
+  }
+  return s;
+}
+
 function findTrackerDomainMatchesInText(file, text) {
-  const lower = text.toLowerCase();
+  const variants = [text];
+  const norm = deobfuscateForScan(text);
+  if (norm !== text) variants.push(norm);
   const hits = [];
+  const seen = new Set();
+  for (const variant of variants) {
+  const lower = variant.toLowerCase();
   for (const host of TRACKER_HOSTS) {
     let from = 0;
     while (true) {
@@ -141,10 +188,15 @@ function findTrackerDomainMatchesInText(file, text) {
       const beforeOk = !before || before === '.' || !/[a-z0-9-]/.test(before);
       const afterOk = !after || !/[a-z0-9-]/.test(after);
       if (beforeOk && afterOk) {
-        hits.push(file + ':' + lineOf(text, idx) + ' [' + host + '] ' + text.slice(idx, idx + host.length));
+        const key = host + '@' + lineOf(variant, idx);
+        if (!seen.has(key)) {
+          seen.add(key);
+          hits.push(file + ':' + lineOf(variant, idx) + ' [' + host + '] ' + variant.slice(idx, idx + host.length));
+        }
       }
       from = idx + host.length;
     }
+  }
   }
   return hits;
 }
@@ -268,15 +320,30 @@ function routeLiterals(text) {
   return out;
 }
 
-function routeViolations(file) {
-  const text = read(file);
+function routeViolationsInText(file, text) {
+  const variants = [text];
+  const norm = deobfuscateForScan(text);
+  if (norm !== text) variants.push(norm);
   const hits = [];
-  for (const { value, index } of routeLiterals(text)) {
-    for (const [label, re] of FORBIDDEN_ROUTE_PATTERNS) {
-      if (re.test(value)) hits.push(file + ':' + lineOf(text, index) + ' [' + label + '] ' + value);
+  const seen = new Set();
+  for (const variant of variants) {
+    for (const { value, index } of routeLiterals(variant)) {
+      for (const [label, re] of FORBIDDEN_ROUTE_PATTERNS) {
+        if (re.test(value)) {
+          const key = label + '@' + value;
+          if (!seen.has(key)) {
+            seen.add(key);
+            hits.push(file + ':' + lineOf(variant, index) + ' [' + label + '] ' + value);
+          }
+        }
+      }
     }
   }
   return hits;
+}
+
+function routeViolations(file) {
+  return routeViolationsInText(file, read(file));
 }
 
 // ---------------------------------------------------------------------------
@@ -294,9 +361,10 @@ const MOBILE_SRC = listFiles('mobile/src');
 const MOBILE_CONFIG = ['mobile/app.config.ts', 'mobile/eas.json', 'mobile/index.ts'].filter(exists);
 const DEPLOY_CONFIG = ['render.yaml', 'render-static.yaml', 'backend/src/securityHeaders.js', 'backend/scripts/update-page-security.js'].filter(exists);
 const CLOUDFLARE = listFiles('cloudflare');
+const SCRIPTS = [...listFiles('scripts'), ...listFiles('backend/scripts')];
 const BACKEND_SRC = listFiles('backend/src').filter((f) => /\.(js|mjs|cjs)$/.test(f));
 
-const TRACKING_SURFACES = [...new Set([...HTML_FILES, ...FRONTEND_JS, ...MOBILE_SRC, ...MOBILE_CONFIG, ...DEPLOY_CONFIG, ...CLOUDFLARE])];
+const TRACKING_SURFACES = [...new Set([...HTML_FILES, ...FRONTEND_JS, ...MOBILE_SRC, ...MOBILE_CONFIG, ...DEPLOY_CONFIG, ...CLOUDFLARE, ...SCRIPTS])];
 const BEACON_SURFACES = [...new Set([...HTML_FILES, ...FRONTEND_JS, ...MOBILE_SRC])];
 
 describe('no sale of data: code and CI guardrail', () => {
@@ -413,7 +481,24 @@ describe('no sale of data: code and CI guardrail', () => {
     ]) assert.ok(routeHit(r), 'should flag route ' + r);
     for (const r of ALLOWED_ROUTES) assert.ok(!routeHit(r), 'should not flag route ' + r);
 
-    assert.ok(forbiddenPackage('posthog-js') && forbiddenPackage('@segment/analytics-next') && forbiddenPackage('mixpanel-browser'));
+    // Evasion checks: string concatenation, array join, String.fromCharCode, \u escapes, percent-encoding, and concatenated routes
+    for (const evasive of [
+      "const u = 'https://www.' + 'google-' + 'analytics.com/analytics.js';",
+      "const u = ['double', 'click', '.net'].join('');",
+      "const u = String.fromCharCode(100,111,117,98,108,101,99,108,105,99,107,46,110,101,116);",
+      "const u = 'https://www.google-\\u0061nalytics.com/g.js';",
+      "const u = 'https://www.double%63lick.net/ad.js';",
+    ]) assert.ok(domainHit(evasive), 'should catch evasive host: ' + evasive);
+
+    for (const evasiveRoute of [
+      "const r = '/v1/sell' + '-data';",
+      "const r = '/v1/data-' + 'broker/export';",
+      "const r = '/v1/donor\\u002dlist';",
+      "const r = '/v1/pii%2dexport';",
+    ]) assert.ok(routeViolationsInText('<inline>', evasiveRoute).length > 0, 'should catch evasive route: ' + evasiveRoute);
+
+    assert.ok(SCRIPTS.length > 0, 'scripts/ directory scanned');
+        assert.ok(forbiddenPackage('posthog-js') && forbiddenPackage('@segment/analytics-next') && forbiddenPackage('mixpanel-browser'));
     assert.ok(!forbiddenPackage('xrpl') && !forbiddenPackage('expo') && !forbiddenPackage('pg') && !forbiddenPackage('@noble/post-quantum'));
   });
 });

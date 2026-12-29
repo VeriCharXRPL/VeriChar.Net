@@ -45,6 +45,8 @@ export interface ClientOptions {
   fetchImpl?: FetchLike;
   /** Account session (vcas_...), passcode + 2FA. */
   getAccountToken: () => string | null;
+  /** Called when the server rotates the account session token on privilege upgrade. */
+  onAccountTokenRotated?: (session: { token: string; expiresAt?: string }) => void | Promise<void>;
   /** Charity portal session (vcs_...), Xaman wallet sign-in by EIN. Charity only. */
   getPortalToken: () => string | null;
   /** The chosen role; every route is checked against it. */
@@ -143,6 +145,13 @@ export function createApiClient(opts: ClientOptions) {
       const ra = Number(res.headers?.get('retry-after'));
       throw new ApiError(res.status, code, json, Number.isFinite(ra) && ra > 0 ? ra : null);
     }
+    if (opts.onAccountTokenRotated && path.startsWith('/v1/account/') && json && typeof json === 'object') {
+      const rotated = (json as { sessionToken?: unknown; sessionExpiresAt?: unknown }).sessionToken;
+      if (typeof rotated === 'string' && ACCOUNT.test(rotated)) {
+        const exp = (json as { sessionExpiresAt?: unknown }).sessionExpiresAt;
+        await opts.onAccountTokenRotated({ token: rotated, expiresAt: typeof exp === 'string' ? exp : undefined });
+      }
+    }
     return json as T;
   }
   /** Finish routes answer 202 while Xaman is still waiting. */
@@ -161,7 +170,7 @@ export function createApiClient(opts: ClientOptions) {
     // ---------- account session, M2: email or phone code first (no Xaman), then passcode + 2-step
     contactStart: async (role: CompanionRole, contact: ContactInput) => {
       assertCompanionRole(role);
-      return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email } : { role, method: 'sms', phone: contact.phone });
+      return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email, client: 'mobile' } : { role, method: 'sms', phone: contact.phone, client: 'mobile' });
     },
     contactFinish: (challengeId: string, code: string) => call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code }),
     setPasscode: (authVerifier: string, kdf: NewKdf, currentAuthVerifier?: string) => call<SecurityStatus>('POST', '/v1/account/passcode', currentAuthVerifier ? { authVerifier, kdf, currentAuthVerifier } : { authVerifier, kdf }),

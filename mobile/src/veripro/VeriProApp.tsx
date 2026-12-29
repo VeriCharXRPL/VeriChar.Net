@@ -92,6 +92,7 @@ export function VeriProApp() {
   const accountApi = useMemo(() => createApiClient({
     config, fetchImpl,
     getAccountToken: () => sessions.account()?.token ?? null,
+    onAccountTokenRotated: (s) => { const cur = sessions.account(); return sessions.set('account', { ...(cur || {}), token: s.token, expiresAt: s.expiresAt || cur?.expiresAt || new Date(Date.now() + 30 * 60_000).toISOString() }); },
     getPortalToken: () => null,
     getRole: () => 'vendor',
     xamanClient: 'veripro-mobile',

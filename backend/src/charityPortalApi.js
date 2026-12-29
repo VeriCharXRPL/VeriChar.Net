@@ -52,6 +52,9 @@ const {
   maskEin,
   portalCurrencies,
   presentNeed,
+  setPortalSessionCookie,
+  clearPortalSessionCookie,
+  extractSessionToken,
   readSessionToken,
   sameHex,
   toClassicAddress,
@@ -149,6 +152,8 @@ function createCharityPortalRoutes({
   portalUrl = 'https://verichar.net/charity',
   loadAccountSession = null,
   revokeAccountSession = null,
+  production = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+  corsOrigins = null,
 }) {
   const accountBridge = createCharityAccountBridge({
     loadAccountSession,
@@ -300,7 +305,7 @@ function createCharityPortalRoutes({
    * Shared tail of every sign-in: store a hashed session token and answer 201.
    * authMethod 'wallet' records wallet-proof evidence for the reviewer checklist.
    */
-  async function establishSession(response, { application, privateData, address, authMethod, nowMs }) {
+  async function establishSession(request, response, { application, privateData, address, authMethod, nowMs }) {
     const token = createSessionToken();
     const expiresAt = new Date(nowMs + SESSION_TTL_SECONDS * 1000).toISOString();
     try {
@@ -319,6 +324,7 @@ function createCharityPortalRoutes({
         console.error('Wallet-proof evidence could not be recorded.');
       }
     }
+    setPortalSessionCookie(request, response, token, { production });
     return sendJson(response, 201, {
       session: { token, expiresAt, address, network: NETWORK, authMethod },
       charity: charityProfile(application, privateData, { address, authMethod }),
@@ -339,7 +345,9 @@ function createCharityPortalRoutes({
 
   /** Resolve the bearer session; sends 401 and returns null when it is not valid. */
   async function requireSession(request, response) {
-    const token = readSessionToken(request);
+    const ext = extractSessionToken(request, { production, corsOrigins });
+    if (ext.csrfFailed) { sendJson(response, 403, { error: 'csrf_check_failed' }); return null; }
+    const token = ext.token;
     if (!token) {
       try {
         const accountToken = selectAccountToken(request);
@@ -428,7 +436,7 @@ function createCharityPortalRoutes({
       return sendJson(response, 503, { error: 'application_service_unavailable' });
     }
     if (!linked) return sendJson(response, 403, { error: 'wallet_not_linked' });
-    return establishSession(response, { ...linked, address: challenge.address, authMethod: 'wallet', nowMs });
+    return establishSession(request, response, { ...linked, address: challenge.address, authMethod: 'wallet', nowMs });
   }
 
   function signInOptions() {
@@ -585,7 +593,7 @@ function createCharityPortalRoutes({
       return sendJson(response, 503, { error: 'wallet_proof_unavailable' });
     }
     if (!consumed.ok) return sendJson(response, 401, { error: 'wallet_proof_failed', reason: consumed.reason });
-    return establishSession(response, { ...linked, address: result.address, authMethod: 'wallet', nowMs });
+    return establishSession(request, response, { ...linked, address: result.address, authMethod: 'wallet', nowMs });
   }
 
   const EMAIL_START_ANSWER = Object.freeze({
@@ -680,7 +688,7 @@ function createCharityPortalRoutes({
       || !sameHex(emailLogin.emailHash(portalKeys.emailKey, privateData.contactEmail) || '', hash)) {
       return sendJson(response, 401, { error: 'email_code_invalid' });
     }
-    return establishSession(response, { application, privateData, address, authMethod: 'email', nowMs });
+    return establishSession(request, response, { application, privateData, address, authMethod: 'email', nowMs });
   }
 
   async function handleSessionRead(request, response) {
@@ -851,7 +859,9 @@ function createCharityPortalRoutes({
 
     if (path === '/v1/charity/session/logout') {
       if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
-      const token = readSessionToken(request);
+      const ext = extractSessionToken(request, { production, corsOrigins });
+      if (ext.csrfFailed) { sendJson(response, 403, { error: 'csrf_check_failed' }); return true; }
+      const token = ext.token;
       if (!token) {
         try {
           const accountToken = selectAccountToken(request);
@@ -873,6 +883,7 @@ function createCharityPortalRoutes({
       }
       try {
         await portalStore.revokeSession(hashSessionToken(token), now());
+        clearPortalSessionCookie(request, response, { production });
         sendJson(response, 200, { signedOut: true });
       } catch {
         console.error('Charity session revoke failed.');

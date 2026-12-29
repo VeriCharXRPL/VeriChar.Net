@@ -28,12 +28,15 @@ async function fullSession(base, role, wallet, nowMs, passcode = 'correct horse 
   const s = await walletSession(base, role, wallet);
   const kdf = Vault.newKdf();
   const { authVerifier } = await Vault.deriveSecrets(passcode, kdf);
-  const p = await jsonCall(base, 'POST', '/v1/account/passcode', { token: s.token, body: { authVerifier, kdf } });
+  let token = s.token;
+  const p = await jsonCall(base, 'POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } });
   if (p.status !== 200) throw new Error('passcode ' + JSON.stringify(p.body));
-  const en = await jsonCall(base, 'POST', '/v1/account/2fa/totp/enroll', { token: s.token, body: {} });
-  const ok = await jsonCall(base, 'POST', '/v1/account/2fa/totp/confirm', { token: s.token, body: { code: sec.totpCode(en.body.secret, nowMs()) } });
+  if (p.body && p.body.sessionToken) token = p.body.sessionToken;
+  const en = await jsonCall(base, 'POST', '/v1/account/2fa/totp/enroll', { token, body: {} });
+  const ok = await jsonCall(base, 'POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, nowMs()) } });
   if (ok.status !== 200) throw new Error('totp ' + JSON.stringify(ok.body));
-  return { token: s.token, account: s.account, totpSecret: en.body.secret, recoveryCodes: ok.body.recoveryCodes, authVerifier, kdf };
+  if (ok.body && ok.body.sessionToken) token = ok.body.sessionToken;
+  return { token, account: s.account, totpSecret: en.body.secret, recoveryCodes: ok.body.recoveryCodes, authVerifier, kdf };
 }
 
 module.exports = { jsonCall, walletSession, fullSession };

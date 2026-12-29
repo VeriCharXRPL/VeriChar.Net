@@ -181,6 +181,15 @@ async function verifyApplicationChallenge(token, secret = process.env.TURNSTILE_
 function verifyCharityEmailChallenge(token) {
   return verifyApplicationChallenge(token, process.env.TURNSTILE_SECRET_KEY, 'charity_email_signin');
 }
+function verifyContactStartChallengeDefault(token) {
+  return verifyApplicationChallenge(token, process.env.TURNSTILE_SECRET_KEY, 'account_contact_start');
+}
+function verifyVeriNowRegisterChallengeDefault(token) {
+  return verifyApplicationChallenge(token, process.env.TURNSTILE_SECRET_KEY, 'verinow_register');
+}
+function verifyVeriProRegisterChallengeDefault(token) {
+  return verifyApplicationChallenge(token, process.env.TURNSTILE_SECRET_KEY, 'veripro_register');
+}
 
 /** Xaman platform client when XAMAN_API_KEY and XAMAN_API_SECRET are set, else null. */
 function defaultXamanClient(env = process.env) {
@@ -389,10 +398,11 @@ function defaultCareGate(getPool, careStore, nppesClient, now) {
 }
 
 function webauthnConfigFromEnv(env) {
-  if (!env.WEBAUTHN_RP_ID && !env.WEBAUTHN_ORIGINS) return null;
+  if (!env.WEBAUTHN_RP_ID && !env.WEBAUTHN_ORIGINS && !env.WEBAUTHN_ANDROID_ORIGINS) return null;
   return {
     rpId: env.WEBAUTHN_RP_ID || 'verichar.net',
     origins: String(env.WEBAUTHN_ORIGINS || 'https://verichar.net,https://www.verichar.net').split(',').map((o) => o.trim()).filter(Boolean),
+    androidOrigins: String(env.WEBAUTHN_ANDROID_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
     allowLocalhost: env.WEBAUTHN_ALLOW_LOCALHOST === 'true',
   };
 }
@@ -428,6 +438,9 @@ function createApiServer({
   xamanClient = defaultXamanClient(process.env),
   emailSender = createEmailSender(process.env),
   verifyEmailChallenge = verifyCharityEmailChallenge,
+  verifyContactStartChallenge = verifyContactStartChallengeDefault,
+  verifyVeriNowChallenge = verifyVeriNowRegisterChallengeDefault,
+  verifyVeriProChallenge = verifyVeriProRegisterChallengeDefault,
   portalUrl = readPortalUrl(process.env),
   deliveryStore = createDefaultDeliveryStore(process.env),
   deliveryLedger = createDeliveryLedger({ openClient: openTestnetClient }),
@@ -511,6 +524,7 @@ function createApiServer({
     production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
     webauthn: webauthnConfig,
     corsOrigins,
+    verifyContactChallenge: verifyContactStartChallenge,
     applicationStore,
     resolveApplication: (id) => resolveCharity(id),
     controlledAddresses: () => controlledAddresses,
@@ -547,6 +561,7 @@ function createApiServer({
     emailSender,
     verifyEmailChallenge,
     portalUrl,
+    corsOrigins,
     loadAccountSession: handleAccount.loadAccountSession,
     revokeAccountSession: handleAccount.revokeAccountSession,
   });
@@ -684,6 +699,7 @@ function createApiServer({
     walletProofNonces,
     controlledAddresses,
     network: NETWORK,
+    verifyChallenge: verifyVeriNowChallenge,
     env: verinowEnv,
     now,
   });
@@ -703,6 +719,7 @@ function createApiServer({
     walletProofNonces,
     controlledAddresses,
     network: NETWORK,
+    verifyChallenge: verifyVeriProChallenge,
     env: veriproEnv,
     now,
   });

@@ -448,19 +448,25 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal(gift.canConfirm, false);
 
     const n4 = await publishNeed();
+    // C-2: an escrow already inside the start buffer cannot be linked at all.
     ledger.add(escrowFacts(41, { cancelAfter: rippleIn(0.005) }, n4));
-    const linked = await call('POST', `/v1/deliveries/needs/${n4.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 41 } });
-    assert.equal(linked.status, 201);
-    assert.equal((await startProof(linked.body.escrow.id)).body.error, 'refund_window_too_close');
+    const tooSoon = await call('POST', `/v1/deliveries/needs/${n4.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 41 } });
+    assert.deepEqual([tooSoon.status, tooSoon.body.error], [409, 'escrow_cancel_after_too_soon']);
   });
 
   it('CancelAfter start buffer: inside rejected, outside allowed, already-delivered confirm still works', async () => {
     const startedAt = clock;
     try {
       const insideNeed = await publishNeed();
+      // C-2: linking an escrow already inside the 15-minute buffer is refused immediately.
       ledger.add(escrowFacts(42, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 15 * 60 }, insideNeed));
-      const inside = await call('POST', `/v1/deliveries/needs/${insideNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 42 } });
+      const tooSoonLink = await call('POST', `/v1/deliveries/needs/${insideNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 42 } });
+      assert.deepEqual([tooSoonLink.status, tooSoonLink.body.error], [409, 'escrow_cancel_after_too_soon']);
+      // Linking just outside the buffer succeeds, and once time advances into the buffer, starting a new proof is refused.
+      ledger.add(escrowFacts(420, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 20 * 60 }, insideNeed));
+      const inside = await call('POST', `/v1/deliveries/needs/${insideNeed.id}/escrows`, { body: { owner: donor.classicAddress, sequence: 420 } });
       assert.equal(inside.status, 201);
+      clock += 5 * 60 * 1000;
       assert.equal((await startProof(inside.body.escrow.id)).body.error, 'refund_window_too_close');
 
       const outsideNeed = await publishNeed();
@@ -628,7 +634,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     const asAccount = (method, path, body) => fetch(base2 + path, {
       method, headers: { authorization: `Bearer ${acct}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    }).then(async (r) => { const b = await r.json(); if (r.ok && b && b.sessionToken) acct = b.sessionToken; return { status: r.status, body: b }; });
     try {
       const decide = () => call2('POST', `/v1/charity/deliveries/${proof.id}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
       assert.equal((await decide()).body.error, 'account_security_required');
@@ -704,18 +710,20 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     const asAccount = (method, path, body, session = acct) => fetch(base2 + path, {
       method, headers: { ...(session ? { authorization: 'Bearer ' + session } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }).then(json);
+    }).then(json).then((r) => { if (r.status < 300 && r.body && r.body.sessionToken && session === acct) acct = r.body.sessionToken; return r; });
     // A full vendor session (wallet sign-in, passcode, TOTP) for this wallet.
     async function fullSession(wallet, role = 'vendor') {
       const ch = await asAccount('POST', '/v1/account/signin/challenge', { role, address: wallet.classicAddress }, null);
       const fin = await fetch(base2 + '/v1/account/signin/finish', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) }) }).then(json);
       assert.equal(fin.status, 201, JSON.stringify(fin.body));
-      const token = fin.body.token;
+      let token = fin.body.token;
       const kdf = Vault.newKdf();
       const { authVerifier } = await Vault.deriveSecrets('vendor passcode 42', kdf);
-      assert.equal((await asAccount('POST', '/v1/account/passcode', { authVerifier, kdf }, token)).status, 200);
+      const sp = await asAccount('POST', '/v1/account/passcode', { authVerifier, kdf }, token);
+      assert.equal(sp.status, 200); if (sp.body.sessionToken) token = sp.body.sessionToken;
       const en = await asAccount('POST', '/v1/account/2fa/totp/enroll', {}, token);
-      assert.equal((await asAccount('POST', '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) }, token)).status, 200);
+      const cf = await asAccount('POST', '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) }, token);
+      assert.equal(cf.status, 200); if (cf.body.sessionToken) token = cf.body.sessionToken;
       return { token, authVerifier, totpSecret: en.body.secret };
     }
     const proofsFor = (escrowId) => backend.deliveryStore.listProofsForEscrows([escrowId]);
@@ -812,22 +820,27 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     async function fullSession(wallet, role) {
       const ch = await asAccount(null, '/v1/account/signin/challenge', { role, address: wallet.classicAddress });
       const fin = await post('/v1/account/signin/finish', { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) });
+      let tok = fin.body.token;
       const kdf = Vault.newKdf();
       const { authVerifier } = await Vault.deriveSecrets('passkey test 42', kdf);
-      assert.equal((await asAccount(fin.body.token, '/v1/account/passcode', { authVerifier, kdf })).status, 200);
-      const en = await asAccount(fin.body.token, '/v1/account/2fa/totp/enroll', {});
-      assert.equal((await asAccount(fin.body.token, '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) })).status, 200);
-      return fin.body.token;
+      const sp = await asAccount(tok, '/v1/account/passcode', { authVerifier, kdf });
+      assert.equal(sp.status, 200); if (sp.body.sessionToken) tok = sp.body.sessionToken;
+      const en = await asAccount(tok, '/v1/account/2fa/totp/enroll', {});
+      const cf = await asAccount(tok, '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) });
+      assert.equal(cf.status, 200); if (cf.body.sessionToken) tok = cf.body.sessionToken;
+      return tok;
     }
     async function addPasskey(token, a) {
       const o = await asAccount(token, '/v1/account/security/webauthn/register/options', {});
       const r = await asAccount(token, '/v1/account/security/webauthn/register/verify', { challengeId: o.body.challengeId, credential: a.register({ challenge: o.body.publicKey.challenge }) });
       assert.equal(r.status, 201, JSON.stringify(r.body));
+      return r.body.sessionToken || token;
     }
     async function tap(token, a) {
       const o = await asAccount(token, '/v1/account/security/webauthn/step-up/options', {});
       const v = await asAccount(token, '/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: a.assert({ challenge: o.body.publicKey.challenge }) });
       assert.equal(v.status, 200, JSON.stringify(v.body));
+      return v.body.sessionToken || token;
     }
     try {
       const { escrow: e1 } = await fundedGift(81);
@@ -836,25 +849,25 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
 
       // Vendor: ES256 passkey; RS256 for the charity.
       const vendorKey = createSoftAuthenticator({ alg: -7 });
-      const vendorAcct = await fullSession(vendor, 'vendor');
-      await addPasskey(vendorAcct, vendorKey);
+      let vendorAcct = await fullSession(vendor, 'vendor');
+      vendorAcct = await addPasskey(vendorAcct, vendorKey);
       const propose = (escrowId) => post('/v1/deliveries/escrows/' + escrowId + '/proofs', { evidence: evidenceFor(escrowId), deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }, { 'x-verichar-account-session': vendorAcct });
       clock += 6 * 60_000;
       assert.equal((await propose(e1.id)).body.error, 'step_up_required', 'stale');
-      await tap(vendorAcct, vendorKey);
+      vendorAcct = await tap(vendorAcct, vendorKey);
       const p1 = await propose(e1.id);
       assert.equal(p1.status, 201, JSON.stringify(p1.body));
       assert.equal((await propose(e2.id)).body.error, 'step_up_required', 'the tap was spent on one proof');
-      await tap(vendorAcct, vendorKey);
+      vendorAcct = await tap(vendorAcct, vendorKey);
       assert.equal((await propose(e2.id)).status, 201, 'a new tap, a new proof');
 
       const charityKey = createSoftAuthenticator({ alg: -257 });
-      const charityAcct = await fullSession(charity, 'charity');
-      await addPasskey(charityAcct, charityKey);
+      let charityAcct = await fullSession(charity, 'charity');
+      charityAcct = await addPasskey(charityAcct, charityKey);
       const decide = () => post('/v1/charity/deliveries/' + proof.id + '/decision', { decision: 'confirm', location: locationBody(clock) }, { authorization: 'Bearer ' + walletToken, 'x-verichar-account-session': charityAcct });
       clock += 6 * 60_000;
       assert.equal((await decide()).body.error, 'step_up_required');
-      await tap(charityAcct, charityKey);
+      charityAcct = await tap(charityAcct, charityKey);
       const d = await decide();
       assert.equal(d.status, 201, JSON.stringify(d.body));
     } finally {

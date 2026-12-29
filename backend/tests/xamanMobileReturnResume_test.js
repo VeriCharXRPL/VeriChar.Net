@@ -40,13 +40,15 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
     assert.equal(start.status, 202, JSON.stringify(start.body));
     const fin = await call('POST', '/v1/account/contact/finish', { body: { challengeId: start.body.challengeId, code: lastCode() } });
     assert.equal(fin.status, 201, JSON.stringify(fin.body));
-    const token = fin.body.token;
+    let token = fin.body.token;
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
-    assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
+    const sp = await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } });
+    assert.equal(sp.status, 200); if (sp.body.sessionToken) token = sp.body.sessionToken;
     const en = await call('POST', '/v1/account/2fa/totp/enroll', { token, body: {} });
     assert.equal(en.status, 201);
-    assert.equal((await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } })).status, 200);
+    const cf = await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } });
+    assert.equal(cf.status, 200); if (cf.body.sessionToken) token = cf.body.sessionToken;
     return token;
   }
   const cookiePair = (cookies, name) => {
@@ -56,6 +58,7 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
 
   before(async () => {
     server = createApiServer({
+      verifyContactStartChallenge: async () => true,
       tokenRecords: [], corsOrigins: ['https://verichar.net'], rateLimiter: null, applicationDataKey: Buffer.alloc(32, 7).toString('hex'),
       accountSecurityStore: store, now: () => clock, xamanClient: xaman,
       emailSender: { name: 'test', send: async (m) => { emails.push(m); } }, smsSender: null,

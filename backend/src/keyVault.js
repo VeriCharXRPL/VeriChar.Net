@@ -191,7 +191,12 @@
     const owned = !(prfOutput instanceof Uint8Array);
     const out = owned ? new Uint8Array(prfOutput) : prfOutput;
     if (out.length !== 32) { if (owned) wipe(out); throw new Error('prf_output_invalid'); }
-    const saltBytes = typeof prfSalt === 'string' ? unb64u(prfSalt) : prfSalt;
+    let saltBytes;
+    try { saltBytes = typeof prfSalt === 'string' ? unb64u(prfSalt) : prfSalt; } catch { if (owned) wipe(out); throw new Error('prf_salt_invalid'); }
+    if (!(saltBytes instanceof Uint8Array) || saltBytes.length !== PRF_SALT_BYTES) {
+      if (owned) wipe(out);
+      throw new Error('prf_salt_invalid');
+    }
     try {
       const hk = await subtle.importKey('raw', out, 'HKDF', false, ['deriveKey']);
       return subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: saltBytes, info: utf8(INFO_PRF_KEK) }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);

@@ -26,17 +26,17 @@ describe('Xaman return across portals', () => {
     assert.match(api, /__Host-vc_xaman_proof/);
   });
 
-  it('vendor release-key signing keeps its pending request in localStorage', () => {
+  it('vendor release-key signing keeps its pending request in sessionStorage', () => {
     const vendor = read('web/vendor.html');
     assert.match(vendor, /verichar\.vendorKeySign\.v1/);
-    assert.match(vendor, /localStorage\.setItem\(KEY_SIGN/);
+    assert.match(vendor, /sessionStorage\.setItem\(KEY_SIGN/);
   });
 
-  it('charity sign-in, delivery decision, and release key keep pending requests in localStorage', () => {
+  it('charity sign-in, delivery decision, and release key keep pending requests in sessionStorage', () => {
     const charity = read('web/charity.html');
-    assert.match(charity, /localStorage\.setItem\(XAMAN_KEY/);
-    assert.match(charity, /localStorage\.setItem\(DECISION_KEY/);
-    assert.match(charity, /localStorage\.setItem\(CKEY_SIGN/);
+    assert.match(charity, /sessionStorage\.setItem\(XAMAN_KEY/);
+    assert.match(charity, /sessionStorage\.setItem\(DECISION_KEY/);
+    assert.match(charity, /sessionStorage\.setItem\(CKEY_SIGN/);
     assert.match(charity, /resumeXaman/);
     assert.match(charity, /resumeDecision/);
   });

@@ -165,13 +165,101 @@ function hashSessionToken(token) {
   return createHash('sha256').update(token, 'utf8').digest('hex');
 }
 
-/** Session token from an Authorization header, or null. */
-function readSessionToken(request) {
-  const header = request.headers.authorization;
-  if (typeof header !== 'string') return null;
-  const match = /^Bearer (\S+)$/.exec(header);
-  if (!match || !SESSION_TOKEN_RE.test(match[1])) return null;
-  return match[1];
+const HOST_PORTAL_COOKIE_NAME = '__Host-vc_charity_session';
+const DEV_PORTAL_COOKIE_NAME = 'vc_charity_session';
+const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function isSecurePortalRequest(request, production = false) {
+  if (production) return true;
+  const proto = String((request && request.headers && request.headers['x-forwarded-proto']) || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  return Boolean(request && request.socket && request.socket.encrypted);
+}
+
+function appendPortalSetCookie(response, cookie) {
+  if (!response || typeof response.setHeader !== 'function') return;
+  const prev = typeof response.getHeader === 'function' ? response.getHeader('Set-Cookie') : undefined;
+  if (!prev) response.setHeader('Set-Cookie', cookie);
+  else if (Array.isArray(prev)) response.setHeader('Set-Cookie', [...prev, cookie]);
+  else response.setHeader('Set-Cookie', [prev, cookie]);
+}
+
+function setPortalSessionCookie(request, response, token, { production = false, maxAgeSeconds = SESSION_TTL_SECONDS } = {}) {
+  const secure = isSecurePortalRequest(request, production);
+  const name = secure ? HOST_PORTAL_COOKIE_NAME : DEV_PORTAL_COOKIE_NAME;
+  const parts = [name + '=' + token, 'HttpOnly', 'Path=/', 'SameSite=Strict', 'Max-Age=' + maxAgeSeconds];
+  if (secure) parts.push('Secure');
+  appendPortalSetCookie(response, parts.join('; '));
+}
+
+function clearPortalSessionCookie(request, response, { production = false } = {}) {
+  const secure = isSecurePortalRequest(request, production);
+  const clearOne = (name, withSecure) => {
+    const parts = [name + '=', 'HttpOnly', 'Path=/', 'SameSite=Strict', 'Max-Age=0'];
+    if (withSecure) parts.push('Secure');
+    appendPortalSetCookie(response, parts.join('; '));
+  };
+  if (secure) {
+    clearOne(HOST_PORTAL_COOKIE_NAME, true);
+    clearOne(DEV_PORTAL_COOKIE_NAME, true);
+  } else {
+    clearOne(DEV_PORTAL_COOKIE_NAME, false);
+  }
+}
+
+function readPortalSessionCookie(request, { production = false } = {}) {
+  const raw = String((request && request.headers && request.headers.cookie) || '');
+  if (!raw) return null;
+  const accepted = isSecurePortalRequest(request, production)
+    ? [HOST_PORTAL_COOKIE_NAME]
+    : [DEV_PORTAL_COOKIE_NAME, HOST_PORTAL_COOKIE_NAME];
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    if (!accepted.includes(part.slice(0, idx).trim())) continue;
+    const val = part.slice(idx + 1).trim();
+    if (SESSION_TOKEN_RE.test(val)) return val;
+  }
+  return null;
+}
+
+function portalCookieCsrfAllowed(request, corsOrigins = null) {
+  const method = String((request && request.method) || 'GET').toUpperCase();
+  if (SAFE_HTTP_METHODS.has(method)) return true;
+  const csrf = String((request && request.headers && request.headers['x-verichar-csrf']) || '').trim();
+  if (csrf !== '1') return false;
+  if (Array.isArray(corsOrigins) && corsOrigins.length > 0) {
+    const origin = request && request.headers ? request.headers.origin : undefined;
+    if (origin) {
+      if (!corsOrigins.includes(origin)) return false;
+    } else if (request && request.headers && request.headers.referer) {
+      try {
+        if (!corsOrigins.includes(new URL(request.headers.referer).origin)) return false;
+      } catch { return false; }
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function extractSessionToken(request, { production = false, corsOrigins = null } = {}) {
+  const header = request && request.headers && request.headers.authorization;
+  if (typeof header === 'string') {
+    const match = /^Bearer (\S+)$/.exec(header);
+    if (match && SESSION_TOKEN_RE.test(match[1])) {
+      return { token: match[1], viaCookie: false, csrfFailed: false };
+    }
+  }
+  const fromCookie = readPortalSessionCookie(request, { production });
+  if (!fromCookie) return { token: null, viaCookie: false, csrfFailed: false };
+  if (!portalCookieCsrfAllowed(request, corsOrigins)) return { token: null, viaCookie: true, csrfFailed: true };
+  return { token: fromCookie, viaCookie: true, csrfFailed: false };
+}
+
+/** Session token from an Authorization header or HttpOnly cookie (with CSRF check), or null. */
+function readSessionToken(request, opts) {
+  return extractSessionToken(request, opts).token;
 }
 
 function sameHex(a, b) {
@@ -476,6 +564,11 @@ module.exports = {
   maskEin,
   portalCurrencies,
   presentNeed,
+  HOST_PORTAL_COOKIE_NAME,
+  DEV_PORTAL_COOKIE_NAME,
+  setPortalSessionCookie,
+  clearPortalSessionCookie,
+  extractSessionToken,
   readSessionToken,
   sameHex,
   toClassicAddress,

@@ -83,6 +83,7 @@ function makeNonceStore() {
   };
 }
 
+const capturedVeriProEmails = [];
 async function startServer({
   veriproEnv = { VERIPRO_TESTNET: 'enabled' },
   screeningGate = makeClearGate(),
@@ -91,7 +92,8 @@ async function startServer({
   deliveryStore = createMemoryDeliveryStore(),
   donorStore = createMemoryDonorStore(),
   vendorStore = createMemoryVendorStore(),
-  emailSender = null,
+  emailSender = { name: 'test', send: async (m) => { capturedVeriProEmails.push(m); } },
+  verifyVeriProChallenge = async () => true,
   controlledAddresses = new Set(),
   now = () => Date.now(),
   xamanClient = makeFakeXaman(),
@@ -111,6 +113,7 @@ async function startServer({
     donorStore,
     vendorStore,
     emailSender,
+    verifyVeriProChallenge,
     xamanClient,
     walletProofNonces,
     now,
@@ -169,7 +172,10 @@ async function registerAndVerifyMember(base, {
   });
   assert.equal(reg.status, 201, JSON.stringify(reg.body));
   const id = reg.body.member.id;
-  const challenge = reg.body.emailVerification.testChallengeToken;
+  assert.equal(reg.body.emailVerification.testChallengeToken, undefined, 'B-1: never echo raw challenge token');
+  const sent = [...capturedVeriProEmails].reverse().find((m) => m.to === contactEmail);
+  assert.ok(sent, 'email verification token must be delivered via emailSender');
+  const challenge = sent.text.split(': ').pop().trim();
   const emailRes = await req(base, 'POST', '/v1/veripro/members/' + id + '/verify-email', {
     body: { token: challenge },
   });
