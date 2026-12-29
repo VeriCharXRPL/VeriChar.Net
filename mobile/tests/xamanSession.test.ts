@@ -64,10 +64,10 @@ test('outcome mapping: pending, rejected, expired, used, step-up (record kept fo
     assert.ok(!/_/.test(outcomeCopy(o)), 'plain copy, never a raw code');
   }
 });
-test('an expired local record is cleared without calling the server', async () => {
-  const h = harness(async () => ({ pending: false }));
+test('a local expiry still asks the server, because an opened Xaman request can still be signed', async () => {
+  const h = harness(async () => ({ pending: false, linked: true }));
   await h.s.start({ ...h.rec, expiresAt: new Date(Date.now() - 1000).toISOString() }, SIGN);
-  assert.equal((await h.s.resolvePending('appstate')).state, 'expired'); assert.equal(h.finishes, 0); assert.equal(h.stored, null);
+  assert.equal((await h.s.resolvePending('appstate')).state, 'done'); assert.equal(h.finishes, 1); assert.equal(h.stored, null);
 });
 
 test('a signed request that first looks declined is finished on retry, and a session 401 is not called cancelled', async () => {

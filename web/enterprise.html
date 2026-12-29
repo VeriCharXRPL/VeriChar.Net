@@ -4608,7 +4608,8 @@ details.guidebox[open]{padding-bottom:12px}
       var m = null;
       try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (!m || typeof m !== 'object') return;
-      if (m.expired === true) { s.close(); msg('#fundGrantMsg', 'err', STATE_TEXT.expired); }
+      // Xaman expiry is open/scan before, not resolve before. Ask the server, and keep the socket open for a later signature.
+      if (m.expired === true) finishGrant(g, 2);
       if (typeof m.signed === 'boolean') { s.close(); finishGrant(g, 6); }
     };
   }

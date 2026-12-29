@@ -839,7 +839,8 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
       try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (!m || typeof m !== 'object') return;
       if (m.opened === true) showMsg($('#finishMsg') || $('#giveMsg'), 'warn', 'Opened in Xaman. Check the amount, the vendor, and the gift tag, then slide to sign.');
-      if (m.expired === true) { ws.close(); showMsg($('#finishMsg') || $('#giveMsg'), 'err', STATE_TEXT.expired); }
+      // Xaman expiry is open/scan before, not resolve before. Ask the server, and keep the socket open for a later signature.
+      if (m.expired === true && document.body.contains($('#finishBtn'))) finish(p, { attempts: 2 });
       if (typeof m.signed === 'boolean') { ws.close(); if (document.body.contains($('#finishBtn'))) finish(p, { attempts: 6 }); }
     };
     ws.onclose = () => { if (xamanWs === ws) xamanWs = null; };

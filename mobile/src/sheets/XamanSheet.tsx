@@ -42,7 +42,7 @@ export function XamanSheet(p: XamanSheetProps) {
         <View style={st.sheet} accessibilityViewIsModal>
           <Title>Approve in Xaman</Title>
           <Body>{p.purpose} This sends no money and costs nothing.</Body>
-          <Text style={st.timer} accessibilityLabel={`Time left about ${mm} minutes`}>{left > 0 ? `Time left ${mm}:${ss}` : 'This request expired. Start again.'}</Text>
+          <Text style={st.timer} accessibilityLabel={`Time left about ${mm} minutes`}>{left > 0 ? `Time left ${mm}:${ss}` : 'If you already opened the request in Xaman, finish there and tap “I’ve signed, continue”.'}</Text>
           {p.status ? <Note kind="info">{p.status}</Note> : null}
           {notOpened ? <Note kind="warn">Xaman didn't open. Install Xaman from the App Store or Google Play, then tap Open Xaman again.</Note> : null}
           <Button label="Open Xaman" onPress={() => { void open(); }} disabled={left === 0} />
