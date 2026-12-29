@@ -33,6 +33,7 @@
  */
 
 const { NETWORK_CONFIG } = require('./config');
+const { formatXamanReturnUrl } = require('./mobileReturn');
 const { createHash } = require('node:crypto');
 const xrpl = require('xrpl');
 
@@ -107,11 +108,14 @@ function signInPayloadBody({ message, returnUrl, instruction = DEFAULT_INSTRUCTI
       TransactionType: 'SignIn',
       Memos: [{ Memo: { MemoType: hex(memoType), MemoFormat: hex('text/plain'), MemoData: hex(message) } }],
     },
-    // Pinned to the configured network (Testnet), like donorGifts.js and donationRails.js.
-    options: { submit: false, expire: PAYLOAD_EXPIRE_MINUTES, force_network: NETWORK_CONFIG.xamanNetwork },
+    // Off-ledger SignIn (submit: false) is never submitted to the ledger. Do not set force_network here:
+    // per Xaman's networks docs, force_network is for on-ledger transactions (donorGifts.js, donationRails.js);
+    // forcing a Testnet node on off-ledger SignIn causes Xaman's "offline, unable to connect to network node" error.
+    options: { submit: false, expire: PAYLOAD_EXPIRE_MINUTES },
     custom_meta: { instruction },
   };
-  if (returnUrl) body.options.return_url = { app: returnUrl, web: returnUrl };
+  const formattedReturnUrl = formatXamanReturnUrl(returnUrl);
+  if (formattedReturnUrl) body.options.return_url = formattedReturnUrl;
   return body;
 }
 
@@ -218,13 +222,13 @@ const XAMAN_SIGNIN_MEMO_TYPE = hex('xaman-signin');
 
 function isXamanSignInMemo(memo, payloadUuid) {
   if (!memo || typeof memo !== 'object') return false;
+  if (typeof payloadUuid !== 'string' || !UUID_RE.test(payloadUuid)) return false;
   if (String(memo.MemoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
   const raw = String(memo.MemoData || '');
   if (!/^[0-9A-F]+$/i.test(raw) || raw.length % 2 !== 0) return false;
   const decoded = Buffer.from(raw, 'hex').toString('utf8').toLowerCase();
   if (!UUID_RE.test(decoded)) return false;
-  if (payloadUuid !== undefined && payloadUuid !== null) return decoded === String(payloadUuid).toLowerCase();
-  return true;
+  return decoded === payloadUuid.toLowerCase();
 }
 
 function verifySignedMemoBlob(blob, { message, address, payloadUuid } = {}) {

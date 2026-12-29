@@ -629,7 +629,8 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.deepEqual([done.body.key.attestation, done.body.key.keyProtection, done.body.key.signerAddress, done.body.key.keyId],
       ['xaman_signin_memo', 'zk_vault', vendor.classicAddress, statement.keyId]);
     const { verifySignedMemoBlob } = require('../../src/xamanSignIn');
-    assert.equal(verifySignedMemoBlob(done.body.key.signedBlob, { message: kitLib.canonicalize(statement), address: vendor.classicAddress }).valid, true, 'anyone can re-check the registration');
+    assert.equal(verifySignedMemoBlob(done.body.key.signedBlob, { message: kitLib.canonicalize(statement), address: vendor.classicAddress, payloadUuid: created.uuid }).valid, true, 'anyone can re-check the registration with its payload UUID');
+    assert.equal(verifySignedMemoBlob(done.body.key.signedBlob, { message: kitLib.canonicalize(statement), address: vendor.classicAddress }).valid, false, 'extra xaman-signin memo is rejected when payloadUuid is omitted');
     assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).status, 410, 'one use');
     assert.equal((await call('POST', keysUrl, { body: xBody })).body.alreadyRegistered, true);
     const other = await kitLib.generateDeviceKeyPair();

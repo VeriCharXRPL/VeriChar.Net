@@ -543,7 +543,14 @@ function createCharityPortalRoutes({
         clearXamanResumeCookie(request, response, 'charitySignIn', requestId);
       }
     };
-    if (record.consumedAt) { endResume(); return sendJson(response, 409, { error: 'xaman_request_used', outcome: record.outcome }); }
+    if (record.consumedAt) {
+      endResume();
+      if (record.outcome === 'rejected') return sendJson(response, 401, { error: 'xaman_rejected' });
+      if (record.outcome === 'expired') return sendJson(response, 410, { error: 'xaman_expired' });
+      if (record.outcome === 'invalid') return sendJson(response, 401, { error: 'wallet_proof_failed' });
+      if (record.outcome === 'not_linked') return sendJson(response, 403, { error: 'wallet_not_linked' });
+      return sendJson(response, 409, { error: 'xaman_request_used', outcome: record.outcome });
+    }
     const nowMs = now();
     if (Date.parse(record.expiresAt) <= nowMs) {
       await portalStore.finishXamanRequest(requestId, 'expired', nowMs);

@@ -10,6 +10,7 @@ import { GOOD_ENV, TOKEN, UUID_A, UUID_B } from './helpers.ts';
 // Vendor "Set up payments": link the wallet in Xaman. "Open Xaman" on the Approve sheet must never
 // reopen a request Xaman already resolved (Xaman: "This payload has already been signed or rejected").
 const SIGN = 'https://xumm.app/sign/' + UUID_B;
+const NATIVE_SIGN = 'xumm://xumm.app/sign/' + UUID_B;
 const SECRET = 'a'.repeat(64);
 
 function harness(answers: Array<{ pending: true; payloadResolved?: boolean } | { pending: false; [k: string]: unknown } | Error>) {
@@ -35,10 +36,10 @@ function harness(answers: Array<{ pending: true; payloadResolved?: boolean } | {
 test('vendor link: Open Xaman while still unsigned and unresolved reopens the same request', async () => {
   const h = harness([{ pending: true, payloadResolved: false }]);
   await h.s.start(h.rec, SIGN);
-  assert.deepEqual(h.opened, [SIGN]);
+  assert.deepEqual(h.opened, [NATIVE_SIGN]);
   const o = await h.s.reopen();
   assert.equal(o.state, 'opened');
-  assert.deepEqual(h.opened, [SIGN, SIGN]);
+  assert.deepEqual(h.opened, [NATIVE_SIGN, NATIVE_SIGN]);
   assert.equal(h.stored?.requestId, UUID_A);
 });
 
@@ -47,7 +48,7 @@ test('vendor link: signed in Xaman but result not readable yet (resolved) is nev
   await h.s.start(h.rec, SIGN);
   const o = await h.s.reopen();
   assert.equal(o.state, 'pending');
-  assert.deepEqual(h.opened, [SIGN], 'the resolved request was not opened again');
+  assert.deepEqual(h.opened, [NATIVE_SIGN], 'the resolved request was not opened again');
   assert.equal(h.stored?.requestId, UUID_A, 'the saved request is kept so the poll can finish it');
 });
 
@@ -58,7 +59,7 @@ test('vendor link: signed and readable, Open Xaman finishes the link instead of 
   const o = await h.s.reopen();
   assert.equal(o.state, 'done');
   assert.equal((o as { result: { account?: { address?: string } } }).result.account?.address, 'rJWGCzJ9WVuYDmQeJJ7QrSRHUaqNknb7yz');
-  assert.deepEqual(h.opened, [SIGN]);
+  assert.deepEqual(h.opened, [NATIVE_SIGN]);
   assert.equal(h.stored, null);
 });
 
@@ -67,7 +68,7 @@ test('vendor link: a rejected request is not reopened; the outcome is reported o
   await h.s.start(h.rec, SIGN);
   const o = await h.s.reopen();
   assert.equal(o.state, 'rejected');
-  assert.deepEqual(h.opened, [SIGN]);
+  assert.deepEqual(h.opened, [NATIVE_SIGN]);
   assert.equal(h.stored, null);
 });
 
@@ -75,11 +76,11 @@ test('vendor link: unknown status (older server without payloadResolved, or netw
   const h = harness([{ pending: true }]);
   await h.s.start(h.rec, SIGN);
   assert.equal((await h.s.reopen()).state, 'pending');
-  assert.deepEqual(h.opened, [SIGN]);
+  assert.deepEqual(h.opened, [NATIVE_SIGN]);
   const n = harness([new TypeError('offline')]);
   await n.s.start(n.rec, SIGN);
   assert.equal((await n.s.reopen()).state, 'error');
-  assert.deepEqual(n.opened, [SIGN]);
+  assert.deepEqual(n.opened, [NATIVE_SIGN]);
   assert.equal(n.stored?.requestId, UUID_A);
 });
 
@@ -96,7 +97,7 @@ test('the Approve sheet Open Xaman button goes through the status check and clos
   const signer = readFileSync(join(import.meta.dirname, '..', 'src', 'flows', 'signer.tsx'), 'utf8');
   assert.match(signer, /session\.reopen\(\)/);
   assert.doesNotMatch(signer, /onOpen=\{\(\) => \(sheet && sheet\.signUrl \? openUrl\(sheet\.signUrl\)/);
-  assert.match(signer, /if \(o\.state === 'error'\) \{[\s\S]*if \(!\(await session\.load\(\)\)\) return finishWith\(o\);/);
+  assert.match(signer, /if \(o\.state === 'error'\) \{[\s\S]*if \(o\.cleared \|\| !\(await session\.load\(\)\)\) return finishWith\(o\);/);
 });
 
 test('vendor link resume after signing in Xaman finishes with linked address and never reports cancelled', async () => {

@@ -115,9 +115,12 @@ export function SettingsScreen({
     void openSecurity();
   }, [acct]);
 
+  const runBusy = useRef(false);
   const run = async (fn: () => Promise<void>) => {
+    if (runBusy.current) return;
+    runBusy.current = true;
     setBusy(true); setMsg(null);
-    try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { runBusy.current = false; setBusy(false); }
   };
 
   const savePasscode = () => run(async () => {
@@ -431,7 +434,7 @@ export function SettingsScreen({
           <Button label={sec?.passcode.set ? 'Change passcode' : 'Set passcode'} kind="ghost" onPress={() => { setMsg(null); setPanel('passcode'); }} />
           <Button label="Set up or manage 2-step verification" kind="ghost" onPress={() => { setMsg(null); setPanel('twostep'); }} />
           {passkeysSupported() ? (
-            <Button label="Add a passkey" kind="ghost" onPress={() => { void addPasskey(); }} />
+            <Button label="Add a passkey" kind="ghost" busy={busy} onPress={() => { void addPasskey(); }} />
           ) : isIosPasskeysUnavailable() ? (
             <Note kind="info">Passkeys in the iOS app are not enabled yet. Add your passkey on verichar.net in Safari, or use Android.</Note>
           ) : null}

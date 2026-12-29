@@ -8,13 +8,14 @@
  * ctx holds routing info only (screen + ids). Never GPS, hashes, consent times or tokens.
  */
 import { ApiError } from '../api/client.ts';
-import { assertSafeXamanSignUrl, parseXamanReturn, type XamanKind } from './xaman.ts';
+import { assertSafeXamanSignUrl, parseXamanReturn, toNativeXamanSignUrl, type XamanKind } from './xaman.ts';
 
 export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string }; signUrl?: string }
 export type Outcome =
   | { state: 'done'; result: unknown }
   | { state: 'pending'; payloadResolved?: boolean }
-  | { state: 'rejected' | 'expired' | 'busy' | 'error'; code: string }
+  | { state: 'rejected' | 'expired' | 'busy'; code: string }
+  | { state: 'error'; code: string; cleared?: boolean }
   | { state: 'step_up' }
   | { state: 'none' }
   | { state: 'foreign_link' };
@@ -29,7 +30,8 @@ export interface XamanDeps {
 }
 
 export const POLL_MS = 2_500;
-export const POLL_WINDOW_MS = 12_000;
+export const POLL_BACKOFF_MS = [2_000, 2_500, 3_000, 4_000, 5_000, 7_000, 10_000] as const;
+export const POLL_WINDOW_MS = 300_000;
 export const NOT_INSTALLED_MS = 1_500;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REJECTED = new Set(['xaman_rejected', 'signature_rejected', 'signature_declined', 'signature_invalid', 'wallet_proof_failed']);
@@ -39,12 +41,23 @@ export function createXamanSession(deps: XamanDeps) {
   const now = deps.now ?? Date.now;
   const inflight = new Map<string, Promise<Outcome>>();
 
+  async function openXamanUrl(signUrl: string): Promise<void> {
+    const safe = assertSafeXamanSignUrl(signUrl);
+    const native = toNativeXamanSignUrl(safe);
+    try {
+      await deps.openUrl(native);
+    } catch (err) {
+      if (native === safe) throw err;
+      await deps.openUrl(safe);
+    }
+  }
+
   async function start(rec: PendingRequest, signUrl: string | null | undefined): Promise<void> {
     if (!UUID.test(rec.requestId) || !/^[0-9a-f]{64}$/.test(rec.requestSecret)) throw new Error('bad_request_record');
     if (!signUrl) throw new ApiError(503, 'xaman_busy');
-    const safe = assertSafeXamanSignUrl(signUrl);
+    assertSafeXamanSignUrl(signUrl);
     await deps.save(rec);
-    await deps.openUrl(safe);
+    await openXamanUrl(signUrl);
   }
 
   async function run(rec: PendingRequest): Promise<Outcome> {
@@ -89,7 +102,10 @@ export function createXamanSession(deps: XamanDeps) {
       }
       if (EXPIRED.has(e.code) || e.status === 410) { await deps.clear(); return { state: 'expired', code: e.code }; }
       if (e.status === 429 || e.code === 'xaman_unavailable') return { state: 'busy', code: e.code };
-      if (e.status >= 400 && e.status < 500) await deps.clear();
+      if (e.status >= 400 && e.status < 500) {
+        await deps.clear();
+        return { state: 'error', code: e.code, cleared: true };
+      }
       return { state: 'error', code: e.code };
     }
   }
@@ -128,14 +144,32 @@ export function createXamanSession(deps: XamanDeps) {
     if (!current || current.requestId !== rec.requestId) return o;
     const url = typeof current.signUrl === 'string' ? current.signUrl : rec.signUrl;
     if (!url) return o;
-    try { await deps.openUrl(assertSafeXamanSignUrl(url)); } catch { return o; }
+    try { await openXamanUrl(url); } catch { return o; }
     return { state: 'opened' };
+  }
+
+  /**
+   * Check payload status on the server before cancelling on ANY close/cancel path
+   * (Cancel button, Android back / Modal.onRequestClose). If Xaman already signed,
+   * finish the flow instead of discarding the signature; only report cancelled when
+   * Xaman has not resolved the payload (or no request is pending).
+   */
+  async function tryCancel(): Promise<Outcome | { state: 'cancelled' }> {
+    const rec = await deps.load();
+    if (!rec) return { state: 'cancelled' };
+    const o = await resolvePending('cancel');
+    if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired' || o.state === 'step_up') return o;
+    if (o.state === 'pending' && o.payloadResolved === true) return o;
+    if (o.state === 'error' && o.cleared) return o;
+    if (o.state === 'busy' || o.state === 'error') return o;
+    await deps.clear();
+    return { state: 'cancelled' };
   }
 
   async function cancel(): Promise<void> { await deps.clear(); }
   const secondsLeft = (rec: PendingRequest) => Math.max(0, Math.floor((Date.parse(rec.expiresAt) - now()) / 1000));
 
-  return { start, resolvePending, reopen, cancel, secondsLeft, load: deps.load };
+  return { start, resolvePending, reopen, tryCancel, cancel, secondsLeft, load: deps.load };
 }
 export type XamanSession = ReturnType<typeof createXamanSession>;
 

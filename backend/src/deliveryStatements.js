@@ -148,14 +148,24 @@ function parseStatement(text) {
  * @returns {{ valid: boolean, reason: string|null, address?: string, publicKey?: string,
  *   signature?: string, publicKeyHash?: string }}
  */
-function verifyStatementSignature(signature, { statement, address } = {}) {
+const STATEMENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function verifyStatementSignature(signature, { statement, address, payloadUuid } = {}) {
   const invalid = (reason) => ({ valid: false, reason });
   if (!signature || typeof signature !== 'object' || Array.isArray(signature)) return invalid('malformed_signature');
   if (typeof statement !== 'string' || signature.statement !== statement) return invalid('statement_mismatch');
   if (signature.format === FORMAT_XAMAN) {
     const keys = Object.keys(signature).sort().join(',');
-    if (keys !== 'format,signed_tx,statement') return invalid('malformed_signature');
-    const checked = verifySignedMemoBlob(signature.signed_tx, { message: statement });
+    if (keys !== 'format,signed_tx,statement' && keys !== 'format,payload_uuid,signed_tx,statement') return invalid('malformed_signature');
+    let boundUuid = payloadUuid;
+    if (signature.payload_uuid !== undefined) {
+      if (typeof signature.payload_uuid !== 'string' || !STATEMENT_UUID_RE.test(signature.payload_uuid)) return invalid('malformed_signature');
+      if (boundUuid !== undefined && boundUuid !== null && String(boundUuid).toLowerCase() !== signature.payload_uuid.toLowerCase()) {
+        return invalid('statement_mismatch');
+      }
+      boundUuid = signature.payload_uuid;
+    }
+    const checked = verifySignedMemoBlob(signature.signed_tx, { message: statement, payloadUuid: boundUuid });
     if (!checked.valid) return invalid(checked.reason === 'challenge_mismatch' ? 'statement_mismatch' : 'bad_signature');
     if (address !== undefined && checked.address !== address) return invalid('signer_mismatch');
     return checked;

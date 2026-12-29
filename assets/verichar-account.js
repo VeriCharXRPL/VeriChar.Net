@@ -302,21 +302,54 @@
     return say('#signinMsg', 'ok', (which === 'reset' ? 'Reset: ' : '') + (via ? 'Confirm in Xaman (a sign request, not a payment), then tap “I’ve signed”.' : 'Sign the hex message below with this wallet, then paste the public key and signature.'));
   }
   let accountXamanWs = null;
-  function closeAccountXamanWs() { if (accountXamanWs) { try { accountXamanWs.close(); } catch (e) { /* closed */ } accountXamanWs = null; } }
+  let accountXamanRetryTimer = null;
+  let accountXamanPollTimer = null;
+  let accountXamanWatchGen = 0;
+  function closeAccountXamanWs() {
+    accountXamanWatchGen += 1;
+    if (accountXamanRetryTimer && typeof clearTimeout === 'function') { clearTimeout(accountXamanRetryTimer); }
+    accountXamanRetryTimer = null;
+    if (accountXamanPollTimer && typeof clearInterval === 'function') { clearInterval(accountXamanPollTimer); }
+    accountXamanPollTimer = null;
+    if (accountXamanWs) { try { accountXamanWs.close(); } catch (e) { /* closed */ } accountXamanWs = null; }
+  }
   function watchAccountXaman(url, onTrigger) {
     closeAccountXamanWs();
+    const gen = accountXamanWatchGen;
+    const stopAt = Date.now() + 300000;
+    // Bounded polling fallback so a dropped WebSocket or backgrounded tab never stalls sign-in.
+    if (typeof setInterval === 'function') {
+      accountXamanPollTimer = setInterval(() => {
+        if (gen !== accountXamanWatchGen || Date.now() > stopAt) { closeAccountXamanWs(); return; }
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        onTrigger();
+      }, 4000);
+    }
     if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') return;
-    try {
-      const ws = new WebSocket(url);
-      accountXamanWs = ws;
-      ws.onmessage = (ev) => {
-        let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; }
-        if (!m || typeof m !== 'object') return;
-        if (m.expired === true) onTrigger();
-        if (typeof m.signed === 'boolean') { ws.close(); onTrigger(); }
-      };
-      ws.onclose = () => { if (accountXamanWs === ws) accountXamanWs = null; };
-    } catch (e) { /* manual continue button still works */ }
+    let attempts = 0;
+    const connect = () => {
+      if (gen !== accountXamanWatchGen || Date.now() > stopAt) return;
+      try {
+        const ws = new WebSocket(url);
+        accountXamanWs = ws;
+        ws.onopen = () => { attempts = 0; };
+        ws.onmessage = (ev) => {
+          let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; }
+          if (!m || typeof m !== 'object') return;
+          if (m.expired === true) { closeAccountXamanWs(); onTrigger(); return; }
+          if (typeof m.signed === 'boolean') { closeAccountXamanWs(); onTrigger(); }
+        };
+        ws.onerror = () => { try { ws.close(); } catch (e) { /* closing */ } };
+        ws.onclose = () => {
+          if (accountXamanWs === ws) accountXamanWs = null;
+          if (gen !== accountXamanWatchGen || Date.now() > stopAt || attempts >= 5) return;
+          const delay = Math.min(10000, 1500 * Math.pow(2, attempts));
+          attempts += 1;
+          if (typeof setTimeout === 'function') accountXamanRetryTimer = setTimeout(connect, delay);
+        };
+      } catch (e) { /* polling fallback + manual continue button still work */ }
+    };
+    connect();
   }
   let finishingSignin = false;
   async function finishSignin(body) {

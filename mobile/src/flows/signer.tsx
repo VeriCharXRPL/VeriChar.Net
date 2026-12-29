@@ -26,10 +26,22 @@ const Ctx = createContext<Signer | null>(null);
 export const useSigner = (): Signer => { const s = useContext(Ctx); if (!s) throw new Error('SignerProvider missing'); return s; };
 
 export function SignerProvider({ api, accountId, hardware, children }: { api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; children: ReactNode }) {
+  const pendingRef = useRef<PendingRequest | null>(null);
+  const cancellingRef = useRef(false);
   const session = useMemo(() => createXamanSession({
-    save: (rec) => saveItem('vc.xamanPending', JSON.stringify(rec)),
-    load: async () => { try { const v = await loadItem('vc.xamanPending'); return v ? (JSON.parse(v) as PendingRequest) : null; } catch { return null; } },
-    clear: () => deleteItem('vc.xamanPending'),
+    save: async (rec) => { pendingRef.current = rec; await saveItem('vc.xamanPending', JSON.stringify(rec)); },
+    load: async () => {
+      try {
+        const v = await loadItem('vc.xamanPending');
+        const parsed = v ? (JSON.parse(v) as PendingRequest) : null;
+        if (parsed) pendingRef.current = parsed;
+        return parsed;
+      } catch {
+        // Transient Android SecureStore read failure on resume: keep the in-memory request instead of reporting "none".
+        return pendingRef.current;
+      }
+    },
+    clear: async () => { pendingRef.current = null; await deleteItem('vc.xamanPending'); },
     openUrl,
     finish: (rec) => {
       switch (rec.kind) {
@@ -83,7 +95,7 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
     if (o.state === 'error') {
       // If xamanSession cleared the pending request (terminal 4xx), close the sheet and return
       // the error to the caller instead of leaving a dead sheet that says "Nothing is waiting".
-      if (!(await session.load())) return finishWith(o);
+      if (o.cleared || !(await session.load())) return finishWith(o);
       return setStatus(outcomeCopy(o));
     }
     if (o.state === 'step_up') {
@@ -137,10 +149,19 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
         onOpen={async () => {
           // Check the request first: a resolved Xaman request is never reopened (signer checks status).
           const o = await session.reopen();
-          if (o.state !== 'opened') await onOutcome(o);
+          if (o.state === 'opened') return true;
+          await onOutcome(o);
+          return false;
         }}
         onCheck={() => { setChecking(true); void session.resolvePending('manual').then((o) => onOutcome(o)).finally(() => setChecking(false)); }}
-        onCancel={() => { void session.cancel(); finishWith({ state: 'cancelled' }); }}
+        onCancel={() => {
+          if (cancellingRef.current) return;
+          cancellingRef.current = true;
+          setChecking(true);
+          void session.tryCancel()
+            .then((o) => (o.state === 'cancelled' ? finishWith({ state: 'cancelled' }) : onOutcome(o)))
+            .finally(() => { cancellingRef.current = false; setChecking(false); });
+        }}
       />
       <StepUpSheet
         visible={stepUp} api={api} accountId={accountId} hardware={hardware}

@@ -1013,7 +1013,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <!-- QR codes for your charity page are drawn on this device (qrcode-generator 1.4.4, MIT, Kazuhiko Arase); no QR service is called. -->
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-uT98unRpal1luCacygxHGdi5L003I4YYC0Gew2KfmIBluYGXQAosSqgH4RcC0hNu"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-NNgBVEs0yLTIrhnb9JyqZc2nqs1G+fjKFYxMLyjpAXzeufLmDaN0iEQmfpxVc1ix"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
 <script id="vc-charity">
 (function () {
@@ -1300,9 +1300,15 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   // ---------- one-tap Xaman ----------
   let xamanSocket = null;
   let xamanTimer = null;
+  let xamanRetryTimer = null;
+  let xamanPollTimer = null;
+  let xamanWatchGen = 0;
   let finalizing = false;
   const readXaman = () => { try { localStorage.removeItem(XAMAN_KEY); } catch (e) {} try { const x = JSON.parse(sessionStorage.getItem(XAMAN_KEY) || 'null'); if (x && Date.parse(x.expiresAt) > Date.now()) return x; } catch (e) { /* ignore */ } sessionStorage.removeItem(XAMAN_KEY); return null; };
   function stopXaman(clear) {
+    xamanWatchGen += 1;
+    if (xamanRetryTimer) { clearTimeout(xamanRetryTimer); xamanRetryTimer = null; }
+    if (xamanPollTimer) { clearInterval(xamanPollTimer); xamanPollTimer = null; }
     if (xamanSocket) { try { xamanSocket.close(); } catch (e) { /* ignore */ } xamanSocket = null; }
     clearInterval(xamanTimer); xamanTimer = null;
     if (clear) { sessionStorage.removeItem(XAMAN_KEY); try { localStorage.removeItem(XAMAN_KEY); } catch (e) {} }
@@ -1324,18 +1330,43 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     };
     tickTimer();
     xamanTimer = setInterval(tickTimer, 1000);
-    // Live status from Xaman. Only a trigger: the server re-checks the signed result itself.
+    // Live status from Xaman with bounded reconnect + polling fallback. Only a trigger: the server re-checks itself.
+    xamanWatchGen += 1;
+    const watchGen = xamanWatchGen;
+    const watchStopAt = Date.now() + 300000;
+    if (xamanRetryTimer) { clearTimeout(xamanRetryTimer); xamanRetryTimer = null; }
+    if (xamanPollTimer) { clearInterval(xamanPollTimer); xamanPollTimer = null; }
     if (xamanSocket) { try { xamanSocket.close(); } catch (e) { /* closed */ } xamanSocket = null; }
-    try {
-      xamanSocket = new WebSocket(x.websocketUrl);
-      xamanSocket.onmessage = (ev) => {
-        let data = null;
-        try { data = JSON.parse(ev.data); } catch (e) { return; }
-        if (data && data.opened) $('#xamanTimer').textContent = 'Opened in Xaman. Slide to accept there.';
-        if (data && typeof data.signed === 'boolean') finalizeXaman({ auto: true });
-        if (data && data.expired === true) finalizeXaman({ auto: true });
-      };
-    } catch (e) { xamanSocket = null; }
+    xamanPollTimer = setInterval(() => {
+      if (watchGen !== xamanWatchGen || Date.now() > watchStopAt) { clearInterval(xamanPollTimer); xamanPollTimer = null; return; }
+      if (document.visibilityState === 'hidden') return;
+      finalizeXaman({ auto: true });
+    }, 4000);
+    let wsAttempts = 0;
+    const connectWs = () => {
+      if (watchGen !== xamanWatchGen || Date.now() > watchStopAt || !x.websocketUrl) return;
+      try {
+        const ws = new WebSocket(x.websocketUrl);
+        xamanSocket = ws;
+        ws.onopen = () => { wsAttempts = 0; };
+        ws.onmessage = (ev) => {
+          let data = null;
+          try { data = JSON.parse(ev.data); } catch (e) { return; }
+          if (data && data.opened) $('#xamanTimer').textContent = 'Opened in Xaman. Slide to accept there.';
+          if (data && typeof data.signed === 'boolean') finalizeXaman({ auto: true });
+          if (data && data.expired === true) finalizeXaman({ auto: true });
+        };
+        ws.onerror = () => { try { ws.close(); } catch (e) { /* closing */ } };
+        ws.onclose = () => {
+          if (xamanSocket === ws) xamanSocket = null;
+          if (watchGen !== xamanWatchGen || Date.now() > watchStopAt || wsAttempts >= 5) return;
+          const delay = Math.min(10000, 1500 * Math.pow(2, wsAttempts));
+          wsAttempts += 1;
+          xamanRetryTimer = setTimeout(connectWs, delay);
+        };
+      } catch (e) { xamanSocket = null; }
+    };
+    connectWs();
   }
 
   $('#xamanForm').addEventListener('submit', async (ev) => {

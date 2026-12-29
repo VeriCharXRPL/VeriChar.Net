@@ -179,7 +179,8 @@ describe('charity Xaman sign-in resumes from the HttpOnly cookie', () => {
         assert.equal(clearsCookie(r), true, outcome);
         if (outcome !== 'stale') {
           r = await finish();
-          assert.deepEqual([r.status, r.body.error], [409, 'xaman_request_used'], outcome + ': replay');
+          // Non-signed terminal outcomes are idempotent so mobile retries never turn a decline into xaman_request_used.
+          assert.deepEqual([r.status, r.body.error], [status, error], outcome + ': replay');
           assert.equal(clearsCookie(r), true, outcome + ': replay');
         }
       }

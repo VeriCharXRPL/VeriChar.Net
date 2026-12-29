@@ -4,7 +4,7 @@
  * Shares device.ts (foreground camera + one foreground location fix), Xaman URL allowlist, hash-only evidence,
  * dollar-first amounts, theme, and kit controls. Zero custody: this app never holds funds, keys, or fulfillments.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -22,6 +22,9 @@ import { buildLocationBlock, type EvidenceCommitment, type GpsFix } from '../sec
 import { CONSENT_TEXT, hashFileThenDelete, hashLivePhotoThenDelete } from '../security/evidence.ts';
 import { currentFix, fileIO, openUrl, pickFile, takePhoto } from '../platform/device.ts';
 import { assertSafeXamanSignUrl } from '../auth/xaman.ts';
+import { createXamanSession, outcomeCopy, type Outcome, type PendingRequest } from '../auth/xamanSession.ts';
+import { useXamanReturn } from '../auth/useXamanReturn.ts';
+import { XamanSheet } from '../sheets/XamanSheet.tsx';
 import { deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
 import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
@@ -519,8 +522,59 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
   const [shownCode, setShownCode] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<{ requestId: string; requestSecret: string; expiresAt: string } | null>(null);
+  const [sheet, setSheet] = useState<{ signUrl: string; expiresAt: string } | null>(null);
+  const [sheetStatus, setSheetStatus] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   const [profile, setProfile] = useState<VeriProMember | null>(null);
+  const pendingRef = useRef<PendingRequest | null>(null);
+  const cancellingRef = useRef(false);
+
+  const xamanSession = useMemo(() => createXamanSession({
+    save: async (rec) => { pendingRef.current = rec; await saveItem('vc.xamanPending', JSON.stringify(rec)); },
+    load: async () => {
+      try {
+        const v = await loadItem('vc.xamanPending');
+        const parsed = v ? (JSON.parse(v) as PendingRequest) : null;
+        if (parsed) pendingRef.current = parsed;
+        return parsed;
+      } catch {
+        return pendingRef.current;
+      }
+    },
+    clear: async () => { pendingRef.current = null; await deleteItem('vc.xamanPending'); },
+    openUrl,
+    finish: async (rec) => {
+      const r = await api.xamanPoll(rec.requestId, rec.requestSecret);
+      if (r.pending) {
+        const resolved = (r as { payloadResolved?: unknown }).payloadResolved;
+        return { pending: true as const, ...(typeof resolved === 'boolean' ? { payloadResolved: resolved } : {}) };
+      }
+      const { pending: _p, ...rest } = r;
+      return { pending: false as const, ...rest };
+    },
+  }), [api]);
+
+  const onXamanOutcome = useCallback(async (o: Outcome) => {
+    if (o.state === 'none' || o.state === 'foreign_link') return;
+    if (o.state === 'pending' || o.state === 'busy') { setSheetStatus(outcomeCopy(o)); return; }
+    if (o.state === 'done') {
+      const r = o.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
+      setSheet(null); setSheetStatus(null);
+      if (!r?.session || !r?.member) { setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' }); return; }
+      await onSession({ token: r.session.token, expiresAt: r.session.expiresAt, address: r.session.address, memberId: r.member.id, memberRole: r.member.memberRole, organizationName: r.member.organizationName });
+      setProfile(r.member);
+      setMsg({ kind: 'ok', text: 'Signed in.' });
+      return;
+    }
+    if (o.state === 'error' && !o.cleared && (await xamanSession.load())) {
+      setSheetStatus(outcomeCopy(o));
+      return;
+    }
+    setSheet(null); setSheetStatus(null);
+    setMsg({ kind: o.state === 'rejected' || o.state === 'expired' ? 'warn' : 'err', text: outcomeCopy(o) });
+  }, [onSession, xamanSession]);
+
+  useXamanReturn(xamanSession, (o) => { void onXamanOutcome(o); }, !session, false);
 
   const register = async () => {
     const built = buildRegisterBody({ memberRole: role, organizationName: org, tradeCategory: trade, jurisdiction: area, xrplAddress: address, recordSource: source, recordId, sourceUrl, contactEmail: email });
@@ -547,32 +601,23 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
     setBusy(true); setMsg(null);
     try {
       const started = await api.xamanStart();
-      const rec = { requestId: started.requestId, requestSecret: started.requestSecret, expiresAt: started.expiresAt };
-      await saveItem('vc.xamanPending', JSON.stringify({ kind: 'portal', ...rec, ctx: { screen: 'veripro-signin' } }));
-      setPending(rec);
-      await openUrl(assertSafeXamanSignUrl(started.signUrl));
+      const rec: PendingRequest = {
+        kind: 'portal',
+        requestId: started.requestId,
+        requestSecret: started.requestSecret,
+        expiresAt: started.expiresAt,
+        ctx: { screen: 'veripro-signin' },
+        signUrl: started.signUrl,
+      };
+      setSheet({ signUrl: started.signUrl, expiresAt: started.expiresAt });
+      setSheetStatus(null);
+      await xamanSession.start(rec, started.signUrl);
       setMsg({ kind: 'info', text: 'Approve the sign-in in Xaman, then come back here.' });
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+    } catch (e) {
+      setSheet(null); setSheetStatus(null);
+      setMsg({ kind: 'err', text: sayPro(e) });
+    } finally { setBusy(false); }
   };
-
-  const poll = async () => {
-    if (!pending) return;
-    try {
-      const r = await api.xamanPoll(pending.requestId, pending.requestSecret);
-      if (r.pending) { setMsg({ kind: 'info', text: 'Waiting for Xaman…' }); return; }
-      if (!r.session || !r.member) { setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' }); return; }
-      await onSession({ token: r.session.token, expiresAt: r.session.expiresAt, address: r.session.address, memberId: r.member.id, memberRole: r.member.memberRole, organizationName: r.member.organizationName });
-      setProfile(r.member);
-      setPending(null);
-      await deleteItem('vc.xamanPending');
-      setMsg({ kind: 'ok', text: 'Signed in.' });
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
-  };
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => { if (s === 'active' && pending) void poll(); });
-    return () => sub.remove();
-  }, [pending]);
 
   const signOut = async () => {
     try { if (session) await api.logout(); } catch { /* local sign-out still clears this phone */ }
@@ -602,7 +647,31 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
       <Title>Sign in with Xaman</Title>
       <Body muted>Verified members sign in with Xaman. New members register with a public record and an email first.</Body>
       <Button label="Sign in with Xaman" onPress={() => { void signIn(); }} busy={busy} />
-      {pending ? <Button label="I've signed, continue" kind="ghost" onPress={() => { void poll(); }} /> : null}
+      <XamanSheet
+        visible={!!sheet}
+        purpose="Approve the sign-in in Xaman, then come back here."
+        expiresAt={sheet?.expiresAt ?? null}
+        status={sheetStatus}
+        busy={checking}
+        onOpen={async () => {
+          const o = await xamanSession.reopen();
+          if (o.state === 'opened') return true;
+          await onXamanOutcome(o);
+          return false;
+        }}
+        onCheck={() => { setChecking(true); void xamanSession.resolvePending('manual').then((o) => onXamanOutcome(o)).finally(() => setChecking(false)); }}
+        onCancel={() => {
+          if (cancellingRef.current) return;
+          cancellingRef.current = true;
+          setChecking(true);
+          void xamanSession.tryCancel()
+            .then((o) => {
+              if (o.state === 'cancelled') { setSheet(null); setSheetStatus(null); return; }
+              return onXamanOutcome(o);
+            })
+            .finally(() => { cancellingRef.current = false; setChecking(false); });
+        }}
+      />
 
       <Title>Register</Title>
       <Text style={st.label}>I am a</Text>

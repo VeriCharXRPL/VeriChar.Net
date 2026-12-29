@@ -152,8 +152,10 @@ describe('Xaman sign-in message and payload', () => {
     const body = signInPayloadBody({ message: m, returnUrl: 'https://verichar.net/charity?xaman=abc' });
     assert.equal(body.txjson.TransactionType, 'SignIn');
     assert.equal(body.options.submit, false);
-    assert.equal(body.options.force_network, 'TESTNET', 'pinned to the configured network, like donorGifts.js and donationRails.js');
+    assert.equal(body.options.force_network, undefined, 'off-ledger SignIn omits force_network so Xaman never requires a live Testnet node just to sign');
     assert.deepEqual(body.options.return_url, { app: 'https://verichar.net/charity?xaman=abc', web: 'https://verichar.net/charity?xaman=abc' });
+    const mobileBody = signInPayloadBody({ message: m, returnUrl: 'verichar://xaman/return?k=link&r=2500693e-9dc5-469a-b7d3-82997dd06e3e' });
+    assert.deepEqual(mobileBody.options.return_url, { app: 'verichar://xaman/return?k=link&r=2500693e-9dc5-469a-b7d3-82997dd06e3e' }, 'native app return_url sets app only (no web) to avoid Android browser hop');
     assert.equal(Buffer.from(body.txjson.Memos[0].Memo.MemoData, 'hex').toString('utf8'), m);
     assert.ok(SIGNIN_TTL_SECONDS <= 900);
   });
