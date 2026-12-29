@@ -159,6 +159,9 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
         .map(clone);
     },
+    async listAllNeedsForCharity(applicationId) {
+      return this.listNeedsForCharity(applicationId);
+    },
     async createNeed(record, actor, { maxOpen, maxDrafts, draft = false, nowMs = now() } = {}) {
       const { account, method } = actorOf(actor);
       const mine = [...needs.values()].filter((n) => n.applicationId === record.applicationId);
@@ -370,6 +373,14 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
     async listNeedsForCharity(applicationId) {
       const { rows } = await getPool().query(
         `SELECT ${NEED_COLUMNS} FROM charity_needs WHERE application_id = $1 ORDER BY created_at DESC LIMIT 200`,
+        [applicationId]
+      );
+      return rows.map(needFromRow);
+    },
+    /** Every need of this charity, without the 200-row listing cap. */
+    async listAllNeedsForCharity(applicationId) {
+      const { rows } = await getPool().query(
+        `SELECT ${NEED_COLUMNS} FROM charity_needs WHERE application_id = $1 ORDER BY created_at DESC, id`,
         [applicationId]
       );
       return rows.map(needFromRow);

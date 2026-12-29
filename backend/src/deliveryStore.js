@@ -157,10 +157,17 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
     async listAllEscrowsByDestination(destination) {
       return [...escrows.values()].filter((e) => e.destination === destination).map(clone);
     },
+    /** Every escrow owned (funded) by this account, without the listing cap. */
+    async listAllEscrowsByOwner(owner) {
+      return [...escrows.values()].filter((e) => e.owner === owner).map(clone);
+    },
     async listEscrowsForNeeds(needIds) {
       const set = new Set(needIds);
       return [...escrows.values()].filter((e) => set.has(e.needId))
         .sort((a, b) => Date.parse(b.linkedAt) - Date.parse(a.linkedAt)).map(clone);
+    },
+    async listAllEscrowsForNeeds(needIds) {
+      return this.listEscrowsForNeeds(needIds);
     },
     async closeEscrow(id, { status, closeTxHash, closedAt, closedBy, releasedWithConfirmedProof, closeLedgerIndex = null }, nowMs = now()) {
       const e = escrows.get(id);
@@ -212,6 +219,9 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       const set = new Set(escrowIds);
       return [...proofs.values()].filter((p) => set.has(p.escrowId))
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).map(clone);
+    },
+    async listAllProofsForEscrows(escrowIds) {
+      return this.listProofsForEscrows(escrowIds);
     },
     async expireProofs(nowMs = now()) {
       let n = 0;
@@ -375,6 +385,13 @@ function createPgDeliveryStore({ pool } = {}) {
       );
       return rows.map(escrowFromRow);
     },
+    /** Every escrow owned (funded) by this account, without the listing cap. */
+    async listAllEscrowsByOwner(owner) {
+      const { rows } = await getPool().query(
+        'SELECT * FROM charity_need_escrows WHERE escrow_owner = $1 ORDER BY linked_at DESC, id', [owner]
+      );
+      return rows.map(escrowFromRow);
+    },
     async listEscrowsByDestination(destination, { limit = 200 } = {}) {
       const { rows } = await getPool().query(
         'SELECT * FROM charity_need_escrows WHERE destination = $1 ORDER BY linked_at DESC, id LIMIT $2', [destination, limit]
@@ -391,6 +408,15 @@ function createPgDeliveryStore({ pool } = {}) {
       if (!needIds.length) return [];
       const { rows } = await getPool().query(
         'SELECT * FROM charity_need_escrows WHERE need_id = ANY($1::uuid[]) ORDER BY linked_at DESC LIMIT 500',
+        [needIds]
+      );
+      return rows.map(escrowFromRow);
+    },
+    /** Every escrow for these needs, without the 500-row listing cap (records exports must be complete). */
+    async listAllEscrowsForNeeds(needIds) {
+      if (!needIds.length) return [];
+      const { rows } = await getPool().query(
+        'SELECT * FROM charity_need_escrows WHERE need_id = ANY($1::uuid[]) ORDER BY linked_at DESC, id',
         [needIds]
       );
       return rows.map(escrowFromRow);
@@ -463,6 +489,15 @@ function createPgDeliveryStore({ pool } = {}) {
       if (!escrowIds.length) return [];
       const { rows } = await getPool().query(
         'SELECT * FROM charity_delivery_proofs WHERE escrow_id = ANY($1::uuid[]) ORDER BY created_at DESC LIMIT 1000',
+        [escrowIds]
+      );
+      return rows.map(proofFromRow);
+    },
+    /** Every proof for these escrows, without the 1000-row listing cap. */
+    async listAllProofsForEscrows(escrowIds) {
+      if (!escrowIds.length) return [];
+      const { rows } = await getPool().query(
+        'SELECT * FROM charity_delivery_proofs WHERE escrow_id = ANY($1::uuid[]) ORDER BY created_at DESC, id',
         [escrowIds]
       );
       return rows.map(proofFromRow);

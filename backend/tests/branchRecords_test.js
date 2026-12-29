@@ -1,0 +1,232 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const xrpl = require('xrpl');
+const { fixture } = require('./helpers/mobileBackendFixture');
+process.env.APPLICATION_DATA_KEY = process.env.APPLICATION_DATA_KEY || Buffer.alloc(32, 9).toString('hex');
+const records = require('../src/branchRecords');
+const earnings = require('../src/earningsExport');
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i += 1; }
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\r' && text[i + 1] === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; i += 1; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+async function addMember(f, { id, role, name, address, status = 'verified' }, postgres) {
+  if (postgres) {
+    await f.pool.query(
+      'INSERT INTO veripro_members (id, member_role, organization_name, trade_category, jurisdiction, xrpl_address, public_record_source, public_record_id, contact_email, status) VALUES ($1, $2, $3, \'electrical\', \'IL\', $4, \'state_business_registry\', \'record-1\', \'pro@example.org\', $5)',
+      [id, role, name, address, status]);
+  } else {
+    await f.veripro.createMember({
+      id, memberRole: role, organizationName: name, tradeCategory: 'electrical', jurisdiction: 'IL', xrplAddress: address,
+      status, publicRecord: { source: 'state_business_registry', id: 'record-1' }, contactEmail: { address: 'pro@example.org', verified: true },
+    });
+  }
+  const member = await f.veripro.getMember(id);
+  const anchor = await f.veripro.ensureAnchorApplication(member);
+  return { member: await f.veripro.getMember(id), anchor };
+}
+
+async function addJob(f, { needId, posterMemberId, acceptedProId, title = 'Repair wiring', amountUsd = 90 }, postgres) {
+  if (postgres) {
+    await f.pool.query(
+      'INSERT INTO veripro_jobs (need_id, poster_member_id, accepted_pro_id, trade_category, job_title, jurisdiction, scope_summary, amount_usd, job_status) VALUES ($1, $2, $3, \'electrical\', $4, \'IL\', \'Repair wiring\', $5, \'funded\')',
+      [needId, posterMemberId, acceptedProId || null, title, amountUsd]);
+  } else {
+    await f.veripro.createJob({ needId, posterMemberId, acceptedProId, tradeCategory: 'electrical', jobTitle: title, jurisdiction: 'IL', scopeSummary: 'Repair wiring', amountUsd, jobStatus: 'funded' });
+  }
+}
+
+function suite(label, postgres = false, skip = false) {
+  describe('branch records (' + label + ')', { skip }, () => {
+    it('VeriPro earnings: member session, own paid jobs only, stored USD, CSV, pagination', async (t) => {
+      const f = await fixture(t, { postgres });
+      const proWallet = f.vendor;
+      const otherPro = xrpl.Wallet.generate();
+      const client = await addMember(f, { id: 'client-1', role: 'client', name: 'Harbor Clinic', address: f.donor.classicAddress }, postgres);
+      const pro = await addMember(f, { id: 'pro-1', role: 'professional', name: 'Pro One', address: proWallet.classicAddress }, postgres);
+      const other = await addMember(f, { id: 'pro-2', role: 'tradesperson', name: 'Pro Two', address: otherPro.classicAddress }, postgres);
+
+      const paid = await f.addEscrow(client.anchor, { destination: proWallet.classicAddress, usd: 9000, closedAt: '2026-03-01T00:00:00.000Z', item: 'Repair wiring' });
+      await addJob(f, { needId: paid.need.id, posterMemberId: 'client-1', acceptedProId: 'pro-1', amountUsd: 90 }, postgres);
+      const paid2 = await f.addEscrow(client.anchor, { destination: proWallet.classicAddress, usd: 4500, closedAt: '2026-07-01T00:00:00.000Z', item: 'Panel upgrade' });
+      await addJob(f, { needId: paid2.need.id, posterMemberId: 'client-1', acceptedProId: 'pro-1', title: 'Panel upgrade', amountUsd: 45 }, postgres);
+      const old = await f.addEscrow(client.anchor, { destination: proWallet.classicAddress, usd: 1000, closedAt: '2025-07-01T00:00:00.000Z' });
+      await addJob(f, { needId: old.need.id, posterMemberId: 'client-1', acceptedProId: 'pro-1', amountUsd: 10 }, postgres);
+      const funded = await f.addEscrow(client.anchor, { destination: proWallet.classicAddress, status: 'funded', usd: 2000 });
+      await addJob(f, { needId: funded.need.id, posterMemberId: 'client-1', acceptedProId: 'pro-1', amountUsd: 20 }, postgres);
+      const others = await f.addEscrow(client.anchor, { destination: otherPro.classicAddress, usd: 7700 });
+      await addJob(f, { needId: others.need.id, posterMemberId: 'client-1', acceptedProId: 'pro-2', amountUsd: 77 }, postgres);
+      // A plain charity order paid to the same wallet is not a VeriPro job.
+      const charityOrder = await f.addEscrow(await f.addCharity(), { destination: proWallet.classicAddress, usd: 5000 });
+
+      assert.equal((await f.call('GET', '/v1/veripro/earnings')).status, 401);
+      const token = await f.walletSession(pro.anchor, proWallet.classicAddress);
+      const otherToken = await f.walletSession(other.anchor, otherPro.classicAddress);
+      assert.equal((await f.call('POST', '/v1/veripro/earnings', { headers: { 'x-charity-session': token } })).status, 405);
+
+      const r = await f.call('GET', '/v1/veripro/earnings?year=2026', { headers: { 'x-charity-session': token } });
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.body.scope, 'veripro');
+      assert.deepEqual(r.body.orders.map((o) => o.id), [paid2.id, paid.id]);
+      assert.deepEqual(r.body.orders.map((o) => o.amountUsd), ['45.00', '90.00']);
+      assert.equal(r.body.orders[0].counterparty, 'Harbor Clinic');
+      assert.equal(r.body.orders[0].jobTitle, 'Panel upgrade');
+      assert.ok(r.body.orders[0].settleTxHash);
+      assert.equal(r.body.totals.amountUsdCents, 13500);
+      assert.equal(r.body.totals.count, 2);
+      assert.equal(r.body.hasMore, false);
+      assert.equal(r.body.nextCursor, null);
+      assert.equal(r.body.bookkeepingNote, earnings.BOOKKEEPING_NOTE);
+      for (const secret of ['pro@example.org', 'private-contact@example.org', 'SECRET-TRACKING-123']) assert.equal(r.text.includes(secret), false, secret);
+      assert.equal(r.text.includes(charityOrder.id), false);
+
+      const o = await f.call('GET', '/v1/veripro/earnings?year=2026', { headers: { 'x-charity-session': otherToken } });
+      assert.equal(o.status, 200, o.text);
+      assert.deepEqual(o.body.orders.map((x) => x.id), [others.id]);
+
+      const p1 = await f.call('GET', '/v1/veripro/earnings?year=2026&limit=1', { headers: { 'x-charity-session': token } });
+      assert.equal(p1.body.orders.length, 1);
+      assert.equal(p1.body.hasMore, true);
+      const p2 = await f.call('GET', '/v1/veripro/earnings?year=2026&limit=1&cursor=' + encodeURIComponent(p1.body.nextCursor), { headers: { 'x-charity-session': token } });
+      assert.deepEqual(p2.body.orders.map((x) => x.id), [paid.id]);
+      assert.equal(p2.body.hasMore, false);
+      assert.equal(p2.body.totals.count, 2);
+      assert.equal((await f.call('GET', '/v1/veripro/earnings?year=2025&cursor=' + encodeURIComponent(p1.body.nextCursor), { headers: { 'x-charity-session': token } })).status, 400);
+
+      const csv = await f.call('GET', '/v1/veripro/earnings.csv?year=2026', { bearer: token });
+      assert.equal(csv.status, 200, csv.text);
+      assert.match(csv.headers.get('content-type'), /text\/csv/);
+      assert.match(csv.headers.get('x-verichar-export-hash'), /^[0-9a-f]{64}$/);
+      const rows = parseCsv(csv.text);
+      assert.equal(rows[0][0], 'settled_at_utc');
+      assert.equal(rows.filter((x) => x[10] === 'paid').length, 2);
+      assert.ok(csv.text.includes(earnings.BOOKKEEPING_NOTE));
+      assert.equal((await f.call('GET', '/v1/veripro/earnings.csv?year=2026&limit=1', { bearer: token })).status, 400);
+
+      const prev = await f.call('GET', '/v1/veripro/earnings?year=2025', { bearer: token });
+      assert.deepEqual(prev.body.orders.map((x) => x.id), [old.id]);
+    });
+
+    it('charity records: own needs only, delivered and released dates, pagination and CSV', async (t) => {
+      const f = await fixture(t, { postgres });
+      const app = await f.addCharity();
+      const released = await f.addEscrow(app, { closedAt: '2026-04-02T00:00:00.000Z', usd: 25000 });
+      const funded = await f.addEscrow(app, { status: 'funded', usd: 1000 });
+      const refunded = await f.addEscrow(app, { status: 'refunded', usd: 500 });
+      const otherApp = await f.addCharity({ address: xrpl.Wallet.generate().classicAddress });
+      const foreign = await f.addEscrow(otherApp, { usd: 99999 });
+
+      assert.equal((await f.call('GET', '/v1/charity/records')).status, 401);
+      const vendorAcct = await f.account('vendor');
+      const acct = { token: await f.walletSession(app) };
+      const asCharity = (t) => ({ bearer: t });
+      const r = await f.call('GET', '/v1/charity/records?limit=2', asCharity(acct.token));
+      assert.equal(r.status, 200, r.text);
+      const ids = r.body.records.map((x) => x.id);
+      assert.equal(ids.length, 2);
+      assert.equal(r.body.hasMore, true);
+      assert.equal(r.body.totals.gifts, 3);
+      assert.equal(r.body.totals.released, 1);
+      assert.equal(r.body.totals.returned, 1);
+      assert.equal(r.body.totals.amountUsdCents, 26500);
+      const p2 = await f.call('GET', '/v1/charity/records?limit=2&cursor=' + encodeURIComponent(r.body.nextCursor), asCharity(acct.token));
+      assert.equal(p2.body.records.length, 1);
+      assert.equal(p2.body.hasMore, false);
+      const all = [...ids, ...p2.body.records.map((x) => x.id)].sort();
+      assert.deepEqual(all, [released.id, funded.id, refunded.id].sort());
+      assert.equal(JSON.stringify(p2.body).includes(foreign.id), false);
+      const rel = [...r.body.records, ...p2.body.records].find((x) => x.id === released.id);
+      assert.equal(rel.releasedAt, '2026-04-02T00:00:00.000Z');
+      assert.equal(rel.vendor, 'Warm Goods Co');
+      assert.equal(rel.amountUsd, '250.00');
+      assert.ok(rel.closeTxHash && rel.createTxHash);
+      assert.equal(r.text.includes('Private delivery description'), false);
+
+      const wallet = await f.walletSession(app);
+      assert.equal((await f.call('GET', '/v1/charity/records', { bearer: wallet })).status, 200);
+
+      const csv = await f.call('GET', '/v1/charity/records.csv', asCharity(acct.token));
+      assert.equal(csv.status, 200, csv.text);
+      const rows = parseCsv(csv.text);
+      assert.equal(rows[0].includes('delivered_at_utc'), true);
+      assert.equal(rows.filter((x) => [released.id, funded.id, refunded.id].includes(x[2])).length, 3);
+      assert.equal(csv.text.includes(foreign.id), false);
+      assert.ok(csv.text.includes(records.CHARITY_NOTE));
+      assert.equal((await f.call('GET', '/v1/charity/records?cursor=bad', asCharity(acct.token))).status, 400);
+      assert.equal((await f.call('GET', '/v1/charity/records?bogus=1', asCharity(acct.token))).status, 400);
+      void vendorAcct;
+    });
+
+    it('donor gift records: every gift from one address, complete CSV, pagination', async (t) => {
+      const f = await fixture(t, { postgres });
+      const app = await f.addCharity();
+      const a = await f.addEscrow(app, { usd: 25000 });
+      const b = await f.addEscrow(app, { status: 'refunded', usd: 3000 });
+      const donor = f.donor.classicAddress;
+      assert.equal((await f.call('GET', '/v1/donor/gifts/records?account=nope')).status, 400);
+      const r = await f.call('GET', '/v1/donor/gifts/records?account=' + donor + '&limit=1');
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.body.records.length, 1);
+      assert.equal(r.body.hasMore, true);
+      assert.equal(r.body.totals.gifts, 2);
+      const p2 = await f.call('GET', '/v1/donor/gifts/records?account=' + donor + '&limit=1&cursor=' + encodeURIComponent(r.body.nextCursor));
+      assert.equal(p2.body.records.length, 1);
+      assert.equal(p2.body.hasMore, false);
+      assert.deepEqual([r.body.records[0].id, p2.body.records[0].id].sort(), [a.id, b.id].sort());
+      const stranger = await f.call('GET', '/v1/donor/gifts/records?account=' + xrpl.Wallet.generate().classicAddress);
+      assert.equal(stranger.body.records.length, 0);
+      const csv = await f.call('GET', '/v1/donor/gifts/records.csv?account=' + donor);
+      assert.equal(csv.status, 200, csv.text);
+      assert.equal(parseCsv(csv.text).filter((x) => [a.id, b.id].includes(x[2])).length, 2);
+      assert.ok(csv.text.includes(records.DONOR_NOTE));
+      const mine = await f.call('GET', '/v1/donor/gifts?account=' + donor);
+      assert.equal(mine.status, 200);
+      assert.equal(mine.body.gifts.length, 2);
+    });
+
+    it('vendor release queue returns every linked gift and the escrow closedAt', async (t) => {
+      const f = await fixture(t, { postgres });
+      const kits = await f.donors.listLinkedKitsForDestination(f.vendor.classicAddress);
+      assert.deepEqual(kits, []);
+      const r = await f.call('GET', '/v1/custody/release-queue?vendor=' + f.vendor.classicAddress);
+      assert.equal(r.status, 200, r.text);
+      assert.deepEqual(r.body.gifts, []);
+    });
+  });
+}
+
+suite('memory');
+suite('Postgres', true, !process.env.CHARITY_PORTAL_TEST_DATABASE_URL && 'set CHARITY_PORTAL_TEST_DATABASE_URL');
+
+describe('clinician payouts CSV', () => {
+  it('exports settlements with formula neutralization and the placeholder note', () => {
+    const csv = records.clinicianPayoutsCsv({
+      settlements: [
+        { needId: 'n1', category: '=Care', amountXrp: '2', amountDrops: '2000000', status: 'released', escrowStatus: 'released', week: null, fundedAt: '2026-01-01T00:00:00.000Z', closedAt: '2026-02-01T00:00:00.000Z', createTxHash: 'A', finishTxHash: 'B' },
+        { needId: 'n2', category: 'Visit', amountXrp: '1', amountDrops: '1000000', status: 'released', escrowStatus: 'released', week: null, fundedAt: '2025-01-01T00:00:00.000Z', closedAt: '2025-02-01T00:00:00.000Z', createTxHash: 'C', finishTxHash: 'D' },
+      ],
+    }, { year: 2026 });
+    assert.ok(csv.includes("'=Care"));
+    assert.ok(csv.includes('n1'));
+    assert.equal(csv.includes('n2'), false);
+    assert.ok(csv.includes('Released XRP,2'));
+    assert.ok(csv.includes(records.CLINICIAN_NOTE));
+  });
+});

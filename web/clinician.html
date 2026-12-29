@@ -568,6 +568,9 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
    </div>
    <div class="card"><div class="rowh"><div><h3>Settlements</h3><p class="sub" style="margin:0">One row per care block. Amounts and weeks only.</p></div></div>
     <div id="payBox" aria-live="polite"></div>
+    <div class="btns" style="margin-top:10px"><button class="btn sm" type="button" id="payCsv">Download CSV</button></div>
+    <p class="note" id="payCsvNote">Testnet bookkeeping export of your payouts for your records. VeriChar fee: 0%.</p>
+    <div id="payCsvMsg" aria-live="polite"></div>
    </div>
   </div>
  </section>
@@ -1293,6 +1296,19 @@ npm run care:sign -- '&lt;the hex message above&gt;'</div>
   loadConfig();
   req('/healthz').then((r) => { $('#hdot').className = 'dot ' + (r.ok ? 'ok' : 'bad'); $('#htext').textContent = r.ok ? 'API online · Testnet' : 'API unreachable'; });
   if (accountSessionInfo()) { S.hadSession = true; loadAll(); loadSecurity(); }
+
+  // Bookkeeping CSV of this clinician's own settlements (GET /v1/clinician/payouts.csv).
+  $('#payCsv').addEventListener('click', async () => {
+    try {
+      const res = await fetch(API + '/v1/clinician/payouts.csv', { headers: { accept: 'text/csv' }, credentials: 'include' });
+      if (!res.ok) { $('#payCsvMsg').textContent = 'The CSV could not be downloaded. Sign in and try again.'; return; }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'vericare-clinician-payouts.csv';
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      $('#payCsvMsg').textContent = '';
+    } catch (e) { $('#payCsvMsg').textContent = 'The CSV could not be downloaded. Try again.'; }
+  });
 })();
 </script>
 </body>

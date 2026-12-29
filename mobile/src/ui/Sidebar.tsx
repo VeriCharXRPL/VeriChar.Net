@@ -27,6 +27,7 @@ export interface SidebarProps {
   onOpenSigning: () => void;
   onOpenNeeds: () => void;
   onOpenEarnings: () => void;
+  onOpenRecords: () => void;
   onOpenGifts: () => void;
   onSignOut: () => void;
 }
@@ -46,6 +47,7 @@ export function Sidebar({
   onOpenSigning,
   onOpenNeeds,
   onOpenEarnings,
+  onOpenRecords,
   onOpenGifts,
   onSignOut,
 }: SidebarProps) {
@@ -81,7 +83,10 @@ export function Sidebar({
               <View style={st.actions}>
                 <Button label={workspaceLabel} onPress={() => { onClose(); onOpenWorkspace(); }} />
                 {role === 'charity' ? (
-                  <Button label="Items needed" kind="ghost" onPress={() => { onClose(); onOpenNeeds(); }} />
+                  <>
+                    <Button label="Items needed" kind="ghost" onPress={() => { onClose(); onOpenNeeds(); }} />
+                    <Button label="Received gifts & deliveries" kind="ghost" onPress={() => { onClose(); onOpenRecords(); }} />
+                  </>
                 ) : role === 'vendor' ? (
                   <Button label="Completed orders & earnings" kind="ghost" onPress={() => { onClose(); onOpenEarnings(); }} />
                 ) : (

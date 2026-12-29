@@ -50,6 +50,7 @@ const { NETWORK, REQUIRE_POST_QUANTUM } = require('./config');
 const { xamanReturnUrl, validClientField } = require('./mobileReturn');
 const { randomUUID, randomBytes, createHash, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
+const records = require('./branchRecords');
 const { presentNeed } = require('./charityPortal');
 const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
@@ -506,10 +507,40 @@ function createDonorRoutes({
     });
   }
 
+  /** All of a donor address's gift requests (listRequestsByAccount stops at the newest 100). */
+  async function listRequests(account) {
+    if (typeof donorStore.listAllRequestsByAccount === 'function') return donorStore.listAllRequestsByAccount(account);
+    return donorStore.listRequestsByAccount(account);
+  }
+
+  /** GET /v1/donor/gifts/records(.csv): bookkeeping records of the gifts funded by one address. */
+  async function handleGiftRecords(response, url) {
+    const account = url.searchParams.get('account');
+    if (typeof account !== 'string' || !xrpl.isValidClassicAddress(account)) return sendJson(response, 400, { error: 'invalid_account' });
+    try {
+      const params = new URLSearchParams(url.searchParams);
+      params.delete('account');
+      const q = records.parseRecordsQuery(params, { scope: 'donor', forceCsv: url.pathname === '/v1/donor/gifts/records.csv' });
+      const report = await records.donorGiftRecords({
+        portalStore, deliveryStore, resolveCharity, account, query: q, network: NETWORK, nowMs: now(),
+      });
+      if (q.format === 'csv') {
+        return records.sendCsv(response, records.donorGiftRecordsCsv(report),
+          'verichar-donor-gifts-' + (q.year === null ? 'all' : q.year) + '.csv');
+      }
+      return sendJson(response, 200, report);
+    } catch (error) {
+      if (error instanceof records.EarningsError) return sendJson(response, error.status, { error: error.code, field: error.field });
+      throw error;
+    }
+  }
+
   async function handleMyGifts(response, account) {
     if (typeof account !== 'string' || !xrpl.isValidClassicAddress(account)) return sendJson(response, 400, { error: 'invalid_account' });
     const nowMs = now();
-    const escrows = await deliveryStore.listEscrowsByOwner(account);
+    // Every gift from this address: the capped listing (200) would present a partial history as complete.
+    const listOwned = deliveryStore.listAllEscrowsByOwner || deliveryStore.listEscrowsByOwner;
+    const escrows = await listOwned.call(deliveryStore, account);
     const needIds = [...new Set(escrows.map((e) => e.needId))];
     const needs = (await Promise.all(needIds.map((id) => portalStore.getNeed(id)))).filter(Boolean);
     const byNeed = await giftsFor(needs, nowMs, { includeRelease: false, includeTransit: true });
@@ -533,7 +564,7 @@ function createDonorRoutes({
       }
     }
     out.sort((a, b) => Date.parse(b.escrow.linkedAt || 0) - Date.parse(a.escrow.linkedAt || 0));
-    const pending = (await donorStore.listRequestsByAccount(account))
+    const pending = (await listRequests(account))
       .filter((r) => r.status === 'started' && Date.parse(r.expiresAt) > nowMs)
       .map((r) => ({ id: r.id, needId: r.needId, method: r.method, heldUntil: r.expiresAt }));
     return sendJson(response, 200, { network: NETWORK, account, gifts: out, pending, labels: LABELS });
@@ -608,7 +639,7 @@ function createDonorRoutes({
       release: {
         state: release.state,
         ...(release.supersededByEscrowId ? { supersededByEscrowId: release.supersededByEscrowId, supersededAt: release.supersededAt || null } : {}),
-        escrow: release.escrow ? { id: release.escrow.id, owner: release.escrow.owner, sequence: release.escrow.sequence, status: release.escrow.status, closeTxHash: release.escrow.closeTxHash } : null,
+        escrow: release.escrow ? { id: release.escrow.id, owner: release.escrow.owner, sequence: release.escrow.sequence, status: release.escrow.status, closeTxHash: release.escrow.closeTxHash, closedAt: release.escrow.closedAt || null } : null,
         releasePackage: release.state === 'ready' && release.proof ? release.proof.releasePackage : null,
       },
       note: 'Sealed on the donor\'s device. Share 1 opens only with the need\'s vendor key, share 2 only with its charity key; the charity half is share 2 re-locked to the vendor key after the charity confirmed delivery. VeriChar cannot open any of them.',
@@ -1170,6 +1201,10 @@ function createDonorRoutes({
       if (path === '/v1/donor/gifts') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleMyGifts(response, url.searchParams.get('account')), true;
+      }
+      if (path === '/v1/donor/gifts/records' || path === '/v1/donor/gifts/records.csv') {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        return await handleGiftRecords(response, url), true;
       }
       for (const [re, handler] of [[ROUTES.start, handleStart], [ROUTES.finish, handleFinish], [ROUTES.refundXaman, handleRefundXaman], [ROUTES.rollover, handleRollover]]) {
         const m = re.exec(path);

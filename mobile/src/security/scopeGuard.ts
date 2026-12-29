@@ -55,7 +55,8 @@ const CHARITY: readonly Rule[] = [
   r('GET', '/v1/charity/session'), r('GET', '/v1/charity/portal-config'),
   r('GET', '/v1/charity/needs'), r('POST', '/v1/charity/needs'),
   r('POST', '/v1/charity/needs/' + U), r('POST', '/v1/charity/needs/' + U + '/publish'), r('POST', '/v1/charity/needs/' + U + '/withdraw'),
-  r('GET', '/v1/charity/deliveries'), r('POST', `/v1/charity/deliveries/${U}/decision`),
+  r('GET', '/v1/charity/deliveries'),
+  r('GET', '/v1/charity/records'), r('POST', `/v1/charity/deliveries/${U}/decision`),
   r('POST', `/v1/charity/deliveries/signatures/${U}/finish`),
   r('GET', '/v1/charity/delivery-notifications'), r('POST', `/v1/charity/delivery-notifications/${U}/seen`),
   r('GET', `/v1/custody/release-kits/${C}`), r('POST', `/v1/custody/release-kits/${C}/charity-half`),
@@ -74,6 +75,7 @@ const DONOR: readonly Rule[] = [
   r('POST', '/v1/donor/needs/' + U + '/gifts'),
   r('POST', '/v1/donor/gifts/' + U + '/finish'),
   r('GET', '/v1/donor/gifts'),
+  r('GET', '/v1/donor/gifts/records'),
 ];
 const BY_ROLE: Record<CompanionRole, readonly Rule[]> = { charity: [...COMMON, ...CHARITY], vendor: [...COMMON, ...VENDOR], donor: [...COMMON, ...DONOR] };
 // Charity and vendor still cannot call any donor route.

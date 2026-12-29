@@ -16,6 +16,7 @@ import { assertCompanionRole, assertCompanionRoute, normalizePath, type Companio
 import { assertSafeOutbound, type EvidenceCommitment, type buildLocationBlock } from '../security/proofHash.ts';
 
 import type { CharityNeed, NeedInput } from '../state/charityNeeds.ts';
+import type { CharityRecord, DonorRecord, RecordsPage } from '../shared/recordsCsv.ts';
 import { parseVendorEarningsPage, vendorEarningsRequest, type CompletedOrdersPage, type VendorEarningsQuery } from '../shared/earningsExport.ts';
 
 export class ApiError extends Error {
@@ -79,6 +80,7 @@ function isAccountBridgeRoute(method: string, path: string): boolean {
     ['GET', '/v1/charity/needs'], ['POST', '/v1/charity/needs'],
     ['POST', '/v1/charity/needs/' + id + '(/withdraw|/publish)?'],
     ['GET', '/v1/charity/deliveries'],
+    ['GET', '/v1/charity/records'],
     ['POST', '/v1/charity/deliveries/' + id + '/decision'],
     ['POST', '/v1/charity/deliveries/signatures/' + id + '/finish'],
     ['GET', '/v1/charity/delivery-notifications'],
@@ -209,6 +211,8 @@ export function createApiClient(opts: ClientOptions) {
     },
 
     // ---------- charity confirm (Flow C)
+    charityRecords: (cursor: string | null = null) => call<RecordsPage<CharityRecord>>('GET', '/v1/charity/records', undefined, { limit: '200', ...(cursor ? { cursor } : {}) }),
+    donorGiftRecords: (account: string, cursor: string | null = null) => call<RecordsPage<DonorRecord>>('GET', '/v1/donor/gifts/records', undefined, { account, limit: '200', ...(cursor ? { cursor } : {}) }),
     listCharityDeliveries: () => call<CharityDeliveries>('GET', '/v1/charity/deliveries'),
     decideDelivery: (proofId: string, d: { decision: 'confirm'; location: LocationBlock } | { decision: 'dispute'; reason: string }) => call<StartedSignature & { decision: string }>('POST', `/v1/charity/deliveries/${proofId}/decision`, { ...d, client: 'mobile' }),
     finishCharitySignature: (requestId: string, requestSecret: string) => finish<{ decision: string; proof: unknown }>(`/v1/charity/deliveries/signatures/${requestId}/finish`, { requestSecret }),

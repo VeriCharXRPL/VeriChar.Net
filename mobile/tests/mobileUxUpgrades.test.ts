@@ -303,7 +303,7 @@ test('charity needs: list, create, draft, edit, publish and withdraw use the pri
   assert.throws(() => assertCompanionRoute('charity', 'DELETE', '/v1/charity/needs/' + UUID_A));
   assert.match(src('screens/charity/CharityNeeds.tsx'), /<AmountText/);
   assert.match(src('screens/charity/CharityNeeds.tsx'), /<AmountReveal/);
-  assert.match(src('ui/Sidebar.tsx'), /role === 'charity' \? \(\s*<Button label="Items needed"/);
+  assert.match(src('ui/Sidebar.tsx'), /role === 'charity' \? \(\s*(?:<>\s*)?<Button label="Items needed"/);
 });
 
 function order(over: Partial<CompletedOrder> = {}): CompletedOrder {

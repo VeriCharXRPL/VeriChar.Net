@@ -49,7 +49,8 @@ const config = getRuntimeConfig();
 const hardware = createHardwareSlot(expoSecureSlotStore, sha256Hex);
 const fetchImpl: FetchLike = (url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>;
 
-type Tab = 'jobs' | 'post' | 'proof' | 'account';
+import { VeriProEarnings } from './VeriProEarnings.tsx';
+type Tab = 'jobs' | 'post' | 'proof' | 'earnings' | 'account';
 type Msg = { kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null;
 
 interface SavedSession { token: string; expiresAt: string; address?: string; memberId?: string; memberRole?: string; organizationName?: string }
@@ -171,10 +172,11 @@ export function VeriProApp() {
         {tab === 'jobs' ? <JobsTab api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
         {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} /> : null}
+        {tab === 'earnings' ? <VeriProEarnings api={api} signedIn={signedIn} onSignIn={() => setTab('account')} /> : null}
         {tab === 'account' ? <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} /> : null}
       </View>
       <View style={st.tabs} accessibilityRole="tablist">
-        {([['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['account', signedIn ? 'Account' : 'Sign in']] as const).map(([id, label]) => (
+        {([['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['earnings', 'Earnings'], ['account', signedIn ? 'Account' : 'Sign in']] as const).map(([id, label]) => (
           <Pressable key={id} onPress={() => setTab(id)} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} accessibilityLabel={label} style={[st.tab, tab === id && st.tabOn]}>
             <Text style={[st.tabText, tab === id && st.tabTextOn]}>{label}</Text>
           </Pressable>
