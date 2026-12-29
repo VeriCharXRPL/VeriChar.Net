@@ -90,3 +90,26 @@ test('a signed request that first looks declined is finished on retry, and a ses
   assert.equal(bad.state === 'error' ? bad.code : '', 'account_session_required');
   assert.equal(s401.stored?.requestId, UUID_A);
 });
+
+test('hardening: wrong_network, wrong_wallet, and escrow_tx_failed clear pending request with plain copy', async () => {
+  for (const code of ['wrong_network', 'wrong_wallet', 'grant_wrong_owner', 'escrow_tx_failed']) {
+    let saved: PendingRequest | null = {
+      kind: 'gift',
+      requestId: '11111111-2222-4333-8444-555555555555',
+      requestSecret: 'a'.repeat(64),
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      ctx: { screen: 'donor-needs', id: 'n1' },
+    };
+    const s = createXamanSession({
+      save: async (r) => { saved = r; },
+      load: async () => saved,
+      clear: async () => { saved = null; },
+      openUrl: async () => {},
+      finish: async () => { throw new ApiError(409, code); },
+    });
+    const out = await s.resolvePending('manual');
+    assert.deepEqual(out, { state: 'error', code });
+    assert.equal(saved, null);
+    assert.notEqual(outcomeCopy(out), 'Something went wrong. Nothing was sent. Try again.');
+  }
+});

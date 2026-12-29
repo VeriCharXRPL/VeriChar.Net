@@ -177,13 +177,22 @@ function createXamanClient({ apiKey, apiSecret, fetchImpl = fetch, endpoint = XA
  * @returns {{ state: 'pending'|'rejected'|'expired'|'signed'|'invalid', address?: string,
  *   reason?: string, publicKeyHash?: string }}
  */
-function verifySignedSignIn(payload, { payloadUuid, message }) {
+function isPayloadExpired(meta, { expiresAtMs = null, nowMs = Date.now() } = {}) {
+  if (meta.expired !== true) return false;
+  // Xaman expiry is "open before", not "resolve before": an opened payload can still be signed
+  // after Xaman's open window, up until VeriChar's own request TTL expires.
+  if (meta.app_opened !== true) return true;
+  return Number.isFinite(expiresAtMs) && Number.isFinite(nowMs) && nowMs >= expiresAtMs;
+}
+
+function verifySignedSignIn(payload, { payloadUuid, message, expiresAtMs = null, nowMs = Date.now() }) {
   const invalid = (reason) => ({ state: 'invalid', reason });
   if (!payload || typeof payload !== 'object' || !payload.meta || !payload.payload) return invalid('malformed_payload');
   const { meta } = payload;
   if (meta.exists !== true || String(meta.uuid || '').toLowerCase() !== payloadUuid) return invalid('payload_mismatch');
   if (payload.payload.tx_type !== 'SignIn') return invalid('not_signin');
-  if (meta.resolved !== true) return { state: meta.expired === true && meta.app_opened !== true ? 'expired' : 'pending' };
+  if (meta.cancelled === true) return { state: 'rejected' };
+  if (meta.resolved !== true) return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'pending' };
   if (meta.signed !== true) return { state: 'rejected' };
 
   const responseBody = payload.response || {};
@@ -248,6 +257,49 @@ function verifySignedMemoBlob(blob, { message, address } = {}) {
   };
 }
 
+const TX_HASH_RE = /^[0-9A-F]{64}$/i;
+
+/**
+ * Decide what a fetched on-ledger Xaman transaction payload (e.g. EscrowCreate) means.
+ * Checks cancellation, expiry (preserving opened-request grace until server TTL),
+ * network mismatch (dispatched_nodetype), expected signer account, and XRPL dispatch result.
+ */
+function verifySignedTxPayload(payload, {
+  payloadUuid,
+  txType = 'EscrowCreate',
+  expectedAccount = null,
+  expectedNetwork = NETWORK_CONFIG.xamanNetwork,
+  expiresAtMs = null,
+  nowMs = Date.now(),
+}) {
+  const meta = payload && payload.meta;
+  if (!meta || meta.exists !== true || String(meta.uuid || '').toLowerCase() !== String(payloadUuid || '').toLowerCase()
+    || !payload.payload || payload.payload.tx_type !== txType) {
+    return { error: 'xaman_payload_mismatch', status: 409 };
+  }
+  if (meta.cancelled === true) return { state: 'declined' };
+  if (meta.resolved !== true) {
+    return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'waiting_for_signature' };
+  }
+  if (meta.signed !== true) return { state: 'declined' };
+  const resp = payload.response || {};
+  const dispatchedNet = typeof resp.dispatched_nodetype === 'string' ? resp.dispatched_nodetype.trim().toUpperCase() : '';
+  const wantNet = String(expectedNetwork || '').trim().toUpperCase();
+  if (dispatchedNet && wantNet && dispatchedNet !== wantNet) {
+    return { state: 'wrong_network', dispatchedNetwork: dispatchedNet };
+  }
+  if (expectedAccount && typeof resp.account === 'string' && resp.account && resp.account !== expectedAccount) {
+    return { state: 'wrong_account', account: resp.account };
+  }
+  const txid = typeof resp.txid === 'string' && TX_HASH_RE.test(resp.txid) ? resp.txid.toUpperCase() : null;
+  const dispatchedResult = typeof resp.dispatched_result === 'string' ? resp.dispatched_result.trim() : '';
+  if (dispatchedResult && dispatchedResult !== 'tesSUCCESS' && !dispatchedResult.startsWith('ter')) {
+    return { state: 'tx_failed', txResult: dispatchedResult, hash: txid };
+  }
+  if (!txid) return { state: 'waiting_for_ledger' };
+  return { hash: txid };
+}
+
 module.exports = {
   XAMAN_ENDPOINT,
   SIGNIN_TTL_SECONDS,
@@ -260,4 +312,5 @@ module.exports = {
   createXamanClient,
   verifySignedSignIn,
   verifySignedMemoBlob,
+  verifySignedTxPayload,
 };

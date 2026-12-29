@@ -189,6 +189,7 @@ function matchEscrow(facts, need, { legacyAmbiguous = false } = {}) {
   if (facts.needMemo && facts.needMemo.needId !== need.id) return no('escrow_memo_names_other_need');
   if (facts.amount !== String(need.totalDrops)) return no('escrow_amount_mismatch');
   if (!facts.condition) return no('escrow_has_no_condition');
+  if (facts.finishAfter != null) return no('escrow_has_finish_after');
   if (!Number.isInteger(facts.cancelAfter)) return no('escrow_missing_cancel_after');
   if (facts.owner === need.vendorAddress) return no('escrow_owner_is_vendor');
   const latest = xrpl.unixTimeToRippleTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;

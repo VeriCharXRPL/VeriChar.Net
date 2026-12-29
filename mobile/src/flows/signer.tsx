@@ -44,7 +44,7 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
     },
   }), [api]);
 
-  const [sheet, setSheet] = useState<{ purpose: string; signUrl: string; expiresAt: string } | null>(null);
+  const [sheet, setSheet] = useState<{ purpose: string; signUrl: string; expiresAt: string; sendsFunds?: boolean } | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [stepUp, setStepUp] = useState(false);
@@ -54,8 +54,29 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
   const confirmItsYou = useCallback(() => new Promise<boolean>((resolve) => { stepWaiter.current = resolve; setStepUp(true); }), []);
   const finishWith = (t: Terminal) => { setSheet(null); setStatus(null); const w = waiter.current; waiter.current = null; w?.(t); };
 
+  const openBootSheet = useCallback(async () => {
+    const rec = await session.load();
+    if (!rec || waiter.current) return false;
+    const purpose = rec.kind === 'link'
+      ? 'Connect your payment details to VeriChar once. Nothing is sent and there is no fee.'
+      : rec.kind === 'gift'
+        ? 'Sign this gift in Xaman. It is paid only to the vendor after delivery is confirmed.'
+        : 'Confirm in Xaman.';
+    waiter.current = () => undefined;
+    setSheet({ purpose, signUrl: typeof rec.signUrl === 'string' ? rec.signUrl : '', expiresAt: rec.expiresAt, sendsFunds: rec.kind === 'gift' });
+    return true;
+  }, [session]);
+
   const onOutcome = useCallback(async (o: Outcome) => {
-    if (!waiter.current) return;
+    if (!waiter.current) {
+      if (o.state === 'none' || o.state === 'foreign_link') return;
+      if (o.state === 'pending' || o.state === 'step_up' || o.state === 'busy' || o.state === 'error') {
+        const opened = await openBootSheet();
+        if (!opened) return;
+      } else {
+        return;
+      }
+    }
     if (o.state === 'pending') return setStatus(outcomeCopy(o));
     if (o.state === 'foreign_link' || o.state === 'none') return setStatus(outcomeCopy(o));
     if (o.state === 'busy' || o.state === 'error') return setStatus(outcomeCopy(o));
@@ -74,26 +95,30 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
   // and the Approve sheet are gone. Show the sheet again and finish the same request.
   useEffect(() => {
     let cancelled = false;
-    void session.load().then(async (rec) => {
-      if (cancelled || !rec || waiter.current) return;
-      const purpose = rec.kind === 'link'
-        ? 'Connect your payment details to VeriChar once. Nothing is sent and there is no fee.'
-        : 'Confirm in Xaman.';
-      waiter.current = () => undefined;
-      setSheet({ purpose, signUrl: typeof rec.signUrl === 'string' ? rec.signUrl : '', expiresAt: rec.expiresAt });
+    void openBootSheet().then(async (opened) => {
+      if (cancelled || !opened) return;
       const o = await session.resolvePending('boot');
       if (!cancelled) await onOutcome(o);
     });
     return () => { cancelled = true; };
-  }, [session, onOutcome]);
+  }, [session, onOutcome, openBootSheet]);
 
   const sign: Signer['sign'] = useCallback(async ({ kind, purpose, ctx, start }) => {
+    // Single-flight: never start a second Xaman request while one is already active.
+    if (waiter.current) return { state: 'busy', code: 'xaman_busy' };
     const info = await start();
     if (!info.signUrl) return { state: 'busy', code: 'xaman_busy' };
     const rec: PendingRequest = { kind, requestId: info.requestId, requestSecret: info.requestSecret, expiresAt: info.expiresAt, ctx, signUrl: info.signUrl ?? undefined };
     const done = new Promise<Terminal>((resolve) => { waiter.current = resolve; });
-    setSheet({ purpose, signUrl: info.signUrl, expiresAt: info.expiresAt });
-    await session.start(rec, info.signUrl);
+    setSheet({ purpose, signUrl: info.signUrl, expiresAt: info.expiresAt, sendsFunds: kind === 'gift' });
+    try {
+      await session.start(rec, info.signUrl);
+    } catch (err) {
+      waiter.current = null;
+      setSheet(null);
+      setStatus(null);
+      throw err;
+    }
     return done;
   }, [session]);
 
@@ -102,7 +127,7 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
     <Ctx.Provider value={value}>
       {children}
       <XamanSheet
-        visible={!!sheet} purpose={sheet?.purpose ?? ''} expiresAt={sheet?.expiresAt ?? null} status={status} busy={checking}
+        visible={!!sheet} purpose={sheet?.purpose ?? ''} expiresAt={sheet?.expiresAt ?? null} status={status} busy={checking} sendsFunds={sheet?.sendsFunds}
         onOpen={() => (sheet && sheet.signUrl ? openUrl(sheet.signUrl) : Promise.resolve())}
         onCheck={() => { setChecking(true); void session.resolvePending('manual').then((o) => onOutcome(o)).finally(() => setChecking(false)); }}
         onCancel={() => { void session.cancel(); finishWith({ state: 'cancelled' }); }}

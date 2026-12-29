@@ -162,6 +162,14 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       const r = requests.get(id);
       if (r) r.payloadUuid = payloadUuid;
     },
+    async releaseReservation(id, nowMs = now()) {
+      const r = requests.get(id);
+      if (!r || r.status !== 'started') return;
+      const created = Date.parse(r.createdAt);
+      const current = Date.parse(r.expiresAt);
+      const next = Math.min(current, Math.max(created + 1, nowMs));
+      r.expiresAt = iso(next);
+    },
     async getRequest(id) {
       const r = requests.get(id);
       return r ? strip(r) : null;
@@ -394,6 +402,14 @@ function createPgDonorStore({ pool } = {}) {
     },
     async setPayload(id, payloadUuid) {
       await getPool().query('UPDATE donor_gift_requests SET payload_uuid = $2 WHERE id = $1', [id, payloadUuid]);
+    },
+    async releaseReservation(id, nowMs = Date.now()) {
+      await getPool().query(
+        `UPDATE donor_gift_requests
+         SET expires_at = GREATEST(created_at + interval '1 millisecond', LEAST(expires_at, $2::timestamptz))
+         WHERE id = $1 AND status = 'started'`,
+        [id, iso(nowMs)]
+      );
     },
     async getRequest(id) {
       const { rows } = await getPool().query('SELECT * FROM donor_gift_requests WHERE id = $1', [id]);

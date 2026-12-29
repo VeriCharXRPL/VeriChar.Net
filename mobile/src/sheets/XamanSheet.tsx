@@ -10,7 +10,7 @@ import { theme } from '../ui/theme.ts';
 import { NOT_INSTALLED_MS } from '../auth/xamanSession.ts';
 
 export interface XamanSheetProps {
-  visible: boolean; purpose: string; expiresAt: string | null; status: string | null; busy?: boolean;
+  visible: boolean; purpose: string; expiresAt: string | null; status: string | null; busy?: boolean; sendsFunds?: boolean;
   onOpen: () => Promise<void>; onCheck: () => void; onCancel: () => void;
 }
 const XAMAN_PAYLOAD_SECONDS = 300;
@@ -23,6 +23,8 @@ export function XamanSheet(p: XamanSheetProps) {
   useEffect(() => {
     if (!p.visible || !p.expiresAt) return undefined;
     const end = Math.min(Date.parse(p.expiresAt), Date.now() + XAMAN_PAYLOAD_SECONDS * 1000);
+    setNotOpened(false);
+    setLeft(Math.max(0, Math.round((end - Date.now()) / 1000)));
     const t = setInterval(() => setLeft(Math.max(0, Math.round((end - Date.now()) / 1000))), 1000);
     return () => clearInterval(t);
   }, [p.visible, p.expiresAt]);
@@ -41,7 +43,7 @@ export function XamanSheet(p: XamanSheetProps) {
       <View style={st.scrim}>
         <View style={st.sheet} accessibilityViewIsModal>
           <Title>Approve in Xaman</Title>
-          <Body>{p.purpose} This sends no money and costs nothing.</Body>
+          <Body>{p.purpose}{p.sendsFunds ? '' : ' This sends no money and costs nothing.'}</Body>
           <Text style={st.timer} accessibilityLabel={`Time left about ${mm} minutes`}>{left > 0 ? `Time left ${mm}:${ss}` : 'If you already opened the request in Xaman, finish there and tap “I’ve signed, continue”.'}</Text>
           {p.status ? <Note kind="info">{p.status}</Note> : null}
           {notOpened ? <Note kind="warn">Xaman didn't open. Install Xaman from the App Store or Google Play, then tap Open Xaman again.</Note> : null}

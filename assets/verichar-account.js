@@ -296,13 +296,36 @@
     if (via && r.body.xaman) rememberXaman({ kind: which, challengeId: r.body.challengeId, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
     else forgetXaman(which === 'reset' ? 'reset' : 'signin');
     show('#signinManual', !via); show('#signinXaman', Boolean(via));
-    if (via) { $('#xamanLink').href = r.body.xaman.signUrl; $('#xamanQr').src = r.body.xaman.qrUrl; }
+    if (via) { $('#xamanLink').href = r.body.xaman.signUrl; $('#xamanQr').src = r.body.xaman.qrUrl; watchAccountXaman(r.body.xaman.websocketUrl, () => finishSignin(challenge && challenge.requestSecret ? { requestSecret: challenge.requestSecret } : {})); }
     else $('#signMessage').textContent = r.body.messageHex;
     return say('#signinMsg', 'ok', (which === 'reset' ? 'Reset: ' : '') + (via ? 'Confirm in Xaman (a sign request, not a payment), then tap “I’ve signed”.' : 'Sign the hex message below with this wallet, then paste the public key and signature.'));
   }
+  let accountXamanWs = null;
+  function closeAccountXamanWs() { if (accountXamanWs) { try { accountXamanWs.close(); } catch (e) { /* closed */ } accountXamanWs = null; } }
+  function watchAccountXaman(url, onTrigger) {
+    closeAccountXamanWs();
+    if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') return;
+    try {
+      const ws = new WebSocket(url);
+      accountXamanWs = ws;
+      ws.onmessage = (ev) => {
+        let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (!m || typeof m !== 'object') return;
+        if (m.expired === true) onTrigger();
+        if (typeof m.signed === 'boolean') { ws.close(); onTrigger(); }
+      };
+      ws.onclose = () => { if (accountXamanWs === ws) accountXamanWs = null; };
+    } catch (e) { /* manual continue button still works */ }
+  }
+  let finishingSignin = false;
   async function finishSignin(body) {
+    if (finishingSignin) return undefined;
+    finishingSignin = true;
     const extra = mode === 'reset' ? { confirm: 'ERASE' } : {};
-    const r = await api('/v1/account/' + mode + '/finish', { method: 'POST', body: Object.assign({ challengeId: challenge && challenge.challengeId }, extra, body) });
+    let r;
+    try {
+      r = await api('/v1/account/' + mode + '/finish', { method: 'POST', body: Object.assign({ challengeId: challenge && challenge.challengeId }, extra, body) });
+    } finally { finishingSignin = false; }
     if (r.status === 202) return say('#signinMsg', 'warn', 'Not signed yet. Finish in Xaman, then try again.');
     if (!r.ok) return say('#signinMsg', 'err', errText(r.body, r.status));
     saveSession({ token: r.body.token, expiresAt: r.body.expiresAt });
@@ -985,7 +1008,7 @@
     if (via && r.body.xaman) rememberXaman({ kind: 'link', challengeId: r.body.challengeId, accountId: status && status.account ? status.account.id : null, address: via ? null : address, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
     else forgetXaman('link');
     show('#linkManual', !via); show('#linkXaman', Boolean(via));
-    if (via) { $('#linkXamanLink').href = r.body.xaman.signUrl; $('#linkQr').src = r.body.xaman.qrUrl; }
+    if (via) { $('#linkXamanLink').href = r.body.xaman.signUrl; $('#linkQr').src = r.body.xaman.qrUrl; watchAccountXaman(r.body.xaman.websocketUrl, () => finishLink(linkChallenge && linkChallenge.requestSecret ? { requestSecret: linkChallenge.requestSecret } : {})); }
     else $('#linkMessage').textContent = r.body.messageHex;
     return say('#linkMsg', 'ok', via ? 'Confirm in Xaman (a sign request, not a payment), then tap “I’ve signed”.' : 'Sign the hex message below with this wallet, then paste the public key and signature.');
   });
@@ -999,8 +1022,14 @@
     $('#linkPass').value = ''; show('#linkStepUp', false);
     return say('#linkMsg', 'ok', 'Confirmed. Tap “Link signing account” again.');
   });
+  let finishingLink = false;
   async function finishLink(body) {
-    const r = await api('/v1/account/wallet/link/finish', { method: 'POST', body: Object.assign({ challengeId: linkChallenge && linkChallenge.challengeId }, body) });
+    if (finishingLink) return undefined;
+    finishingLink = true;
+    let r;
+    try {
+      r = await api('/v1/account/wallet/link/finish', { method: 'POST', body: Object.assign({ challengeId: linkChallenge && linkChallenge.challengeId }, body) });
+    } finally { finishingLink = false; }
     if (r.status === 202) return say('#linkMsg', 'warn', 'Not signed yet. Finish in Xaman, then try again.');
     if (!r.ok) return say('#linkMsg', 'err', errText(r.body, r.status));
     linkChallenge = null; forgetXaman('link'); show('#linkManual', false); show('#linkXaman', false); $('#linkAddress').value = '';

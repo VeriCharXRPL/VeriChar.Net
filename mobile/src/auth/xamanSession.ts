@@ -128,6 +128,11 @@ export function outcomeCopy(o: Outcome): string {
     case 'step_up': return "Confirm it's you to finish.";
     case 'foreign_link': return "That link isn't for a request on this phone.";
     case 'none': return 'Nothing is waiting to be signed.';
+    case 'error':
+      if (o.code === 'wrong_network') return 'Xaman is set to a different network. Switch to Testnet in Xaman and try again.';
+      if (o.code === 'wrong_wallet' || o.code === 'grant_wrong_owner') return 'Please approve in Xaman using the account linked to this order.';
+      if (o.code === 'escrow_tx_failed') return 'That gift did not go through. Check your balance and try again.';
+      return 'Something went wrong. Nothing was sent. Try again.';
     default: return 'Something went wrong. Nothing was sent. Try again.';
   }
 }

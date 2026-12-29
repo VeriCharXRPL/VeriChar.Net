@@ -1315,6 +1315,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     tickTimer();
     xamanTimer = setInterval(tickTimer, 1000);
     // Live status from Xaman. Only a trigger: the server re-checks the signed result itself.
+    if (xamanSocket) { try { xamanSocket.close(); } catch (e) { /* closed */ } xamanSocket = null; }
     try {
       xamanSocket = new WebSocket(x.websocketUrl);
       xamanSocket.onmessage = (ev) => {
@@ -2344,10 +2345,23 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       </details>
       <div data-signmsg="1" aria-live="polite"></div>`;
     box.querySelectorAll('[data-finish]').forEach((btn) => btn.addEventListener('click', () => finishDecision(box, btn.dataset.finish === 'manual')));
+    if (d.xaman && d.xaman.websocketUrl && /^wss:\/\/xumm\.app\//.test(d.xaman.websocketUrl) && typeof WebSocket !== 'undefined') {
+      try {
+        const dws = new WebSocket(d.xaman.websocketUrl);
+        dws.onmessage = (ev) => {
+          let m = null; try { m = JSON.parse(ev.data); } catch (e) { return; }
+          if (!m || typeof m !== 'object') return;
+          if (m.expired === true && document.body.contains(box)) finishDecision(box, false, { auto: true, attempts: 2 });
+          if (typeof m.signed === 'boolean') { dws.close(); if (document.body.contains(box)) finishDecision(box, false, { auto: true, attempts: 4 }); }
+        };
+      } catch (e) { /* the continue button still works */ }
+    }
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
+  let finishingDecision = false;
   async function finishDecision(box, manual, { auto = false, attempts = 1, quiet = false } = {}) {
+    if (finishingDecision) return undefined;
     const d = readDecision();
     const msg = box && box.querySelector('[data-signmsg]');
     const say = (kind, text) => (msg ? showMsg(msg, kind, text) : showMsg($('#deliveriesMsg'), kind, text));
@@ -2359,16 +2373,20 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (!sig || typeof sig !== 'object') return say('err', ERRORS.invalid_signature);
       body.signature = { format: sig.format, statement: sig.statement, public_key: sig.public_key, signature: sig.signature };
     }
-    let r = await api(`/v1/charity/deliveries/signatures/${d.requestId}/finish`, { method: 'POST', auth: true, body });
-    if (!r.ok && r.body && r.body.error === 'step_up_required' && !quiet && await reCheck(msg || $('#deliveriesMsg'), ERRORS.step_up_required)) {
+    finishingDecision = true;
+    let r;
+    try {
       r = await api(`/v1/charity/deliveries/signatures/${d.requestId}/finish`, { method: 'POST', auth: true, body });
-    }
+      if (!r.ok && r.body && r.body.error === 'step_up_required' && !quiet && await reCheck(msg || $('#deliveriesMsg'), ERRORS.step_up_required)) {
+        r = await api(`/v1/charity/deliveries/signatures/${d.requestId}/finish`, { method: 'POST', auth: true, body });
+      }
+    } finally { finishingDecision = false; }
     if (r.status === 202) {
       if (attempts > 1) return setTimeout(() => finishDecision(box, false, { auto, attempts: attempts - 1, quiet }), 2500);
       if (!auto) say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
       return undefined;
     }
-    if (!r.ok) { if (r.status === 409 || r.status === 410) localStorage.removeItem(DECISION_KEY); return quiet ? undefined : say('err', errorText(r.body, r.status)); }
+    if (!r.ok) { if (r.status === 403 || r.status === 409 || r.status === 410) localStorage.removeItem(DECISION_KEY); return quiet ? undefined : say('err', errorText(r.body, r.status)); }
     localStorage.removeItem(DECISION_KEY);
     showMsg($('#deliveriesMsg'), '', '');
     toast(r.body.decision === 'confirm' ? 'Delivery confirmed' : 'Problem reported');

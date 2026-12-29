@@ -61,7 +61,7 @@ const { shippingSnapshotOf } = require('./shippingTiers');
 
 const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
-const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
+const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
@@ -426,10 +426,15 @@ function createDonorRoutes({
         await donorStore.setPayload(started.id, created.uuid);
         out.xaman = { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl };
       } catch {
+        if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(started.id, now());
         return sendJson(response, 503, { error: 'xaman_unavailable' });
       }
     }
     return sendJson(response, 201, out);
+  }
+
+  async function releaseIfSupported(id) {
+    if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(id, now());
   }
 
   /** The EscrowCreate hash for a request: from Xaman's signed payload, or the donor. */
@@ -445,15 +450,13 @@ function createDonorRoutes({
     } catch {
       return { error: 'xaman_unavailable', status: 503 };
     }
-    const meta = payload && payload.meta;
-    if (!meta || meta.exists !== true || String(meta.uuid || '').toLowerCase() !== reqRecord.payloadUuid
-      || !payload.payload || payload.payload.tx_type !== 'EscrowCreate') return { error: 'xaman_payload_mismatch', status: 409 };
-    // Xaman expiry is "open before", not "resolve before": an opened payload can still be signed after it expires.
-    if (meta.resolved !== true) return { state: meta.expired === true && meta.app_opened !== true ? 'expired' : 'waiting_for_signature' };
-    if (meta.signed !== true) return { state: 'declined' };
-    const txid = payload.response && payload.response.txid;
-    if (typeof txid !== 'string' || !TX_HASH_RE.test(txid)) return { state: 'waiting_for_ledger' };
-    return { hash: txid.toUpperCase() };
+    return verifySignedTxPayload(payload, {
+      payloadUuid: reqRecord.payloadUuid,
+      txType: 'EscrowCreate',
+      expectedAccount: reqRecord.donorAccount || null,
+      expiresAtMs: Date.parse(reqRecord.expiresAt),
+      nowMs: now(),
+    });
   }
 
   async function handleFinish(request, response, requestId) {
@@ -467,16 +470,48 @@ function createDonorRoutes({
     }
     const found = await txHashFor(reqRecord, body);
     if (found.error) return sendJson(response, found.status, { error: found.error });
+    if (found.state === 'wrong_network') {
+      await releaseIfSupported(reqRecord.id);
+      return sendJson(response, 409, { error: 'wrong_network', expected: NETWORK, actual: found.dispatchedNetwork });
+    }
+    if (found.state === 'wrong_account') {
+      await releaseIfSupported(reqRecord.id);
+      return sendJson(response, 409, { error: 'wrong_wallet', expected: reqRecord.donorAccount });
+    }
+    if (found.state === 'tx_failed') {
+      await releaseIfSupported(reqRecord.id);
+      return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: found.txResult, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
+    }
+    if (found.state === 'declined' || found.state === 'expired') {
+      await releaseIfSupported(reqRecord.id);
+      return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
+    }
     if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
     if (!ledgerAllowed(response)) return undefined;
     let created;
     try {
-      created = await ledger.readEscrowCreateTx(found.hash);
+      if (typeof ledger.inspectEscrowCreateTx === 'function') {
+        const inspected = await ledger.inspectEscrowCreateTx(found.hash);
+        if (inspected.status === 'failed') {
+          await releaseIfSupported(reqRecord.id);
+          return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: inspected.result, createTxUrl: gifts.explorerTx(found.hash) });
+        }
+        if (inspected.status === 'not_escrow_create') {
+          return sendJson(response, 409, { error: 'not_escrow_create', createTxUrl: gifts.explorerTx(found.hash) });
+        }
+        created = inspected.status === 'ok' ? inspected : null;
+      } else {
+        created = await ledger.readEscrowCreateTx(found.hash);
+      }
     } catch {
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
-    // Not validated yet (or not a successful EscrowCreate): the browser asks again shortly.
+    // Not validated yet: the browser asks again shortly.
     if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
+    if (reqRecord.donorAccount && created.owner !== reqRecord.donorAccount) {
+      await releaseIfSupported(reqRecord.id);
+      return sendJson(response, 409, { error: 'wrong_wallet', expected: reqRecord.donorAccount, createTxUrl: gifts.explorerTx(found.hash) });
+    }
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
@@ -1132,6 +1167,7 @@ function createDonorRoutes({
         await donorStore.setPayload(started.id, created.uuid);
         out.xaman = { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl };
       } catch {
+        await releaseIfSupported(started.id);
         return sendJson(response, 503, { error: 'xaman_unavailable' });
       }
     }
