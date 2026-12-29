@@ -126,7 +126,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
       });
       const started = await api.startDonorGift(need.id, { condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, account: linked });
       const tx = started.unsignedTx || {};
-      if (tx.TransactionType !== 'EscrowCreate' || tx.Condition !== kit.condition || tx.Destination !== need.vendor.address || tx.Amount !== String(need.totalDrops) || (tx.Account && tx.Account !== linked)) {
+      if (tx.TransactionType !== 'EscrowCreate' || tx.Condition !== kit.condition || tx.Destination !== need.vendor.address || tx.DestinationTag !== need.destinationTag || tx.Amount !== String(need.totalDrops) || tx.Account !== linked) {
         setNote('The gift details did not match this need. Nothing was signed.'); setNoteKind('err'); return;
       }
       const done = await signer.sign({

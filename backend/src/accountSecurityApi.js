@@ -462,6 +462,20 @@ function createAccountSecurityRoutes({
     }
     return true;
   }
+  function passkeyStepUpFresh(session) {
+    const at = session && session.passkeySteppedUpAt ? Date.parse(session.passkeySteppedUpAt) : NaN;
+    const nowMs = now();
+    return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= STEP_UP_TTL_MS;
+  }
+  /** Accounts with a server passkey must have a fresh passkey step-up before account-settings reads or writes. */
+  async function requirePasskeySettingsStepUp(ctx, response) {
+    const creds = await store.listWebauthnCredentials(ctx.account.id);
+    if (!creds.length) return true;
+    if (passkeyStepUpFresh(ctx.session)) return true;
+    err(response, 'passkey_step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Confirm with your passkey to open account settings.' });
+    return false;
+  }
+
   /** A full session that proved the passcode or a second factor within STEP_UP_TTL_MS. */
   function stepUpFresh(session) {
     const at = session && session.steppedUpAt ? Date.parse(session.steppedUpAt) : NaN;
@@ -749,6 +763,7 @@ function createAccountSecurityRoutes({
   // ---------- self-service account deletion (app and https://verichar.net/account) ----------
   async function handleAccountDelete(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['confirm', 'authVerifier'])) return err(response, 'unknown_field');
     if (body.confirm !== 'DELETE') return err(response, 'confirmation_required', 400, { note: 'Send confirm: "DELETE" with your current passcode check. Deleting your account cannot be undone.' });
@@ -913,6 +928,7 @@ function createAccountSecurityRoutes({
    */
   async function handlePasscodeRotate(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['currentAuthVerifier', 'authVerifier', 'kdf', 'record', 'expectedVersion'])) return err(response, 'unknown_field');
     let kdf; let record;
@@ -1137,6 +1153,7 @@ function createAccountSecurityRoutes({
 
   async function handleRecoveryRegenerate(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (Object.keys(body).length) return err(response, 'unknown_field');
     if (!secondFactorEnabled(ctx.account)) return err(response, 'second_factor_not_enrolled', 409);
@@ -1149,12 +1166,14 @@ function createAccountSecurityRoutes({
   // ---------- zero-knowledge vault ----------
   async function handleVaultGet(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const vault = await store.getVault(ctx.account.id);
     if (!vault) return err(response, 'vault_not_found', 404);
     return sendJson(response, 200, { vault: vault.record, vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt });
   }
   async function handleVaultPut(request, response, { rotate = false } = {}) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['record', 'expectedVersion'])) return err(response, 'unknown_field');
     let record;
@@ -1234,6 +1253,7 @@ function createAccountSecurityRoutes({
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-register:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
     const existing = await store.listWebauthnCredentials(ctx.account.id);
+    if (existing.length && !(await requirePasskeySettingsStepUp(ctx, response))) return;
     if (existing.length >= MAX_PASSKEYS) return err(response, 'too_many_passkeys', 409, { max: MAX_PASSKEYS });
     const { challengeId, challenge } = await issueWebauthnChallenge(ctx, 'register');
     const name = 'VeriChar ' + ctx.account.role;
@@ -1247,6 +1267,7 @@ function createAccountSecurityRoutes({
   async function handlePasskeyRegisterVerify(request, response) {
     const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readWebauthnBody(request, response, ['challengeId', 'credential', 'label']); if (!body) return;
+    if ((await store.listWebauthnCredentials(ctx.account.id)).length && !(await requirePasskeySettingsStepUp(ctx, response))) return;
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-register-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
     const challengeHash = await takeWebauthnChallenge(ctx, body.challengeId, 'register');
@@ -1267,10 +1288,12 @@ function createAccountSecurityRoutes({
   }
   async function handlePasskeyList(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     return sendJson(response, 200, { credentials: (await store.listWebauthnCredentials(ctx.account.id)).map(presentPasskey) });
   }
   async function handlePasskeyRevoke(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['credentialId']) || typeof body.credentialId !== 'string') return err(response, 'unknown_field');
     if (!stepUpFresh(ctx.session)) return stepUpNeeded(response);
@@ -1311,7 +1334,7 @@ function createAccountSecurityRoutes({
     // Compare-and-set: two parallel assertions with the same counter cannot both pass.
     const nowMs = now();
     if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: ctx.account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) return failed('counter_conflict');
-    await store.updateSession(ctx.tokenHash, { steppedUpAt: nowMs });
+    await store.updateSession(ctx.tokenHash, { steppedUpAt: nowMs, passkeySteppedUpAt: nowMs });
     return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000 });
   }
 
@@ -1327,7 +1350,7 @@ function createAccountSecurityRoutes({
   const ROUTES = {
     'POST /v1/account/signin/challenge': (q, r) => handleChallenge(q, r, 'signin'),
     'POST /v1/account/signin/finish': handleFinish,
-    'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (ctx) sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: stepUpFresh(ctx.session) }, ...(await statusView(ctx.account)) }); },
+    'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (!ctx) return; if (!(await requirePasskeySettingsStepUp(ctx, r))) return; sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: stepUpFresh(ctx.session) }, ...(await statusView(ctx.account)) }); },
     'GET /v1/account/passcode/kdf': handleKdf,
     'POST /v1/account/passcode': handlePasscodeSet,
     'POST /v1/account/passcode/rotate': handlePasscodeRotate,

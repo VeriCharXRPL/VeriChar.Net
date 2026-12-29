@@ -91,9 +91,9 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
       assert.deepEqual([cred.algorithm, cred.label, cred.credentialId], [alg === -7 ? 'ES256' : 'RS256', 'My phone', a.credentialId]);
       const stored = await store.getWebauthnCredential(a.credentialId);
       assert.deepEqual(Object.keys(stored).sort(), ['aaguid', 'accountId', 'algorithm', 'backedUp', 'backupEligible', 'createdAt', 'credentialId', 'label', 'lastUsedAt', 'publicKeySpki', 'revokedAt', 'signCount', 'transports']);
-      assert.equal((await security(s.token)).webauthn.credentials.length, 1);
+      assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required');
       stale();
-      assert.equal((await security(s.token)).session.stepUpFresh, false);
+      assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required');
       const o = await stepOptions(s.token);
       assert.equal(o.status, 200, JSON.stringify(o.body));
       assert.deepEqual(o.body.publicKey.allowCredentials.map((c) => c.id), [a.credentialId]);
@@ -147,7 +147,7 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
       const o = await stepOptions(s.token);
       const r = await stepVerify(s.token, o.body.challengeId, make(o.body.publicKey.challenge));
       assert.deepEqual([r.status, r.body.error, r.body.reason], [403, 'passkey_verification_failed', want]);
-      assert.equal((await security(s.token)).session.stepUpFresh, false, want + ' never steps up');
+      assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required', want + ' never steps up');
     };
     await failWith(() => a.assert({ challenge: Buffer.alloc(32, 7).toString('base64url'), signCount: 100 }), 'challenge_mismatch');
     await failWith((c) => a.assert({ challenge: c, origin: 'https://evil.example', signCount: 100 }), 'origin_mismatch');
@@ -169,6 +169,9 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     assert.equal((await stepVerify(s.token, o.body.challengeId, a.assert({ challenge: o.body.publicKey.challenge }))).body.error, 'webauthn_challenge_invalid');
     // A revoked passkey no longer works (revoking needs a fresh check: passcode here).
     assert.equal((await call('POST', '/v1/account/passcode/verify', { token: s.token, body: { authVerifier: s.authVerifier } })).body.steppedUp, true);
+    assert.equal((await call('POST', '/v1/account/security/webauthn/credentials/revoke', { token: s.token, body: { credentialId: a.credentialId } })).body.error, 'passkey_step_up_required', 'a passcode check is not a passkey step-up');
+    const unlock = await stepOptions(s.token);
+    assert.equal((await stepVerify(s.token, unlock.body.challengeId, a.assert({ challenge: unlock.body.publicKey.challenge }))).status, 200);
     assert.equal((await call('POST', '/v1/account/security/webauthn/credentials/revoke', { token: s.token, body: { credentialId: a.credentialId } })).status, 200);
     assert.equal((await stepOptions(s.token)).body.error, 'no_passkey_registered');
   });
@@ -202,6 +205,10 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     assert.equal((await call('POST', '/v1/account/passcode/verify', { token: s.token, body: { authVerifier: s.authVerifier, clientDataJSON: 'x' } })).body.error, 'forbidden_field');
     // The challenge is still unused (refused before verification), so it works now.
     assert.equal((await regVerify(s.token, o.body.challengeId, cred)).status, 201);
+    const locked = await call('GET', '/v1/account/security', { token: s.token });
+    assert.equal(locked.body.error, 'passkey_step_up_required');
+    const oStep = await stepOptions(s.token);
+    assert.equal((await stepVerify(s.token, oStep.body.challengeId, a.assert({ challenge: oStep.body.publicKey.challenge }))).status, 200);
     const view = await security(s.token);
     assert.doesNotMatch(JSON.stringify(view), /publicKeySpki|signCount/, 'status shows only id + label');
   });
@@ -228,5 +235,36 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     await register(t, b);
     await store.deleteAccount(t.accountId, {}, clock);
     assert.equal(await store.getWebauthnCredential(b.credentialId), null);
+  });
+
+  it('account settings stay closed until a passkey step-up, and a passcode check does not open them', async () => {
+    const open = await fullSession();
+    assert.equal((await call('GET', '/v1/account/security', { token: open.token })).status, 200, 'no passkey: exempt');
+
+    const s = await fullSession();
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    const locked = await call('GET', '/v1/account/security', { token: s.token });
+    assert.deepEqual([locked.status, locked.body.error], [403, 'passkey_step_up_required']);
+    assert.equal(locked.body.account, undefined);
+    assert.equal((await call('GET', '/v1/account/vault', { token: s.token })).body.error, 'passkey_step_up_required');
+    assert.equal((await call('GET', '/v1/account/security/webauthn/credentials', { token: s.token })).body.error, 'passkey_step_up_required');
+
+    assert.equal((await call('POST', '/v1/account/passcode/verify', { token: s.token, body: { authVerifier: s.authVerifier } })).status, 200);
+    assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required', 'passcode step-up is not the passkey step-up');
+
+    const o = await stepOptions(s.token);
+    assert.equal((await stepVerify(s.token, o.body.challengeId, a.assert({ challenge: o.body.publicKey.challenge }))).status, 200);
+    const shown = await call('GET', '/v1/account/security', { token: s.token });
+    assert.equal(shown.status, 200);
+    assert.equal(shown.body.webauthn.credentials.length, 1);
+
+    const other = await fullSession();
+    const b = createSoftAuthenticator();
+    await register(other, b);
+    assert.equal((await call('GET', '/v1/account/security', { token: other.token })).body.error, 'passkey_step_up_required', 'another account session is not unlocked');
+
+    clock += 5 * 60_000 + 1;
+    assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required', 'the passkey step-up is short-lived');
   });
 });

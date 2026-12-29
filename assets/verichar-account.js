@@ -138,6 +138,10 @@
     if (r.ok && r.body) {
       status = r.body;
       if (r.body.session && r.body.session.expiresAt) saveSession({ expiresAt: r.body.session.expiresAt });
+    } else if (r.status === 403 && r.body && r.body.error === 'passkey_step_up_required') {
+      // Signed in, but account settings stay closed until this session's passkey step-up is fresh.
+      status = { accountSettingsLocked: true, account: { role: '', address: null }, session: {}, passcode: {}, secondFactor: {}, vault: {}, webauthn: { credentials: [{}] } };
+      accountPasskeyOk = false;
     } else {
       status = null;
     }
