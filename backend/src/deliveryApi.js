@@ -90,6 +90,48 @@ function sameSecret(secret, hash) {
   return timingSafeEqual(Buffer.from(sha256(secret), 'hex'), Buffer.from(hash, 'hex'));
 }
 
+
+const PROOF_RESUME_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{64})$/i;
+
+function proofCookieSecure(request) {
+  if (process.env.NODE_ENV === 'production' || process.env.RENDER) return true;
+  const proto = String((request && request.headers && request.headers['x-forwarded-proto']) || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  return Boolean(request && request.socket && request.socket.encrypted);
+}
+
+function appendSetCookie(response, cookieStr) {
+  if (!response || typeof response.setHeader !== 'function') return;
+  const existing = typeof response.getHeader === 'function' ? response.getHeader('set-cookie') : undefined;
+  if (!existing) response.setHeader('set-cookie', [cookieStr]);
+  else if (Array.isArray(existing)) response.setHeader('set-cookie', existing.concat(cookieStr));
+  else response.setHeader('set-cookie', [String(existing), cookieStr]);
+}
+
+// HttpOnly resume cookie so a new tab after Xaman can finish a signed vendor proof
+// without putting the request secret in localStorage or the return URL.
+function setProofResumeCookie(request, response, requestId, secret, expiresAt) {
+  const secure = proofCookieSecure(request);
+  const name = secure ? '__Host-vc_xaman_proof' : 'vc_xaman_proof';
+  const maxAge = Math.max(1, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000));
+  const parts = [name + '=' + String(requestId).toLowerCase() + '.' + secret, 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=' + maxAge];
+  if (secure) parts.push('Secure');
+  appendSetCookie(response, parts.join('; '));
+}
+
+function readProofResumeCookie(request, requestId) {
+  if (typeof requestId !== 'string') return null;
+  const raw = String((request && request.headers && request.headers.cookie) || '');
+  const accepted = proofCookieSecure(request) ? ['__Host-vc_xaman_proof'] : ['vc_xaman_proof', '__Host-vc_xaman_proof'];
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0 || !accepted.includes(part.slice(0, idx).trim())) continue;
+    const m = PROOF_RESUME_RE.exec(part.slice(idx + 1).trim());
+    if (m && m[1].toLowerCase() === requestId.toLowerCase()) return m[2].toLowerCase();
+  }
+  return null;
+}
+
 function createDeliveryRoutes({
   sendJson,
   readBody,
@@ -590,6 +632,7 @@ function createDeliveryRoutes({
       return sendJson(response, 503, { error: 'delivery_unavailable' });
     }
     const proof = await deliveryStore.getProof(proofId);
+    setProofResumeCookie(request, response, requestId, requestSecret, expiresAt);
     return sendJson(response, 201, {
       network: NETWORK,
       proof: delivery.presentProof(proof, { nowMs }),
@@ -671,6 +714,10 @@ function createDeliveryRoutes({
     if (!body) return undefined;
     const record = await deliveryStore.getSignatureRequest(requestId);
     if (record && record.purpose !== 'vendor_proof') return sendJson(response, 404, { error: 'signature_request_not_found' });
+    if (body.requestSecret === undefined) {
+      const resumed = readProofResumeCookie(request, requestId);
+      if (resumed) body.requestSecret = resumed;
+    }
     const signature = await resolveSignature(response, record, body);
     if (!signature) return undefined;
     const nowMs = now();

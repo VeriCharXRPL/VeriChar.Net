@@ -860,7 +860,7 @@ details.vc-flat > summary{display:none}
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-uYNR7LJQq4acIZIsb4xQZnW2Ly0GWtJa7SkYAWJ0VdgCrqtT82VA1Ys5GirmOx63"></script>
-<script src="/assets/verichar-pending-xaman.js" integrity="sha384-FbQl9p2tt1RLtlHyBBKOvwvT+CmhtEKSRfv6jY/MmhmsBFl17wj4XMerxm2JolLl"></script>
+<script src="/assets/verichar-pending-xaman.js" integrity="sha384-v9lfcGDepDbxN68gc88tcW38Xb2ID06BPaYwS+VCfHVDMXtfDaCMCFyDc0WlXKh1"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -1909,7 +1909,7 @@ details.vc-flat > summary{display:none}
     // Any copy left in localStorage by an older version of this page is cleared first.
     localStorage.removeItem(SIGN_KEY);
     sessionStorage.setItem(SIGN_KEY, JSON.stringify(p));
-    if (window.VeriCharPendingXaman) VeriCharPendingXaman.remember({ kind: 'proof', requestId: p.requestId, requestSecret: p.requestSecret, needId: p.needId, expiresAt: p.expiresAt, signUrl: p.xaman && p.xaman.signUrl, qrUrl: p.xaman && p.xaman.qrUrl, statement: p.statement, signer: p.signer });
+    if (window.VeriCharPendingXaman) VeriCharPendingXaman.remember({ kind: 'proof', requestId: p.requestId, needId: p.needId, expiresAt: p.expiresAt, signUrl: p.xaman && p.xaman.signUrl, qrUrl: p.xaman && p.xaman.qrUrl, statement: p.statement, signer: p.signer });
     showSign(p);
     return undefined;
   });
@@ -1919,8 +1919,8 @@ details.vc-flat > summary{display:none}
     try { const p = JSON.parse(sessionStorage.getItem(SIGN_KEY) || 'null'); if (p && Date.parse(p.expiresAt) > Date.now()) return p; } catch (e) { /* ignore */ }
     sessionStorage.removeItem(SIGN_KEY);
     const m = window.VeriCharPendingXaman ? VeriCharPendingXaman.read() : null;
-    if (m && m.kind === 'proof' && m.requestSecret) {
-      const p = { needId: m.needId, requestId: m.requestId, requestSecret: m.requestSecret, statement: m.statement, signer: m.signer, xaman: m.signUrl ? { signUrl: m.signUrl, qrUrl: m.qrUrl } : null, expiresAt: m.expiresAt };
+    if (m && m.kind === 'proof') {
+      const p = { needId: m.needId, requestId: m.requestId, statement: m.statement, signer: m.signer, xaman: m.signUrl ? { signUrl: m.signUrl, qrUrl: m.qrUrl } : null, expiresAt: m.expiresAt };
       try { sessionStorage.setItem(SIGN_KEY, JSON.stringify(p)); } catch (e) { /* ignore */ }
       return p;
     }
@@ -1947,7 +1947,7 @@ details.vc-flat > summary{display:none}
     const p = readSign();
     const say = (k, t) => showMsg($('#signMsg') || $('#findMsg'), k, t);
     if (!p) return say('err', ERRORS.signature_request_expired);
-    const body = { requestSecret: p.requestSecret };
+    const body = p.requestSecret ? { requestSecret: p.requestSecret } : {};
     if (manual) {
       let sig = null;
       try { sig = JSON.parse($('#manualSig').value); } catch (e) { sig = null; }

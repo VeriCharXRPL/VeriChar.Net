@@ -23,7 +23,6 @@
       localStorage.setItem(KEY, JSON.stringify({
         kind: p.kind,
         requestId: String(p.requestId).toLowerCase(),
-        requestSecret: typeof p.requestSecret === 'string' && /^[0-9a-f]{64}$/.test(p.requestSecret) ? p.requestSecret : null,
         needId: p.needId || null,
         expiresAt: p.expiresAt,
         savedAt: Date.now(),
