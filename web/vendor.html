@@ -860,7 +860,6 @@ details.vc-flat > summary{display:none}
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-uYNR7LJQq4acIZIsb4xQZnW2Ly0GWtJa7SkYAWJ0VdgCrqtT82VA1Ys5GirmOx63"></script>
-<script src="/assets/verichar-pending-xaman.js" integrity="sha384-v9lfcGDepDbxN68gc88tcW38Xb2ID06BPaYwS+VCfHVDMXtfDaCMCFyDc0WlXKh1"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
@@ -1909,23 +1908,11 @@ details.vc-flat > summary{display:none}
     // Any copy left in localStorage by an older version of this page is cleared first.
     localStorage.removeItem(SIGN_KEY);
     sessionStorage.setItem(SIGN_KEY, JSON.stringify(p));
-    if (window.VeriCharPendingXaman) VeriCharPendingXaman.remember({ kind: 'proof', requestId: p.requestId, needId: p.needId, expiresAt: p.expiresAt, signUrl: p.xaman && p.xaman.signUrl, qrUrl: p.xaman && p.xaman.qrUrl, statement: p.statement, signer: p.signer });
     showSign(p);
     return undefined;
   });
 
-  const readSign = () => {
-    localStorage.removeItem(SIGN_KEY);
-    try { const p = JSON.parse(sessionStorage.getItem(SIGN_KEY) || 'null'); if (p && Date.parse(p.expiresAt) > Date.now()) return p; } catch (e) { /* ignore */ }
-    sessionStorage.removeItem(SIGN_KEY);
-    const m = window.VeriCharPendingXaman ? VeriCharPendingXaman.read() : null;
-    if (m && m.kind === 'proof') {
-      const p = { needId: m.needId, requestId: m.requestId, statement: m.statement, signer: m.signer, xaman: m.signUrl ? { signUrl: m.signUrl, qrUrl: m.qrUrl } : null, expiresAt: m.expiresAt };
-      try { sessionStorage.setItem(SIGN_KEY, JSON.stringify(p)); } catch (e) { /* ignore */ }
-      return p;
-    }
-    return null;
-  };
+  const readSign = () => { localStorage.removeItem(SIGN_KEY); try { const p = JSON.parse(sessionStorage.getItem(SIGN_KEY) || 'null'); if (p && Date.parse(p.expiresAt) > Date.now()) return p; } catch (e) { /* ignore */ } sessionStorage.removeItem(SIGN_KEY); return null; };
   function showSign(p) {
     const box = $('#signBox');
     box.innerHTML = `<div class="decide">${p.xaman ? `<p><b>Sign in Xaman with the wallet the gift is payable to</b> (<span class="mono">${esc(short(p.signer))}</span>). It shows a sign request, not a payment.</p>
@@ -1961,7 +1948,7 @@ details.vc-flat > summary{display:none}
       return undefined;
     }
     if (!r.ok) { if (r.status === 409 || r.status === 410) sessionStorage.removeItem(SIGN_KEY); return say('err', errorText(r.body, r.status)); }
-    sessionStorage.removeItem(SIGN_KEY); if (window.VeriCharPendingXaman) VeriCharPendingXaman.forget('proof');
+    sessionStorage.removeItem(SIGN_KEY);
     $('#signBox').innerHTML = '';
     files = []; renderFiles();
     livePhoto = null; liveGps = null; consentAt = null; $('#geoConsent').checked = false; $('#livePhoto').value = ''; showMsg($('#photoInfo'), '', ''); showMsg($('#gpsInfo'), '', ''); renderDropoff();
@@ -2399,7 +2386,13 @@ details.vc-flat > summary{display:none}
       if (keyBack) { history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase() + location.hash); const k = readKeySign(); if (k && k.requestId === keyBack) finishKey(k, { attempts: 4 }); }
       if (!returned) return;
       history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase() + location.hash);
-      const p = readSign();
+      let p = readSign();
+      // A new tab does not have this tab's sessionStorage. The return URL names the
+      // request, and the HttpOnly cookie set when signing started lets the API finish it.
+      if ((!p || p.requestId !== returned) && UUID_RE.test(returned)) {
+        p = { needId: startNeed.toLowerCase(), requestId: returned.toLowerCase(), expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString() };
+        try { sessionStorage.setItem(SIGN_KEY, JSON.stringify(p)); } catch (e) { /* ignore */ }
+      }
       if (p && p.requestId === returned) { showSign(p); finish(false, { auto: true, attempts: 4 }); } else showMsg($('#findMsg'), 'warn', 'Please open this page in the same browser where you started signing, or send the proof again.');
     });
   }

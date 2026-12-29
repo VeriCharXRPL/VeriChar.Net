@@ -7,17 +7,18 @@ const ROOT = path.join(__dirname, '..', '..');
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
 describe('Xaman return across portals', () => {
-  it('shared pending marker never stores a request secret', () => {
-    const helper = read('assets/verichar-pending-xaman.js');
-    assert.match(helper, /verichar\.pendingXaman\.v1/);
-    assert.doesNotMatch(helper, /requestSecret/);
+  it('account pending marker is the shared web key and stores no request secret', () => {
+    const account = read('assets/verichar-account.js');
+    assert.match(account, /verichar\.pendingXaman\.v1/);
+    assert.match(account, /kind: p.kind, challengeId: p.challengeId/);
+    assert.doesNotMatch(account, /localStorage\.setItem\(PENDING_XAMAN_KEY[^;]*requestSecret/);
   });
 
-  it('vendor proof can resume in a new tab from the marker and the HttpOnly cookie', () => {
+  it('vendor proof can resume in a new tab from the return URL and the HttpOnly cookie', () => {
     const vendor = read('web/vendor.html');
     const api = read('backend/src/deliveryApi.js');
-    assert.match(vendor, /verichar-pending-xaman\.js/);
-    assert.match(vendor, /kind: 'proof'/);
+    assert.match(vendor, /returned\.toLowerCase\(\)/);
+    assert.doesNotMatch(vendor, /verichar-pending-xaman\.js/);
     assert.match(vendor, /p\.requestSecret \? \{ requestSecret: p\.requestSecret \} : \{\}/);
     assert.doesNotMatch(vendor, /remember\(\{ kind: 'proof', requestId: p\.requestId, requestSecret/);
     assert.match(api, /setProofResumeCookie/);
