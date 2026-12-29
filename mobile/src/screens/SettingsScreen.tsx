@@ -20,7 +20,7 @@ import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
 import { linkAccount } from '../flows/linkAccount.ts';
-import { useSigner } from '../flows/signer.tsx';
+import { recoveredLink, useSigner, useXamanRecovered } from '../flows/signer.tsx';
 import { plain, say } from '../ui/copy.ts';
 import { usePrivateScreen } from '../platform/privacyScreen.ts';
 
@@ -161,7 +161,21 @@ export function SettingsScreen({
       setMsg({ kind: 'ok', text: 'Your signing account is connected.' });
       return;
     }
-    setMsg(r.state === 'deferred' ? { kind: 'warn', text: 'Waiting for Xaman…' } : { kind: r.state === 'cancelled' ? 'warn' : 'err', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code) });
+    if (r.state === 'deferred') { setMsg(null); return; }
+    setMsg({ kind: r.state === 'cancelled' ? 'warn' : 'err', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code) });
+  });
+
+  useXamanRecovered(async (event) => {
+    if (event.request.kind !== 'link' || event.request.ctx.screen !== 'settings') return false;
+    if (!recoveredLink(event)) {
+      const error = event.discarded ? event.result as { code: string } : null;
+      setMsg({ kind: 'err', text: plain(error?.code ?? ((event.result as { alreadyUsed?: boolean } | null)?.alreadyUsed ? 'challenge_expired' : 'network')) });
+      return;
+    }
+    setDraft('');
+    await refresh();
+    setPanel('home');
+    setMsg({ kind: 'ok', text: 'Your signing account is connected.' });
   });
 
   const accountId = sec?.account?.id ?? '';

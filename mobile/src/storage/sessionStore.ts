@@ -21,18 +21,46 @@ function serializeLater<T>(fn: () => Promise<T>): Promise<T> {
 // VeriPro sign-in and the shared signer coexist, so each owns its part of the same SecureStore list.
 const ownerOf = (item: DeferredRequest): QuietOwner => item?.request?.ctx?.screen === 'veripro-signin' ? 'veripro' : 'signer';
 
+let activeWrites: Promise<unknown> = Promise.resolve();
+function serializeActive<T>(fn: () => Promise<T>): Promise<T> {
+  const p = activeWrites.catch(() => undefined).then(fn);
+  activeWrites = p.catch(() => undefined);
+  return p;
+}
+
 export async function saveItem(key: AllowedStorageKey, value: string): Promise<void> {
   assertStorable(key, value);
+  if (key === 'vc.xamanPending') return serializeActive(() => SecureStore.setItemAsync(key, value, OPTIONS));
   await SecureStore.setItemAsync(key, value, OPTIONS);
 }
-export const loadItem = (key: AllowedStorageKey): Promise<string | null> => SecureStore.getItemAsync(key, OPTIONS);
+export const loadItem = (key: AllowedStorageKey): Promise<string | null> =>
+  key === 'vc.xamanPending' ? serializeActive(() => SecureStore.getItemAsync(key, OPTIONS)) : SecureStore.getItemAsync(key, OPTIONS);
+
+/** Delete the active Xaman request only if it is still the specified request; no write can interleave. */
+export function clearXamanPending(id: string): Promise<void> {
+  return serializeActive(async () => {
+    const value = await SecureStore.getItemAsync('vc.xamanPending', OPTIONS);
+    if (!value) return;
+    const current = JSON.parse(value) as { requestId?: string };
+    if (current?.requestId === id) await SecureStore.deleteItemAsync('vc.xamanPending', OPTIONS);
+  });
+}
+
 export const deleteItem = (key: AllowedStorageKey): Promise<void> => {
+  if (key === 'vc.xamanPending') return serializeActive(() => SecureStore.deleteItemAsync(key, OPTIONS));
   if (key !== 'vc.xamanCheckLater') return SecureStore.deleteItemAsync(key, OPTIONS);
   // Sign-out and account deletion forget both in-memory and stored copies.
   laterEpoch++;
   for (const fn of resetListeners) fn();
   return serializeLater(() => SecureStore.deleteItemAsync(key, OPTIONS));
 };
+
+export async function clearAllXamanRequests(): Promise<void> {
+  // The check-later reset runs synchronously before either deletion completes.
+  const results = await Promise.allSettled([deleteItem('vc.xamanCheckLater'), deleteItem('vc.xamanPending')]);
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) throw failed.reason;
+}
 
 async function readAllLater(): Promise<DeferredRequest[]> {
   const value = await loadItem('vc.xamanCheckLater');
@@ -51,7 +79,14 @@ export async function saveXamanCheckLater(items: DeferredRequest[], owner: Quiet
   return serializeLater(async () => {
     if (epoch !== laterEpoch) return;
     const others = (await readAllLater()).filter((item) => ownerOf(item) !== owner);
-    const all = [...others, ...items];
+    const all = [...others, ...items].sort((a, b) => (a.savedAt ?? 0) - (b.savedAt ?? 0));
+    while (all.length > 5) {
+      const expired = all.findIndex((item) => {
+        const expires = Date.parse(item.request?.expiresAt);
+        return !Number.isFinite(expires) || Date.now() >= expires;
+      });
+      all.splice(expired >= 0 ? expired : 0, 1);
+    }
     if (all.length === 0) await SecureStore.deleteItemAsync('vc.xamanCheckLater', OPTIONS);
     else await saveItem('vc.xamanCheckLater', JSON.stringify(all));
   });

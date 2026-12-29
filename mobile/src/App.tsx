@@ -25,7 +25,7 @@ import { bootGate, BOOT_COPY, type BootResult } from './boot/bootGate.ts';
 import { setSha256Provider, sha256Hex } from './security/proofHash.ts';
 import { expoSha256 } from './security/expoSha256.ts';
 import type { CompanionRole } from './security/scopeGuard.ts';
-import { deleteItem, loadItem, saveItem } from './storage/sessionStore.ts';
+import { clearAllXamanRequests, deleteItem, loadItem, saveItem } from './storage/sessionStore.ts';
 import { sessions } from './state/sessions.ts';
 import {
   clearRememberedProfile,
@@ -109,6 +109,9 @@ function CompanionApp() {
   const locked = lockState.phase === 'starting' || lockState.phase === 'locked';
 
   const persistProfile = async (next: RememberedProfile) => {
+    const changedRole = next.role !== role;
+    const changedAccount = !!accountId && !!next.accountId && accountId !== next.accountId;
+    if (changedRole || changedAccount) void clearAllXamanRequests().catch(() => undefined);
     setProfile(next);
     setRole(next.role);
     if (next.accountId) setAccountId(next.accountId);
@@ -124,6 +127,8 @@ function CompanionApp() {
 
   const selectRole = (nextRole: CompanionRole) => {
     if (nextRole === role) { setMenuOpen(false); return; }
+    const clearingXaman = clearAllXamanRequests();
+    void clearingXaman.catch(() => undefined);
     const next: RememberedProfile = {
       role: nextRole,
       contact: profile?.contact ?? null,
@@ -133,7 +138,7 @@ function CompanionApp() {
     if (sessions.account()) {
       // Sessions are scoped per role on the server; switch cleanly to sign-in for the new account type.
       lockVault();
-      void sessions.clear().finally(() => {
+      void Promise.allSettled([sessions.clear(), clearingXaman]).finally(() => {
         appLock.cleared();
         setServerIdentity(null);
         setAccountId(null);
@@ -143,7 +148,7 @@ function CompanionApp() {
       });
       return;
     }
-    void persistProfile(next);
+    void clearingXaman.catch(() => undefined).then(() => persistProfile(next));
     setRoute({ at: 'signin' });
     setMenuOpen(false);
   };
@@ -200,6 +205,8 @@ function CompanionApp() {
   const signOut = async () => {
     lockVault();
     setMenuOpen(false);
+    const clearingXaman = clearAllXamanRequests();
+    void clearingXaman.catch(() => undefined);
     try {
       if (sessions.account()) await devicePush.revokeOnSignOut().catch(() => undefined);
       await Promise.allSettled([sessions.account() ? api.logout() : null, sessions.portal() ? api.charityLogout() : null]);
@@ -243,7 +250,8 @@ function CompanionApp() {
     expired: async () => {
       lockVault();
       setMenuOpen(false);
-      await sessions.clear();
+      try { await clearAllXamanRequests(); }
+      finally { await sessions.clear(); }
       setServerIdentity(null); setAccountId(null);
       setPendingTap(null); setFocusId(null);
       setRoute({ at: 'signin' });
@@ -344,7 +352,7 @@ function CompanionApp() {
     <SafeAreaView style={[st.root, (!fontsLoaded || !boot?.ok || route.at === 'signin' || locked || appLock.isBlocked()) && st.entryRoot]} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <AppLockedContext.Provider value={locked}>
-        <SignerProvider api={api} accountId={accountId} hardware={bioOk ? hardware : null}>
+        <SignerProvider api={api} accountId={accountId} role={role} identityReady={!!boot} hardware={bioOk ? hardware : null}>
           {/* Keep the same container while locked so an open workspace retains photos, files, and location. */}
           <View
             style={st.root}

@@ -14,7 +14,7 @@ import { toggleReveal } from '../../ui/money.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { findVendorFocus } from '../../notifications/notificationIntent.ts';
 import { saveItem } from '../../storage/sessionStore.ts';
-import { useSigner } from '../../flows/signer.tsx';
+import { recoveredLink, useSigner, useXamanRecovered } from '../../flows/signer.tsx';
 import { linkAccount } from '../../flows/linkAccount.ts';
 import { linkedAddress } from '../../auth/signInSteps.ts';
 import { plain } from '../../ui/copy.ts';
@@ -55,9 +55,23 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
     try {
       const r = await linkAccount(api, signer, null, { screen: 'vendor-orders' });
       if (r.state === 'linked') { await saveItem('vc.vendorAddress', r.address); setAddress(r.address); }
-      else setErr(r.state === 'deferred' ? 'Waiting for Xaman…' : r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code));
+      else if (r.state === 'deferred') setErr(null);
+      else setErr(r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code));
     } finally { setBusy(false); }
   };
+
+  useXamanRecovered(async (event) => {
+    if (event.request.kind !== 'link' || event.request.ctx.screen !== 'vendor-orders') return false;
+    const recovered = recoveredLink(event);
+    if (recovered) {
+      await saveItem('vc.vendorAddress', recovered);
+      setAddress(recovered);
+      setErr(null);
+    } else {
+      const error = event.discarded ? event.result as { code: string } : null;
+      setErr(plain(error?.code ?? ((event.result as { alreadyUsed?: boolean } | null)?.alreadyUsed ? 'challenge_expired' : 'network')));
+    }
+  });
   const load = useCallback(async () => {
     if (!address) return;
     try { setGifts((await api.releaseQueue(address)).gifts); setErr(null); } catch (e) { setErr(say(e)); }

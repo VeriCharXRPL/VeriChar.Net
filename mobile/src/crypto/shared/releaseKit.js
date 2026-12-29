@@ -1104,9 +1104,9 @@
     if (String(memo.memoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
     const raw = String(memo.memoData || '');
     if (!/^[0-9A-Fa-f]+$/.test(raw) || raw.length % 2 !== 0) return false;
-    const decoded = new TextDecoder().decode(fromHex(raw));
+    const decoded = new TextDecoder().decode(fromHex(raw)).toLowerCase();
     if (!UUID_RE.test(decoded)) return false;
-    return decoded === payloadUuid;
+    return decoded === payloadUuid.toLowerCase();
   }
 
   async function verifySignInMemoBlob(blobHex, { message, address, payloadUuid } = {}) {

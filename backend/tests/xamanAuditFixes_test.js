@@ -51,7 +51,7 @@ describe('Xaman audit fixes regression suite (Items 1, 4, 5)', () => {
       ['unexpected second memo', [first, { ...second, MemoType: h('other') }], false],
       ['xaman memo alone', [second], false],
       ['reversed wrong UUID', [{ ...second, MemoData: h(OTHER_UUID) }, first], false],
-      ['UUID with different letter case', [{ ...second, MemoData: h(BRIANNE_UUID.toUpperCase()) }, first], false],
+      ['UUID with different letter case', [{ ...second, MemoData: h(BRIANNE_UUID.toUpperCase()) }, first], true],
       ['UUID with trailing whitespace', [first, { ...second, MemoData: h(BRIANNE_UUID + ' ') }], false],
       ['formatted second memo', [first, { ...second, MemoFormat: h('text/plain') }], false],
       ['empty MemoFormat', [first, { ...second, MemoFormat: '' }], false],

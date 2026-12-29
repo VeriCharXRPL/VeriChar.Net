@@ -7,15 +7,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppLockedContext } from '../screens/LockScreen.tsx';
 import type { ApiClient } from '../api/client.ts';
-import { createXamanSession, outcomeCopy, type Outcome, type PendingRequest } from '../auth/xamanSession.ts';
-import { View } from 'react-native';
-import { Button, Note } from '../ui/kit.tsx';
-import { theme } from '../ui/theme.ts';
+import { createXamanSession, outcomeCopy, CHECK_LATER_MAX_ENTRIES, type Outcome, type PendingRequest, type RecoveredSignature, type XamanOwner } from '../auth/xamanSession.ts';
 import { useXamanReturn } from '../auth/useXamanReturn.ts';
 import type { XamanKind } from '../auth/xaman.ts';
 import { XamanSheet } from '../sheets/XamanSheet.tsx';
 import { StepUpSheet } from '../sheets/StepUpSheet.tsx';
-import { deleteItem, loadItem, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
+import { clearXamanPending, deleteItem, loadItem, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { openUrl } from '../platform/device.ts';
 import type { createHardwareSlot } from '../crypto/hardwareSlot.ts';
 
@@ -24,15 +21,52 @@ type Terminal = Exclude<Outcome, { state: 'pending' } | { state: 'step_up' } | {
 interface Signer {
   sign(input: { kind: XamanKind; purpose: string; ctx: PendingRequest['ctx']; start: () => Promise<StartInfo> }): Promise<Terminal>;
   confirmItsYou(): Promise<boolean>;
+  subscribeRecovered?(handler: (e: RecoveredSignature) => boolean | void): () => void;
 }
+export interface StepUpBridge { request(rec: PendingRequest): Promise<boolean> }
 const Ctx = createContext<Signer | null>(null);
+export const XamanStepUpContext = createContext<StepUpBridge | null>(null);
 export const useSigner = (): Signer => { const s = useContext(Ctx); if (!s) throw new Error('SignerProvider missing'); return s; };
 
-export function SignerProvider({ api, accountId, hardware, children }: { api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; children: ReactNode }) {
+/** Deliver a recovered signature to the screen that started it. Return false to leave it for another screen. */
+export function useXamanRecovered(handler: (e: RecoveredSignature) => boolean | void | Promise<boolean | void>): void {
+  const signer = useContext(Ctx);
+  const latest = useRef(handler);
+  latest.current = handler;
+  useEffect(() => signer?.subscribeRecovered?.((e) => {
+    const out = latest.current(e);
+    if (out && typeof (out as Promise<boolean | void>).then === 'function') {
+      void Promise.resolve(out).catch(() => undefined);
+      return true;
+    }
+    return out as boolean | void;
+  }), [signer]);
+}
+
+export function recoveredLink(e: RecoveredSignature): string | null {
+  const out = e.result as { account?: { address?: string | null } } | null;
+  return !e.discarded && typeof out?.account?.address === 'string' ? out.account.address : null;
+}
+
+export function SignerProvider({ api, accountId, hardware, children, role = null, identityReady = true, loadIdentity }: {
+  api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; children: ReactNode;
+  role?: string | null; identityReady?: boolean; loadIdentity?: () => Promise<XamanOwner | undefined>;
+}) {
   const pendingRef = useRef<PendingRequest | null>(null);
   const cancellingRef = useRef(false);
+  const identityRef = useRef({ accountId, role, identityReady, loadIdentity });
+  identityRef.current = { accountId, role, identityReady, loadIdentity };
+  const recoveredQueue = useRef<RecoveredSignature[]>([]);
+  const recoveryStepUp = useRef<(rec: PendingRequest) => Promise<boolean>>(async () => false);
   const session = useMemo(() => createXamanSession({
     save: async (rec) => { pendingRef.current = rec; await saveItem('vc.xamanPending', JSON.stringify(rec)); },
+    identity: async () => {
+      const current = identityRef.current;
+      if (!current.identityReady) return undefined;
+      if (current.loadIdentity) return current.loadIdentity();
+      return { accountId: current.accountId, role: current.role };
+    },
+    requestStepUp: (rec) => recoveryStepUp.current(rec),
     load: async () => {
       try {
         const v = await loadItem('vc.xamanPending');
@@ -45,10 +79,20 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
       }
     },
     clear: async () => { pendingRef.current = null; await deleteItem('vc.xamanPending'); },
+    clearIf: async (id) => {
+      if (pendingRef.current?.requestId === id) pendingRef.current = null;
+      await clearXamanPending(id);
+    },
     checkLater: {
       load: () => loadXamanCheckLater(),
       save: (items) => saveXamanCheckLater(items),
-      onReset: (fn) => { onXamanCheckLaterReset(fn); },
+      onReset: (fn) => {
+        onXamanCheckLaterReset(() => {
+          fn();
+          pendingRef.current = null;
+          recoveredQueue.current = [];
+        });
+      },
     },
     openUrl,
     finish: (rec) => {
@@ -126,13 +170,42 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
     finishWith(o);
   }, [session, confirmItsYou]);
   const locked = useContext(AppLockedContext);
-  const [recovered, setRecovered] = useState<string | null>(null);
-  useEffect(() => session.onRecovered(({ request }) => {
-    setRecovered(request.kind === 'gift' ? 'Your gift is locked.'
-      : request.kind === 'link' ? 'Signing account connected.'
-        : outcomeCopy({ state: 'done', result: null }));
-  }), [session]);
-  useXamanReturn(session, (o) => { void onOutcome(o); }, true, locked);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const screenHandlers = useRef(new Set<(e: RecoveredSignature) => boolean | void>());
+  const flushRecovered = useCallback(() => {
+    if (lockedRef.current || !identityRef.current.identityReady) return;
+    const events = recoveredQueue.current.splice(0);
+    for (const e of events) {
+      let handled = false;
+      for (const handler of [...screenHandlers.current]) {
+        if (handler(e) !== false) { handled = true; break; }
+      }
+      if (!handled) recoveredQueue.current.push(e);
+    }
+    if (recoveredQueue.current.length > CHECK_LATER_MAX_ENTRIES) {
+      recoveredQueue.current.splice(0, recoveredQueue.current.length - CHECK_LATER_MAX_ENTRIES);
+    }
+  }, []);
+  const subscribeRecovered = useCallback((handler: (e: RecoveredSignature) => boolean | void) => {
+    screenHandlers.current.add(handler);
+    flushRecovered();
+    return () => { screenHandlers.current.delete(handler); };
+  }, [flushRecovered]);
+  useEffect(() => session.onRecovered((e) => {
+    recoveredQueue.current.push(e);
+    flushRecovered();
+  }), [session, flushRecovered]);
+  useEffect(() => { flushRecovered(); }, [locked, identityReady, flushRecovered]);
+
+  recoveryStepUp.current = async (rec) => {
+    if (lockedRef.current || waiter.current || stepWaiter.current) return false;
+    const current = identityRef.current;
+    if (rec.owner && !current.loadIdentity &&
+        (rec.owner.accountId !== current.accountId || rec.owner.role !== current.role)) return false;
+    return confirmItsYou();
+  };
+  useXamanReturn(session, (o) => { void onOutcome(o); }, identityReady, locked);
 
   // Cold start after Xaman: the saved request is still there, but the in-memory waiter
   // and the Approve sheet are gone. Show the sheet again and finish the same request.
@@ -145,6 +218,35 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
     });
     return () => { cancelled = true; };
   }, [session, onOutcome, openBootSheet]);
+
+  const previousIdentity = useRef<XamanOwner | null>(null);
+  useEffect(() => {
+    if (!identityReady) return;
+    const previous = previousIdentity.current;
+    const next = { accountId, role };
+    previousIdentity.current = next;
+    if (!previous) return;
+    const roleChanged = previous.role !== next.role;
+    const accountChanged = previous.accountId !== null && previous.accountId !== next.accountId;
+    if (roleChanged || accountChanged) {
+      recoveredQueue.current = [];
+      void deleteItem('vc.xamanCheckLater').catch(() => undefined);
+      void deleteItem('vc.xamanPending').catch(() => undefined);
+      waiter.current = null;
+      setSheet(null); setStatus(null);
+    }
+  }, [accountId, role, identityReady]);
+
+  useEffect(() => onXamanCheckLaterReset(() => {
+    setStepUp(false);
+    const waiting = stepWaiter.current;
+    stepWaiter.current = null;
+    waiting?.(false);
+    const w = waiter.current;
+    waiter.current = null;
+    setSheet(null); setStatus(null);
+    w?.({ state: 'deferred' });
+  }), []);
 
   const sign: Signer['sign'] = useCallback(async ({ kind, purpose, ctx, start }) => {
     // Single-flight: never start a second Xaman request while one is already active.
@@ -165,18 +267,13 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
     return done;
   }, [session]);
 
-  const value = useMemo(() => ({ sign, confirmItsYou }), [sign, confirmItsYou]);
+  const value = useMemo(() => ({ sign, confirmItsYou, subscribeRecovered }), [sign, confirmItsYou, subscribeRecovered]);
+  const stepUpBridge = useMemo(() => ({ request: (rec: PendingRequest) => recoveryStepUp.current(rec) }), []);
   return (
     <Ctx.Provider value={value}>
-      <View style={{ flex: 1 }}>
+      <XamanStepUpContext.Provider value={stepUpBridge}>
       {children}
-      {recovered && !locked ? (
-        <View style={{ paddingHorizontal: theme.space.side, paddingVertical: 8, backgroundColor: theme.bg }}>
-          <Note kind="ok">{recovered}</Note>
-          <Button label="Close" kind="ghost" onPress={() => setRecovered(null)} />
-        </View>
-      ) : null}
-      </View>
+      </XamanStepUpContext.Provider>
       <XamanSheet
         visible={!!sheet} purpose={sheet?.purpose ?? ''} expiresAt={sheet?.expiresAt ?? null} status={status} busy={checking} sendsFunds={sheet?.sendsFunds}
         onOpen={async () => {
@@ -200,7 +297,7 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
           void session.tryCancel()
             .then(async (o) => {
               if (waiter.current !== current) return;
-              if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') await onOutcome(o);
+              if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired' || (o.state === 'error' && o.cleared)) await onOutcome(o);
               else finishWith({ state: o.state === 'cancelled' ? 'cancelled' : 'deferred' });
             })
             .catch(async () => {

@@ -69,7 +69,6 @@ test('Item 2: tryCancel checks payload status before closing (signed finishes; u
     { pending: true as const, payloadResolved: false },
     new TypeError('offline'),
     new ApiError(403, 'step_up_required'),
-    new ApiError(400, 'unknown_error'),
   ];
   for (const answer of unknown) {
     const h = make(answer);
@@ -80,6 +79,11 @@ test('Item 2: tryCancel checks payload status before closing (signed finishes; u
     assert.equal(h.later[0]!.request.requestSecret, SECRET);
     assert.equal(await h.s.load(), null);
   }
+
+  const permanent = make(new ApiError(409, 'wrong_wallet'));
+  assert.equal((await permanent.s.tryCancel()).state, 'error');
+  assert.equal(permanent.stored, null);
+  assert.deepEqual(permanent.later, []);
 
   const expired = make(new ApiError(410, 'signature_expired'));
   assert.equal((await expired.s.tryCancel()).state, 'expired');

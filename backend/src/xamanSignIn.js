@@ -226,9 +226,9 @@ function isXamanSignInMemo(memo, payloadUuid) {
   if (String(memo.MemoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
   const raw = String(memo.MemoData || '');
   if (!/^[0-9A-F]+$/i.test(raw) || raw.length % 2 !== 0) return false;
-  const decoded = Buffer.from(raw, 'hex').toString('utf8');
+  const decoded = Buffer.from(raw, 'hex').toString('utf8').toLowerCase();
   if (!UUID_RE.test(decoded)) return false;
-  return decoded === payloadUuid;
+  return decoded === payloadUuid.toLowerCase();
 }
 
 function verifySignedMemoBlob(blob, { message, address, payloadUuid } = {}) {

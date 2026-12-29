@@ -11,7 +11,7 @@ import Kit from '../../crypto/shared/releaseKit.js';
 
 type ReleaseKitMaker = { createVerifiedReleaseKit(input: { need: Record<string, unknown>; keys: Record<string, unknown>; network: string; requirePostQuantum?: boolean }): Promise<{ condition: string; sealedEnvelope: unknown; oracleShares: unknown }> };
 const ReleaseKit = Kit as unknown as ReleaseKitMaker;
-import { useSigner } from '../../flows/signer.tsx';
+import { recoveredLink, useSigner, useXamanRecovered } from '../../flows/signer.tsx';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { Body, Button, Note, Row, Title, Workspace } from '../../ui/kit.tsx';
 import { toggleReveal } from '../../ui/money.ts';
@@ -49,6 +49,32 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
   const [exportBusy, setExportBusy] = useState(false);
 
   useEffect(() => { setTab(view); }, [view]);
+
+  useXamanRecovered(async (event) => {
+    if (event.request.ctx.screen !== 'donor-needs') return false;
+    if (event.request.kind === 'link') {
+      if (!recoveredLink(event)) {
+        setNote('Your signing account was not connected. You can try again.'); setNoteKind('warn');
+        return;
+      }
+      const address = await loadAccount();
+      setNote(address ? 'Signing account connected.' : 'Connecting your signing account is not finished yet.');
+      setNoteKind(address ? 'ok' : 'warn');
+      return;
+    }
+    if (event.request.kind === 'gift') {
+      if (event.discarded) {
+        const error = event.result as { code: string };
+        setNote(message(new ApiError(400, error.code))); setNoteKind('err');
+        return;
+      }
+      const address = linked ?? await loadAccount();
+      setNote('Your gift is locked.'); setNoteKind('ok'); setChosen(null);
+      await loadNeeds(); await loadGifts(address);
+      return;
+    }
+    return false;
+  });
 
   const loadAccount = useCallback(async () => {
     const sec = await api.getSession();
@@ -121,7 +147,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
         setNote(address ? 'Signing account connected.' : 'Connecting your signing account is not finished yet.');
         setNoteKind(address ? 'ok' : 'warn');
       } else if (done.state === 'deferred') {
-        setNote('Waiting for Xaman…'); setNoteKind('warn');
+        setNote(null);
       } else if (done.state !== 'cancelled') {
         setNote('Your signing account was not connected. You can try again.'); setNoteKind('warn');
       }
@@ -156,7 +182,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
       });
       if (done.state === 'done') { setNote('Your gift is locked.'); setNoteKind('ok'); setChosen(null); await loadNeeds(); await loadGifts(linked); }
       else if (done.state === 'cancelled') { setNote('Signing was cancelled. Nothing was sent.'); setNoteKind('warn'); }
-      else if (done.state === 'deferred') { setNote('Waiting for Xaman…'); setNoteKind('warn'); }
+      else if (done.state === 'deferred') { setNote(null); }
       else { setNote('The gift is not locked yet. You can check My gifts.'); setNoteKind('warn'); }
     } catch (e) { setNote(message(e)); setNoteKind('err'); }
     finally { setBusy(false); }
