@@ -187,7 +187,7 @@ function createDeliveryRoutes({
     let checked = request;
     if (request.headers['x-verichar-account-session'] === undefined
         && typeof auth === 'string' && /^Bearer vcas_[0-9a-f]{64}$/.test(auth)) {
-      checked = { headers: { ...request.headers, 'x-verichar-account-session': auth.slice(7) }, method: request.method, url: request.url };
+      checked = { headers: { ...request.headers, 'x-verichar-account-session': auth.slice(7) }, method: request.method, url: request.url, _vericharOriginalRequest: request };
     }
     return Boolean(await accountGate.requireFullSession(checked, response, { role: 'charity', address, fresh: true }));
   }
@@ -661,6 +661,9 @@ function createDeliveryRoutes({
     };
     if (requestRecord.consumedAt) {
       endResume();
+      if (requestRecord.outcome === 'rejected') { sendJson(response, 409, { error: 'signature_rejected' }); return null; }
+      if (requestRecord.outcome === 'expired') { sendJson(response, 409, { error: 'signature_expired' }); return null; }
+      if (requestRecord.outcome === 'invalid') { sendJson(response, 409, { error: 'signature_invalid' }); return null; }
       sendJson(response, 409, { error: 'signature_request_used' });
       return null;
     }
@@ -691,7 +694,7 @@ function createDeliveryRoutes({
       }
       const result = xaman.verifySignedSignIn(payload, { payloadUuid: requestRecord.payloadUuid, message: requestRecord.statement });
       if (result.state === 'pending') {
-        sendJson(response, 202, { state: 'pending' });
+        sendJson(response, 202, { state: 'pending', payloadResolved: result.payloadResolved === true });
         return null;
       }
       if (result.state !== 'signed') {
@@ -700,9 +703,18 @@ function createDeliveryRoutes({
         sendJson(response, 409, { error: `signature_${result.state}` });
         return null;
       }
-      signature = { format: statements.FORMAT_XAMAN, statement: requestRecord.statement, signed_tx: String(payload.response.hex).toUpperCase() };
+      signature = {
+        format: statements.FORMAT_XAMAN,
+        statement: requestRecord.statement,
+        signed_tx: String(payload.response.hex).toUpperCase(),
+        payload_uuid: requestRecord.payloadUuid,
+      };
     }
-    const checked = statements.verifyStatementSignature(signature, { statement: requestRecord.statement, address: requestRecord.signerAddress });
+    const checked = statements.verifyStatementSignature(signature, {
+      statement: requestRecord.statement,
+      address: requestRecord.signerAddress,
+      payloadUuid: body.signature === undefined ? requestRecord.payloadUuid : undefined,
+    });
     if (!checked.valid) {
       // A manual signature can be corrected and sent again; a rejected Xaman signature cannot.
       if (body.signature === undefined) endResume();

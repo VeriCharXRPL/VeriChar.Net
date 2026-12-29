@@ -303,7 +303,12 @@ describe('Account security hardening regressions (C-3, C-4, B-2, B-4, B-5)', () 
 
     const testnet = webauthnConfigFromEnv({ ...vars, NETWORK: 'testnet' });
     assert.deepEqual(testnet.androidOrigins, [preview]);
-    for (const network of ['mainnet', undefined, '', 'Mainnet', 'devnet']) {
+    // An unset or empty NETWORK resolves to Testnet in config.js.
+    for (const network of [undefined, '']) {
+      const cfg = webauthnConfigFromEnv({ ...vars, ...(network === undefined ? {} : { NETWORK: network }) });
+      assert.deepEqual(cfg.androidOrigins, [preview], String(network));
+    }
+    for (const network of ['mainnet', 'Mainnet', 'devnet']) {
       const cfg = webauthnConfigFromEnv({ ...vars, ...(network === undefined ? {} : { NETWORK: network }), MAINNET_ENABLED: 'true' });
       assert.deepEqual(cfg.androidOrigins, [], String(network));
     }
@@ -323,9 +328,51 @@ describe('Account security hardening regressions (C-3, C-4, B-2, B-4, B-5)', () 
       assert.throws(() => check({ rpId: 'verichar.net', origins: ['https://verichar.net'], androidOrigins: [preview] }), /origin_mismatch/);
       assert.doesNotThrow(() => check(testnet, 'https://verichar.net'));
       delete process.env.NETWORK;
-      assert.throws(() => check(testnet), /origin_mismatch/);
+      assert.doesNotThrow(() => check(testnet));
+      process.env.NETWORK = '';
+      assert.doesNotThrow(() => check(testnet));
+      for (const network of ['mainnet', 'Mainnet', 'devnet']) {
+        process.env.NETWORK = network;
+        assert.throws(() => check(testnet), /origin_mismatch/, network);
+      }
     } finally {
       if (saved === undefined) delete process.env.NETWORK; else process.env.NETWORK = saved;
+    }
+  });
+
+  it('B-5: startup without NETWORK accepts the preview Android origin; a Mainnet process refuses it', () => {
+    const { spawnSync } = require('node:child_process');
+    const path = require('node:path');
+    const script = [
+      "const wa = require('./src/webauthn');",
+      "const { webauthnConfigFromEnv } = require('./src/api');",
+      "const preview = wa.TESTNET_PREVIEW_ANDROID_ORIGIN;",
+      "const challenge = Buffer.alloc(32, 7);",
+      "const cfg = webauthnConfigFromEnv({ ...process.env, WEBAUTHN_RP_ID: 'verichar.net', WEBAUTHN_ORIGINS: 'https://verichar.net', WEBAUTHN_ANDROID_ORIGINS: preview });",
+      "const check = (c) => { try { wa.checkClientData(Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: challenge.toString('base64url'), origin: preview })).toString('base64url'), { type: 'webauthn.get', challengeHash: wa.sha256(challenge), config: wa.normalizeConfig(c) }); return true; } catch (e) { if (e.code === 'origin_mismatch' || /origin_mismatch/.test(String(e.message))) return false; throw e; } };",
+      "const forced = check({ rpId: 'verichar.net', origins: ['https://verichar.net'], androidOrigins: [preview] });",
+      "const alternate = webauthnConfigFromEnv({ WEBAUTHN_ANDROID_ORIGINS: preview, NETWORK: 'testnet' }).androidOrigins.includes(preview);",
+      "console.log(JSON.stringify({ network: require('./src/config').NETWORK, listed: cfg.androidOrigins.includes(preview), accepted: check(cfg), forced, alternate }));",
+    ].join('\n');
+    const run = (network, extra = {}) => {
+      const env = { ...process.env, ...extra };
+      delete env.NETWORK;
+      delete env.MAINNET_ENABLED;
+      if (network !== undefined) env.NETWORK = network;
+      Object.assign(env, extra);
+      const out = spawnSync(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..'), env, encoding: 'utf8', timeout: 30000 });
+      return out;
+    };
+    for (const network of [undefined, '', 'testnet']) {
+      const out = run(network);
+      assert.equal(out.status, 0, out.stderr);
+      assert.deepEqual(JSON.parse(out.stdout.trim().split('\n').pop()), { network: 'testnet', listed: true, accepted: true, forced: true, alternate: true });
+    }
+    const mainnet = run('mainnet', { MAINNET_ENABLED: 'true' });
+    assert.equal(mainnet.status, 0, mainnet.stderr);
+    assert.deepEqual(JSON.parse(mainnet.stdout.trim().split('\n').pop()), { network: 'mainnet', listed: false, accepted: false, forced: false, alternate: false });
+    for (const network of ['mainnet', 'Mainnet', 'devnet']) {
+      assert.notEqual(run(network).status, 0, network);
     }
   });
 });

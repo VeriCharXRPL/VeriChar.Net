@@ -45,7 +45,21 @@ function xamanReturnUrl(body, kind, requestId, webUrl) {
   return wantsMobile(body) ? mobileReturnUrl(kind, requestId) : webUrl;
 }
 
+/**
+ * Shape Xaman's options.return_url per https://docs.xaman.dev/concepts/payloads-sign-requests/payload-return-url:
+ * - Native app custom-scheme return URLs (verichar://, veripro://) MUST set return_url.app ONLY
+ *   (no return_url.web), so Xaman returns straight to the native app without bouncing through a browser tab.
+ * - Web https:// return URLs set both app and web so mobile browsers and desktop browsers both return cleanly.
+ */
+function formatXamanReturnUrl(returnUrl) {
+  if (!returnUrl || typeof returnUrl !== 'string') return undefined;
+  if (returnUrl.startsWith(APP_SCHEME + '://') || returnUrl.startsWith(VERIPRO_SCHEME + '://')) {
+    return { app: returnUrl };
+  }
+  return { app: returnUrl, web: returnUrl };
+}
+
 /** Validates the optional flag on routes with a strict field allowlist. */
 const validClientField = (body) => !body || body.client === undefined || body.client === 'mobile' || body.client === 'veripro-mobile';
 
-module.exports = { APP_SCHEME, VERIPRO_SCHEME, KINDS, mobileReturnUrl, wantsMobile, wantsVeriProMobile, xamanReturnUrl, validClientField };
+module.exports = { APP_SCHEME, VERIPRO_SCHEME, KINDS, mobileReturnUrl, wantsMobile, wantsVeriProMobile, xamanReturnUrl, formatXamanReturnUrl, validClientField };

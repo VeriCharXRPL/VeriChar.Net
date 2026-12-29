@@ -4,7 +4,7 @@
  * Shares device.ts (foreground camera + one foreground location fix), Xaman URL allowlist, hash-only evidence,
  * dollar-first amounts, theme, and kit controls. Zero custody: this app never holds funds, keys, or fulfillments.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -22,7 +22,10 @@ import { buildLocationBlock, type EvidenceCommitment, type GpsFix } from '../sec
 import { CONSENT_TEXT, hashFileThenDelete, hashLivePhotoThenDelete } from '../security/evidence.ts';
 import { currentFix, fileIO, openUrl, pickFile, takePhoto } from '../platform/device.ts';
 import { assertSafeXamanSignUrl } from '../auth/xaman.ts';
-import { deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
+import { createXamanSession, isTerminalXamanOutcome, outcomeCopy, type Outcome, type PendingRequest, type RecoveredSignature } from '../auth/xamanSession.ts';
+import { useXamanReturn } from '../auth/useXamanReturn.ts';
+import { XamanSheet } from '../sheets/XamanSheet.tsx';
+import { clearAllXamanRequests, clearXamanPending, deleteItem, loadItem, migrateXamanPending, loadOtherXamanCheckLater, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
 import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
@@ -31,7 +34,7 @@ import { theme } from '../ui/theme.ts';
 import { createVeriProClient, type VeriProMember } from './client.ts';
 import { sessions } from '../state/sessions.ts';
 import { linkedAddress, nextStep } from '../auth/signInSteps.ts';
-import { SignerProvider, useSigner } from '../flows/signer.tsx';
+import { SignerProvider, useSigner, useXamanRecovered, recoveredLink, XamanStepUpContext } from '../flows/signer.tsx';
 import { linkAccount } from '../flows/linkAccount.ts';
 import { createHardwareSlot } from '../crypto/hardwareSlot.ts';
 import { expoSecureSlotStore } from '../crypto/secureSlotStore.ts';
@@ -81,6 +84,7 @@ export function VeriProApp() {
   const [tab, setTab] = useState<Tab>('jobs');
   const [session, setSession] = useState<SavedSession | null>(null);
   const [proofJob, setProofJob] = useState<string | null>(null);
+  const [proofSignIn, setProofSignIn] = useState(0);
 
   const api = useMemo(() => createVeriProClient({
     config, fetchImpl,
@@ -128,12 +132,58 @@ export function VeriProApp() {
       const raw = await loadItem('vc.portalSession');
       const s = raw ? (JSON.parse(raw) as SavedSession) : null;
       if (s && Date.parse(s.expiresAt) > Date.now() && /^vcs_[0-9a-f]{64}$/.test(s.token)) setSession(s);
-      else if (s) await deleteItem('vc.portalSession');
+      else if (s) {
+        await deleteItem('vc.portalSession');
+      }
     } catch { setSession(null); }
     await sessions.restore();
+    if (sessions.account()) {
+      try {
+        const sec = await accountApi.getSession();
+        setAccountId(sec.account.id);
+      } catch {
+        // Keep account-bound Xaman requests until the same account signs in again.
+      }
+    }
     await checkGate();
   };
   useEffect(() => { void runBoot(); }, []);
+
+  const veriProIdentity = useRef({ accountId, token: '' as string });
+  useEffect(() => {
+    if (!session) return;
+    const checkExpiry = () => {
+      if (Date.parse(session.expiresAt) <= Date.now()) {
+        void saveSession(null).catch(() => undefined);
+      }
+    };
+    const delay = Math.max(0, Date.parse(session.expiresAt) - Date.now());
+    const timer = setTimeout(checkExpiry, Math.min(delay, 2_147_000_000));
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') checkExpiry(); });
+    return () => { clearTimeout(timer); sub.remove(); };
+    // saveSession only updates the portal session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  const accountIdRef = useRef(accountId);
+  accountIdRef.current = accountId;
+  const loadVeriProIdentity = useCallback(async () => {
+    const token = sessions.account()?.token;
+    if (!token) return undefined;
+    if (accountIdRef.current) return { accountId: accountIdRef.current, role: 'vendor' };
+    if (veriProIdentity.current.token === token && veriProIdentity.current.accountId) {
+      return { accountId: veriProIdentity.current.accountId, role: 'vendor' };
+    }
+    try {
+      const sec = await accountApi.getSession();
+      if (sessions.account()?.token !== token) return undefined;
+      veriProIdentity.current = { accountId: sec.account.id, token };
+      setAccountId(sec.account.id);
+      return { accountId: sec.account.id, role: 'vendor' };
+    } catch {
+      return undefined;
+    }
+  }, [accountApi]);
 
   const saveSession = async (s: SavedSession | null) => {
     setSession(s);
@@ -159,7 +209,7 @@ export function VeriProApp() {
 
   const signedIn = !!session?.memberId;
   return (
-    <SignerProvider api={accountApi} accountId={accountId} hardware={bioOk ? hardware : null}>
+    <SignerProvider api={accountApi} accountId={accountId} role="vendor" loadIdentity={loadVeriProIdentity} recoverSession={{ isAuthenticated: () => !!sessions.account(), onSignInRequired: () => { setProofSignIn((n) => n + 1); setTab('proof'); } }} hardware={bioOk ? hardware : null}>
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <View style={st.header}>
@@ -172,9 +222,11 @@ export function VeriProApp() {
       <View style={st.body}>
         {tab === 'jobs' ? <JobsTab api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
-        {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} /> : null}
+        {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} signInRequest={proofSignIn} /> : null}
         {tab === 'earnings' ? <VeriProEarnings api={api} signedIn={signedIn} onSignIn={() => setTab('account')} /> : null}
-        {tab === 'account' ? <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} /> : null}
+        <View style={tab === 'account' ? st.body : { display: 'none' }}>
+          <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} />
+        </View>
       </View>
       <View style={st.tabs} accessibilityRole="tablist">
         {([['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['earnings', 'Earnings'], ['account', signedIn ? 'Account' : 'Sign in']] as const).map(([id, label]) => (
@@ -320,7 +372,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
   );
 }
 
-function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void }) {
+function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest = 0 }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void; signInRequest?: number }) {
   const [jobs, setJobs] = useState<VeriProJob[]>([]);
   const [selected, setSelected] = useState<string | null>(focusId);
   const [live, setLive] = useState<EscrowView | null>(null);
@@ -333,7 +385,8 @@ function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; 
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<{ requestId: string; requestSecret: string } | null>(null);
   const signer = useSigner();
-  const [gate, setGate] = useState<'none' | 'signin' | 'link' | 'mismatch'>('none');
+  const [gate, setGate] = useState<'none' | 'signin' | 'link' | 'mismatch'>(() => signInRequest > 0 && !sessions.account() ? 'signin' : 'none');
+  useEffect(() => { if (signInRequest > 0) setGate('signin'); }, [signInRequest]);
   const [linking, setLinking] = useState(false);
 
   /** Where the professional's VeriChar account sign-in stands for sending a proof. */
@@ -352,13 +405,24 @@ function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; 
     return 'ready';
   };
 
+  useXamanRecovered((event) => {
+    if (event.request.ctx.screen !== 'veripro-proof' || event.request.kind !== 'link') return false;
+    const address = recoveredLink(event);
+    if (address && session?.address === address) {
+      setGate('none'); setMsg({ kind: 'ok', text: 'Linked. Tap Send proof again.' });
+    } else {
+      setMsg({ kind: 'warn', text: 'Linking did not finish. Try again.' });
+    }
+    return true;
+  });
+
   const linkMine = async () => {
     if (!session?.address) return setMsg({ kind: 'warn', text: 'Sign in with Xaman first.' });
     setLinking(true); setMsg(null);
     try {
       const r = await linkAccount(accountApi, signer, session.address, { screen: 'veripro-proof' });
       if (r.state === 'linked') { setGate('none'); setMsg({ kind: 'ok', text: 'Linked. Tap Send proof again.' }); }
-      else setMsg({ kind: 'warn', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : 'Linking did not finish. Try again.' });
+      else if (r.state !== 'deferred') setMsg({ kind: 'warn', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : 'Linking did not finish. Try again.' });
     } finally { setLinking(false); }
   };
 
@@ -519,8 +583,158 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
   const [shownCode, setShownCode] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<{ requestId: string; requestSecret: string; expiresAt: string } | null>(null);
+  const [sheet, setSheet] = useState<{ signUrl: string; expiresAt: string } | null>(null);
+  const [sheetStatus, setSheetStatus] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   const [profile, setProfile] = useState<VeriProMember | null>(null);
+  const pendingRef = useRef<PendingRequest | null>(null);
+  const cancellingRef = useRef(false);
+
+  const currentSession = useRef(session);
+  currentSession.current = session;
+  const signInRevision = useRef(0);
+  const signingIn = useRef(false);
+  const stepUpBridge = useContext(XamanStepUpContext);
+  const stepUpBridgeRef = useRef(stepUpBridge);
+  stepUpBridgeRef.current = stepUpBridge;
+  const xamanSession = useMemo(() => createXamanSession({
+    persistActiveResults: true,
+    migrateActive: migrateXamanPending,
+    ownsActive: (rec) => rec.ctx?.screen === 'veripro-signin',
+    identity: () => {
+      const current = currentSession.current;
+      return current
+        ? { accountId: current.memberId ?? null, role: current.memberRole ?? 'veripro' }
+        : { accountId: null, role: 'veripro' };
+    },
+    requestStepUp: async (rec) => stepUpBridgeRef.current ? stepUpBridgeRef.current.request(rec) : false,
+    clearIf: async (id) => {
+      if (pendingRef.current?.requestId === id) pendingRef.current = null;
+      await clearXamanPending(id);
+    },
+    save: async (rec) => { pendingRef.current = rec; await saveItem('vc.xamanPending', JSON.stringify(rec)); },
+    load: async () => {
+      try {
+        const v = await loadItem('vc.xamanPending');
+        const parsed = v ? (JSON.parse(v) as PendingRequest) : null;
+        if (parsed) pendingRef.current = parsed;
+        return parsed;
+      } catch {
+        return pendingRef.current;
+      }
+    },
+    clear: async () => { pendingRef.current = null; await deleteItem('vc.xamanPending'); },
+    checkLater: {
+      load: () => loadXamanCheckLater('veripro'),
+      loadOther: () => loadOtherXamanCheckLater('veripro'),
+      save: (items) => saveXamanCheckLater(items, 'veripro'),
+      onReset: (fn) => { onXamanCheckLaterReset(fn); },
+    },
+    openUrl,
+    finish: async (rec) => {
+      const r = await api.xamanPoll(rec.requestId, rec.requestSecret);
+      if (r.pending) {
+        const resolved = (r as { payloadResolved?: unknown }).payloadResolved;
+        return { pending: true as const, ...(typeof resolved === 'boolean' ? { payloadResolved: resolved } : {}) };
+      }
+      const { pending: _p, ...rest } = r;
+      return { pending: false as const, ...rest };
+    },
+  }), [api]);
+
+  const onXamanOutcome = useCallback(async (o: Outcome) => {
+    if (o.state === 'none' || o.state === 'foreign_link') return;
+    if (o.state === 'pending' || o.state === 'busy' || o.state === 'step_up') {
+      let remaining: PendingRequest | null = null;
+      try { remaining = await xamanSession.load(); } catch { remaining = null; }
+      if (!remaining) return;
+    }
+    if (o.state === 'pending' || o.state === 'busy') { setSheetStatus(outcomeCopy(o)); return; }
+    if (o.state === 'done') {
+      const r = o.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
+      setSheet(null); setSheetStatus(null);
+      if (!r?.session || !r?.member) { setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' }); return; }
+      await onSession({ token: r.session.token, expiresAt: r.session.expiresAt, address: r.session.address, memberId: r.member.id, memberRole: r.member.memberRole, organizationName: r.member.organizationName });
+      setProfile(r.member);
+      setMsg({ kind: 'ok', text: 'Signed in.' });
+      return;
+    }
+    if (o.state === 'error' && !o.cleared && (await xamanSession.load())) {
+      setSheetStatus(outcomeCopy(o));
+      return;
+    }
+    setSheet(null); setSheetStatus(null);
+    setMsg({ kind: o.state === 'rejected' || o.state === 'expired' ? 'warn' : 'err', text: outcomeCopy(o) });
+  }, [onSession, xamanSession]);
+
+  const deliverXamanOutcome = useCallback(async (o: Outcome) => {
+    if (isTerminalXamanOutcome(o)) {
+      if (!mountedAccount.current) { await xamanSession.releaseOutcome(o); return; }
+      await onXamanOutcome(o);
+      await xamanSession.acknowledgeDeliveredOutcome(o);
+      return;
+    }
+    await onXamanOutcome(o);
+  }, [onXamanOutcome, xamanSession]);
+
+  useXamanReturn(xamanSession, (o) => { void deliverXamanOutcome(o).catch(() => undefined); }, !session, false);
+  const recoverSignIn = useRef<(event: RecoveredSignature) => Promise<void>>(async () => undefined);
+  const mountedAccount = useRef(true);
+  recoverSignIn.current = async (event) => {
+    const revision = signInRevision.current;
+    let reset = false;
+    const unsubscribe = onXamanCheckLaterReset(() => { reset = true; });
+    try {
+      const allowed = await xamanSession.canRecover(event.request.requestId);
+      const stored = await loadItem('vc.portalSession');
+      if (!mountedAccount.current || reset || signingIn.current) return;
+      if (!allowed || revision !== signInRevision.current || currentSession.current || stored) {
+        if (allowed && revision === signInRevision.current && !event.discarded && (currentSession.current || stored)) {
+          const existing = currentSession.current ?? (JSON.parse(stored!) as SavedSession);
+          if (!existing.memberId || !(Date.parse(existing.expiresAt) > Date.now())) {
+            setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' });
+          } else {
+            try {
+              const fresh = await api.getMember(existing.memberId);
+              if (!mountedAccount.current || reset || revision !== signInRevision.current) return;
+              if (!fresh?.member || fresh.member.id !== existing.memberId) throw new ApiError(401, 'unauthorized');
+              setProfile(fresh.member);
+            } catch (err) {
+              if (!mountedAccount.current || reset) return;
+              if (!(err instanceof ApiError) || err.status !== 401) return;
+              setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' });
+            }
+          }
+        }
+        await xamanSession.acknowledgeDelivered(event.request.requestId);
+        return;
+      }
+      if (event.discarded) {
+        await onXamanOutcome(event.result as Outcome);
+        if (!reset) await xamanSession.acknowledgeDelivered(event.request.requestId);
+        return;
+      }
+      const r = event.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
+      if (!r?.session || !r?.member) {
+        // The server issues a VeriPro session only once. After a relaunch without a session, return to sign-in.
+        setSheet(null); setSheetStatus(null);
+        setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' });
+        if (!reset) await xamanSession.acknowledgeDelivered(event.request.requestId);
+        return;
+      }
+      await onXamanOutcome({ state: 'done', result: event.result });
+      if (!reset) await xamanSession.acknowledgeDelivered(event.request.requestId);
+    } catch {
+      // If the current session or request cannot be read, do not replace it.
+    } finally {
+      unsubscribe();
+    }
+  };
+  useEffect(() => {
+    mountedAccount.current = true;
+    const unsubscribe = xamanSession.onRecovered((e) => { void recoverSignIn.current(e); });
+    return () => { mountedAccount.current = false; unsubscribe(); };
+  }, [xamanSession]);
 
   const register = async () => {
     const built = buildRegisterBody({ memberRole: role, organizationName: org, tradeCategory: trade, jurisdiction: area, xrplAddress: address, recordSource: source, recordId, sourceUrl, contactEmail: email });
@@ -544,41 +758,39 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
   };
 
   const signIn = async () => {
+    signInRevision.current++;
+    signingIn.current = true;
     setBusy(true); setMsg(null);
     try {
       const started = await api.xamanStart();
-      const rec = { requestId: started.requestId, requestSecret: started.requestSecret, expiresAt: started.expiresAt };
-      await saveItem('vc.xamanPending', JSON.stringify({ kind: 'portal', ...rec, ctx: { screen: 'veripro-signin' } }));
-      setPending(rec);
-      await openUrl(assertSafeXamanSignUrl(started.signUrl));
+      const rec: PendingRequest = {
+        kind: 'portal',
+        requestId: started.requestId,
+        requestSecret: started.requestSecret,
+        expiresAt: started.expiresAt,
+        ctx: { screen: 'veripro-signin' },
+        signUrl: started.signUrl,
+      };
+      setSheet({ signUrl: started.signUrl, expiresAt: started.expiresAt });
+      setSheetStatus(null);
+      await xamanSession.start(rec, started.signUrl);
       setMsg({ kind: 'info', text: 'Approve the sign-in in Xaman, then come back here.' });
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+    } catch (e) {
+      setSheet(null); setSheetStatus(null);
+      setMsg({ kind: 'err', text: sayPro(e) });
+    } finally { signingIn.current = false; setBusy(false); }
   };
-
-  const poll = async () => {
-    if (!pending) return;
-    try {
-      const r = await api.xamanPoll(pending.requestId, pending.requestSecret);
-      if (r.pending) { setMsg({ kind: 'info', text: 'Waiting for Xaman…' }); return; }
-      if (!r.session || !r.member) { setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' }); return; }
-      await onSession({ token: r.session.token, expiresAt: r.session.expiresAt, address: r.session.address, memberId: r.member.id, memberRole: r.member.memberRole, organizationName: r.member.organizationName });
-      setProfile(r.member);
-      setPending(null);
-      await deleteItem('vc.xamanPending');
-      setMsg({ kind: 'ok', text: 'Signed in.' });
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
-  };
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => { if (s === 'active' && pending) void poll(); });
-    return () => sub.remove();
-  }, [pending]);
 
   const signOut = async () => {
+    signInRevision.current++;
+    const clearingXaman = clearAllXamanRequests();
+    void clearingXaman.catch(() => undefined);
     try { if (session) await api.logout(); } catch { /* local sign-out still clears this phone */ }
     // Also end the companion VeriChar account session (vcas_) so no stale step-up session lingers on this phone.
     try { if (sessions.account()) await accountApi.logout(); } catch { /* cleared locally below either way */ }
+    await clearingXaman.catch(() => undefined);
     await sessions.clearAccount();
+    await clearAllXamanRequests();
     await onSession(null);
     setProfile(null);
     setMsg({ kind: 'ok', text: 'Signed out.' });
@@ -602,7 +814,37 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
       <Title>Sign in with Xaman</Title>
       <Body muted>Verified members sign in with Xaman. New members register with a public record and an email first.</Body>
       <Button label="Sign in with Xaman" onPress={() => { void signIn(); }} busy={busy} />
-      {pending ? <Button label="I've signed, continue" kind="ghost" onPress={() => { void poll(); }} /> : null}
+      <XamanSheet
+        visible={!!sheet}
+        purpose="Approve the sign-in in Xaman, then come back here."
+        expiresAt={sheet?.expiresAt ?? null}
+        status={sheetStatus}
+        busy={checking}
+        onOpen={async () => {
+          const o = await xamanSession.reopen();
+          if (o.state === 'opened') return true;
+          await deliverXamanOutcome(o);
+          return false;
+        }}
+        onCheck={() => { setChecking(true); void xamanSession.resolvePending('manual').then((o) => deliverXamanOutcome(o)).finally(() => setChecking(false)); }}
+        onCancel={() => {
+          if (cancellingRef.current) { void xamanSession.tryCancel().catch(() => undefined); return; }
+          cancellingRef.current = true;
+          setChecking(true);
+          void xamanSession.tryCancel()
+            .then((o) => {
+              if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired' || (o.state === 'error' && o.cleared)) return deliverXamanOutcome(o);
+              setSheet(null); setSheetStatus(null);
+              if (o.state === 'cancelled') setMsg({ kind: 'warn', text: 'Sign-in was cancelled. You can start again.' });
+              return undefined;
+            })
+            .catch(async () => {
+              try { await xamanSession.cancel(); } catch { /* retain storage and close the sheet */ }
+              setSheet(null); setSheetStatus(null);
+            })
+            .finally(() => { cancellingRef.current = false; setChecking(false); });
+        }}
+      />
 
       <Title>Register</Title>
       <Text style={st.label}>I am a</Text>
@@ -640,8 +882,8 @@ const st = StyleSheet.create({
   center: { padding: theme.space.side, gap: 12, alignItems: 'stretch' },
   pad: { padding: theme.space.side, gap: 10, paddingBottom: 28 },
   footer: { padding: theme.space.side },
-  tabs: { flexDirection: 'row', borderTopWidth: 1, borderColor: theme.line, backgroundColor: theme.bg2 },
-  tab: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, borderColor: theme.line, backgroundColor: theme.bg2 },
+  tab: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto', maxWidth: '100%', minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   tabOn: { borderTopWidth: 2, borderTopColor: theme.champ },
   tabText: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 14 },
   tabTextOn: { color: theme.ink },

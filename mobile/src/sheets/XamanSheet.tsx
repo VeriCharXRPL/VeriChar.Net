@@ -11,7 +11,7 @@ import { NOT_INSTALLED_MS } from '../auth/xamanSession.ts';
 
 export interface XamanSheetProps {
   visible: boolean; purpose: string; expiresAt: string | null; status: string | null; busy?: boolean; sendsFunds?: boolean;
-  onOpen: () => Promise<void>; onCheck: () => void; onCancel: () => void;
+  onOpen: () => Promise<boolean>; onCheck: () => void; onCancel: () => void;
 }
 const XAMAN_PAYLOAD_SECONDS = 300;
 
@@ -20,8 +20,13 @@ export function XamanSheet(p: XamanSheetProps) {
   const [left, setLeft] = useState(XAMAN_PAYLOAD_SECONDS);
   const [notOpened, setNotOpened] = useState(false);
   const opened = useRef(false);
+  const notOpenedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearNotOpenedTimer = () => {
+    if (notOpenedTimer.current) { clearTimeout(notOpenedTimer.current); notOpenedTimer.current = null; }
+  };
   useEffect(() => {
-    if (!p.visible || !p.expiresAt) return undefined;
+    if (!p.visible) { clearNotOpenedTimer(); setNotOpened(false); return undefined; }
+    if (!p.expiresAt) return undefined;
     const end = Math.min(Date.parse(p.expiresAt), Date.now() + XAMAN_PAYLOAD_SECONDS * 1000);
     setNotOpened(false);
     setLeft(Math.max(0, Math.round((end - Date.now()) / 1000)));
@@ -29,13 +34,22 @@ export function XamanSheet(p: XamanSheetProps) {
     return () => clearInterval(t);
   }, [p.visible, p.expiresAt]);
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => { if (s !== 'active') opened.current = true; });
-    return () => sub.remove();
+    const sub = AppState.addEventListener('change', (s) => {
+      clearNotOpenedTimer();
+      if (s !== 'active') { opened.current = true; setNotOpened(false); }
+    });
+    return () => { clearNotOpenedTimer(); sub.remove(); };
   }, []);
   const open = async () => {
+    clearNotOpenedTimer();
     opened.current = false; setNotOpened(false);
-    await p.onOpen().catch(() => setNotOpened(true));
-    setTimeout(() => { if (!opened.current) setNotOpened(true); }, NOT_INSTALLED_MS);
+    let didOpen = false;
+    try { didOpen = await p.onOpen(); } catch { setNotOpened(true); return; }
+    if (!didOpen) { clearNotOpenedTimer(); setNotOpened(false); return; }
+    notOpenedTimer.current = setTimeout(() => {
+      notOpenedTimer.current = null;
+      if (!opened.current) setNotOpened(true);
+    }, NOT_INSTALLED_MS);
   };
   const mm = Math.floor(left / 60); const ss = String(left % 60).padStart(2, '0');
   return (

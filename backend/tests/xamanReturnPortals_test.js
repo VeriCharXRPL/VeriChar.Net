@@ -70,7 +70,7 @@ describe('Xaman return across portals', () => {
   it('a signed Xaman payload whose blob is not ready yet stays pending', () => {
     const src = read('backend/src/xamanSignIn.js');
     assert.match(src, /responseBody\.hex == null \|\| responseBody\.hex === ''/);
-    assert.match(src, /return \{ state: 'pending' \}/);
+    assert.match(src, /return \{ state: 'pending', payloadResolved: true \}/);
   });
 
   it('mobile uses one shared signer and does not treat a first decline as final', () => {

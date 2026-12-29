@@ -28,6 +28,7 @@
  */
 
 const { NETWORK, NETWORK_CONFIG } = require('./config');
+const { formatXamanReturnUrl } = require('./mobileReturn');
 const xrpl = require('xrpl');
 const { isPreimageSha256Condition } = require('./condition');
 const { buildNeedMemo } = require('./needMemo');
@@ -116,7 +117,8 @@ function xamanTxPayloadBody(txjson, { returnUrl, instruction, kind }) {
       blob: { verichar: { network: NETWORK, kind, signed_by_verichar: false, custody: 'none' } },
     },
   };
-  if (returnUrl) body.options.return_url = { app: returnUrl, web: returnUrl };
+  const formattedReturnUrl = formatXamanReturnUrl(returnUrl);
+  if (formattedReturnUrl) body.options.return_url = formattedReturnUrl;
   return body;
 }
 

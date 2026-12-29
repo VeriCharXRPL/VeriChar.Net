@@ -15,12 +15,12 @@ import { sessions } from '../state/sessions.ts';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import type { UnlockOptions } from '../auth/appLock.ts';
 import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
-import { addAccountPasskey, isIosPasskeysUnavailable, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
+import { addAccountPasskey, appendPasskeyDiagnostic, isIosPasskeysUnavailable, passkeyPromptFailureMessage, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
 import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
 import { linkAccount } from '../flows/linkAccount.ts';
-import { useSigner } from '../flows/signer.tsx';
+import { recoveredLink, useSigner, useXamanRecovered } from '../flows/signer.tsx';
 import { plain, say } from '../ui/copy.ts';
 import { usePrivateScreen } from '../platform/privacyScreen.ts';
 
@@ -87,19 +87,62 @@ export function SettingsScreen({
     onIdentity?.(s);
   };
 
+  /** Pick a 2-step method this account actually has, so the fallback does not start on an authenticator app that is not set up. */
+  const chooseFallbackMethod = (light: { secondFactor?: { totp?: boolean; email?: boolean | string; sms?: boolean | string } }) => {
+    const sf = light.secondFactor;
+    if (!sf || sf.totp) return;
+    if (sf.email) setFallbackMethod('email');
+    else if (sf.sms) setFallbackMethod('sms');
+  };
+
   const openSecurity = async () => {
     setUnlocking(true);
     setLockMsg(null);
     try {
       const light = await api.getSession();
+      chooseFallbackMethod(light);
       if (light.passkeyRegistered) {
-        const stepped = await stepUpWithPasskey(api);
+        // The server already lets this session open settings when the passkey step-up, or the passcode plus
+        // 2-step check, is still fresh (for example right after signing in). Ask it before prompting.
+        try {
+          const s = await api.getSecurity();
+          setSec(s);
+          onIdentity?.(s);
+          setUnlocking(false);
+          setUnlocked(true);
+          return;
+        } catch (e) {
+          if (!(e instanceof ApiError && e.code === 'passkey_step_up_required')) throw e;
+        }
+        let stepped: { ok: true } | { ok: false; message: string };
+        try {
+          stepped = await stepUpWithPasskey(api);
+        } catch (e) {
+          // A failed or closed passkey prompt rejects instead of returning. Show the passkey sentence and open the fallback.
+          if (e instanceof ApiError) {
+            const text = say(e);
+            stepped = { ok: false, message: text === plain(undefined) ? 'Could not confirm with your passkey.' : text };
+          } else {
+            stepped = { ok: false, message: passkeyPromptFailureMessage(e) };
+          }
+        }
         setUnlocking(false);
         if (!stepped.ok) { setLockMsg(stepped.message); setFallback(true); return; }
       } else {
         const out = await unlockAccountSecurity(authenticate);
+        if (!out.ok) { setUnlocking(false); setLockMsg(out.message); return; }
+        // Accounts without a passkey still need a fresh passcode plus 2-step check on the server once that check is older than 5 minutes.
+        try {
+          const s = await api.getSecurity();
+          setSec(s);
+          onIdentity?.(s);
+        } catch (e) {
+          setUnlocking(false);
+          if (e instanceof ApiError && e.code === 'passkey_step_up_required') { setFallback(true); return; }
+          setLockMsg(say(e));
+          return;
+        }
         setUnlocking(false);
-        if (!out.ok) { setLockMsg(out.message); return; }
       }
       setUnlocked(true);
       try { await refresh(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); }
@@ -115,9 +158,12 @@ export function SettingsScreen({
     void openSecurity();
   }, [acct]);
 
+  const runBusy = useRef(false);
   const run = async (fn: () => Promise<void>) => {
+    if (runBusy.current) return;
+    runBusy.current = true;
     setBusy(true); setMsg(null);
-    try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { runBusy.current = false; setBusy(false); }
   };
 
   const savePasscode = () => run(async () => {
@@ -158,16 +204,36 @@ export function SettingsScreen({
       setMsg({ kind: 'ok', text: 'Your signing account is connected.' });
       return;
     }
+    if (r.state === 'deferred') { setMsg(null); return; }
     setMsg({ kind: r.state === 'cancelled' ? 'warn' : 'err', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code) });
+  });
+
+  useXamanRecovered(async (event) => {
+    if (event.request.kind !== 'link' || event.request.ctx.screen !== 'settings') return false;
+    if (!recoveredLink(event)) {
+      const error = event.discarded ? event.result as { code: string } : null;
+      setMsg({ kind: 'err', text: plain(error?.code ?? ((event.result as { alreadyUsed?: boolean } | null)?.alreadyUsed ? 'challenge_expired' : 'network')) });
+      return true;
+    }
+    setDraft('');
+    await refresh();
+    setPanel('home');
+    setMsg({ kind: 'ok', text: 'Your signing account is connected.' });
+    return true;
   });
 
   const accountId = sec?.account?.id ?? '';
   const vaultPresent = sec?.vault?.present === true;
 
   useEffect(() => {
-    if (panel !== 'vault' || !vaultPresent) { setLegacyKnown(false); return; }
+    if (panel !== 'vault' || !vaultPresent) { setLegacyKnown(false); setKitOnServer('unknown'); return; }
     let cancelled = false;
-    void fetchVaultOrNone().then((v) => { if (!cancelled) setLegacyKnown(Boolean(v && Vault.hasPasscodeSlot(v.vault))); }).catch(() => { if (!cancelled) setLegacyKnown(false); });
+    void fetchVaultOrNone().then((v) => {
+      if (cancelled) return;
+      setLegacyKnown(Boolean(v && Vault.hasPasscodeSlot(v.vault)));
+      // The server record is the authority on whether a Vault Recovery Kit exists.
+      setKitOnServer(v ? (hasRecoverySlot(v.vault) ? 'yes' : 'no') : 'unknown');
+    }).catch(() => { if (!cancelled) { setLegacyKnown(false); setKitOnServer('unknown'); } });
     return () => { cancelled = true; };
   }, [panel, vaultPresent]);
 
@@ -187,16 +253,22 @@ export function SettingsScreen({
   const PRF_UNSUPPORTED = 'This phone cannot lock your vault with a passkey. Use a supported phone (Android, or iPhone with iOS 18 or later) or browser.';
   const last4 = (key: string) => key.replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase();
   const hasSlot = (record: { slots: { kind: string }[] } | null | undefined, kind: string) => Boolean(record && record.slots.some((x) => x.kind === kind));
+  const hasRecoverySlot = (record: { slots: { kind: string }[] } | null | undefined) => hasSlot(record, 'recovery');
   type Draft = { record: import('../crypto/shared/keyVault.js').VaultRecord; dek: Uint8Array; payload: import('../crypto/shared/keyVault.js').VaultPayload; kitKey: string | null; kitText: string | null };
   const [draftVault, setDraftVault] = useState<Draft | null>(null);
   const [kitConfirm, setKitConfirm] = useState('');
   const [legacy, setLegacy] = useState(false);
   const [legacyKnown, setLegacyKnown] = useState(false);
   const [pendingRecord, setPendingRecord] = useState<import('../crypto/shared/keyVault.js').VaultRecord | null>(null);
-  const [migrateKit, setMigrateKit] = useState<{ key: string; text: string } | null>(null);
+  // 'unknown' until the server vault record has been read. Create is offered only when the server says there is no kit.
+  const [kitOnServer, setKitOnServer] = useState<'yes' | 'no' | 'unknown'>('unknown');
+  const [migrateKit, setMigrateKit] = useState<{ key: string; text: string; id: string } | null>(null);
   const createVault = () => run(async () => {
     if (!acct || !accountId) return;
     if (!passkeysSupported()) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
+    // Never start a new vault when the server already holds one, even if the status on screen is stale.
+    const existing = await fetchVaultOrNone();
+    if (existing) { await refresh(); vaultChanged(); return; }
     const k = await api.getKdf();
     try {
       const made = await Vault.createVaultForPasskey({ accountId, kdf: k.kdf });
@@ -240,19 +312,42 @@ export function SettingsScreen({
     for (const s of ((localRecord.slots ?? []) as Array<{ kind: string; credentialId?: string; recoveryId?: string }>)) {
       if (!s || s.kind === 'passcode') continue;
       if (s.kind === 'webauthn_prf' && !slots.some((x) => x.kind === 'webauthn_prf' && x.credentialId === s.credentialId)) slots.push(s);
-      if (s.kind === 'recovery' && !slots.some((x) => x.kind === 'recovery' && x.recoveryId === s.recoveryId)) slots.push(s);
+      // A vault holds one Recovery Kit. If the server record already has one, it stays; a local kit is never added beside it.
+      if (s.kind === 'recovery' && !slots.some((x) => x.kind === 'recovery')) slots.push(s);
     }
     merged.slots = slots;
     return merged;
   };
+  const recoverySlotId = (record: { slots?: Array<{ kind: string; id?: string }> } | null | undefined) =>
+    (record?.slots ?? []).find((x) => x && x.kind === 'recovery')?.id ?? null;
+  /** Re-read the server vault so the Recovery Kit buttons follow what is stored. */
+  const refreshKitState = async () => {
+    try {
+      const v = await fetchVaultOrNone();
+      setKitOnServer(v ? (hasRecoverySlot(v.vault) ? 'yes' : 'no') : 'unknown');
+      return v;
+    } catch { setKitOnServer('unknown'); return null; }
+  };
   const finishMigration = async (): Promise<boolean> => {
     const dek = openVaultDek(); const payload = openVaultPayload();
     const v = await fetchVaultOrNone();
-    if (!v || !dek || !payload || !Vault.hasPasscodeSlot(v.vault)) { setLegacy(false); return true; }
+    if (!v || !dek || !payload || !Vault.hasPasscodeSlot(v.vault)) {
+      setLegacy(false);
+      // Another device finished the update first. Tell the person if the kit shown on this phone was not stored.
+      if (v && !Vault.hasPasscodeSlot(v.vault) && migrateKit) {
+        const stored = recoverySlotId(v.vault);
+        if (stored && stored !== migrateKit.id) {
+          setMigrateKit(null); setPendingRecord(null); setKitConfirm(''); setKit(null);
+          setKitOnServer('yes');
+          setMsg({ kind: 'warn', text: plain('recovery_kit_exists') });
+        }
+      }
+      return true;
+    }
     const base = pendingRecord && pendingRecord.slots.length >= v.vault.slots.length ? pendingRecord : v.vault;
     if (!hasSlot(base, 'webauthn_prf') || !hasSlot(base, 'recovery')) { setLegacy(true); setMsg({ kind: 'warn', text: 'Add a passkey and a Vault Recovery Kit to finish updating your vault.' }); return false; }
     if (migrateKit && kitConfirm.replace(/[^A-Za-z0-9]/g, '').toUpperCase() !== last4(migrateKit.key)) { setMsg({ kind: 'err', text: 'Those are not the last 4 characters of your Recovery Key. Check your saved kit and try again.' }); return false; }
-    const nextRecord = await Vault.removePasscodeSlot(base, { dek, payload, accountId, targetVersion: v.vaultVersion + 1 });
+    let nextRecord = await Vault.removePasscodeSlot(base, { dek, payload, accountId, targetVersion: v.vaultVersion + 1 });
     try {
       await api.saveVault(nextRecord, v.vaultVersion);
     } catch (e) {
@@ -260,16 +355,30 @@ export function SettingsScreen({
         const fresh = await fetchVaultOrNone();
         if (!fresh) throw e;
         const merged = mergeMigrationSlots(fresh.vault, base);
-        const retried = await Vault.removePasscodeSlot(merged, { dek, payload, accountId, targetVersion: fresh.vaultVersion + 1 });
-        await api.saveVault(retried, fresh.vaultVersion);
+        nextRecord = await Vault.removePasscodeSlot(merged, { dek, payload, accountId, targetVersion: fresh.vaultVersion + 1 });
+        try {
+          await api.saveVault(nextRecord, fresh.vaultVersion);
+        } catch (e2) {
+          if (e2 instanceof ApiError && e2.code === 'recovery_kit_exists') { setMigrateKit(null); setPendingRecord(null); await refreshKitState(); }
+          throw e2;
+        }
       } else {
+        if (e instanceof ApiError && e.code === 'recovery_kit_exists') { setMigrateKit(null); setPendingRecord(null); await refreshKitState(); }
         throw e;
       }
     }
+    // A kit made on this phone during the update is shown only once the server stored that same kit.
+    const madeKit = migrateKit;
+    const storedThisKit = Boolean(madeKit && recoverySlotId(nextRecord) === madeKit.id);
     setPendingRecord(null);
     setLegacy(false); setMigrateKit(null); setKitConfirm('');
+    const otherKitWon = Boolean(madeKit && !storedThisKit);
+    if (storedThisKit && madeKit) setKit({ key: madeKit.key, text: madeKit.text });
+    else if (otherKitWon) setKit(null);
+    setKitOnServer('yes');
     await refresh();
-    setMsg({ kind: 'ok', text: 'Your vault is updated. It opens only with your fingerprint or passkey, or your Vault Recovery Kit.' });
+    if (otherKitWon) setMsg({ kind: 'warn', text: plain('recovery_kit_exists') });
+    else setMsg({ kind: 'ok', text: 'Your vault is updated. It opens only with your fingerprint or passkey, or your Vault Recovery Kit.' });
     return true;
   };
   const afterVaultUnlock = async (record: { slots: { kind: string }[] }) => {
@@ -310,7 +419,7 @@ export function SettingsScreen({
       const text = out.reason === 'no_passkey_in_vault' ? 'No passkey opens this vault yet. Use your Vault Recovery Kit, or the passcode one last time if this vault still has one, then add a passkey.'
         : out.reason === 'cancelled' ? 'The passkey prompt was cancelled.'
         : 'That passkey could not unlock your vault. Use your Vault Recovery Kit instead.';
-      return setMsg({ kind: out.reason === 'cancelled' ? 'warn' : 'err', text });
+      return setMsg({ kind: out.reason === 'cancelled' ? 'warn' : 'err', text: appendPasskeyDiagnostic(text, out) });
     }
     try { setOpen(out.payload, v.vault.publicKeys.keyId, acct.expiresAt, out.dek); } finally { wipe(out.dek); }
     vaultChanged();
@@ -329,6 +438,7 @@ export function SettingsScreen({
       return setMsg({ kind: 'err', text: code === 'no_recovery_slot' ? 'No Recovery Kit has been set up for this vault.' : 'That Recovery Key is not valid. Check for typos and try again.' });
     }
     try { setOpen(u.payload, v.vault.publicKeys.keyId, acct.expiresAt, u.dek); } finally { wipe(u.dek); }
+    await api.logoutAllSessions(true).catch(() => undefined);
     vaultChanged();
     setMsg({ kind: 'ok', text: 'Unlocked with your Recovery Kit on this phone.' });
     await afterVaultUnlock(v.vault);
@@ -339,16 +449,32 @@ export function SettingsScreen({
     const v = await fetchVaultOrNone();
     if (!v) return setMsg({ kind: 'err', text: 'No encrypted vault yet.' });
     const base = pendingRecord ?? v.vault;
+    // addRecoverySlot replaces any existing recovery slot. Never do that silently: an existing kit stays as it is.
+    if (hasRecoverySlot(v.vault) || hasRecoverySlot(pendingRecord) || migrateKit) {
+      setKitOnServer(hasRecoverySlot(v.vault) ? 'yes' : kitOnServer);
+      return;
+    }
     const out = await Vault.addRecoverySlot(base, { dek, payload, accountId });
     if (Vault.hasPasscodeSlot(base)) {
       // Legacy vault: keep the new slot on the phone until the migration is finished and saved together.
       setPendingRecord(out.record);
-      setMigrateKit({ key: out.recoveryKey, text: Vault.formatRecoveryKitText({ accountId, role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId }) });
+      setMigrateKit({ key: out.recoveryKey, id: out.recoveryId, text: Vault.formatRecoveryKitText({ accountId, role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId }) });
       setLegacy(true);
       setMsg({ kind: 'warn', text: 'Save your Vault Recovery Kit, then type its last 4 characters to confirm.' });
       return;
     }
-    await api.saveVault(out.record, v.vaultVersion);
+    try {
+      await api.saveVault(out.record, v.vaultVersion);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'recovery_kit_exists') { await refreshKitState(); throw e; }
+      if (e instanceof ApiError && e.status === 409 && (e.code === 'vault_version_conflict' || e.code === 'vault_version_must_increase')) {
+        const fresh = await refreshKitState();
+        if (fresh && hasRecoverySlot(fresh.vault)) { setMsg({ kind: 'warn', text: plain('recovery_kit_exists') }); return; }
+        throw e;
+      }
+      throw e;
+    }
+    setKitOnServer('yes');
     setKit({
       key: out.recoveryKey,
       text: Vault.formatRecoveryKitText({ accountId, role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId }),
@@ -363,7 +489,9 @@ export function SettingsScreen({
     const out = await addAccountPasskey(api, v && dek && payload ? { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId } : null, { deferSave: legacyVault });
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
     if (legacyVault && out.record) setPendingRecord(out.record);
-    await refresh();
+    try { await refresh(); } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'passkey_step_up_required')) throw e;
+    }
     if (v && !out.vaultSlot) return setMsg({ kind: 'warn', text: 'Passkey added, but this phone did not let it open your vault. Your Vault Recovery Kit still opens it.' });
     setMsg({ kind: 'ok', text: out.vaultSlot ? 'Passkey added. It can open your vault on every device where the passkey syncs.' : 'Passkey added.' });
   });
@@ -373,6 +501,7 @@ export function SettingsScreen({
 
   return (
     <Workspace
+      plain
       subtitle="Account & security"
       onMenu={onMenu}
       footer={<Button label={panel === 'home' ? 'Back' : 'Back to Account & Security'} kind="ghost" onPress={panel === 'home' ? onBack : backToHome} />}
@@ -431,7 +560,7 @@ export function SettingsScreen({
           <Button label={sec?.passcode.set ? 'Change passcode' : 'Set passcode'} kind="ghost" onPress={() => { setMsg(null); setPanel('passcode'); }} />
           <Button label="Set up or manage 2-step verification" kind="ghost" onPress={() => { setMsg(null); setPanel('twostep'); }} />
           {passkeysSupported() ? (
-            <Button label="Add a passkey" kind="ghost" onPress={() => { void addPasskey(); }} />
+            <Button label="Add a passkey" kind="ghost" busy={busy} onPress={() => { void addPasskey(); }} />
           ) : isIosPasskeysUnavailable() ? (
             <Note kind="info">Passkeys in the iOS app are not enabled yet. Add your passkey on verichar.net in Safari, or use Android.</Note>
           ) : null}
@@ -555,7 +684,7 @@ export function SettingsScreen({
                 <>
                   <Note kind="warn">Update your vault. It now opens only with your fingerprint or passkey, or your Vault Recovery Kit.</Note>
                   <Button label="Add a passkey for your vault" kind="ghost" busy={busy} onPress={() => { void migratePasskey(); }} />
-                  <Button label="Create Vault Recovery Kit" kind="ghost" busy={busy} onPress={() => { void createRecoveryKit(); }} />
+                  {kitOnServer === 'no' && !hasRecoverySlot(pendingRecord) && !migrateKit ? <Button label="Create Vault Recovery Kit" kind="ghost" busy={busy} onPress={() => { void createRecoveryKit(); }} /> : null}
                   {migrateKit ? (
                     <PrivateSecretBlock id="settings-migrate-kit">
                       <Note kind="warn">Save this Vault Recovery Kit offline now. VeriChar never holds a copy. It will not be shown again.</Note>
@@ -574,7 +703,7 @@ export function SettingsScreen({
                   <Button label="Share or save Vault Recovery Kit" onPress={() => { void Share.share({ title: 'VeriChar Vault Recovery Kit', message: kit.text }); }} />
                   <Button label="I saved my Vault Recovery Kit" kind="ghost" onPress={() => setKit(null)} />
                 </PrivateSecretBlock>
-              ) : !legacy ? <Button label="Create Vault Recovery Kit" busy={busy} onPress={() => { void createRecoveryKit(); }} /> : null}
+              ) : !legacy && kitOnServer === 'no' ? <Button label="Create Vault Recovery Kit" busy={busy} onPress={() => { void createRecoveryKit(); }} /> : null}
               <Button label="Lock" kind="ghost" onPress={() => { lockVault(); setKit(null); vaultChanged(); }} />
             </>
           )}

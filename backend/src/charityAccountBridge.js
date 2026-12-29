@@ -63,10 +63,10 @@ function accountUnavailable(account, nowMs) {
 }
 
 function createCharityAccountBridge({ loadAccountSession, applicationStore, resolveCharity, keys, openPrivate, controlledAddresses = new Set(), now }) {
-  async function accountFor(token) {
+  async function accountFor(token, request = null) {
     if (NETWORK !== 'testnet') deny(403, 'testnet_only');
     if (typeof loadAccountSession !== 'function') deny(401, 'unauthorized');
-    const ctx = await loadAccountSession(token);
+    const ctx = await loadAccountSession(token, request);
     if (!ctx || !ctx.session || !ctx.account) deny(401, 'session_expired_or_invalid');
     const { session, account } = ctx;
     const nowMs = now();
@@ -83,8 +83,8 @@ function createCharityAccountBridge({ loadAccountSession, applicationStore, reso
     return ctx;
   }
 
-  async function resolve(token) {
-    const { session, account } = await accountFor(token);
+  async function resolve(token, request = null) {
+    const { session, account } = await accountFor(token, request);
     if (!applicationStore || typeof applicationStore.listCharityApplicationsPage !== 'function') {
       deny(503, 'charity_portal_unavailable');
     }

@@ -88,7 +88,8 @@ describe('NETWORK switch (fail closed)', () => {
     const donorGifts = require('../src/donorGifts');
     const rails = require('../src/donationRails');
     const signIn = require('../src/xamanSignIn');
-    assert.equal(signIn.signInPayloadBody({ message: 'm' }).options.force_network, config.NETWORK_CONFIG.xamanNetwork);
+    assert.equal(signIn.signInPayloadBody({ message: 'm' }).options.force_network, undefined, 'off-ledger SignIn does not force_network');
+    assert.equal(donorGifts.xamanTxPayloadBody({ TransactionType: 'EscrowCreate' }, { instruction: 'i', kind: 'gift' }).options.force_network, config.NETWORK_CONFIG.xamanNetwork);
     assert.equal(typeof donorGifts, 'object');
     assert.equal(typeof rails.buildXamanEscrowPayload, 'function');
   });

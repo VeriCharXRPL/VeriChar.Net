@@ -480,6 +480,7 @@ textarea{min-height:74px;resize:vertical}
   </main>
 </div>
 
+<script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
 <script id="vc-veripro">
 (function () {
   'use strict';
@@ -750,12 +751,13 @@ textarea{min-height:74px;resize:vertical}
       $('vpXamanStartRow').hidden = true;
       $('vpXamanWait').hidden = false;
       setMsg('vpXamanMsg', 'Scan or tap Open Xaman and slide to sign in.', '');
-      try {
-        state.xamanSocket = new WebSocket(r.data.websocketUrl);
-        state.xamanSocket.onmessage = function (ev) {
-          try { var d = JSON.parse(ev.data); if (d && typeof d.signed === 'boolean') pollXaman(); } catch (e) { /* ignore */ }
-        };
-      } catch (e) { /* manual poll button remains available */ }
+      if (state.xamanSocket) { try { state.xamanSocket.close(); } catch (e) { /* ignore */ } }
+      var current = state.xaman;
+      state.xamanSocket = window.VeriCharXamanWatch(r.data.websocketUrl, {
+        active: function () { return state.xaman === current; },
+        poll: function () { return pollXaman(); },
+        message: function (d) { if (typeof d.signed === 'boolean' || d.expired === true) pollXaman(); }
+      });
     } catch (e) {
       setMsg('vpXamanMsg', 'Could not reach VeriPro API for Xaman sign-in.', 'err');
     }

@@ -178,6 +178,7 @@ function createDonorRoutes({
     signerPublicKey: k.signerPublicKey, signature: k.signature, attestation: k.attestation || 'wallet_signature',
     keyProtection: k.keyProtection || 'software', registeredAt: k.registeredAt,
     ...(k.signedBlob ? { signedBlob: k.signedBlob } : {}),
+    ...(k.attestation === 'xaman_signin_memo' && k.payloadUuid ? { payloadUuid: k.payloadUuid } : {}),
     ...(k.mlKemPublicKey ? { mlKemPublicKey: k.mlKemPublicKey } : {}),
     postQuantum: Boolean(k.mlKemPublicKey),
     // Additive labels (partyKeys.releaseKeyAlgorithms); the signed statement is unchanged.
@@ -536,7 +537,7 @@ function createDonorRoutes({
       endGiftCookie();
       return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
     }
-    if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
+    if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
     if (!ledgerAllowed(response)) return undefined;
     let created;
     try {
@@ -562,7 +563,7 @@ function createDonorRoutes({
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
     // Not validated yet: the browser asks again shortly.
-    if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
+    if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
     // Signed by another wallet: release only if this is still this request's own transaction.
     async function rejectWrongOwner(extra) {
       if (escrowBelongsToRequest(created, reqRecord, { checkOwner: false })) {
@@ -973,7 +974,7 @@ function createDonorRoutes({
       return sendJson(response, 503, { error: 'xaman_unavailable' });
     }
     const result = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
-    if (result.state === 'pending') return sendJson(response, 202, { state: 'waiting_for_signature' });
+    if (result.state === 'pending') return sendJson(response, 202, { state: 'waiting_for_signature', payloadResolved: result.payloadResolved === true });
     if (result.state === 'rejected' || result.state === 'expired') {
       keyRequests.delete(requestId);
       endResume();
@@ -981,12 +982,13 @@ function createDonorRoutes({
     }
     if (result.state !== 'signed') { endResume(); return sendJson(response, 400, { error: 'key_statement_invalid', reason: result.reason }); }
     if (result.address !== rec.statement.address) { endResume(); return sendJson(response, 403, { error: 'wrong_wallet', expected: rec.statement.address }); }
-    const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
+    const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address, payloadUuid: rec.payloadUuid });
     if (!blob.valid) { endResume(); return sendJson(response, 400, { error: 'key_statement_invalid', reason: blob.reason }); }
     const role = rec.role || 'vendor';
     const out = await donorStore.registerReleaseKey({
       needId: rec.needId, role, keyId: rec.statement.keyId, publicKeyJwk: rec.jwk, signerAddress: rec.statement.address,
       signerPublicKey: blob.publicKey, signature: blob.signature, signedBlob: String(payload.response.hex).toUpperCase(),
+      payloadUuid: rec.payloadUuid,
       attestation: 'xaman_signin_memo', keyProtection: rec.keyProtection,
       ...(rec.mlKemPublicKey ? { mlKemPublicKey: rec.mlKemPublicKey } : {}),
     }, now());
@@ -1089,7 +1091,7 @@ function createDonorRoutes({
       const fromAccount = ctx.session.authMethod === 'account';
       let checked = request;
       if (fromAccount && request.headers['x-verichar-account-session'] === undefined) {
-        checked = { headers: { ...request.headers, 'x-verichar-account-session': ctx.token }, method: request.method, url: request.url };
+        checked = { headers: { ...request.headers, 'x-verichar-account-session': ctx.token }, method: request.method, url: request.url, _vericharOriginalRequest: request };
       }
       if (!(await accountOk(checked, response, 'charity', address, { fresh: true }))) return undefined;
       stored = { ...statement, attestation: fromAccount ? 'charity_account_session' : 'charity_wallet_session' };

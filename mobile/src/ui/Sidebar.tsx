@@ -5,11 +5,12 @@
  *   2. Type of account (Charity / Vendor, saved on this phone)
  *   3. Signing (Xaman connection status and connect action)
  */
+import { useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
 import type { CompanionRole } from '../security/scopeGuard.ts';
-import { Button, FOOTER_LINE, short } from './kit.tsx';
+import { Button, FOOTER_LINE, MenuContext, short, useLabelWidths } from './kit.tsx';
 import { theme } from './theme.ts';
 
 export interface SidebarProps {
@@ -52,6 +53,11 @@ export function Sidebar({
   onSignOut,
 }: SidebarProps) {
   const insets = useSafeAreaInsets();
+  const [roleWidth, setRoleWidth] = useState(0);
+  const roles = useLabelWidths(['Charity', 'Vendor', 'Donor'], st.roleText, true);
+  const widestRole = Math.max(roles.widthOf('Charity'), roles.widthOf('Vendor'), roles.widthOf('Donor'));
+  // Equal segments; stack the whole selector when a label would not fit.
+  const stackRoles = roleWidth > 0 && widestRole + 10 > (roleWidth - 14) / 3;
   const accountLabel = contact || (accountId ? 'Account ' + short(accountId) : 'VeriChar account');
   const workspaceLabel = role === 'charity' ? 'Deliveries' : role === 'vendor' ? 'Orders' : 'Needs';
 
@@ -78,6 +84,7 @@ export function Sidebar({
             </Pressable>
           </View>
 
+          <MenuContext.Provider value={true}>
           <ScrollView style={st.scroll} contentContainerStyle={st.sections} showsVerticalScrollIndicator={false}>
             {signedIn ? (
               <View style={st.actions}>
@@ -114,7 +121,8 @@ export function Sidebar({
               <Text style={st.sub}>
                 {role === 'charity' ? 'Charity — confirm deliveries' : role === 'vendor' ? 'Vendor — send proof of delivery' : 'Donor — give to a verified need'}
               </Text>
-              <View style={st.roleRow}>
+              <View style={[st.roleRow, stackRoles && st.roleRowStacked]} onLayout={(ev) => setRoleWidth(ev.nativeEvent.layout.width)}>
+                {roles.measurement}
                 {(['charity', 'vendor', 'donor'] as const).map((r) => {
                   const active = role === r;
                   return (
@@ -124,7 +132,7 @@ export function Sidebar({
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
                       accessibilityLabel={r === 'charity' ? 'Charity account' : r === 'vendor' ? 'Vendor account' : 'Donor account'}
-                      style={({ pressed }) => [st.rolePill, active && st.rolePillOn, pressed && st.pressed]}
+                      style={({ pressed }) => [st.rolePill, stackRoles && st.rolePillStacked, active && st.rolePillOn, pressed && st.pressed]}
                     >
                       <Text style={[st.roleText, active && st.roleTextOn]}>{r === 'charity' ? 'Charity' : r === 'vendor' ? 'Vendor' : 'Donor'}</Text>
                     </Pressable>
@@ -151,6 +159,7 @@ export function Sidebar({
               ) : null}
             </View>
           </ScrollView>
+          </MenuContext.Provider>
 
           <View style={st.foot}>
             <Text style={st.footText}>{FOOTER_LINE}</Text>
@@ -164,30 +173,32 @@ export function Sidebar({
 const st = StyleSheet.create({
   backdropWrap: { flex: 1, flexDirection: 'row' },
   backdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(4, 10, 20, 0.68)' },
-  panel: { width: '82%', maxWidth: 320, backgroundColor: theme.bg2, borderRightWidth: 1, borderColor: theme.line2, paddingHorizontal: 16, justifyContent: 'space-between' },
+  panel: { width: '86%', maxWidth: 336, backgroundColor: '#050d1a', backgroundImage: 'linear-gradient(180deg,#050d1a,#040b16)', borderRightWidth: 1.5, borderColor: 'rgba(25,195,125,.55)', paddingHorizontal: 20, justifyContent: 'space-between' },
   top: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 14, borderBottomWidth: 1, borderColor: theme.line },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
   logo: { width: 26, height: 22, flexShrink: 0 },
   brandText: { flex: 1, minWidth: 0, paddingRight: 4 },
   brandName: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 18, lineHeight: 22, includeFontPadding: false, paddingRight: 4 },
   brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 12, lineHeight: 16, letterSpacing: 1.3, textTransform: 'uppercase', includeFontPadding: false, paddingRight: 4 },
-  closeBtn: { width: theme.minTarget, height: theme.minTarget, borderRadius: theme.radius.field, borderWidth: 1, borderColor: theme.line2, alignItems: 'center', justifyContent: 'center' },
+  closeBtn: { width: theme.minTarget, height: theme.minTarget, borderRadius: theme.radius.field, alignItems: 'center', justifyContent: 'center' },
   closeText: { color: theme.ink, fontSize: 16, fontFamily: theme.font.semibold },
   scroll: { flex: 1 },
-  sections: { paddingVertical: 14, gap: 14 },
-  section: { backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.line2, borderRadius: theme.radius.card, padding: 14, gap: 8 },
-  sectionLabel: { color: theme.champ, fontFamily: theme.font.semibold, fontSize: 12, letterSpacing: 1.1, textTransform: 'uppercase' },
-  value: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 15 },
-  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 14, lineHeight: 20 },
+  sections: { paddingVertical: 16, gap: 20 },
+  section: { borderTopWidth: 1, borderColor: theme.line2, paddingTop: 20, gap: 8 },
+  sectionLabel: { color: theme.champ, fontFamily: theme.font.semibold, fontSize: 12, lineHeight: 18, letterSpacing: 1.1, textTransform: 'uppercase', paddingBottom: 2 },
+  value: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, lineHeight: 22 },
+  sub: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14, lineHeight: 20 },
   ok: { color: theme.em, fontFamily: theme.font.semibold, fontSize: 14 },
   mono: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 14 },
-  actions: { gap: 8, marginTop: 4 },
-  roleRow: { flexDirection: 'row', gap: 8, marginTop: 2 },
-  rolePill: { flex: 1, minHeight: theme.minTarget, borderRadius: theme.radius.field, borderWidth: 1, borderColor: theme.pillBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
-  rolePillOn: { backgroundColor: theme.btn, borderColor: theme.btn },
-  roleText: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 14 },
-  roleTextOn: { color: theme.btnInk },
+  actions: { gap: 2, marginTop: 4 },
+  roleRow: { flexDirection: 'row', gap: 4, marginTop: 4, padding: 3, borderRadius: 10, backgroundColor: theme.panel },
+  roleRowStacked: { flexDirection: 'column' },
+  rolePill: { flex: 1, minWidth: 0, minHeight: theme.minTarget, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, paddingVertical: 8 },
+  rolePillStacked: { flex: 0, width: '100%' },
+  rolePillOn: { backgroundColor: '#164238' },
+  roleText: { color: theme.soft, fontFamily: theme.font.semibold, fontSize: 14, textAlign: 'center' },
+  roleTextOn: { color: '#7fe7b6' },
   foot: { paddingTop: 12, borderTopWidth: 1, borderColor: theme.line },
-  footText: { color: theme.muted, fontFamily: theme.font.body, fontSize: 14, lineHeight: 20 },
+  footText: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14, lineHeight: 20 },
   pressed: { opacity: 0.8 },
 });

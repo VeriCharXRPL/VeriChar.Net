@@ -4,16 +4,17 @@
  * No camera and no location. VeriChar never holds funds or keys. 0% platform fee.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { Share, StyleSheet, Text, View } from 'react-native';
 import type { ApiClient, DonorGiftRow, DonorNeed } from '../../api/client.ts';
 import { ApiError } from '../../api/client.ts';
 import Kit from '../../crypto/shared/releaseKit.js';
 
 type ReleaseKitMaker = { createVerifiedReleaseKit(input: { need: Record<string, unknown>; keys: Record<string, unknown>; network: string; requirePostQuantum?: boolean }): Promise<{ condition: string; sealedEnvelope: unknown; oracleShares: unknown }> };
 const ReleaseKit = Kit as unknown as ReleaseKitMaker;
-import { useSigner } from '../../flows/signer.tsx';
+import { recoveredLink, useSigner, useXamanRecovered } from '../../flows/signer.tsx';
+import { codeOf, say } from '../../ui/copy.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
-import { Body, Button, Note, Row, Title, Workspace } from '../../ui/kit.tsx';
+import { Body, Button, EmptyState, FilterTabs, Note, Title, Workspace } from '../../ui/kit.tsx';
 import { toggleReveal } from '../../ui/money.ts';
 import { theme } from '../../ui/theme.ts';
 import { DONOR_RECORDS_NOTE, donorRecordsCsv, loadAllRecords, type DonorRecord } from '../../shared/recordsCsv.ts';
@@ -22,6 +23,7 @@ const STATUS: Record<string, string> = { funded: 'Locked for the vendor', releas
 
 function message(e: unknown): string {
   const code = e instanceof ApiError ? e.code : '';
+  if (codeOf(e) === 'xaman_busy') return say(e);
   if (code === 'screening_stale') return 'Giving is paused while screening is refreshed. Please try again later.';
   if (code === 'mainnet_closed' || code === 'network_not_allowed') return 'Giving is open on Testnet only right now.';
   if (code === 'step_up_required') return 'Confirm your passcode, then try again.';
@@ -49,6 +51,33 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
   const [exportBusy, setExportBusy] = useState(false);
 
   useEffect(() => { setTab(view); }, [view]);
+
+  useXamanRecovered(async (event) => {
+    if (event.request.ctx.screen !== 'donor-needs') return false;
+    if (event.request.kind === 'link') {
+      if (!recoveredLink(event)) {
+        setNote('Your signing account was not connected. You can try again.'); setNoteKind('warn');
+        return true;
+      }
+      const address = await loadAccount();
+      setNote(address ? 'Signing account connected.' : 'Connecting your signing account is not finished yet.');
+      setNoteKind(address ? 'ok' : 'warn');
+      return true;
+    }
+    if (event.request.kind === 'gift') {
+      if (event.discarded) {
+        const error = event.result as { code: string };
+        setNote(message(new ApiError(400, error.code))); setNoteKind('err');
+        return true;
+      }
+      const address = linked ?? await loadAccount();
+      setNote('Your gift is locked.'); setNoteKind('ok');
+      setChosen((current) => current && current.id === event.request.ctx.id ? null : current);
+      await loadNeeds(); await loadGifts(address);
+      return true;
+    }
+    return false;
+  });
 
   const loadAccount = useCallback(async () => {
     const sec = await api.getSession();
@@ -120,6 +149,8 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
         const address = await loadAccount();
         setNote(address ? 'Signing account connected.' : 'Connecting your signing account is not finished yet.');
         setNoteKind(address ? 'ok' : 'warn');
+      } else if (done.state === 'deferred') {
+        setNote(null);
       } else if (done.state !== 'cancelled') {
         setNote('Your signing account was not connected. You can try again.'); setNoteKind('warn');
       }
@@ -154,21 +185,16 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
       });
       if (done.state === 'done') { setNote('Your gift is locked.'); setNoteKind('ok'); setChosen(null); await loadNeeds(); await loadGifts(linked); }
       else if (done.state === 'cancelled') { setNote('Signing was cancelled. Nothing was sent.'); setNoteKind('warn'); }
+      else if (done.state === 'deferred') { setNote(null); }
+      else if (done.state === 'busy' && done.code === 'xaman_busy') { setNote(say({ code: done.code })); setNoteKind('warn'); }
       else { setNote('The gift is not locked yet. You can check My gifts.'); setNoteKind('warn'); }
     } catch (e) { setNote(message(e)); setNoteKind('err'); }
     finally { setBusy(false); }
   }
 
   return (
-    <Workspace subtitle="Donor" onMenu={onMenu}>
-      <Row>
-        <Pressable onPress={() => setTab('needs')} accessibilityRole="tab" accessibilityState={{ selected: tab === 'needs' }} style={[st.tab, tab === 'needs' && st.tabOn]}>
-          <Text style={[st.tabText, tab === 'needs' && st.tabTextOn]}>Needs</Text>
-        </Pressable>
-        <Pressable onPress={() => { setTab('gifts'); void loadGifts(linked); }} accessibilityRole="tab" accessibilityState={{ selected: tab === 'gifts' }} style={[st.tab, tab === 'gifts' && st.tabOn]}>
-          <Text style={[st.tabText, tab === 'gifts' && st.tabTextOn]}>My gifts</Text>
-        </Pressable>
-      </Row>
+    <Workspace home subtitle="Donor" onMenu={onMenu}>
+      <FilterTabs tabs={[['needs', 'Needs'], ['gifts', 'My gifts']] as const} value={tab} onChange={(next) => { setTab(next); if (next === 'gifts') void loadGifts(linked); }} />
       {!linked ? (
         <View style={st.block}>
           <Body>Connect your signing account once with Xaman. You will not be asked for it again.</Body>
@@ -182,7 +208,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
           <Title>Verified needs</Title>
           {network !== 'testnet' ? <Note kind="warn">Giving is open on Testnet only right now.</Note> : null}
           {needs === null ? <Body muted>Loading…</Body> : null}
-          {needs && needs.length === 0 ? <Body muted>No open needs right now.</Body> : null}
+          {needs && needs.length === 0 ? <EmptyState>No open needs right now.</EmptyState> : null}
           {(needs || []).map((n) => (
             <View key={n.id} style={st.card}>
               <Text style={st.item}>{n.quantity} × {n.item}</Text>
@@ -205,7 +231,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
         <View style={st.block}>
           <Title>My gifts</Title>
           {!linked ? <Body muted>Connect your signing account to see your gifts.</Body> : null}
-          {linked && gifts && gifts.length === 0 ? <Body muted>No gifts from this account yet.</Body> : null}
+          {linked && gifts && gifts.length === 0 ? <EmptyState>No gifts from this account yet.</EmptyState> : null}
           {linked && gifts && gifts.length > 0 ? <Button kind="ghost" label="Share CSV of my gifts" disabled={exportBusy} onPress={() => { void exportGifts(); }} /> : null}
           {exportText ? (
             <View style={st.card}>
@@ -232,14 +258,10 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
 }
 
 const st = StyleSheet.create({
-  tab: { flex: 1, minHeight: theme.minTarget, borderRadius: theme.radius.field, borderWidth: 1, borderColor: theme.pillBorder, alignItems: 'center', justifyContent: 'center' },
-  tabOn: { backgroundColor: theme.btn, borderColor: theme.btn },
-  tabText: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 14 },
-  tabTextOn: { color: theme.btnInk },
-  block: { gap: 8, marginTop: 12 },
-  card: { gap: 6, marginTop: 10, paddingTop: 12, paddingHorizontal: 2, borderTopWidth: 1, borderColor: theme.line2 },
-  item: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16 },
-  amt: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18 },
-  reveal: { color: theme.ink, fontSize: 14 },
+  block: { gap: 12, marginTop: 4 },
+  card: { gap: 8, paddingVertical: 18, borderBottomWidth: 1, borderColor: theme.line2 },
+  item: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18, lineHeight: 24 },
+  amt: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 22, lineHeight: 28, marginVertical: 4, fontVariant: ['tabular-nums'] },
+  reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
   exportText: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 14, lineHeight: 20, flexShrink: 1 },
 });

@@ -25,7 +25,7 @@ import { bootGate, BOOT_COPY, type BootResult } from './boot/bootGate.ts';
 import { setSha256Provider, sha256Hex } from './security/proofHash.ts';
 import { expoSha256 } from './security/expoSha256.ts';
 import type { CompanionRole } from './security/scopeGuard.ts';
-import { deleteItem, loadItem, saveItem } from './storage/sessionStore.ts';
+import { clearAllXamanRequests, deleteItem, loadItem, saveItem } from './storage/sessionStore.ts';
 import { sessions } from './state/sessions.ts';
 import {
   clearRememberedProfile,
@@ -39,6 +39,7 @@ import {
 import { lockVault } from './crypto/vault.ts';
 import { createHardwareSlot } from './crypto/hardwareSlot.ts';
 import { expoSecureSlotStore } from './crypto/secureSlotStore.ts';
+import { deviceKey } from './crypto/deviceKeyStore.ts';
 import { SignerProvider } from './flows/signer.tsx';
 import { Body, Button, Title, Workspace } from './ui/kit.tsx';
 import { Sidebar } from './ui/Sidebar.tsx';
@@ -57,6 +58,8 @@ import { CharityQueue, type QueueItem } from './screens/charity/CharityQueue.tsx
 import { ConfirmWorkspace } from './screens/charity/ConfirmWorkspace.tsx';
 import { Handoff } from './screens/charity/Handoff.tsx';
 import { VendorOrders } from './screens/vendor/VendorOrders.tsx';
+import { VendorShipping } from './screens/vendor/VendorShipping.tsx';
+import { VendorProfile } from './screens/vendor/VendorProfile.tsx';
 import { ProofWorkspace } from './screens/vendor/ProofWorkspace.tsx';
 import { randomUUID } from 'expo-crypto';
 import { COMPANION_APP_VERSION, createDevicePush } from './notifications/devicePush.ts';
@@ -72,7 +75,7 @@ const hardware = createHardwareSlot(expoSecureSlotStore, sha256Hex);
 type Route =
   | { at: 'signin' } | { at: 'settings' } | { at: 'delete-account' }
   | { at: 'charity-needs' } | { at: 'vendor-earnings' } | { at: 'charity-records' } | { at: 'donor-needs' } | { at: 'donor-gifts' } | { at: 'charity-queue' } | { at: 'charity-confirm'; item: QueueItem } | { at: 'charity-handoff'; item: QueueItem }
-  | { at: 'vendor-orders' } | { at: 'vendor-proof'; gift: VendorGift };
+  | { at: 'vendor-orders' } | { at: 'vendor-shipping' } | { at: 'vendor-profile' } | { at: 'vendor-proof'; gift: VendorGift };
 
 function CompanionApp() {
   const [fontsLoaded] = useFonts({ InstrumentSans_400Regular, InstrumentSans_500Medium, InstrumentSans_600SemiBold, InstrumentSans_700Bold });
@@ -86,7 +89,7 @@ function CompanionApp() {
   // A tapped push waits here until every sign-in step is done; focusId then picks the matching row once.
   const [pendingTap, setPendingTap] = useState<PendingIntent | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const api = useMemo(() => createApiClient({ config, fetchImpl, charityAccountFallback: true, getAccountToken: () => sessions.account()?.token ?? null, onAccountTokenRotated: (s) => { const cur = sessions.account(); return sessions.set('account', { ...(cur || {}), token: s.token, expiresAt: s.expiresAt || cur?.expiresAt || new Date(Date.now() + 30 * 60_000).toISOString() }); }, getPortalToken: () => sessions.portal()?.token ?? null, getRole: () => role }), [role]);
+  const api = useMemo(() => createApiClient({ config, fetchImpl, charityAccountFallback: true, signDeviceProof: deviceKey.signProof, onAccountSessionChecked: sessions.updateAccountExpiry, getAccountToken: () => sessions.account()?.token ?? null, onAccountTokenRotated: (s) => { const cur = sessions.account(); return sessions.set('account', { ...(cur || {}), token: s.token, expiresAt: s.expiresAt || cur?.expiresAt || new Date(Date.now() + 30 * 60_000).toISOString() }); }, getPortalToken: () => sessions.portal()?.token ?? null, getRole: () => role }), [role]);
   // Push (M3): register this phone only after a FULL sign-in; stop pushes before signing out. Never blocks either.
   const devicePush = useMemo(() => createDevicePush({
     api, source: nativePushTokenSource, appVersion: COMPANION_APP_VERSION, newUuid: randomUUID,
@@ -109,6 +112,7 @@ function CompanionApp() {
   const locked = lockState.phase === 'starting' || lockState.phase === 'locked';
 
   const persistProfile = async (next: RememberedProfile) => {
+    // Explicit role changes clear signing requests in selectRole. Signing in retains other accounts' hidden requests.
     setProfile(next);
     setRole(next.role);
     if (next.accountId) setAccountId(next.accountId);
@@ -124,6 +128,8 @@ function CompanionApp() {
 
   const selectRole = (nextRole: CompanionRole) => {
     if (nextRole === role) { setMenuOpen(false); return; }
+    const clearingXaman = clearAllXamanRequests();
+    void clearingXaman.catch(() => undefined);
     const next: RememberedProfile = {
       role: nextRole,
       contact: profile?.contact ?? null,
@@ -133,7 +139,7 @@ function CompanionApp() {
     if (sessions.account()) {
       // Sessions are scoped per role on the server; switch cleanly to sign-in for the new account type.
       lockVault();
-      void sessions.clear().finally(() => {
+      void Promise.allSettled([sessions.clear(), clearingXaman]).finally(() => {
         appLock.cleared();
         setServerIdentity(null);
         setAccountId(null);
@@ -143,7 +149,7 @@ function CompanionApp() {
       });
       return;
     }
-    void persistProfile(next);
+    void clearingXaman.catch(() => undefined).then(() => persistProfile(next));
     setRoute({ at: 'signin' });
     setMenuOpen(false);
   };
@@ -200,13 +206,15 @@ function CompanionApp() {
   const signOut = async () => {
     lockVault();
     setMenuOpen(false);
+    const clearingXaman = clearAllXamanRequests();
+    void clearingXaman.catch(() => undefined);
     try {
       if (sessions.account()) await devicePush.revokeOnSignOut().catch(() => undefined);
       await Promise.allSettled([sessions.account() ? api.logout() : null, sessions.portal() ? api.charityLogout() : null]);
     } finally {
       await sessions.clear();
       await clearRememberedProfile(profileStorage);
-      await Promise.all([deleteItem('vc.xamanPending'), deleteItem('vc.vendorAddress')]);
+      await Promise.all([deleteItem('vc.xamanPending'), deleteItem('vc.xamanCheckLater'), deleteItem('vc.vendorAddress')]);
       setPendingTap(null); setFocusId(null);
       setAccountId(null); setProfile(null); setServerIdentity(null); setRole('charity'); setRoute({ at: 'signin' });
       appLock.cleared();
@@ -218,10 +226,11 @@ function CompanionApp() {
     lockVault();
     setMenuOpen(false);
     if (accountId) await hardware.disable(accountId).catch(() => undefined);
+    await deviceKey.clear().catch(() => undefined);
     devicePush.forget();
     if (sessions.portal()) await api.charityLogout().catch(() => undefined);
     await sessions.clear();
-    await Promise.allSettled([deleteItem('vc.role'), deleteItem('vc.accountProfile'), deleteItem('vc.xamanPending'), deleteItem('vc.deviceInstallId'), deleteItem('vc.vendorAddress')]);
+    await Promise.allSettled([deleteItem('vc.role'), deleteItem('vc.accountProfile'), deleteItem('vc.xamanPending'), deleteItem('vc.xamanCheckLater'), deleteItem('vc.deviceInstallId'), deleteItem('vc.vendorAddress')]);
     setPendingTap(null); setFocusId(null);
     setAccountId(null); setProfile(null); setServerIdentity(null); setRole('charity'); setRoute({ at: 'signin' });
     appLock.cleared();
@@ -230,9 +239,10 @@ function CompanionApp() {
   const coldRestore = useRef(true);
   lockActions.current = {
     verify: async () => {
-      const token = sessions.account()?.token;
-      const sec = await api.getSession();
-      if (!token || sessions.account()?.token !== token) throw new ApiError(401, 'account_session_required');
+      const gen = sessions.accountGeneration();
+      if (!sessions.account()) throw new ApiError(401, 'account_session_required');
+      const sec = await api.refreshSession();
+      if (!sessions.account() || sessions.accountGeneration() !== gen) throw new ApiError(401, 'account_session_required');
       handleIdentity(sec);
       const donorReady = sec.account?.role === 'donor' && sec.session?.passcodeOk === true && (sec.secondFactor?.enabled !== true || sec.session?.secondFactorOk === true);
       const full = donorReady || (sec.session?.passcodeOk === true && sec.session?.secondFactorOk === true && nextStep(sec) === 'done');
@@ -243,7 +253,7 @@ function CompanionApp() {
     expired: async () => {
       lockVault();
       setMenuOpen(false);
-      await sessions.clear();
+      await sessions.clear({ keepXaman: true });
       setServerIdentity(null); setAccountId(null);
       setPendingTap(null); setFocusId(null);
       setRoute({ at: 'signin' });
@@ -319,7 +329,7 @@ function CompanionApp() {
         screen = signedIn && role === 'charity' ? <CharityRecords api={api} onMenu={openMenu} /> : null;
         break;
       case 'vendor-earnings':
-        screen = signedIn && role === 'vendor' ? <VendorEarnings api={api} onMenu={openMenu} /> : null;
+        screen = signedIn && role === 'vendor' ? <VendorEarnings api={api} onMenu={openMenu} onTab={(t) => setRoute({ at: t })} /> : null;
         break;
       case 'charity-queue':
         screen = <CharityQueue api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onOpen={(item) => setRoute({ at: 'charity-confirm', item })} onHandoff={(item) => setRoute({ at: 'charity-handoff', item })} onMenu={openMenu} />;
@@ -331,7 +341,13 @@ function CompanionApp() {
         screen = <Handoff api={api} item={route.item} onDone={() => setRoute({ at: 'charity-queue' })} />;
         break;
       case 'vendor-orders':
-        screen = <VendorOrders api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onProof={(gift) => setRoute({ at: 'vendor-proof', gift })} onMenu={openMenu} />;
+        screen = <VendorOrders api={api} focusId={focusId} onFocusHandled={() => setFocusId(null)} onProof={(gift) => setRoute({ at: 'vendor-proof', gift })} onMenu={openMenu} onTab={(t) => setRoute({ at: t })} />;
+        break;
+      case 'vendor-shipping':
+        screen = signedIn && role === 'vendor' ? <VendorShipping api={api} onMenu={openMenu} onTab={(t) => setRoute({ at: t })} /> : null;
+        break;
+      case 'vendor-profile':
+        screen = signedIn && role === 'vendor' ? <VendorProfile api={api} onMenu={openMenu} onTab={(t) => setRoute({ at: t })} /> : null;
         break;
       case 'vendor-proof':
         screen = <ProofWorkspace api={api} gift={route.gift} onBack={() => setRoute({ at: 'vendor-orders' })} onSent={() => setRoute({ at: 'vendor-orders' })} />;
@@ -344,7 +360,7 @@ function CompanionApp() {
     <SafeAreaView style={[st.root, (!fontsLoaded || !boot?.ok || route.at === 'signin' || locked || appLock.isBlocked()) && st.entryRoot]} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <AppLockedContext.Provider value={locked}>
-        <SignerProvider api={api} accountId={accountId} hardware={bioOk ? hardware : null}>
+        <SignerProvider api={api} accountId={accountId} role={role} identityReady={!!boot} isAuthenticated={() => !!sessions.account()} recoverSession={{ isAuthenticated: () => !!sessions.account(), onSignInRequired: () => { void lockActions.current?.expired(); } }} hardware={bioOk ? hardware : null}>
           {/* Keep the same container while locked so an open workspace retains photos, files, and location. */}
           <View
             style={st.root}

@@ -14,6 +14,18 @@ export function assertSafeXamanSignUrl(url: unknown): string {
   return url;
 }
 
+/**
+ * Convert an allowlisted https://xumm.app|xaman.app/sign/<uuid> URL into Xaman's native
+ * app deeplink (xumm://xumm.app/sign/<uuid>) so Android/iOS opens Xaman directly without
+ * bouncing through a browser tab. Always validates against the allowlist before and after.
+ */
+export function toNativeXamanSignUrl(url: unknown): string {
+  const safe = assertSafeXamanSignUrl(url);
+  if (XAMAN_SCHEME.test(safe)) return safe;
+  const uuid = safe.slice(safe.lastIndexOf('/') + 1);
+  return assertSafeXamanSignUrl('xumm://xumm.app/sign/' + uuid);
+}
+
 /** The 6 return kinds the server may put in verichar://xaman/return (or veripro://xaman/return for the VeriPro app) (backend/src/mobileReturn.js; 'link' = deferred account link, M2). */
 export const RETURN_KINDS = ['portal', 'account', 'proof', 'decision', 'key', 'link', 'gift'] as const;
 export type XamanKind = (typeof RETURN_KINDS)[number];

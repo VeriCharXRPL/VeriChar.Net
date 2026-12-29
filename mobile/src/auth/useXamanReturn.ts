@@ -8,7 +8,7 @@
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import * as Linking from 'expo-linking';
-import { POLL_MS, POLL_WINDOW_MS, type Outcome, type XamanSession } from './xamanSession.ts';
+import { POLL_BACKOFF_MS, POLL_WINDOW_MS, isTerminalXamanOutcome, type Outcome, type XamanSession } from './xamanSession.ts';
 
 export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) => void, enabled: boolean, locked = false): void {
   const cb = useRef(onOutcome);
@@ -22,10 +22,34 @@ export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) =>
   useEffect(() => {
     if (!enabled) return undefined;
     let disposed = false;
-    let poll: ReturnType<typeof setInterval> | undefined;
+    let poll: ReturnType<typeof setTimeout> | undefined;
+    let pollStep = 0;
     let stopAt = 0;
     let deferred: { reason: string; url?: string } | null = null;
-    const stopPoll = () => { if (poll) clearInterval(poll); poll = undefined; };
+    const stopPoll = () => { if (poll) clearTimeout(poll); poll = undefined; pollStep = 0; };
+    const schedulePoll = () => {
+      if (disposed || poll || Date.now() >= stopAt) return;
+      const delay = POLL_BACKOFF_MS[Math.min(pollStep, POLL_BACKOFF_MS.length - 1)]!;
+      pollStep += 1;
+      poll = setTimeout(() => {
+        poll = undefined;
+        if (disposed) return;
+        if (isLocked.current) { stopPoll(); deferred = deferred ?? { reason: 'appstate' }; return; }
+        if (Date.now() > stopAt) return stopPoll();
+        void session.resolvePending('poll').then((p) => {
+          if (disposed) return;
+          if (isLocked.current) {
+            stopPoll();
+            if (isTerminalXamanOutcome(p)) finished = p;
+            else deferred = deferred ?? { reason: 'appstate' };
+            return;
+          }
+          if (p.state !== 'none') cb.current(p);
+          if (p.state === 'pending' && Date.now() < stopAt) schedulePoll();
+          else stopPoll();
+        });
+      }, delay);
+    };
     const handle = async (reason: string, url?: string) => {
       if (disposed) return;
       if (isLocked.current) {
@@ -36,31 +60,17 @@ export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) =>
       const o = await session.resolvePending(reason, url);
       if (disposed || o.state === 'none') return;
       if (isLocked.current) {
-        if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') {
+        if (isTerminalXamanOutcome(o)) {
           // The request finished as the app locked. Deliver its result only after unlocking.
           finished = o;
         } else deferred = { reason: 'appstate' };
         return;
       }
       cb.current(o);
-      if (o.state === 'pending' && !poll) {
+      if (o.state === 'pending') {
         stopAt = Date.now() + POLL_WINDOW_MS;
-        poll = setInterval(() => {
-          if (isLocked.current) { stopPoll(); deferred = deferred ?? { reason: 'appstate' }; return; }
-          if (Date.now() > stopAt) return stopPoll();
-          void session.resolvePending('poll').then((p) => {
-            if (disposed) return;
-            if (isLocked.current) {
-              stopPoll();
-              if (p.state === 'done' || p.state === 'rejected' || p.state === 'expired') finished = p;
-              else deferred = deferred ?? { reason: 'appstate' };
-              return;
-            }
-            if (p.state !== 'pending') stopPoll();
-            if (p.state !== 'none') cb.current(p);
-          });
-        }, POLL_MS);
-      } else if (o.state !== 'pending') stopPoll();
+        if (!poll) schedulePoll();
+      } else stopPoll();
     };
     let finished: Outcome | null = null;
     resume.current = () => {
@@ -68,9 +78,26 @@ export function useXamanReturn(session: XamanSession, onOutcome: (o: Outcome) =>
       if (finished) { const f = finished; finished = null; deferred = null; cb.current(f); return; }
       if (deferred) { const d = deferred; deferred = null; void handle(d.reason, d.url); }
     };
+    const checkLater = () => {
+      if (disposed || isLocked.current) return;
+      void session.checkLater?.().catch(() => undefined);
+    };
+    const previousResume = resume.current;
+    let laterLocked = false;
+    const requestLater = () => {
+      if (isLocked.current) { laterLocked = true; return; }
+      checkLater();
+    };
+    resume.current = () => {
+      previousResume?.();
+      if (!isLocked.current && laterLocked) { laterLocked = false; checkLater(); }
+    };
+    requestLater();
     void Linking.getInitialURL().then((u) => (u ? handle('link', u) : handle('boot')));
     const linkSub = Linking.addEventListener('url', (e) => { void handle('link', e.url); });
-    const appSub = AppState.addEventListener('change', (s) => { if (s === 'active') void handle('appstate'); });
+    const appSub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') { void handle('appstate'); requestLater(); }
+    });
     return () => { disposed = true; stopPoll(); resume.current = null; linkSub.remove(); appSub.remove(); };
   }, [session, enabled]);
 }

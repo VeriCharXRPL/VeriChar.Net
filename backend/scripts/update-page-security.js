@@ -88,6 +88,7 @@ const SRI_SOURCES = {
   '/assets/verichar-pq.js': 'backend/src/vendor/verichar-pq.js',
   '/assets/verichar-key-vault.js': 'backend/src/keyVault.js',
   '/assets/verichar-account.js': 'assets/verichar-account.js',
+  '/assets/verichar-xaman-watch.js': 'assets/verichar-xaman-watch.js',
   '/assets/qrcode-generator-1.4.4.js': 'assets/qrcode-generator-1.4.4.js',
 };
 

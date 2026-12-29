@@ -4275,8 +4275,9 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 })();
 </script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
-<script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
+<script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
+<script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
 <script id="vc-fund">
 (function () {
   'use strict';
@@ -4624,18 +4625,15 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     grantVisHandler = function () { if (!document.hidden && grant && grant.id === g.id) finishGrant(g, 2); };
     document.addEventListener('visibilitychange', grantVisHandler);
     var url = g.xaman && g.xaman.websocketUrl;
-    if (!url || !/^wss:\/\/xumm\.app\//.test(url) || typeof WebSocket === 'undefined') return;
-    var s;
-    try { s = new WebSocket(url); } catch (e) { return; }
-    ws = s;
-    s.onmessage = function (ev) {
-      var m = null;
-      try { m = JSON.parse(ev.data); } catch (e) { return; }
-      if (!m || typeof m !== 'object') return;
-      // Xaman expiry is open/scan before, not resolve before. Ask the server, and keep the socket open for a later signature.
-      if (m.expired === true) finishGrant(g, 2);
-      if (typeof m.signed === 'boolean') { s.close(); finishGrant(g, 6); }
-    };
+    ws = window.VeriCharXamanWatch(url, {
+      active: function () { return Boolean(grant && grant.id === g.id && !$('#fundSign').hidden); },
+      poll: function () { return finishGrant(g, 1); },
+      message: function (m, w) {
+        // Xaman expiry is open/scan before, not resolve before. Ask the server, and keep the socket open for a later signature.
+        if (m.expired === true) finishGrant(g, 2);
+        if (typeof m.signed === 'boolean') { w.close(); finishGrant(g, 6); }
+      },
+    });
   }
 
   var finishing = false;

@@ -105,6 +105,7 @@ function keyFromRow(r) {
     attestation: r.attestation,
     keyProtection: r.key_protection,
     signedBlob: r.signed_blob || null,
+    ...(r.xaman_payload_uuid ? { payloadUuid: String(r.xaman_payload_uuid).toLowerCase() } : {}),
     ...(r.ml_kem_public_key ? { mlKemPublicKey: r.ml_kem_public_key } : {}),
     registeredAt: iso(r.registered_at),
   };
@@ -311,13 +312,15 @@ function createPgDonorStore({ pool } = {}) {
           return sameKey(key, record) ? { key, existing: true } : { conflict: 'release_key_already_registered' };
         }
         if (rows.some((r) => r.key_id === record.keyId)) return { conflict: 'release_key_reused' };
+        const hasPayload = Boolean(record.payloadUuid);
         const inserted = await client.query(
           `INSERT INTO need_release_keys (need_id, role, key_id, public_key_jwk, signer_address, signer_public_key, signature,
-             attestation, key_protection, registered_at, signed_blob, ml_kem_public_key)
-           VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+             attestation, key_protection, registered_at, signed_blob, ml_kem_public_key${hasPayload ? ', xaman_payload_uuid' : ''})
+           VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12${hasPayload ? ', $13' : ''}) RETURNING *`,
           [record.needId, record.role, record.keyId, JSON.stringify(record.publicKeyJwk), record.signerAddress,
             record.signerPublicKey || null, record.signature || null, record.attestation || 'wallet_signature',
-            record.keyProtection || 'software', iso(nowMs), record.signedBlob || null, record.mlKemPublicKey || null]
+            record.keyProtection || 'software', iso(nowMs), record.signedBlob || null, record.mlKemPublicKey || null,
+            ...(hasPayload ? [record.payloadUuid] : [])]
         );
         return { key: keyFromRow(inserted.rows[0]), existing: false };
       });
