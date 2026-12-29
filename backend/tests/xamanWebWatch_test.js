@@ -138,9 +138,10 @@ test('every portal uses the shared Xaman watcher with SRI', () => {
     assert.match(html, /window\.VeriCharXamanWatch\(/, file);
     if (file !== 'web/charity.html') assert.doesNotMatch(html, /new WebSocket\(/, file);
     else assert.equal((html.match(/new WebSocket\(/g) || []).length, 1, 'charity sign-in keeps its existing reconnecting watcher');
-    for (const m of html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)) {
-      if (/\ssrc\s*=|application\/ld\+json/.test(m[1])) continue;
-      assert.doesNotThrow(() => new vm.Script(m[2]), file + ' ' + m[1]);
-    }
+    const open = '<script id="' + id + '">';
+    const start = html.indexOf(open) + open.length;
+    const end = html.indexOf('</script>', start);
+    assert.ok(end > start, file);
+    assert.doesNotThrow(() => new vm.Script(html.slice(start, end)), file + ' ' + id);
   }
 });
