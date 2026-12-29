@@ -158,6 +158,24 @@ describe('escrow must fund the need exactly', () => {
     assert.equal(d.escrowMismatch(facts({ createdAt: null }), need, o), 'escrow_created_time_unknown');
   });
 
+  it('rejects an escrow whose CancelAfter has passed or is now, and accepts one with 20 seconds left', () => {
+    const o = { nowMs: NOW };
+    const nowR = xrpl.unixTimeToRippleTime(NOW);
+    assert.equal(d.escrowMismatch(facts({ cancelAfter: nowR - 3600 }), need, o), 'escrow_cancel_after_passed');
+    assert.equal(d.escrowMismatch(facts({ cancelAfter: nowR }), need, o), 'escrow_cancel_after_passed');
+    assert.equal(d.escrowMismatch(facts({ cancelAfter: nowR + 20 }), need, o), null);
+    assert.equal(d.escrowMismatch(facts(), need, { nowMs: NaN }), 'escrow_cancel_after_passed');
+    assert.equal(d.escrowMismatch(facts(), need, { nowMs: Infinity }), 'escrow_cancel_after_passed');
+  });
+
+  it('accepts only canonical uppercase escrow conditions', () => {
+    const o = { nowMs: NOW };
+    const upper = 'A0258020' + 'ABCDEF01'.repeat(8) + '810120';
+    assert.equal(d.escrowMismatch(facts({ condition: upper }), need, o), null);
+    assert.equal(d.escrowMismatch(facts({ condition: upper.toLowerCase() }), need, o), 'escrow_invalid_condition');
+    assert.equal(d.escrowMismatch(facts({ condition: 'A0258020' + 'a' + upper.slice(9) }), need, o), 'escrow_invalid_condition');
+  });
+
   it('legacy fallback only for a backfilled need and an escrow locked before its tag existed', () => {
     const o = { nowMs: NOW };
     const tagAt = new Date(NOW + 3600_000).toISOString(); // migration 008 ran after the escrow

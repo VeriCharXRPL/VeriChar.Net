@@ -199,12 +199,66 @@ test('W-2: web/review.html never writes reviewer token to sessionStorage or loca
 });
 
 // ---- W-3: Xaman requestSecrets moved out of localStorage ----
-test('W-3: web/charity.html and web/vendor.html never store Xaman secrets in localStorage', () => {
+test('W-3: web/charity.html and web/vendor.html never store Xaman secrets in localStorage or vendor sessionStorage', async () => {
   const charityHtml = fs.readFileSync(path.join(REPO_ROOT, 'web/charity.html'), 'utf8');
   const vendorHtml = fs.readFileSync(path.join(REPO_ROOT, 'web/vendor.html'), 'utf8');
   assert.doesNotMatch(charityHtml, /localStorage\.setItem\(\s*(XAMAN_KEY|DECISION_KEY|CKEY_SIGN)/);
   assert.doesNotMatch(vendorHtml, /localStorage\.setItem\(\s*(KEY_SIGN|SIGN_KEY)/);
+  // W-3: execute the real vendor page code and inspect what reaches sessionStorage.
+  const storage = new Map();
+  const sessionStorage = {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: (k) => storage.delete(k),
+  };
+  const localStorage = { removeItem() {} };
+  const saveStart = vendorHtml.indexOf('    const { requestSecret: _proofSecret, ...storedP } = p;');
+  const saveEnd = vendorHtml.indexOf('    showSign(p);', saveStart);
+  assert.ok(saveStart > 0 && saveEnd > saveStart);
+  const readLine = vendorHtml.split('\n').find((line) => line.includes('const readSign ='));
+  assert.ok(readLine);
+  const secret = 'd'.repeat(64);
+  const proof = { needId: 'need', requestId: 'request', requestSecret: secret, expiresAt: new Date(Date.now() + 60000).toISOString() };
+  const page = new Function('p', 'sessionStorage', 'localStorage', 'SIGN_KEY',
+    vendorHtml.slice(saveStart, saveEnd) + readLine + '; return { readSign };')(proof, sessionStorage, localStorage, 'proof');
+  const saved = JSON.parse(sessionStorage.getItem('proof'));
+  assert.equal(Object.hasOwn(saved, 'requestSecret'), false);
+  assert.equal(saved.requestId, 'request');
+  assert.ok(!sessionStorage.getItem('proof').includes(secret));
+  assert.equal(proof.requestSecret, secret, 'the in-memory proof is unchanged');
+
+  // A value saved by an older version of the page loses its secret when it is read.
+  sessionStorage.setItem('proof', JSON.stringify(proof));
+  assert.equal(Object.hasOwn(page.readSign(), 'requestSecret'), false);
+  assert.ok(!sessionStorage.getItem('proof').includes(secret));
+
+  const writes = vendorHtml.split('\n').filter((line) => line.includes('sessionStorage.setItem(SIGN_KEY'));
+  assert.equal(writes.length, 3);
+  assert.ok(writes.includes('    sessionStorage.setItem(SIGN_KEY, JSON.stringify(storedP));'));
+  assert.ok(writes.includes('        try { sessionStorage.setItem(SIGN_KEY, JSON.stringify(p)); } catch (e) { /* ignore */ }'));
+  assert.ok(writes.includes(readLine));
+  assert.ok(readLine.indexOf('delete p.requestSecret') < readLine.indexOf('return p;'));
+
+  const finishStart = vendorHtml.indexOf('  let finishingProof = false;');
+  const finishEnd = vendorHtml.indexOf('  // ---------- hub shell:', finishStart);
+  assert.ok(finishStart > 0 && finishEnd > finishStart);
+  // Finish from the stored proof uses the HttpOnly cookie; cancelled and expired requests stop.
+  for (const [status, error] of [[409, 'signature_declined'], [409, 'signature_expired'], [410, 'signature_request_expired'], [409, 'signature_request_used']]) {
+    sessionStorage.setItem('proof', JSON.stringify(saved));
+    const calls = [];
+    const messages = [];
+    const finish = new Function('api', 'readSign', '$', 'showMsg', 'ERRORS', 'errorText', 'sessionStorage', 'SIGN_KEY',
+      vendorHtml.slice(finishStart, finishEnd) + '; return finish;')(
+      async (url, opts) => { calls.push({ url, opts }); return { ok: false, status, body: { error } }; },
+      page.readSign, () => null, (el, kind, text) => messages.push(text), {}, (body) => body.error, sessionStorage, 'proof');
+    await finish(false, { auto: true, attempts: 4 });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].opts.body, {});
+    assert.deepEqual(messages, [error]);
+    assert.equal(sessionStorage.getItem('proof'), null);
+  }
 });
+
 
 // ---- donate.html explorerHref fails closed ----
 test('donate.html: explorerHref fails closed to empty string on non-XRPL or javascript: URLs', () => {

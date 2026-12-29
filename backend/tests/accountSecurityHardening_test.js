@@ -290,4 +290,42 @@ describe('Account security hardening regressions (C-3, C-4, B-2, B-4, B-5)', () 
       androidOrigins: ['android:apk-key-hash:not-valid!'],
     }), /webauthn_misconfigured/);
   });
+
+  it('B-5: the preview Android passkey origin is accepted only on Testnet and never on Mainnet', () => {
+    const { webauthnConfigFromEnv } = require('../src/api');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const preview = 'android:apk-key-hash:GyyYjfDmFtHU8ZH8CXQnu-DAA5xyJnKoLXPN5HXssvw';
+    const vars = { WEBAUTHN_RP_ID: 'verichar.net', WEBAUTHN_ORIGINS: 'https://verichar.net', WEBAUTHN_ANDROID_ORIGINS: preview };
+    const blueprint = fs.readFileSync(path.join(__dirname, '..', '..', 'render.yaml'), 'utf8');
+    const lines = blueprint.split(String.fromCharCode(10)).map((line) => line.trim());
+    assert.ok(lines.some((line, i) => line === '- key: NETWORK' && lines[i + 1] === 'value: testnet'));
+
+    const testnet = webauthnConfigFromEnv({ ...vars, NETWORK: 'testnet' });
+    assert.deepEqual(testnet.androidOrigins, [preview]);
+    for (const network of ['mainnet', undefined, '', 'Mainnet', 'devnet']) {
+      const cfg = webauthnConfigFromEnv({ ...vars, ...(network === undefined ? {} : { NETWORK: network }), MAINNET_ENABLED: 'true' });
+      assert.deepEqual(cfg.androidOrigins, [], String(network));
+    }
+
+    const challenge = Buffer.alloc(32, 7);
+    const check = (cfg, origin = preview) => wa.checkClientData(
+      Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: challenge.toString('base64url'), origin })).toString('base64url'),
+      { type: 'webauthn.get', challengeHash: wa.sha256(challenge), config: wa.normalizeConfig(cfg) },
+    );
+    const saved = process.env.NETWORK;
+    try {
+      process.env.NETWORK = 'testnet';
+      assert.doesNotThrow(() => check(testnet));
+      process.env.NETWORK = 'mainnet';
+      assert.throws(() => check(webauthnConfigFromEnv({ ...vars, NETWORK: 'mainnet' })), /origin_mismatch/);
+      // Even a config that still lists the preview origin is refused on Mainnet.
+      assert.throws(() => check({ rpId: 'verichar.net', origins: ['https://verichar.net'], androidOrigins: [preview] }), /origin_mismatch/);
+      assert.doesNotThrow(() => check(testnet, 'https://verichar.net'));
+      delete process.env.NETWORK;
+      assert.throws(() => check(testnet), /origin_mismatch/);
+    } finally {
+      if (saved === undefined) delete process.env.NETWORK; else process.env.NETWORK = saved;
+    }
+  });
 });

@@ -131,6 +131,7 @@ export function outcomeCopy(o: Outcome): string {
     case 'error':
       if (o.code === 'wrong_network') return 'Xaman is set to a different network. Switch to Testnet in Xaman and try again.';
       if (o.code === 'wrong_wallet' || o.code === 'grant_wrong_owner' || o.code === 'donor_account_mismatch') return 'Please approve in Xaman using the account linked to this order.';
+      if (o.code === 'escrow_cancel_after_passed') return 'The refund window is already open, so this gift can no longer be paid out.';
       if (o.code === 'escrow_tx_failed') return 'That gift did not go through. Check your balance and try again.';
       return 'Something went wrong. Nothing was sent. Try again.';
     default: return 'Something went wrong. Nothing was sent. Try again.';

@@ -83,6 +83,7 @@ const COPY: Record<string, string> = {
   vault_locked: 'Unlock first, then try again.',
   ledger_busy: 'Busy right now. Try again in a minute.',
   testnet_unavailable: 'Testnet is not answering right now. Try again in a minute.',
+  escrow_cancel_after_passed: 'The refund window is already open, so this gift can no longer be paid out.',
   delivery_unavailable: 'VeriChar is not answering right now. Try again in a minute.',
   network: "You're offline. Nothing was sent.",
   delete_confirmation_required: 'Type DELETE to confirm.',

@@ -327,7 +327,10 @@ function createEnterpriseGrantRoutes({
         ? { shippingTier: reqRecord.shippingTier, shippingCutoffSeconds: reqRecord.shippingCutoffSeconds }
         : shippingSnapshotOf(loaded.need),
     });
-    if (linked.status !== 201) return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
+    if (linked.status !== 201) {
+      if (linked.body && linked.body.error === 'escrow_cancel_after_passed') await releaseIfSupported(reqRecord.id);
+      return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
+    }
     await donorStore.markLinked(reqRecord.id, { escrowId: linked.escrow.id, createTxHash: linked.escrow.createTxHash, donorAccount: created.owner }, now());
     return sendJson(response, 201, {
       network,

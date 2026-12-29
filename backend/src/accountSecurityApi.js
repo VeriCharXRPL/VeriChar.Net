@@ -107,6 +107,7 @@ const { canonicalize } = require('./releaseKit');
 const { createSlidingWindow } = require('./securityHeaders');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
 const wa = require('./webauthn');
+const resumeCookies = require('./xamanResumeCookie');
 
 const SESSION_TTL_MS = 30 * 60_000;
 const STEP_UP_TTL_MS = 5 * 60_000;
@@ -210,12 +211,8 @@ function createAccountSecurityRoutes({
   const HOST_SESSION_COOKIE_NAME = '__Host-vc_account_session';
   const DEV_SESSION_COOKIE_NAME = 'vc_account_session';
   // Short-lived HttpOnly resume cookies for a Xaman wallet sign-in / reset started on the web.
-  // They hold the challenge id and its one-time request secret, so the browser can finish the
+  // They hold the challenge id and an HMAC proof, so the browser can finish the
   // sign-in after Android Chrome reloads /account (or opens it in a new tab) on return from Xaman.
-  // The secret never goes into localStorage or the return URL. Same __Host- rule as the session.
-  const HOST_XAMAN_COOKIE = { signin: '__Host-vc_xaman_signin', reset: '__Host-vc_xaman_reset' };
-  const DEV_XAMAN_COOKIE = { signin: 'vc_xaman_signin', reset: 'vc_xaman_reset' };
-  const XAMAN_RESUME_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([0-9a-f]{64})$/;
   const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
   function isSecureRequest(request) {
@@ -246,35 +243,16 @@ function createAccountSecurityRoutes({
     if (secure) parts.push('Secure');
     appendSetCookie(response, parts.join('; '));
   }
-  function setXamanResumeCookie(request, response, purpose, challengeId, secret, expiresAtMs) {
-    const secure = isSecureRequest(request);
-    const name = (secure ? HOST_XAMAN_COOKIE : DEV_XAMAN_COOKIE)[purpose];
-    const maxAge = Math.max(1, Math.ceil((expiresAtMs - now()) / 1000));
-    const parts = [name + '=' + challengeId.toLowerCase() + '.' + secret, 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=' + maxAge];
-    if (secure) parts.push('Secure');
-    appendSetCookie(response, parts.join('; '));
+  const ACCOUNT_RESUME_KIND = { signin: 'accountSignIn', reset: 'accountReset' };
+  function setXamanResumeCookie(request, response, purpose, challengeId, secretHash, expiresAtMs) {
+    resumeCookies.setXamanResumeCookie(request, response, ACCOUNT_RESUME_KIND[purpose], challengeId, secretHash, expiresAtMs, { secure: isSecureRequest(request), nowMs: now() });
   }
-  function clearXamanResumeCookie(request, response, purpose) {
-    // Only when this browser sent the cookie, so ordinary finishes keep their previous headers.
-    const sent = String((request && request.headers && request.headers.cookie) || '');
-    if (!/(^|;\s*)(__Host-)?vc_xaman_(signin|reset)=/.test(sent)) return;
-    const secure = isSecureRequest(request);
-    const clearOne = (name, withSecure) => appendSetCookie(response, [name + '=', 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=0'].concat(withSecure ? ['Secure'] : []).join('; '));
-    if (secure) clearOne(HOST_XAMAN_COOKIE[purpose], true);
-    else { clearOne(DEV_XAMAN_COOKIE[purpose], false); clearOne(HOST_XAMAN_COOKIE[purpose], true); }
+  function clearXamanResumeCookie(request, response, purpose, challengeId) {
+    resumeCookies.clearXamanResumeCookie(request, response, ACCOUNT_RESUME_KIND[purpose], challengeId);
   }
-  /** The request secret from the resume cookie, only when the cookie names this exact challenge. */
-  function readXamanResumeCookie(request, purpose, challengeId) {
-    if (!HOST_XAMAN_COOKIE[purpose] || typeof challengeId !== 'string') return null;
-    const raw = String((request && request.headers && request.headers.cookie) || '');
-    const accepted = isSecureRequest(request) ? [HOST_XAMAN_COOKIE[purpose]] : [DEV_XAMAN_COOKIE[purpose], HOST_XAMAN_COOKIE[purpose]];
-    for (const part of raw.split(';')) {
-      const idx = part.indexOf('=');
-      if (idx < 0 || !accepted.includes(part.slice(0, idx).trim())) continue;
-      const m = XAMAN_RESUME_RE.exec(part.slice(idx + 1).trim());
-      if (m && m[1] === challengeId.toLowerCase()) return m[2];
-    }
-    return null;
+  function verifyAccountResumeCookie(request, purpose, challengeId, secretHash) {
+    if (!Object.hasOwn(ACCOUNT_RESUME_KIND, purpose)) return false;
+    return resumeCookies.verifyXamanResumeCookie(request, ACCOUNT_RESUME_KIND[purpose], challengeId, secretHash, { secure: isSecureRequest(request) });
   }
 
   function clearSessionCookie(request, response) {
@@ -571,14 +549,14 @@ function createAccountSecurityRoutes({
     const secret = randomBytes(32).toString('hex');
     rec.payloadUuid = String(created.uuid || '').toLowerCase();
     rec.secretHash = createHash('sha256').update(secret).digest();
-    if (resume && !wantsMobile(body) && !wantsVeriProMobile(body)) setXamanResumeCookie(request, response, resume.purpose, resume.id, secret, rec.expiresAtMs);
+    if (resume && !wantsMobile(body) && !wantsVeriProMobile(body)) setXamanResumeCookie(request, response, resume.purpose, resume.id, rec.secretHash, rec.expiresAtMs);
     Object.assign(out, { requestSecret: secret, xaman: { signUrl: created.signUrl, qrUrl: created.qrUrl, websocketUrl: created.websocketUrl } });
     return true;
   }
 
   /** Check the wallet signature over a challenge. Returns true, or false after answering. */
   async function walletSigned(body, rec, response, request, purpose) {
-    let resumeSecret;
+    let resumedByCookie = false;
     if (body.requestSecret === undefined && body.publicKey === undefined && body.signature === undefined && rec.payloadUuid) {
       // Came back from Xaman after the page lost its in-memory state: no request secret was sent.
       if (purpose === 'link') {
@@ -595,16 +573,18 @@ function createAccountSecurityRoutes({
         if (!blob.valid) { err(response, 'signin_statement_invalid', 400, { reason: blob.reason }); return false; }
         return true;
       }
-      // Sign-in / reset: the secret must come from the HttpOnly resume cookie set when this
+      // Sign-in / reset: the proof must come from the HttpOnly resume cookie set when this
       // challenge started in this browser. Knowing the challenge id alone is never enough.
-      resumeSecret = readXamanResumeCookie(request, purpose, body.challengeId);
-      if (!resumeSecret) { err(response, 'invalid_request'); return false; }
+      resumedByCookie = verifyAccountResumeCookie(request, purpose, body.challengeId, rec.secretHash);
+      if (!resumedByCookie) { err(response, 'invalid_request'); return false; }
     }
-    if (body.requestSecret !== undefined || resumeSecret) {
-      const requestSecret = resumeSecret || body.requestSecret;
+    if (body.requestSecret !== undefined || resumedByCookie) {
+      const requestSecret = body.requestSecret;
       if (!rec.payloadUuid || !xamanClient) { err(response, 'invalid_request'); return false; }
-      const given = typeof requestSecret === 'string' && /^[0-9a-f]{64}$/.test(requestSecret) ? createHash('sha256').update(requestSecret).digest() : null;
-      if (!given || !timingSafeEqual(given, rec.secretHash)) { err(response, 'invalid_request_secret', 403); return false; }
+      if (!resumedByCookie) {
+        const given = typeof requestSecret === 'string' && /^[0-9a-f]{64}$/.test(requestSecret) ? createHash('sha256').update(requestSecret).digest() : null;
+        if (!given || !timingSafeEqual(given, rec.secretHash)) { err(response, 'invalid_request_secret', 403); return false; }
+      }
       let payload;
       try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { err(response, 'xaman_unavailable', 503); return false; }
       const result = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
@@ -682,7 +662,7 @@ function createAccountSecurityRoutes({
     if (!rec) return err(response, 'challenge_expired', 410);
     if (!(await walletSigned(body, rec, response, request, 'signin'))) return;
     if (!(await consumeChallenge(body.challengeId, 'signin'))) return err(response, 'challenge_expired', 410); // single use, even under concurrency
-    clearXamanResumeCookie(request, response, 'signin');
+    clearXamanResumeCookie(request, response, 'signin', body.challengeId);
     const nowMs = now();
     const account = await store.createAccount({ id: randomUUID(), role: rec.statement.role, address: rec.statement.address }, nowMs);
     return sendJson(response, 201, { ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
@@ -963,7 +943,7 @@ function createAccountSecurityRoutes({
     if (!rec) return err(response, 'challenge_expired', 410);
     if (!(await walletSigned(body, rec, response, request, 'reset'))) return;
     if (!(await consumeChallenge(body.challengeId, 'reset'))) return err(response, 'challenge_expired', 410);
-    clearXamanResumeCookie(request, response, 'reset');
+    clearXamanResumeCookie(request, response, 'reset', body.challengeId);
     const nowMs = now();
     const existing = await store.getAccount(rec.statement.role, rec.statement.address);
     const account = existing

@@ -59,7 +59,7 @@ function deliveryStartTooClose(cancelAfter, nowMs) {
 // when remaining time before CancelAfter is at or below 72 hours, so transit + confirmation
 // cannot race EscrowCancel.
 const SHIPMENT_CUTOFF_BUFFER_SECONDS = 72 * 60 * 60;
-const CONDITION_RE = /^A0258020[0-9A-F]{64}810120$/i;
+const CONDITION_RE = /^A0258020[0-9A-F]{64}810120$/;
 const CROCKFORD_BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const VISUAL_CODE_LENGTH = 6;
 
@@ -171,7 +171,7 @@ function legacyPreTagEligible(facts, need) {
  * @param {{ legacyAmbiguous?: boolean }} [opts] another need shares this vendor and amount
  * @returns {{ reason: string|null, method: 'destination_tag'|'legacy_pre_tag'|null }}
  */
-function matchEscrow(facts, need, { legacyAmbiguous = false } = {}) {
+function matchEscrow(facts, need, { legacyAmbiguous = false, nowMs = Date.now() } = {}) {
   const no = (reason) => ({ reason, method: null });
   if (!facts) return no('escrow_not_found');
   if (typeof facts.amount !== 'string') return no('escrow_not_xrp');
@@ -192,9 +192,9 @@ function matchEscrow(facts, need, { legacyAmbiguous = false } = {}) {
   if (typeof facts.condition !== 'string' || !CONDITION_RE.test(facts.condition)) return no('escrow_invalid_condition');
   if (facts.finishAfter != null) return no('escrow_has_finish_after');
   if (!Number.isInteger(facts.cancelAfter)) return no('escrow_missing_cancel_after');
-  // The 15-minute start buffer is enforced when a vendor starts a new proof (deliveryApi),
-  // not when the gift is linked, so a gift with a short refund window can still be linked
-  // and its refund recorded after CancelAfter.
+  // An escrow whose CancelAfter has passed cannot take the need's slot. Shorter refund
+  // windows can still be linked; the 15-minute start buffer applies when a vendor starts a proof.
+  if (!Number.isFinite(nowMs) || facts.cancelAfter <= xrpl.unixTimeToRippleTime(nowMs)) return no('escrow_cancel_after_passed');
   if (facts.owner === need.vendorAddress) return no('escrow_owner_is_vendor');
   const latest = xrpl.unixTimeToRippleTime(Date.parse(need.listingExpiresAt)) + need.cancelAfterDays * 86400;
   if (facts.cancelAfter > latest) return no('escrow_cancel_after_beyond_terms');

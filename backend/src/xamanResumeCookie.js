@@ -15,6 +15,9 @@ const KINDS = Object.freeze({
   charitySignIn: 'vc_xaman_charity_signin',
   charityDecision: 'vc_xaman_charity_decision',
   releaseKey: 'vc_xaman_release_key',
+  vendorProof: 'vc_xaman_proof',
+  accountSignIn: 'vc_xaman_signin',
+  accountReset: 'vc_xaman_reset',
 });
 
 function isSecure(request) {
@@ -29,13 +32,13 @@ function resumeProof(kind, requestId, secretHash) {
   return createHmac('sha256', key).update(`verichar/xaman-resume/${kind}/${String(requestId).toLowerCase()}`).digest('hex');
 }
 
-function setXamanResumeCookie(request, response, kind, requestId, secretHash, expiresAt) {
+function setXamanResumeCookie(request, response, kind, requestId, secretHash, expiresAt, { secure: forceSecure = false, nowMs = Date.now() } = {}) {
   const base = KINDS[kind];
   if (!base) throw new Error('unknown Xaman resume cookie kind');
-  const secure = isSecure(request);
+  const secure = forceSecure || isSecure(request);
   const name = (secure ? '__Host-' : '') + base;
   const endMs = typeof expiresAt === 'number' ? expiresAt : Date.parse(expiresAt);
-  const maxAge = Math.max(1, Math.ceil((endMs - Date.now()) / 1000));
+  const maxAge = Math.max(1, Math.ceil((endMs - nowMs) / 1000));
   const id = String(requestId).toLowerCase();
   const parts = [`${name}=${id}.${resumeProof(kind, id, secretHash)}`, 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=' + maxAge];
   if (secure) parts.push('Secure');
@@ -44,12 +47,12 @@ function setXamanResumeCookie(request, response, kind, requestId, secretHash, ex
 }
 
 // The cookie is only honoured when the page sends its CSRF header, which a cross-site form cannot set.
-function verifyXamanResumeCookie(request, kind, requestId, secretHash) {
+function verifyXamanResumeCookie(request, kind, requestId, secretHash, { secure: forceSecure = false } = {}) {
   const base = KINDS[kind];
   if (!base || typeof requestId !== 'string' || !secretHash) return false;
   const headers = (request && request.headers) || {};
   if (String(headers['x-verichar-csrf'] || '').trim() !== '1') return false;
-  const accepted = isSecure(request) ? ['__Host-' + base] : [base, '__Host-' + base];
+  const accepted = (forceSecure || isSecure(request)) ? ['__Host-' + base] : [base, '__Host-' + base];
   const expected = Buffer.from(resumeProof(kind, requestId, secretHash), 'hex');
   for (const part of String(headers.cookie || '').split(';')) {
     const idx = part.indexOf('=');
@@ -61,4 +64,27 @@ function verifyXamanResumeCookie(request, kind, requestId, secretHash) {
   return false;
 }
 
-module.exports = { setXamanResumeCookie, verifyXamanResumeCookie };
+// Clear the cookie for a request that finished. A cookie for a newer request of the same
+// kind in this browser is left alone.
+function clearXamanResumeCookie(request, response, kind, requestId) {
+  const base = KINDS[kind];
+  if (!base || typeof requestId !== 'string') return;
+  const raw = String((request && request.headers && request.headers.cookie) || '');
+  const names = new Set();
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const name = part.slice(0, idx).trim();
+    if (name !== base && name !== '__Host-' + base) continue;
+    const value = part.slice(idx + 1).trim();
+    if (value.split('.')[0].toLowerCase() === requestId.toLowerCase()) names.add(name);
+  }
+  for (const name of names) {
+    const secure = name.startsWith('__Host-') || isSecure(request);
+    const parts = [name + '=', 'HttpOnly', 'Path=/', 'SameSite=Lax', 'Max-Age=0'];
+    if (secure) parts.push('Secure');
+    require('./deliveryApi').appendSetCookie(response, parts.join('; '));
+  }
+}
+
+module.exports = { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie };

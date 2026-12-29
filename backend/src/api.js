@@ -402,7 +402,9 @@ function webauthnConfigFromEnv(env) {
   return {
     rpId: env.WEBAUTHN_RP_ID || 'verichar.net',
     origins: String(env.WEBAUTHN_ORIGINS || 'https://verichar.net,https://www.verichar.net').split(',').map((o) => o.trim()).filter(Boolean),
-    androidOrigins: String(env.WEBAUTHN_ANDROID_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
+    // The preview Android build is accepted on Testnet only.
+    androidOrigins: String(env.WEBAUTHN_ANDROID_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean)
+      .filter((o) => o !== require('./webauthn').TESTNET_PREVIEW_ANDROID_ORIGIN || (env.NETWORK === 'testnet' && NETWORK === 'testnet')),
     allowLocalhost: env.WEBAUTHN_ALLOW_LOCALHOST === 'true',
   };
 }
@@ -1593,4 +1595,4 @@ function createApiServer({
   }
 }
 
-module.exports = { createApiServer, authenticate };
+module.exports = { createApiServer, authenticate, webauthnConfigFromEnv };

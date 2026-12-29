@@ -456,6 +456,95 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal((await startProof(tooSoon.body.escrow.id)).body.error, 'refund_window_too_close');
   });
 
+  it('vendor proof resume cookie requires CSRF, clears once used, and ends cleanly after cancel or expiry', async () => {
+    walletToken = await walletSession();
+    let sequence = 600;
+    async function request(url, body, { cookie, csrf = true, https = false } = {}) {
+      const headers = { 'content-type': 'application/json' };
+      if (cookie) headers.cookie = cookie;
+      if (csrf) headers['x-verichar-csrf'] = '1';
+      if (https) headers['x-forwarded-proto'] = 'https';
+      const r = await fetch(base + url, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual' });
+      return { status: r.status, body: await r.json(), cookies: r.headers.getSetCookie() };
+    }
+    async function start(https = false) {
+      sequence += 1;
+      const { escrow } = await fundedGift(sequence);
+      const r = await request('/v1/deliveries/escrows/' + escrow.id + '/proofs',
+        { evidence: evidenceFor(escrow.id), deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }, { https });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const set = r.cookies.find((c) => c.startsWith((https ? '__Host-' : '') + 'vc_xaman_proof='));
+      assert.ok(set, JSON.stringify(r.cookies));
+      assert.match(set, /HttpOnly/);
+      if (https) assert.match(set, /Secure/);
+      assert.ok(!set.includes(r.body.requestSecret), 'cookie does not carry the request secret');
+      return { ...r.body, cookie: set.split(';')[0], uuid: xaman.last().uuid };
+    }
+    const finish = (p, body = {}, opts = { cookie: p.cookie }) => request('/v1/deliveries/signatures/' + p.requestId + '/finish', body, opts);
+    const cleared = (r) => r.cookies.some((c) => /^(__Host-)?vc_xaman_proof=;.*Max-Age=0/.test(c));
+
+    const cancelled = await start();
+    let r = await finish(cancelled);
+    assert.deepEqual([r.status, r.body.state], [202, 'pending']);
+    assert.equal(cleared(r), false);
+    xaman.reject(cancelled.uuid);
+    r = await finish(cancelled);
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, /^signature_/);
+    assert.equal(cleared(r), false);
+    r = await finish(cancelled);
+    assert.ok(r.status >= 400 && r.status < 500, JSON.stringify(r.body));
+
+    const expired = await start();
+    xaman.expire(expired.uuid);
+    r = await finish(expired);
+    assert.deepEqual([r.status, r.body.error], [409, 'signature_expired']);
+
+    const late = await start();
+    xaman.sign(late.uuid, vendor);
+    const savedClock = clock;
+    clock = Date.parse(late.expiresAt);
+    r = await finish(late);
+    assert.deepEqual([r.status, r.body.error], [410, 'signature_request_expired']);
+    // The browser has dropped the expired cookie: still a final error, never a redirect.
+    r = await finish(late, {}, {});
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found']);
+    clock = savedClock;
+
+    const good = await start(true);
+    xaman.sign(good.uuid, vendor);
+    r = await finish(good, {}, { cookie: good.cookie, csrf: false, https: true });
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found']);
+    r = await finish(good, {}, { cookie: '__Host-vc_xaman_proof=' + good.requestId + '.' + good.requestSecret, https: true });
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found'], 'old plaintext cookie is refused');
+    r = await finish(good, {}, { cookie: cancelled.cookie });
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found']);
+    r = await finish(good, {}, { cookie: good.cookie, https: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(cleared(r), true, JSON.stringify(r.cookies));
+    r = await finish(good, {}, { cookie: good.cookie, https: true });
+    assert.deepEqual([r.status, r.body.error], [409, 'signature_request_used']);
+
+    const mobile = await start();
+    xaman.sign(mobile.uuid, vendor);
+    r = await finish(mobile, { requestSecret: mobile.requestSecret }, { csrf: false });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await finish(mobile, { requestSecret: mobile.requestSecret }, { csrf: false });
+    assert.deepEqual([r.status, r.body.error], [409, 'signature_request_used']);
+  });
+
+  it('public link route returns 409 for an escrow whose CancelAfter has passed', async () => {
+    const n = await publishNeed();
+    for (const [sequence, delta] of [[431, -3600], [432, 0]]) {
+      ledger.add(escrowFacts(sequence, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + delta }, n));
+      const res = await call('POST', '/v1/deliveries/needs/' + n.id + '/escrows', { body: { owner: donor.classicAddress, sequence } });
+      assert.deepEqual([res.status, res.body.error], [409, 'escrow_cancel_after_passed']);
+    }
+    ledger.add(escrowFacts(433, { cancelAfter: xrpl.unixTimeToRippleTime(clock) + 20 }, n));
+    const ok = await call('POST', '/v1/deliveries/needs/' + n.id + '/escrows', { body: { owner: donor.classicAddress, sequence: 433 } });
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  });
+
   it('CancelAfter start buffer: inside rejected, outside allowed, already-delivered confirm still works', async () => {
     const startedAt = clock;
     try {

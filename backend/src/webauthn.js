@@ -193,6 +193,12 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
  * WebAuthnError('webauthn_misconfigured'): the routes then answer 503 (fail closed).
  */
 const ANDROID_ORIGIN_RE = /^android:apk-key-hash:[A-Za-z0-9_-]{43}$/;
+// The preview Android build is for Testnet only; Mainnet never accepts its signing key.
+const TESTNET_PREVIEW_ANDROID_ORIGIN = 'android:apk-key-hash:GyyYjfDmFtHU8ZH8CXQnu-DAA5xyJnKoLXPN5HXssvw';
+
+function previewAndroidAllowed(env = process.env) {
+  return env.NETWORK === 'testnet';
+}
 function normalizeConfig({ rpId, origins, androidOrigins = [], allowLocalhost = false, rpName = 'VeriChar' } = {}) {
   if (typeof rpId !== 'string' || !/^[a-z0-9.-]{1,253}$/.test(rpId) || rpId.startsWith('.') || rpId.endsWith('.')) fail('webauthn_misconfigured');
   const local = LOCAL_HOSTS.has(rpId);
@@ -229,7 +235,10 @@ function checkClientData(clientDataB64u, { type, challengeHash, config }) {
   let got;
   try { got = fromB64u(cd.challenge, { max: 64, min: 16, reason: 'challenge_mismatch' }); } catch { return fail('challenge_mismatch'); }
   if (!safeEqual(sha256(got), challengeHash)) fail('challenge_mismatch');
-  const allowedAndroid = Array.isArray(config.androidOrigins) ? config.androidOrigins : [];
+  const configuredAndroid = Array.isArray(config.androidOrigins) ? config.androidOrigins : [];
+  const allowedAndroid = previewAndroidAllowed()
+    ? configuredAndroid
+    : configuredAndroid.filter((o) => o !== TESTNET_PREVIEW_ANDROID_ORIGIN);
   if (typeof cd.origin !== 'string' || (!config.origins.includes(cd.origin) && !allowedAndroid.includes(cd.origin))) fail('origin_mismatch');
   if (cd.crossOrigin === true) fail('cross_origin');
   if (cd.topOrigin !== undefined) fail('cross_origin');
@@ -315,5 +324,5 @@ function verifyAssertion(credential, { challengeHash, config, stored }) {
 module.exports = {
   ALG_ES256, ALG_RS256, SUPPORTED_ALGS, TRANSPORTS, WebAuthnError,
   decodeCbor, coseToPublicKey, storedPublicKey, parseAuthData, normalizeConfig, verifyRegistration, verifyAssertion,
-  fromB64u, b64u, sha256,
+  fromB64u, b64u, sha256, checkClientData, TESTNET_PREVIEW_ANDROID_ORIGIN,
 };

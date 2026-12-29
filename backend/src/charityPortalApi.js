@@ -72,7 +72,7 @@ const { decryptPrivateData, encryptPrivateData, getApplicationDataKey, getPrevio
 const { normalizeEin } = require('./irsRegistry');
 const { createSlidingWindow } = require('./securityHeaders');
 const xaman = require('./xamanSignIn');
-const { setXamanResumeCookie, verifyXamanResumeCookie } = require('./xamanResumeCookie');
+const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie } = require('./xamanResumeCookie');
 const emailLogin = require('./emailLogin');
 const { createCharityAccountBridge, selectAccountToken, sendBridgeError } = require('./charityAccountBridge');
 
@@ -599,6 +599,7 @@ function createCharityPortalRoutes({
       return sendJson(response, 503, { error: 'wallet_proof_unavailable' });
     }
     if (!consumed.ok) return sendJson(response, 401, { error: 'wallet_proof_failed', reason: consumed.reason });
+    clearXamanResumeCookie(request, response, 'charitySignIn', requestId);
     return establishSession(request, response, { ...linked, address: result.address, authMethod: 'wallet', nowMs });
   }
 

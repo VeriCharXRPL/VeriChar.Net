@@ -243,4 +243,26 @@ describe('/account: back from Xaman on a phone browser', () => {
     assert.equal(page.el('#signinXaman').hidden, false);
     assert.equal(page.el('#xamanLink').href, 'https://xumm.app/sign/abc');
   });
+  for (const kind of ['signin', 'reset']) {
+    it(kind + ': cancelled, expired and already finished returns stop without another request or redirect', async () => {
+      for (const [status, error] of [[409, 'signature_declined'], [410, 'challenge_expired'], [400, 'invalid_request']]) {
+        const page = await loadPage({
+          signedIn: false,
+          search: '?xaman=' + kind + '&challenge=' + SIGNIN_ID,
+          local: { [KEY]: marker({ kind, challengeId: SIGNIN_ID, accountId: null, address: null, expiresAt: new Date(Date.now() - 60000).toISOString() }) },
+          api: async (m, p) => (p === '/v1/account/' + kind + '/finish' ? { status, body: { error } } : { status: 404, body: {} }),
+        });
+        const finishes = page.calls.filter((c) => c.path.endsWith('/finish'));
+        assert.equal(finishes.length, 1);
+        assert.equal(finishes[0].path, '/v1/account/' + kind + '/finish');
+        assert.equal(page.calls.some((c) => c.path.endsWith('/challenge')), false, 'does not restart sign-in');
+        assert.equal(page.localStorage.getItem(KEY), null);
+        assert.deepEqual(page.replaced, ['/account']);
+        assert.equal(page.location, undefined);
+        const reloaded = await loadPage({ signedIn: false, local: page.localStorage.dump(), api: async () => ({ status: 500, body: {} }) });
+        assert.equal(reloaded.calls.some((c) => c.path.endsWith('/finish') || c.path.endsWith('/challenge')), false);
+      }
+    });
+  }
+
 });

@@ -61,7 +61,7 @@ const { shippingSnapshotOf } = require('./shippingTiers');
 
 const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
-const { setXamanResumeCookie, verifyXamanResumeCookie } = require('./xamanResumeCookie');
+const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie } = require('./xamanResumeCookie');
 const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -534,6 +534,7 @@ function createDonorRoutes({
         : shippingSnapshotOf(loaded.need),
     });
     if (linked.status !== 201) {
+      if (linked.body && linked.body.error === 'escrow_cancel_after_passed') await releaseIfSupported(reqRecord.id);
       // escrow_not_found: already finished or cancelled, or the hash is not this gift.
       return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
     }
@@ -912,6 +913,7 @@ function createDonorRoutes({
     keyRequests.delete(requestId);
     if (out.conflict) return sendJson(response, 409, { error: out.conflict });
     if (!out.existing) await deliveryStore.logNeedEvent(rec.needId, 'release_key_registered', rec.statement.address, 'wallet', { role, keyId: rec.statement.keyId, attestation: 'xaman_signin_memo', postQuantum: Boolean(rec.mlKemPublicKey) }, now());
+    clearXamanResumeCookie(request, response, 'releaseKey', requestId);
     return sendJson(response, out.existing ? 200 : 201, { network: NETWORK, key: publicKeyView(out.key), statement: rec.statement });
   }
 

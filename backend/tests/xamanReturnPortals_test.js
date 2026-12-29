@@ -23,7 +23,8 @@ describe('Xaman return across portals', () => {
     assert.doesNotMatch(vendor, /remember\(\{ kind: 'proof', requestId: p\.requestId, requestSecret/);
     assert.match(api, /setProofResumeCookie/);
     assert.match(api, /readProofResumeCookie/);
-    assert.match(api, /__Host-vc_xaman_proof/);
+    assert.match(api, /setXamanResumeCookie[(]request, response, 'vendorProof'/);
+    assert.match(api, /verifyXamanResumeCookie[(]request, 'vendorProof'/);
   });
 
   it('vendor release-key signing keeps its pending request in sessionStorage', () => {

@@ -970,6 +970,7 @@ details.vc-flat > summary{display:none}
     escrow_wrong_vendor: 'That gift is not payable to the vendor on this need.',
     escrow_has_no_condition: 'That gift is not locked with a delivery condition.',
     escrow_missing_cancel_after: 'That gift has no refund window.',
+    escrow_cancel_after_passed: 'The refund window is already open, so this gift can no longer be paid out.',
     escrow_cancel_after_beyond_terms: 'That gift’s refund window is longer than the need allows.',
     escrow_owner_is_vendor: 'A vendor cannot fund its own order.',
     escrow_predates_need: 'That gift was locked before this need was listed, so it belongs to something else.',
@@ -1935,12 +1936,14 @@ details.vc-flat > summary{display:none}
     // including the GPS fix, so it must not stay in localStorage after the tab closes.
     // Any copy left in localStorage by an older version of this page is cleared first.
     localStorage.removeItem(SIGN_KEY);
-    sessionStorage.setItem(SIGN_KEY, JSON.stringify(p));
+    // The request secret stays out of browser storage; the API keeps a resume proof in an HttpOnly cookie.
+    const { requestSecret: _proofSecret, ...storedP } = p;
+    sessionStorage.setItem(SIGN_KEY, JSON.stringify(storedP));
     showSign(p);
     return undefined;
   });
 
-  const readSign = () => { localStorage.removeItem(SIGN_KEY); try { const p = JSON.parse(sessionStorage.getItem(SIGN_KEY) || 'null'); if (p && Date.parse(p.expiresAt) > Date.now()) return p; } catch (e) { /* ignore */ } sessionStorage.removeItem(SIGN_KEY); return null; };
+  const readSign = () => { localStorage.removeItem(SIGN_KEY); try { const p = JSON.parse(sessionStorage.getItem(SIGN_KEY) || 'null'); if (p && Date.parse(p.expiresAt) > Date.now()) { if (p.requestSecret) { delete p.requestSecret; sessionStorage.setItem(SIGN_KEY, JSON.stringify(p)); } return p; } } catch (e) { /* ignore */ } sessionStorage.removeItem(SIGN_KEY); return null; };
   function showSign(p) {
     const box = $('#signBox');
     box.innerHTML = `<div class="decide">${p.xaman ? `<p><b>Sign in Xaman with the wallet the gift is payable to</b> (<span class="mono">${esc(short(p.signer))}</span>). It shows a sign request, not a payment.</p>
