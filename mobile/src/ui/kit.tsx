@@ -3,12 +3,12 @@
  * in Instrument Sans + small caps role line, as .brand in charity.html), one centered card per step (max 480 pt),
  * a sticky bottom action bar, primary button, outlined pill buttons. Every control is >= 44 x 44 pt.
  */
-import type { ReactNode } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
-import { theme } from './theme.ts';
+import { createContext, useContext, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type TextInputProps } from 'react-native';
+import { entryTheme as t, theme } from './theme.ts';
 import { TestnetBanner } from './TestnetBanner.tsx';
 
-import { LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
+import { LOGO_HERO_SOURCE as heroLogo, LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
 
 export function Header({ subtitle, onMenu }: { subtitle: string; onMenu?: () => void }) {
   return (
@@ -40,8 +40,51 @@ export function Header({ subtitle, onMenu }: { subtitle: string; onMenu?: () => 
   );
 }
 
+type EntryLayout = { prominent: boolean } | null;
+const EntryContext = createContext<EntryLayout>(null);
+const EntryFooterContext = createContext(false);
+
+function EntryWorkspace({ subtitle, children, footer, onMenu, prominent }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; prominent: boolean }) {
+  const { fontScale, height } = useWindowDimensions();
+  const large = prominent && fontScale < 1.3 && height >= 700;
+  return (
+    <EntryContext.Provider value={{ prominent }}>
+      <View style={e.root}>
+        <View style={e.top}>
+          <View style={e.topInner}>
+            {onMenu ? (
+              <Pressable onPress={onMenu} accessibilityRole="button" accessibilityLabel="Open menu" hitSlop={4}
+                style={({ pressed }) => [e.menu, pressed && s.pressed]}>
+                <View style={s.menuLine} />
+                <View style={s.menuLine} />
+                <View style={s.menuLine} />
+              </Pressable>
+            ) : <View style={e.menuSpace} />}
+            <TestnetBanner quiet />
+          </View>
+        </View>
+        <ScrollView style={s.scroll} contentContainerStyle={e.scroll} keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
+          <View style={e.content}>
+            <View style={[e.brand, !large && e.brandCompact]} accessible accessibilityRole="header" accessibilityLabel={'VeriChar ' + subtitle}>
+              <Image source={heroLogo} style={large ? e.logo : e.logoCompact} resizeMode="contain" />
+              <View style={[e.brandText, !large && e.brandTextCompact]}>
+                <Text style={[e.brandName, !large && e.brandNameCompact]}>VeriChar</Text>
+                <Text style={[e.subtitle, !large && e.alignLeft]}>{subtitle}</Text>
+              </View>
+            </View>
+            {children}
+          </View>
+        </ScrollView>
+        {footer ? <View style={e.footer}><View style={e.footerInner}><EntryFooterContext.Provider value={true}>{footer}</EntryFooterContext.Provider></View></View> : null}
+      </View>
+    </EntryContext.Provider>
+  );
+}
+
 /** One task per card. Content fits 360 x 640 cleanly and scrolls gracefully on smaller viewports or when keyboard opens. */
-export function Workspace({ subtitle, children, footer, onMenu }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void }) {
+export function Workspace({ subtitle, children, footer, onMenu, entry, prominent = true }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; entry?: boolean; prominent?: boolean }) {
+  if (entry) return <EntryWorkspace subtitle={subtitle} footer={footer} onMenu={onMenu} prominent={prominent}>{children}</EntryWorkspace>;
   return (
     <View style={s.root}>
       <Header subtitle={subtitle} onMenu={onMenu} />
@@ -58,50 +101,89 @@ export function Workspace({ subtitle, children, footer, onMenu }: { subtitle: st
   );
 }
 
-export const Title = ({ children }: { children: ReactNode }) => <Text style={s.title} accessibilityRole="header">{children}</Text>;
-export const Body = ({ children, muted }: { children: ReactNode; muted?: boolean }) => <Text style={[s.body, muted && s.muted]}>{children}</Text>;
-export const Note = ({ kind = 'info', children }: { kind?: 'ok' | 'warn' | 'err' | 'info'; children: ReactNode }) => (
-  <Text accessibilityLiveRegion="polite" style={[s.note, { color: kind === 'ok' ? theme.em : kind === 'warn' ? theme.amber : kind === 'err' ? theme.rose : theme.cy }]}>
+export const Title = ({ children }: { children: ReactNode }) => {
+  const entry = useContext(EntryContext);
+  const { width } = useWindowDimensions();
+  return <Text style={[s.title, entry && e.title, entry && width <= 360 && e.titleNarrow]} accessibilityRole="header">{children}</Text>;
+};
+export const Body = ({ children, muted }: { children: ReactNode; muted?: boolean }) => {
+  const entry = useContext(EntryContext);
+  const footer = useContext(EntryFooterContext);
+  return <Text style={[s.body, muted && s.muted, entry && e.body, entry && muted && e.muted, entry && footer && muted && e.footerText]}>{children}</Text>;
+};
+export const Note = ({ kind = 'info', children }: { kind?: 'ok' | 'warn' | 'err' | 'info'; children: ReactNode }) => {
+  const entry = useContext(EntryContext);
+  return (
+  <Text accessibilityLiveRegion="polite" style={[s.note, entry && e.note, { color: kind === 'ok' ? theme.em : kind === 'warn' ? theme.amber : kind === 'err' ? theme.rose : theme.cy }]}>
     {kind === 'ok' ? '✓ ' : kind === 'err' ? '! ' : kind === 'warn' ? '• ' : ''}{children}
   </Text>
-);
+  );
+};
 
-export function Button({ label, onPress, kind = 'primary', disabled, busy, hint }: { label: string; onPress: () => void; kind?: 'primary' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; hint?: string }) {
+export function Button({ label, onPress, kind = 'primary', disabled, busy, hint, subtle = false }: { label: string; onPress: () => void; kind?: 'primary' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; hint?: string; subtle?: boolean }) {
   const off = disabled || busy;
+  const entry = useContext(EntryContext);
   return (
     <Pressable
       onPress={off ? undefined : onPress}
       accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ disabled: !!off, busy: !!busy }}
-      style={({ pressed }) => [s.btn, kind === 'primary' ? s.btnPrimary : s.btnGhost, kind === 'danger' && { borderColor: theme.rose }, off && s.off, pressed && !off && s.pressed]}
+      style={({ pressed }) => entry ? [
+        s.btn, e.btn,
+        kind === 'primary' ? (off && !busy ? e.btnDisabled : e.btnPrimary) : [e.btnGhost, subtle && e.btnSubtle],
+        kind === 'danger' && { borderColor: theme.rose },
+        off && kind !== 'primary' && s.off,
+        pressed && !off && s.pressed,
+      ] : [s.btn, kind === 'primary' ? s.btnPrimary : s.btnGhost, kind === 'danger' && { borderColor: theme.rose }, off && s.off, pressed && !off && s.pressed]}
     >
-      {busy ? <ActivityIndicator color={kind === 'primary' ? theme.btnInk : theme.champ} /> : (
-        <Text style={[s.btnText, kind === 'primary' ? { color: theme.btnInk } : { color: kind === 'danger' ? theme.rose : theme.ink }]}>{label}</Text>
+      {busy ? <ActivityIndicator color={kind === 'primary' ? (entry ? t.white : theme.btnInk) : (entry ? t.green : theme.champ)} /> : (
+        <Text style={[s.btnText, kind === 'primary' ? { color: theme.btnInk } : { color: kind === 'danger' ? theme.rose : theme.ink },
+          entry && e.btnText,
+          entry && (kind === 'primary' ? { color: off && !busy ? t.muted : t.white } : { color: kind === 'danger' ? theme.rose : t.soft })]}>{label}</Text>
       )}
     </Pressable>
   );
 }
 
 export function Field(props: TextInputProps & { label: string }) {
-  const { label, ...rest } = props;
+  const { label, onFocus, onBlur, ...rest } = props;
+  const entry = useContext(EntryContext);
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={s.fieldWrap}>
-      <Text style={s.label}>{label}</Text>
-      <TextInput placeholderTextColor={theme.muted} accessibilityLabel={label} style={s.field} {...rest} />
+    <View style={[s.fieldWrap, entry && e.fieldWrap]}>
+      <Text style={[s.label, entry && e.label]}>{label}</Text>
+      <TextInput placeholderTextColor={entry ? t.muted : theme.muted} accessibilityLabel={label}
+        style={[s.field, entry && e.field, entry && focused && e.fieldFocused]}
+        onFocus={(ev) => { setFocused(true); onFocus?.(ev); }}
+        onBlur={(ev) => { setFocused(false); onBlur?.(ev); }} {...rest} />
     </View>
   );
 }
 
 export function Check({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+  const entry = useContext(EntryContext);
   return (
-    <Pressable onPress={() => onChange(!value)} accessibilityRole="checkbox" accessibilityState={{ checked: value }} accessibilityLabel={label} style={s.check}>
-      <View style={[s.box, value && s.boxOn]}>{value ? <Text style={s.tick}>✓</Text> : null}</View>
-      <Text style={s.checkText}>{label}</Text>
+    <Pressable onPress={() => onChange(!value)} accessibilityRole="checkbox" accessibilityState={{ checked: value }} accessibilityLabel={label} style={[s.check, entry && e.check]}>
+      <View style={[s.box, value && s.boxOn, entry && e.box, entry && value && e.boxOn]}>{value ? <Text style={s.tick}>✓</Text> : null}</View>
+      <Text style={[s.checkText, entry && e.checkText]}>{label}</Text>
     </Pressable>
   );
 }
 
 /** Stepper dots ("Step 2 of 3"); state is text + shape, never color alone. */
 export function Steps({ labels, at }: { labels: readonly string[]; at: number }) {
+  const entry = useContext(EntryContext);
+  if (entry) {
+    return (
+      <View style={e.steps} accessible accessibilityLabel={'Step ' + (at + 1) + ' of ' + labels.length + ': ' + labels[at]}>
+        {labels.map((l, i) => (
+          <View key={l} style={e.stepItem}>
+            <View style={[e.stepLine, i <= at && e.stepLineOn]} />
+            <Text style={[e.step, i === at && e.stepOn]}>{i < at ? '✓ ' : ''}{l}</Text>
+          </View>
+        ))}
+      </View>
+    );
+  }
   return (
     <View style={s.steps} accessibilityLabel={`Step ${at + 1} of ${labels.length}: ${labels[at]}`}>
       {labels.map((l, i) => (
@@ -112,6 +194,26 @@ export function Steps({ labels, at }: { labels: readonly string[]; at: number })
 }
 
 export const Row = ({ children }: { children: ReactNode }) => <View style={s.row}>{children}</View>;
+
+/** Equal, borderless choices for sign-in. Large accessibility text stacks the choices vertically. */
+export function Choices({ children }: { children: ReactNode }) {
+  return <View style={e.choices}>{children}</View>;
+}
+export function Choice({ label, selected, onPress, disabled, columns = 3 }: { label: string; selected: boolean; onPress: () => void; disabled?: boolean; columns?: number }) {
+  const { fontScale } = useWindowDimensions();
+  const stacked = fontScale >= 1.3;
+  return (
+    <View style={[e.choiceWrap, { flexBasis: stacked ? '100%' : columns === 3 ? '30%' : '45%' }]}>
+      <Pressable onPress={disabled ? undefined : onPress} accessibilityRole="button" accessibilityLabel={label}
+        accessibilityState={{ selected, disabled: !!disabled }}
+        style={({ pressed }) => [e.choice, selected && e.choiceOn, disabled && s.off, pressed && !disabled && s.pressed]}>
+        <Text style={[e.choiceText, selected && e.choiceTextOn]}>{label}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export const RecoveryCodes = ({ children }: { children: ReactNode }) => <Text style={e.codes}>{children}</Text>;
 export const short = (hex: string) => (hex.length > 12 ? hex.slice(0, 4) + '…' + hex.slice(-2) : hex);
 export const FOOTER_LINE = 'VeriChar never holds your money or keys. 0% VeriChar fee.';
 
@@ -151,4 +253,59 @@ export const s = StyleSheet.create({
   step: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 12.5 },
   stepOn: { color: theme.champ, textDecorationLine: 'underline' },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
+});
+
+const e = StyleSheet.create({
+  root: { flex: 1, backgroundColor: t.bg, backgroundImage: t.background },
+  top: { alignItems: 'center', paddingHorizontal: 24, paddingTop: 8 },
+  topInner: { width: '100%', maxWidth: theme.maxWidth, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 },
+  menu: { width: theme.minTarget, height: theme.minTarget, justifyContent: 'center', alignItems: 'flex-start', gap: 5, borderRadius: theme.radius.field },
+  menuSpace: { width: theme.minTarget, height: theme.minTarget },
+  scroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingTop: 16, paddingBottom: 24 },
+  content: { width: '100%', maxWidth: theme.maxWidth, gap: 16 },
+  brand: { alignItems: 'center', gap: 8, marginBottom: 16 },
+  brandCompact: { flexDirection: 'row', gap: 12, justifyContent: 'center', marginBottom: 8 },
+  logo: { width: 80, height: 72 },
+  logoCompact: { width: 48, height: 42 },
+  brandText: { alignItems: 'center', gap: 4, flexShrink: 1, maxWidth: '100%' },
+  brandTextCompact: { alignItems: 'flex-start', gap: 0 },
+  brandName: { color: t.white, fontFamily: t.bold, fontSize: 26, lineHeight: 32, letterSpacing: -0.4, textAlign: 'center', includeFontPadding: false },
+  brandNameCompact: { fontSize: 22, lineHeight: 28, textAlign: 'left' },
+  subtitle: { color: t.green, fontFamily: theme.font.semibold, fontSize: 11, lineHeight: 16, letterSpacing: 1.6, textTransform: 'uppercase', textAlign: 'center', includeFontPadding: false },
+  alignLeft: { textAlign: 'left' },
+  title: { color: t.white, fontFamily: t.bold, fontSize: 32, lineHeight: 38, letterSpacing: -0.8, textAlign: 'center' },
+  titleNarrow: { fontSize: 30, lineHeight: 36, letterSpacing: -0.6 },
+  body: { color: t.soft, fontSize: 16, lineHeight: 24, textAlign: 'center' },
+  muted: { color: t.muted, fontSize: 14, lineHeight: 21 },
+  note: { fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  btn: { minHeight: 56, paddingHorizontal: 16, paddingVertical: 14, borderRadius: theme.radius.field, borderWidth: 0 },
+  btnPrimary: { backgroundColor: t.accentDark, backgroundImage: t.button, boxShadow: '0 8px 24px rgba(15,163,94,.28)' },
+  btnDisabled: { backgroundColor: 'rgba(15,163,94,.18)' },
+  btnSubtle: { backgroundColor: 'rgba(255,255,255,.06)', minHeight: 52 },
+  btnGhost: { backgroundColor: 'transparent', borderWidth: 0, minHeight: 48, paddingVertical: 10 },
+  btnText: { fontFamily: theme.font.semibold, fontSize: 16, lineHeight: 22 },
+  fieldWrap: { gap: 8 },
+  label: { color: t.soft, fontFamily: theme.font.medium, fontSize: 14, lineHeight: 20 },
+  field: { minHeight: 56, backgroundColor: t.bg2, borderWidth: 1, borderColor: t.line2, borderRadius: theme.radius.field, paddingHorizontal: 16, paddingVertical: 12, color: t.ink, fontSize: 16 },
+  fieldFocused: { borderColor: t.accent },
+  check: { gap: 12, minHeight: 48 },
+  box: { borderColor: t.muted, backgroundColor: t.bg2 },
+  boxOn: { backgroundColor: t.accent, borderColor: t.accent },
+  checkText: { color: t.soft, fontSize: 16, lineHeight: 24 },
+  steps: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  stepItem: { flex: 1, minWidth: 0, gap: 8, alignItems: 'stretch' },
+  stepLine: { height: 2, borderRadius: 1, backgroundColor: t.line },
+  stepLineOn: { backgroundColor: t.accent },
+  step: { color: t.muted, fontFamily: theme.font.medium, fontSize: 12, lineHeight: 16, textAlign: 'center' },
+  stepOn: { color: t.white, fontFamily: theme.font.semibold },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, width: '100%', marginVertical: 8, padding: 4, borderRadius: theme.radius.card, backgroundColor: t.bg2 },
+  choiceWrap: { flexGrow: 1, minWidth: 0 },
+  choice: { minHeight: 48, minWidth: theme.minTarget, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 12, borderRadius: theme.radius.field },
+  choiceOn: { backgroundColor: 'rgba(159,180,211,.18)' },
+  choiceText: { color: t.muted, fontFamily: theme.font.medium, fontSize: 15, lineHeight: 21, textAlign: 'center' },
+  choiceTextOn: { color: t.green, fontFamily: theme.font.semibold },
+  codes: { color: t.white, fontFamily: theme.font.semibold, fontSize: 18, lineHeight: 28, letterSpacing: 0.5, textAlign: 'center' },
+  footerText: { fontSize: 13, lineHeight: 20 },
+  footer: { alignItems: 'center', paddingHorizontal: 24, paddingTop: 8, paddingBottom: 16 },
+  footerInner: { width: '100%', maxWidth: theme.maxWidth },
 });

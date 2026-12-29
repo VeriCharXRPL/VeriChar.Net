@@ -15,6 +15,7 @@ import { useFonts } from 'expo-font';
 import { InstrumentSans_400Regular } from '@expo-google-fonts/instrument-sans/400Regular';
 import { InstrumentSans_500Medium } from '@expo-google-fonts/instrument-sans/500Medium';
 import { InstrumentSans_600SemiBold } from '@expo-google-fonts/instrument-sans/600SemiBold';
+import { InstrumentSans_700Bold } from '@expo-google-fonts/instrument-sans/700Bold';
 import Constants from 'expo-constants';
 import { productFrom } from './config/appProduct.ts';
 import { VeriProApp } from './veripro/VeriProApp.tsx';
@@ -42,7 +43,7 @@ import { SignerProvider } from './flows/signer.tsx';
 import { Body, Button, Title, Workspace } from './ui/kit.tsx';
 import { Sidebar } from './ui/Sidebar.tsx';
 import { DonorHome } from './screens/donor/DonorHome.tsx';
-import { theme } from './ui/theme.ts';
+import { entryTheme, theme } from './ui/theme.ts';
 import { AccountSignIn } from './screens/AccountSignIn.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { DeleteAccountScreen } from './screens/DeleteAccountScreen.tsx';
@@ -74,7 +75,7 @@ type Route =
   | { at: 'vendor-orders' } | { at: 'vendor-proof'; gift: VendorGift };
 
 function CompanionApp() {
-  const [fontsLoaded] = useFonts({ InstrumentSans_400Regular, InstrumentSans_500Medium, InstrumentSans_600SemiBold });
+  const [fontsLoaded] = useFonts({ InstrumentSans_400Regular, InstrumentSans_500Medium, InstrumentSans_600SemiBold, InstrumentSans_700Bold });
   const [boot, setBoot] = useState<BootResult | null>(null);
   const [role, setRole] = useState<CompanionRole>('charity');
   const [profile, setProfile] = useState<RememberedProfile | null>(null);
@@ -257,8 +258,8 @@ function CompanionApp() {
 
   const renderScreen = () => {
     let screen: ReactNode = null;
-    if (!fontsLoaded || !boot) screen = <Workspace subtitle="Companion"><Title>Starting…</Title><Body muted>Checking that VeriChar is on Testnet.</Body></Workspace>;
-    else if (!boot.ok) screen = <Workspace subtitle="Companion" footer={boot.reason === 'wrong_network' || boot.reason === 'config' ? undefined : <Button label="Try again" onPress={() => { void runBoot(); }} />}><Title>{boot.reason === 'wrong_network' ? 'Testnet only' : 'Not available right now'}</Title><Body>{BOOT_COPY[boot.reason]}</Body></Workspace>;
+    if (!fontsLoaded || !boot) screen = <Workspace entry subtitle="Companion"><Title>Starting…</Title><Body muted>Checking that VeriChar is on Testnet.</Body></Workspace>;
+    else if (!boot.ok) screen = <Workspace entry subtitle="Companion" footer={boot.reason === 'wrong_network' || boot.reason === 'config' ? undefined : <Button label="Try again" onPress={() => { void runBoot(); }} />}><Title>{boot.reason === 'wrong_network' ? 'Testnet only' : 'Not available right now'}</Title><Body>{BOOT_COPY[boot.reason]}</Body></Workspace>;
     else switch (route.at) {
       case 'signin':
         if (locked || appLock.isBlocked()) { screen = null; break; }
@@ -340,7 +341,7 @@ function CompanionApp() {
   };
 
   return (
-    <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
+    <SafeAreaView style={[st.root, (!fontsLoaded || !boot?.ok || route.at === 'signin' || locked || appLock.isBlocked()) && st.entryRoot]} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <AppLockedContext.Provider value={locked}>
         <SignerProvider api={api} accountId={accountId} hardware={bioOk ? hardware : null}>
@@ -384,7 +385,8 @@ function CompanionApp() {
 }
 const st = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.bg },
-  lockCover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: theme.bg, opacity: 1, zIndex: 100, elevation: 100 },
+  entryRoot: { backgroundColor: entryTheme.bg },
+  lockCover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: entryTheme.bg, opacity: 1, zIndex: 100, elevation: 100 },
 });
 
 export default function App() {

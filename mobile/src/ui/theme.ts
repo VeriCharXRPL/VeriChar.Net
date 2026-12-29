@@ -22,3 +22,15 @@ export const theme = {
   minTarget: 44, // >= 44 x 44 pt on every control
   slide: { knob: 44, track: 52 }, // charity.html:201-209
 } as const;
+
+/** Homepage brand tokens (web/index.html :root), used before and during sign-in. */
+export const entryTheme = {
+  bg: '#0a2540', bg2: '#071c30', ink: '#eef1f6', white: '#ffffff',
+  soft: '#dbe5f5', muted: '#9fb4d3', green: '#34e07f',
+  accent: '#19c37d', accentDark: '#0fa35e', blue: '#4f8ef7',
+  line: 'rgba(159,180,211,.18)', line2: 'rgba(159,180,211,.35)',
+  surface: 'rgba(255,255,255,.04)',
+  background: 'radial-gradient(110% 70% at 62% -10%,rgba(17,82,169,.38),transparent 62%),radial-gradient(70% 50% at 100% 100%,rgba(15,163,94,.10),transparent 60%)',
+  button: 'linear-gradient(135deg,#13b56b,#0b8a50)',
+  bold: 'InstrumentSans_700Bold',
+} as const;

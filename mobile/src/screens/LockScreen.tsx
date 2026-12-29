@@ -17,7 +17,7 @@ export function LockScreen({ lock, state }: { lock: AppLock; state: LockState })
   }, [lock, state.foreground, state.phase, state.authenticating, state.signingOut]);
 
   return (
-    <Workspace subtitle="Locked">
+    <Workspace entry subtitle="Locked">
       <Title>VeriChar is locked</Title>
       <Body>Use Face ID, your fingerprint, or your phone’s passcode to continue.</Body>
       {state.message ? <Note kind="warn">{state.message}</Note> : null}

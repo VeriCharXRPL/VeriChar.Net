@@ -18,7 +18,7 @@ import { GOOD_ENV, TOKEN, UUID_A } from './helpers.ts';
 
 import { nextStep } from '../src/auth/signInSteps.ts';
 
-import { theme } from '../src/ui/theme.ts';
+import { entryTheme } from '../src/ui/theme.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url).href);
 const src = (p: string) => readFileSync(root + 'src/' + p, 'utf8');
@@ -684,7 +684,7 @@ test('regression: background lock preserves authenticated workspaces behind an o
     assert.ok(!types().includes(workspace));
   }
 
-  assert.match(app, /lockCover: \{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: theme\.bg, opacity: 1,/);
-  assert.match(theme.bg, /^#[0-9a-f]{6}$/i);
+  assert.match(app, /lockCover: \{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: entryTheme\.bg, opacity: 1,/);
+  assert.match(entryTheme.bg, /^#[0-9a-f]{6}$/i);
   assert.match(src('screens/LockScreen.tsx'), /usePrivateScreen\('app-lock'\)/);
 });
