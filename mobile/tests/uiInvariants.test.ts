@@ -26,7 +26,14 @@ test('copy: no "wallet", "custody", "pool" (or other crypto jargon) in any user-
   const banned = /\b(wallets?|custody|custodial|pools?|seed|mnemonic|private key|blockchain|crypto(currency)?|ledger|escrow|XRPL|XRP|drops|token)\b/i;
   const allow = /^(\.\.?\/|@|expo|react|\.\/)/; // import specifiers
   const hits: string[] = [];
-  for (const f of uiFiles) for (const s of visible(readFileSync(f, 'utf8'))) if (!allow.test(s) && banned.test(s) && !/[A-Za-z]+\.[A-Za-z]+\(|^[a-z_]+$/.test(s)) hits.push(f.replace(root, '') + ': ' + s.trim().slice(0, 80));
+  // Brianne approved this exact payout option label on December 29, 2026.
+  // Only this whole string, only on the vendor profile screen, is exempt.
+  const approvedPayoutLabel = 'Keep digital cash (XRP)';
+  // GET /v1/vendor/analytics returns released payouts only in XRP (backend/src/vendorAnalytics.js).
+  // The vendor overview shows that exact released total, as web/vendor.html does; no dollar amount is inferred.
+  // Only this whole template, only on the vendor orders screen, is exempt.
+  const releasedPayoutTotal = '${paid.totalXrp} XRP';
+  for (const f of uiFiles) for (const s of visible(readFileSync(f, 'utf8'))) if (!(f === join(root, 'src', 'screens', 'vendor', 'VendorProfile.tsx') && s === approvedPayoutLabel) && !(f === join(root, 'src', 'screens', 'vendor', 'VendorOrders.tsx') && s === releasedPayoutTotal) && !allow.test(s) && banned.test(s) && !/[A-Za-z]+\.[A-Za-z]+\(|^[a-z_]+$/.test(s)) hits.push(f.replace(root, '') + ': ' + s.trim().slice(0, 80));
   assert.deepEqual(hits, []);
 });
 
@@ -78,4 +85,10 @@ test('sign-in branding uses the homepage palette', () => {
     assert.ok(m, 'homepage token --' + token);
     assert.equal(entryTheme[key as keyof typeof pairs], m[1]!.trim());
   }
+});
+
+test('copy: the released payout unit is used once, only by the vendor overview payout total', () => {
+  const src = readFileSync(join(root, 'src', 'screens', 'vendor', 'VendorOrders.tsx'), 'utf8');
+  assert.equal(visible(src).filter((v) => v === '${paid.totalXrp} XRP').length, 1);
+  assert.match(src, /function payoutReleasedTotal\(analytics: VendorAnalytics\)/);
 });

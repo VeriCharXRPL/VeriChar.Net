@@ -82,6 +82,19 @@ export function openVaultPayload(): VaultPayload | null {
   return isVaultOpen() && opened ? opened.payload : null;
 }
 
+/** Only the public parts of the open vault's current key, for release-key registration. */
+export function openVaultPublicReleaseKey(): { publicKeyJwk: Record<string, unknown>; mlKemPublicKey: string } | null {
+  if (!isVaultOpen() || !opened) return null;
+  const payload = opened.payload;
+  if (!Array.isArray(payload.keys) || payload.keys.length === 0) return null;
+  const key = vaultReleaseKey(opened.keyId);
+  if (!key) return null;
+  const pub = key.publicKeyJwk as Record<string, unknown> | undefined;
+  const mlKem = key.mlKemPublicKey;
+  if (!pub || typeof pub.x !== 'string' || !pub.x || typeof pub.y !== 'string' || !pub.y || typeof mlKem !== 'string' || !mlKem) return null;
+  return { publicKeyJwk: { crv: 'P-256', kty: 'EC', x: pub.x, y: pub.y }, mlKemPublicKey: mlKem };
+}
+
 /** The open vault's release key for a registered keyId, or null (web vaultReleaseKey). */
 export function vaultReleaseKey(keyId: string) {
   if (!isVaultOpen()) return null;

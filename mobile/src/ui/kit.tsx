@@ -155,17 +155,36 @@ export function Button({ label, onPress, kind = 'primary', disabled, busy, hint,
   );
 }
 
-export function Field(props: TextInputProps & { label: string }) {
-  const { label, onFocus, onBlur, ...rest } = props;
+export function Field(props: TextInputProps & { label: string; wrapPlaceholder?: boolean }) {
+  const { label, onFocus, onBlur, wrapPlaceholder = false, ...rest } = props;
   const entry = useContext(EntryContext);
   const [focused, setFocused] = useState(false);
+  const [placeholderHeight, setPlaceholderHeight] = useState(0);
+  const input = (
+    <TextInput placeholderTextColor={entry ? t.muted : theme.muted} accessibilityLabel={label}
+      style={[
+        s.field, entry && e.field, entry && focused && e.fieldFocused,
+        wrapPlaceholder && { paddingVertical: 12, minHeight: Math.max(entry ? 56 : theme.minTarget, placeholderHeight + 26) },
+      ]}
+      onFocus={(ev) => { setFocused(true); onFocus?.(ev); }}
+      onBlur={(ev) => { setFocused(false); onBlur?.(ev); }} {...rest}
+      {...(wrapPlaceholder ? { placeholder: undefined, accessibilityHint: rest.accessibilityHint ?? rest.placeholder } : {})} />
+  );
   return (
     <View style={[s.fieldWrap, entry && e.fieldWrap]}>
       <Text style={[s.label, entry && e.label]}>{label}</Text>
-      <TextInput placeholderTextColor={entry ? t.muted : theme.muted} accessibilityLabel={label}
-        style={[s.field, entry && e.field, entry && focused && e.fieldFocused]}
-        onFocus={(ev) => { setFocused(true); onFocus?.(ev); }}
-        onBlur={(ev) => { setFocused(false); onBlur?.(ev); }} {...rest} />
+      {wrapPlaceholder ? (
+        <View style={{ justifyContent: 'center' }}>
+          {input}
+          <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+            style={{ position: 'absolute', left: entry ? 17 : 13, right: entry ? 17 : 13, top: 0, bottom: 0, justifyContent: 'center' }}>
+            <Text onLayout={(ev) => setPlaceholderHeight(Math.ceil(ev.nativeEvent.layout.height))}
+              style={{ fontFamily: theme.font.body, fontSize: 16, lineHeight: 22, color: entry ? t.muted : theme.muted, opacity: rest.value ? 0 : 1 }}>
+              {rest.placeholder}
+            </Text>
+          </View>
+        </View>
+      ) : input}
     </View>
   );
 }
@@ -337,7 +356,8 @@ export function EmptyState({ children }: { children: ReactNode }) {
 
 /** Equal, borderless choices for sign-in. Large accessibility text stacks the choices vertically. */
 const ChoiceLayoutContext = createContext(false);
-export function Choices({ children }: { children: ReactNode }) {
+const ChoiceUnderlineContext = createContext(false);
+export function Choices({ children, underline = false }: { children: ReactNode; underline?: boolean }) {
   const [width, setWidth] = useState(0);
   const items = Children.toArray(children);
   const choices = items.filter((item): item is ReactElement<RowElementProps> => isValidRowElement(item) && item.type === Choice);
@@ -347,24 +367,42 @@ export function Choices({ children }: { children: ReactNode }) {
   const stacked = width > 0 && fittingColumns(width - 8, columns, required, 4) < columns;
   return (
     <ChoiceLayoutContext.Provider value={stacked}>
-      <View style={e.choices} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)}>{measurement}{children}</View>
+      <ChoiceUnderlineContext.Provider value={underline}>
+        <View style={underline ? underlineChoices.group : e.choices} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)}>{measurement}{children}</View>
+      </ChoiceUnderlineContext.Provider>
     </ChoiceLayoutContext.Provider>
   );
 }
 export function Choice({ label, selected, onPress, disabled, columns = 3 }: { label: string; selected: boolean; onPress: () => void; disabled?: boolean; columns?: number }) {
   const { fontScale } = useWindowDimensions();
   const narrow = useContext(ChoiceLayoutContext);
-  const stacked = fontScale >= 1.3 || narrow;
+  const underline = useContext(ChoiceUnderlineContext);
+  const stacked = fontScale >= 1.3 || narrow || (underline && columns === 1);
   return (
     <View style={[e.choiceWrap, { flexBasis: stacked ? '100%' : columns === 3 ? '30%' : '45%' }]}>
       <Pressable onPress={disabled ? undefined : onPress} accessibilityRole="button" accessibilityLabel={label}
         accessibilityState={{ selected, disabled: !!disabled }}
-        style={({ pressed }) => [e.choice, selected && e.choiceOn, disabled && s.off, pressed && !disabled && s.pressed]}>
-        <Text style={[e.choiceText, selected && e.choiceTextOn]}>{label}</Text>
+        style={({ pressed }) => [
+          underline ? h.tab : e.choice,
+          underline && (stacked && columns === 1 ? underlineChoices.listItem : underlineChoices.item),
+          selected && (underline ? h.tabOn : e.choiceOn),
+          disabled && s.off, pressed && !disabled && s.pressed,
+        ]}>
+        <Text style={underline
+          ? [underlineChoices.text, columns === 1 && underlineChoices.listText, selected && h.tabTextOn]
+          : [e.choiceText, selected && e.choiceTextOn]}>{label}</Text>
       </Pressable>
     </View>
   );
 }
+
+const underlineChoices = StyleSheet.create({
+  group: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 4, rowGap: 0, width: '100%', borderBottomWidth: 1, borderBottomColor: theme.line2 },
+  item: { paddingHorizontal: 8, paddingVertical: 12 },
+  listItem: { paddingHorizontal: 4, paddingVertical: 12, alignItems: 'flex-start', borderBottomColor: theme.line },
+  text: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 15, lineHeight: 21, textAlign: 'center' },
+  listText: { textAlign: 'left' },
+});
 
 export const RecoveryCodes = ({ children }: { children: ReactNode }) => <Text style={e.codes}>{children}</Text>;
 export const short = (hex: string) => (hex.length > 12 ? hex.slice(0, 4) + '…' + hex.slice(-2) : hex);
@@ -417,16 +455,18 @@ const e = StyleSheet.create({
   menuSpace: { width: theme.minTarget, height: theme.minTarget },
   scroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingTop: 16, paddingBottom: 24 },
   content: { width: '100%', maxWidth: theme.maxWidth, gap: 16 },
-  brand: { alignItems: 'center', gap: 8, marginBottom: 16 },
+  brand: { alignSelf: 'stretch', alignItems: 'center', gap: 6, marginBottom: 12 },
   brandCompact: { flexDirection: 'row', gap: 12, justifyContent: 'center', marginBottom: 8 },
-  logo: { width: 80, height: 72 },
-  logoCompact: { width: 48, height: 42 },
-  brandText: { alignItems: 'center', gap: 4, flexShrink: 1, maxWidth: '100%' },
-  brandTextCompact: { alignItems: 'flex-start', gap: 0 },
-  brandName: { color: t.white, fontFamily: t.bold, fontSize: 26, lineHeight: 32, letterSpacing: -0.4, textAlign: 'center', includeFontPadding: false },
-  brandNameCompact: { fontSize: 22, lineHeight: 28, textAlign: 'left' },
-  subtitle: { color: t.green, fontFamily: theme.font.semibold, fontSize: 11, lineHeight: 16, letterSpacing: 1.6, textTransform: 'uppercase', textAlign: 'center', includeFontPadding: false },
-  alignLeft: { textAlign: 'left' },
+  // The hero symbol is 240 x 209; keep its proportions and leave room around the edges.
+  logo: { width: 56, height: 56 * 209 / 240, maxWidth: '100%', flexShrink: 0, margin: 2 },
+  logoCompact: { width: 44, height: 44 * 209 / 240, maxWidth: '100%', flexShrink: 0, margin: 2 },
+  brandText: { alignSelf: 'stretch', alignItems: 'center', gap: 4, minWidth: 0, maxWidth: '100%' },
+  brandTextCompact: { alignSelf: 'center', flexShrink: 1, alignItems: 'stretch', gap: 0 },
+  // Android can clip the last glyph when a custom bold font measures too narrowly.
+  brandName: { alignSelf: 'stretch', color: t.white, fontFamily: t.bold, fontSize: 26, lineHeight: 36, letterSpacing: 0, textAlign: 'center', includeFontPadding: true, paddingHorizontal: 6, paddingVertical: 2 },
+  brandNameCompact: { fontSize: 22, lineHeight: 32, textAlign: 'left' },
+  subtitle: { color: t.green, fontFamily: theme.font.semibold, fontSize: 11, lineHeight: 16, letterSpacing: 1.6, textTransform: 'uppercase', textAlign: 'center', includeFontPadding: true, paddingHorizontal: 4 },
+  alignLeft: { textAlign: 'left', paddingLeft: 6 },
   title: { color: t.white, fontFamily: t.bold, fontSize: 32, lineHeight: 38, letterSpacing: -0.8, textAlign: 'center' },
   titleNarrow: { fontSize: 30, lineHeight: 36, letterSpacing: -0.6 },
   body: { color: t.soft, fontSize: 16, lineHeight: 24, textAlign: 'center' },

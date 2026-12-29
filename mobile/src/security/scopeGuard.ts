@@ -65,8 +65,17 @@ const CHARITY: readonly Rule[] = [
 ];
 const VENDOR: readonly Rule[] = [
   r('GET', VENDOR_EARNINGS_PATH),
-  r('GET', '/v1/vendor/shipments'), r('GET', '/v1/custody/release-queue'),
-  r('GET', `/v1/deliveries/needs/${U}`), r('POST', `/v1/deliveries/escrows/${U}/proofs`),
+  r('GET', '/v1/vendor/analytics'),
+  r('GET', '/v1/vendor/profile'), r('PUT', '/v1/vendor/profile'), r('PATCH', '/v1/vendor/profile'),
+  r('GET', '/v1/vendor/shipments'), r('POST', `/v1/vendor/shipments/${U}`),
+  r('POST', `/v1/vendor/shipments/${U}/verify`), r('POST', `/v1/vendor/shipments/${U}/delay`),
+  r('GET', '/v1/custody/release-queue'),
+  r('GET', `/v1/custody/needs/${U}/release-keys`), r('POST', `/v1/custody/needs/${U}/release-keys`),
+  r('POST', `/v1/custody/release-key-requests/${U}/finish`),
+  r('GET', `/v1/custody/release-kits/${C}/backup`),
+  r('GET', `/v1/deliveries/needs/${U}`),
+  r('GET', `/v1/deliveries/needs/${U}/candidates`), r('POST', `/v1/deliveries/needs/${U}/escrows`),
+  r('POST', `/v1/deliveries/escrows/${U}/proofs`),
   r('POST', `/v1/deliveries/escrows/${U}/check`), r('POST', `/v1/deliveries/signatures/${U}/finish`),
 ];
 // Donor: browse public verified needs, start and finish a gift from the donor's own wallet, and list that wallet's gifts.
