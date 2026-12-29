@@ -45,6 +45,8 @@ export interface ClientOptions {
   fetchImpl?: FetchLike;
   /** Account session (vcas_...), passcode + 2FA. */
   getAccountToken: () => string | null;
+  /** Called when the server rotates the account session token on privilege upgrade. */
+  onAccountTokenRotated?: (session: { token: string; expiresAt?: string }) => void | Promise<void>;
   /** Charity portal session (vcs_...), Xaman wallet sign-in by EIN. Charity only. */
   getPortalToken: () => string | null;
   /** The chosen role; every route is checked against it. */
@@ -142,6 +144,13 @@ export function createApiClient(opts: ClientOptions) {
       const code = json && typeof json === 'object' && typeof (json as { error?: unknown }).error === 'string' ? (json as { error: string }).error : 'http_error';
       const ra = Number(res.headers?.get('retry-after'));
       throw new ApiError(res.status, code, json, Number.isFinite(ra) && ra > 0 ? ra : null);
+    }
+    if (opts.onAccountTokenRotated && path.startsWith('/v1/account/') && json && typeof json === 'object') {
+      const rotated = (json as { sessionToken?: unknown; sessionExpiresAt?: unknown }).sessionToken;
+      if (typeof rotated === 'string' && ACCOUNT.test(rotated)) {
+        const exp = (json as { sessionExpiresAt?: unknown }).sessionExpiresAt;
+        await opts.onAccountTokenRotated({ token: rotated, expiresAt: typeof exp === 'string' ? exp : undefined });
+      }
     }
     return json as T;
   }

@@ -527,6 +527,8 @@ services:
       # Matches backend/package.json engines and CI (.github/workflows/backend-tests.yml).
       - key: NODE_VERSION
         value: "22"
+      - key: WEBAUTHN_ANDROID_ORIGINS
+        value: "android:apk-key-hash:GyyYjfDmFtHU8ZH8CXQnu-DAA5xyJnKoLXPN5HXssvw"
       - key: XRPL_WS_URL
         value: wss://s.altnet.rippletest.net:51233
       # M2: pinned to Testnet. Mainnet also needs MAINNET_ENABLED=true AND every readiness gate

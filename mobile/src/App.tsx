@@ -86,7 +86,7 @@ function CompanionApp() {
   // A tapped push waits here until every sign-in step is done; focusId then picks the matching row once.
   const [pendingTap, setPendingTap] = useState<PendingIntent | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const api = useMemo(() => createApiClient({ config, fetchImpl, charityAccountFallback: true, getAccountToken: () => sessions.account()?.token ?? null, getPortalToken: () => sessions.portal()?.token ?? null, getRole: () => role }), [role]);
+  const api = useMemo(() => createApiClient({ config, fetchImpl, charityAccountFallback: true, getAccountToken: () => sessions.account()?.token ?? null, onAccountTokenRotated: (s) => { const cur = sessions.account(); return sessions.set('account', { ...(cur || {}), token: s.token, expiresAt: s.expiresAt || cur?.expiresAt || new Date(Date.now() + 30 * 60_000).toISOString() }); }, getPortalToken: () => sessions.portal()?.token ?? null, getRole: () => role }), [role]);
   // Push (M3): register this phone only after a FULL sign-in; stop pushes before signing out. Never blocks either.
   const devicePush = useMemo(() => createDevicePush({
     api, source: nativePushTokenSource, appVersion: COMPANION_APP_VERSION, newUuid: randomUUID,

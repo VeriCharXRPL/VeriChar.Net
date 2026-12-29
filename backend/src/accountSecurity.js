@@ -28,7 +28,8 @@
  *     stored only as HMAC-SHA-256, at most 5 attempts per code, rate limited per account.
  */
 
-const { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, randomInt, scrypt, timingSafeEqual } = require('node:crypto');
+const { createCipheriv, createDecipheriv, createHmac, createPublicKey, hkdfSync, randomBytes, randomInt, scrypt, timingSafeEqual } = require('node:crypto');
+const { keyIdFor } = require('./partyKeys');
 const { promisify } = require('node:util');
 
 // Async scrypt (libuv thread pool), so concurrent passcode checks never block the event loop.
@@ -62,6 +63,14 @@ const TOTP_DIGITS = 6;
 const TOTP_WINDOW = 1;
 const RECOVERY_CODE_COUNT = 10;
 const PASSCODE_MAX_FAILURES = 5;
+const PASSCODE_DELAY_START_FAILURES = 5;
+const PASSCODE_DELAY_SCHEDULE_MS = Object.freeze([60_000, 5 * 60_000, 15 * 60_000]);
+const PASSCODE_HARD_LOCK_FAILURES = 10;
+const PASSCODE_LOCKOUT_POLICY = Object.freeze({
+  delayStart: PASSCODE_DELAY_START_FAILURES,
+  delayScheduleMs: PASSCODE_DELAY_SCHEDULE_MS,
+  hardLockFailures: PASSCODE_HARD_LOCK_FAILURES,
+});
 const PASSCODE_LOCK_MS = 15 * 60_000;
 const SCRYPT = Object.freeze({ N: 16384, r: 8, p: 1, keyLen: 32 });
 const MAX_PRF_SLOTS = 5;
@@ -207,7 +216,13 @@ function validateVaultRecord(record) {
   if (!exactKeys(pk, ['keyId', 'p256', 'mlKem768'])) bad('publicKeys');
   if (typeof pk.keyId !== 'string' || !/^[0-9a-f]{64}$/.test(pk.keyId)) bad('keyId');
   if (!exactKeys(pk.p256, ['crv', 'kty', 'x', 'y']) || pk.p256.crv !== 'P-256' || pk.p256.kty !== 'EC' || !isB64u(pk.p256.x, 32) || !isB64u(pk.p256.y, 32)) bad('p256');
+  try {
+    createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: pk.p256.x, y: pk.p256.y }, format: 'jwk' });
+  } catch {
+    bad('p256');
+  }
   if (!isB64u(pk.mlKem768, 1184)) bad('mlKem768');
+  if (pk.keyId !== keyIdFor(pk.p256, pk.mlKem768)) bad('keyId');
   for (const k of ['createdAt', 'updatedAt']) if (record[k] !== undefined && (typeof record[k] !== 'string' || !ISO_RE.test(record[k]))) bad(k);
   return JSON.parse(JSON.stringify(record));
 }
@@ -460,7 +475,7 @@ function createSmsSender(env = process.env, { fetchImpl = fetch, log = console.l
 
 module.exports = {
   ACCOUNT_ROLES, GATED_ROLES, secondFactorRequired, SECOND_FACTORS, FORBIDDEN_FIELD, PBKDF2_MIN_ITERATIONS, OTP_TTL_MS, OTP_MAX_ATTEMPTS, TOTP_STEP_SECONDS,
-  RECOVERY_CODE_COUNT, PASSCODE_MAX_FAILURES, PASSCODE_LOCK_MS, MAX_PRF_SLOTS,
+  RECOVERY_CODE_COUNT, PASSCODE_MAX_FAILURES, PASSCODE_LOCK_MS, PASSCODE_DELAY_START_FAILURES, PASSCODE_DELAY_SCHEDULE_MS, PASSCODE_HARD_LOCK_FAILURES, PASSCODE_LOCKOUT_POLICY, MAX_PRF_SLOTS,
   AccountSecurityError, findForbiddenFields, assertZeroKnowledgeBody, normalizeRole, normalizeAddress, validateKdf,
   ARGON2ID_MIN_MEMORY_KIB, ARGON2ID_MIN_ITERATIONS, validateAuthVerifier, validateVaultRecord, resolveVerifierPepper, hashVerifier, verifierMatches, verifierNeedsPepperUpgrade, deriveAccountSecurityKey, sealSecret, openSecret,
   keyedHash, safeEqualHex, base32Encode, base32Decode, generateTotpSecret, hotp, totpStep, totpCode, verifyTotp, otpauthUri,

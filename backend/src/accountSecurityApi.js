@@ -385,6 +385,7 @@ function createAccountSecurityRoutes({
     if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
     const ctx = await loadSession(ext.token);
     if (!ctx) { err(response, 'account_session_required', 401); return null; }
+    ctx.viaCookie = ext.viaCookie;
     if ((level === 'passcode' || level === 'full') && !ctx.session.passcodeOk) { err(response, 'passcode_verification_required', 403); return null; }
     if (level === 'full' && !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
     return ctx;
@@ -624,6 +625,54 @@ function createAccountSecurityRoutes({
     if (response) setSessionCookie(request, response, token);
     return { token, expiresAt: new Date(nowMs + SESSION_TTL_MS).toISOString() };
   }
+  async function rotateSession(ctx, patch, nowMs, request, response) {
+    const token = 'vcas_' + randomBytes(32).toString('hex');
+    const tokenHash = sha256(token);
+    const merged = {
+      passcodeOk: patch.passcodeOk !== undefined ? patch.passcodeOk : ctx.session.passcodeOk,
+      secondFactorOk: patch.secondFactorOk !== undefined ? patch.secondFactorOk : ctx.session.secondFactorOk,
+      steppedUpAt: patch.steppedUpAt !== undefined ? patch.steppedUpAt : ctx.session.steppedUpAt,
+      passkeySteppedUpAt: patch.passkeySteppedUpAt !== undefined ? patch.passkeySteppedUpAt : ctx.session.passkeySteppedUpAt,
+      settingsPasscodeAt: patch.settingsPasscodeAt !== undefined ? patch.settingsPasscodeAt : ctx.session.settingsPasscodeAt,
+      settingsSecondAt: patch.settingsSecondAt !== undefined ? patch.settingsSecondAt : ctx.session.settingsSecondAt,
+    };
+    await store.createSession({
+      tokenHash,
+      accountId: ctx.account.id,
+      passcodeOk: merged.passcodeOk,
+      secondFactorOk: merged.secondFactorOk,
+      expiresAt: Date.parse(ctx.session.expiresAt),
+    });
+    await store.updateSession(tokenHash, merged);
+    await store.revokeSession(ctx.tokenHash, nowMs);
+    if (response) setSessionCookie(request, response, token);
+    ctx.tokenHash = tokenHash;
+    ctx.session = { ...ctx.session, ...merged, tokenHash };
+    return ctx.viaCookie ? {} : { sessionToken: token, sessionExpiresAt: ctx.session.expiresAt };
+  }
+  async function checkPasscodeWithLockout(response, account, candidateVerifier, nowMs, limitKey) {
+    if (limitKey && !limiter.hit(limitKey, 10).allowed) {
+      err(response, 'rate_limited', 429);
+      return false;
+    }
+    const slot = await store.reservePasscodeAttempt(account.id, sec.PASSCODE_LOCKOUT_POLICY, nowMs);
+    if (!slot.allowed) {
+      err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil, ...(slot.requiresStepUp ? { requiresStepUp: true } : {}) });
+      return false;
+    }
+    if (!(await sec.verifierMatches(candidateVerifier, account.passcodeVerifier))) {
+      if (slot.requiresStepUp || slot.lockedUntil) {
+        console.warn(JSON.stringify({ event: 'passcode_locked', accountId: account.id, attempt: slot.attempt, requiresStepUp: Boolean(slot.requiresStepUp), lockedUntil: slot.lockedUntil || null }));
+        await stopPush('account', account.id, 'account_locked');
+        err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil, ...(slot.requiresStepUp ? { requiresStepUp: true } : {}) });
+        return false;
+      }
+      err(response, 'passcode_incorrect', 403);
+      return false;
+    }
+    await store.clearPasscodeFailures(account.id, nowMs);
+    return true;
+  }
 
   async function handleFinish(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
@@ -728,6 +777,9 @@ function createAccountSecurityRoutes({
     for (const h of rec.contactHashes) { account = await store.getAccountByContact(rec.role, rec.method, h); if (account) break; }
     if (!account) {
       account = await store.createContactAccount({ id: rec.newAccountId, role: rec.role, contactMethod: rec.method, contactHash: rec.contactHashes[0], contactEnc: rec.contactEnc }, nowMs);
+    } else if (rec.method === 'email' && account.failedPasscodeAttempts > 0) {
+      await store.clearPasscodeFailures(account.id, nowMs);
+      console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: account.id, method: 'email_otp' }));
     }
     return sendJson(response, 201, { ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
   }
@@ -784,13 +836,7 @@ function createAccountSecurityRoutes({
     try { sec.validateAuthVerifier(body.authVerifier); } catch (e) { return err(response, e.code); }
     if (!limiter.hit('delete:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
     const nowMs = now();
-    const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
-    if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
-    if (!(await sec.verifierMatches(body.authVerifier, a.passcodeVerifier))) {
-      if (slot.lockedUntil) { await stopPush('account', a.id, 'account_locked'); return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }); }
-      return err(response, 'passcode_incorrect', 403);
-    }
-    await store.clearPasscodeFailures(a.id, nowMs);
+    if (!(await checkPasscodeWithLockout(response, a, body.authVerifier, nowMs, null))) return;
     const out = await store.deleteAccount(a.id, { reason: 'user_request' }, nowMs);
     if (!out) return err(response, 'account_session_required', 401);
     // Postgres revokes the push devices in the same transaction; this also covers a separate push store.
@@ -924,16 +970,16 @@ function createAccountSecurityRoutes({
       const existingVault = await store.getVault(a.id);
       if (existingVault && existingVault.record.slots.some((slot) => slot && slot.kind === 'passcode')) return err(response, 'vault_rewrap_required', 409, { note: 'Change the passcode with POST /v1/account/passcode/rotate, together with the re-wrapped vault.' });
       if (a.passcodeKdf && a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
-      if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) return err(response, 'passcode_incorrect', 403);
+      if (!(await checkPasscodeWithLockout(response, a, body.currentAuthVerifier, now(), 'passcode-change:' + a.id))) return;
     } else if (body.currentAuthVerifier !== undefined) return err(response, 'unknown_field');
     const nowMs = now();
     await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier), passcodeKdf: kdf, passcodeSetAt: nowMs, failedPasscodeAttempts: 0, lockedUntil: null }, nowMs);
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
-    await store.updateSession(ctx.tokenHash, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) });
+    const rotated = await rotateSession(ctx, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) }, nowMs, request, response);
     // A changed passcode signs out every other session of this account.
     const revokedSessions = changing ? await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs) : 0;
     if (changing) await stopPush('account', a.id, 'passcode_rotated');
-    return sendJson(response, 200, { ...(await statusView(await store.getAccountById(a.id))), revokedSessions });
+    return sendJson(response, 200, { ...(await statusView(await store.getAccountById(a.id))), revokedSessions, ...rotated });
   }
   /**
    * Atomic passcode + vault rotation. The browser runs keyVault.changePasscode (the SAME vault
@@ -961,15 +1007,7 @@ function createAccountSecurityRoutes({
     if (a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
     if (kdf.salt === a.passcodeKdf.salt) return err(response, 'kdf_salt_must_change');
     const nowMs = now();
-    if (!limiter.hit('rotate:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
-    // Same rule as /passcode/verify: the attempt is counted atomically BEFORE the slow scrypt check.
-    const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
-    if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
-    if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) {
-      if (slot.lockedUntil) { await stopPush('account', a.id, 'account_locked'); return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }); }
-      return err(response, 'passcode_incorrect', 403);
-    }
-    await store.clearPasscodeFailures(a.id, nowMs);
+    if (!(await checkPasscodeWithLockout(response, a, body.currentAuthVerifier, nowMs, 'rotate:' + a.id))) return;
     if (body.authVerifier === body.currentAuthVerifier) return err(response, 'passcode_unchanged');
     const out = await store.rotatePasscodeAndVault(a.id, {
       expectedPasscodeVerifier: a.passcodeVerifier,
@@ -1001,21 +1039,14 @@ function createAccountSecurityRoutes({
     const a = ctx.account;
     if (!a.passcodeVerifier) return err(response, 'passcode_not_set', 409);
     const nowMs = now();
-    // Count the attempt atomically BEFORE the slow scrypt check: parallel guesses share one cap.
-    const slot = await store.reservePasscodeAttempt(a.id, { maxFailures: sec.PASSCODE_MAX_FAILURES, lockMs: sec.PASSCODE_LOCK_MS }, nowMs);
-    if (!slot.allowed) return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil });
-    if (!(await sec.verifierMatches(body.authVerifier, a.passcodeVerifier))) {
-      if (slot.lockedUntil) { await stopPush('account', a.id, 'account_locked'); return err(response, 'passcode_locked', 429, { lockedUntil: slot.lockedUntil }); }
-      return err(response, 'passcode_incorrect', 403);
-    }
-    await store.clearPasscodeFailures(a.id, nowMs);
+    if (!(await checkPasscodeWithLockout(response, a, body.authVerifier, nowMs, null))) return;
     if (sec.verifierNeedsPepperUpgrade(a.passcodeVerifier)) {
       await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier) }, nowMs);
     }
     // On a full session, re-checking the passcode is a step-up.
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
-    await store.updateSession(ctx.tokenHash, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) });
-    return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk || donorPasscodeStepUp) });
+    const rotated = await rotateSession(ctx, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) }, nowMs, request, response);
+    return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk || donorPasscodeStepUp), ...rotated });
   }
 
   // ---------- second factor ----------
@@ -1057,8 +1088,8 @@ function createAccountSecurityRoutes({
     const nowMs = now();
     const recoveryCodes = await issueRecoveryCodesIfFirst(a, nowMs);
     await store.updateAccount(a.id, { totpSecretEnc: a.totpPendingEnc, totpPendingEnc: null, totpLastStep: check.step, totpEnabledAt: nowMs }, nowMs);
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
-    return sendJson(response, 200, { enabled: 'totp', ...(recoveryCodes ? { recoveryCodes } : {}) });
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 200, { enabled: 'totp', ...(recoveryCodes ? { recoveryCodes } : {}), ...rotated });
   }
 
   async function sendOtp(response, account, method, purpose, destination) {
@@ -1123,13 +1154,15 @@ function createAccountSecurityRoutes({
       ? { emailEnc: otp.destinationEnc, emailHash: otp.destinationHash, emailVerifiedAt: nowMs }
       : { phoneEnc: otp.destinationEnc, phoneHash: otp.destinationHash, phoneVerifiedAt: nowMs };
     await store.updateAccount(ctx.account.id, patch, nowMs);
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
-    return sendJson(response, 200, { enabled: otp.method, ...(recoveryCodes ? { recoveryCodes } : {}) });
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 200, { enabled: otp.method, ...(recoveryCodes ? { recoveryCodes } : {}), ...rotated });
   }
   async function handleSend(request, response) {
-    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['method']) || !['email', 'sms'].includes(body.method)) return err(response, 'invalid_method');
+    const unlockingByEmail = body.method === 'email' && ctx.account.failedPasscodeAttempts >= sec.PASSCODE_HARD_LOCK_FAILURES;
+    if (!ctx.session.passcodeOk && !unlockingByEmail) return err(response, 'passcode_verification_required', 403);
     const a = ctx.account;
     const enc = body.method === 'email' ? a.emailEnc : a.phoneEnc;
     if (!(body.method === 'email' ? a.emailVerifiedAt : a.phoneVerifiedAt) || !enc) return err(response, 'method_not_enrolled', 409);
@@ -1137,9 +1170,11 @@ function createAccountSecurityRoutes({
     return sendOtp(response, a, body.method, 'signin', destination);
   }
   async function handleVerify(request, response) {
-    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['method', 'code', 'challengeId'])) return err(response, 'unknown_field');
+    const unlockingByEmail = body.method === 'email' && ctx.account.failedPasscodeAttempts >= sec.PASSCODE_HARD_LOCK_FAILURES;
+    if (!ctx.session.passcodeOk && !unlockingByEmail) return err(response, 'passcode_verification_required', 403);
     const a = ctx.account;
     if (!secondFactorEnabled(a)) return err(response, 'second_factor_not_enrolled', 409);
     if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
@@ -1166,8 +1201,12 @@ function createAccountSecurityRoutes({
       }
       if (!consumed) return err(response, 'invalid_code', 403);
     } else return err(response, 'invalid_method');
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
-    return sendJson(response, 200, { verified: true, method: body.method });
+    if (body.method === 'email' && a.failedPasscodeAttempts > 0) {
+      await store.clearPasscodeFailures(a.id, nowMs);
+      console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: a.id, method: 'email_otp' }));
+    }
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 200, { verified: true, method: body.method, ...rotated });
   }
 
   async function handleRecoveryRegenerate(request, response) {
@@ -1210,7 +1249,7 @@ function createAccountSecurityRoutes({
     if (rotate) {
       if (!current) return err(response, 'vault_not_found', 404);
       if (record.keyVersion !== current.keyVersion + 1 || record.publicKeys.keyId === current.record.publicKeys.keyId) return err(response, 'rotation_requires_new_key', 409);
-    } else if (current && record.keyVersion !== current.keyVersion) return err(response, 'use_rotate_for_new_key', 409);
+    } else if (current && (record.keyVersion !== current.keyVersion || canonicalize(record.publicKeys) !== canonicalize(current.record.publicKeys))) return err(response, 'use_rotate_for_new_key', 409);
     if (!current && record.vaultVersion !== 1) return err(response, 'vault_version_must_start_at_1', 409);
     const out = await store.putVault(ctx.account.id, record, { expectedVersion }, now());
     if (out.conflict) return err(response, out.conflict, 409, { currentVersion: out.currentVersion });
@@ -1227,6 +1266,7 @@ function createAccountSecurityRoutes({
       webauthnConfigCache = wa.normalizeConfig({
         rpId: w.rpId || domain,
         origins: w.origins || ['https://' + domain, 'https://www.' + domain],
+        androidOrigins: w.androidOrigins || [],
         allowLocalhost: Boolean(w.allowLocalhost) && !production && NETWORK !== 'mainnet',
       });
       return webauthnConfigCache;
@@ -1311,8 +1351,8 @@ function createAccountSecurityRoutes({
     const out = await store.addWebauthnCredential({ ...rec, accountId: ctx.account.id, label }, { maxPerAccount: MAX_PASSKEYS }, nowMs);
     if (out.conflict) return err(response, out.conflict, 409);
     // UV passkey registration proves user verification and satisfies the strong factor + settings step-up.
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs });
-    return sendJson(response, 201, { credential: presentPasskey(out.credential) });
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 201, { credential: presentPasskey(out.credential), ...rotated });
   }
   async function handlePasskeyList(request, response) {
     const ctx = await requireLinkSession(request, response); if (!ctx) return;
@@ -1329,7 +1369,7 @@ function createAccountSecurityRoutes({
     return sendJson(response, 200, { revoked: true });
   }
   async function handlePasskeyStepUpOptions(request, response) {
-    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, [])) return err(response, 'unknown_field');
     const cfg = webauthnConfig(response); if (!cfg) return;
@@ -1343,7 +1383,7 @@ function createAccountSecurityRoutes({
     } });
   }
   async function handlePasskeyStepUpVerify(request, response) {
-    const ctx = await requireSession(request, response, 'passcode'); if (!ctx) return;
+    const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readWebauthnBody(request, response, ['challengeId', 'credential']); if (!body) return;
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-step-up-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
@@ -1362,9 +1402,13 @@ function createAccountSecurityRoutes({
     // Compare-and-set: two parallel assertions with the same counter cannot both pass.
     const nowMs = now();
     if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: ctx.account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) return failed('counter_conflict');
-    // A server-verified UV passkey assertion counts as the strong factor for all roles.
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs });
-    return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000 });
+    // A server-verified UV passkey assertion counts as the strong factor for all roles and unlocks any passcode lockout.
+    if (ctx.account.failedPasscodeAttempts > 0) {
+      await store.clearPasscodeFailures(ctx.account.id, nowMs);
+      console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: ctx.account.id, method: 'passkey' }));
+    }
+    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs }, nowMs, request, response);
+    return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000, ...rotated });
   }
 
   async function handleLogout(request, response) {

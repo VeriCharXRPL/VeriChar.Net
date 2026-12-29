@@ -114,10 +114,14 @@ describe('M4: stored contact codes, attach sign-in, account deletion', () => {
     const s = await walletSession(base, 'donor', w);
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets('long enough pass 9', kdf);
-    assert.equal((await call('POST', '/v1/account/passcode', { token: s.token, body: { authVerifier, kdf } })).status, 200);
+    const ps = await call('POST', '/v1/account/passcode', { token: s.token, body: { authVerifier, kdf } });
+    assert.equal(ps.status, 200);
+    if (ps.body.sessionToken) s.token = ps.body.sessionToken;
     const en = await call('POST', '/v1/account/2fa/email/enroll', { token: s.token, body: { email: 'two.step@example.org' } });
     assert.equal(en.status, 201, JSON.stringify(en.body));
-    assert.equal((await call('POST', '/v1/account/2fa/confirm', { token: s.token, body: { challengeId: en.body.challengeId, code: lastCode(emails) } })).status, 200);
+    const cf = await call('POST', '/v1/account/2fa/confirm', { token: s.token, body: { challengeId: en.body.challengeId, code: lastCode(emails) } });
+    assert.equal(cf.status, 200);
+    if (cf.body.sessionToken) s.token = cf.body.sessionToken;
     const same = await call('POST', '/v1/account/contact/attach/start', { token: s.token, body: { method: 'email', email: 'Two.Step@example.org' } });
     assert.deepEqual([same.status, same.body.error], [409, 'second_factor_must_differ']);
     clock += 6 * 60_000;
@@ -151,12 +155,16 @@ describe('M4: stored contact codes, attach sign-in, account deletion', () => {
     // a contact-first account with a linked-later wallet-free identity, 2-step by SMS, and two signed-in phones
     const cs = await call('POST', '/v1/account/contact/start', { body: { role: 'charity', method: 'email', email: 'leaving@example.org' } });
     const first = await call('POST', '/v1/account/contact/finish', { body: { challengeId: cs.body.challengeId, code: lastCode(emails) } });
-    const token = first.body.token; const id = first.body.account.id;
+    let token = first.body.token; const id = first.body.account.id;
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets('leaving passcode 1', kdf);
-    assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
+    const ps2 = await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } });
+    assert.equal(ps2.status, 200);
+    if (ps2.body.sessionToken) token = ps2.body.sessionToken;
     const en = await call('POST', '/v1/account/2fa/sms/enroll', { token, body: { phone: '+13125550777' } });
-    assert.equal((await call('POST', '/v1/account/2fa/confirm', { token, body: { challengeId: en.body.challengeId, code: lastCode(texts) } })).status, 200);
+    const cf2 = await call('POST', '/v1/account/2fa/confirm', { token, body: { challengeId: en.body.challengeId, code: lastCode(texts) } });
+    assert.equal(cf2.status, 200);
+    if (cf2.body.sessionToken) token = cf2.body.sessionToken;
     const pending = await call('POST', '/v1/account/2fa/send', { token, body: { method: 'sms' } });
     assert.equal(pending.status, 201);
     clock += 11 * 60_000;

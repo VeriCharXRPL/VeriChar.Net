@@ -389,10 +389,11 @@ function defaultCareGate(getPool, careStore, nppesClient, now) {
 }
 
 function webauthnConfigFromEnv(env) {
-  if (!env.WEBAUTHN_RP_ID && !env.WEBAUTHN_ORIGINS) return null;
+  if (!env.WEBAUTHN_RP_ID && !env.WEBAUTHN_ORIGINS && !env.WEBAUTHN_ANDROID_ORIGINS) return null;
   return {
     rpId: env.WEBAUTHN_RP_ID || 'verichar.net',
     origins: String(env.WEBAUTHN_ORIGINS || 'https://verichar.net,https://www.verichar.net').split(',').map((o) => o.trim()).filter(Boolean),
+    androidOrigins: String(env.WEBAUTHN_ANDROID_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
     allowLocalhost: env.WEBAUTHN_ALLOW_LOCALHOST === 'true',
   };
 }

@@ -25,12 +25,16 @@ describe('Email / phone-first accounts and deferred wallet linking', () => {
   const emails = []; const texts = [];
   const lastCode = (box) => /(\d{6})/.exec(box[box.length - 1].text)[1];
 
+  const rotated = new Map();
+  const resolveToken = (t) => { let cur = t; while (cur && rotated.has(cur)) cur = rotated.get(cur); return cur; };
   const call = async (method, path, { body, token, headers = {} } = {}) => {
     const h = { ...headers };
     if (body !== undefined) h['content-type'] = 'application/json';
-    if (token) h.authorization = 'Bearer ' + token;
+    const eff = resolveToken(token);
+    if (eff) h.authorization = 'Bearer ' + eff;
     const res = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
     let json = null; try { json = await res.json(); } catch { json = null; }
+    if (eff && json && typeof json.sessionToken === 'string') rotated.set(eff, json.sessionToken);
     return { status: res.status, body: json };
   };
   async function contactSignIn(role, method, value) {
@@ -44,12 +48,15 @@ describe('Email / phone-first accounts and deferred wallet linking', () => {
   async function makeFull(token) {
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
-    assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
+    const ps = await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } });
+    assert.equal(ps.status, 200);
+    if (ps.body.sessionToken) token = ps.body.sessionToken;
     const en = await call('POST', '/v1/account/2fa/totp/enroll', { token, body: {} });
     assert.equal(en.status, 201);
     const conf = await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } });
     assert.equal(conf.status, 200);
-    return { authVerifier, totpSecret: en.body.secret, recoveryCodes: conf.body.recoveryCodes };
+    if (conf.body.sessionToken) token = conf.body.sessionToken;
+    return { token, authVerifier, totpSecret: en.body.secret, recoveryCodes: conf.body.recoveryCodes };
   }
 
   before(async () => {
@@ -159,11 +166,13 @@ describe('Email / phone-first accounts and deferred wallet linking', () => {
   it('passcode -> 2-step -> full; 2-step must differ from the sign-in contact', async () => {
     clock += 11 * 60_000;
     const out = await contactSignIn('charity', 'email', 'giving@example.org');
-    const token = out.token;
+    let token = out.token;
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
     assert.equal((await call('POST', '/v1/account/2fa/totp/enroll', { token, body: {} })).body.error, 'passcode_verification_required');
-    assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
+    const p2 = await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } });
+    assert.equal(p2.status, 200);
+    if (p2.body.sessionToken) token = p2.body.sessionToken;
     const same = await call('POST', '/v1/account/2fa/email/enroll', { token, body: { email: 'GIVING@example.org' } });
     assert.deepEqual([same.status, same.body.error], [409, 'second_factor_must_differ']);
     assert.equal((await call('GET', '/v1/account/vault', { token })).body.error, 'second_factor_required');
@@ -171,6 +180,7 @@ describe('Email / phone-first accounts and deferred wallet linking', () => {
     assert.equal(en.status, 201);
     const conf = await call('POST', '/v1/account/2fa/confirm', { token, body: { challengeId: en.body.challengeId, code: lastCode(texts) } });
     assert.equal(conf.status, 200);
+    if (conf.body.sessionToken) token = conf.body.sessionToken;
     assert.equal(conf.body.recoveryCodes.length, 10);
     const status = await call('GET', '/v1/account/security', { token });
     assert.equal(status.body.session.secondFactorOk, true);
@@ -182,13 +192,15 @@ describe('Email / phone-first accounts and deferred wallet linking', () => {
   it('deferred linking (web): full + fresh session, bound to this account, once only, no hijacking', async () => {
     clock += 11 * 60_000;
     const out = await contactSignIn('vendor', 'sms', '+13125550101');
-    const token = out.token;
+    let token = out.token;
     const wallet = xrpl.Wallet.generate();
     assert.equal((await call('POST', '/v1/account/wallet/link/challenge', { token, body: { address: wallet.classicAddress } })).body.error, 'passcode_verification_required');
     const { authVerifier } = await makeFull(token);
     clock += 6 * 60_000; // step-up goes stale
     assert.equal((await call('POST', '/v1/account/wallet/link/challenge', { token, body: { address: wallet.classicAddress } })).body.error, 'step_up_required');
-    assert.equal((await call('POST', '/v1/account/passcode/verify', { token, body: { authVerifier } })).status, 200);
+    const pv = await call('POST', '/v1/account/passcode/verify', { token, body: { authVerifier } });
+    assert.equal(pv.status, 200);
+    if (pv.body.sessionToken) token = pv.body.sessionToken;
     const ch = await call('POST', '/v1/account/wallet/link/challenge', { token, body: { address: wallet.classicAddress } });
     assert.equal(ch.status, 201);
     assert.equal(ch.body.statement.kind, 'verichar/account-link');
@@ -259,7 +271,7 @@ describe('Email / phone-first accounts and deferred wallet linking', () => {
     const { recoveryCodes } = await makeFull(out.token);
     // Lost passcode: sign in again with a code (first level only).
     const again = await contactSignIn('vendor', 'email', 'lost.passcode@example.com');
-    const token = again.token;
+    let token = again.token;
     assert.equal((await call('POST', '/v1/account/reset/contact', { token, body: { confirm: 'yes' } })).body.error, 'confirmation_required');
     assert.equal((await call('POST', '/v1/account/reset/contact', { token, body: { confirm: 'ERASE' } })).body.error, 'recovery_code_required');
     assert.equal((await call('POST', '/v1/account/reset/contact', { token, body: { confirm: 'ERASE', recoveryCode: 'aaaa-bbbb-cccc-dddd' } })).body.error, 'invalid_code');
@@ -296,7 +308,7 @@ describe('the funds gate refuses an account with no linked address', () => {
     const { createAccountSecurityRoutes } = require('../src/accountSecurityApi');
     const store = createMemoryAccountSecurityStore();
     const account = await store.createContactAccount({ id: crypto.randomUUID(), role: 'vendor', contactMethod: 'email', contactHash: 'a'.repeat(64), contactEnc: { v: 1 } }, Date.now());
-    const token = 'vcas_' + 'b'.repeat(64);
+    let token = 'vcas_' + 'b'.repeat(64);
     const { createHash } = require('node:crypto');
     await store.createSession({ tokenHash: createHash('sha256').update(token).digest('hex'), accountId: account.id, passcodeOk: true, secondFactorOk: true, expiresAt: Date.now() + 60_000 });
     const sent = [];
