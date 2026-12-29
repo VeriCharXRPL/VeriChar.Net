@@ -379,6 +379,7 @@ async function passkeyAttempt(errors: Error[], withVault: boolean) {
   let attempts = 0;
   const mod = loadTsx('src/auth/passkeys.ts', {
     'react-native': { Platform: { OS: 'android' } },
+    'expo-constants': { __esModule: true, default: { expoConfig: { extra: { variant: 'production' } } } },
     'react-native-passkeys': {
       isSupported: () => true,
       create: async () => { const e = errors[attempts++]; throw e ?? errors[0]; },
@@ -411,7 +412,7 @@ for (const [name, error] of otherErrors) {
     const out = await passkeyAttempt([error], false);
     assert.equal(out.result.message, 'Could not add a passkey. Try again.');
     const retry = await passkeyAttempt([error, error], true);
-    assert.equal(retry.attempts, 2);
+    assert.equal(retry.attempts, 1, 'a failed prompt does not reopen automatically');
     assert.equal(retry.result.message, 'Could not add a passkey. Try again.');
   });
 }

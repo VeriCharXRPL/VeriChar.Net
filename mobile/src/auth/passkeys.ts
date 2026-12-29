@@ -4,12 +4,94 @@
  * Only the standard assertion / attestation fields are sent. Extension results stay on the device.
  */
 import { Platform } from 'react-native';
-import { create, get, isSupported } from 'react-native-passkeys';
+import Constants from 'expo-constants';
+import { create as nativeCreate, get as nativeGet, isSupported } from 'react-native-passkeys';
 import { ApiError, type ApiClient } from '../api/client.ts';
 import { plain } from '../ui/copy.ts';
 import Vault from '../crypto/shared/keyVault.js';
 
 type Json = Record<string, unknown>;
+
+// The build embeds APP_VARIANT in the Expo config. Only preview builds show passkey diagnostics.
+const nativePromptDiagnostics = new WeakMap<object, string>();
+const PASSKEY_DOM_ERRORS = [
+  'Abort', 'Constraint', 'DataClone', 'Data', 'Encoding', 'HierarchyRequest', 'InUseAttribute', 'IndexSize',
+  'InvalidAccess', 'InvalidCharacter', 'InvalidModification', 'InvalidNodeType', 'InvalidState', 'Namespace',
+  'Network', 'NoModificationAllowed', 'NotAllowed', 'NotFound', 'NotReadable', 'NotSupported', 'Operation',
+  'ReadOnly', 'Security', 'Syntax', 'Timeout', 'TransactionInactive', 'TypeMismatch', 'Unknown', 'Version',
+  'WrongDocument',
+];
+const PASSKEY_ERROR_NAMES = new Set([
+  'Error', 'DOMException', 'TypeError', 'RangeError', 'CodedError', 'CodedException',
+  ...PASSKEY_DOM_ERRORS.map((n) => n + 'Error'),
+  'UserCancelledException', 'NotConfiguredException', 'PendingPasskeyRequestException', 'NotSupportedException',
+  'BiometricException', 'InvalidChallengeException', 'MissingUserIdException', 'InvalidUserIdException',
+  'PasskeyRequestFailedException', 'PasskeyAuthorizationFailedException', 'InvalidPRFInputException',
+  'UnknownException', 'InvalidLargeBlobWriteInputException',
+]);
+const PASSKEY_ERROR_CODES = new Set([
+  'Passkey Get', 'Passkey Create', 'ERR_USER_CANCELLED', 'UserCancelled', 'ERR_UNKNOWN', 'ERR_UNEXPECTED', 'ERR_NOT_SUPPORTED',
+]);
+const ANDROID_PASSKEY_REASONS = new Map([
+  ['UserCancelled', 'UserCancelledException'], ['Interrupted', 'InterruptedError'],
+  ['NotConfigured', 'NotConfiguredException'], ['UnknownError', 'UnknownError'],
+  ['NotSupported', 'NotSupportedError'], ['NoCredentials', 'NoCredentialsError'],
+]);
+
+function isPreviewBuild(): boolean {
+  try { return Constants?.expoConfig?.extra?.variant === 'preview'; } catch { return false; }
+}
+
+/** Only recognized identifiers are returned, never the error message, tokens or PRF output. */
+function previewPasskeyDetail(e: unknown): string {
+  if (!isPreviewBuild()) return '';
+  try {
+    const err = e && typeof e === 'object' ? e as { name?: unknown; code?: unknown; message?: unknown } : {};
+    let name = typeof err.name === 'string' && PASSKEY_ERROR_NAMES.has(err.name) ? err.name : 'Error';
+    const code = typeof err.code === 'string'
+      ? (PASSKEY_ERROR_CODES.has(err.code) || PASSKEY_ERROR_NAMES.has(err.code) ? err.code : 'Unknown')
+      : typeof err.code === 'number' && Number.isSafeInteger(err.code) && err.code >= 0 && err.code <= 9999 ? String(err.code) : '';
+    // Android uses one code for every failure; the library puts the exception type before the message text.
+    if ((err.code === 'Passkey Get' || err.code === 'Passkey Create') && typeof err.message === 'string') {
+      const message = err.message;
+      const fixed = ANDROID_PASSKEY_REASONS.get(message);
+      if (fixed) name = fixed;
+      else if (message.startsWith('DomError: ')) {
+        const type = message.slice('DomError: '.length).split(' - ', 1)[0]!;
+        if (PASSKEY_DOM_ERRORS.includes(type)) name = type + 'Error';
+        else if (type.endsWith('Error') && PASSKEY_DOM_ERRORS.includes(type.slice(0, -5))) name = type;
+      }
+    }
+    return code ? ' (Code: ' + name + ' / ' + code + ')' : ' (Code: ' + name + ')';
+  } catch {
+    return ' (Code: Error)';
+  }
+}
+
+async function trackPrompt<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    const detail = previewPasskeyDetail(e);
+    if (detail) {
+      if ((typeof e === 'object' && e !== null) || typeof e === 'function') nativePromptDiagnostics.set(e as object, detail);
+    }
+    throw e;
+  }
+}
+
+export function promptDiagnostic(e: unknown): string {
+  if (!isPreviewBuild() || e === null || (typeof e !== 'object' && typeof e !== 'function')) return '';
+  return nativePromptDiagnostics.get(e as object) ?? '';
+}
+
+export function appendPasskeyDiagnostic(message: string, result: { diagnostic?: string }): string {
+  return result.diagnostic ? message + result.diagnostic : message;
+}
+
+const create: typeof nativeCreate = (...args) => trackPrompt(() => nativeCreate(...args));
+const get: typeof nativeGet = (...args) => trackPrompt(() => nativeGet(...args));
+
 
 function credentialForServer(cred: Json, kind: 'get' | 'create'): Json {
   const response = (cred.response && typeof cred.response === 'object' ? cred.response : {}) as Json;
@@ -78,8 +160,10 @@ export function passkeyPromptFailureMessage(e: unknown): string {
   const text = e && typeof e === 'object'
     ? `${String((e as { code?: unknown }).code ?? '')} ${String((e as { message?: unknown }).message ?? '')}`
     : String(e ?? '');
-  if (/cancel/i.test(text)) return 'The passkey prompt was cancelled. Account & Security is still locked.';
-  return 'Could not confirm with your passkey.';
+  const message = /cancel/i.test(text)
+    ? 'The passkey prompt was cancelled. Account & Security is still locked.'
+    : 'Could not confirm with your passkey.';
+  return message + promptDiagnostic(e);
 }
 
 export async function registerPasskey(api: ApiClient): Promise<{ ok: true } | { ok: false; message: string }> {
@@ -146,7 +230,7 @@ export function vaultPasskeySlots(record: { slots: { kind: string }[] }): PrfSlo
 
 export type PasskeyVaultOpen =
   | { ok: true; payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array }
-  | { ok: false; reason: 'no_passkey_in_vault' | 'unsupported' | 'cancelled' | 'failed' };
+  | { ok: false; reason: 'no_passkey_in_vault' | 'unsupported' | 'cancelled' | 'failed'; diagnostic?: string };
 
 /** Open the vault with an account passkey: one get() with the PRF extension, then keyVault.unlockWithPrf. */
 export async function unlockVaultWithAccountPasskey(record: import('../crypto/shared/keyVault.js').VaultRecord, accountId: string): Promise<PasskeyVaultOpen> {
@@ -166,7 +250,10 @@ export async function unlockVaultWithAccountPasskey(record: import('../crypto/sh
       allowCredentials: slots.map((s) => ({ type: 'public-key' as const, id: s.credentialId! })),
       extensions: { prf: { evalByCredential } },
     })) as unknown as Json | null;
-  } catch { return { ok: false, reason: 'cancelled' }; }
+  } catch (e) {
+    const diagnostic = promptDiagnostic(e);
+    return diagnostic ? { ok: false, reason: 'cancelled', diagnostic } : { ok: false, reason: 'cancelled' };
+  }
   if (!got) return { ok: false, reason: 'cancelled' };
   if (!userVerified(got)) return { ok: false, reason: 'failed' };
   const prfOutput = prfResultOf(got);
@@ -180,7 +267,7 @@ export async function unlockVaultWithAccountPasskey(record: import('../crypto/sh
 
 export type PasskeyOneTapResult =
   | { ok: true; payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array; steppedUp: boolean }
-  | { ok: false; reason: 'no_server_passkey' | 'no_passkey_in_vault' | 'unsupported' | 'cancelled' | 'failed' };
+  | { ok: false; reason: 'no_server_passkey' | 'no_passkey_in_vault' | 'unsupported' | 'cancelled' | 'failed'; diagnostic?: string };
 
 /**
  * ONE Face ID / fingerprint prompt for both server step-up and vault unlock (matches web passkeyOneTap):
@@ -218,7 +305,10 @@ export async function passkeyStepUpAndUnlockVault(
       allowCredentials: (pk.allowCredentials ?? []).filter((c) => matching.some((s) => s.credentialId === c.id)),
       extensions: { prf: { evalByCredential } },
     })) as unknown as Json | null;
-  } catch { return { ok: false, reason: 'cancelled' }; }
+  } catch (e) {
+    const diagnostic = promptDiagnostic(e);
+    return diagnostic ? { ok: false, reason: 'cancelled', diagnostic } : { ok: false, reason: 'cancelled' };
+  }
   if (!got) return { ok: false, reason: 'cancelled' };
   if (!userVerified(got)) return { ok: false, reason: 'failed' };
   const prfOutput = prfResultOf(got);
@@ -296,29 +386,13 @@ async function addAccountPasskeyInner(
     },
     excludeCredentials: pk.excludeCredentials,
   };
-  const errText = (e: unknown): string => {
-    if (!e || typeof e !== 'object') return String(e ?? '');
-    const err = e as { message?: unknown; code?: unknown; name?: unknown };
-    return `${String(err.code ?? '')} ${String(err.name ?? '')} ${String(err.message ?? '')}`;
-  };
-  // Android reports "this passkey is already on this phone" as InvalidStateError.
-  const isAlreadyPresent = (e: unknown) => /InvalidStateError/i.test(errText(e));
-  // Do not retry when this phone already has the passkey: a retry opens the provider sheet again.
+  // One passkey prompt per tap. A failed prompt is never retried automatically.
   let created: Json | null;
   try {
     created = (await create(vault ? { ...baseCreateReq, extensions: { prf: { eval: { first: prfSalt } } } } : baseCreateReq)) as unknown as Json | null;
   } catch (e) {
-    if (isCancelledErr(e)) return { ok: false, message: 'The passkey prompt was cancelled.' };
-    if (vault && !isAlreadyPresent(e)) {
-      // Some Android Credential Manager providers reject PRF on create(); retry without PRF so registration still succeeds.
-      try {
-        created = (await create(baseCreateReq)) as unknown as Json | null;
-      } catch (retryErr) {
-        return { ok: false, message: isCancelledErr(retryErr) ? 'The passkey prompt was cancelled.' : 'Could not add a passkey. Try again.' };
-      }
-    } else {
-      return { ok: false, message: 'Could not add a passkey. Try again.' };
-    }
+    const message = isCancelledErr(e) ? 'The passkey prompt was cancelled.' : 'Could not add a passkey. Try again.';
+    return { ok: false, message: message + promptDiagnostic(e) };
   }
   if (!created) return { ok: false, message: 'The passkey prompt was cancelled.' };
   const credentialId = typeof created.rawId === 'string' ? created.rawId : String(created.id ?? '');

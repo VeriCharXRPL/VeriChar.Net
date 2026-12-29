@@ -15,7 +15,7 @@ import { sessions } from '../state/sessions.ts';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import type { UnlockOptions } from '../auth/appLock.ts';
 import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
-import { addAccountPasskey, isIosPasskeysUnavailable, passkeyPromptFailureMessage, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
+import { addAccountPasskey, appendPasskeyDiagnostic, isIosPasskeysUnavailable, passkeyPromptFailureMessage, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
 import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
@@ -100,8 +100,8 @@ export function SettingsScreen({
     setLockMsg(null);
     try {
       const light = await api.getSession();
+      chooseFallbackMethod(light);
       if (light.passkeyRegistered) {
-        chooseFallbackMethod(light);
         // The server already lets this session open settings when the passkey step-up, or the passcode plus
         // 2-step check, is still fresh (for example right after signing in). Ask it before prompting.
         try {
@@ -119,7 +119,12 @@ export function SettingsScreen({
           stepped = await stepUpWithPasskey(api);
         } catch (e) {
           // A failed or closed passkey prompt rejects instead of returning. Show the passkey sentence and open the fallback.
-          stepped = { ok: false, message: e instanceof ApiError ? say(e) : passkeyPromptFailureMessage(e) };
+          if (e instanceof ApiError) {
+            const text = say(e);
+            stepped = { ok: false, message: text === plain(undefined) ? 'Could not confirm with your passkey.' : text };
+          } else {
+            stepped = { ok: false, message: passkeyPromptFailureMessage(e) };
+          }
         }
         setUnlocking(false);
         if (!stepped.ok) { setLockMsg(stepped.message); setFallback(true); return; }
@@ -355,7 +360,7 @@ export function SettingsScreen({
       const text = out.reason === 'no_passkey_in_vault' ? 'No passkey opens this vault yet. Use your Vault Recovery Kit, or the passcode one last time if this vault still has one, then add a passkey.'
         : out.reason === 'cancelled' ? 'The passkey prompt was cancelled.'
         : 'That passkey could not unlock your vault. Use your Vault Recovery Kit instead.';
-      return setMsg({ kind: out.reason === 'cancelled' ? 'warn' : 'err', text });
+      return setMsg({ kind: out.reason === 'cancelled' ? 'warn' : 'err', text: appendPasskeyDiagnostic(text, out) });
     }
     try { setOpen(out.payload, v.vault.publicKeys.keyId, acct.expiresAt, out.dek); } finally { wipe(out.dek); }
     vaultChanged();
