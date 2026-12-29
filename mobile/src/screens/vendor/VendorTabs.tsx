@@ -2,13 +2,13 @@
  * Institutional horizontal sub-navigation for the Vendor workspace.
  * Mirrors the web vendor hub tabs without touching Sidebar.tsx.
  */
-import { Pressable, ScrollView, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { theme } from '../../ui/theme.ts';
 
 export type VendorTabRoute = 'vendor-orders' | 'vendor-shipping' | 'vendor-profile' | 'vendor-earnings';
 
 const TABS: readonly { id: VendorTabRoute; label: string }[] = [
-  { id: 'vendor-orders', label: 'Overview & Orders' },
+  { id: 'vendor-orders', label: 'Overview' },
   { id: 'vendor-shipping', label: 'Shipping' },
   { id: 'vendor-profile', label: 'Payouts & Profile' },
   { id: 'vendor-earnings', label: 'Earnings' },
@@ -17,12 +17,7 @@ const TABS: readonly { id: VendorTabRoute; label: string }[] = [
 export function VendorTabs({ active, onSelect }: { active: VendorTabRoute; onSelect?: (next: VendorTabRoute) => void }) {
   if (!onSelect) return null;
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={st.bar}
-      accessibilityRole="tablist"
-    >
+    <View style={st.bar} accessibilityRole="tablist">
       {TABS.map((t) => {
         const on = t.id === active;
         return (
@@ -33,17 +28,20 @@ export function VendorTabs({ active, onSelect }: { active: VendorTabRoute; onSel
             accessibilityState={{ selected: on }}
             style={({ pressed }) => [st.tab, on && st.tabOn, pressed && st.pressed]}
           >
-            <Text style={[st.label, on && st.labelOn]} numberOfLines={1}>{t.label}</Text>
+            <Text style={[st.label, on && st.labelOn]}>{t.label}</Text>
           </Pressable>
         );
       })}
-    </ScrollView>
+    </View>
   );
 }
 
 const st = StyleSheet.create({
-  bar: { flexDirection: 'row', gap: 6, paddingBottom: 4, borderBottomWidth: 1, borderColor: theme.line2 },
+  bar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 4, borderBottomWidth: 1, borderColor: theme.line2 },
   tab: {
+    flexShrink: 1,
+    flexGrow: 1,
+    maxWidth: '100%',
     minHeight: theme.minTarget,
     minWidth: theme.minTarget,
     paddingHorizontal: 14,
@@ -53,7 +51,7 @@ const st = StyleSheet.create({
     justifyContent: 'center',
   },
   tabOn: { backgroundColor: theme.btn },
-  label: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 14 },
+  label: { textAlign: 'center', color: theme.soft, fontFamily: theme.font.medium, fontSize: 14 },
   labelOn: { color: theme.btnInk, fontFamily: theme.font.semibold },
   pressed: { opacity: 0.8 },
 });

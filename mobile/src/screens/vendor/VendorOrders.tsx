@@ -16,6 +16,7 @@ import { AppState, FlatList, Pressable, StyleSheet, Text, useWindowDimensions, V
 import type {
   ApiClient,
   NeedGiftCandidate,
+  RefusedGiftCandidate,
   VendorAnalytics,
   VendorGift,
   VendorNeedView,
@@ -23,15 +24,16 @@ import type {
 import { Body, Button, EmptyState, Field, FilterTabs, Note, Row, Title, Workspace, short } from '../../ui/kit.tsx';
 import { theme } from '../../ui/theme.ts';
 import { plain, say } from '../../ui/copy.ts';
-import { toggleReveal } from '../../ui/money.ts';
+import { AMOUNT_PENDING, amountView, settlement, toggleReveal } from '../../ui/money.ts';
+import { dropsToDecimal } from '../../shared/earningsExport.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { findVendorFocus } from '../../notifications/notificationIntent.ts';
 import { saveItem } from '../../storage/sessionStore.ts';
 import { recoveredLink, useSigner, useXamanRecovered } from '../../flows/signer.tsx';
+import { outcomeCopy } from '../../auth/xamanSession.ts';
 import { linkAccount } from '../../flows/linkAccount.ts';
 import { linkedAddress } from '../../auth/signInSteps.ts';
-import { openVaultPayload } from '../../crypto/vault.ts';
-import { openUrl } from '../../platform/device.ts';
+import { openVaultPayload, openVaultPublicReleaseKey } from '../../crypto/vault.ts';
 import {
   buildReleaseKitBackupFilename,
   sanitizeExportFilename,
@@ -68,9 +70,11 @@ const STATE_COPY: Record<string, string> = {
 };
 const STAGE_LABEL: Record<string, string> = {
   awaiting_release_keys: 'Waiting for release keys',
+  listed: 'Waiting for a gift',
   open: 'Open for giving',
   funded: 'Funded · Needs proof',
   proof_submitted: 'Charity is checking',
+  delivered: 'Proof sent',
   confirmed: 'Charity confirmed',
   released: 'Paid',
   refunded: 'Refunded to donor',
@@ -81,6 +85,52 @@ function fmtDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+const REFUSED_GIFT_COPY: Record<string, string> = {
+  escrow_missing_destination_tag: 'That gift has no gift tag, so it cannot be matched to this need. The donor can wait for the refund window and give again with the right tag.',
+  escrow_wrong_destination_tag: 'That gift carries a different gift tag, so it is not for this need.',
+  escrow_memo_names_other_need: 'That gift’s note names a different need.',
+  legacy_escrow_ambiguous: 'That gift was locked before needs had their own tags, and another need has the same vendor and amount, so it cannot be matched safely.',
+};
+
+function settlementText(amount: string | null | undefined, currency?: string | null): string {
+  if (typeof amount !== 'string' || !/^\d+(\.\d{1,6})?$/.test(amount)) return '—';
+  const revealed = settlement({ totalXrp: amount, currency });
+  if (revealed) return revealed;
+  const [whole, frac] = amount.split('.');
+  return 'Settles as ' + BigInt(whole!).toLocaleString('en-US') + (frac ? '.' + frac : '');
+}
+
+function payoutAmount(analytics: VendorAnalytics, gifts: VendorGift[] | null): string {
+  const paid = analytics.releasedPayouts;
+  if (paid.totalUsd != null && Number(paid.totalUsd) > 0) {
+    return '$' + Number(paid.totalUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  if (paid.count === 0) return '—';
+  const released = (gifts ?? []).filter((g) => g.release.state === 'released');
+  if (released.length === paid.count) {
+    let drops = 0n;
+    let cents = 0;
+    let complete = true;
+    const invoices = new Set<string>();
+    for (let i = 0; i < released.length; i++) {
+      const g = released[i]!;
+      if (!g.gift.amountDrops || !/^\d+$/.test(g.gift.amountDrops) || g.need?.amountUsd == null || !/^\d+(\.\d{1,2})?$/.test(g.need.amountUsd)) {
+        complete = false;
+        break;
+      }
+      drops += BigInt(g.gift.amountDrops);
+      const invoice = g.need.id ?? g.gift.escrowId ?? String(i);
+      if (!invoices.has(invoice)) {
+        invoices.add(invoice);
+        cents += Math.round(Number(g.need.amountUsd) * 100);
+      }
+    }
+    if (complete && cents > 0 && drops.toString() === paid.totalDrops) return amountView({ totalUsd: cents / 100 }).text;
+  }
+  const currencies = new Set(released.map((g) => g.need?.currency).filter((c): c is string => !!c));
+  return settlementText(paid.totalXrp, currencies.size === 1 ? [...currencies][0] : null);
 }
 
 export function VendorOrders({
@@ -113,11 +163,11 @@ export function VendorOrders({
   const [needBusy, setNeedBusy] = useState(false);
   const [needMsg, setNeedMsg] = useState<{ kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null>(null);
   const [candidates, setCandidates] = useState<NeedGiftCandidate[] | null>(null);
+  const [refusedGifts, setRefusedGifts] = useState<RefusedGiftCandidate[]>([]);
   const [manualOwner, setManualOwner] = useState('');
   const [manualSeq, setManualSeq] = useState('');
   const [showManualLink, setShowManualLink] = useState(false);
   const [releaseKeyInfo, setReleaseKeyInfo] = useState<{ vendor: boolean; charity: boolean } | null>(null);
-  const [pendingKeySign, setPendingKeySign] = useState<{ requestId: string; requestSecret: string; signUrl?: string | null } | null>(null);
 
   const signer = useSigner();
   const refreshLink = useCallback(() => {
@@ -149,6 +199,14 @@ export function VendorOrders({
   };
 
   useXamanRecovered(async (event) => {
+    if (event.request.kind === 'key' && event.request.ctx.screen === 'vendor-orders') {
+      if (event.request.ctx.id) await findOrder(event.request.ctx.id);
+      if (event.discarded === 'rejected') setNeedMsg({ kind: 'warn', text: outcomeCopy({ state: 'rejected', code: event.reason ?? 'signature_declined' }) });
+      else if (event.discarded === 'expired') setNeedMsg({ kind: 'warn', text: outcomeCopy({ state: 'expired', code: event.reason ?? 'signature_expired' }) });
+      else if (event.discarded) setNeedMsg({ kind: 'warn', text: outcomeCopy({ state: 'error', code: event.reason ?? 'network' }) });
+      else setNeedMsg({ kind: 'ok', text: 'Release key registered for this order.' });
+      return true;
+    }
     if (event.request.kind !== 'link' || event.request.ctx.screen !== 'vendor-orders') return false;
     const recovered = recoveredLink(event);
     if (recovered) {
@@ -200,7 +258,7 @@ export function VendorOrders({
     setNeedBusy(true);
     setNeedMsg(null);
     setCandidates(null);
-    setPendingKeySign(null);
+    setRefusedGifts([]);
     try {
       const [view, keys] = await Promise.all([
         api.getVendorNeed(id),
@@ -224,8 +282,11 @@ export function VendorOrders({
     try {
       const r = await api.getNeedCandidates(needView.need.id);
       const list = Array.isArray(r.candidates) ? r.candidates : [];
+      const refused = Array.isArray(r.refused) ? r.refused : [];
       setCandidates(list);
-      if (!list.length) setNeedMsg({ kind: 'info', text: 'No unlinked gifts found yet.' });
+      setRefusedGifts(refused);
+      if (!list.length && !refused.length) setNeedMsg({ kind: 'info', text: 'No unlinked gifts found yet.' });
+      else setNeedMsg(null);
     } catch (e) {
       setNeedMsg({ kind: 'err', text: say(e) });
     } finally {
@@ -254,8 +315,11 @@ export function VendorOrders({
     setNeedMsg(null);
     try {
       const r = await api.checkEscrow(escrowId);
-      setNeedMsg({ kind: 'ok', text: r.released ? 'Paid to you.' : r.refunded ? 'Returned to the donor.' : 'Status checked. Still waiting for release.' });
+      const status = r.escrow?.status;
+      const payout = status === 'released' ? 'Paid to you.' : status === 'refunded' ? 'Returned to the donor.' : 'Status checked. Still waiting for release.';
+      setNeedMsg({ kind: 'ok', text: payout });
       await Promise.all([needView ? findOrder(needView.need.id) : Promise.resolve(), load()]);
+      setNeedMsg({ kind: 'ok', text: payout });
     } catch (e) {
       setNeedMsg({ kind: 'err', text: say(e) });
     } finally {
@@ -265,45 +329,42 @@ export function VendorOrders({
 
   const startReleaseKeyRegistration = async () => {
     if (!needView) return;
-    const payload = openVaultPayload();
-    if (!payload) {
+    const pub = openVaultPayload() ? openVaultPublicReleaseKey() : null;
+    if (!pub) {
       setNeedMsg({ kind: 'warn', text: 'Unlock your key vault in Account & security first, then return here to register your release key.' });
       return;
     }
+    const id = needView.need.id;
     setNeedBusy(true);
     setNeedMsg(null);
     try {
-      const r = await api.registerVendorReleaseKey(needView.need.id, {
-        role: 'vendor',
-        publicKeyJwk: payload.publicKeyJwk as Record<string, unknown>,
-        ...(typeof payload.mlKemPublicKey === 'string' ? { mlKemPublicKey: payload.mlKemPublicKey } : {}),
-        ...(typeof payload.keyId === 'string' ? { keyId: payload.keyId } : {}),
+      let alreadyRegistered = false;
+      const t = await signer.sign({
+        kind: 'key',
+        purpose: 'Confirm in Xaman.',
+        ctx: { screen: 'vendor-orders', id },
+        start: async () => {
+          const r = await api.registerVendorReleaseKey(id, {
+            role: 'vendor',
+            publicKeyJwk: pub.publicKeyJwk,
+            mlKemPublicKey: pub.mlKemPublicKey,
+            keyProtection: 'zk_vault',
+            via: 'xaman',
+          });
+          alreadyRegistered = r.alreadyRegistered === true;
+          return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt };
+        },
       });
-      setPendingKeySign({ requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl });
-      if (r.xaman?.signUrl) {
-        await openUrl(r.xaman.signUrl);
+      if (alreadyRegistered || t.state === 'done') {
+        await findOrder(id);
+        setNeedMsg({ kind: 'ok', text: alreadyRegistered ? 'Already registered' : 'Release key registered for this order.' });
+      } else if (t.state === 'deferred') {
+        setNeedMsg(null);
+      } else if (t.state === 'cancelled') {
+        setNeedMsg({ kind: 'warn', text: outcomeCopy({ state: 'rejected', code: 'signature_declined' }) });
+      } else {
+        setNeedMsg({ kind: 'warn', text: outcomeCopy(t) });
       }
-      setNeedMsg({ kind: 'info', text: 'Approve the sign request in Xaman, then tap I’ve signed, continue.' });
-    } catch (e) {
-      setNeedMsg({ kind: 'err', text: say(e) });
-    } finally {
-      setNeedBusy(false);
-    }
-  };
-
-  const finishReleaseKeyRegistration = async () => {
-    if (!pendingKeySign || !needView) return;
-    setNeedBusy(true);
-    setNeedMsg(null);
-    try {
-      const res = await api.finishReleaseKeySignature(pendingKeySign.requestId, pendingKeySign.requestSecret);
-      if (res.pending) {
-        setNeedMsg({ kind: 'warn', text: 'Still waiting for your signature in Xaman. Approve it, then tap continue again.' });
-        return;
-      }
-      setPendingKeySign(null);
-      setNeedMsg({ kind: 'ok', text: 'Release key registered for this order.' });
-      await findOrder(needView.need.id);
     } catch (e) {
       setNeedMsg({ kind: 'err', text: say(e) });
     } finally {
@@ -407,9 +468,9 @@ export function VendorOrders({
         <View style={st.section}>
           <Text style={st.sectionTitle}>Your numbers</Text>
           <View style={st.kpiGrid}>
-            <View style={st.kpiCell}><Text style={st.kpiLabel}>Active jobs</Text><Text style={st.kpiVal}>{analytics.awaitingDelivery}</Text></View>
+            <View style={st.kpiCell}><Text style={st.kpiLabel}>Active jobs</Text><Text style={st.kpiVal}>{analytics.awaitingDelivery + analytics.pendingConfirmations}</Text><Text style={st.sub}>{analytics.awaitingDelivery} to deliver · {analytics.pendingConfirmations} with the charity</Text></View>
             <View style={st.kpiCell}><Text style={st.kpiLabel}>Delivered</Text><Text style={st.kpiVal}>{analytics.totalDeliveries}</Text></View>
-            <View style={st.kpiCell}><Text style={st.kpiLabel}>Paid out</Text><Text style={st.kpiVal}>{analytics.releasedPayouts.count}</Text></View>
+            <View style={st.kpiCell}><Text style={st.kpiLabel}>Paid to you</Text><Text style={st.kpiVal}>{payoutAmount(analytics, gifts)}</Text><Text style={st.sub}>{analytics.releasedPayouts.count} {analytics.releasedPayouts.count === 1 ? 'payout' : 'payouts'} released</Text></View>
             <View style={st.kpiCell}><Text style={st.kpiLabel}>Avg payout</Text><Text style={st.kpiVal}>{analytics.averageReleaseTime.label}</Text></View>
           </View>
           <Body muted>Waiting for the charity: {analytics.pendingConfirmations} · Problems reported: {analytics.disputed} · Returned to donors: {analytics.refundedToDonors}</Body>
@@ -514,12 +575,38 @@ export function VendorOrders({
                 <Text style={st.subhead}>2. Find the donor’s gift</Text>
                 <Body muted>Find the donor’s funded gift for this order so you can send proof for it.</Body>
                 <Button kind="ghost" label="Look for gifts" busy={needBusy} onPress={() => { void findGiftCandidates(); }} />
-                {candidates?.map((c, idx) => (
-                  <View key={idx} style={st.candRow}>
-                    <Body muted>{short(c.owner)} · #{c.sequence}</Body>
-                    <Button kind="ghost" label="Use this gift" onPress={() => { void linkGift(c.owner, c.sequence); }} />
+                {candidates?.map((c, idx) => {
+                  const amount = c.amountDrops != null ? dropsToDecimal(c.amountDrops) : (c.amountXrp ?? null);
+                  const sameAmount = amount !== null && Number(amount) === Number(needView.need.totalXrp);
+                  const src = [sameAmount ? { amountUsd: needView.need.amountUsd, totalXrp: amount, currency: needView.need.currency } : { amountUsd: c.amountUsd, totalXrp: amount, currency: needView.need.currency }];
+                  const key = 'candidate-' + c.owner + '-' + c.sequence;
+                  return (
+                    <View key={idx} style={st.candRow}>
+                      <Body muted>
+                        {amountView(...src).text !== AMOUNT_PENDING
+                          ? <AmountText sources={src} open={revealed === key} onToggle={() => setRevealed((o) => toggleReveal(o, key))} />
+                          : settlementText(amount, needView.need.currency)}
+                        {' · '}{short(c.owner)} · #{c.sequence}
+                      </Body>
+                      <AmountReveal sources={src} open={revealed === key} style={st.reveal} />
+                      {c.matchMethod === 'legacy_pre_tag'
+                        ? <Body muted>locked before gift tags (no tag)</Body>
+                        : (c.matchMethod === 'destination_tag' || c.destinationTag != null) && c.destinationTag != null
+                          ? <Body muted>gift tag {c.destinationTag}</Body>
+                          : null}
+                      {c.refundWindowOpensAt ? <Body muted>{'Refund window opens ' + fmtDate(c.refundWindowOpensAt)}</Body> : null}
+                      <Button kind="ghost" label="Use this gift" onPress={() => { void linkGift(c.owner, c.sequence); }} />
+                    </View>
+                  );
+                })}
+                {refusedGifts.length > 0 ? (
+                  <View style={st.candRow}>
+                    <Body muted>Gifts for this amount that cannot be used for this need:</Body>
+                    {refusedGifts.map((x, idx) => (
+                      <Body key={x.owner + '-' + x.sequence + '-' + idx} muted>From {short(x.owner)}: {REFUSED_GIFT_COPY[x.reason] ?? plain(x.reason)}</Body>
+                    ))}
                   </View>
-                ))}
+                ) : null}
                 <Button kind="ghost" label={showManualLink ? 'Hide gift details form' : 'I have the gift details'} onPress={() => setShowManualLink((v) => !v)} />
                 {showManualLink ? (
                   <>
@@ -549,11 +636,8 @@ export function VendorOrders({
                   {releaseKeyInfo.vendor ? 'Your release key is registered for this order.' : 'Not registered yet. Donors can give to this order only after you and the charity each register a release key.'}
                   {releaseKeyInfo.charity ? ' Charity key is registered.' : ' Waiting for charity key.'}
                 </Body>
-                {!releaseKeyInfo.vendor && !pendingKeySign ? (
+                {!releaseKeyInfo.vendor ? (
                   <Button kind="ghost" label="Register release key" busy={needBusy} onPress={() => { void startReleaseKeyRegistration(); }} />
-                ) : null}
-                {pendingKeySign ? (
-                  <Button label="I’ve signed, continue" busy={needBusy} onPress={() => { void finishReleaseKeyRegistration(); }} />
                 ) : null}
               </View>
             ) : null}

@@ -270,7 +270,7 @@ export function parseCatalogImportJson(rawText: string): { ok: true; items: Vend
 /**
  * Strictly validate an imported verichar/delivery-details v2 JSON file.
  */
-export function parseDeliveryDetailsImportJson(rawText: string): { ok: true; details: ImportedDeliveryDetails } | { ok: false; error: string } {
+export function parseDeliveryDetailsImportJson(rawText: string, expectedNeedId?: string): { ok: true; details: ImportedDeliveryDetails } | { ok: false; error: string } {
   const parsed = parseJson(rawText, true);
   if (!parsed.ok) return parsed;
   if (Array.isArray(parsed.value) || typeof parsed.value !== 'object' || parsed.value === null) {
@@ -287,6 +287,9 @@ export function parseDeliveryDetailsImportJson(rawText: string): { ok: true; det
   if (needId === undefined) return { ok: false, error: 'Invalid needId in delivery details.' };
   if (typeof obj.deliveredAt !== 'string' || !Number.isFinite(Date.parse(obj.deliveredAt))) {
     return { ok: false, error: 'Invalid deliveredAt date in delivery details.' };
+  }
+  if (expectedNeedId !== undefined && needId !== null && needId !== expectedNeedId.trim().toLowerCase()) {
+    return { ok: false, error: 'Invalid needId in delivery details.' };
   }
   const where = cleanText(obj.where, 200);
   if (where === null) return { ok: false, error: 'Invalid "where" field (max 200 characters).' };

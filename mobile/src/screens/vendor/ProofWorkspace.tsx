@@ -5,7 +5,7 @@
  * and it can be imported, shared, saved to Files, or printed as a PDF receipt.
  * No payout button: EscrowFinish stays on the vendor's own release engine / computer.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FlatList, Text, View } from 'react-native';
 import { ApiError, type ApiClient, type VendorGift } from '../../api/client.ts';
 import { Body, Button, Check, Field, Note, Row, Steps, Title, Workspace, short, s as ks } from '../../ui/kit.tsx';
@@ -40,6 +40,9 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
   const [items, setItems] = useState<EvidenceCommitment[]>([]);
   const [kind, setKind] = useState<EvidenceKind>('invoice');
   const [daysAgo, setDaysAgo] = useState(0);
+  const [deliveryBase, setDeliveryBase] = useState(() => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'));
+  const [importedDeliveredAt, setImportedDeliveredAt] = useState<string | null>(null);
+  const [detailEvidence, setDetailEvidence] = useState<EvidenceCommitment | null>(null);
   const [deliveredWhere, setDeliveredWhere] = useState('');
   const [deliveredNote, setDeliveredNote] = useState('');
   const [consentAt, setConsentAt] = useState<string | null>(null);
@@ -59,9 +62,10 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
     return true;
   });
 
-  const problem = evidenceProblem(items);
+  const evidence = detailEvidence ? [...items, detailEvidence] : items;
+  const problem = evidenceProblem(evidence);
   const add = async (from: 'file' | 'camera') => {
-    if (items.length >= MAX_EVIDENCE) return setMsg({ kind: 'err', text: 'Up to 16 files.' });
+    if (evidence.length >= MAX_EVIDENCE) return setMsg({ kind: 'err', text: 'Up to 16 files.' });
     const f = from === 'file' ? await pickFile() : await takePhoto(); if (!f) return;
     const c = await hashFileThenDelete(fileIO, f, kind);
     setItems((x) => (x.some((i) => i.sha256 === c.sha256 && i.kind === c.kind) ? x : [...x, c]));
@@ -75,16 +79,15 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
       if (!picked.cancelled && picked.error) setMsg({ kind: 'err', text: picked.error });
       return;
     }
-    const parsed = parseDeliveryDetailsImportJson(picked.text);
+    const parsed = parseDeliveryDetailsImportJson(picked.text, needId);
     if (!parsed.ok) return setMsg({ kind: 'err', text: parsed.error });
     setDeliveredWhere(parsed.details.where);
     setDeliveredNote(parsed.details.note);
-    const diffDays = Math.max(0, Math.min(2, Math.round((Date.now() - Date.parse(parsed.details.deliveredAt)) / 86_400_000)));
-    setDaysAgo(diffDays);
+    setImportedDeliveredAt(parsed.details.deliveredAt);
     setMsg({ kind: 'ok', text: 'Loaded delivery details from ' + picked.name + '. They stay on this device.' });
   };
 
-  const currentDeliveredIso = () => new Date(Date.now() - daysAgo * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const currentDeliveredIso = () => importedDeliveredAt ?? new Date(Date.parse(deliveryBase) - daysAgo * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const currentDetailsJson = () => buildDeliveryDetailsJson({
     needId,
     deliveredAt: currentDeliveredIso(),
@@ -151,11 +154,29 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
     }
   };
 
-  const advanceStep = async () => {
-    if (step === 0 && (deliveredWhere.trim() || deliveredNote.trim()) && items.length < MAX_EVIDENCE) {
-      const detailsHash = await sha256Hex(new TextEncoder().encode(currentDetailsJson()));
-      setItems((x) => (x.some((i) => i.sha256 === detailsHash) ? x : [...x, { kind: 'signed_delivery_note', sha256: detailsHash }]));
+  const detailsJson = currentDetailsJson();
+  const hasDeliveryDetails = Boolean(deliveredWhere.trim() || deliveredNote.trim());
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!hasDeliveryDetails) {
+      setDetailEvidence(null);
+      return;
     }
+    void sha256Hex(new TextEncoder().encode(detailsJson)).then((sha256) => {
+      if (!cancelled) {
+        setDetailEvidence((prev) => prev?.sha256 === sha256 ? prev : { kind: 'signed_delivery_note', sha256 });
+      }
+    }).catch((e) => {
+      if (!cancelled) {
+        setDetailEvidence(null);
+        setMsg({ kind: 'err', text: say(e) });
+      }
+    });
+    return () => { cancelled = true; };
+  }, [detailsJson, hasDeliveryDetails]);
+
+  const advanceStep = () => {
     setStep(step + 1);
   };
 
@@ -164,12 +185,18 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
     if (!escrowId || problem || !consentAt || !photoMeta || !fix) return;
     setBusy(true); setMsg(null);
     try {
-      const deliveredAt = new Date(Date.now() - daysAgo * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const deliveredAt = currentDeliveredIso();
+      const currentDetail: EvidenceCommitment | null = hasDeliveryDetails
+        ? { kind: 'signed_delivery_note', sha256: await sha256Hex(new TextEncoder().encode(detailsJson)) }
+        : null;
+      const submittedEvidence = currentDetail ? [...items, currentDetail] : items;
+      const evidenceError = evidenceProblem(submittedEvidence);
+      if (evidenceError) { setMsg({ kind: 'err', text: evidenceError }); return; }
       const location = buildLocationBlock({ consentAcceptedAt: consentAt, gps: fix, photoMetadataSha256: photoMeta });
       // Brianne's rule: confirm it's you (Face ID / fingerprint or passcode) for EVERY proof. The API
       // spends one fresh step-up per proof (single use); a stale or spent one is re-checked once.
       if (!(await signer.confirmItsYou())) { setMsg({ kind: 'warn', text: 'Not sent: confirm it’s you with your fingerprint or passcode first.' }); return; }
-      const submit = () => api.submitProof(escrowId, { evidence: items, deliveredAt, location });
+      const submit = () => api.submitProof(escrowId, { evidence: submittedEvidence, deliveredAt, location });
       const t = await signer.sign({
         kind: 'proof',
         purpose: 'Sign your proof of delivery.',
@@ -210,10 +237,11 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
             <View style={{ flex: 1 }}><Button kind="ghost" label="Choose a file" onPress={() => { void add('file'); }} /></View>
             <View style={{ flex: 1 }}><Button kind="ghost" label="Take a photo" onPress={() => { void add('camera'); }} /></View>
           </Row>
-          <FlatList style={{ maxHeight: 110 }} data={items} keyExtractor={(i) => i.kind + i.sha256}
+          <FlatList style={{ maxHeight: 110 }} data={evidence} keyExtractor={(i) => i.kind + i.sha256}
             renderItem={({ item }) => <Text style={ks.body}>{KIND_LABEL[item.kind]} · <Text style={{ fontFamily: 'Menlo', fontSize: 12.5 }}>{short(item.sha256)}</Text></Text>} />
-          <Body muted>{items.length} / {MAX_EVIDENCE} · {problem ?? 'Ready.'}</Body>
-          <Row>{[0, 1, 2].map((d) => <View key={d} style={{ flex: 1 }}><Button kind={daysAgo === d ? 'primary' : 'ghost'} label={d === 0 ? 'Delivered today' : d === 1 ? 'Yesterday' : '2 days ago'} onPress={() => setDaysAgo(d)} /></View>)}</Row>
+          <Body muted>{evidence.length} / {MAX_EVIDENCE} · {problem ?? 'Ready.'}</Body>
+          <Row>{[0, 1, 2].map((d) => <View key={d} style={{ flex: 1 }}><Button kind={!importedDeliveredAt && daysAgo === d ? 'primary' : 'ghost'} label={d === 0 ? 'Delivered today' : d === 1 ? 'Yesterday' : '2 days ago'} onPress={() => { setImportedDeliveredAt(null); setDeliveryBase(new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')); setDaysAgo(d); }} /></View>)}</Row>
+          {importedDeliveredAt ? <Body muted>Delivered on {new Date(importedDeliveredAt).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</Body> : null}
           <Field
             label="Where it was delivered (stays on this device)"
             value={deliveredWhere}
@@ -240,7 +268,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
       ) : (
         <>
           <Title>Send and sign</Title>
-          <Body>{items.length} file fingerprints · photo checked · location checked.</Body>
+          <Body>{evidence.length} file fingerprints · photo checked · location checked.</Body>
           <Body muted>Keep a copy of your delivery details. Its fingerprint is part of this proof.</Body>
           <Row>
             <View style={{ flex: 1 }}><Button kind="ghost" label="Share details JSON" onPress={() => { void shareDetails(); }} /></View>

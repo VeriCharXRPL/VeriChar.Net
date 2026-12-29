@@ -36,7 +36,7 @@ const COVERAGE_OPTIONS: readonly { code: CoverageScope; label: string }[] = [
 const PAYOUT_OPTIONS: readonly { code: PayoutMethod; label: string; note: string }[] = [
   { code: 'bank_offramp', label: 'Bank deposit (USD)', note: 'Default · Bank deposit through your off-ramp provider' },
   { code: 'paypal', label: 'PayPal', note: 'PayPal through your off-ramp provider' },
-  { code: 'xrp_wallet', label: 'Direct payout account (Optional)', note: 'Keep payouts in your own linked account (opt-in)' },
+  { code: 'xrp_wallet', label: 'Keep digital cash (XRP)', note: '' },
 ];
 
 function fromProfileView(p: VendorProfileView): VendorCatalogItem[] {
@@ -356,7 +356,7 @@ export function VendorProfile({
             />
           ))}
         </Choices>
-        <Body muted>{PAYOUT_OPTIONS.find((o) => o.code === payoutMethod)?.note}</Body>
+        {PAYOUT_OPTIONS.find((o) => o.code === payoutMethod)?.note ? <Body muted>{PAYOUT_OPTIONS.find((o) => o.code === payoutMethod)?.note}</Body> : null}
         <Body muted>VeriChar never holds your money, fiat, keys, or the release secret, and charges no fee.</Body>
         <Button label="Save profile" busy={saving} onPress={() => { void save(); }} />
         <Button

@@ -271,7 +271,7 @@ const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.is
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
-function dropsToDecimal(v: string): string | null {
+export function dropsToDecimal(v: string): string | null {
   if (!/^\d+$/.test(v)) return null;
   const d = BigInt(v);
   const f = (d % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');

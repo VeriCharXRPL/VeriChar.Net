@@ -249,10 +249,17 @@ export function createApiClient(opts: ClientOptions) {
     verifyVendorShipment: (escrowId: string) => call<{ network: string; shipment: VendorShipment; charityNotified?: boolean }>('POST', `/v1/vendor/shipments/${escrowId}/verify`, {}),
     delayVendorShipment: (escrowId: string) => call<{ network: string; shipment: VendorShipment }>('POST', `/v1/vendor/shipments/${escrowId}/delay`, {}),
     getVendorNeed: (needId: string) => call<VendorNeedView>('GET', `/v1/deliveries/needs/${needId}`),
-    getNeedCandidates: (needId: string) => call<{ candidates: NeedGiftCandidate[] }>('GET', `/v1/deliveries/needs/${needId}/candidates`),
+    getNeedCandidates: (needId: string) => call<{ candidates: NeedGiftCandidate[]; refused?: RefusedGiftCandidate[]; destinationTag?: number }>('GET', `/v1/deliveries/needs/${needId}/candidates`),
     linkNeedGift: (needId: string, body: { owner: string; sequence: number }) => call<unknown>('POST', `/v1/deliveries/needs/${needId}/escrows`, body),
-    registerVendorReleaseKey: (needId: string, body: { role: 'vendor'; publicKeyJwk: Record<string, unknown>; mlKemPublicKey?: string; keyId?: string }) =>
-      call<StartedSignature>('POST', `/v1/custody/needs/${needId}/release-keys`, { ...body, client: 'mobile' }),
+    registerVendorReleaseKey: (needId: string, body: { role: 'vendor'; publicKeyJwk: Record<string, unknown>; mlKemPublicKey: string; keyProtection: 'zk_vault'; via: 'xaman' }) =>
+      call<StartedSignature & { alreadyRegistered?: boolean }>('POST', `/v1/custody/needs/${needId}/release-keys`, {
+        role: body.role,
+        publicKeyJwk: body.publicKeyJwk,
+        mlKemPublicKey: body.mlKemPublicKey,
+        keyProtection: 'zk_vault',
+        via: 'xaman',
+        client: 'mobile',
+      }),
     finishReleaseKeySignature: (requestId: string, requestSecret: string) => finish<unknown>(`/v1/custody/release-key-requests/${requestId}/finish`, { requestSecret }),
     getReleaseKitBackup: (condition: string) => call<Record<string, unknown>>('GET', `/v1/custody/release-kits/${condition}/backup`),
 
@@ -260,7 +267,7 @@ export function createApiClient(opts: ClientOptions) {
     releaseQueue: (vendor: string) => call<{ gifts: VendorGift[] }>('GET', '/v1/custody/release-queue', undefined, { vendor }),
     submitProof: (escrowId: string, p: { evidence: readonly EvidenceCommitment[]; deliveredAt: string; location: LocationBlock }) => call<StartedSignature>('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { ...p, client: 'mobile' }),
     finishVendorSignature: (requestId: string, requestSecret: string) => finish<{ proof: unknown }>(`/v1/deliveries/signatures/${requestId}/finish`, { requestSecret }),
-    checkEscrow: (escrowId: string) => call<{ checked?: boolean; status?: string; released?: boolean; refunded?: boolean; txHash?: string | null }>('POST', `/v1/deliveries/escrows/${escrowId}/check`, {}),
+    checkEscrow: (escrowId: string) => call<{ escrow: { id: string; status: string }; changed: boolean; ledger?: string }>('POST', `/v1/deliveries/escrows/${escrowId}/check`, {}),
 
     // ---------- M3 push devices (backend/src/mobilePushApi.js): full session to register / list; 204 on revoke
     registerDevice: (d: DeviceRegistration) => call<{ network: 'testnet'; device: DeviceView }>('POST', '/v1/mobile/devices', d),
@@ -336,7 +343,7 @@ export interface VendorAnalytics {
   awaitingDelivery: number;
   disputed: number;
   refundedToDonors: number;
-  releasedPayouts: { count: number; totalDrops: string; totalXrp: string };
+  releasedPayouts: { count: number; totalDrops: string; totalXrp: string; totalUsd?: string | number | null };
   averageReleaseTime: { seconds: number | null; hours: number | null; label: string; basedOn: number };
   summary: string;
   feeNote: string;
@@ -411,6 +418,7 @@ export interface VendorNeedView {
     quantity: number;
     totalXrp: string;
     amountUsd: string | null;
+    currency?: string | null;
     destinationTag: number;
     vendor: { name: string; address: string };
   };
@@ -419,9 +427,19 @@ export interface VendorNeedView {
   timeline?: { label: string; done?: boolean; at?: string | null }[];
 }
 
+export interface RefusedGiftCandidate {
+  owner: string;
+  sequence: number;
+  destinationTag?: number | null;
+  reason: string;
+  createTxUrl?: string | null;
+}
+
 export interface NeedGiftCandidate {
   owner: string;
   sequence: number;
+  matchMethod?: string;
+  amountUsd?: string | null;
   amountXrp?: string;
   amountDrops?: string;
   destinationTag?: number | null;
