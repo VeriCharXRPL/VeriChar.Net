@@ -15,7 +15,7 @@ import { sessions } from '../state/sessions.ts';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import type { UnlockOptions } from '../auth/appLock.ts';
 import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
-import { addAccountPasskey, isIosPasskeysUnavailable, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
+import { addAccountPasskey, isIosPasskeysUnavailable, passkeyPromptFailureMessage, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
 import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
@@ -87,13 +87,40 @@ export function SettingsScreen({
     onIdentity?.(s);
   };
 
+  /** Pick a 2-step method this account actually has, so the fallback does not start on an authenticator app that is not set up. */
+  const chooseFallbackMethod = (light: { secondFactor?: { totp?: boolean; email?: boolean | string; sms?: boolean | string } }) => {
+    const sf = light.secondFactor;
+    if (!sf || sf.totp) return;
+    if (sf.email) setFallbackMethod('email');
+    else if (sf.sms) setFallbackMethod('sms');
+  };
+
   const openSecurity = async () => {
     setUnlocking(true);
     setLockMsg(null);
     try {
       const light = await api.getSession();
       if (light.passkeyRegistered) {
-        const stepped = await stepUpWithPasskey(api);
+        chooseFallbackMethod(light);
+        // The server already lets this session open settings when the passkey step-up, or the passcode plus
+        // 2-step check, is still fresh (for example right after signing in). Ask it before prompting.
+        try {
+          const s = await api.getSecurity();
+          setSec(s);
+          onIdentity?.(s);
+          setUnlocking(false);
+          setUnlocked(true);
+          return;
+        } catch (e) {
+          if (!(e instanceof ApiError && e.code === 'passkey_step_up_required')) throw e;
+        }
+        let stepped: { ok: true } | { ok: false; message: string };
+        try {
+          stepped = await stepUpWithPasskey(api);
+        } catch (e) {
+          // A failed or closed passkey prompt rejects instead of returning. Show the passkey sentence and open the fallback.
+          stepped = { ok: false, message: e instanceof ApiError ? say(e) : passkeyPromptFailureMessage(e) };
+        }
         setUnlocking(false);
         if (!stepped.ok) { setLockMsg(stepped.message); setFallback(true); return; }
       } else {
@@ -391,6 +418,7 @@ export function SettingsScreen({
 
   return (
     <Workspace
+      plain
       subtitle="Account & security"
       onMenu={onMenu}
       footer={<Button label={panel === 'home' ? 'Back' : 'Back to Account & Security'} kind="ghost" onPress={panel === 'home' ? onBack : backToHome} />}

@@ -70,6 +70,18 @@ export async function stepUpWithPasskey(api: ApiClient): Promise<{ ok: true } | 
   return { ok: true };
 }
 
+/**
+ * The phone's passkey prompt failed or was closed (react-native-passkeys rejects, for example with code "Passkey Get").
+ * Returns one of the existing passkey sentences, so the screen never falls back to the generic error.
+ */
+export function passkeyPromptFailureMessage(e: unknown): string {
+  const text = e && typeof e === 'object'
+    ? `${String((e as { code?: unknown }).code ?? '')} ${String((e as { message?: unknown }).message ?? '')}`
+    : String(e ?? '');
+  if (/cancel/i.test(text)) return 'The passkey prompt was cancelled. Account & Security is still locked.';
+  return 'Could not confirm with your passkey.';
+}
+
 export async function registerPasskey(api: ApiClient): Promise<{ ok: true } | { ok: false; message: string }> {
   if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
   const options = await api.passkeyRegisterOptions();

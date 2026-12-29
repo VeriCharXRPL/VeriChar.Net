@@ -31,7 +31,7 @@ export function Header({ subtitle, onMenu }: { subtitle: string; onMenu?: () => 
           <Image source={logo} style={s.logo} resizeMode="contain" />
           <View style={s.brandText}>
             <Text style={s.brandName} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriChar</Text>
-            <Text style={s.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>{subtitle}</Text>
+            <Text style={s.brandSmall} numberOfLines={2} maxFontSizeMultiplier={1.3}>{subtitle}</Text>
           </View>
         </View>
       </View>
@@ -83,7 +83,7 @@ function EntryWorkspace({ subtitle, children, footer, onMenu, prominent }: { sub
 }
 
 /** One task per card. Content fits 360 x 640 cleanly and scrolls gracefully on smaller viewports or when keyboard opens. */
-export function Workspace({ subtitle, children, footer, onMenu, entry, prominent = true }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; entry?: boolean; prominent?: boolean }) {
+export function Workspace({ subtitle, children, footer, onMenu, entry, prominent = true, plain = false }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; entry?: boolean; prominent?: boolean; plain?: boolean }) {
   if (entry) return <EntryWorkspace subtitle={subtitle} footer={footer} onMenu={onMenu} prominent={prominent}>{children}</EntryWorkspace>;
   return (
     <View style={s.root}>
@@ -94,7 +94,7 @@ export function Workspace({ subtitle, children, footer, onMenu, entry, prominent
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={s.card}>{children}</View>
+        <View style={plain ? s.plain : s.card}>{children}</View>
       </ScrollView>
       {footer ? <View style={s.bar}>{footer}</View> : null}
     </View>
@@ -231,6 +231,7 @@ export const s = StyleSheet.create({
   scroll: { flex: 1 },
   center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: theme.space.side, paddingVertical: 16 },
   card: { width: '100%', maxWidth: theme.maxWidth, backgroundColor: theme.panel, borderColor: theme.line2, borderWidth: 1, borderRadius: theme.radius.card, padding: 18, gap: theme.space.gap },
+  plain: { width: '100%', maxWidth: theme.maxWidth, gap: theme.space.gap },
   bar: { paddingHorizontal: theme.space.side, paddingVertical: 12, borderTopWidth: 1, borderColor: theme.line, backgroundColor: theme.bg2, alignItems: 'center', gap: 8 },
   title: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 22, lineHeight: 26 },
   body: { color: theme.soft, fontFamily: theme.font.body, fontSize: 15, lineHeight: 22 },
