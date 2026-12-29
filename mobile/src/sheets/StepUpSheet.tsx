@@ -14,6 +14,7 @@ import { Body, Button, Check, Field, Note, Row, Title } from '../ui/kit.tsx';
 import { theme } from '../ui/theme.ts';
 import { say } from '../ui/copy.ts';
 import { deriveAuthVerifier, isVaultOpen, openVaultWithPasscode, setOpen, wipe } from '../crypto/vault.ts';
+import Vault from '../crypto/shared/keyVault.js';
 import type { createHardwareSlot } from '../crypto/hardwareSlot.ts';
 import { sessions } from '../state/sessions.ts';
 
@@ -28,8 +29,8 @@ export function StepUpSheet(p: StepUpProps) {
   const [challengeId, setChallengeId] = useState<string | undefined>();
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [useBio, setUseBio] = useState(false);
-  const reset = () => { setPasscode(''); setCode(''); setChallengeId(undefined); setMsg(null); setMode('passcode'); };
+  const [recoveryKey, setRecoveryKey] = useState('');
+  const reset = () => { setRecoveryKey(''); setPasscode(''); setCode(''); setChallengeId(undefined); setMsg(null); setMode('passcode'); };
   /** The encrypted vault, or null only when the account has none. Any other failure stops the confirmation. */
   const fetchVaultOrNone = async () => {
     try { return await p.api.getVault(); } catch (e) {
@@ -47,8 +48,12 @@ export function StepUpSheet(p: StepUpProps) {
       let verifier: string;
       if (p.accountId && acct && !isVaultOpen()) {
         const v = await fetchVaultOrNone();
-        const accountId = p.accountId; const hw = p.hardware;
-        verifier = v ? await openVaultWithPasscode(v.vault, passcode, { accountId, sessionExpiresAt: acct.expiresAt, beforeWipe: useBio && hw ? (dek, payload) => hw.enable(v.vault, accountId, dek, payload) : undefined }) : await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
+        const accountId = p.accountId;
+        // The passcode is a sign-in factor only. It opens the vault solely on a legacy vault that still
+        // has a passcode slot, one last time so the vault can be migrated in Account & Security.
+        // On a migrated vault the passcode may still confirm step-up, but it never decrypts the vault.
+        const legacy = Boolean(v && Vault.hasPasscodeSlot(v.vault));
+        verifier = v && !isVaultOpen() && legacy ? await openVaultWithPasscode(v.vault, passcode, { accountId, sessionExpiresAt: acct.expiresAt }) : await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
       } else verifier = await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
       await p.api.verifyPasscode(verifier);
       if (!(await fresh())) throw Object.assign(new Error(), { code: 'step_up_required' });
@@ -68,13 +73,28 @@ export function StepUpSheet(p: StepUpProps) {
       if (pk.ok) {
         try { setOpen(pk.payload, v.vault.publicKeys.keyId, acct.expiresAt, pk.dek); } finally { wipe(pk.dek); }
       } else {
-        if (pk.reason === 'cancelled' && vaultPasskeySlots(v.vault).length) { setMsg('The passkey prompt was cancelled. Try again, or use your passcode.'); return; }
-        const r = p.hardware ? await p.hardware.unlock(v.vault, p.accountId) : null;
-        if (!r) { setMsg('Face ID / fingerprint did not work. Use your passcode instead.'); return; }
-        try { setOpen(r.payload, v.vault.publicKeys.keyId, acct.expiresAt, r.dek); } finally { wipe(r.dek); }
+        if (pk.reason === 'cancelled' && vaultPasskeySlots(v.vault).length) { setMsg('The passkey prompt was cancelled. Try again, or use your Vault Recovery Kit.'); return; }
+        // The phone-only biometric slot is no longer used: it was seeded by a passcode unlock.
+        setMsg(pk.reason === 'no_passkey_in_vault' ? 'No passkey opens this vault yet. Use your Vault Recovery Kit, then add a passkey in Account & Security.' : 'Face ID / fingerprint did not open your vault. Try again, or use your Vault Recovery Kit.');
+        return;
       }
       if (await fresh()) { reset(); p.onDone(); return; }
       setMsg('Unlocked on this phone. Now enter your passcode or a 2-step code to finish.');
+    } catch (e) { setMsg(say(e)); } finally { setBusy(false); }
+  }
+  async function withRecovery() {
+    if (!recoveryKey.trim() || !p.accountId) return setMsg('Enter your Recovery Key.');
+    setBusy(true);
+    try {
+      const acct = sessions.account();
+      const v = await fetchVaultOrNone();
+      if (!v || !acct) { setMsg('No encrypted vault yet.'); return; }
+      let u;
+      try { u = await Vault.unlockWithRecoveryKey(v.vault, recoveryKey.trim(), { accountId: p.accountId }); } catch { setMsg('That Recovery Key did not unlock your vault. Check it and try again.'); return; }
+      try { setOpen(u.payload, v.vault.publicKeys.keyId, acct.expiresAt, u.dek); } finally { wipe(u.dek); }
+      setRecoveryKey('');
+      if (await fresh()) { reset(); p.onDone(); return; }
+      setMsg('Unlocked with your Vault Recovery Kit. Now enter your passcode or a 2-step code to finish.');
     } catch (e) { setMsg(say(e)); } finally { setBusy(false); }
   }
   async function sendCode(m: 'email' | 'sms') {
@@ -100,8 +120,9 @@ export function StepUpSheet(p: StepUpProps) {
             <>
               <Field label="Your VeriChar passcode" value={passcode} onChangeText={setPasscode} secureTextEntry autoComplete="current-password" textContentType="password" onSubmitEditing={() => { void withPasscode(); }} />
               <Button label="Confirm" onPress={() => { void withPasscode(); }} busy={busy} />
-              {p.hardware ? <Check label="Use Face ID / fingerprint on this phone next time" value={useBio} onChange={setUseBio} /> : null}
-              {p.hardware ? <Button label="Use Face ID / fingerprint" kind="ghost" onPress={() => { void biometric(); }} disabled={busy} /> : null}
+              <Button label="Use Face ID or fingerprint" kind="ghost" onPress={() => { void biometric(); }} disabled={busy} />
+              <Field label="Recovery Key" value={recoveryKey} onChangeText={setRecoveryKey} autoCapitalize="characters" autoCorrect={false} placeholder="VC-RK1-…" />
+              <Button label="Unlock with Recovery Kit" kind="ghost" onPress={() => { void withRecovery(); }} disabled={busy || !recoveryKey.trim()} />
               <Button label="Use a 2-step code instead" kind="ghost" onPress={() => { setMsg(null); setMode('totp'); }} disabled={busy} />
             </>
           ) : (

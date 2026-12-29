@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const Vault = require('../src/keyVault');
 const kitLib = require('../src/releaseKit');
 const sec = require('../src/accountSecurity');
+const { compliantRecord } = require('./helpers/compliantVault');
 
 const ACCOUNT = '0b7c5a52-6b7e-4c1d-9a51-0d2b6f7e8a90';
 const PASS = 'correct horse 42';
@@ -15,8 +16,8 @@ const CRED = Buffer.alloc(16, 3).toString('base64url');
 const PRF_SALT = Buffer.alloc(32, 4).toString('base64url');
 
 describe('zero-knowledge key vault', () => {
-  let made;
-  before(async () => { made = await Vault.createVault({ passcode: PASS, accountId: ACCOUNT }); });
+  let made; let compliant;
+  before(async () => { made = await Vault.createVault({ passcode: PASS, accountId: ACCOUNT }); compliant = await compliantRecord(made, ACCOUNT); });
 
   it('derives with Argon2id (OWASP memory-hard, 16-byte salt) and HKDF; uploads nothing secret', async () => {
     assert.equal(made.record.kdf.alg, 'Argon2id');
@@ -24,7 +25,8 @@ describe('zero-knowledge key vault', () => {
     assert.equal(made.record.kdf.t, Vault.ARGON2ID_ITERATIONS);
     assert.equal(Buffer.from(made.record.kdf.salt, 'base64url').length, 16);
     assert.equal(Buffer.from(made.authVerifier, 'base64url').length, 32);
-    assert.doesNotThrow(() => sec.validateVaultRecord(made.record), 'the server accepts the record as is');
+    assert.throws(() => sec.validateVaultRecord(made.record), /passcode_slot_not_allowed/, 'a legacy passcode-slot record is no longer accepted for saving');
+    assert.doesNotThrow(() => sec.validateVaultRecord(compliant), 'the server accepts a passkey + Recovery Kit record');
     assert.equal(sec.findForbiddenFields(made.record).length, 0);
     const text = JSON.stringify(made.record);
     const key = Vault.releaseKeyFor(made.payload);
@@ -53,7 +55,8 @@ describe('zero-knowledge key vault', () => {
   it('a passkey (WebAuthn PRF) slot opens the same vault; the PRF output is never uploaded', async () => {
     const next = await Vault.addPrfSlot(made.record, { dek: made.dek, payload: made.payload, prfOutput: PRF, credentialId: CRED, prfSalt: PRF_SALT, rpId: 'verichar.net', label: '<b>Phone</b>', accountId: ACCOUNT });
     assert.equal(next.vaultVersion, made.record.vaultVersion + 1);
-    assert.doesNotThrow(() => sec.validateVaultRecord(next));
+    assert.throws(() => sec.validateVaultRecord(next), /passcode_slot_not_allowed/);
+    assert.doesNotThrow(() => sec.validateVaultRecord(compliant));
     assert.equal(next.slots.find((s) => s.kind === 'webauthn_prf').label, 'bPhone/b');
     const u = await Vault.unlockWithPrf(next, { prfOutput: PRF, credentialId: CRED, accountId: ACCOUNT });
     assert.equal(u.payload.keys[0].keyId, made.record.publicKeys.keyId);
@@ -76,7 +79,7 @@ describe('zero-knowledge key vault', () => {
     const out = await Vault.rotateReleaseKey(made.record, { dek: u.dek, payload: u.payload, accountId: ACCOUNT });
     assert.equal(out.record.keyVersion, 2);
     assert.notEqual(out.record.publicKeys.keyId, made.record.publicKeys.keyId);
-    assert.doesNotThrow(() => sec.validateVaultRecord(out.record));
+    assert.throws(() => sec.validateVaultRecord(out.record), /passcode_slot_not_allowed/);
     const opened = await Vault.unlockWithPasscode(out.record, PASS, { accountId: ACCOUNT });
     assert.equal(opened.payload.keys.length, 2);
     assert.equal(Vault.releaseKeyFor(opened.payload).keyVersion, 2);
@@ -84,7 +87,7 @@ describe('zero-knowledge key vault', () => {
     let rec = out.record; let payload = out.payload;
     for (let i = 0; i < 8; i += 1) ({ record: rec, payload } = await Vault.rotateReleaseKey(rec, { dek: u.dek, payload, accountId: ACCOUNT }));
     assert.equal(rec.keyVersion, 10);
-    assert.doesNotThrow(() => sec.validateVaultRecord(rec));
+    assert.throws(() => sec.validateVaultRecord(rec), /passcode_slot_not_allowed/);
     assert.ok(Buffer.byteLength(JSON.stringify({ record: rec, expectedVersion: 1 })) < 16 * 1024);
   });
 

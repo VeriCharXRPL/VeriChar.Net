@@ -385,16 +385,30 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 
   <section class="card" id="vaultCard" hidden>
    <h2>4. Zero-knowledge key vault</h2>
-   <p class="note">Your release key (P-256 + ML-KEM-768 post-quantum hybrid) is made and encrypted on this device with AES-256-GCM. The vault key comes from your passcode and never leaves this device. A passkey (Face ID, fingerprint or device PIN) can also open it on every device where the passkey syncs: the biometric check happens only inside your device.</p>
+   <p class="note">Your release key (P-256 + ML-KEM-768 post-quantum hybrid) is made and encrypted on this device with AES-256-GCM. It opens only with your fingerprint or passkey (Face ID, fingerprint or device PIN) on every device where the passkey syncs, or with your Vault Recovery Kit. Your passcode signs you in but cannot open the vault. The biometric check happens only inside your device.</p>
    <div id="vaultCreate" hidden>
-    <label>Passcode<input type="password" id="vaultPass" autocomplete="current-password"></label>
+    <p class="note">To create your vault you add a passkey and save a Vault Recovery Kit. Nothing is saved until both are done.</p>
     <div class="btns"><button class="btn gold" type="button" id="vaultCreateBtn">Create my vault</button></div>
+    <div id="vaultSetupSteps" hidden>
+     <p class="note" id="vaultSetupState"></p>
+     <div class="btns"><button class="btn gold" type="button" id="vaultSetupPasskeyBtn">Add a passkey for your vault</button></div>
+     <div class="btns"><button class="btn" type="button" id="vaultSetupKitBtn">Create Vault Recovery Kit</button></div>
+     <div id="vaultSetupKitBox" class="msg warn" hidden><b>Save this Vault Recovery Kit offline now.</b> VeriChar never holds a copy. It will not be shown again.<pre class="mono" id="vaultSetupKitKey" style="margin:8px 0 0;white-space:pre-wrap;word-break:break-all"></pre>
+      <label>Type the last 4 characters of your Recovery Key to confirm you saved it<input id="vaultSetupKitConfirm" autocomplete="off" spellcheck="false" maxlength="8"></label>
+      <div class="btns"><button class="btn" type="button" id="vaultSetupKitConfirmBtn">Confirm and save my vault</button></div></div>
+    </div>
    </div>
    <div id="vaultHave" hidden>
     <p id="vaultState" class="note"></p>
     <div id="vaultBackupPrompt" class="msg warn" hidden>Backup reminder: add a second passkey on another device or download a Vault Recovery Kit so losing one device cannot strand active escrows.</div>
-    <div class="grid2"><label>Passcode<input type="password" id="vaultPass2" autocomplete="current-password"></label><span></span></div>
-    <div class="btns"><button class="btn" type="button" id="vaultUnlockPass">Unlock with passcode</button><button class="btn" type="button" id="vaultUnlockPasskey">Unlock with passkey</button></div>
+    <div class="grid2" id="vaultLegacyPassRow" hidden><label>Passcode (one last time, to update this vault)<input type="password" id="vaultPass2" autocomplete="current-password"></label><span></span></div>
+    <div class="btns"><button class="btn" type="button" id="vaultUnlockPass" hidden>Unlock with passcode</button><button class="btn gold" type="button" id="vaultUnlockPasskey">Unlock with passkey</button></div>
+    <div id="vaultMigrate" class="msg warn" hidden><b>Update your vault.</b> Your vault now opens only with your fingerprint or passkey, or your Vault Recovery Kit.
+     <p class="note" id="vaultMigrateState"></p>
+     <div class="btns"><button class="btn" type="button" id="vaultMigratePasskeyBtn">Add a passkey for your vault</button><button class="btn" type="button" id="vaultMigrateKitBtn">Create Vault Recovery Kit</button></div>
+     <div id="vaultMigrateKitBox" hidden><pre class="mono" id="vaultMigrateKitKey" style="margin:8px 0 0;white-space:pre-wrap;word-break:break-all"></pre>
+      <label>Type the last 4 characters of your Recovery Key to confirm you saved it<input id="vaultMigrateKitConfirm" autocomplete="off" spellcheck="false" maxlength="8"></label></div>
+     <div class="btns"><button class="btn gold" type="button" id="vaultMigrateFinishBtn">Finish update</button></div></div>
     <div id="vaultUnlocked" hidden>
      <div id="passkeyAdd"><label>Passkey name (optional)<input id="passkeyLabel" maxlength="64"></label><label id="passkeyPassRow" hidden>Confirm your passcode (turns on one-tap Face ID / fingerprint confirmations)<input type="password" id="passkeyPass" autocomplete="current-password"></label><p class="note" id="passkeyOneTap"></p><div class="btns"><button class="btn gold" type="button" id="passkeyAddBtn">Add a passkey</button></div></div>
      <div class="btns"><button class="btn" type="button" id="recoveryKitBtn">Download Recovery Kit</button><button class="btn" type="button" id="vaultRotate">Rotate my release key</button><button class="btn" type="button" id="vaultLock">Lock</button></div>
@@ -473,7 +487,7 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-uYNR7LJQq4acIZIsb4xQZnW2Ly0GWtJa7SkYAWJ0VdgCrqtT82VA1Ys5GirmOx63"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-d9QTkxtP1KhSi22znW27XdcgUSiUVme1GKZipuS49IxYwDIYj9RDNT6jVYUO0fQ/"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-M6JoMP7TSd+N77D+jg8Itf6OzxGVRdf8W+qGtmIG6CplbxnlgNYfyXMRsxd/wh0u"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-eVAWLVN7RJWFuPpIAXtxL+USOvm6IF5RfMDkPmjJlKHRiiyjxbO23+wME4NZqVix"></script>
 </body>
 </html>

@@ -156,7 +156,7 @@ export async function unlockVaultWithAccountPasskey(record: import('../crypto/sh
 }
 
 export type PasskeyAdded =
-  | { ok: true; vaultSlot: boolean; oneTap: boolean }
+  | { ok: true; vaultSlot: boolean; oneTap: boolean; record?: import('../crypto/shared/keyVault.js').VaultRecord; prfMissing?: boolean }
   | { ok: false; message: string };
 
 /**
@@ -167,6 +167,7 @@ export type PasskeyAdded =
 export async function addAccountPasskey(
   api: ApiClient,
   vault: { record: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number; dek: Uint8Array; payload: import('../crypto/shared/keyVault.js').VaultPayload; accountId: string } | null,
+  opts: { deferSave?: boolean } = {},
 ): Promise<PasskeyAdded> {
   if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
   const options = await api.passkeyRegisterOptions();
@@ -197,6 +198,8 @@ export async function addAccountPasskey(
   const credentialId = typeof created.rawId === 'string' ? created.rawId : String(created.id ?? '');
 
   let vaultSlot = false;
+  let nextRecord: import('../crypto/shared/keyVault.js').VaultRecord | undefined;
+  let prfMissing = false;
   if (vault) {
     let prfOutput = prfResultOf(created);
     if (!prfOutput) {
@@ -214,10 +217,11 @@ export async function addAccountPasskey(
       } catch { got = null; }
       if (got && userVerified(got)) prfOutput = prfResultOf(got);
     }
+    if (!prfOutput) prfMissing = true;
     if (prfOutput) {
       try {
-        const next = await Vault.addPrfSlot(vault.record, { dek: vault.dek, payload: vault.payload, prfOutput, credentialId, prfSalt, rpId: PASSKEY_RP_ID, accountId: vault.accountId });
-        await api.saveVault(next, vault.vaultVersion);
+        nextRecord = await Vault.addPrfSlot(vault.record, { dek: vault.dek, payload: vault.payload, prfOutput, credentialId, prfSalt, rpId: PASSKEY_RP_ID, accountId: vault.accountId });
+        if (!opts.deferSave) await api.saveVault(nextRecord, vault.vaultVersion);
         vaultSlot = true;
       } finally { Vault.wipe(prfOutput); }
     }
@@ -228,5 +232,5 @@ export async function addAccountPasskey(
     oneTap = true;
   } catch { oneTap = false; }
   if (!oneTap && !vaultSlot) return { ok: false, message: 'Could not add a passkey. Try again.' };
-  return { ok: true, vaultSlot, oneTap };
+  return { ok: true, vaultSlot, oneTap, record: nextRecord, prfMissing };
 }

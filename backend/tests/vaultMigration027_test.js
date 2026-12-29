@@ -127,7 +127,9 @@ describe('migration 027 constraint compatibility with accountSecurity', () => {
     const created = await Vault.createVault({ passcode: 'correct horse battery 42', accountId: ACCOUNT });
     const withRecovery = await Vault.addRecoverySlot(created.record, { dek: created.dek, payload: created.payload, accountId: ACCOUNT });
     const record = withRecovery.record;
-    assert.doesNotThrow(() => sec.validateVaultRecord(record));
+    assert.throws(() => sec.validateVaultRecord(record), /passcode_slot_not_allowed/, 'legacy passcode slot');
+    const { compliantRecord } = require('./helpers/compliantVault');
+    sec.validateVaultRecord(await compliantRecord(created, ACCOUNT));
     assert.ok(record.slots.some((s) => s.kind === 'recovery'));
     assert.equal(record.kdf.alg, 'Argon2id');
     assert.deepEqual(sec.findForbiddenFields(record), []);

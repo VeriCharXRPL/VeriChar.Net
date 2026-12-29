@@ -918,7 +918,10 @@ function createAccountSecurityRoutes({
       // Changing it: a full session AND the current passcode (as its verifier).
       if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) return err(response, 'second_factor_required', 403);
       // With a vault, the passcode slot must be re-wrapped in the same step (no split-brain).
-      if (await store.getVault(a.id)) return err(response, 'vault_rewrap_required', 409, { note: 'Change the passcode with POST /v1/account/passcode/rotate, together with the re-wrapped vault.' });
+      // Only a legacy vault that still has a passcode slot is tied to the passcode. Vaults that open
+      // with a passkey or the Recovery Kit do not change when the sign-in passcode changes.
+      const existingVault = await store.getVault(a.id);
+      if (existingVault && existingVault.record.slots.some((slot) => slot && slot.kind === 'passcode')) return err(response, 'vault_rewrap_required', 409, { note: 'Change the passcode with POST /v1/account/passcode/rotate, together with the re-wrapped vault.' });
       if (a.passcodeKdf && a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
       if (!(await sec.verifierMatches(body.currentAuthVerifier, a.passcodeVerifier))) return err(response, 'passcode_incorrect', 403);
     } else if (body.currentAuthVerifier !== undefined) return err(response, 'unknown_field');
@@ -1191,7 +1194,10 @@ function createAccountSecurityRoutes({
     if (!onlyFields(body, ['record', 'expectedVersion'])) return err(response, 'unknown_field');
     let record;
     try { record = sec.validateVaultRecord(body.record); } catch (e) { return err(response, e.code === 'forbidden_field' ? 'forbidden_field' : e.code); }
-    if (!ctx.account.passcodeKdf || canonicalize(record.kdf) !== canonicalize(ctx.account.passcodeKdf)) return err(response, 'vault_kdf_mismatch', 409, { note: 'Set or change the passcode first; the vault must use the same passcode parameters.' });
+    if (!ctx.account.passcodeKdf) return err(response, 'vault_kdf_mismatch', 409, { note: 'Set your passcode first.' });
+    // A legacy record's passcode slot is wrapped with the account passcode parameters, so they must match.
+    // Records without a passcode slot are not wrapped by the passcode, so their kdf is metadata only.
+    if (record.slots.some((slot) => slot && slot.kind === 'passcode') && canonicalize(record.kdf) !== canonicalize(ctx.account.passcodeKdf)) return err(response, 'vault_kdf_mismatch', 409, { note: 'Set or change the passcode first; the vault must use the same passcode parameters.' });
     const expectedVersion = body.expectedVersion === undefined ? null : body.expectedVersion;
     if (expectedVersion !== null && !Number.isInteger(expectedVersion)) return err(response, 'invalid_expected_version');
     const current = await store.getVault(ctx.account.id);

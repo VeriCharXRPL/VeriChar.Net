@@ -170,12 +170,18 @@ function validateVaultRecord(record) {
   if (!isB64uRange(record.ciphertext, 22, MAX_VAULT_CIPHERTEXT_CHARS)) bad('ciphertext');
   try { validateKdf(record.kdf); } catch { bad('kdf'); }
   if (!Array.isArray(record.slots) || record.slots.length < 1 || record.slots.length > 2 + MAX_PRF_SLOTS) bad('slots');
+  // Brianne's rule (Dec 28 2026): the vault opens ONLY with a passkey (WebAuthn PRF) or the Vault
+  // Recovery Kit. Every vault save must have at least one PRF slot plus a recovery slot, and no
+  // passcode slot. Legacy records that still carry a passcode slot stay readable (reads do not
+  // re-validate), but they can only be re-saved after the client migrates them.
   const passcodeSlots = record.slots.filter((s) => s && s.kind === 'passcode');
-  if (passcodeSlots.length !== 1) bad('passcode_slot_required');
+  if (passcodeSlots.length !== 0) bad('passcode_slot_not_allowed');
   const recoverySlots = record.slots.filter((s) => s && s.kind === 'recovery');
   if (recoverySlots.length > 1) bad('duplicate_recovery_slot');
+  if (recoverySlots.length !== 1) bad('recovery_slot_required');
   const prfSlots = record.slots.filter((s) => s && s.kind === 'webauthn_prf');
   if (prfSlots.length > MAX_PRF_SLOTS) bad('too_many_prf_slots');
+  if (prfSlots.length < 1) bad('prf_slot_required');
   const credentialIds = new Set();
   for (const slot of record.slots) {
     if (!slot || typeof slot !== 'object') bad('slot');

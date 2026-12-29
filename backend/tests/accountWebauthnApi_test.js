@@ -10,6 +10,7 @@ const { createApiServer } = require('../src/api');
 const { createMemoryAccountSecurityStore } = require('../src/accountSecurityStore');
 const partyKeys = require('../src/partyKeys');
 const sec = require('../src/accountSecurity');
+const { compliantRecord } = require('./helpers/compliantVault');
 const Vault = require('../src/keyVault');
 const { createSoftAuthenticator, FLAGS } = require('./helpers/softAuthenticator');
 
@@ -329,7 +330,8 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     const o = await stepOptions(s.token);
     assert.equal((await stepVerify(s.token, o.body.challengeId, a.assert({ challenge: o.body.publicKey.challenge }))).status, 200);
     const kdf = (await call('GET', '/v1/account/passcode/kdf', { token: s.token })).body.kdf;
-    const made = await Vault.createVault({ passcode: 'correct horse 42', accountId: s.accountId, kdf });
+    const legacy = await Vault.createVault({ passcode: 'correct horse 42', accountId: s.accountId, kdf });
+    const made = { ...legacy, record: await compliantRecord(legacy, s.accountId) };
     assert.equal((await call('POST', '/v1/account/vault', { token: s.token, body: { record: made.record } })).status, 201);
 
     clock += 5 * 60_000 + 1;

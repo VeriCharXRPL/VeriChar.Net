@@ -101,7 +101,12 @@ export async function saveAccountPasscode(
       return { ok: true };
     }
     const sec = await api.getSecurity() as SecuritySnapshot;
-    if (sec.vault?.present) return await rotateWithVault(api, sec.account.id, input.current, input.next);
+    if (sec.vault?.present) {
+      const v = await api.getVault();
+      // Only a legacy vault still wrapped by the passcode must change together with it.
+      // A vault opened by a passkey or the Recovery Kit is not tied to the sign-in passcode.
+      if (Vault.hasPasscodeSlot(v.vault)) return { ok: false, code: 'vault_update_required', message: 'Update your vault first in Key vault: add a passkey and your Vault Recovery Kit. Then you can change your passcode.' };
+    }
     const currentAuthVerifier = await deriveAuthVerifier(input.current, (await api.getKdf()).kdf);
     const fresh = await newPasscodeVerifier(input.next);
     try {

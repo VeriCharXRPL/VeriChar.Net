@@ -13,6 +13,7 @@ const { createAccountSecurityRoutes } = require('../src/accountSecurityApi');
 const partyKeys = require('../src/partyKeys');
 const sec = require('../src/accountSecurity');
 const Vault = require('../src/keyVault');
+const { compliantRecord } = require('./helpers/compliantVault');
 
 const DATA_KEY = Buffer.alloc(32, 9).toString('hex');
 const PASS = 'correct horse 42';
@@ -135,14 +136,22 @@ describe('Account & Privacy Settings API', () => {
     const k = (await call('GET', '/v1/account/passcode/kdf')).body.kdf;
     made = await Vault.createVault({ passcode: PASS, accountId: account.id, kdf: k });
     const wrongKdf = await Vault.createVault({ passcode: PASS, accountId: account.id });
-    assert.equal((await call('POST', '/v1/account/vault', { body: { record: wrongKdf.record } })).body.error, 'vault_kdf_mismatch');
-    const tainted = JSON.parse(JSON.stringify(made.record)); tainted.publicKeys.p256.d = 'AAAA';
+    // New rule: a record with a passcode slot is refused; a vault needs a passkey slot and a Recovery Kit slot.
+    assert.equal((await call('POST', '/v1/account/vault', { body: { record: wrongKdf.record } })).body.error, 'invalid_vault_record:passcode_slot_not_allowed');
+    const fresh = await compliantRecord(made, account.id);
+    const tainted = JSON.parse(JSON.stringify(fresh)); tainted.publicKeys.p256.d = 'AAAA';
     assert.equal((await call('POST', '/v1/account/vault', { body: { record: tainted } })).body.error, 'forbidden_field');
-    assert.equal((await call('POST', '/v1/account/vault', { body: { record: made.record } })).status, 201);
+    const noRecovery = JSON.parse(JSON.stringify(fresh)); noRecovery.slots = noRecovery.slots.filter((x) => x.kind !== 'recovery');
+    assert.equal((await call('POST', '/v1/account/vault', { body: { record: noRecovery } })).body.error, 'invalid_vault_record:recovery_slot_required');
+    const noPrf = JSON.parse(JSON.stringify(fresh)); noPrf.slots = noPrf.slots.filter((x) => x.kind !== 'webauthn_prf');
+    assert.equal((await call('POST', '/v1/account/vault', { body: { record: noPrf } })).body.error, 'invalid_vault_record:prf_slot_required');
+    assert.equal((await call('POST', '/v1/account/vault', { body: { record: fresh } })).status, 201);
+    made = { ...made, record: fresh };
     const got = await call('GET', '/v1/account/vault');
     assert.deepEqual(got.body.vault.publicKeys, made.record.publicKeys);
-    const u = await Vault.unlockWithPasscode(got.body.vault, PASS, { accountId: account.id });
-    const next = await Vault.addPrfSlot(got.body.vault, { dek: u.dek, payload: u.payload, prfOutput: new Uint8Array(32).fill(1), credentialId: Buffer.alloc(16, 2).toString('base64url'), prfSalt: Buffer.alloc(32, 3).toString('base64url'), rpId: 'verichar.net', accountId: account.id });
+    const u = await Vault.unlockWithPrf(got.body.vault, { prfOutput: new Uint8Array(32).fill(1), credentialId: Buffer.alloc(16, 2).toString('base64url'), accountId: account.id });
+    await assert.rejects(Vault.unlockWithPasscode(got.body.vault, PASS, { accountId: account.id }), 'the passcode cannot open a new vault');
+    const next = await Vault.addPrfSlot(got.body.vault, { dek: u.dek, payload: u.payload, prfOutput: new Uint8Array(32).fill(5), credentialId: Buffer.alloc(16, 6).toString('base64url'), prfSalt: Buffer.alloc(32, 3).toString('base64url'), rpId: 'verichar.net', accountId: account.id });
     assert.equal((await call('POST', '/v1/account/vault', { body: { record: next, expectedVersion: 99 } })).status, 409);
     assert.equal((await call('POST', '/v1/account/vault', { body: { record: next, expectedVersion: 1 } })).status, 200);
     assert.equal((await call('POST', '/v1/account/vault', { body: { record: next, expectedVersion: 1 } })).status, 409, 'no lost updates');
@@ -151,103 +160,33 @@ describe('Account & Privacy Settings API', () => {
     assert.equal((await call('POST', '/v1/account/vault/rotate', { body: { record: rot.record, expectedVersion: 2 } })).status, 200);
     const sec2 = await call('GET', '/v1/account/security');
     assert.equal(sec2.body.vault.keyVersion, 2);
-    assert.equal(sec2.body.vault.passkeys, 1);
+    assert.equal(sec2.body.vault.passkeys, 2);
   });
 
-  it('changes the passcode and the re-wrapped vault in ONE atomic step; every refusal leaves both untouched', async () => {
+  it('with a passkey + Recovery Kit vault, changing the sign-in passcode does not touch the vault', async () => {
     const NEW_PASS = 'a brand new passcode 7';
-    const as = async (t, method, path, opts) => { const keep = token; token = t; try { return await call(method, path, opts); } finally { token = keep; } };
-    // A second session for the same account (signed out by the rotation).
-    const ch = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: wallet.classicAddress } });
-    const other = (await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) } })).body.token;
-    assert.equal((await as(other, 'GET', '/v1/account/security')).status, 200);
-
     const before = (await call('GET', '/v1/account/vault')).body;
-    assert.equal(before.vaultVersion, 3);
+    assert.equal(before.vault.slots.some((x) => x.kind === 'passcode'), false);
     const oldKdf = (await call('GET', '/v1/account/passcode/kdf')).body.kdf;
-    const ch2 = await Vault.changePasscode(before.vault, { oldPasscode: PASS, newPasscode: NEW_PASS, accountId: account.id });
-    const good = { currentAuthVerifier: ch2.currentAuthVerifier, authVerifier: ch2.authVerifier, kdf: ch2.kdf, record: ch2.record, expectedVersion: 3 };
-    const unchanged = async (label) => {
-      const a = await store.getAccountById(account.id);
-      assert.equal(await sec.verifierMatches(authVerifier, a.passcodeVerifier), true, label + ': old passcode still current');
-      assert.deepEqual(a.passcodeKdf, oldKdf, label + ': old KDF still current');
-      const v = await store.getVault(account.id);
-      assert.equal(v.vaultVersion, 3, label + ': vault untouched');
-      assert.deepEqual(v.record.kdf, oldKdf, label + ': vault passcode slot untouched');
-    };
-    const rotate = (body) => call('POST', '/v1/account/passcode/rotate', { body });
-
-    // The two-call change that could leave split-brain state is closed once a vault exists.
-    const legacy = await call('POST', '/v1/account/passcode', { body: { authVerifier: ch2.authVerifier, kdf: ch2.kdf, currentAuthVerifier: ch2.currentAuthVerifier } });
-    assert.deepEqual([legacy.status, legacy.body.error], [409, 'vault_rewrap_required']);
-    await unchanged('legacy change');
-
-    // Wrong current passcode: refused, counted toward the lock-out, nothing written.
-    const wrongCurrent = (await Vault.deriveSecrets('not my passcode', oldKdf)).authVerifier;
-    const w = await rotate({ ...good, currentAuthVerifier: wrongCurrent });
-    assert.deepEqual([w.status, w.body.error], [403, 'passcode_incorrect']);
-    assert.equal((await store.getAccountById(account.id)).failedPasscodeAttempts, 1);
-    await unchanged('wrong current passcode');
-
-    // Malformed or unsafe vault payloads, a KDF that does not match the vault, a reused salt.
-    const broken = JSON.parse(JSON.stringify(ch2.record)); delete broken.tag;
-    assert.match((await rotate({ ...good, record: broken })).body.error, /^invalid_vault_record:/);
-    const tainted = JSON.parse(JSON.stringify(ch2.record)); tainted.slots[0].prfOutput = 'AAAA';
-    assert.equal((await rotate({ ...good, record: tainted })).body.error, 'forbidden_field');
-    assert.equal((await rotate({ ...good, kdf: Vault.newKdf() })).body.error, 'vault_kdf_mismatch');
-    const sameSalt = JSON.parse(JSON.stringify(ch2.record)); sameSalt.kdf = oldKdf;
-    assert.equal((await rotate({ ...good, kdf: oldKdf, record: sameSalt })).body.error, 'kdf_salt_must_change');
-    assert.equal((await rotate({ ...good, expectedVersion: undefined })).body.error, 'invalid_expected_version');
-    assert.equal((await rotate({ ...good, authVerifier: undefined })).body.error, 'invalid_auth_verifier');
-    assert.equal((await rotate({ ...good, extra: 1 })).body.error, 'unknown_field');
-    // A stale vault version, or a new KEY smuggled into a passcode change.
-    const stale = await rotate({ ...good, expectedVersion: 2 });
-    assert.deepEqual([stale.status, stale.body.error, stale.body.currentVersion], [409, 'vault_version_conflict', 3]);
-    const newKey = JSON.parse(JSON.stringify(ch2.record)); newKey.keyVersion += 1;
-    assert.equal((await rotate({ ...good, record: newKey })).body.error, 'passcode_rotation_keeps_key');
-    // A database failure inside the atomic step: 503, and still nothing half-written.
-    const real = store.rotatePasscodeAndVault;
-    store.rotatePasscodeAndVault = async () => { throw new Error('connection reset'); };
-    try {
-      const down = await rotate(good);
-      assert.deepEqual([down.status, down.body.error], [503, 'account_security_unavailable']);
-    } finally { store.rotatePasscodeAndVault = real; }
-    await unchanged('database failure');
-    // Only a full session may rotate.
-    assert.equal((await as(other, 'POST', '/v1/account/passcode/rotate', { body: good })).body.error, 'passcode_verification_required');
-
-    // Success: both written together; the other session is signed out; this one stays.
-    const ok = await rotate(good);
-    assert.equal(ok.status, 200, JSON.stringify(ok.body));
-    assert.deepEqual([ok.body.passcodeRotated, ok.body.vaultVersion, ok.body.keyVersion, ok.body.keyId], [true, 4, 2, before.vault.publicKeys.keyId]);
-    assert.equal(ok.body.otherSessionsSignedOut >= 1, true);
-    assert.equal((await as(other, 'GET', '/v1/account/security')).status, 401);
-    const after = await store.getAccountById(account.id);
-    assert.equal(await sec.verifierMatches(ch2.authVerifier, after.passcodeVerifier), true);
-    assert.equal(await sec.verifierMatches(authVerifier, after.passcodeVerifier), false);
-    assert.deepEqual(after.passcodeKdf, ch2.kdf);
-    assert.equal(after.failedPasscodeAttempts, 0);
-    assert.deepEqual((await store.getVault(account.id)).record.kdf, ch2.kdf);
-    assert.equal((await rotate(good)).body.error, 'kdf_salt_must_change', 'a replay is refused (its KDF is already current)');
-
-    // A fresh sign-in: the new passcode unlocks, the old one does not; the vault opens with the
-    // new passcode and with the passkey, and holds the same release key.
-    const ch3 = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: wallet.classicAddress } });
-    token = (await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch3.body.challengeId, ...partyKeys.signStatement(ch3.body.statement, wallet) } })).body.token;
+    const currentAuthVerifier = (await Vault.deriveSecrets(PASS, oldKdf)).authVerifier;
+    const kdf = Vault.newKdf();
+    const { authVerifier: nextVerifier } = await Vault.deriveSecrets(NEW_PASS, kdf);
+    // A record that still carries a passcode slot can never be saved, including through rotate.
+    const legacy = await Vault.createVault({ passcode: PASS, accountId: account.id, kdf: oldKdf });
+    const rewrapped = await Vault.changePasscode(legacy.record, { oldPasscode: PASS, newPasscode: NEW_PASS, accountId: account.id });
+    assert.equal((await call('POST', '/v1/account/passcode/rotate', { body: { currentAuthVerifier, authVerifier: nextVerifier, kdf: rewrapped.kdf, record: rewrapped.record, expectedVersion: before.vaultVersion } })).body.error, 'invalid_vault_record:passcode_slot_not_allowed');
+    const changed = await call('POST', '/v1/account/passcode', { body: { authVerifier: nextVerifier, kdf, currentAuthVerifier } });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    const after = (await call('GET', '/v1/account/vault')).body;
+    assert.equal(after.vaultVersion, before.vaultVersion, 'vault untouched');
+    const viaPasskey = await Vault.unlockWithPrf(after.vault, { prfOutput: new Uint8Array(32).fill(1), credentialId: Buffer.alloc(16, 2).toString('base64url'), accountId: account.id });
+    assert.equal(Vault.currentKey(viaPasskey.payload).keyId, before.vault.publicKeys.keyId, 'passkeys keep working');
     const kdfNow = (await call('GET', '/v1/account/passcode/kdf')).body.kdf;
-    assert.deepEqual(kdfNow, ch2.kdf);
-    assert.equal((await call('POST', '/v1/account/passcode/verify', { body: { authVerifier: (await Vault.deriveSecrets(PASS, kdfNow)).authVerifier } })).body.error, 'passcode_incorrect');
+    assert.equal((await call('POST', '/v1/account/passcode/verify', { body: { authVerifier: currentAuthVerifier } })).body.error, 'passcode_incorrect');
     authVerifier = (await Vault.deriveSecrets(NEW_PASS, kdfNow)).authVerifier;
     assert.equal((await call('POST', '/v1/account/passcode/verify', { body: { authVerifier } })).status, 200);
     clock += 30_000;
     assert.equal((await call('POST', '/v1/account/2fa/verify', { body: { method: 'totp', code: sec.totpCode(totpSecret, clock) } })).status, 200);
-    const got = (await call('GET', '/v1/account/vault')).body;
-    assert.equal(got.vaultVersion, 4);
-    const opened = await Vault.unlockWithPasscode(got.vault, NEW_PASS, { accountId: account.id });
-    assert.equal(Vault.currentKey(opened.payload).keyId, before.vault.publicKeys.keyId);
-    await assert.rejects(Vault.unlockWithPasscode(got.vault, PASS, { accountId: account.id }));
-    const viaPasskey = await Vault.unlockWithPrf(got.vault, { prfOutput: new Uint8Array(32).fill(1), credentialId: Buffer.alloc(16, 2).toString('base64url'), accountId: account.id });
-    assert.equal(Vault.currentKey(viaPasskey.payload).keyId, before.vault.publicKeys.keyId, 'passkeys keep working');
   });
 
   it('requireFullSession: the gate other routes use for sensitive steps', async () => {

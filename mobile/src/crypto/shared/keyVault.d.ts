@@ -16,6 +16,10 @@ declare const Vault: {
   unlockWithPrf(record: VaultRecord, opts: { prfOutput: Uint8Array; credentialId: string; accountId: string }): Promise<{ payload: VaultPayload; dek: Uint8Array }>;
   addPrfSlot(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; prfOutput: Uint8Array; credentialId: string; prfSalt: Uint8Array | string; rpId: string; label?: string; accountId: string }): Promise<VaultRecord>;
   wipe(...buffers: unknown[]): void;
+  hasPasscodeSlot(record: VaultRecord): boolean;
+  createVaultForPasskey(opts: { accountId: string; kdf?: VaultKdf }): Promise<{ record: VaultRecord; dek: Uint8Array; payload: VaultPayload }>;
+  sealAsNewVault(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; accountId: string }): Promise<VaultRecord>;
+  removePasscodeSlot(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; accountId: string }): Promise<VaultRecord>;
   unlockWithRecoveryKey(record: VaultRecord, recoveryKey: string, opts: { accountId: string }): Promise<{ payload: VaultPayload; dek: Uint8Array }>;
   addRecoverySlot(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; accountId: string }): Promise<{ record: VaultRecord; recoveryKey: string; recoveryId: string }>;
   formatRecoveryKitText(opts: { accountId?: string; role?: string; recoveryId?: string; recoveryKey?: string; keyId?: string; createdAt?: string }): string;
