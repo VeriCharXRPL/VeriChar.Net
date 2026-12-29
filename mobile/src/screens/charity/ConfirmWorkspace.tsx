@@ -40,12 +40,12 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
       clearPrivate();
       if (event.discarded) setMsg({ kind: 'warn', text: 'Confirming did not finish. Start again.' });
       else onConfirmed();
-      return;
+      return true;
     }
     if (event.request.ctx.screen === 'charity-dispute') {
       if (event.discarded) setMsg({ kind: 'warn', text: 'Not reported. Nothing was sent.' });
       else { setMsg({ kind: 'ok', text: 'Reported. The gift is paused; the donor can get a refund after the refund date.' }); setTimeout(onBack, 1500); }
-      return;
+      return true;
     }
     return false;
   });

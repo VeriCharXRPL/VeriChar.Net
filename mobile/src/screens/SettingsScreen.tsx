@@ -170,12 +170,13 @@ export function SettingsScreen({
     if (!recoveredLink(event)) {
       const error = event.discarded ? event.result as { code: string } : null;
       setMsg({ kind: 'err', text: plain(error?.code ?? ((event.result as { alreadyUsed?: boolean } | null)?.alreadyUsed ? 'challenge_expired' : 'network')) });
-      return;
+      return true;
     }
     setDraft('');
     await refresh();
     setPanel('home');
     setMsg({ kind: 'ok', text: 'Your signing account is connected.' });
+    return true;
   });
 
   const accountId = sec?.account?.id ?? '';

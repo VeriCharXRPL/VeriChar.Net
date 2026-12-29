@@ -55,23 +55,24 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
     if (event.request.kind === 'link') {
       if (!recoveredLink(event)) {
         setNote('Your signing account was not connected. You can try again.'); setNoteKind('warn');
-        return;
+        return true;
       }
       const address = await loadAccount();
       setNote(address ? 'Signing account connected.' : 'Connecting your signing account is not finished yet.');
       setNoteKind(address ? 'ok' : 'warn');
-      return;
+      return true;
     }
     if (event.request.kind === 'gift') {
       if (event.discarded) {
         const error = event.result as { code: string };
         setNote(message(new ApiError(400, error.code))); setNoteKind('err');
-        return;
+        return true;
       }
       const address = linked ?? await loadAccount();
-      setNote('Your gift is locked.'); setNoteKind('ok'); setChosen(null);
+      setNote('Your gift is locked.'); setNoteKind('ok');
+      setChosen((current) => current && current.id === event.request.ctx.id ? null : current);
       await loadNeeds(); await loadGifts(address);
-      return;
+      return true;
     }
     return false;
   });

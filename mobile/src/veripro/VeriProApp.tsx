@@ -25,7 +25,7 @@ import { assertSafeXamanSignUrl } from '../auth/xaman.ts';
 import { createXamanSession, outcomeCopy, type Outcome, type PendingRequest, type RecoveredSignature } from '../auth/xamanSession.ts';
 import { useXamanReturn } from '../auth/useXamanReturn.ts';
 import { XamanSheet } from '../sheets/XamanSheet.tsx';
-import { clearAllXamanRequests, clearXamanPending, deleteItem, loadItem, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
+import { clearAllXamanRequests, clearXamanPending, deleteItem, loadItem, migrateXamanPending, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
 import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
@@ -132,7 +132,6 @@ export function VeriProApp() {
       const s = raw ? (JSON.parse(raw) as SavedSession) : null;
       if (s && Date.parse(s.expiresAt) > Date.now() && /^vcs_[0-9a-f]{64}$/.test(s.token)) setSession(s);
       else if (s) {
-        await clearAllXamanRequests();
         await deleteItem('vc.portalSession');
       }
     } catch { setSession(null); }
@@ -141,8 +140,8 @@ export function VeriProApp() {
       try {
         const sec = await accountApi.getSession();
         setAccountId(sec.account.id);
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 401) await clearAllXamanRequests().catch(() => undefined);
+      } catch {
+        // Keep account-bound Xaman requests until the same account signs in again.
       }
     }
     await checkGate();
@@ -154,7 +153,7 @@ export function VeriProApp() {
     if (!session) return;
     const checkExpiry = () => {
       if (Date.parse(session.expiresAt) <= Date.now()) {
-        void clearAllXamanRequests().catch(() => undefined).then(() => saveSession(null)).catch(() => undefined);
+        void saveSession(null).catch(() => undefined);
       }
     };
     const delay = Math.max(0, Date.parse(session.expiresAt) - Date.now());
@@ -169,7 +168,7 @@ export function VeriProApp() {
   accountIdRef.current = accountId;
   const loadVeriProIdentity = useCallback(async () => {
     const token = sessions.account()?.token;
-    if (!token) return { accountId: accountIdRef.current, role: 'vendor' };
+    if (!token) return undefined;
     if (accountIdRef.current) return { accountId: accountIdRef.current, role: 'vendor' };
     if (veriProIdentity.current.token === token && veriProIdentity.current.accountId) {
       return { accountId: veriProIdentity.current.accountId, role: 'vendor' };
@@ -224,7 +223,9 @@ export function VeriProApp() {
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
         {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} /> : null}
         {tab === 'earnings' ? <VeriProEarnings api={api} signedIn={signedIn} onSignIn={() => setTab('account')} /> : null}
-        {tab === 'account' ? <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} /> : null}
+        <View style={tab === 'account' ? st.body : { display: 'none' }}>
+          <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} />
+        </View>
       </View>
       <View style={st.tabs} accessibilityRole="tablist">
         {([['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['earnings', 'Earnings'], ['account', signedIn ? 'Account' : 'Sign in']] as const).map(([id, label]) => (
@@ -410,6 +411,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount }: { api: Api; 
     } else {
       setMsg({ kind: 'warn', text: 'Linking did not finish. Try again.' });
     }
+    return true;
   });
 
   const linkMine = async () => {
@@ -594,6 +596,9 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
   const stepUpBridgeRef = useRef(stepUpBridge);
   stepUpBridgeRef.current = stepUpBridge;
   const xamanSession = useMemo(() => createXamanSession({
+    persistActiveResults: true,
+    migrateActive: migrateXamanPending,
+    ownsActive: (rec) => rec.ctx?.screen === 'veripro-signin',
     identity: () => {
       const current = currentSession.current;
       return current
@@ -659,7 +664,17 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
     setMsg({ kind: o.state === 'rejected' || o.state === 'expired' ? 'warn' : 'err', text: outcomeCopy(o) });
   }, [onSession, xamanSession]);
 
-  useXamanReturn(xamanSession, (o) => { void onXamanOutcome(o); }, !session, false);
+  const deliverXamanOutcome = useCallback(async (o: Outcome) => {
+    if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired') {
+      if (!mountedAccount.current) { await xamanSession.releaseOutcome(o); return; }
+      await onXamanOutcome(o);
+      await xamanSession.acknowledgeDeliveredOutcome(o);
+      return;
+    }
+    await onXamanOutcome(o);
+  }, [onXamanOutcome, xamanSession]);
+
+  useXamanReturn(xamanSession, (o) => { void deliverXamanOutcome(o).catch(() => undefined); }, !session, false);
   const recoverSignIn = useRef<(event: RecoveredSignature) => Promise<void>>(async () => undefined);
   const mountedAccount = useRef(true);
   recoverSignIn.current = async (event) => {
@@ -669,15 +684,20 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
     try {
       const allowed = await xamanSession.canRecover(event.request.requestId);
       const stored = await loadItem('vc.portalSession');
-      if (!allowed || !mountedAccount.current || reset || revision !== signInRevision.current
-          || signingIn.current || currentSession.current || stored) return;
+      if (!mountedAccount.current || reset || signingIn.current) return;
+      if (!allowed || revision !== signInRevision.current || currentSession.current || stored) {
+        await xamanSession.acknowledgeDelivered(event.request.requestId);
+        return;
+      }
       if (event.discarded) {
         await onXamanOutcome(event.result as Outcome);
+        if (!reset) await xamanSession.acknowledgeDelivered(event.request.requestId);
         return;
       }
       const r = event.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
       if (!r?.session || !r?.member) return;
       await onXamanOutcome({ state: 'done', result: event.result });
+      if (!reset) await xamanSession.acknowledgeDelivered(event.request.requestId);
     } catch {
       // If the current session or request cannot be read, do not replace it.
     } finally {
@@ -777,17 +797,17 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
         onOpen={async () => {
           const o = await xamanSession.reopen();
           if (o.state === 'opened') return true;
-          await onXamanOutcome(o);
+          await deliverXamanOutcome(o);
           return false;
         }}
-        onCheck={() => { setChecking(true); void xamanSession.resolvePending('manual').then((o) => onXamanOutcome(o)).finally(() => setChecking(false)); }}
+        onCheck={() => { setChecking(true); void xamanSession.resolvePending('manual').then((o) => deliverXamanOutcome(o)).finally(() => setChecking(false)); }}
         onCancel={() => {
           if (cancellingRef.current) { void xamanSession.tryCancel().catch(() => undefined); return; }
           cancellingRef.current = true;
           setChecking(true);
           void xamanSession.tryCancel()
             .then((o) => {
-              if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired' || (o.state === 'error' && o.cleared)) return onXamanOutcome(o);
+              if (o.state === 'done' || o.state === 'rejected' || o.state === 'expired' || (o.state === 'error' && o.cleared)) return deliverXamanOutcome(o);
               setSheet(null); setSheetStatus(null);
               if (o.state === 'cancelled') setMsg({ kind: 'warn', text: 'Sign-in was cancelled. You can start again.' });
               return undefined;

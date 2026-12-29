@@ -108,7 +108,9 @@ function mount(storage: Map<string, string>, answer: () => Promise<Any>, realRet
     });
     const mod = loadTsx('src/flows/signer.tsx', {
       react: hooksApi,
-      'react-native': { View: 'View' },
+      'react-native': { View: 'View', AppState: { addEventListener: (_: string, fn: (s: string) => void) => {
+        appListeners.add(fn); return { remove: () => appListeners.delete(fn) };
+      } } },
       '../ui/kit.tsx': { Note, Button: () => null },
       '../ui/theme.ts': { theme: { bg: '#08182e', space: { side: 16 } } },
       'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
@@ -321,6 +323,7 @@ for (const c of [...cases, { name: 'signed', answer: async () => ({ pending: fal
       setSheet: (v: Any) => { sheet = v; },
       setMsg: (v: Any) => { message = v; },
       onXamanOutcome: async (o: Outcome) => { delivered.push(o); sheet = null; },
+      deliverXamanOutcome: async (o: Outcome) => { delivered.push(o); sheet = null; },
     };
     const js = ts.transpileModule('handler = ' + body, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     vm.runInNewContext(js, context);
@@ -493,7 +496,7 @@ test('launch after an app kill quietly checks SecureStore and finishes a signed 
 for (const terminal of ['rejected', 'expired'] as const) {
   test('foreground recovery keeps unknown gifts and removes them after confirmed ' + terminal, async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const gift = { ...record(), kind: 'gift' as const };
+    const gift = { ...record(terminal === 'rejected' ? '00000000-0000-4000-8000-000000000201' : '00000000-0000-4000-8000-000000000202'), kind: 'gift' as const };
     const storage = new Map([['vc.xamanCheckLater', JSON.stringify([{ request: gift, attempts: 0, accountId: 'account-a', role: 'donor', savedAt: Date.now() }])]]);
     let mode: 'pending' | 'step_up' | typeof terminal = 'pending';
     const app = mount(storage, async () => {
@@ -520,13 +523,19 @@ for (const terminal of ['rejected', 'expired'] as const) {
     mode = terminal;
     await app.foreground();
     await settle();
-    assert.equal(storage.size, 0);
+    const discarded = JSON.parse(storage.get('vc.xamanCheckLater')!)[0].recovered;
+    assert.equal(discarded.discarded, terminal);
+    assert.equal(discarded.reason, terminal === 'expired' ? 'signature_expired' : 'signature_invalid');
     assert.equal(app.notice(), null);
+    app.listen();
+    await settle();
+    assert.equal(storage.size, 0);
+    assert.equal(app.notice(), 'gift');
     app.unmount();
   });
 }
 
-test('quiet recovery keeps retrying beyond ten attempts until expiry, then performs one final check', async (t) => {
+test('quiet recovery keeps retrying after payload expiry until the server ends the request or seven days pass', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let time = Date.now();
   const rec = { ...record(), expiresAt: new Date(time + 300_000).toISOString() };
@@ -551,10 +560,11 @@ test('quiet recovery keeps retrying beyond ten attempts until expiry, then perfo
   assert.equal(later[0].request.requestSecret, 'a'.repeat(64));
   time += 300_000;
   await runCheck();
-  assert.equal(calls, 17);
-  assert.deepEqual(later, []);
+  assert.equal(calls, 18);
+  assert.equal(later.length, 1);
+  time += 7 * 24 * 60 * 60_000;
   await runCheck();
-  assert.equal(calls, 17);
+  assert.deepEqual(later, []);
 });
 
 test('an unknown cancellation keeps the secret if check-later storage cannot be written', async () => {
@@ -623,7 +633,7 @@ test('Cancel on step-up closes silently, and the next foreground opens step-up a
     return { pending: false, confirmed: true };
   }, true);
   await settle();
-  const rec = { ...record(), kind: 'decision' as const, ctx: { screen: 'charity-confirm', id: 'proof-1' } };
+  const rec = { ...record(UUID_B), kind: 'decision' as const, ctx: { screen: 'charity-confirm', id: 'proof-1' } };
   const result = app.signer().sign({ kind: rec.kind, purpose: 'Confirm in Xaman.', ctx: rec.ctx,
     start: async () => ({ requestId: rec.requestId, requestSecret: rec.requestSecret, signUrl: rec.signUrl, expiresAt: rec.expiresAt }) });
   await settle();
@@ -646,4 +656,40 @@ test('Cancel on step-up closes silently, and the next foreground opens step-up a
   assert.equal(app.tree().props.children[0].props.children, null, 'children are rendered without an extra layout View');
   assert.equal(app.notice(), 'decision');
   app.unmount();
+});
+
+test('an asynchronous non-originating screen leaves recovery stored until the originating screen consumes it', async () => {
+  const storage = new Map<string, string>();
+  const gift = { ...record(), kind: 'gift' as const, ctx: { screen: 'donor-needs', id: 'need-1' } };
+  storage.set('vc.xamanCheckLater', JSON.stringify([{ request: gift, attempts: 0, accountId: 'account-a', role: 'donor', savedAt: Date.now() }]));
+  let finishCalls = 0;
+  const answer = async () => { finishCalls++; return { pending: false, account: { address: 'r-connected' } }; };
+  const first = mount(storage, answer, true);
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  let wrongCalls = 0;
+  first.signer().subscribeRecovered(async () => { wrongCalls++; await waiting; return false; });
+  await settle();
+  assert.ok(wrongCalls > 0);
+  release();
+  await settle();
+  assert.ok(storage.has('vc.xamanCheckLater'), 'false does not acknowledge the result');
+  first.unmount();
+
+  const relaunched = mount(storage, answer, true);
+  let received = 0;
+  relaunched.signer().subscribeRecovered(async () => false);
+  await settle();
+  assert.ok(storage.has('vc.xamanCheckLater'));
+  relaunched.signer().subscribeRecovered(async (e: sessionModule.RecoveredSignature) => {
+    assert.equal(e.request.ctx.screen, 'donor-needs');
+    received++;
+    assert.ok(storage.has('vc.xamanCheckLater'));
+    return true;
+  });
+  await settle();
+  assert.equal(received, 1);
+  assert.equal(storage.has('vc.xamanCheckLater'), false);
+  assert.equal(finishCalls, 1, 'cold launch delivers the saved result without requesting it again');
+  relaunched.unmount();
 });

@@ -71,6 +71,7 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
       const error = event.discarded ? event.result as { code: string } : null;
       setErr(plain(error?.code ?? ((event.result as { alreadyUsed?: boolean } | null)?.alreadyUsed ? 'challenge_expired' : 'network')));
     }
+    return true;
   });
   const load = useCallback(async () => {
     if (!address) return;

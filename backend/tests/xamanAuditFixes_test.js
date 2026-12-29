@@ -31,6 +31,12 @@ describe('Xaman audit fixes regression suite (Items 1, 4, 5)', () => {
     const realOpts = { message: realMessage, address: BRIANNE_ADDR, payloadUuid: BRIANNE_UUID };
     assert.equal(verifySignedMemoBlob(realHex, realOpts).valid, true);
     for (const lib of [kit, mobileKit]) assert.equal((await lib.verifySignInMemoBlob(realHex, realOpts)).valid, true);
+    const upper = { ...realOpts, payloadUuid: BRIANNE_UUID.toUpperCase() };
+    assert.equal(verifySignedMemoBlob(realHex, upper).valid, true);
+    for (const lib of [kit, mobileKit]) {
+      assert.equal((await lib.verifySignInMemoBlob(realHex, upper)).valid, true);
+      assert.equal((await lib.verifySignInMemoBlob(realHex, { ...upper, payloadUuid: 'not-a-uuid' })).valid, false);
+    }
 
     const wallet = xrpl.Wallet.generate();
     const message = 'VeriChar release key statement';

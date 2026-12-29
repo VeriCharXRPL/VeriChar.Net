@@ -250,8 +250,7 @@ function CompanionApp() {
     expired: async () => {
       lockVault();
       setMenuOpen(false);
-      try { await clearAllXamanRequests(); }
-      finally { await sessions.clear(); }
+      await sessions.clear({ keepXaman: true });
       setServerIdentity(null); setAccountId(null);
       setPendingTap(null); setFocusId(null);
       setRoute({ at: 'signin' });
@@ -352,7 +351,7 @@ function CompanionApp() {
     <SafeAreaView style={[st.root, (!fontsLoaded || !boot?.ok || route.at === 'signin' || locked || appLock.isBlocked()) && st.entryRoot]} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <AppLockedContext.Provider value={locked}>
-        <SignerProvider api={api} accountId={accountId} role={role} identityReady={!!boot} hardware={bioOk ? hardware : null}>
+        <SignerProvider api={api} accountId={accountId} role={role} identityReady={!!boot} isAuthenticated={() => !!sessions.account()} hardware={bioOk ? hardware : null}>
           {/* Keep the same container while locked so an open workspace retains photos, files, and location. */}
           <View
             style={st.root}

@@ -46,6 +46,18 @@ export function clearXamanPending(id: string): Promise<void> {
   });
 }
 
+export function migrateXamanPending(rec: import('../auth/xamanSession.ts').PendingRequest): Promise<void> {
+  return serializeActive(async () => {
+    const value = await SecureStore.getItemAsync('vc.xamanPending', OPTIONS);
+    if (!value) return;
+    const current = JSON.parse(value) as import('../auth/xamanSession.ts').PendingRequest;
+    if (current.requestId !== rec.requestId || current.owner) return;
+    const next = JSON.stringify({ ...current, owner: rec.owner, savedAt: current.savedAt ?? rec.savedAt });
+    assertStorable('vc.xamanPending', next);
+    await SecureStore.setItemAsync('vc.xamanPending', next, OPTIONS);
+  });
+}
+
 export const deleteItem = (key: AllowedStorageKey): Promise<void> => {
   if (key === 'vc.xamanPending') return serializeActive(() => SecureStore.deleteItemAsync(key, OPTIONS));
   if (key !== 'vc.xamanCheckLater') return SecureStore.deleteItemAsync(key, OPTIONS);
@@ -80,12 +92,15 @@ export async function saveXamanCheckLater(items: DeferredRequest[], owner: Quiet
     if (epoch !== laterEpoch) return;
     const others = (await readAllLater()).filter((item) => ownerOf(item) !== owner);
     const all = [...others, ...items].sort((a, b) => (a.savedAt ?? 0) - (b.savedAt ?? 0));
-    while (all.length > 5) {
-      const expired = all.findIndex((item) => {
-        const expires = Date.parse(item.request?.expiresAt);
-        return !Number.isFinite(expires) || Date.now() >= expires;
-      });
-      all.splice(expired >= 0 ? expired : 0, 1);
+    // Live requests are never removed to satisfy capacity. Remove oldest records past the hard age limit.
+    if (all.length > 20) {
+      for (let i = 0; i < all.length && all.length > 20;) {
+        const item = all[i]!;
+        const savedAt = item.savedAt ?? item.request?.savedAt;
+        if (typeof savedAt === 'number' && Date.now() - savedAt >= 7 * 24 * 60 * 60_000
+            && ownerOf(item) !== owner) all.splice(i, 1);
+        else i++;
+      }
     }
     if (all.length === 0) await SecureStore.deleteItemAsync('vc.xamanCheckLater', OPTIONS);
     else await saveItem('vc.xamanCheckLater', JSON.stringify(all));

@@ -222,7 +222,7 @@ const XAMAN_SIGNIN_MEMO_TYPE = hex('xaman-signin');
 
 function isXamanSignInMemo(memo, payloadUuid) {
   if (!memo || typeof memo !== 'object') return false;
-  if (typeof payloadUuid !== 'string' || !UUID_RE.test(payloadUuid)) return false;
+  if (typeof payloadUuid !== 'string' || !UUID_RE.test(payloadUuid.toLowerCase())) return false;
   if (String(memo.MemoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
   const raw = String(memo.MemoData || '');
   if (!/^[0-9A-F]+$/i.test(raw) || raw.length % 2 !== 0) return false;

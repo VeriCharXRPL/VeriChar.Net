@@ -1100,7 +1100,7 @@
    */
   const XAMAN_SIGNIN_MEMO_TYPE = toHex(utf8('xaman-signin'));
   function isXamanSignInMemo(memo, payloadUuid) {
-    if (!memo || typeof payloadUuid !== 'string' || !UUID_RE.test(payloadUuid)) return false;
+    if (!memo || typeof payloadUuid !== 'string' || !UUID_RE.test(payloadUuid.toLowerCase())) return false;
     if (String(memo.memoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
     const raw = String(memo.memoData || '');
     if (!/^[0-9A-Fa-f]+$/.test(raw) || raw.length % 2 !== 0) return false;

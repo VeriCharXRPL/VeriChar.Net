@@ -127,55 +127,74 @@ function evaluate(code: string, context: Record<string, Any>): Any {
   return context.result;
 }
 
-test('check-later storage keeps at most five records and removes expired records before older live ones', async () => {
+test('check-later storage retains unresolved records and removes only records past seven days', async () => {
   const h = harness(null);
-  for (let n = 1; n <= 5; n++) {
+  for (let n = 1; n <= 20; n++) {
     const r = rec(uuid(n));
     if (n === 3) r.expiresAt = new Date(h.time - 1).toISOString();
     await h.session.start(r, r.signUrl);
     h.time++;
     assert.equal((await h.session.tryCancel()).state, 'deferred');
   }
-  assert.equal(h.later.length, 5);
-  const sixth = rec(uuid(6));
-  await h.session.start(sixth, sixth.signUrl);
-  await h.session.tryCancel();
-  assert.deepEqual(h.later.map((i) => i.request.requestId), [1, 2, 4, 5, 6].map(uuid));
-  h.time++;
-  const seventh = rec(uuid(7));
-  await h.session.start(seventh, seventh.signUrl);
-  await h.session.tryCancel();
-  assert.deepEqual(h.later.map((i) => i.request.requestId), [2, 4, 5, 6, 7].map(uuid));
+  assert.equal(h.later.length, 20);
+  const next = rec(uuid(21));
+  await assert.rejects(h.session.start(next, next.signUrl), (e: Any) => e.code === 'xaman_busy');
+  assert.equal(h.later.length, 20);
+  h.time += 7 * 24 * 60 * 60_000;
+  await h.session.start(next, next.signUrl);
+  assert.deepEqual(h.later, []);
 
   const { store, data } = secureStore();
-  await store.saveXamanCheckLater(Array.from({ length: 7 }, (_, i) => ({ request: rec(uuid(i + 1)), attempts: 0, ...ownerA, savedAt: i })));
-  assert.equal(JSON.parse(data.get('vc.xamanCheckLater')!).length, 5);
+  const old = Date.now() - 8 * 24 * 60 * 60_000;
+  await store.saveXamanCheckLater(Array.from({ length: 21 }, (_, i) => ({
+    request: rec(uuid(i + 1)), attempts: 0, ...ownerA, savedAt: i === 0 ? old : Date.now(),
+  })));
+  assert.equal(JSON.parse(data.get('vc.xamanCheckLater')!).length, 21, 'the owning session handles its own age cleanup');
+  await store.saveXamanCheckLater([{ request: rec(uuid(30), 'portal', 'veripro-signin'), attempts: 0, savedAt: Date.now() }], 'veripro');
+  const saved = JSON.parse(data.get('vc.xamanCheckLater')!) as DeferredRequest[];
+  assert.equal(saved.length, 21);
+  assert.equal(saved.some((item) => item.request.requestId === uuid(1)), false);
 });
 
 for (const signed of [true, false]) {
-  test('payload expiry performs one final check and ' + (signed ? 'delivers a signed result' : 'clears an unsigned result'), async () => {
+  test('payload expiry ' + (signed ? 'delivers a signed result until acknowledgement' : 'keeps an unsigned result until the server ends it'), async (t) => {
     const h = harness();
     assert.equal((await h.session.tryCancel()).state, 'deferred');
     let calls = 0;
     h.finish = async () => { calls++; return signed ? { pending: false, gift: {} } : { pending: true }; };
     h.time = Date.parse(h.later[0]!.request.expiresAt);
-    await h.session.checkLater();
-    assert.equal(calls, 1);
-    assert.deepEqual(h.later, []);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const p = h.session.checkLater();
+    await settle();
+    t.mock.timers.tick(20_000);
+    await settle();
+    await p;
+    assert.equal(calls, signed ? 1 : 2);
+    assert.equal(h.later.length, 1);
     assert.equal(h.events.length, signed ? 1 : 0);
+    if (signed) {
+      await h.session.acknowledge(UUID_A);
+      assert.deepEqual(h.later, []);
+    }
   });
 }
 
 for (const code of ['wrong_wallet', 'wrong_network', 'grant_wrong_owner']) {
-  test('permanent 4xx removes the check-later request: ' + code, async () => {
+  test('409 keeps the check-later request without reporting a discard: ' + code, async (t) => {
     const h = harness();
     await h.session.tryCancel();
     assert.equal(h.later.length, 1);
     h.finish = async () => { throw new ApiError(409, code); };
-    await h.session.checkLater();
-    assert.deepEqual(h.later, []);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const p = h.session.checkLater();
+    await settle();
+    t.mock.timers.tick(20_000);
+    await settle();
+    await p;
+    assert.equal(h.later.length, 1);
+    assert.equal(h.later[0]!.request.requestSecret, 'a'.repeat(64));
     assert.equal(h.active, null);
-    assert.equal(h.events[0]?.discarded, 'error');
+    assert.deepEqual(h.events, []);
   });
 }
 
@@ -197,12 +216,13 @@ test('check-later records store account and role, and another account or role ca
     restored.onRecovered((e) => events.push(e));
     await restored.checkLater();
     assert.equal(finishCalls, 0);
-    assert.deepEqual(h.later, []);
+    assert.equal(h.later.length, 1);
+    assert.equal(h.later[0]!.accountId, 'account-a');
     assert.deepEqual(events, []);
   }
 });
 
-test('sign-out, account switching, expiry, and restore of an expired session clear every stored Xaman request', async () => {
+test('explicit sign-out clears Xaman requests while session expiry and restore preserve them', async () => {
   const data = new Map<string, string>();
   const { store } = secureStore(data);
   const { sessions } = loadModule('src/state/sessions.ts', { '../storage/sessionStore.ts': store });
@@ -217,10 +237,14 @@ test('sign-out, account switching, expiry, and restore of an expired session cle
   };
   await seed(); await sessions.clear(); empty();
   await seed(); await sessions.clearAccount(); empty();
+  const retained = () => {
+    assert.equal(data.has('vc.xamanPending'), true);
+    assert.equal(data.has('vc.xamanCheckLater'), true);
+  };
   await seed(new Date(Date.now() - 1).toISOString());
-  assert.equal(sessions.account(), null); await settle(); empty();
+  assert.equal(sessions.account(), null); await settle(); retained();
   await seed(new Date(Date.now() - 1).toISOString());
-  await sessions.restore(); empty();
+  await sessions.restore(); retained();
 });
 
 test('every Companion and VeriPro sign-out, expiry, and role-switch path clears Xaman storage', async () => {
@@ -270,7 +294,7 @@ test('every Companion and VeriPro sign-out, expiry, and role-switch path clears 
     ...store, sessions, lockVault() {}, setMenuOpen() {}, setServerIdentity() {}, setAccountId() {},
     setPendingTap() {}, setFocusId() {}, setRoute() {}, appLock: { cleared() {} },
   })();
-  assert.equal(data.size, 0);
+  assert.equal(data.size, 2);
 });
 
 async function veriproRecovery(options: { session?: Any; stored?: string; newer?: boolean; changeDuringRead?: boolean } = {}) {
@@ -395,8 +419,9 @@ test('SecureStore compare-and-delete serializes a new save so an older request c
   assert.equal(data.has('vc.xamanPending'), false);
 });
 
-test('cancelling a step-up request defers it; dismissing recovery step-up keeps it until expiry', async () => {
-  const h = harness(rec(UUID_A, 'decision', 'charity-confirm'));
+test('cancelling a step-up request defers it; dismissing recovery step-up prompts only once per launch', async () => {
+  const h = harness(rec(uuid(101), 'decision', 'charity-confirm'));
+
   h.finish = async () => { throw new ApiError(403, 'step_up_required'); };
   assert.equal((await h.session.tryCancel()).state, 'deferred');
   assert.equal(h.later[0]!.request.requestSecret, 'a'.repeat(64));
@@ -405,24 +430,28 @@ test('cancelling a step-up request defers it; dismissing recovery step-up keeps 
   await h.session.checkLater();
   assert.equal(prompts, 1);
   assert.equal(h.later.length, 1);
-  await h.session.checkLater();
-  assert.equal(prompts, 2);
-  assert.equal(h.later.length, 1);
-
   h.stepUp = async () => {
     prompts++;
     h.finish = async () => ({ pending: false, confirmed: true });
     return true;
   };
   await h.session.checkLater();
-  assert.equal(prompts, 3);
-  assert.deepEqual(h.later, []);
+  assert.equal(prompts, 1);
+  assert.equal(h.later.length, 1);
+  assert.deepEqual(h.events, []);
+
+  h.finish = async () => ({ pending: false, confirmed: true });
+  await h.session.checkLater();
+  assert.equal(h.later.length, 1);
   assert.equal(h.events.length, 1);
-  assert.equal(h.events[0]!.request.ctx.screen, 'charity-confirm');
+  await h.session.acknowledge(uuid(101));
+  assert.deepEqual(h.later, []);
+  const recovered = h.events[0] as RecoveredSignature | undefined;
+  assert.equal(recovered?.request.ctx.screen, 'charity-confirm');
 });
 
-test('a dismissed deferred step-up is removed by the final check after expiry', async () => {
-  const h = harness(rec(UUID_A, 'decision', 'charity-confirm'));
+test('a dismissed deferred step-up remains after payload expiry until the server reports expiry', async () => {
+  const h = harness(rec(uuid(102), 'decision', 'charity-confirm'));
   h.finish = async () => { throw new ApiError(403, 'step_up_required'); };
   h.stepUp = async () => false;
   await h.session.tryCancel();
@@ -430,6 +459,13 @@ test('a dismissed deferred step-up is removed by the final check after expiry', 
   assert.equal(h.later.length, 1);
   h.time = Date.parse(h.later[0]!.request.expiresAt) + 1;
   await h.session.checkLater();
+  assert.equal(h.later.length, 1);
+  h.finish = async () => { throw new ApiError(410, 'signature_expired'); };
+  await h.session.checkLater();
+  assert.equal(h.events[0]?.discarded, 'expired');
+  assert.equal(h.events[0]?.reason, 'signature_expired');
+  assert.equal(h.later.length, 1);
+  await h.session.acknowledge(uuid(102));
   assert.deepEqual(h.later, []);
 });
 
@@ -487,7 +523,7 @@ for (const c of screenCases) {
       api, accountApi: api, signer, linkAccount, ApiError,
       setBusy: set('busy'), setLinking: set('linking'), setMsg: message('msg'), setErr: message('err'),
       setNote: message('note'), setNoteKind: set('noteKind'), setAddress: set('address'), setDraft: set('draft'),
-      setPanel: set('panel'), setChosen: set('chosen'), setGate: set('gate'),
+      setPanel: set('panel'), setChosen: (v: Any) => { state.chosen = typeof v === 'function' ? v(state.chosen) : v; }, setGate: set('gate'),
       run: (fn: () => Promise<unknown>) => fn(), refresh: async () => {},
       loadAccount: async () => ADDRESS, loadNeeds: async () => {}, loadGifts: async () => { state.giftsLoaded = (state.giftsLoaded ?? 0) + 1; },
       saveItem: async (_: string, value: string) => { state.saved = value; },
@@ -516,8 +552,13 @@ for (const c of screenCases) {
     const req = request as PendingRequest | null;
     const unrelated = await recovery({ request: { ...req!, ctx: { screen: 'another-screen', id: 'item-1' } }, result: { account: { address: ADDRESS } } });
     assert.equal(unrelated, false);
-    await recovery({ request: req, result: { account: { address: ADDRESS } } });
+    assert.equal(await recovery({ request: req, result: { account: { address: ADDRESS } } }), true);
     c.success(state);
+    if (c.name === 'DonorHome gift') {
+      state.chosen = { id: 'another-need' };
+      assert.equal(await recovery({ request: req, result: {} }), true);
+      assert.deepEqual(state.chosen, { id: 'another-need' });
+    }
   });
 }
 

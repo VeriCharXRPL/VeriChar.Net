@@ -35,6 +35,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
     clearPrivate();
     if (event.discarded) setMsg({ kind: 'warn', text: 'Proof not signed. Start again.' });
     else onSent();
+    return true;
   });
   const problem = evidenceProblem(items);
   const add = async (from: 'file' | 'camera') => {
