@@ -178,4 +178,3 @@ test('a step-up API error shows an existing specific message and opens the fallb
   assert.equal(offline.lockMsg, plain('network'));
   assert.equal(offline.fallback, true);
 });
-
