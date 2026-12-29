@@ -79,7 +79,13 @@ export function SignerProvider({ api, accountId, hardware, children }: { api: Ap
     }
     if (o.state === 'pending') return setStatus(outcomeCopy(o));
     if (o.state === 'foreign_link' || o.state === 'none') return setStatus(outcomeCopy(o));
-    if (o.state === 'busy' || o.state === 'error') return setStatus(outcomeCopy(o));
+    if (o.state === 'busy') return setStatus(outcomeCopy(o));
+    if (o.state === 'error') {
+      // If xamanSession cleared the pending request (terminal 4xx), close the sheet and return
+      // the error to the caller instead of leaving a dead sheet that says "Nothing is waiting".
+      if (!(await session.load())) return finishWith(o);
+      return setStatus(outcomeCopy(o));
+    }
     if (o.state === 'step_up') {
       setStatus(outcomeCopy(o));
       const ok = await confirmItsYou();

@@ -978,7 +978,7 @@ function createDonorRoutes({
     }
     if (result.state !== 'signed') { endResume(); return sendJson(response, 400, { error: 'key_statement_invalid', reason: result.reason }); }
     if (result.address !== rec.statement.address) { endResume(); return sendJson(response, 403, { error: 'wrong_wallet', expected: rec.statement.address }); }
-    const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
+    const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address, payloadUuid: rec.payloadUuid });
     if (!blob.valid) { endResume(); return sendJson(response, 400, { error: 'key_statement_invalid', reason: blob.reason }); }
     const role = rec.role || 'vendor';
     const out = await donorStore.registerReleaseKey({

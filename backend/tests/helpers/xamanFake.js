@@ -13,8 +13,9 @@ const keypairs = require(require.resolve('ripple-keypairs', { paths: [require.re
 const hex = (text) => Buffer.from(text, 'utf8').toString('hex').toUpperCase();
 
 /** Sign `memoText` the way Xaman signs a SignIn pseudo transaction. */
-function signInBlob(wallet, memoText, { account = wallet.classicAddress, memoType = 'verichar/signin', extraMemo = false } = {}) {
+function signInBlob(wallet, memoText, { account = wallet.classicAddress, memoType = 'verichar/signin', extraMemo = false, xamanSignInUuid = null } = {}) {
   const memos = [{ Memo: { MemoType: hex(memoType), MemoFormat: hex('text/plain'), MemoData: hex(memoText) } }];
+  if (xamanSignInUuid) memos.push({ Memo: { MemoType: hex('xaman-signin'), MemoData: hex(xamanSignInUuid) } });
   if (extraMemo) memos.push({ Memo: { MemoType: hex('extra'), MemoData: hex('extra') } });
   const tx = { Account: account, SigningPubKey: wallet.publicKey, Memos: memos };
   const signature = keypairs.sign(xrpl.encodeForSigning(tx), wallet.privateKey);
@@ -89,7 +90,7 @@ function createFakeXamanClient() {
     sign(uuid, wallet, { memoText, account } = {}) {
       const p = payloads.get(uuid);
       const memoType = Buffer.from(p.payload.request_json.Memos[0].Memo.MemoType, 'hex').toString('utf8');
-      const blob = signInBlob(wallet, memoText ?? p.message, { account: account ?? wallet.classicAddress, memoType });
+      const blob = signInBlob(wallet, memoText ?? p.message, { account: account ?? wallet.classicAddress, memoType, xamanSignInUuid: uuid });
       Object.assign(p.meta, { resolved: true, signed: true, app_opened: true });
       p.response = { hex: blob, account: account ?? wallet.classicAddress, txid: null };
     },

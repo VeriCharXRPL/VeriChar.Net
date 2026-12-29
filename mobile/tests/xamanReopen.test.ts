@@ -92,10 +92,25 @@ test('vendor link: a stale saved request from before an upgrade is checked on Op
   assert.deepEqual(h.opened, []);
 });
 
-test('the Approve sheet Open Xaman button goes through the status check', () => {
+test('the Approve sheet Open Xaman button goes through the status check and closes on cleared 4xx errors', () => {
   const signer = readFileSync(join(import.meta.dirname, '..', 'src', 'flows', 'signer.tsx'), 'utf8');
   assert.match(signer, /session\.reopen\(\)/);
   assert.doesNotMatch(signer, /onOpen=\{\(\) => \(sheet && sheet\.signUrl \? openUrl\(sheet\.signUrl\)/);
+  assert.match(signer, /if \(o\.state === 'error'\) \{[\s\S]*if \(!\(await session\.load\(\)\)\) return finishWith\(o\);/);
+});
+
+test('vendor link resume after signing in Xaman finishes with linked address and never reports cancelled', async () => {
+  const addr = 'r4GSgeMUoFkmVad7UZJFTXm61V2WJpi86y';
+  const h = harness([
+    { pending: true, payloadResolved: false },
+    { pending: false, linked: true, account: { address: addr } },
+  ]);
+  await h.s.start(h.rec, SIGN);
+  assert.equal((await h.s.resolvePending('poll')).state, 'pending');
+  const resumed = await h.s.resolvePending('appstate');
+  assert.equal(resumed.state, 'done');
+  assert.deepEqual(resumed.state === 'done' ? resumed.result : null, { pending: false, linked: true, account: { address: addr } });
+  assert.equal(h.stored, null);
 });
 
 test('finish responses carry payloadResolved for link and gift requests', async () => {

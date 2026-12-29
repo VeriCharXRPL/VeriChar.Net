@@ -1074,6 +1074,8 @@
           if (type === 8 && field === 1) out.account = value;
           if (type === 7 && field === 3) out.signingPubKey = toHex(value);
           if (type === 7 && field === 4) { out.txnSignature = toHex(value); out.cut = [start, pos]; }
+        } else if (inMemo && type === 7 && field === 12 && out.memos.length) {
+          out.memos[out.memos.length - 1].memoType = toHex(value);
         } else if (inMemo && type === 7 && field === 13 && out.memos.length) {
           out.memos[out.memos.length - 1].memoData = toHex(value);
         }
@@ -1094,7 +1096,18 @@
    * Check a Xaman-signed SignIn blob in the browser (same checks as
    * xamanSignIn.verifySignedMemoBlob on the server). @returns {Promise<{ valid, reason, address?, publicKey? }>}
    */
-  async function verifySignInMemoBlob(blobHex, { message, address } = {}) {
+  const XAMAN_SIGNIN_MEMO_TYPE = toHex(utf8('xaman-signin'));
+  function isXamanSignInMemo(memo, payloadUuid) {
+    if (!memo || String(memo.memoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
+    const raw = String(memo.memoData || '');
+    if (!/^[0-9A-Fa-f]+$/.test(raw) || raw.length % 2 !== 0) return false;
+    const decoded = new TextDecoder().decode(fromHex(raw)).toLowerCase();
+    if (!UUID_RE.test(decoded)) return false;
+    if (payloadUuid !== undefined && payloadUuid !== null) return decoded === String(payloadUuid).toLowerCase();
+    return true;
+  }
+
+  async function verifySignInMemoBlob(blobHex, { message, address, payloadUuid } = {}) {
     const invalid = (reason) => ({ valid: false, reason });
     if (typeof message !== 'string' || !message) return invalid('missing_message');
     let tx;
@@ -1108,7 +1121,20 @@
     const id = await accountIdOf(tx.signingPubKey);
     if (!tx.account || toHex(tx.account) !== toHex(id)) return invalid('not_master_key');
     if (address !== undefined && address !== derived) return invalid('signer_mismatch');
-    if (tx.memos.length !== 1 || String(tx.memos[0].memoData || '') !== toHex(utf8(message))) return invalid('challenge_mismatch');
+    if (tx.memos.length < 1 || tx.memos.length > 2) return invalid('challenge_mismatch');
+    const expectedData = toHex(utf8(message));
+    let matchedMessage = false;
+    let matchedXamanMemo = false;
+    for (const memo of tx.memos) {
+      if (!matchedMessage && String(memo.memoData || '') === expectedData) {
+        matchedMessage = true;
+      } else if (!matchedXamanMemo && isXamanSignInMemo(memo, payloadUuid)) {
+        matchedXamanMemo = true;
+      } else {
+        return invalid('challenge_mismatch');
+      }
+    }
+    if (!matchedMessage) return invalid('challenge_mismatch');
     return { valid: true, reason: null, address: derived, publicKey: tx.signingPubKey, signature: tx.txnSignature };
   }
 

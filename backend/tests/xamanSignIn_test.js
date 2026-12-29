@@ -65,6 +65,22 @@ describe('Xaman SignIn verification', () => {
     assert.equal(r.state, 'signed');
   });
 
+  it('accepts Xaman-added xaman-signin UUID memo alongside VeriChar memo, and refuses wrong UUID or extra memos', () => {
+    const wallet = xrpl.Wallet.generate();
+    const withXamanMemo = signInBlob(wallet, msg(), { memoType: 'verichar/account-link', xamanSignInUuid: UUID });
+    const ok = verifySignedSignIn(signedPayload(withXamanMemo, { account: wallet.classicAddress }), { payloadUuid: UUID, message: msg() });
+    assert.deepEqual([ok.state, ok.address], ['signed', wallet.classicAddress]);
+
+    for (const blob of [
+      signInBlob(wallet, msg(), { memoType: 'verichar/account-link', xamanSignInUuid: '11111111-2222-4333-8444-555555555555' }),
+      signInBlob(wallet, msg(), { memoType: 'verichar/account-link', xamanSignInUuid: 'not-a-uuid' }),
+      signInBlob(wallet, msg(), { memoType: 'verichar/account-link', xamanSignInUuid: UUID, extraMemo: true }),
+    ]) {
+      const bad = verifySignedSignIn(signedPayload(blob, { account: wallet.classicAddress }), { payloadUuid: UUID, message: msg() });
+      assert.deepEqual([bad.state, bad.reason], ['invalid', 'challenge_mismatch']);
+    }
+  });
+
   it('refuses a different memo (other nonce, other domain, extra memo)', () => {
     const wallet = xrpl.Wallet.generate();
     for (const blob of [

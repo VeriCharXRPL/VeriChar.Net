@@ -201,7 +201,7 @@ function verifySignedSignIn(payload, { payloadUuid, message, expiresAtMs = null,
   // Signed, but the signed blob is not in the payload yet. Treat as still waiting,
   // never as a decline: a phone return can arrive in that gap.
   if (responseBody.hex == null || responseBody.hex === '') return { state: 'pending', payloadResolved: true };
-  const checked = verifySignedMemoBlob(responseBody.hex, { message });
+  const checked = verifySignedMemoBlob(responseBody.hex, { message, payloadUuid });
   if (!checked.valid) return invalid(checked.reason);
   if (responseBody.account && responseBody.account !== checked.address) return invalid('account_mismatch');
   return { state: 'signed', address: checked.address, publicKeyHash: checked.publicKeyHash };
@@ -214,7 +214,20 @@ function verifySignedSignIn(payload, { payloadUuid, message, expiresAtMs = null,
  * @returns {{ valid: boolean, reason: string|null, address?: string, publicKey?: string,
  *   signature?: string, publicKeyHash?: string }}
  */
-function verifySignedMemoBlob(blob, { message, address } = {}) {
+const XAMAN_SIGNIN_MEMO_TYPE = hex('xaman-signin');
+
+function isXamanSignInMemo(memo, payloadUuid) {
+  if (!memo || typeof memo !== 'object') return false;
+  if (String(memo.MemoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
+  const raw = String(memo.MemoData || '');
+  if (!/^[0-9A-F]+$/i.test(raw) || raw.length % 2 !== 0) return false;
+  const decoded = Buffer.from(raw, 'hex').toString('utf8').toLowerCase();
+  if (!UUID_RE.test(decoded)) return false;
+  if (payloadUuid !== undefined && payloadUuid !== null) return decoded === String(payloadUuid).toLowerCase();
+  return true;
+}
+
+function verifySignedMemoBlob(blob, { message, address, payloadUuid } = {}) {
   const invalid = (reason) => ({ valid: false, reason });
   if (typeof message !== 'string' || message.length === 0) return invalid('missing_message');
   if (typeof blob !== 'string' || !/^([0-9A-F]{2}){40,4096}$/i.test(blob)) return invalid('missing_signature');
@@ -243,11 +256,25 @@ function verifySignedMemoBlob(blob, { message, address } = {}) {
   if (tx.Account !== derived) return invalid('not_master_key');
   if (address !== undefined && address !== derived) return invalid('signer_mismatch');
 
-  // The signed memo must be exactly VeriChar's text (binds every field in it).
+  // The signed memo must carry VeriChar's exact text (binds every field in it).
+  // Xaman automatically appends one 'xaman-signin' memo carrying the payload UUID
+  // on SignIn pseudo transactions; allow that memo only, never arbitrary extra memos.
   const memos = Array.isArray(tx.Memos) ? tx.Memos : [];
-  if (memos.length !== 1 || !memos[0].Memo) return invalid('challenge_mismatch');
-  const data = String(memos[0].Memo.MemoData || '').toUpperCase();
-  if (data !== hex(message)) return invalid('challenge_mismatch');
+  if (memos.length < 1 || memos.length > 2 || memos.some((m) => !m || !m.Memo)) return invalid('challenge_mismatch');
+  const expectedData = hex(message);
+  let matchedMessage = false;
+  let matchedXamanMemo = false;
+  for (const entry of memos) {
+    const data = String(entry.Memo.MemoData || '').toUpperCase();
+    if (!matchedMessage && data === expectedData) {
+      matchedMessage = true;
+    } else if (!matchedXamanMemo && isXamanSignInMemo(entry.Memo, payloadUuid)) {
+      matchedXamanMemo = true;
+    } else {
+      return invalid('challenge_mismatch');
+    }
+  }
+  if (!matchedMessage) return invalid('challenge_mismatch');
 
   return {
     valid: true,

@@ -170,6 +170,8 @@ describe('H2: the donor browser verifies release-key signatures before locking a
     assert.equal((await kitLib.verifySignInMemoBlob(blob, { message, address: charityWallet.classicAddress })).valid, true);
     assert.equal((await kitLib.verifySignInMemoBlob(blob, { message: message + ' ', address: charityWallet.classicAddress })).reason, 'challenge_mismatch');
     assert.equal((await kitLib.verifySignInMemoBlob(blob, { message, address: vendorWallet.classicAddress })).reason, 'signer_mismatch');
+    assert.equal((await kitLib.verifySignInMemoBlob(signInBlob(charityWallet, message, { memoType: 'verichar/release-key', xamanSignInUuid: '2500693e-9dc5-469a-b7d3-82997dd06e3e' }), { message, address: charityWallet.classicAddress, payloadUuid: '2500693e-9dc5-469a-b7d3-82997dd06e3e' })).valid, true);
+    assert.equal((await kitLib.verifySignInMemoBlob(signInBlob(charityWallet, message, { memoType: 'verichar/release-key', xamanSignInUuid: '2500693e-9dc5-469a-b7d3-82997dd06e3e' }), { message, address: charityWallet.classicAddress, payloadUuid: '00000000-0000-4000-8000-000000000000' })).reason, 'challenge_mismatch');
     assert.equal((await kitLib.verifySignInMemoBlob(signInBlob(charityWallet, message, { extraMemo: true }), { message })).reason, 'challenge_mismatch');
     const tampered = blob.slice(0, -10) + (blob.slice(-10, -9) === '0' ? '1' : '0') + blob.slice(-9);
     assert.equal((await kitLib.verifySignInMemoBlob(tampered, { message })).valid, false);
