@@ -66,7 +66,7 @@ describe('verichar.net static-site security headers (render.yaml)', () => {
       assert.ok(byName[name], name);
     }
     assert.ok(!byName['Permissions-Policy'], 'no catch-all Permissions-Policy: it would overlap the per-page rules');
-    assert.match(byName['Strict-Transport-Security'].value, /^max-age=31536000; includeSubDomains$/);
+    assert.match(byName['Strict-Transport-Security'].value, /^max-age=63072000; includeSubDomains; preload$/);
     assert.equal(byName['X-Frame-Options'].value, 'DENY');
     assert.equal(byName['X-Content-Type-Options'].value, 'nosniff');
     assert.equal(byName['Referrer-Policy'].value, 'strict-origin-when-cross-origin');

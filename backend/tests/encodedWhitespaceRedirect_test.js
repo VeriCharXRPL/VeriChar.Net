@@ -238,7 +238,7 @@ test('responses that already have both headers keep them unchanged', async () =>
 test('308 redirects carry full baseline security headers, CSP, and Permissions-Policy', async () => {
   const { res } = await run('/charity.html%20');
   assert.equal(res.status, 308);
-  assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(res.headers.get('strict-transport-security'), 'max-age=63072000; includeSubDomains; preload');
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(res.headers.get('x-frame-options'), 'DENY');
   assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
@@ -255,7 +255,7 @@ test('HEAD and text/plain 404 responses without headers also get full security h
     assert.equal(res.status, 404);
     assert.match(res.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
     assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
-    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=63072000; includeSubDomains; preload');
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
     assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
@@ -269,7 +269,7 @@ test('non-HTML 200 responses get missing CSP and Permissions-Policy, while other
   const text = await runWithOrigin('/robots.txt', new Response('User-agent: *', { status: 200, headers: { 'Content-Type': 'text/plain' } }));
   assert.match(text.headers.get('content-security-policy'), /default-src 'self'/);
   assert.equal(text.headers.get('permissions-policy'), RESTRICTED);
-  assert.equal(text.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(text.headers.get('strict-transport-security'), 'max-age=63072000; includeSubDomains; preload');
   assert.equal(text.headers.get('cross-origin-opener-policy'), 'same-origin');
   for (const [path, type] of [['/llms.txt', 'text/plain'], ['/sitemap.xml', 'application/xml'], ['/favicon.ico', 'image/vnd.microsoft.icon']]) {
     const res = await runWithOrigin(path, new Response('x', { status: 200, headers: { 'Content-Type': type } }));
@@ -280,7 +280,7 @@ test('non-HTML 200 responses get missing CSP and Permissions-Policy, while other
   const other = await runWithOrigin('/some-other-page', htmlResponse(200));
   assert.equal(other.headers.get('content-security-policy'), null);
   assert.equal(other.headers.get('permissions-policy'), null);
-  assert.equal(other.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(other.headers.get('strict-transport-security'), 'max-age=63072000; includeSubDomains; preload');
   assert.equal(other.headers.get('x-frame-options'), 'DENY');
   assert.equal(other.headers.get('cross-origin-opener-policy'), 'same-origin');
 });
@@ -304,7 +304,7 @@ test('origin 301/302/307/308 redirects (including www -> apex) get full security
     assert.match(res.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
     assert.doesNotMatch(res.headers.get('content-security-policy'), /challenges\.cloudflare\.com/);
     assert.equal(res.headers.get('permissions-policy'), RESTRICTED);
-    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=63072000; includeSubDomains; preload');
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
     assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
@@ -320,7 +320,7 @@ test('bodyless 302 redirect gets full security headers and 304 Not Modified is l
   assert.equal(r302.headers.get('location'), 'https://verichar.net/');
   assert.match(r302.headers.get('content-security-policy'), /script-src 'self'; script-src-attr 'none'/);
   assert.equal(r302.headers.get('permissions-policy'), RESTRICTED);
-  assert.equal(r302.headers.get('strict-transport-security'), 'max-age=31536000; includeSubDomains');
+  assert.equal(r302.headers.get('strict-transport-security'), 'max-age=63072000; includeSubDomains; preload');
   assert.equal(r302.headers.get('cross-origin-opener-policy'), 'same-origin');
 
   const r304 = await runWithOrigin('/styles.css', new Response(null, { status: 304 }));
@@ -367,4 +367,22 @@ test('percent-encoded /index/ and /verichar-whitepaper/ get CSP and Permissions-
 test('COOP: an origin Cross-Origin-Opener-Policy is kept as sent, never overridden', async () => {
   const res = await runWithOrigin('/charity.html', htmlResponse(200, { 'Cross-Origin-Opener-Policy': 'same-origin-allow-popups' }));
   assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
+});
+
+test('every response carries exactly one HSTS preload header, replacing the value Render sends', async () => {
+  const PRELOAD = 'max-age=63072000; includeSubDomains; preload';
+  const count = (res) => [...res.headers].filter(([name]) => name === 'strict-transport-security').length;
+  const fromRender = await runWithOrigin('/', htmlResponse(200, { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' }));
+  assert.equal(fromRender.headers.get('strict-transport-security'), PRELOAD);
+  assert.equal(count(fromRender), 1);
+  const already = await runWithOrigin('/index/', htmlResponse(200, { 'Strict-Transport-Security': PRELOAD }));
+  assert.equal(already.headers.get('strict-transport-security'), PRELOAD);
+  assert.equal(count(already), 1);
+  const missing = await runWithOrigin('/does-not-exist-xyz', htmlResponse(404));
+  assert.equal(missing.headers.get('strict-transport-security'), PRELOAD);
+  assert.equal(count(missing), 1);
+  const { res: redirect } = await run('/charity.html%20');
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get('strict-transport-security'), PRELOAD);
+  assert.equal(count(redirect), 1);
 });

@@ -92,7 +92,7 @@ const INDEX_CSP = "default-src 'self'; script-src 'self' 'sha256-D5IZ2+Z1iNybkPf
 const BASIC_CSP = "default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
 const RESTRICTED_PERMISSIONS = "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()";
 const BASELINE_SECURITY_HEADERS = Object.freeze({
-  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -106,6 +106,8 @@ const BASELINE_SECURITY_HEADERS = Object.freeze({
  * - Backfills baseline headers (HSTS, nosniff, XFO, Referrer-Policy, COOP) on responses when
  *   absent, without overwriting any header Render already set (preserving camera=(self) and
  *   geolocation=(self) on /charity and /vendor).
+ * - Sets Strict-Transport-Security to the HSTS preload policy on every response except 304,
+ *   replacing Render's value, so exactly one HSTS header is sent.
  */
 export function withMissingSecurityHeaders(request, response) {
   const type = (response.headers.get('Content-Type') || '').toLowerCase();
@@ -135,6 +137,13 @@ export function withMissingSecurityHeaders(request, response) {
   }
   for (const [name, value] of Object.entries(BASELINE_SECURITY_HEADERS)) {
     if (!headers.has(name)) { headers.set(name, value); changed = true; }
+  }
+  // HSTS preload (hstspreload.org): every response leaves with exactly one
+  // Strict-Transport-Security header carrying the preload policy, replacing the
+  // value Render sends so the two never disagree or appear twice.
+  if (headers.get('Strict-Transport-Security') !== BASELINE_SECURITY_HEADERS['Strict-Transport-Security']) {
+    headers.set('Strict-Transport-Security', BASELINE_SECURITY_HEADERS['Strict-Transport-Security']);
+    changed = true;
   }
   if (!changed) return response;
   return new Response(response.body, {
