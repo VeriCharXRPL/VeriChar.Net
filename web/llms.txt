@@ -12,7 +12,7 @@ VeriChar is built with institutional-grade security for moving sensitive charita
 ## Live on XRPL Testnet right now
 - **Donor giving flow (`https://verichar.net/donate`):** Browse verified needs and create conditional XRPL Testnet escrows directly from a donor's own wallet with live Xaman integration (or manual signing).
 - **2-of-2 proof-of-delivery and escrow release:** Vendors submit delivery proof on `/vendor`, charities confirm receipt on `/charity`, each unlocks their own release key share in a zero-knowledge account vault (passkey/WebAuthn PRF or Vault Recovery Kit), and the vendor's wallet submits `EscrowFinish` on XRPL.
-- **Live Testnet sample participants:** Active verified sample charity ("VeriChar Testnet Demo Charity") and sample vendor ("VeriChar Testnet Demo Supply") with an open Testnet need ready to test end-to-end.
+- **Live Testnet sample participants:** Active verified sample charity ("VeriChar Testnet Charity") and sample vendor ("VeriChar Testnet Supply") with an open Testnet need ready to test end-to-end.
 - **Live backend API (`https://api.verichar.net`):** Hosted on Render, serving live endpoints including `/healthz`, `/v1/donor/needs`, and the machine-readable Mainnet readiness checklist at `https://api.verichar.net/v1/mainnet/readiness`.
 
 ## Backend and repository structure
