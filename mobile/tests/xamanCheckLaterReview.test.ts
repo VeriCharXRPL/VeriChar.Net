@@ -273,7 +273,7 @@ test('every Companion and VeriPro sign-out, expiry, and role-switch path clears 
       lockVault() {}, appLock: { cleared() {} }, setMenuOpen() {}, clearRememberedProfile: async () => {},
       devicePush: { forget() {}, revokeOnSignOut: async () => {} },
       api: { logout: async () => {}, charityLogout: async () => {} },
-      accountApi: { logout: async () => {} }, hardware: { disable: async () => {} },
+      accountApi: { logout: async () => {} }, hardware: { disable: async () => {} }, deviceKey: { clear: async () => {} },
       onSession: async () => {}, persistProfile: async () => {},
       setPendingTap() {}, setFocusId() {}, setAccountId() {}, setProfile() {}, setServerIdentity() {},
       setRole() {}, setRoute() {}, setMsg() {}, signInRevision: { current: 0 },

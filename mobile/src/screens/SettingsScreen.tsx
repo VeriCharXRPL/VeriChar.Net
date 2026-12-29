@@ -347,6 +347,7 @@ export function SettingsScreen({
       return setMsg({ kind: 'err', text: code === 'no_recovery_slot' ? 'No Recovery Kit has been set up for this vault.' : 'That Recovery Key is not valid. Check for typos and try again.' });
     }
     try { setOpen(u.payload, v.vault.publicKeys.keyId, acct.expiresAt, u.dek); } finally { wipe(u.dek); }
+    await api.logoutAllSessions(true).catch(() => undefined);
     vaultChanged();
     setMsg({ kind: 'ok', text: 'Unlocked with your Recovery Kit on this phone.' });
     await afterVaultUnlock(v.vault);

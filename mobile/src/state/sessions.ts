@@ -1,13 +1,14 @@
 /**
  * Sessions live in memory, mirrored to SecureStore (this device only).
  *  - portal: vcs_... (charity Xaman sign-in, 2 h)
- *  - account: vcas_... (30 min by default; fully signed-in Companion sessions are remembered until sign-out or revocation)
+ *  - account: vcas_... (30 min by default; device-bound Companion sessions stay signed in up to 30d idle / 90d absolute)
  * Cleared at sign-out and expiry. Never logged.
  */
 import { clearAllXamanRequests, deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
 
 export interface Session { token: string; expiresAt: string; address?: string }
 const mem: { portal: Session | null; account: Session | null } = { portal: null, account: null };
+let accountGen = 0;
 const KEY = { portal: 'vc.portalSession', account: 'vc.session' } as const;
 const live = (s: Session | null) => (s && Date.parse(s.expiresAt) > Date.now() ? s : null);
 
@@ -24,6 +25,8 @@ const remove = (kind: 'portal' | 'account'): Promise<void> =>
 export const sessions = {
   portal: () => live(mem.portal),
   account: () => live(mem.account),
+  /** Increments only when the account session is cleared (not on token rotation). */
+  accountGeneration: () => accountGen,
   async set(kind: 'portal' | 'account', s: Session) {
     mem[kind] = s;
     const value = JSON.stringify(s);
@@ -56,10 +59,12 @@ export const sessions = {
   },
   /** Drop only the VeriChar account session (vcas_), keeping any portal / member sign-in. */
   async clearAccount() {
+    accountGen += 1;
     mem.account = null;
     await Promise.all([clearAllXamanRequests(), remove('account')]);
   },
   async clear(options?: { keepXaman?: boolean }) {
+    accountGen += 1;
     mem.portal = null; mem.account = null;
     await Promise.all([
       options?.keepXaman ? Promise.resolve() : clearAllXamanRequests(),

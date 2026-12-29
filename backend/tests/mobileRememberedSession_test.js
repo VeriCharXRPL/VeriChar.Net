@@ -1,153 +1,347 @@
 'use strict';
 
+/**
+ * Device-bound remembered Companion sessions:
+ *  - ECDSA P-256 DPoP-style proof-of-possession (X-VeriChar-Device-Proof)
+ *  - Forged headers and lifted web cookies cannot become remembered
+ *  - Anti-replay nonce enforcement, method/path/token-hash/key binding
+ *  - 30-day idle timeout and 90-day absolute cap (configurable)
+ *  - Refresh token rotation and session-family reuse detection
+ *  - Revocation on passkey removal, passcode lockout, recovery code, recovery-kit (logout-all keepCurrent), and sign-out-all
+ *  - Session list endpoint (non-secret metadata only)
+ */
+
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createHash, randomBytes } = require('node:crypto');
+const { createHash, generateKeyPairSync, randomBytes, sign } = require('node:crypto');
+const xrpl = require('xrpl');
 const { createApiServer } = require('../src/api');
 const { createMemoryAccountSecurityStore } = require('../src/accountSecurityStore');
-const { createFakeXamanClient } = require('./helpers/xamanFake');
-const sec = require('../src/accountSecurity');
+const { DEFAULT_REMEMBERED_IDLE_TTL_MS, DEFAULT_REMEMBERED_ABSOLUTE_TTL_MS, SESSION_TTL_MS } = require('../src/accountSecurityApi');
+const partyKeys = require('../src/partyKeys');
 const Vault = require('../src/keyVault');
+const { createSoftAuthenticator } = require('./helpers/softAuthenticator');
 
-const REMEMBER = { 'x-verichar-remember-session': '1', 'x-verichar-client': 'companion/0.1' };
-const FOREVER = '9999-12-31T23:59:59.000Z';
-const DAY = 24 * 60 * 60_000;
-const hash = (t) => createHash('sha256').update(t).digest('hex');
+const DATA_KEY = Buffer.alloc(32, 9).toString('hex');
+const PASS = 'correct horse 42';
+const WRONG = 'wrong horse 99';
+const DAY_MS = 24 * 60 * 60_000;
 
-describe('Remembered Companion sessions', () => {
-  let server; let base; let clock = Date.parse('2026-12-29T17:41:07Z');
-  const store = createMemoryAccountSecurityStore();
+function makeDeviceKey() {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const pub = publicKey.export({ format: 'jwk' });
+  const jwk = { kty: 'EC', crv: 'P-256', x: pub.x, y: pub.y };
+  const jkt = createHash('sha256').update(JSON.stringify({ crv: 'P-256', kty: 'EC', x: jwk.x, y: jwk.y })).digest('base64url');
+  return {
+    jwk,
+    jkt,
+    signProof({ method, path, accessToken = null, nowMs, jti = randomBytes(16).toString('base64url'), iat = null, extraHeader = {}, extraPayload = {} }) {
+      const header = { typ: 'verichar-dpop+jwt', alg: 'ES256', jwk, ...extraHeader };
+      const payload = {
+        jti,
+        htm: method.toUpperCase(),
+        htu: path.split('?')[0],
+        iat: iat !== null ? iat : Math.floor(nowMs / 1000),
+        ...(accessToken ? { ath: createHash('sha256').update(accessToken).digest('base64url') } : {}),
+        ...extraPayload,
+      };
+      const h = Buffer.from(JSON.stringify(header)).toString('base64url');
+      const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+      const sig = sign('sha256', Buffer.from(h + '.' + p, 'ascii'), { key: privateKey, dsaEncoding: 'ieee-p1363' });
+      return h + '.' + p + '.' + sig.toString('base64url');
+    },
+  };
+}
+
+function lastCode(box) {
+  const m = box.at(-1);
+  return (m.text || m.subject || '').match(/\b(\d{6})\b/)[1];
+}
+
+describe('Device-bound remembered Companion sessions', () => {
+  let server;
+  let base;
+  let clock = Date.parse('2026-12-29T18:00:00Z');
+  const store = createMemoryAccountSecurityStore({ now: () => clock });
   const emails = [];
-  let seq = 0;
-  let credentials;
 
-  async function call(method, path, { token, body, headers = {} } = {}) {
+  const call = async (method, path, { body, token, cookie, headers = {}, deviceKey = null } = {}) => {
     const h = { ...headers };
     if (body !== undefined) h['content-type'] = 'application/json';
     if (token) h.authorization = 'Bearer ' + token;
+    if (cookie) h.cookie = cookie;
+    if (deviceKey && !h['x-verichar-device-proof']) {
+      h['x-verichar-device-proof'] = deviceKey.signProof({ method, path, accessToken: token || null, nowMs: clock });
+    }
     const res = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
-    let json = null;
-    try { json = await res.json(); } catch { /* empty response */ }
-    return { status: res.status, body: json };
-  }
-  async function start(role = 'vendor', headers = REMEMBER) {
-    const email = 'remembered' + (++seq) + '@example.com';
-    const st = await call('POST', '/v1/account/contact/start', { body: { role, method: 'email', email, client: 'mobile' } });
-    assert.equal(st.status, 202, JSON.stringify(st.body));
-    const code = /(\d{6})/.exec(emails[emails.length - 1].text)[1];
-    const fin = await call('POST', '/v1/account/contact/finish', { headers, body: { challengeId: st.body.challengeId, code } });
-    assert.equal(fin.status, 201, JSON.stringify(fin.body));
-    return { ...fin.body, email };
-  }
-  async function full(role = 'vendor', headers = REMEMBER) {
-    const s = await start(role, headers);
-    const ps = await call('POST', '/v1/account/passcode', { token: s.token, headers, body: credentials });
-    assert.equal(ps.status, 200, JSON.stringify(ps.body));
-    assert.equal(ps.body.sessionExpiresAt, s.expiresAt, 'passcode alone does not remember a vendor or charity');
-    const en = await call('POST', '/v1/account/2fa/totp/enroll', { token: ps.body.sessionToken, headers, body: {} });
-    assert.equal(en.status, 201, JSON.stringify(en.body));
-    const conf = await call('POST', '/v1/account/2fa/totp/confirm', {
-      token: ps.body.sessionToken, headers, body: { code: sec.totpCode(en.body.secret, clock) },
+    const text = await res.text();
+    return { status: res.status, headers: res.headers, body: text ? JSON.parse(text) : null };
+  };
+
+  async function signInFull({ role = 'charity', deviceKey = null, headers = {}, cookieFlow = false } = {}) {
+    const wallet = xrpl.Wallet.generate();
+    const ch = await call('POST', '/v1/account/signin/challenge', { body: { role, address: wallet.classicAddress }, headers });
+    assert.equal(ch.status, 201);
+    const fin = await call('POST', '/v1/account/signin/finish', {
+      body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) },
+      headers,
+      deviceKey,
     });
-    assert.equal(conf.status, 200, JSON.stringify(conf.body));
-    return { token: conf.body.sessionToken, expiresAt: conf.body.sessionExpiresAt, initialExpiry: s.expiresAt, accountId: s.account.id };
+    assert.equal(fin.status, 201);
+    let token = fin.body.token;
+    let cookie = cookieFlow ? (fin.headers.get('set-cookie') || '').split(';')[0] : null;
+    const authOpts = () => (cookieFlow ? { cookie, headers: { ...headers, 'x-verichar-csrf': '1' } } : { token, headers, deviceKey });
+    const updateFrom = (res) => {
+      if (cookieFlow) {
+        const sc = res.headers.get('set-cookie');
+        if (sc) cookie = sc.split(';')[0];
+      } else if (res.body && res.body.sessionToken) {
+        token = res.body.sessionToken;
+      }
+    };
+
+    const kdf = Vault.newKdf();
+    const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
+    const ps = await call('POST', '/v1/account/passcode', { ...authOpts(), body: { authVerifier, kdf } });
+    assert.equal(ps.status, 200);
+    updateFrom(ps);
+
+    const enr = await call('POST', '/v1/account/2fa/email/enroll', { ...authOpts(), body: { email: wallet.classicAddress.slice(0, 8) + '@example.org' } });
+    assert.equal(enr.status, 201);
+    const conf = await call('POST', '/v1/account/2fa/confirm', { ...authOpts(), body: { challengeId: enr.body.challengeId, code: lastCode(emails) } });
+    assert.equal(conf.status, 200);
+    updateFrom(conf);
+
+    return { wallet, token, cookie, kdf, authVerifier, recoveryCodes: conf.body.recoveryCodes, expiresAt: conf.body.sessionExpiresAt };
   }
-  const session = (token, headers = REMEMBER) => call('GET', '/v1/account/session', { token, headers });
 
   before(async () => {
-    const kdf = Vault.newKdf();
-    const { authVerifier } = await Vault.deriveSecrets('plain words 2026', kdf);
-    credentials = { authVerifier, kdf };
     server = createApiServer({
-      verifyContactStartChallenge: async () => true,
-      tokenRecords: [], corsOrigins: ['https://verichar.net'], rateLimiter: null,
-      applicationDataKey: Buffer.alloc(32, 7).toString('hex'),
-      accountSecurityStore: store, now: () => clock, xamanClient: createFakeXamanClient(),
-      emailSender: { name: 'test', send: async (m) => { emails.push(m); } },
-      smsSender: { name: 'test', send: async () => {} },
-      screeningGate: null,
+      accountSecurityStore: store,
+      applicationDataKey: DATA_KEY,
+      emailSender: { send: async (m) => emails.push(m) },
+      webauthn: { rpId: 'verichar.net', origins: ['https://verichar.net'] },
+      corsOrigins: ['https://verichar.net'],
+      rateLimiter: null,
+      now: () => clock,
     });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
     base = 'http://127.0.0.1:' + server.address().port;
   });
-  after(() => server.close());
 
-  for (const role of ['vendor', 'charity']) {
-    it(role + ': full sign-in survives days and token rotation, while step-up still expires', async () => {
-      const s = await full(role);
-      assert.equal(s.expiresAt, FOREVER);
-      clock += 7 * DAY;
-      const later = await session(s.token);
-      assert.equal(later.status, 200, JSON.stringify(later.body));
-      assert.equal(later.body.session.expiresAt, FOREVER);
-      assert.equal(later.body.session.stepUpFresh, false);
+  after(() => new Promise((r) => server.close(r)));
 
-      const rotated = await call('POST', '/v1/account/passcode/verify', {
-        token: s.token, headers: REMEMBER, body: { authVerifier: credentials.authVerifier },
-      });
-      assert.equal(rotated.status, 200, JSON.stringify(rotated.body));
-      assert.equal(rotated.body.sessionExpiresAt, FOREVER);
-      assert.equal((await session(s.token)).status, 401, 'rotated-out token stays revoked');
-
-      const out = await call('POST', '/v1/account/session/logout', { token: rotated.body.sessionToken, headers: REMEMBER });
-      assert.equal(out.status, 200);
-      assert.equal((await session(rotated.body.sessionToken)).status, 401);
-    });
-  }
-
-  it('donor: remembered only after the passcode', async () => {
-    const s = await start('donor');
-    assert.equal((await session(s.token)).body.session.expiresAt, s.expiresAt);
-    const ps = await call('POST', '/v1/account/passcode', { token: s.token, headers: REMEMBER, body: credentials });
-    assert.equal(ps.status, 200, JSON.stringify(ps.body));
-    assert.equal(ps.body.sessionExpiresAt, FOREVER);
-    clock += 2 * DAY;
-    assert.equal((await session(ps.body.sessionToken)).status, 200);
+  it('defaults idle timeout to 30 days and absolute cap to 90 days', () => {
+    assert.equal(DEFAULT_REMEMBERED_IDLE_TTL_MS, 30 * DAY_MS);
+    assert.equal(DEFAULT_REMEMBERED_ABSOLUTE_TTL_MS, 90 * DAY_MS);
+    assert.equal(SESSION_TTL_MS, 30 * 60_000);
   });
 
-  it('partial mobile sessions expire after 30 minutes', async () => {
-    const s = await start();
-    const checked = await session(s.token);
-    assert.equal(checked.body.session.expiresAt, s.expiresAt);
-    clock += 30 * 60_000 + 1;
-    assert.equal((await session(s.token)).status, 401);
-    assert.equal(await store.rememberSession(hash(s.token), FOREVER, clock), null);
+  it('forged headers alone (x-verichar-remember-session) never remember a session', async () => {
+    const s = await signInFull({ headers: { 'x-verichar-remember-session': '1' } });
+    const g = await call('GET', '/v1/account/session', { token: s.token, headers: { 'x-verichar-remember-session': '1' } });
+    assert.equal(g.status, 200);
+    assert.equal(g.body.session.remembered, false);
+    assert.equal(g.body.session.deviceBound, false);
+    assert.ok(Date.parse(g.body.session.expiresAt) <= clock + SESSION_TTL_MS + 1000);
   });
 
-  it('default API and browser sessions keep their 30-minute lifetime', async () => {
-    const plain = await full('vendor', {});
-    assert.equal(plain.expiresAt, plain.initialExpiry);
-
-    const cookie = await call('GET', '/v1/account/session', {
-      headers: { ...REMEMBER, cookie: 'vc_account_session=' + plain.token, 'x-verichar-csrf': '1' },
-    });
-    assert.equal(cookie.status, 200, JSON.stringify(cookie.body));
-    assert.equal(cookie.body.session.expiresAt, plain.initialExpiry);
-
-    const browser = await session(plain.token, { ...REMEMBER, origin: 'https://verichar.net' });
-    assert.equal(browser.status, 200);
-    assert.equal(browser.body.session.expiresAt, plain.initialExpiry);
-
-    clock += 30 * 60_000 + 1;
-    assert.equal((await session(plain.token, {})).status, 401);
-    assert.equal((await session(plain.token)).status, 401, 'an expired session is never revived');
+  it('a web cookie session lifted out to a non-browser client cannot be upgraded even with a valid device proof', async () => {
+    const s = await signInFull({ cookieFlow: true, headers: { origin: 'https://verichar.net' } });
+    const liftedToken = s.cookie.split('=')[1];
+    const attackerKey = makeDeviceKey();
+    const g = await call('GET', '/v1/account/session', { token: liftedToken, deviceKey: attackerKey });
+    assert.equal(g.status, 200);
+    assert.equal(g.body.session.remembered, false);
+    assert.equal(g.body.sessionToken, undefined);
+    const ref = await call('POST', '/v1/account/session/refresh', { token: liftedToken, body: {}, deviceKey: attackerKey });
+    assert.equal(ref.status, 200);
+    assert.equal(ref.body.session.remembered, false);
+    assert.ok(Date.parse(ref.body.session.expiresAt) <= clock + SESSION_TTL_MS + 1000);
   });
 
-  it('upgrades a valid session from the previous app, and account revocation still ends it', async () => {
-    const s = await full('vendor', {});
+  it('device-bound full sign-in sets 30d idle / 90d absolute caps, enforces DPoP, blocks replay, and keeps 5m step-up', async () => {
+    const dk = makeDeviceKey();
+    const s = await signInFull({ deviceKey: dk });
+    assert.equal(Date.parse(s.expiresAt), clock + 30 * DAY_MS);
+
+    // Missing proof -> 401 device_proof_required
+    const noProof = await call('GET', '/v1/account/session', { token: s.token });
+    assert.deepEqual([noProof.status, noProof.body.error], [401, 'device_proof_required']);
+
+    // Wrong device key -> 401 device_proof_invalid
+    const otherKey = makeDeviceKey();
+    const wrongKey = await call('GET', '/v1/account/session', { token: s.token, deviceKey: otherKey });
+    assert.deepEqual([wrongKey.status, wrongKey.body.error], [401, 'device_proof_invalid']);
+
+    // Wrong method in proof -> 401 device_proof_invalid
+    const badMethod = dk.signProof({ method: 'POST', path: '/v1/account/session', accessToken: s.token, nowMs: clock });
+    const bmRes = await call('GET', '/v1/account/session', { token: s.token, headers: { 'x-verichar-device-proof': badMethod } });
+    assert.deepEqual([bmRes.status, bmRes.body.error], [401, 'device_proof_invalid']);
+
+    // Replay of an already-accepted proof -> 401 device_proof_replayed
+    const singleProof = dk.signProof({ method: 'GET', path: '/v1/account/session', accessToken: s.token, nowMs: clock });
+    const ok1 = await call('GET', '/v1/account/session', { token: s.token, headers: { 'x-verichar-device-proof': singleProof } });
+    assert.equal(ok1.status, 200);
+    assert.equal(ok1.body.session.remembered, true);
+    assert.equal(ok1.body.session.deviceBound, true);
+    assert.equal(Date.parse(ok1.body.session.absoluteExpiresAt), clock + 90 * DAY_MS);
+    const replay = await call('GET', '/v1/account/session', { token: s.token, headers: { 'x-verichar-device-proof': singleProof } });
+    assert.deepEqual([replay.status, replay.body.error], [401, 'device_proof_replayed']);
+
+    // After 7 days: session is still valid, step-up is no longer fresh (5 min cap intact)
+    clock += 7 * DAY_MS;
+    const after7d = await call('GET', '/v1/account/session', { token: s.token, deviceKey: dk });
+    assert.equal(after7d.status, 200);
+    assert.equal(after7d.body.session.stepUpFresh, false);
+  });
+
+  it('GET /v1/account/session upgrade rotates the token and binds it to the device key', async () => {
+    // Non-web-origin full session from an earlier build (no device proof at sign-in)
+    const s = await signInFull();
+    const dk = makeDeviceKey();
+    const up = await call('GET', '/v1/account/session', { token: s.token, deviceKey: dk });
+    assert.equal(up.status, 200);
+    assert.equal(up.body.session.remembered, true);
+    assert.match(up.body.sessionToken, /^vcas_[0-9a-f]{64}$/);
+    assert.notEqual(up.body.sessionToken, s.token);
+    // New token requires the bound device key
+    const withoutProof = await call('GET', '/v1/account/session', { token: up.body.sessionToken });
+    assert.deepEqual([withoutProof.status, withoutProof.body.error], [401, 'device_proof_required']);
+    const withProof = await call('GET', '/v1/account/session', { token: up.body.sessionToken, deviceKey: dk });
+    assert.equal(withProof.status, 200);
+  });
+
+  it('refresh rotates token every time, never extends absolute cap, and reuse revokes the entire session family', async () => {
+    const dk = makeDeviceKey();
+    const s = await signInFull({ deviceKey: dk });
+    const t1 = s.token;
+    const absStart = clock + 90 * DAY_MS;
+
+    clock += 10 * DAY_MS;
+    const r1 = await call('POST', '/v1/account/session/refresh', { token: t1, body: {}, deviceKey: dk });
+    assert.equal(r1.status, 200);
+    const t2 = r1.body.sessionToken;
+    assert.notEqual(t2, t1);
+    assert.equal(Date.parse(r1.body.session.absoluteExpiresAt), absStart);
+    assert.equal(Date.parse(r1.body.session.expiresAt), clock + 30 * DAY_MS);
+
+    // Presenting the already-rotated t1 triggers reuse detection and kills the whole family (including t2!)
+    const reuse = await call('GET', '/v1/account/session', { token: t1, deviceKey: dk });
+    assert.deepEqual([reuse.status, reuse.body.error], [401, 'account_session_required']);
+
+    const victim = await call('GET', '/v1/account/session', { token: t2, deviceKey: dk });
+    assert.deepEqual([victim.status, victim.body.error], [401, 'account_session_required']);
+  });
+
+  it('enforces idle timeout (30d without authenticated request) and absolute cap (90d even when active)', async () => {
+    // Idle timeout test
+    const dk1 = makeDeviceKey();
+    const s1 = await signInFull({ deviceKey: dk1 });
+    clock += 30 * DAY_MS + 1000;
+    const expiredIdle = await call('GET', '/v1/account/session', { token: s1.token, deviceKey: dk1 });
+    assert.deepEqual([expiredIdle.status, expiredIdle.body.error], [401, 'account_session_required']);
+
+    // Absolute cap test: active every 20 days, still dies at 90d + 1s
+    const dk2 = makeDeviceKey();
+    const s2 = await signInFull({ deviceKey: dk2 });
+    let tok = s2.token;
+    for (let i = 0; i < 4; i += 1) {
+      clock += 20 * DAY_MS; // 20, 40, 60, 80 days
+      const ref = await call('POST', '/v1/account/session/refresh', { token: tok, body: {}, deviceKey: dk2 });
+      assert.equal(ref.status, 200);
+      tok = ref.body.sessionToken;
+    }
+    clock += 10 * DAY_MS + 1000; // 90 days + 1s
+    const expiredAbs = await call('GET', '/v1/account/session', { token: tok, deviceKey: dk2 });
+    assert.deepEqual([expiredAbs.status, expiredAbs.body.error], [401, 'account_session_required']);
+  });
+
+  it('revokes long-lived sessions on passkey removal, passcode lockout, recovery code, and logout-all; lists active sessions safely', async () => {
+    const dk = makeDeviceKey();
+    const s = await signInFull({ deviceKey: dk });
+
+    // Second web session on the same account
+    const ch2 = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: s.wallet.classicAddress } });
+    const fin2 = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch2.body.challengeId, ...partyKeys.signStatement(ch2.body.statement, s.wallet) } });
+    const pv2 = await call('POST', '/v1/account/passcode/verify', { token: fin2.body.token, body: { authVerifier: s.authVerifier } });
+    const send2 = await call('POST', '/v1/account/2fa/send', { token: pv2.body.sessionToken, body: { method: 'email' } });
+    const ver2 = await call('POST', '/v1/account/2fa/verify', { token: pv2.body.sessionToken, body: { method: 'email', challengeId: send2.body.challengeId, code: lastCode(emails) } });
+    const webTok = ver2.body.sessionToken;
+
+    // 1. Session list returns both sessions with non-secret metadata only
+    const list = await call('GET', '/v1/account/sessions', { token: s.token, deviceKey: dk });
+    assert.equal(list.status, 200);
+    assert.equal(list.body.sessions.length, 2);
+    assert.equal(list.body.sessions.filter((x) => x.current).length, 1);
+    assert.equal(list.body.sessions.filter((x) => x.remembered && x.deviceBound && x.deviceJkt === dk.jkt).length, 1);
+    assert.equal(JSON.stringify(list.body).includes(s.token), false);
+
+    // 2. Passkey removal revokes remembered sessions
+    const auth = createSoftAuthenticator({ rpId: 'verichar.net', origin: 'https://verichar.net' });
+    const regOpt = await call('POST', '/v1/account/security/webauthn/register/options', { token: webTok, body: {} });
+    assert.equal(regOpt.status, 200);
+    const cred = auth.register({ challenge: regOpt.body.publicKey.challenge });
+    const regVer = await call('POST', '/v1/account/security/webauthn/register/verify', { token: webTok, body: { challengeId: regOpt.body.challengeId, credential: cred } });
+    assert.equal(regVer.status, 201);
+    const webTok2 = regVer.body.sessionToken;
+    const revPk = await call('POST', '/v1/account/security/webauthn/credentials/revoke', { token: webTok2, body: { credentialId: cred.id } });
+    assert.equal(revPk.status, 200);
+    assert.equal(revPk.body.revokedSessions, 1);
+    const deadAfterPk = await call('GET', '/v1/account/session', { token: s.token, deviceKey: dk });
+    assert.equal(deadAfterPk.status, 401);
+
+    // 3. Passcode lockout revokes remembered sessions
+    const ch3 = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: s.wallet.classicAddress } });
+    const fin3 = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch3.body.challengeId, ...partyKeys.signStatement(ch3.body.statement, s.wallet) }, deviceKey: dk });
+    const pv3 = await call('POST', '/v1/account/passcode/verify', { token: fin3.body.token, body: { authVerifier: s.authVerifier }, deviceKey: dk });
+    const send3 = await call('POST', '/v1/account/2fa/send', { token: pv3.body.sessionToken, body: { method: 'email' }, deviceKey: dk });
+    const ver3 = await call('POST', '/v1/account/2fa/verify', { token: pv3.body.sessionToken, body: { method: 'email', challengeId: send3.body.challengeId, code: lastCode(emails) }, deviceKey: dk });
+    const remTok3 = ver3.body.sessionToken;
+    assert.equal((await call('GET', '/v1/account/session', { token: remTok3, deviceKey: dk })).status, 200);
+
+    const { authVerifier: badVerifier } = await Vault.deriveSecrets(WRONG, s.kdf);
+    for (let i = 0; i < 5; i += 1) {
+      await call('POST', '/v1/account/passcode/verify', { token: webTok2, body: { authVerifier: badVerifier } });
+    }
+    const deadAfterLock = await call('GET', '/v1/account/session', { token: remTok3, deviceKey: dk });
+    assert.equal(deadAfterLock.status, 401);
+
+    // Unlock via email OTP + recovery code revokes other sessions
     clock += 10 * 60_000;
-    const upgraded = await session(s.token);
-    assert.equal(upgraded.status, 200);
-    assert.equal(upgraded.body.session.expiresAt, FOREVER);
-    clock += 30 * DAY;
-    assert.equal((await session(s.token)).status, 200);
-    await store.revokeAccountSessions(s.accountId, {}, clock);
-    assert.equal((await session(s.token)).status, 401);
-    assert.equal(await store.rememberSession(hash(s.token), FOREVER, clock), null);
+    const ch4 = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: s.wallet.classicAddress } });
+    const fin4 = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch4.body.challengeId, ...partyKeys.signStatement(ch4.body.statement, s.wallet) }, deviceKey: dk });
+    const pv4 = await call('POST', '/v1/account/passcode/verify', { token: fin4.body.token, body: { authVerifier: s.authVerifier }, deviceKey: dk });
+    const send4 = await call('POST', '/v1/account/2fa/send', { token: pv4.body.sessionToken, body: { method: 'email' }, deviceKey: dk });
+    const ver4 = await call('POST', '/v1/account/2fa/verify', { token: pv4.body.sessionToken, body: { method: 'email', challengeId: send4.body.challengeId, code: lastCode(emails) }, deviceKey: dk });
+    const remTok4 = ver4.body.sessionToken;
 
-    const other = await full('charity');
-    await store.deleteAccount(other.accountId, {}, clock);
-    assert.equal((await session(other.token)).status, 401);
-    assert.equal((await session('vcas_' + randomBytes(32).toString('hex'))).status, 401);
+    // Another session uses a recovery code -> remTok4 is revoked
+    const ch5 = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: s.wallet.classicAddress } });
+    const fin5 = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch5.body.challengeId, ...partyKeys.signStatement(ch5.body.statement, s.wallet) } });
+    const pv5 = await call('POST', '/v1/account/passcode/verify', { token: fin5.body.token, body: { authVerifier: s.authVerifier } });
+    const recVer = await call('POST', '/v1/account/2fa/verify', { token: pv5.body.sessionToken, body: { method: 'recovery', code: s.recoveryCodes[0] } });
+    assert.equal(recVer.status, 200);
+    const deadAfterRec = await call('GET', '/v1/account/session', { token: remTok4, deviceKey: dk });
+    assert.equal(deadAfterRec.status, 401);
+
+    // 4. POST /v1/account/sessions/logout-all (keepCurrent: true for recovery-kit, and full logout-all)
+    const ch6 = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: s.wallet.classicAddress } });
+    const fin6 = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch6.body.challengeId, ...partyKeys.signStatement(ch6.body.statement, s.wallet) }, deviceKey: dk });
+    const pv6 = await call('POST', '/v1/account/passcode/verify', { token: fin6.body.token, body: { authVerifier: s.authVerifier }, deviceKey: dk });
+    const send6 = await call('POST', '/v1/account/2fa/send', { token: pv6.body.sessionToken, body: { method: 'email' }, deviceKey: dk });
+    const ver6 = await call('POST', '/v1/account/2fa/verify', { token: pv6.body.sessionToken, body: { method: 'email', challengeId: send6.body.challengeId, code: lastCode(emails) }, deviceKey: dk });
+    const remTok6 = ver6.body.sessionToken;
+
+    const revOthers = await call('POST', '/v1/account/sessions/logout-all', { token: recVer.body.sessionToken, body: { keepCurrent: true } });
+    assert.equal(revOthers.status, 200);
+    assert.equal(revOthers.body.revokedOthers, true);
+    assert.equal((await call('GET', '/v1/account/session', { token: remTok6, deviceKey: dk })).status, 401);
+    assert.equal((await call('GET', '/v1/account/session', { token: recVer.body.sessionToken })).status, 200);
+
+    const revAll = await call('POST', '/v1/account/sessions/logout-all', { token: recVer.body.sessionToken, body: {} });
+    assert.equal(revAll.status, 200);
+    assert.equal(revAll.body.signedOutAll, true);
+    assert.equal((await call('GET', '/v1/account/session', { token: recVer.body.sessionToken })).status, 401);
   });
 });
