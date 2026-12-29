@@ -44,7 +44,7 @@ const COMMON: readonly Rule[] = [
   r('POST', '/v1/account/2fa/sms/enroll'), r('POST', '/v1/account/2fa/confirm'),
   r('POST', '/v1/account/wallet/link/challenge'), r('POST', '/v1/account/wallet/link/finish'),
   r('POST', '/v1/account/signin/challenge'), r('POST', '/v1/account/signin/finish'), r('POST', '/v1/account/session/logout'),
-  r('GET', '/v1/account/security'), r('GET', '/v1/account/session'), r('POST', '/v1/account/security/webauthn/step-up/options'), r('POST', '/v1/account/security/webauthn/step-up/verify'), r('POST', '/v1/account/security/webauthn/register/options'), r('POST', '/v1/account/security/webauthn/register/verify'), r('GET', '/v1/account/passcode/kdf'), r('POST', '/v1/account/passcode/verify'),
+  r('GET', '/v1/account/security'), r('GET', '/v1/account/session'), r('POST', '/v1/account/session/refresh'), r('GET', '/v1/account/sessions'), r('POST', '/v1/account/sessions/logout-all'), r('POST', '/v1/account/security/webauthn/step-up/options'), r('POST', '/v1/account/security/webauthn/step-up/verify'), r('POST', '/v1/account/security/webauthn/register/options'), r('POST', '/v1/account/security/webauthn/register/verify'), r('GET', '/v1/account/passcode/kdf'), r('POST', '/v1/account/passcode/verify'),
   r('POST', '/v1/account/2fa/send'), r('POST', '/v1/account/2fa/verify'),
   r('POST', '/v1/account/delete'),
   // In-app Account & Security: read the vault and change the passcode together with its re-wrapped vault.
@@ -65,8 +65,17 @@ const CHARITY: readonly Rule[] = [
 ];
 const VENDOR: readonly Rule[] = [
   r('GET', VENDOR_EARNINGS_PATH),
-  r('GET', '/v1/vendor/shipments'), r('GET', '/v1/custody/release-queue'),
-  r('GET', `/v1/deliveries/needs/${U}`), r('POST', `/v1/deliveries/escrows/${U}/proofs`),
+  r('GET', '/v1/vendor/analytics'),
+  r('GET', '/v1/vendor/profile'), r('PUT', '/v1/vendor/profile'), r('PATCH', '/v1/vendor/profile'),
+  r('GET', '/v1/vendor/shipments'), r('POST', `/v1/vendor/shipments/${U}`),
+  r('POST', `/v1/vendor/shipments/${U}/verify`), r('POST', `/v1/vendor/shipments/${U}/delay`),
+  r('GET', '/v1/custody/release-queue'),
+  r('GET', `/v1/custody/needs/${U}/release-keys`), r('POST', `/v1/custody/needs/${U}/release-keys`),
+  r('POST', `/v1/custody/release-key-requests/${U}/finish`),
+  r('GET', `/v1/custody/release-kits/${C}/backup`),
+  r('GET', `/v1/deliveries/needs/${U}`),
+  r('GET', `/v1/deliveries/needs/${U}/candidates`), r('POST', `/v1/deliveries/needs/${U}/escrows`),
+  r('POST', `/v1/deliveries/escrows/${U}/proofs`),
   r('POST', `/v1/deliveries/escrows/${U}/check`), r('POST', `/v1/deliveries/signatures/${U}/finish`),
 ];
 // Donor: browse public verified needs, start and finish a gift from the donor's own wallet, and list that wallet's gifts.

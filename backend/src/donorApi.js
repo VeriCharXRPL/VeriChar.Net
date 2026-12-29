@@ -1088,7 +1088,7 @@ function createDonorRoutes({
       const fromAccount = ctx.session.authMethod === 'account';
       let checked = request;
       if (fromAccount && request.headers['x-verichar-account-session'] === undefined) {
-        checked = { headers: { ...request.headers, 'x-verichar-account-session': ctx.token }, method: request.method, url: request.url };
+        checked = { headers: { ...request.headers, 'x-verichar-account-session': ctx.token }, method: request.method, url: request.url, _vericharOriginalRequest: request };
       }
       if (!(await accountOk(checked, response, 'charity', address, { fresh: true }))) return undefined;
       stored = { ...statement, attestation: fromAccount ? 'charity_account_session' : 'charity_wallet_session' };

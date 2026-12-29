@@ -9,7 +9,7 @@ import { useContext, useState } from 'react';
 import { AppLockedContext } from '../screens/LockScreen.tsx';
 import { Modal, StyleSheet, View } from 'react-native';
 import { ApiError, type ApiClient } from '../api/client.ts';
-import { passkeysSupported, passkeyStepUpAndUnlockVault, stepUpWithPasskey, unlockVaultWithAccountPasskey, vaultPasskeySlots } from '../auth/passkeys.ts';
+import { appendPasskeyDiagnostic, promptDiagnostic, passkeysSupported, passkeyStepUpAndUnlockVault, stepUpWithPasskey, unlockVaultWithAccountPasskey, vaultPasskeySlots } from '../auth/passkeys.ts';
 import { Body, Button, Check, Field, Note, Row, Title } from '../ui/kit.tsx';
 import { theme } from '../ui/theme.ts';
 import { say } from '../ui/copy.ts';
@@ -96,8 +96,9 @@ export function StepUpSheet(p: StepUpProps) {
         setMsg('Unlocked on this phone. Now enter your passcode or a 2-step code to finish.');
         return;
       }
-      if (oneTap.reason === 'cancelled') { setMsg('The passkey prompt was cancelled. Try again, or use your Vault Recovery Kit.'); return; }
+      if (oneTap.reason === 'cancelled') { setMsg(appendPasskeyDiagnostic('The passkey prompt was cancelled. Try again, or use your Vault Recovery Kit.', oneTap)); return; }
       // Fallback when the vault passkey is not yet registered on the server: local PRF unlock, then server check.
+      let diagnosticSource: { diagnostic?: string } = oneTap;
       if (oneTap.reason === 'no_server_passkey') {
         const pk = await unlockVaultWithAccountPasskey(v.vault, p.accountId);
         if (pk.ok) {
@@ -106,10 +107,11 @@ export function StepUpSheet(p: StepUpProps) {
           setMsg('Unlocked on this phone. Now enter your passcode or a 2-step code to finish.');
           return;
         }
-        if (pk.reason === 'cancelled' && vaultPasskeySlots(v.vault).length) { setMsg('The passkey prompt was cancelled. Try again, or use your Vault Recovery Kit.'); return; }
+        if (!pk.ok) diagnosticSource = pk;
+        if (pk.reason === 'cancelled' && vaultPasskeySlots(v.vault).length) { setMsg(appendPasskeyDiagnostic('The passkey prompt was cancelled. Try again, or use your Vault Recovery Kit.', pk)); return; }
       }
-      setMsg(oneTap.reason === 'no_passkey_in_vault' ? 'No passkey opens this vault yet. Use your Vault Recovery Kit, then add a passkey in Account & Security.' : 'Face ID / fingerprint did not open your vault. Try again, or use your Vault Recovery Kit.');
-    } catch (e) { setMsg(say(e)); } finally { setBusy(false); }
+      setMsg(appendPasskeyDiagnostic(oneTap.reason === 'no_passkey_in_vault' ? 'No passkey opens this vault yet. Use your Vault Recovery Kit, then add a passkey in Account & Security.' : 'Face ID / fingerprint did not open your vault. Try again, or use your Vault Recovery Kit.', diagnosticSource));
+    } catch (e) { setMsg(say(e) + promptDiagnostic(e)); } finally { setBusy(false); }
   }
   async function withRecovery() {
     if (!recoveryKey.trim() || !p.accountId) return setMsg('Enter your Recovery Key.');
@@ -121,6 +123,7 @@ export function StepUpSheet(p: StepUpProps) {
       let u;
       try { u = await Vault.unlockWithRecoveryKey(v.vault, recoveryKey.trim(), { accountId: p.accountId }); } catch { setMsg('That Recovery Key did not unlock your vault. Check it and try again.'); return; }
       try { setOpen(u.payload, v.vault.publicKeys.keyId, acct.expiresAt, u.dek); } finally { wipe(u.dek); }
+      await p.api.logoutAllSessions(true).catch(() => undefined);
       setRecoveryKey('');
       if (await fresh()) { reset(); p.onDone(); return; }
       setMsg('Unlocked with your Vault Recovery Kit. Now enter your passcode or a 2-step code to finish.');

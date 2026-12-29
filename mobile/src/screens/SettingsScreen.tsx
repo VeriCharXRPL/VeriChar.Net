@@ -15,7 +15,7 @@ import { sessions } from '../state/sessions.ts';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import type { UnlockOptions } from '../auth/appLock.ts';
 import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
-import { addAccountPasskey, isIosPasskeysUnavailable, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
+import { addAccountPasskey, appendPasskeyDiagnostic, isIosPasskeysUnavailable, passkeyPromptFailureMessage, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
 import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
@@ -87,13 +87,45 @@ export function SettingsScreen({
     onIdentity?.(s);
   };
 
+  /** Pick a 2-step method this account actually has, so the fallback does not start on an authenticator app that is not set up. */
+  const chooseFallbackMethod = (light: { secondFactor?: { totp?: boolean; email?: boolean | string; sms?: boolean | string } }) => {
+    const sf = light.secondFactor;
+    if (!sf || sf.totp) return;
+    if (sf.email) setFallbackMethod('email');
+    else if (sf.sms) setFallbackMethod('sms');
+  };
+
   const openSecurity = async () => {
     setUnlocking(true);
     setLockMsg(null);
     try {
       const light = await api.getSession();
+      chooseFallbackMethod(light);
       if (light.passkeyRegistered) {
-        const stepped = await stepUpWithPasskey(api);
+        // The server already lets this session open settings when the passkey step-up, or the passcode plus
+        // 2-step check, is still fresh (for example right after signing in). Ask it before prompting.
+        try {
+          const s = await api.getSecurity();
+          setSec(s);
+          onIdentity?.(s);
+          setUnlocking(false);
+          setUnlocked(true);
+          return;
+        } catch (e) {
+          if (!(e instanceof ApiError && e.code === 'passkey_step_up_required')) throw e;
+        }
+        let stepped: { ok: true } | { ok: false; message: string };
+        try {
+          stepped = await stepUpWithPasskey(api);
+        } catch (e) {
+          // A failed or closed passkey prompt rejects instead of returning. Show the passkey sentence and open the fallback.
+          if (e instanceof ApiError) {
+            const text = say(e);
+            stepped = { ok: false, message: text === plain(undefined) ? 'Could not confirm with your passkey.' : text };
+          } else {
+            stepped = { ok: false, message: passkeyPromptFailureMessage(e) };
+          }
+        }
         setUnlocking(false);
         if (!stepped.ok) { setLockMsg(stepped.message); setFallback(true); return; }
       } else {
@@ -372,7 +404,7 @@ export function SettingsScreen({
       const text = out.reason === 'no_passkey_in_vault' ? 'No passkey opens this vault yet. Use your Vault Recovery Kit, or the passcode one last time if this vault still has one, then add a passkey.'
         : out.reason === 'cancelled' ? 'The passkey prompt was cancelled.'
         : 'That passkey could not unlock your vault. Use your Vault Recovery Kit instead.';
-      return setMsg({ kind: out.reason === 'cancelled' ? 'warn' : 'err', text });
+      return setMsg({ kind: out.reason === 'cancelled' ? 'warn' : 'err', text: appendPasskeyDiagnostic(text, out) });
     }
     try { setOpen(out.payload, v.vault.publicKeys.keyId, acct.expiresAt, out.dek); } finally { wipe(out.dek); }
     vaultChanged();
@@ -391,6 +423,7 @@ export function SettingsScreen({
       return setMsg({ kind: 'err', text: code === 'no_recovery_slot' ? 'No Recovery Kit has been set up for this vault.' : 'That Recovery Key is not valid. Check for typos and try again.' });
     }
     try { setOpen(u.payload, v.vault.publicKeys.keyId, acct.expiresAt, u.dek); } finally { wipe(u.dek); }
+    await api.logoutAllSessions(true).catch(() => undefined);
     vaultChanged();
     setMsg({ kind: 'ok', text: 'Unlocked with your Recovery Kit on this phone.' });
     await afterVaultUnlock(v.vault);
@@ -436,7 +469,9 @@ export function SettingsScreen({
     const out = await addAccountPasskey(api, v && dek && payload ? { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId } : null, { deferSave: legacyVault });
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
     if (legacyVault && out.record) setPendingRecord(out.record);
-    await refresh();
+    try { await refresh(); } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'passkey_step_up_required')) throw e;
+    }
     if (v && !out.vaultSlot) return setMsg({ kind: 'warn', text: 'Passkey added, but this phone did not let it open your vault. Your Vault Recovery Kit still opens it.' });
     setMsg({ kind: 'ok', text: out.vaultSlot ? 'Passkey added. It can open your vault on every device where the passkey syncs.' : 'Passkey added.' });
   });
@@ -446,6 +481,7 @@ export function SettingsScreen({
 
   return (
     <Workspace
+      plain
       subtitle="Account & security"
       onMenu={onMenu}
       footer={<Button label={panel === 'home' ? 'Back' : 'Back to Account & Security'} kind="ghost" onPress={panel === 'home' ? onBack : backToHome} />}

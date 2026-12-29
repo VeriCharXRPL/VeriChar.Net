@@ -111,7 +111,8 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
         case 'decision': return api.finishCharitySignature(rec.requestId, rec.requestSecret);
         case 'link': return api.linkFinish(rec.requestId, rec.requestSecret);
         case 'gift': return api.finishDonorGift(rec.requestId, rec.requestSecret);
-        default: return Promise.reject(Object.assign(new Error(), { code: 'unsupported' })); // 'key': release-key registration stays on the web (O-2)
+        case 'key': return api.finishReleaseKeySignature(rec.requestId, rec.requestSecret);
+        default: return Promise.reject(Object.assign(new Error(), { code: 'unsupported' }));
       }
     },
   }), [api]);

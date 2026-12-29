@@ -47,6 +47,9 @@ export interface ClientOptions {
   getAccountToken: () => string | null;
   /** Called when the server rotates the account session token on privilege upgrade. */
   onAccountTokenRotated?: (session: { token: string; expiresAt?: string }) => void | Promise<void>;
+  /** Companion only: sign a DPoP-style device proof (X-VeriChar-Device-Proof) with this phone's P-256 key. */
+  signDeviceProof?: (input: { method: string; path: string; apiOrigin?: string; accessToken?: string }) => Promise<string>;
+  onAccountSessionChecked?: (token: string, expiresAt: string) => void | Promise<void>;
   /** Charity portal session (vcs_...), Xaman wallet sign-in by EIN. Charity only. */
   getPortalToken: () => string | null;
   /** The chosen role; every route is checked against it. */
@@ -133,6 +136,14 @@ export function createApiClient(opts: ClientOptions) {
         throw new ApiError(401, 'portal_session_required');
       }
     }
+    if (opts.signDeviceProof) {
+      const accountToken = (headers.authorization?.startsWith('Bearer vcas_') ? headers.authorization.slice('Bearer '.length) : null)
+        ?? (headers['x-verichar-account-session'] && ACCOUNT.test(headers['x-verichar-account-session']) ? headers['x-verichar-account-session'] : null);
+      const isSignInFinish = method === 'POST' && (path === '/v1/account/signin/finish' || path === '/v1/account/contact/finish' || path === '/v1/account/reset/finish');
+      if (accountToken || isSignInFinish) {
+        headers['x-verichar-device-proof'] = await opts.signDeviceProof({ method, path, apiOrigin: base, accessToken: accountToken ?? undefined });
+      }
+    }
     const qs = query ? '?' + new URLSearchParams(query).toString() : '';
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     const timer = ctl ? setTimeout(() => ctl.abort(), opts.timeoutMs ?? 15_000) : undefined;
@@ -154,6 +165,13 @@ export function createApiClient(opts: ClientOptions) {
       if (typeof rotated === 'string' && ACCOUNT.test(rotated)) {
         const exp = (json as { sessionExpiresAt?: unknown }).sessionExpiresAt;
         await opts.onAccountTokenRotated({ token: rotated, expiresAt: typeof exp === 'string' ? exp : undefined });
+      }
+    }
+    if (opts.onAccountSessionChecked && method === 'GET' && path === '/v1/account/session'
+        && headers.authorization && json && typeof json === 'object' && !('sessionToken' in json)) {
+      const exp = (json as { session?: { expiresAt?: unknown } }).session?.expiresAt;
+      if (typeof exp === 'string' && Number.isFinite(Date.parse(exp))) {
+        await opts.onAccountSessionChecked(headers.authorization.slice('Bearer '.length), exp);
       }
     }
     return json as T;
@@ -201,7 +219,10 @@ export function createApiClient(opts: ClientOptions) {
     signInFinish: (challengeId: string, requestSecret: string) => finish<{ token: string; expiresAt: string }>('/v1/account/signin/finish', { challengeId, requestSecret }),
     logout: () => call<{ signedOut: true }>('POST', '/v1/account/session/logout'),
     getSecurity: () => call<{ session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; steppedUpAt: string | null; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/security'),
-    getSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/session'),
+    getSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/session'),
+    refreshSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('POST', '/v1/account/session/refresh', {}),
+    listSessions: () => call<{ sessions: { id: string; current: boolean; remembered: boolean; deviceBound: boolean; deviceJkt: string | null; createdAt: string | null; lastSeenAt: string | null; expiresAt: string; absoluteExpiresAt: string | null; passcodeOk: boolean; secondFactorOk: boolean }[] }>('GET', '/v1/account/sessions'),
+    logoutAllSessions: (keepCurrent = false) => call<{ signedOutAll: boolean; revokedOthers: boolean; revokedCount: number }>('POST', '/v1/account/sessions/logout-all', { keepCurrent }),
     getKdf: () => call<{ kdf: { salt: string; iterations: number } }>('GET', '/v1/account/passcode/kdf'),
     passkeyStepUpOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rpId: string; timeout?: number; allowCredentials?: { type: 'public-key'; id: string; transports?: string[] }[] } }>('POST', '/v1/account/security/webauthn/step-up/options', {}),
     passkeyStepUpVerify: (challengeId: string, credential: Record<string, unknown>) => call<{ steppedUp: boolean }>('POST', '/v1/account/security/webauthn/step-up/verify', { challengeId, credential }),
@@ -240,11 +261,34 @@ export function createApiClient(opts: ClientOptions) {
     getReleaseKeys: (needId: string) => call<{ vendor: Record<string, unknown>; charity: Record<string, unknown> }>('GET', `/v1/custody/needs/${needId}/release-keys`),
     postCharityHalf: (condition: string, half: Record<string, unknown>) => call<{ release: { state: string } }>('POST', `/v1/custody/release-kits/${condition}/charity-half`, { half }),
 
+    // ---------- vendor hub (parity with web/vendor.html)
+    vendorAnalytics: () => call<{ network: string; analytics: VendorAnalytics; generatedAt: string }>('GET', '/v1/vendor/analytics'),
+    getVendorProfile: () => call<{ network: string; profile: VendorProfileView; payoutMethods?: { code: string; label: string }[] }>('GET', '/v1/vendor/profile'),
+    saveVendorProfile: (body: VendorProfileUpdate) => call<{ network: string; profile: VendorProfileView }>('PUT', '/v1/vendor/profile', body),
+    listVendorShipments: () => call<{ network: string; shipments: VendorShipment[]; carriers?: { code: string; label: string }[] }>('GET', '/v1/vendor/shipments'),
+    attachVendorShipment: (escrowId: string, body: { carrier: string; trackingNumber: string }) => call<{ network: string; shipment: VendorShipment }>('POST', `/v1/vendor/shipments/${escrowId}`, body),
+    verifyVendorShipment: (escrowId: string) => call<{ network: string; shipment: VendorShipment; charityNotified?: boolean }>('POST', `/v1/vendor/shipments/${escrowId}/verify`, {}),
+    delayVendorShipment: (escrowId: string) => call<{ network: string; shipment: VendorShipment }>('POST', `/v1/vendor/shipments/${escrowId}/delay`, {}),
+    getVendorNeed: (needId: string) => call<VendorNeedView>('GET', `/v1/deliveries/needs/${needId}`),
+    getNeedCandidates: (needId: string) => call<{ candidates: NeedGiftCandidate[]; refused?: RefusedGiftCandidate[]; destinationTag?: number }>('GET', `/v1/deliveries/needs/${needId}/candidates`),
+    linkNeedGift: (needId: string, body: { owner: string; sequence: number }) => call<unknown>('POST', `/v1/deliveries/needs/${needId}/escrows`, body),
+    registerVendorReleaseKey: (needId: string, body: { role: 'vendor'; publicKeyJwk: Record<string, unknown>; mlKemPublicKey: string; keyProtection: 'zk_vault'; via: 'xaman' }) =>
+      call<StartedSignature & { alreadyRegistered?: boolean }>('POST', `/v1/custody/needs/${needId}/release-keys`, {
+        role: body.role,
+        publicKeyJwk: body.publicKeyJwk,
+        mlKemPublicKey: body.mlKemPublicKey,
+        keyProtection: 'zk_vault',
+        via: 'xaman',
+        client: 'mobile',
+      }),
+    finishReleaseKeySignature: (requestId: string, requestSecret: string) => finish<unknown>(`/v1/custody/release-key-requests/${requestId}/finish`, { requestSecret }),
+    getReleaseKitBackup: (condition: string) => call<Record<string, unknown>>('GET', `/v1/custody/release-kits/${condition}/backup`),
+
     // ---------- vendor proof (Flow B; the start carries the account session for the single-use step-up, the Xaman signature is the auth)
     releaseQueue: (vendor: string) => call<{ gifts: VendorGift[] }>('GET', '/v1/custody/release-queue', undefined, { vendor }),
     submitProof: (escrowId: string, p: { evidence: readonly EvidenceCommitment[]; deliveredAt: string; location: LocationBlock }) => call<StartedSignature>('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { ...p, client: 'mobile' }),
     finishVendorSignature: (requestId: string, requestSecret: string) => finish<{ proof: unknown }>(`/v1/deliveries/signatures/${requestId}/finish`, { requestSecret }),
-    checkEscrow: (escrowId: string) => call<unknown>('POST', `/v1/deliveries/escrows/${escrowId}/check`, {}),
+    checkEscrow: (escrowId: string) => call<{ escrow: { id: string; status: string }; changed: boolean; ledger?: string }>('POST', `/v1/deliveries/escrows/${escrowId}/check`, {}),
 
     // ---------- M3 push devices (backend/src/mobilePushApi.js): full session to register / list; 204 on revoke
     registerDevice: (d: DeviceRegistration) => call<{ network: 'testnet'; device: DeviceView }>('POST', '/v1/mobile/devices', d),
@@ -311,3 +355,114 @@ export interface DonorNeeds { network: string; giving: { xaman: boolean; availab
 export interface DonorGiftStart { network: string; requestSecret?: string; gift: { id: string; heldUntil: string }; unsignedTx: Record<string, unknown>; xaman?: XamanLinks }
 export interface DonorGiftRow { need: { id: string; item: string; quantity: number; totalXrp: string; amountUsd: string | null; charity?: { name?: string }; vendor: { name: string } }; escrow: { status: string; destinationTag?: number | null } }
 export interface DonorGifts { network: string; gifts: DonorGiftRow[]; pending?: { heldUntil: string }[] }
+
+export interface VendorAnalytics {
+  vendorAddress: string;
+  totalGifts: number;
+  totalDeliveries: number;
+  pendingConfirmations: number;
+  awaitingDelivery: number;
+  disputed: number;
+  refundedToDonors: number;
+  releasedPayouts: { count: number; totalDrops: string; totalXrp: string; totalUsd?: string | number | null };
+  averageReleaseTime: { seconds: number | null; hours: number | null; label: string; basedOn: number };
+  summary: string;
+  feeNote: string;
+}
+
+export interface VendorProfileView {
+  vendorAddress: string;
+  catalog: { name: string; kind: 'goods' | 'services'; unit?: string | null; description?: string | null }[];
+  serviceRadiusMiles: number | null;
+  websiteUrl: string | null;
+  preferredPayoutMethod: 'bank_offramp' | 'paypal' | 'xrp_wallet';
+  partnerType: 'local_vendor' | 'freight_carrier' | 'national_retail';
+  coverageScope: 'local' | 'regional' | 'nationwide';
+  businessName: string | null;
+  usdotNumber: string | null;
+  mcNumber: string | null;
+  updatedAt?: string | null;
+}
+
+export interface VendorProfileUpdate {
+  catalog: { name: string; kind: 'goods' | 'services'; unit?: string | null; description?: string | null }[];
+  serviceRadiusMiles: number | null;
+  websiteUrl: string | null;
+  preferredPayoutMethod: 'bank_offramp' | 'paypal' | 'xrp_wallet';
+  partnerType: 'local_vendor' | 'freight_carrier' | 'national_retail';
+  coverageScope: 'local' | 'regional' | 'nationwide';
+  businessName: string | null;
+  usdotNumber: string | null;
+  mcNumber: string | null;
+}
+
+export interface VendorShipment {
+  escrowId: string;
+  carrier: string;
+  carrierLabel?: string;
+  trackingNumber: string;
+  trackingUrl?: string | null;
+  status: string;
+  statusLabel?: string;
+  attachedAt: string;
+  carrierDeliveredAt?: string | null;
+  lastCheckedAt?: string | null;
+  events?: { status: string; at: string }[];
+}
+
+export interface VendorNeedGift {
+  escrow: {
+    id: string;
+    owner: string;
+    sequence: number;
+    condition?: string;
+    amountXrp: string;
+    destinationTag?: number | null;
+    visualCode?: string | null;
+    matchNote?: string | null;
+    status: string;
+    refundWindowOpensAt: string;
+  };
+  proof: {
+    id: string;
+    status: string;
+    releasePackage?: Record<string, unknown> | null;
+  } | null;
+  timeline?: { label: string; done?: boolean; at?: string | null }[];
+}
+
+export interface VendorNeedView {
+  stage: string;
+  need: {
+    id: string;
+    item: string;
+    quantity: number;
+    totalXrp: string;
+    amountUsd: string | null;
+    currency?: string | null;
+    destinationTag: number;
+    vendor: { name: string; address: string };
+  };
+  charity: { id?: string; name?: string };
+  gifts: VendorNeedGift[];
+  timeline?: { label: string; done?: boolean; at?: string | null }[];
+}
+
+export interface RefusedGiftCandidate {
+  owner: string;
+  sequence: number;
+  destinationTag?: number | null;
+  reason: string;
+  createTxUrl?: string | null;
+}
+
+export interface NeedGiftCandidate {
+  owner: string;
+  sequence: number;
+  matchMethod?: string;
+  amountUsd?: string | null;
+  amountXrp?: string;
+  amountDrops?: string;
+  destinationTag?: number | null;
+  refundWindowOpensAt?: string | null;
+}

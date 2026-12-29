@@ -4,7 +4,7 @@
  *
  * - The passcode is derived on this phone (PBKDF2-SHA-256 600 000 + HKDF). Only authVerifier leaves.
  * - The DEK is wiped right after open (as the web does); the opened payload lives in memory only,
- *   until lockVault(), the account session ends, or the app is backgrounded > 60 s.
+ *   until lockVault(), 30 minutes pass, the account session ends, or the app is backgrounded > 60 s.
  * - Before re-locking, the vendor's registered release key is verified (verifyPartyKeys, H2) and the
  *   re-lock fails closed with vendor_key_unverified. The web page does the same check (charity.html, UI spec D-7).
  * - No seed or XRPL signing key exists here. Signing happens only in the user's own Xaman.
@@ -55,8 +55,10 @@ export async function openVaultWithPasscode(
  * Recovery Kit slot (as the web vault session does). lockVault() wipes it. */
 export function setOpen(payload: VaultPayload, keyId: string, sessionExpiresAt: string, dek?: Uint8Array): void {
   lockVault();
-  const until = Date.parse(sessionExpiresAt);
-  if (!Number.isFinite(until) || until <= Date.now()) throw new VaultError('session_expired');
+  const sessionEnd = Date.parse(sessionExpiresAt);
+  if (!Number.isFinite(sessionEnd) || sessionEnd <= Date.now()) throw new VaultError('session_expired');
+  // Remembering the sign-in must not keep decrypted vault keys in memory beyond 30 minutes.
+  const until = Math.min(sessionEnd, Date.now() + 30 * 60_000);
   opened = { payload, keyId, until, dek: dek ? new Uint8Array(dek) : null };
   timer = setTimeout(lockVault, until - Date.now());
 }
@@ -80,6 +82,19 @@ export function openVaultDek(): Uint8Array | null {
 }
 export function openVaultPayload(): VaultPayload | null {
   return isVaultOpen() && opened ? opened.payload : null;
+}
+
+/** Only the public parts of the open vault's current key, for release-key registration. */
+export function openVaultPublicReleaseKey(): { publicKeyJwk: Record<string, unknown>; mlKemPublicKey: string } | null {
+  if (!isVaultOpen() || !opened) return null;
+  const payload = opened.payload;
+  if (!Array.isArray(payload.keys) || payload.keys.length === 0) return null;
+  const key = vaultReleaseKey(opened.keyId);
+  if (!key) return null;
+  const pub = key.publicKeyJwk as Record<string, unknown> | undefined;
+  const mlKem = key.mlKemPublicKey;
+  if (!pub || typeof pub.x !== 'string' || !pub.x || typeof pub.y !== 'string' || !pub.y || typeof mlKem !== 'string' || !mlKem) return null;
+  return { publicKeyJwk: { crv: 'P-256', kty: 'EC', x: pub.x, y: pub.y }, mlKemPublicKey: mlKem };
 }
 
 /** The open vault's release key for a registered keyId, or null (web vaultReleaseKey). */
