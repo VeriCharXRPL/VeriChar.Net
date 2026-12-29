@@ -1,18 +1,33 @@
 /**
  * V2 proof workspace: Evidence (invoice + delivery record, hashes only) -> Drop-off (consent, live photo, live
- * location) -> Send & sign in Xaman. Files are hashed then deleted; only {kind, sha256} is sent. No free text.
+ * location) -> Send & sign in Xaman. Files are hashed then deleted; only {kind, sha256} is sent.
+ * Optional local delivery-details (.json) stays on this device: only its SHA-256 fingerprint joins the proof,
+ * and it can be imported, shared, saved to Files, or printed as a PDF receipt.
  * No payout button: EscrowFinish stays on the vendor's own release engine / computer.
  */
 import { useState } from 'react';
 import { FlatList, Text, View } from 'react-native';
 import { ApiError, type ApiClient, type VendorGift } from '../../api/client.ts';
-import { Body, Button, Check, Note, Row, Steps, Title, Workspace, short, s as ks } from '../../ui/kit.tsx';
+import { Body, Button, Check, Field, Note, Row, Steps, Title, Workspace, short, s as ks } from '../../ui/kit.tsx';
 import { say } from '../../ui/copy.ts';
 import { usePrivateScreen } from '../../platform/privacyScreen.ts';
 import { useSigner, useXamanRecovered } from '../../flows/signer.tsx';
-import { buildLocationBlock, type EvidenceCommitment, type EvidenceKind, type GpsFix } from '../../security/proofHash.ts';
+import { buildLocationBlock, sha256Hex, type EvidenceCommitment, type EvidenceKind, type GpsFix } from '../../security/proofHash.ts';
 import { CONSENT_TEXT, MAX_EVIDENCE, evidenceProblem, hashFileThenDelete, hashLivePhotoThenDelete } from '../../security/evidence.ts';
 import { currentFix, fileIO, pickFile, takePhoto } from '../../platform/device.ts';
+import {
+  buildDeliveryDetailsFilename,
+  buildDeliveryDetailsJson,
+  parseDeliveryDetailsImportJson,
+} from '../../shared/vendorJson.ts';
+import { buildDeliveryReceiptPrintHtml } from '../../shared/vendorPrint.ts';
+import {
+  pickJsonTextFile,
+  printHtmlDocument,
+  saveFileToDevice,
+  savePrintablePdfToDevice,
+  shareTextExport,
+} from '../../platform/exportFiles.ts';
 
 const STEPS = ['Files', 'Drop-off', 'Send'] as const;
 const KIND_LABEL: Record<EvidenceKind, string> = { invoice: 'Invoice', receipt: 'Receipt', photo: 'Photo', carrier_tracking: 'Tracking', signed_delivery_note: 'Signed note' };
@@ -24,12 +39,17 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
   const [items, setItems] = useState<EvidenceCommitment[]>([]);
   const [kind, setKind] = useState<EvidenceKind>('invoice');
   const [daysAgo, setDaysAgo] = useState(0);
+  const [deliveredWhere, setDeliveredWhere] = useState('');
+  const [deliveredNote, setDeliveredNote] = useState('');
   const [consentAt, setConsentAt] = useState<string | null>(null);
   const [photoMeta, setPhotoMeta] = useState<string | null>(null);
   const [fix, setFix] = useState<GpsFix | null>(null);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const needId = gift.gift.needId ?? gift.need?.id ?? gift.gift.escrowId ?? 'order';
   const clearPrivate = () => { setConsentAt(null); setPhotoMeta(null); setFix(null); };
+
   useXamanRecovered((event) => {
     if (event.request.kind !== 'proof' || event.request.ctx.screen !== 'vendor-proof' || event.request.ctx.id !== gift.gift.escrowId) return false;
     clearPrivate();
@@ -37,6 +57,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
     else onSent();
     return true;
   });
+
   const problem = evidenceProblem(items);
   const add = async (from: 'file' | 'camera') => {
     if (items.length >= MAX_EVIDENCE) return setMsg({ kind: 'err', text: 'Up to 16 files.' });
@@ -45,6 +66,69 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
     setItems((x) => (x.some((i) => i.sha256 === c.sha256 && i.kind === c.kind) ? x : [...x, c]));
     setMsg({ kind: 'ok', text: KIND_LABEL[kind] + ' added. Only its fingerprint is kept.' });
   };
+
+  const importDetailsJson = async () => {
+    setMsg(null);
+    const picked = await pickJsonTextFile();
+    if (!picked.ok) {
+      if (!picked.cancelled && picked.error) setMsg({ kind: 'err', text: picked.error });
+      return;
+    }
+    const parsed = parseDeliveryDetailsImportJson(picked.text);
+    if (!parsed.ok) return setMsg({ kind: 'err', text: parsed.error });
+    setDeliveredWhere(parsed.details.where);
+    setDeliveredNote(parsed.details.note);
+    const diffDays = Math.max(0, Math.min(2, Math.round((Date.now() - Date.parse(parsed.details.deliveredAt)) / 86_400_000)));
+    setDaysAgo(diffDays);
+    setMsg({ kind: 'ok', text: 'Loaded delivery details from ' + picked.name + '. They stay on this device.' });
+  };
+
+  const currentDeliveredIso = () => new Date(Date.now() - daysAgo * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const currentDetailsJson = () => buildDeliveryDetailsJson({
+    needId,
+    deliveredAt: currentDeliveredIso(),
+    where: deliveredWhere,
+    note: deliveredNote,
+    files: items,
+  });
+
+  const shareDetails = async () => {
+    try {
+      await shareTextExport(buildDeliveryDetailsFilename(needId), currentDetailsJson());
+    } catch {
+      setMsg({ kind: 'err', text: 'Sharing did not finish.' });
+    }
+  };
+
+  const saveDetails = async () => {
+    const filename = buildDeliveryDetailsFilename(needId);
+    const res = await saveFileToDevice(filename, currentDetailsJson(), 'application/json');
+    if (res.saved) setMsg({ kind: 'ok', text: 'Saved ' + filename + '.' });
+    else if (!res.cancelled) setMsg({ kind: 'err', text: res.error || 'Could not save file.' });
+  };
+
+  const printReceipt = async (savePdf: boolean) => {
+    const html = buildDeliveryReceiptPrintHtml({
+      needId,
+      deliveredAt: currentDeliveredIso(),
+      where: deliveredWhere.trim() || null,
+      note: deliveredNote.trim() || null,
+      files: items,
+    });
+    if (savePdf) {
+      const filename = 'verichar-delivery-proof-' + needId.slice(0, 8).toLowerCase() + '.pdf';
+      const res = await savePrintablePdfToDevice(filename, html);
+      if (res.saved) setMsg({ kind: 'ok', text: 'Saved ' + filename + '.' });
+      else if (!res.cancelled) setMsg({ kind: 'err', text: res.error || 'Could not save PDF.' });
+    } else {
+      try {
+        await printHtmlDocument(html);
+      } catch {
+        setMsg({ kind: 'err', text: 'Printing did not finish.' });
+      }
+    }
+  };
+
   // One-tap drop-off capture: live photo + foreground GPS fix in a single tap (zero background tracking).
   const captureDropOff = async () => {
     if (!consentAt) return setMsg({ kind: 'err', text: 'First tick “I agree” above.' });
@@ -65,6 +149,15 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
       setMsg({ kind: 'err', text: say(e) });
     }
   };
+
+  const advanceStep = async () => {
+    if (step === 0 && (deliveredWhere.trim() || deliveredNote.trim()) && items.length < MAX_EVIDENCE) {
+      const detailsHash = await sha256Hex(new TextEncoder().encode(currentDetailsJson()));
+      setItems((x) => (x.some((i) => i.sha256 === detailsHash) ? x : [...x, { kind: 'signed_delivery_note', sha256: detailsHash }]));
+    }
+    setStep(step + 1);
+  };
+
   const send = async () => {
     const escrowId = gift.gift.escrowId;
     if (!escrowId || problem || !consentAt || !photoMeta || !fix) return;
@@ -76,20 +169,35 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
       // spends one fresh step-up per proof (single use); a stale or spent one is re-checked once.
       if (!(await signer.confirmItsYou())) { setMsg({ kind: 'warn', text: 'Not sent: confirm it’s you with your fingerprint or passcode first.' }); return; }
       const submit = () => api.submitProof(escrowId, { evidence: items, deliveredAt, location });
-      const t = await signer.sign({ kind: 'proof', purpose: 'Sign your proof of delivery.', ctx: { screen: 'vendor-proof', id: escrowId }, start: async () => { let r: Awaited<ReturnType<typeof submit>>; try { r = await submit(); } catch (e) { if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou())) throw e; r = await submit(); } return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
+      const t = await signer.sign({
+        kind: 'proof',
+        purpose: 'Sign your proof of delivery.',
+        ctx: { screen: 'vendor-proof', id: escrowId },
+        start: async () => {
+          let r: Awaited<ReturnType<typeof submit>>;
+          try { r = await submit(); }
+          catch (e) {
+            if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou())) throw e;
+            r = await submit();
+          }
+          return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt };
+        },
+      });
       clearPrivate();
       if (t.state === 'done') onSent();
       else if (t.state === 'deferred') setMsg(null);
       else setMsg({ kind: 'warn', text: t.state === 'busy' ? 'Signing is busy. Try again in a minute, then send the proof again.' : 'Proof not signed. Start again.' });
     } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
   };
+
   const canNext = step === 0 ? !problem : step === 1 ? !!consentAt && !!photoMeta && !!fix : false;
   const footer = (
     <View style={{ width: '100%', gap: 8, alignItems: 'center' }}>
-      {step < 2 ? <Button label="Next" onPress={() => setStep(step + 1)} disabled={!canNext} /> : <Button label="Send proof" onPress={() => { void send(); }} busy={busy} />}
+      {step < 2 ? <Button label="Next" onPress={() => { void advanceStep(); }} disabled={!canNext} /> : <Button label="Send proof" onPress={() => { void send(); }} busy={busy} />}
       <Button label={step === 0 ? 'Close' : 'Back'} kind="ghost" onPress={() => { if (step === 0) { clearPrivate(); onBack(); } else setStep(step - 1); }} />
     </View>
   );
+
   return (
     <Workspace subtitle="Proof of delivery" footer={footer}>
       <Steps labels={STEPS} at={step} />
@@ -105,6 +213,21 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
             renderItem={({ item }) => <Text style={ks.body}>{KIND_LABEL[item.kind]} · <Text style={{ fontFamily: 'Menlo', fontSize: 12.5 }}>{short(item.sha256)}</Text></Text>} />
           <Body muted>{items.length} / {MAX_EVIDENCE} · {problem ?? 'Ready.'}</Body>
           <Row>{[0, 1, 2].map((d) => <View key={d} style={{ flex: 1 }}><Button kind={daysAgo === d ? 'primary' : 'ghost'} label={d === 0 ? 'Delivered today' : d === 1 ? 'Yesterday' : '2 days ago'} onPress={() => setDaysAgo(d)} /></View>)}</Row>
+          <Field
+            label="Where it was delivered (stays on this device)"
+            value={deliveredWhere}
+            onChangeText={setDeliveredWhere}
+            maxLength={200}
+            placeholder="An address, or just the area"
+          />
+          <Field
+            label="Notes (optional, stays on this device)"
+            value={deliveredNote}
+            onChangeText={setDeliveredNote}
+            maxLength={300}
+            placeholder="For example, who received it"
+          />
+          <Button kind="ghost" label="Import delivery details (.json)" onPress={() => { void importDetailsJson(); }} />
         </>
       ) : step === 1 ? (
         <>
@@ -117,6 +240,15 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
         <>
           <Title>Send and sign</Title>
           <Body>{items.length} file fingerprints · photo checked · location checked.</Body>
+          <Body muted>Keep a copy of your delivery details. Its fingerprint is part of this proof.</Body>
+          <Row>
+            <View style={{ flex: 1 }}><Button kind="ghost" label="Share details JSON" onPress={() => { void shareDetails(); }} /></View>
+            <View style={{ flex: 1 }}><Button kind="ghost" label="Save details JSON" onPress={() => { void saveDetails(); }} /></View>
+          </Row>
+          <Row>
+            <View style={{ flex: 1 }}><Button kind="ghost" label="Print proof" onPress={() => { void printReceipt(false); }} /></View>
+            <View style={{ flex: 1 }}><Button kind="ghost" label="Save proof PDF" onPress={() => { void printReceipt(true); }} /></View>
+          </Row>
           <Body muted>You will sign in Xaman. This sends no money and costs nothing. After the charity confirms, your own payment tool completes the payment. You can also complete it from VeriChar on a computer.</Body>
         </>
       )}
