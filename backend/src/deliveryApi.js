@@ -40,6 +40,7 @@
  */
 
 const { NETWORK } = require('./config');
+const { setXamanResumeCookie, readXamanResumeCookie } = require('./xamanResumeCookie');
 const { xamanReturnUrl } = require('./mobileReturn');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
@@ -867,6 +868,7 @@ function createDeliveryRoutes({
       console.error(`Delivery decision could not start (${error && error.code ? error.code : 'error'}).`);
       return sendJson(response, 503, { error: 'delivery_unavailable' });
     }
+    setXamanResumeCookie(request, response, 'charityDecision', requestId, requestSecret, expiresAt);
     return sendJson(response, 201, {
       network: NETWORK,
       requestId,
@@ -915,6 +917,10 @@ function createDeliveryRoutes({
     const record = await deliveryStore.getSignatureRequest(requestId);
     if (record && (record.applicationId !== ctx.application.id || record.purpose === 'vendor_proof')) {
       return sendJson(response, 404, { error: 'signature_request_not_found' });
+    }
+    if (body.requestSecret === undefined) {
+      const resumed = readXamanResumeCookie(request, 'charityDecision', requestId);
+      if (resumed) body.requestSecret = resumed;
     }
     const decision = record && record.purpose === 'charity_confirm' ? 'confirm' : 'dispute';
     if (record && !charityAuth.requireVerified(ctx, response, { allowFlagged: decision === 'dispute' })) return undefined;

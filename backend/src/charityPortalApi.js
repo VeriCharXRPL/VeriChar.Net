@@ -72,6 +72,7 @@ const { decryptPrivateData, encryptPrivateData, getApplicationDataKey, getPrevio
 const { normalizeEin } = require('./irsRegistry');
 const { createSlidingWindow } = require('./securityHeaders');
 const xaman = require('./xamanSignIn');
+const { setXamanResumeCookie, readXamanResumeCookie } = require('./xamanResumeCookie');
 const emailLogin = require('./emailLogin');
 const { createCharityAccountBridge, selectAccountToken, sendBridgeError } = require('./charityAccountBridge');
 
@@ -502,6 +503,7 @@ function createCharityPortalRoutes({
       console.error(`Xaman sign-in could not start (${error && error.code ? error.code : 'error'}).`);
       return sendJson(response, 503, { error: 'xaman_unavailable' });
     }
+    setXamanResumeCookie(request, response, 'charitySignIn', requestId, requestSecret, expiresAt);
     return sendJson(response, 201, {
       requestId,
       requestSecret,
@@ -518,7 +520,10 @@ function createCharityPortalRoutes({
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
     const requestId = typeof body.requestId === 'string' ? body.requestId.toLowerCase() : '';
-    const requestSecret = typeof body.requestSecret === 'string' ? body.requestSecret.toLowerCase() : '';
+    let requestSecret = typeof body.requestSecret === 'string' ? body.requestSecret.toLowerCase() : '';
+    if (!requestSecret && body.requestSecret === undefined && UUID_ONLY.test(requestId)) {
+      requestSecret = readXamanResumeCookie(request, 'charitySignIn', requestId) || '';
+    }
     if (!UUID_ONLY.test(requestId) || !HEX64.test(requestSecret)) return sendJson(response, 400, { error: 'invalid_request' });
     let portalKeys;
     try {

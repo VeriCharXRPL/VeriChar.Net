@@ -1348,7 +1348,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#xamanBtn').disabled = false;
     if (!r.ok) return showMsg($('#xamanMsg'), 'err', errorText(r.body, r.status));
     const x = { requestId: r.body.requestId, requestSecret: r.body.requestSecret, signUrl: r.body.signUrl, qrUrl: r.body.qrUrl, websocketUrl: r.body.websocketUrl, expiresAt: r.body.expiresAt, openWithinSeconds: r.body.openWithinSeconds };
-    sessionStorage.setItem(XAMAN_KEY, JSON.stringify(x));
+    // The request secret stays out of browser storage; the API keeps it in an HttpOnly cookie for this tab.
+    const { requestSecret: _signInSecret, ...storedX } = x;
+    sessionStorage.setItem(XAMAN_KEY, JSON.stringify(storedX));
     showXamanWait(x);
     $('#xamanWait').scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('#xamanWait').focus({ preventScroll: true });
@@ -1363,7 +1365,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     finalizing = true;
     let r;
     try {
-      r = await api('/v1/charity/xaman/finalize', { method: 'POST', body: { requestId: x.requestId, requestSecret: x.requestSecret } });
+      r = await api('/v1/charity/xaman/finalize', { method: 'POST', body: x.requestSecret ? { requestId: x.requestId, requestSecret: x.requestSecret } : { requestId: x.requestId } });
     } finally { finalizing = false; }
     if (r.status === 202) {
       if (attempts > 1) return setTimeout(() => finalizeXaman({ auto, attempts: attempts - 1 }), 2500);
@@ -2085,7 +2087,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       return showMsg(box, 'err', r.body && r.body.error === 'wallet_signature_required' ? ERRORS.wallet_signature_required_delivery : errorText(r.body, r.status));
     }
     const d = { requestId: r.body.requestId, requestSecret: r.body.requestSecret, decision, statement: r.body.statement, xaman: r.body.xaman, expiresAt: r.body.expiresAt, gift: id };
-    sessionStorage.setItem(DECISION_KEY, JSON.stringify(d));
+    // The request secret stays out of browser storage; the API keeps it in an HttpOnly cookie for this tab.
+    const { requestSecret: _decisionSecret, ...storedD } = d;
+    sessionStorage.setItem(DECISION_KEY, JSON.stringify(storedD));
     showSignBox(box, d);
     return d;
   }
@@ -2376,7 +2380,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const msg = box && box.querySelector('[data-signmsg]');
     const say = (kind, text) => (msg ? showMsg(msg, kind, text) : showMsg($('#deliveriesMsg'), kind, text));
     if (!d) return say('err', ERRORS.signature_request_expired);
-    const body = { requestSecret: d.requestSecret };
+    const body = d.requestSecret ? { requestSecret: d.requestSecret } : {};
     if (manual) {
       let sig = null;
       try { sig = JSON.parse(box.querySelector('[data-manual]').value); } catch (e) { sig = null; }
@@ -2630,7 +2634,9 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (!r.ok) { showCharityKeyMsg(r.body && r.body.error === 'xaman_not_configured' ? 'warn' : 'err', r.body && r.body.error === 'xaman_not_configured' ? 'Your release unlock must be confirmed by your charity’s wallet in Xaman, and Xaman is not available right now. Please try again later.' : errorText(r.body, r.status)); return { registered }; }
       if (r.body.alreadyRegistered) { registered += 1; continue; }
       const k = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, xaman: r.body.xaman, expiresAt: r.body.expiresAt };
-      sessionStorage.setItem(CKEY_SIGN, JSON.stringify(k));
+      // The request secret stays out of browser storage; the API keeps it in an HttpOnly cookie for this tab.
+      const { requestSecret: _keySecret, ...storedK } = k;
+      sessionStorage.setItem(CKEY_SIGN, JSON.stringify(storedK));
       showCharityKeySign(k);
       return { registered, pending: true };
     }
@@ -2652,7 +2658,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   }
   async function finishCharityKey(k, { attempts = 1 } = {}) {
     const say = (kind, t) => showMsg($('#charityKeyMsg') || charityKeyBox(), kind, t);
-    const r = await api(`/v1/custody/release-key-requests/${encodeURIComponent(k.requestId)}/finish`, { method: 'POST', body: { requestSecret: k.requestSecret } });
+    const r = await api(`/v1/custody/release-key-requests/${encodeURIComponent(k.requestId)}/finish`, { method: 'POST', body: k.requestSecret ? { requestSecret: k.requestSecret } : {} });
     if (r.status === 202) {
       if (attempts > 1) return setTimeout(() => finishCharityKey(k, { attempts: attempts - 1 }), 2500);
       return say('warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');

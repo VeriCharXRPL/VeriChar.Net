@@ -1285,7 +1285,9 @@ details.vc-flat > summary{display:none}
     if (!r.ok) return showMsg($('#keyStatus'), 'err', errorText(r.body, r.status));
     if (r.body.alreadyRegistered) { toast('Already registered'); return loadKey(); }
     const k = { needId, requestId: r.body.requestId, requestSecret: r.body.requestSecret, xaman: r.body.xaman, expiresAt: r.body.expiresAt };
-    sessionStorage.setItem(KEY_SIGN, JSON.stringify(k));
+    // The request secret stays out of browser storage; the API keeps it in an HttpOnly cookie for this tab.
+    const { requestSecret: _keySecret, ...storedK } = k;
+    sessionStorage.setItem(KEY_SIGN, JSON.stringify(storedK));
     return showKeySign(k);
   }
   function showKeySign(k) {
@@ -1310,7 +1312,7 @@ details.vc-flat > summary{display:none}
     const say = (kind, t) => showMsg($('#keyMsg') || $('#keyStatus'), kind, t);
     let r;
     try {
-      r = await api(`/v1/custody/release-key-requests/${k.requestId}/finish`, { method: 'POST', body: { requestSecret: k.requestSecret } });
+      r = await api(`/v1/custody/release-key-requests/${k.requestId}/finish`, { method: 'POST', body: k.requestSecret ? { requestSecret: k.requestSecret } : {} });
     } finally { finishingKey = false; }
     if (r.status === 202) {
       if (attempts > 1) return setTimeout(() => finishKey(k, { attempts: attempts - 1 }), 2500);
