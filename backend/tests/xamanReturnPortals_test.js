@@ -48,9 +48,16 @@ describe('Xaman return across portals', () => {
     assert.match(donate, /finish\(p, \{ attempts: 4 \}\)/);
   });
 
-  it('enterprise has no Xaman signing flow', () => {
+  it('enterprise funds grants with Xaman and keeps only non-secret pending details', () => {
     const enterprise = read('web/enterprise.html');
-    assert.doesNotMatch(enterprise, /xumm\.app|xaman\.app|Open Xaman/);
+    assert.match(enterprise, /id="tab-fund"/);
+    assert.match(enterprise, /Open Xaman/);
+    assert.match(enterprise, /returnPortal: 'enterprise'/);
+    assert.match(enterprise, /\/v1\/enterprise\/needs\//);
+    // The pending marker stores no request secret.
+    const marker = enterprise.slice(enterprise.indexOf('function rememberPending'), enterprise.indexOf('function forgetPending'));
+    assert.doesNotMatch(marker, /requestSecret/);
+    assert.match(enterprise, /verichar\.enterpriseXaman\.v1/);
   });
 
   it('account still resumes a pending Xaman request and leaves other portal markers alone', () => {

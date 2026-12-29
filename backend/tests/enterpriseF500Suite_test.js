@@ -414,7 +414,7 @@ describe('enterprise suite: mandatory gate, Plan v8 wording, CSP and zero CDNs',
 
 describe('enterprise suite: sidepanel + centered single-view layout (no long scrolling)', () => {
   const PRIMARY = ['overview', 'analytics', 'audit', 'uploads', 'profile'];
-  const TOOLS = ['rules', 'chooser', 'irs', 'method'];
+  const TOOLS = ['fund', 'rules', 'chooser', 'irs', 'method'];
   const tag = (re) => { const m = re.exec(PAGE); assert.ok(m, String(re)); return m[0]; };
   const sideList = tag(/<div class="snav" role="tablist" aria-orientation="vertical" aria-label="Portal views" id="snav">[\s\S]*?\n <\/div>/);
   const mobileList = tag(/<div class="mtabs" role="tablist" aria-label="Portal views" id="mtabs">[\s\S]*?\n <\/div>/);
@@ -424,8 +424,8 @@ describe('enterprise suite: sidepanel + centered single-view layout (no long scr
     const t = tabsIn(sideList);
     deq(t.map((m) => m[2]), PRIMARY.concat(TOOLS));
     for (const m of t) { assert.equal(m[1], 't-' + m[2]); assert.equal(m[3], m[2]); }
-    deq(t.map((m) => m[4]), ['true'].concat(Array(8).fill('false')));
-    deq(t.map((m) => m[5]), ['0'].concat(Array(8).fill('-1')), 'roving tabindex');
+    deq(t.map((m) => m[4]), ['true'].concat(Array(9).fill('false')));
+    deq(t.map((m) => m[5]), ['0'].concat(Array(9).fill('-1')), 'roving tabindex');
     for (const l of ['Overview', 'Analytics', 'Audit Trail', 'Uploads', 'Profile']) assert.match(sideList, new RegExp('<span class="tl">' + l + '</span>'));
     assert.match(sideList, /<div class="snavsep" role="presentation" aria-hidden="true">Programs &amp; compliance<\/div>/);
     assert.match(sideList, /id="nbAudit" aria-hidden="true"/);
@@ -446,7 +446,7 @@ describe('enterprise suite: sidepanel + centered single-view layout (no long scr
       assert.ok(m, k);
       assert.equal(Boolean(m[1]), k !== 'overview', k + ' hidden state');
     }
-    assert.equal([...PAGE.matchAll(/<section class="tab" /g)].length, 9);
+    assert.equal([...PAGE.matchAll(/<section class="tab" /g)].length, 10);
     assert.doesNotMatch(PAGE, /id="tab-explorer" role="tabpanel"/, 'the explorer is folded into the Audit Trail view');
     assert.doesNotMatch(PAGE, /<nav class="tabs"|<header class="top"|class="hero"/, 'no stacked hero + top-tab layout');
   });

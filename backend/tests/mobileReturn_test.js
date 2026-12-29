@@ -60,7 +60,7 @@ describe('the 6 Xaman start sites are wired, with the original web URL as the fa
   const sites = [
     ['charityPortalApi.js', "xamanReturnUrl(body, 'portal', requestId, `" + D + "{portalUrl}?xaman=" + D + "{requestId}`)"],
     ['accountSecurityApi.js', "xamanReturnUrl(body, 'account', id, 'https://' + domain + '/account?xaman=' + purpose + '&challenge=' + id)"],
-    ['accountSecurityApi.js', "xamanReturnUrl(body, 'link', id, 'https://' + domain + '/account?xaman=link&challenge=' + id)"],
+    ['accountSecurityApi.js', "xamanReturnUrl(body, 'link', id, 'https://' + domain + (body.returnPortal === 'enterprise' ? '/enterprise' : '/account') + '?xaman=link&challenge=' + id)"],
     ['deliveryApi.js', "xamanReturnUrl(body, 'proof', requestId, `" + D + "{vendorPortalUrl}?need=" + D + "{escrow.needId}&sign=" + D + "{requestId}`)"],
     ['deliveryApi.js', "xamanReturnUrl(body, 'decision', requestId, `" + D + "{charityPortalUrl}?decision=" + D + "{requestId}`)"],
     ['donorApi.js', "xamanReturnUrl(body, 'key', id, back.toString())"],

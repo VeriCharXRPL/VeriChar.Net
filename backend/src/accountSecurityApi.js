@@ -750,24 +750,32 @@ function createAccountSecurityRoutes({
   async function handleLinkChallenge(request, response) {
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, ['address', 'via', 'client'])) return err(response, 'unknown_field');
+    if (!onlyFields(body, ['address', 'via', 'client', 'returnPortal'])) return err(response, 'unknown_field');
     if (!validClientField(body)) return err(response, 'invalid_client');
-    let address; try { address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); }
+    // Enterprise portal (December 2026): the company links its wallet from Xaman alone. No address is
+    // typed: the statement names no address, and the wallet that signs it in Xaman is the one linked.
+    // Only an enterprise account, only with via 'xaman'. Every other request keeps the address rule.
+    const discover = body.address === undefined;
+    if (body.returnPortal !== undefined && body.returnPortal !== 'enterprise') return err(response, 'invalid_return_portal');
+    let address = null;
+    if (!discover) { try { address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); } }
     const a = ctx.account;
+    if (discover && (a.role !== 'enterprise' || body.via !== 'xaman')) return err(response, 'invalid_address');
+    if (body.returnPortal === 'enterprise' && a.role !== 'enterprise') return err(response, 'invalid_return_portal');
     if (a.address) return err(response, 'already_linked', 409);
     if (!stepUpFresh(ctx.session)) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
     if (!limiter.hit('link:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
-    if (await store.getAccount(a.role, address)) return err(response, 'address_unavailable', 409);
+    if (!discover && await store.getAccount(a.role, address)) return err(response, 'address_unavailable', 409);
     const nowMs = now();
     const statement = {
-      account: a.id, address, domain, effect: LINK_EFFECT, expiresAt: new Date(nowMs + CHALLENGE_TTL_MS).toISOString(), issuedAt: new Date(nowMs).toISOString(),
+      account: a.id, ...(discover ? {} : { address }), domain, effect: LINK_EFFECT, expiresAt: new Date(nowMs + CHALLENGE_TTL_MS).toISOString(), issuedAt: new Date(nowMs).toISOString(),
       kind: LINK_MEMO_TYPE, network: NETWORK, nonce: randomBytes(16).toString('hex'), role: a.role, v: 1,
     };
     const id = randomUUID();
     const rec = { purpose: 'link', accountId: a.id, statement, message: canonicalize(statement), expiresAtMs: nowMs + CHALLENGE_TTL_MS };
     const out = { network: NETWORK, challengeId: id, statement, message: rec.message, messageHex: partyKeys.messageHex(statement), expiresAt: statement.expiresAt };
     const instruction = 'Link this account to VeriChar. This sends nothing and costs nothing.';
-    if (!(await attachXaman(request, response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'link', id, 'https://' + domain + '/account?xaman=link&challenge=' + id) }))) return;
+    if (!(await attachXaman(request, response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'link', id, 'https://' + domain + (body.returnPortal === 'enterprise' ? '/enterprise' : '/account') + '?xaman=link&challenge=' + id) }))) return;
     await saveChallenge(id, rec, nowMs);
     return sendJson(response, 201, out);
   }
@@ -778,8 +786,19 @@ function createAccountSecurityRoutes({
     const rec = await loadChallenge(body.challengeId, 'link', ctx.account.id);
     if (!rec) return err(response, 'challenge_expired', 410);
     if (!(await walletSigned(body, rec, response, request, 'link'))) return;
+    let linkTo = rec.statement.address;
+    if (linkTo === undefined) {
+      // Discover link (enterprise, Xaman only): the linked wallet is the one that signed the statement.
+      if (!rec.payloadUuid || !xamanClient || ctx.account.role !== 'enterprise') return err(response, 'invalid_request');
+      let payload;
+      try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { return err(response, 'xaman_unavailable', 503); }
+      const signed = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
+      if (signed.state !== 'signed' || typeof signed.address !== 'string') return err(response, 'signin_statement_invalid', 400, { reason: signed.reason || signed.state });
+      linkTo = signed.address;
+      if (await store.getAccount(ctx.account.role, linkTo)) return err(response, 'address_unavailable', 409);
+    }
     if (!(await consumeChallenge(body.challengeId, 'link', ctx.account.id))) return err(response, 'challenge_expired', 410);
-    const out = await store.linkAddress(ctx.account.id, rec.statement.address, now());
+    const out = await store.linkAddress(ctx.account.id, linkTo, now());
     if (out.conflict) return err(response, out.conflict, out.conflict === 'account_not_found' ? 404 : 409);
     return sendJson(response, 200, { linked: true, ...(await statusView(out.account)) });
   }

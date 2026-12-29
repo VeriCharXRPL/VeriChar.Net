@@ -75,6 +75,7 @@ const { createDonorRoutes } = require('./donorApi');
 const { createVendorPortalRoutes } = require('./vendorPortalApi');
 const { createDefaultVendorStore } = require('./vendorStore');
 const enterpriseTrail = require('./enterpriseTrail');
+const { createEnterpriseGrantRoutes } = require('./enterpriseGrants');
 const { createDefaultDonorStore } = require('./donorStore');
 const { createAccountSecurityRoutes } = require('./accountSecurityApi');
 const { createDefaultAccountSecurityStore } = require('./accountSecurityStore');
@@ -585,6 +586,19 @@ function createApiServer({
     screeningGate,
     accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession },
   });
+  const handleEnterpriseGrants = createEnterpriseGrantRoutes({
+    sendJson,
+    portalStore: charityPortalStore,
+    deliveryStore,
+    donorStore,
+    shared: handleDeliveries.shared,
+    requireRoleSession: handleAccount.requireRoleSession,
+    ledger: deliveryLedger,
+    xamanClient,
+    screeningGate,
+    enterprisePortalUrl: siblingPortalUrl(portalUrl, 'enterprise'),
+    now,
+  });
   const handleVendorPortal = createVendorPortalRoutes({
     sendJson,
     readBody,
@@ -859,6 +873,12 @@ function createApiServer({
         codeHash,
       });
       return sendJson(response, httpStatus, body);
+    }
+
+    // Enterprise grants (enterpriseGrants.js): the company funds a verified need from its own
+    // linked wallet in Xaman. Full enterprise session required; zero custody.
+    if (url.pathname.startsWith('/v1/enterprise/needs/') || url.pathname.startsWith('/v1/enterprise/grants/')) {
+      if (await handleEnterpriseGrants(request, response, url)) return undefined;
     }
 
     // Enterprise audit trail (enterpriseTrail.js): universal search and JSON / CSV / IRS-ready
