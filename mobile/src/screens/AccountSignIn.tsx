@@ -9,9 +9,8 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { AppLockedContext } from './LockScreen.tsx';
 import * as Linking from 'expo-linking';
-import { View } from 'react-native';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
-import { Body, Button, Check, Field, FOOTER_LINE, Note, Row, Steps, Title, Workspace } from '../ui/kit.tsx';
+import { Body, Button, Check, Choice, Choices, Field, FOOTER_LINE, Note, RecoveryCodes, Steps, Title, Workspace } from '../ui/kit.tsx';
 import { say } from '../ui/copy.ts';
 import { sessions } from '../state/sessions.ts';
 import { deriveAuthVerifier, MIN_PASSCODE_LENGTH, newPasscodeVerifier } from '../crypto/vault.ts';
@@ -142,7 +141,7 @@ export function AccountSignIn({
   const footer = <Body muted>{FOOTER_LINE}</Body>;
 
   return (
-    <Workspace subtitle={role === 'charity' ? 'Charity' : role === 'donor' ? 'Donor' : 'Vendor'} footer={footer} onMenu={onMenu}>
+    <Workspace entry prominent={stage === 'contact'} subtitle={role === 'charity' ? 'Charity' : role === 'donor' ? 'Donor' : 'Vendor'} footer={footer} onMenu={onMenu}>
       <Steps labels={STEPS} at={AT[stage]} />
       {stage === 'contact' ? (
         <>
@@ -153,13 +152,11 @@ export function AccountSignIn({
               : 'Sign in with your VeriChar email or mobile number. We remember your account on this phone.'}
           </Body>
           {onPickRole ? (
-            <Row>
+            <Choices>
               {(['charity', 'vendor', 'donor'] as const).map((r) => (
-                <View key={r} style={{ flexBasis: '30%', flexGrow: 1 }}>
-                  <Button kind={role === r ? 'primary' : 'ghost'} label={r === 'charity' ? 'Charity' : r === 'vendor' ? 'Vendor' : 'Donor'} onPress={() => onPickRole(r)} disabled={busy} />
-                </View>
+                <Choice key={r} selected={role === r} label={r === 'charity' ? 'Charity' : r === 'vendor' ? 'Vendor' : 'Donor'} onPress={() => onPickRole(r)} disabled={busy} />
               ))}
-            </Row>
+            </Choices>
           ) : null}
           <Field label={role === 'donor' ? 'Email' : 'Email or mobile number'} value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
           <Button label="Send me a code" onPress={() => { void sendSignInCode(); }} busy={busy} disabled={!contact.trim()} />
@@ -190,15 +187,15 @@ export function AccountSignIn({
       ) : stage === 'second-new' ? (
         <>
           <Title>Turn on 2-step</Title>
-          <Row>
+          <Choices>
             {(['app', 'code'] as const).map((m) => (
-              <View key={m} style={{ flexBasis: '45%', flexGrow: 1 }}><Button kind={enrollBy === m ? 'primary' : 'ghost'} label={m === 'app' ? 'Authenticator app' : 'Text or email'} onPress={() => { setEnrollBy(m); setEnroll(null); setCode(''); }} /></View>
+              <Choice key={m} columns={2} selected={enrollBy === m} label={m === 'app' ? 'Authenticator app' : 'Text or email'} onPress={() => { setEnrollBy(m); setEnroll(null); setCode(''); }} />
             ))}
-          </Row>
+          </Choices>
           {enrollBy === 'app' ? (
             enroll && enroll.kind === 'totp' ? (
               <>
-                <Button label="Open my authenticator app" kind="ghost" onPress={() => { void Linking.openURL(enroll.uri); }} />
+                <Button label="Open my authenticator app" kind="ghost" subtle onPress={() => { void Linking.openURL(enroll.uri); }} />
                 <Body muted>{'Or type this setup key in the app: ' + enroll.key}</Body>
                 {codeField('6-digit code from the app')}
               </>
@@ -220,11 +217,11 @@ export function AccountSignIn({
       ) : stage === 'second' ? (
         <>
           <Title>2-step code</Title>
-          <Row>
+          <Choices>
             {(['totp', 'email', 'sms', 'recovery'] as const).map((m) => (
-              <View key={m} style={{ flexBasis: '22%', flexGrow: 1 }}><Button kind={method === m ? 'primary' : 'ghost'} label={m === 'totp' ? 'App' : m === 'sms' ? 'Text' : m === 'email' ? 'Email' : 'Sign-in recovery'} onPress={() => { setMethod(m); setChallengeId(undefined); }} /></View>
+              <Choice key={m} columns={2} selected={method === m} label={m === 'totp' ? 'App' : m === 'sms' ? 'Text' : m === 'email' ? 'Email' : 'Sign-in recovery'} onPress={() => { setMethod(m); setChallengeId(undefined); }} />
             ))}
-          </Row>
+          </Choices>
           {method === 'email' || method === 'sms' ? <Button kind="ghost" label={challengeId ? 'Send a new code' : 'Send me a code'} onPress={() => { void sendCode(method); }} disabled={busy} /> : null}
           <Field label={method === 'recovery' ? 'Sign-in recovery code' : '6-digit code'} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType={method === 'recovery' ? 'default' : 'number-pad'} />
           <Button label="Finish" onPress={() => { void verifyCode(); }} busy={busy} disabled={!code.trim()} />
@@ -233,7 +230,7 @@ export function AccountSignIn({
         <>
           <Title>Save your sign-in recovery codes</Title>
           <Body>Each code works once if you lose your phone or 2-step. Keep them somewhere safe, away from this phone.</Body>
-          <Body>{(codes ?? []).join('\n')}</Body>
+          <RecoveryCodes>{(codes ?? []).join('\n')}</RecoveryCodes>
           <Check label="I saved these codes" value={saved} onChange={setSaved} />
           <Button label="Continue" disabled={!saved} onPress={() => { setCodes(null); void run(() => advance()); }} busy={busy} />
         </>

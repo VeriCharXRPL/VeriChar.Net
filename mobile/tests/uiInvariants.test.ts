@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { theme, web } from '../src/ui/theme.ts';
+import { entryTheme, theme, web } from '../src/ui/theme.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url).href);
 const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
@@ -67,4 +67,15 @@ test('scope: no donor / clinician / care / Mainnet / seed entry / payout-signing
   const src = walk(join(root, 'src')).filter((f) => /\.(ts|tsx)$/.test(f) && !f.includes('/crypto/shared/') && !f.endsWith('runtimeConfig.ts')).map((f) => readFileSync(f, 'utf8')).join('\n');
   assert.ok(!/EscrowFinish\b(?![^\n]*(stays|never|No |no ))/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'no EscrowFinish code path');
   for (const re of [/\/v1\/care\//, /\/v1\/clinician/, /mainnet\.|s1\.ripple\.com|xrplcluster/i, /familySeed|fromSeed|Wallet\.from/, /launchImageLibraryAsync|saveToLibraryAsync|MediaLibrary/]) assert.ok(!re.test(src), String(re));
+});
+
+test('sign-in branding uses the homepage palette', () => {
+  const html = readFileSync(join(root, '..', 'web', 'index.html'), 'utf8');
+  const pairs = { bg: 'navy', bg2: 'navy2', ink: 'ink', soft: 'soft', muted: 'muted', green: 'green', accent: 'vc-green', accentDark: 'vc-green2', blue: 'vc-blue' } as const;
+  const rootCss = html.split(':root{')[1]!.split('}')[0]!;
+  for (const [key, token] of Object.entries(pairs)) {
+    const m = new RegExp('--' + token + ':([^;]+);').exec(rootCss);
+    assert.ok(m, 'homepage token --' + token);
+    assert.equal(entryTheme[key as keyof typeof pairs], m[1]!.trim());
+  }
 });
