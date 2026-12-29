@@ -58,7 +58,7 @@ export function CharityRecords({ api, onMenu }: { api: ApiClient; onMenu: () => 
       {rows && totals ? (
         <>
           <View style={st.total}>
-            <Body muted>Total received (once per need)</Body>
+            <Text style={st.totalLabel}>Total received (once per need)</Text>
             <Text style={st.totalText}>{totals.amountUsd === null ? 'Dollar amount unavailable' : '$' + totals.amountUsd}</Text>
             <Body>{totals.gifts === 1 ? '1 gift' : totals.gifts + ' gifts'}{typeof totals.released === 'number' ? ' · ' + totals.released + ' released' : ''}</Body>
           </View>
@@ -89,11 +89,12 @@ export function CharityRecords({ api, onMenu }: { api: ApiClient; onMenu: () => 
 }
 
 const st = StyleSheet.create({
+  totalLabel: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
   total: { backgroundColor: theme.panel2, borderRadius: theme.radius.field, padding: 14, gap: 4 },
   totalText: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 28, flexShrink: 1 },
   row: { borderTopWidth: 1, borderColor: theme.line2, paddingTop: 12, gap: 4, minWidth: 0 },
   heading: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, flexShrink: 1 },
   amount: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 17, paddingVertical: 10 },
-  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13 },
-  export: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 12, lineHeight: 18, flexShrink: 1 },
+  sub: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
+  export: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 14, lineHeight: 20, flexShrink: 1 },
 });

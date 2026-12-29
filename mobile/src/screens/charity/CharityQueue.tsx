@@ -62,6 +62,6 @@ export function CharityQueue({ api, onOpen, onHandoff, onMenu, focusId = null, o
 const st = StyleSheet.create({
   row: { minHeight: 56, paddingVertical: 10, borderBottomWidth: 1, borderColor: theme.line, justifyContent: 'center' },
   main: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 15 },
-  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13 },
-  reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 13 },
+  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 14 },
+  reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
 });

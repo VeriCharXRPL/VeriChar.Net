@@ -338,7 +338,7 @@ table{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:14.5px}
 th,td{text-align:left;vertical-align:top;padding:8px 10px;border-top:1px solid rgba(227,193,111,.22);color:var(--soft)}
 th{color:var(--goldsoft);font-weight:600;border-top:0;border-bottom:1px solid rgba(227,193,111,.45)}
 code{font-size:.92em;background:rgba(255,255,255,.08);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
-.badge{display:inline-block;padding:2px 10px;border-radius:999px;font:600 13px/1.5 'Instrument Sans',sans-serif;border:1px solid;white-space:nowrap}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font:600 13px/1.5 'Instrument Sans',sans-serif;border:0;white-space:nowrap}
 .b-designed{color:#7ff0c2;border-color:rgba(127,240,194,.55);background:rgba(25,195,176,.12)}
 .b-waiting{color:var(--goldsoft);border-color:rgba(243,223,165,.6);background:rgba(212,175,55,.14)}
 .b-legal{color:#ffb3a7;border-color:rgba(255,179,167,.6);background:rgba(200,16,46,.16)}
@@ -351,8 +351,9 @@ article.h{border:1px solid rgba(227,193,111,.28);background:rgba(255,255,255,.03
 .open{border-top:1px dashed rgba(227,193,111,.35);margin-top:6px;padding-top:10px;font-size:15px}
 .open p{margin:0 0 8px;color:var(--soft)}
 .open b{color:var(--goldsoft)}
-.src{font-size:13.5px;color:var(--muted);margin:0 0 6px}
+.src{font-size:14px;color:var(--muted);margin:0 0 6px}
 .keytable td:first-child{white-space:nowrap}
+@media(max-width:420px){header.top .in{flex-wrap:wrap}.toplinks{flex-wrap:wrap;gap:6px 10px;justify-content:flex-end}}
 @media(max-width:560px){.brand .wordmark{font-size:17px}.brand img{height:30px}.keytable td:first-child{white-space:normal}.badge{white-space:normal}}
 @media print{
 :root{color-scheme:light}
@@ -373,10 +374,13 @@ article.h{break-inside:avoid-page}
 .b-designed{border-color:#0f8f81!important}.b-waiting{border-color:#b8912a!important}.b-legal{border-color:#c8102e!important}.b-open{border-color:#5b6b80!important}
 footer.site,footer.site a{color:#44546a}
 }
-footer.site{border-top:1px solid rgba(212,175,55,.28);padding:18px 16px 26px;text-align:center;color:var(--muted);font-size:13px;line-height:1.7}
+footer.site{border-top:1px solid rgba(212,175,55,.28);padding:18px 16px 26px;text-align:center;color:var(--muted);font-size:14px;line-height:1.7}
 footer.site a{color:var(--teal);text-decoration:none}
 footer.site a:hover{text-decoration:underline}
 .cta{display:inline-block;margin:6px 8px 0 0;padding:10px 18px;border:1px solid var(--gold);border-radius:10px;background:linear-gradient(135deg,#f8ebc2,var(--gold2));color:#1b1406;font:600 15px 'Instrument Sans',sans-serif;text-decoration:none}
+
+/* Touch targets: buttons, fields and pill links are at least 44px tall. */
+button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]),select,textarea,a.btn,.btn,a.pill,.xrplbadge{min-height:44px!important}
 </style>
 </head>
 <body>
