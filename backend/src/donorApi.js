@@ -47,8 +47,9 @@
  */
 
 const { NETWORK, REQUIRE_POST_QUANTUM } = require('./config');
-const { xamanReturnUrl, validClientField } = require('./mobileReturn');
-const { randomUUID, randomBytes, createHash, timingSafeEqual } = require('node:crypto');
+const { xamanReturnUrl, validClientField, wantsMobile, wantsVeriProMobile } = require('./mobileReturn');
+const { escrowBelongsToRequest } = require('./donorGiftOwnership');
+const { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const records = require('./branchRecords');
 const { presentNeed } = require('./charityPortal');
@@ -61,7 +62,7 @@ const { shippingSnapshotOf } = require('./shippingTiers');
 
 const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
-const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie } = require('./xamanResumeCookie');
+const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -125,6 +126,7 @@ function createDonorRoutes({
   // Mandatory passcode + 2FA (accountSecurityApi.js): when enforced, browser key registration
   // and the portal charity half need a FULL account session for that role and wallet.
   accountGate = null,
+  giftSecretKey = null,
   // M1: on Mainnet every gift must use hybrid ML-KEM-768 + P-256 release keys.
   requirePostQuantum = REQUIRE_POST_QUANTUM,
 }) {
@@ -431,7 +433,43 @@ function createDonorRoutes({
         return sendJson(response, 503, { error: 'xaman_unavailable' });
       }
     }
-    return sendJson(response, 201, out);
+    return sendJson(response, 201, issueGiftProof(request, response, out, started, body));
+  }
+
+  // Derive a separate secret for each gift from a server-only key. It survives restarts
+  // and is returned only to the caller that started the gift (web: HttpOnly resume cookie).
+  const giftKey = Buffer.isBuffer(giftSecretKey) ? giftSecretKey : randomBytes(32);
+  const hashGiftSecret = (v) => createHash('sha256').update(v).digest();
+  function giftSecret(rec) {
+    return createHmac('sha256', giftKey).update(['verichar/donor-gift', String(rec.id).toLowerCase(), rec.condition].join('/')).digest('hex');
+  }
+  function issueGiftProof(request, response, out, started, body = {}) {
+    const secret = giftSecret(started);
+    out.requestSecret = secret;
+    if (!wantsMobile(body) && !wantsVeriProMobile(body)) {
+      // Keep the proof longer than the reservation: a signed gift can still be linked afterwards.
+      const until = now() + 7 * 24 * 60 * 60 * 1000;
+      setXamanResumeCookie(request, response, 'donorGift', started.id, hashGiftSecret(secret), until, { nowMs: now() });
+    }
+    return out;
+  }
+  async function signedAccountAddress(request) {
+    return accountGate && typeof accountGate.signedAccount === 'function' ? accountGate.signedAccount(request) : null;
+  }
+  function giftCookieMatches(request, rec) {
+    return verifyXamanResumeCookie(request, 'donorGift', rec.id, hashGiftSecret(giftSecret(rec)));
+  }
+  async function ownsGift(request, rec, body) {
+    if (body.requestSecret !== undefined) {
+      if (typeof body.requestSecret !== 'string' || !/^[0-9a-f]{64}$/.test(body.requestSecret)) return false;
+      return timingSafeEqual(hashGiftSecret(body.requestSecret), hashGiftSecret(giftSecret(rec)));
+    }
+    if (giftCookieMatches(request, rec)) return true;
+    if (rec.donorAccount) {
+      const address = await signedAccountAddress(request);
+      return Boolean(address && address === rec.donorAccount);
+    }
+    return false;
   }
 
   async function releaseIfSupported(id) {
@@ -464,28 +502,35 @@ function createDonorRoutes({
   async function handleFinish(request, response, requestId) {
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
-    if (Object.keys(body).some((k) => k !== 'txHash')) return sendJson(response, 400, { error: 'unknown_field' });
+    if (Object.keys(body).some((k) => k !== 'txHash' && k !== 'requestSecret')) return sendJson(response, 400, { error: 'unknown_field' });
     const reqRecord = await donorStore.getRequest(requestId);
     if (!reqRecord) return sendJson(response, 404, { error: 'gift_not_found' });
+    if (!(await ownsGift(request, reqRecord, body))) return sendJson(response, 404, { error: 'gift_not_found' });
+    const endGiftCookie = () => clearXamanResumeCookie(request, response, 'donorGift', reqRecord.id);
     if (reqRecord.status === 'linked') {
+      endGiftCookie();
       return sendJson(response, 200, { network: NETWORK, state: 'linked', gift: { id: reqRecord.id, escrowId: reqRecord.escrowId, createTxHash: reqRecord.createTxHash, createTxUrl: gifts.explorerTx(reqRecord.createTxHash) } });
     }
     const found = await txHashFor(reqRecord, body);
     if (found.error) return sendJson(response, found.status, { error: found.error });
     if (found.state === 'wrong_network') {
       await releaseIfSupported(reqRecord.id);
+      endGiftCookie();
       return sendJson(response, 409, { error: 'wrong_network', expected: NETWORK, actual: found.dispatchedNetwork });
     }
     if (found.state === 'wrong_account') {
       await releaseIfSupported(reqRecord.id);
+      endGiftCookie();
       return sendJson(response, 409, { error: 'wrong_wallet', expected: reqRecord.donorAccount });
     }
     if (found.state === 'tx_failed') {
       await releaseIfSupported(reqRecord.id);
+      endGiftCookie();
       return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: found.txResult, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
     }
     if (found.state === 'declined' || found.state === 'expired') {
       await releaseIfSupported(reqRecord.id);
+      endGiftCookie();
       return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
     }
     if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
@@ -495,7 +540,10 @@ function createDonorRoutes({
       if (typeof ledger.inspectEscrowCreateTx === 'function') {
         const inspected = await ledger.inspectEscrowCreateTx(found.hash);
         if (inspected.status === 'failed') {
-          await releaseIfSupported(reqRecord.id);
+          if (escrowBelongsToRequest(inspected, reqRecord)) {
+            await releaseIfSupported(reqRecord.id);
+            endGiftCookie();
+          }
           return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: inspected.result, createTxUrl: gifts.explorerTx(found.hash) });
         }
         if (inspected.status === 'not_escrow_create') {
@@ -510,23 +558,29 @@ function createDonorRoutes({
     }
     // Not validated yet: the browser asks again shortly.
     if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
+    // Signed by another wallet: release only if this is still this request's own transaction.
+    async function rejectWrongOwner(extra) {
+      if (escrowBelongsToRequest(created, reqRecord, { checkOwner: false })) {
+        await releaseIfSupported(reqRecord.id);
+        endGiftCookie();
+      }
+      return sendJson(response, 409, { error: 'donor_account_mismatch', ...extra });
+    }
     if (reqRecord.donorAccount && created.owner !== reqRecord.donorAccount) {
-      await releaseIfSupported(reqRecord.id);
-      return sendJson(response, 409, { error: 'donor_account_mismatch', createTxUrl: gifts.explorerTx(found.hash) });
+      return rejectWrongOwner({ createTxUrl: gifts.explorerTx(found.hash) });
     }
     let originalEscrow = null;
     if (reqRecord.rolledOverFromEscrowId) {
       originalEscrow = await deliveryStore.getEscrow(reqRecord.rolledOverFromEscrowId);
       if (!originalEscrow) return sendJson(response, 404, { error: 'escrow_not_found' });
-      if (created.owner !== originalEscrow.owner) {
-        await releaseIfSupported(reqRecord.id);
-        return sendJson(response, 409, { error: 'donor_account_mismatch' });
-      }
+      if (created.owner !== originalEscrow.owner) return rejectWrongOwner({});
     }
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
       condition: reqRecord.condition,
+      giftRequest: reqRecord,
+      originalOwner: originalEscrow ? originalEscrow.owner : null,
       ...(originalEscrow ? { minCancelAfter: originalEscrow.cancelAfter } : {}),
       // The escrow keeps the shipping snapshot taken when this gift (or rollover) was started.
       shipping: reqRecord.shippingTier && Number.isInteger(reqRecord.shippingCutoffSeconds)
@@ -534,7 +588,10 @@ function createDonorRoutes({
         : shippingSnapshotOf(loaded.need),
     });
     if (linked.status !== 201) {
-      if (linked.body && linked.body.error === 'escrow_cancel_after_passed') await releaseIfSupported(reqRecord.id);
+      if (linked.body && linked.body.error === 'escrow_cancel_after_passed' && linked.releaseReservation) {
+        await releaseIfSupported(reqRecord.id);
+        endGiftCookie();
+      }
       // escrow_not_found: already finished or cancelled, or the hash is not this gift.
       return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
     }
@@ -547,6 +604,7 @@ function createDonorRoutes({
         replacementGiftId: reqRecord.id,
       }, linkedNowMs);
     }
+    endGiftCookie();
     return sendJson(response, 201, {
       network: NETWORK,
       state: 'linked',
@@ -596,7 +654,7 @@ function createDonorRoutes({
     }
   }
 
-  async function handleMyGifts(response, account) {
+  async function handleMyGifts(response, account, request) {
     if (typeof account !== 'string' || !xrpl.isValidClassicAddress(account)) return sendJson(response, 400, { error: 'invalid_account' });
     const nowMs = now();
     // Every gift from this address: the capped listing (200) would present a partial history as complete.
@@ -625,9 +683,14 @@ function createDonorRoutes({
       }
     }
     out.sort((a, b) => Date.parse(b.escrow.linkedAt || 0) - Date.parse(a.escrow.linkedAt || 0));
+    const signedAddress = request ? await signedAccountAddress(request) : null;
     const pending = (await listRequests(account))
       .filter((r) => r.status === 'started' && Date.parse(r.expiresAt) > nowMs)
-      .map((r) => ({ id: r.id, needId: r.needId, method: r.method, heldUntil: r.expiresAt }));
+      .map((r) => {
+        const owned = (signedAddress && signedAddress === account && r.donorAccount === signedAddress)
+          || (request && giftCookieMatches(request, r));
+        return { ...(owned ? { id: r.id } : {}), needId: r.needId, method: r.method, heldUntil: r.expiresAt };
+      });
     return sendJson(response, 200, { network: NETWORK, account, gifts: out, pending, labels: LABELS });
   }
 
@@ -880,13 +943,19 @@ function createDonorRoutes({
     if (!body) return undefined;
     pruneKeyRequests(now());
     const rec = keyRequests.get(requestId);
-    if (!rec) return sendJson(response, 410, { error: 'signature_request_expired' });
+    if (!rec) {
+      clearGoneXamanResumeCookie(request, response, 'releaseKey', requestId);
+      return sendJson(response, 410, { error: 'signature_request_expired' });
+    }
     if (body.requestSecret === undefined) {
       if (!verifyXamanResumeCookie(request, 'releaseKey', requestId, rec.secretHash)) return sendJson(response, 403, { error: 'invalid_request_secret' });
     } else {
       const given = typeof body.requestSecret === 'string' && /^[0-9a-f]{64}$/.test(body.requestSecret) ? sha256(body.requestSecret) : null;
       if (!given || !timingSafeEqual(given, rec.secretHash)) return sendJson(response, 403, { error: 'invalid_request_secret' });
     }
+    const endResume = () => {
+      if (body.requestSecret === undefined) clearXamanResumeCookie(request, response, 'releaseKey', requestId);
+    };
     let payload;
     try {
       payload = await xamanClient.getPayload(rec.payloadUuid);
@@ -897,12 +966,13 @@ function createDonorRoutes({
     if (result.state === 'pending') return sendJson(response, 202, { state: 'waiting_for_signature' });
     if (result.state === 'rejected' || result.state === 'expired') {
       keyRequests.delete(requestId);
+      endResume();
       return sendJson(response, 409, { error: result.state === 'rejected' ? 'signature_declined' : 'signature_request_expired' });
     }
-    if (result.state !== 'signed') return sendJson(response, 400, { error: 'key_statement_invalid', reason: result.reason });
-    if (result.address !== rec.statement.address) return sendJson(response, 403, { error: 'wrong_wallet', expected: rec.statement.address });
+    if (result.state !== 'signed') { endResume(); return sendJson(response, 400, { error: 'key_statement_invalid', reason: result.reason }); }
+    if (result.address !== rec.statement.address) { endResume(); return sendJson(response, 403, { error: 'wrong_wallet', expected: rec.statement.address }); }
     const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
-    if (!blob.valid) return sendJson(response, 400, { error: 'key_statement_invalid', reason: blob.reason });
+    if (!blob.valid) { endResume(); return sendJson(response, 400, { error: 'key_statement_invalid', reason: blob.reason }); }
     const role = rec.role || 'vendor';
     const out = await donorStore.registerReleaseKey({
       needId: rec.needId, role, keyId: rec.statement.keyId, publicKeyJwk: rec.jwk, signerAddress: rec.statement.address,
@@ -911,7 +981,7 @@ function createDonorRoutes({
       ...(rec.mlKemPublicKey ? { mlKemPublicKey: rec.mlKemPublicKey } : {}),
     }, now());
     keyRequests.delete(requestId);
-    if (out.conflict) return sendJson(response, 409, { error: out.conflict });
+    if (out.conflict) { endResume(); return sendJson(response, 409, { error: out.conflict }); }
     if (!out.existing) await deliveryStore.logNeedEvent(rec.needId, 'release_key_registered', rec.statement.address, 'wallet', { role, keyId: rec.statement.keyId, attestation: 'xaman_signin_memo', postQuantum: Boolean(rec.mlKemPublicKey) }, now());
     clearXamanResumeCookie(request, response, 'releaseKey', requestId);
     return sendJson(response, out.existing ? 200 : 201, { network: NETWORK, key: publicKeyView(out.key), statement: rec.statement });
@@ -1190,7 +1260,7 @@ function createDonorRoutes({
         return sendJson(response, 503, { error: 'xaman_unavailable' });
       }
     }
-    return sendJson(response, 201, out);
+    return sendJson(response, 201, issueGiftProof(request, response, out, started, body));
   }
 
   /** The vendor's linked gifts and where each stands; what the auto-release engine polls. */
@@ -1268,7 +1338,7 @@ function createDonorRoutes({
       }
       if (path === '/v1/donor/gifts') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
-        return await handleMyGifts(response, url.searchParams.get('account')), true;
+        return await handleMyGifts(response, url.searchParams.get('account'), request), true;
       }
       if (path === '/v1/donor/gifts/records' || path === '/v1/donor/gifts/records.csv') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;

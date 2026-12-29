@@ -157,11 +157,17 @@ async function inspectEscrowCreateTx(client, txHash) {
   const { tx, meta } = shape;
   if (!shape.validated || !meta) return { status: 'pending' };
   if (tx.TransactionType !== 'EscrowCreate') return { status: 'not_escrow_create', hash: shape.hash };
+  const details = {
+    owner: tx.Account,
+    destination: tx.Destination,
+    destinationTag: Number.isInteger(tx.DestinationTag) ? tx.DestinationTag : null,
+    condition: typeof tx.Condition === 'string' ? tx.Condition.toUpperCase() : null,
+  };
   if (meta.TransactionResult !== 'tesSUCCESS') {
-    return { status: 'failed', result: String(meta.TransactionResult || 'unknown'), hash: shape.hash };
+    return { status: 'failed', result: String(meta.TransactionResult || 'unknown'), hash: shape.hash, ...details };
   }
   const sequence = tx.Sequence === 0 && Number.isInteger(tx.TicketSequence) ? tx.TicketSequence : tx.Sequence;
-  return { status: 'ok', owner: tx.Account, sequence, hash: shape.hash };
+  return { status: 'ok', ...details, sequence, hash: shape.hash };
 }
 
 /**
@@ -171,7 +177,7 @@ async function inspectEscrowCreateTx(client, txHash) {
 async function readEscrowCreateTx(client, txHash) {
   const inspected = await inspectEscrowCreateTx(client, txHash);
   if (inspected.status !== 'ok') return null;
-  return { owner: inspected.owner, sequence: inspected.sequence, hash: inspected.hash };
+  return { owner: inspected.owner, destination: inspected.destination, destinationTag: inspected.destinationTag, condition: inspected.condition, sequence: inspected.sequence, hash: inspected.hash };
 }
 
 function txShape(result) {

@@ -189,18 +189,29 @@ describe('Xaman return on a phone browser: resume link / sign-in / reset', () =>
       xaman.reject(cancelled.uuid);
       r = await finish(cancelled);
       assert.deepEqual([r.status, r.body.error], [409, 'signature_declined']);
+      assert.equal(cleared(r), true);
       assert.equal(r.cookies.some((c) => c.includes('vc_account_session=')), false);
+
+      const forged = await start();
+      xaman.reject(forged.uuid);
+      r = await finish(forged, { cookie: cookieName + '=' + forged.challengeId + '.' + 'f'.repeat(64) });
+      assert.deepEqual([r.status, r.body.error], [400, 'invalid_request']);
+      assert.equal(cleared(r), false, 'an unverified cookie is not cleared');
+      r = await finish(forged);
+      assert.equal(cleared(r), true);
 
       const expired = await start();
       xaman.expire(expired.uuid);
       r = await finish(expired);
       assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
+      assert.equal(cleared(r), true);
 
       const late = await start();
       xaman.sign(late.uuid, wallet);
       clock += 6 * 60_000;
       r = await finish(late);
       assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
+      assert.equal(cleared(r), true);
       r = await finish(late, { noCookie: true });
       assert.deepEqual([r.status, r.body.error], [410, 'challenge_expired']);
 

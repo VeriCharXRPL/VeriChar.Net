@@ -491,14 +491,18 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     r = await finish(cancelled);
     assert.equal(r.status, 409, JSON.stringify(r.body));
     assert.match(r.body.error, /^signature_/);
-    assert.equal(cleared(r), false);
+    assert.equal(cleared(r), true);
     r = await finish(cancelled);
     assert.ok(r.status >= 400 && r.status < 500, JSON.stringify(r.body));
 
     const expired = await start();
     xaman.expire(expired.uuid);
+    r = await finish(expired, {}, { cookie: expired.cookie, csrf: false });
+    assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found']);
+    assert.equal(cleared(r), false);
     r = await finish(expired);
     assert.deepEqual([r.status, r.body.error], [409, 'signature_expired']);
+    assert.equal(cleared(r), true);
 
     const late = await start();
     xaman.sign(late.uuid, vendor);
@@ -506,6 +510,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     clock = Date.parse(late.expiresAt);
     r = await finish(late);
     assert.deepEqual([r.status, r.body.error], [410, 'signature_request_expired']);
+    assert.equal(cleared(r), true);
     // The browser has dropped the expired cookie: still a final error, never a redirect.
     r = await finish(late, {}, {});
     assert.deepEqual([r.status, r.body.error], [404, 'signature_request_not_found']);
@@ -524,6 +529,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal(cleared(r), true, JSON.stringify(r.cookies));
     r = await finish(good, {}, { cookie: good.cookie, https: true });
     assert.deepEqual([r.status, r.body.error], [409, 'signature_request_used']);
+    assert.equal(cleared(r), true);
 
     const mobile = await start();
     xaman.sign(mobile.uuid, vendor);

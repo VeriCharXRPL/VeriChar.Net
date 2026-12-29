@@ -54,13 +54,21 @@ describe(`donor API (${label})`, { skip }, () => {
   let charityAppId;
   let seq = 100;
 
+  const giftSecrets = new Map();
   const call = async (method, path, { body, token } = {}) => {
+    const finishMatch = method === 'POST' && /^[/]v1[/]donor[/]gifts[/]([^/]+)[/]finish$/.exec(path);
+    let sent = body;
+    if (finishMatch && body && typeof body === 'object' && body.requestSecret === undefined && giftSecrets.has(finishMatch[1])) {
+      sent = { ...body, requestSecret: giftSecrets.get(finishMatch[1]) };
+    }
     const response = await fetch(base + path, {
       method,
       headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: sent === undefined ? undefined : JSON.stringify(sent),
     });
-    return { status: response.status, body: await response.json() };
+    const json = await response.json();
+    if (json && json.gift && json.gift.id && typeof json.requestSecret === 'string') giftSecrets.set(json.gift.id, json.requestSecret);
+    return { status: response.status, body: json };
   };
 
   const partyKeysFor = () => ({ vendor: { publicKeyJwk: vendorKey.publicKeyJwk }, charity: { publicKeyJwk: charityKey.publicKeyJwk } });
@@ -110,7 +118,7 @@ describe(`donor API (${label})`, { skip }, () => {
       condition: tx.Condition, cancelAfter: tx.CancelAfter, finishAfter: null, createTxHash: hash,
       createdAt: new Date(clock).toISOString(), needMemo: memo, ...o,
     });
-    ledger.txs.set(hash, { owner, sequence: seq, hash });
+    ledger.txs.set(hash, { owner, sequence: seq, hash, condition: o.condition ?? tx.Condition, destination: o.destination ?? tx.Destination, destinationTag: tx.DestinationTag ?? null });
     return { hash, sequence: seq };
   }
 
@@ -339,7 +347,8 @@ describe(`donor API (${label})`, { skip }, () => {
     const second = await give(manualNeed, { method: 'manual' });
     assert.deepEqual([second.status, second.body.error], [409, 'need_reserved']);
     const listed = (await call('GET', '/v1/donor/gifts?account=' + donor.classicAddress)).body;
-    assert.deepEqual(listed.pending.map((p) => p.id), [manualGift.id]);
+    assert.equal(listed.pending.length, 1);
+    assert.equal(Object.hasOwn(listed.pending[0], 'id'), false);
   });
 
   it('links the manual gift only when the validated ledger shows it with the registered condition', async () => {
@@ -856,6 +865,170 @@ describe(`donor API (${label})`, { skip }, () => {
     const otherOwnerRoll = landOnLedger(rollStart.body.unsignedTx, { owner: stranger.classicAddress });
     const otherOwnerRes = await call('POST', `/v1/donor/gifts/${rollStart.body.gift.id}/finish`, { body: { txHash: otherOwnerRoll.hash } });
     assert.deepEqual([otherOwnerRes.status, otherOwnerRes.body.error], [409, 'donor_account_mismatch']);
+  });
+
+  it('donor gift ownership: another caller cannot release a reservation, and the owner can release their own expired escrow', async () => {
+    clock += 61 * 1000;
+    walletToken = await newWalletSession();
+    const raw = async (method, url, { body, cookie, csrf = false, token } = {}) => {
+      const headers = {};
+      if (body !== undefined) headers['content-type'] = 'application/json';
+      if (cookie) headers.cookie = cookie;
+      if (csrf) { headers['x-verichar-csrf'] = '1'; headers.origin = 'https://verichar.net'; }
+      if (token) headers.authorization = 'Bearer ' + token;
+      const res = await fetch(base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
+      return { status: res.status, body: await res.json(), cookies: res.headers.getSetCookie() };
+    };
+    const giftCookie = (r) => {
+      const c = r.cookies.find((x) => x.startsWith('vc_xaman_gift='));
+      return c ? c.split(';')[0] : null;
+    };
+    const cleared = (r) => r.cookies.some((c) => c.startsWith('vc_xaman_gift=;') && c.includes('Max-Age=0'));
+    const start = async (need, extra = {}) => {
+      const kit = await kitFor(need);
+      const r = await raw('POST', '/v1/donor/needs/' + need.id + '/gifts', {
+        body: { method: 'manual', account: donor.classicAddress, ...kitBody(kit), ...extra },
+      });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return { ...r, kit, id: r.body.gift.id, tx: r.body.unsignedTx };
+    };
+    const finish = (g, body = {}, opts = {}) => raw('POST', '/v1/donor/gifts/' + g.id + '/finish', { body, ...opts });
+    const held = async (g) => {
+      // Releasing sets expiry to at least one millisecond after creation.
+      clock += 1;
+      const rec = await backend.donorStore.getRequest(g.id);
+      return rec.status === 'started' && Date.parse(rec.expiresAt) > clock;
+    };
+    const expired = () => ({ cancelAfter: xrpl.unixTimeToRippleTime(clock) - 60 });
+
+    const need = await publishNeed();
+    const victim = await start(need);
+    const cookie = giftCookie(victim);
+    assert.ok(cookie, JSON.stringify(victim.cookies));
+    assert.ok(!cookie.includes(victim.body.requestSecret));
+    assert.match(victim.body.requestSecret, /^[0-9a-f]{64}$/);
+
+    const list = await raw('GET', '/v1/donor/gifts?account=' + donor.classicAddress);
+    assert.equal(list.status, 200);
+    assert.ok(!JSON.stringify(list.body.pending).includes(victim.id), 'public listing omits pending request ids');
+    assert.ok(list.body.pending.some((p) => p.needId === need.id && p.heldUntil));
+    const ownList = await raw('GET', '/v1/donor/gifts?account=' + donor.classicAddress, { cookie, csrf: true });
+    assert.ok(ownList.body.pending.some((p) => p.id === victim.id));
+    const noCsrfList = await raw('GET', '/v1/donor/gifts?account=' + donor.classicAddress, { cookie });
+    assert.ok(!JSON.stringify(noCsrfList.body.pending).includes(victim.id));
+
+    const otherKit = await kitFor(need);
+    const unrelated = landOnLedger({ ...victim.tx, Condition: otherKit.condition }, { owner: stranger.classicAddress, hash: sha('unrelated-expired').toUpperCase(), ...expired() });
+    const ownExpired = landOnLedger(victim.tx, { hash: sha('victim-expired').toUpperCase(), ...expired() });
+
+    for (const attempt of [
+      [{ txHash: unrelated.hash }, {}],
+      [{ txHash: ownExpired.hash }, {}],
+      [{ txHash: ownExpired.hash, requestSecret: 'f'.repeat(64) }, {}],
+      [{ txHash: ownExpired.hash }, { cookie, csrf: false }],
+    ]) {
+      const r = await finish(victim, attempt[0], attempt[1]);
+      assert.deepEqual([r.status, r.body.error], [404, 'gift_not_found']);
+      assert.equal(await held(victim), true);
+      assert.equal(cleared(r), false);
+    }
+
+    // Even with the owner's proof, an unrelated escrow does not free this reservation.
+    let r = await finish(victim, { txHash: unrelated.hash }, { cookie, csrf: true });
+    assert.deepEqual([r.status, r.body.error], [409, 'donor_account_mismatch']);
+    assert.equal(await held(victim), true);
+
+    const sameOwnerOther = landOnLedger({ ...victim.tx, Condition: otherKit.condition }, { hash: sha('same-owner-other').toUpperCase(), ...expired() });
+    r = await finish(victim, { txHash: sameOwnerOther.hash, requestSecret: victim.body.requestSecret });
+    assert.deepEqual([r.status, r.body.error], [409, 'escrow_cancel_after_passed']);
+    assert.equal(await held(victim), true);
+
+    const wrongDestination = landOnLedger(victim.tx, { hash: sha('wrong-destination').toUpperCase(), destination: stranger.classicAddress, ...expired() });
+    r = await finish(victim, { txHash: wrongDestination.hash, requestSecret: victim.body.requestSecret });
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(await held(victim), true);
+    const failedHash = sha('unrelated-failed').toUpperCase();
+    ledger.inspectEscrowCreateTx = async (h) => (h === failedHash
+      ? { status: 'failed', result: 'tecUNFUNDED', hash: h, owner: stranger.classicAddress, destination: victim.tx.Destination, destinationTag: victim.tx.DestinationTag, condition: otherKit.condition }
+      : null);
+    try {
+      r = await finish(victim, { txHash: failedHash, requestSecret: victim.body.requestSecret });
+      assert.deepEqual([r.status, r.body.error], [409, 'escrow_tx_failed']);
+      assert.equal(await held(victim), true);
+    } finally {
+      delete ledger.inspectEscrowCreateTx;
+    }
+
+    // The donor's own expired escrow releases the donor's reservation.
+    r = await finish(victim, { txHash: ownExpired.hash }, { cookie, csrf: true });
+    assert.deepEqual([r.status, r.body.error], [409, 'escrow_cancel_after_passed']);
+    assert.equal(await held(victim), false);
+    assert.equal(cleared(r), true);
+
+    // Mobile: the body secret works without a cookie.
+    const mobile = await start(need, { method: 'xaman', client: 'mobile' });
+    assert.equal(giftCookie(mobile), null);
+    assert.equal((await finish(mobile, { requestSecret: mobile.body.requestSecret })).body.state, 'waiting_for_signature');
+    xaman.reject(xaman.last().uuid);
+    r = await finish(mobile, { requestSecret: mobile.body.requestSecret });
+    assert.deepEqual([r.status, r.body.state], [202, 'declined']);
+    assert.equal(await held(mobile), false);
+
+    // A signed-in account for the same wallet also proves ownership.
+    const session = await fullSession(base, 'donor', donor, () => clock);
+    const signedList = await raw('GET', '/v1/donor/gifts?account=' + donor.classicAddress, { token: session.token });
+    assert.equal(signedList.status, 200);
+
+    for (const outcome of ['declined', 'expired']) {
+      clock += 61 * 1000;
+      const g = await start(need, { method: 'xaman' });
+      const c = giftCookie(g);
+      r = await finish(g, {}, { cookie: c, csrf: true });
+      assert.deepEqual([r.status, r.body.state], [202, 'waiting_for_signature']);
+      assert.equal(cleared(r), false, 'pending keeps the cookie');
+      const listed = await raw('GET', '/v1/donor/gifts?account=' + donor.classicAddress, { token: session.token });
+      assert.ok(listed.body.pending.some((p) => p.id === g.id));
+      if (outcome === 'declined') {
+        xaman.reject(xaman.last().uuid);
+        r = await finish(g, {}, { cookie: c, csrf: true });
+      } else {
+        xaman.expire(xaman.last().uuid);
+        r = await finish(g, {}, { token: session.token, cookie: c, csrf: true });
+      }
+      assert.deepEqual([r.status, r.body.state], [202, outcome]);
+      assert.equal(cleared(r), true);
+      assert.equal(await held(g), false);
+    }
+
+    // Web resume: the real page code uses the cookie, and a terminal answer clears saved state once.
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const html = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'web', 'donate.html'), 'utf8');
+    const apiCode = html.slice(html.indexOf('  async function api('), html.indexOf("  api('/healthz')"));
+    const finishCode = html.slice(html.indexOf('  let finishingGift = false;'), html.indexOf('  // Bookkeeping CSV'));
+    assert.ok(apiCode.length > 0 && finishCode.length > 0);
+
+    clock += 61 * 1000;
+    const web = await start(need, { method: 'xaman' });
+    const webCookie = giftCookie(web);
+    const sent = xaman.last().uuid;
+    const data = new Map([['pending', { giftId: web.id, method: 'xaman' }]]);
+    const saved = { del: (k) => data.delete(k), set: (k, v) => data.set(k, v), get: (k) => data.get(k) };
+    const messages = [];
+    const pageFetch = (url, opts) => fetch(url, { ...opts, headers: { ...opts.headers, origin: 'https://verichar.net', ...(data.has('done') ? {} : { cookie: webCookie }) } });
+    const names = ['API', 'AbortController', 'setTimeout', 'clearTimeout', 'fetch', '$', 'HASH_RE', 'showMsg', 'ERRORS', 'store', 'PENDING_KEY',
+      'STATE_TEXT', 'stopXamanWatch', 'errorText', 'sleep', 'document'];
+    const webFinish = new Function(...names, apiCode + finishCode + '; return finish;')(
+      base, AbortController, setTimeout, clearTimeout, pageFetch, () => null, /^[0-9A-Fa-f]{64}$/,
+      (el, kind, text) => messages.push(text), {}, saved, 'pending',
+      { declined: 'declined', expired: 'expired', waiting_for_signature: 'waiting' }, () => {}, (body) => body && body.error, async () => {}, {});
+    // Pending: keep the saved gift.
+    await webFinish(saved.get('pending'), { attempts: 1 });
+    assert.ok(saved.get('pending'));
+    xaman.reject(sent);
+    await webFinish(saved.get('pending'), { attempts: 1 });
+    assert.equal(saved.get('pending'), undefined);
+    assert.equal(messages[messages.length - 1], 'declined');
   });
 
   it('answers only the methods each route supports', async () => {

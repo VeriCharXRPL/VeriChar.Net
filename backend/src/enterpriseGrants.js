@@ -25,6 +25,7 @@ const { NETWORK, REQUIRE_POST_QUANTUM } = require('./config');
 const { randomUUID } = require('node:crypto');
 const xrpl = require('xrpl');
 const gifts = require('./donorGifts');
+const { escrowBelongsToRequest } = require('./donorGiftOwnership');
 const { verifySignedTxPayload } = require('./xamanSignIn');
 const { checkReleaseKitShape, CONDITION_RE } = require('./releaseKit');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
@@ -304,7 +305,7 @@ function createEnterpriseGrantRoutes({
       if (typeof ledger.inspectEscrowCreateTx === 'function') {
         const inspected = await ledger.inspectEscrowCreateTx(found.hash);
         if (inspected.status === 'failed') {
-          await releaseIfSupported(reqRecord.id);
+          if (escrowBelongsToRequest(inspected, reqRecord)) await releaseIfSupported(reqRecord.id);
           return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: inspected.result, createTxUrl: gifts.explorerTx(found.hash) });
         }
         if (inspected.status === 'not_escrow_create') {
@@ -323,12 +324,13 @@ function createEnterpriseGrantRoutes({
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
       condition: reqRecord.condition,
+      giftRequest: reqRecord,
       shipping: reqRecord.shippingTier && Number.isInteger(reqRecord.shippingCutoffSeconds)
         ? { shippingTier: reqRecord.shippingTier, shippingCutoffSeconds: reqRecord.shippingCutoffSeconds }
         : shippingSnapshotOf(loaded.need),
     });
     if (linked.status !== 201) {
-      if (linked.body && linked.body.error === 'escrow_cancel_after_passed') await releaseIfSupported(reqRecord.id);
+      if (linked.body && linked.body.error === 'escrow_cancel_after_passed' && linked.releaseReservation) await releaseIfSupported(reqRecord.id);
       return sendJson(response, linked.status, { ...linked.body, createTxUrl: gifts.explorerTx(found.hash) });
     }
     await donorStore.markLinked(reqRecord.id, { escrowId: linked.escrow.id, createTxHash: linked.escrow.createTxHash, donorAccount: created.owner }, now());

@@ -102,7 +102,7 @@ describe('Ledger EscrowCreate inspection and FinishAfter guard', () => {
         tx_json: { TransactionType: 'EscrowCreate', Account: DONOR, Sequence: 42 },
         meta: { TransactionResult: 'tecINSUFFICIENT_RESERVE' },
       }), HASH),
-      { status: 'failed', result: 'tecINSUFFICIENT_RESERVE', hash: HASH }
+      { status: 'failed', result: 'tecINSUFFICIENT_RESERVE', hash: HASH, owner: DONOR, destination: undefined, destinationTag: null, condition: null }
     );
     assert.equal(
       await readEscrowCreateTx(fakeClient({
@@ -126,7 +126,7 @@ describe('Ledger EscrowCreate inspection and FinishAfter guard', () => {
         tx_json: { TransactionType: 'EscrowCreate', Account: DONOR, Sequence: 42 },
         meta: { TransactionResult: 'tesSUCCESS' },
       }), HASH),
-      { status: 'ok', owner: DONOR, sequence: 42, hash: HASH }
+      { status: 'ok', owner: DONOR, destination: undefined, destinationTag: null, condition: null, sequence: 42, hash: HASH }
     );
   });
 
@@ -230,8 +230,13 @@ describe('Web Xaman flows have single-flight guards and socket/error hardening',
     assert.equal(errorText({ error: 'donor_account_mismatch' }, 409), expected);
 
     const donorApi = fs.readFileSync(path.join(repoRoot, 'backend/src/donorApi.js'), 'utf8');
-    const releases = donorApi.match(/await releaseIfSupported\(reqRecord\.id\);\n\s+return sendJson\(response, 409, \{ error: 'donor_account_mismatch'/g) || [];
-    assert.equal(releases.length, 2, 'both donor and rollover mismatches release the reservation');
+    // Both the donor mismatch and the rollover mismatch go through the same guarded release.
+    assert.equal((donorApi.match(/return rejectWrongOwner[(]/g) || []).length, 2, 'both donor and rollover mismatches check the reservation');
+    const guardStart = donorApi.indexOf('async function rejectWrongOwner(extra) {');
+    const guard = donorApi.slice(guardStart, donorApi.indexOf("return sendJson(response, 409, { error: 'donor_account_mismatch', ...extra });", guardStart));
+    assert.ok(guardStart > 0);
+    assert.ok(guard.includes('if (escrowBelongsToRequest(created, reqRecord, { checkOwner: false })) {'));
+    assert.ok(guard.includes('await releaseIfSupported(reqRecord.id);'));
   });
 
   it('donate, enterprise, charity, vendor, and account JS include single-flight guards and error codes', () => {

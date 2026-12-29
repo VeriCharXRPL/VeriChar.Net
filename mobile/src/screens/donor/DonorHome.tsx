@@ -19,7 +19,6 @@ import { theme } from '../../ui/theme.ts';
 import { DONOR_RECORDS_NOTE, donorRecordsCsv, loadAllRecords, type DonorRecord } from '../../shared/recordsCsv.ts';
 
 const STATUS: Record<string, string> = { funded: 'Locked for the vendor', released: 'Paid to the vendor', refunded: 'Returned to you' };
-const PLACEHOLDER_SECRET = '0'.repeat(64);
 
 function message(e: unknown): string {
   const code = e instanceof ApiError ? e.code : '';
@@ -151,7 +150,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
         kind: 'gift',
         purpose: 'Sign this gift in Xaman. It is paid only to the vendor after delivery is confirmed.',
         ctx: { screen: 'donor-needs', id: need.id },
-        start: async () => ({ requestId: started.gift.id, requestSecret: PLACEHOLDER_SECRET, signUrl: started.xaman?.signUrl, expiresAt: started.gift.heldUntil }),
+        start: async () => ({ requestId: started.gift.id, requestSecret: started.requestSecret ?? '', signUrl: started.xaman?.signUrl, expiresAt: started.gift.heldUntil }),
       });
       if (done.state === 'done') { setNote('Your gift is locked.'); setNoteKind('ok'); setChosen(null); await loadNeeds(); await loadGifts(linked); }
       else if (done.state === 'cancelled') { setNote('Signing was cancelled. Nothing was sent.'); setNoteKind('warn'); }

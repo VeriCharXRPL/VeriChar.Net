@@ -18,6 +18,7 @@ const KINDS = Object.freeze({
   vendorProof: 'vc_xaman_proof',
   accountSignIn: 'vc_xaman_signin',
   accountReset: 'vc_xaman_reset',
+  donorGift: 'vc_xaman_gift',
 });
 
 function isSecure(request) {
@@ -87,4 +88,12 @@ function clearXamanResumeCookie(request, response, kind, requestId) {
   }
 }
 
-module.exports = { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie };
+// The server no longer holds this request, so it cannot verify the proof. Clearing only
+// removes the caller's cookie for that same finished or expired request, and needs the CSRF header.
+function clearGoneXamanResumeCookie(request, response, kind, requestId) {
+  const headers = (request && request.headers) || {};
+  if (String(headers['x-verichar-csrf'] || '').trim() !== '1') return;
+  clearXamanResumeCookie(request, response, kind, requestId);
+}
+
+module.exports = { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie };

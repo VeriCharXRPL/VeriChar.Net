@@ -260,7 +260,7 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const g = await call('POST', '/v1/donor/needs/' + need.id + '/gifts', { body: { method: 'manual', account: donor.classicAddress, condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares } });
     assert.equal(g.status, 201, JSON.stringify(g.body));
     const landed = landOnLedger(g.body.unsignedTx);
-    const linked = await call('POST', '/v1/donor/gifts/' + g.body.gift.id + '/finish', { body: { txHash: landed.hash } });
+    const linked = await call('POST', '/v1/donor/gifts/' + g.body.gift.id + '/finish', { body: { txHash: landed.hash, requestSecret: g.body.requestSecret } });
     assert.equal(linked.status, 201, JSON.stringify(linked.body));
     return { kit, tx: g.body.unsignedTx, landed, escrowId: linked.body.gift.escrowId };
   }
@@ -446,7 +446,7 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     assert.equal(tx.CancelAfter, xrpl.unixTimeToRippleTime(clock) + 30 * 86400, 'its own refund date');
     assert.deepEqual(readNeedMemo(tx.Memos), { needId: need.id }, 'on-ledger memo: the need UUID only');
     const landed = landOnLedger(tx);
-    const linked = await call('POST', '/v1/donor/gifts/' + g.body.gift.id + '/finish', { body: { txHash: landed.hash } });
+    const linked = await call('POST', '/v1/donor/gifts/' + g.body.gift.id + '/finish', { body: { txHash: landed.hash, requestSecret: g.body.requestSecret } });
     assert.equal(linked.status, 201, JSON.stringify(linked.body));
     const condition = kit.condition;
     const kitUrl = '/v1/custody/release-kits/' + condition;

@@ -610,7 +610,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
-      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
+      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...((method !== 'GET' && method !== 'HEAD') || path.startsWith('/v1/donor/gifts?') ? { 'x-verichar-csrf': '1' } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };

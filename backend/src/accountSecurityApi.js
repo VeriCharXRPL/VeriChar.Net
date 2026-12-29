@@ -554,6 +554,10 @@ function createAccountSecurityRoutes({
     return true;
   }
 
+  function endUnavailableAccountCookie(request, response, purpose, challengeId) {
+    resumeCookies.clearGoneXamanResumeCookie(request, response, ACCOUNT_RESUME_KIND[purpose], challengeId);
+  }
+
   /** Check the wallet signature over a challenge. Returns true, or false after answering. */
   async function walletSigned(body, rec, response, request, purpose) {
     let resumedByCookie = false;
@@ -585,15 +589,18 @@ function createAccountSecurityRoutes({
         const given = typeof requestSecret === 'string' && /^[0-9a-f]{64}$/.test(requestSecret) ? createHash('sha256').update(requestSecret).digest() : null;
         if (!given || !timingSafeEqual(given, rec.secretHash)) { err(response, 'invalid_request_secret', 403); return false; }
       }
+      const endResume = () => {
+        if (resumedByCookie) clearXamanResumeCookie(request, response, purpose, body.challengeId);
+      };
       let payload;
       try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { err(response, 'xaman_unavailable', 503); return false; }
       const result = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
       if (result.state === 'pending') { sendJson(response, 202, { state: 'waiting_for_signature' }); return false; }
-      if (result.state === 'expired') { err(response, 'challenge_expired', 410); return false; }
-      if (result.state === 'invalid') { err(response, 'signin_statement_invalid', 400, { reason: result.reason }); return false; }
-      if (result.state !== 'signed') { err(response, 'signature_declined', 409); return false; }
+      if (result.state === 'expired') { endResume(); err(response, 'challenge_expired', 410); return false; }
+      if (result.state === 'invalid') { endResume(); err(response, 'signin_statement_invalid', 400, { reason: result.reason }); return false; }
+      if (result.state !== 'signed') { endResume(); err(response, 'signature_declined', 409); return false; }
       const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
-      if (!blob.valid) { err(response, 'signin_statement_invalid', 400, { reason: blob.reason }); return false; }
+      if (!blob.valid) { endResume(); err(response, 'signin_statement_invalid', 400, { reason: blob.reason }); return false; }
       return true;
     }
     const bad = partyKeys.verifyStatement(rec.statement, { publicKey: body.publicKey, signature: body.signature });
@@ -659,7 +666,10 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
     const rec = await loadChallenge(body.challengeId, 'signin');
-    if (!rec) return err(response, 'challenge_expired', 410);
+    if (!rec) {
+      endUnavailableAccountCookie(request, response, 'signin', body.challengeId);
+      return err(response, 'challenge_expired', 410);
+    }
     if (!(await walletSigned(body, rec, response, request, 'signin'))) return;
     if (!(await consumeChallenge(body.challengeId, 'signin'))) return err(response, 'challenge_expired', 410); // single use, even under concurrency
     clearXamanResumeCookie(request, response, 'signin', body.challengeId);
@@ -940,7 +950,10 @@ function createAccountSecurityRoutes({
     if (!onlyFields(body, ['challengeId', 'confirm', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
     if (body.confirm !== 'ERASE') return err(response, 'confirmation_required', 400, { note: 'Send confirm: "ERASE". This erases your encrypted key vault, passcode and 2-step verification.' });
     const rec = await loadChallenge(body.challengeId, 'reset');
-    if (!rec) return err(response, 'challenge_expired', 410);
+    if (!rec) {
+      endUnavailableAccountCookie(request, response, 'reset', body.challengeId);
+      return err(response, 'challenge_expired', 410);
+    }
     if (!(await walletSigned(body, rec, response, request, 'reset'))) return;
     if (!(await consumeChallenge(body.challengeId, 'reset'))) return err(response, 'challenge_expired', 410);
     clearXamanResumeCookie(request, response, 'reset', body.challengeId);
@@ -1503,6 +1516,20 @@ function createAccountSecurityRoutes({
   handleAccount.requireRoleSession = requireRoleSession;
   // Donor bookkeeping records: same donor sign-in rules as wallet linking (2-step only when enabled).
   handleAccount.requireDonorRecordsSession = requireLinkSession;
+  // Optional proof for donor gift routes: the wallet of a signed-in, unlocked account, or null.
+  handleAccount.signedAccount = async (request) => {
+    const candidates = [];
+    if (request.headers['x-verichar-account-session']) candidates.push(extractToken(request, 'x-verichar-account-session'));
+    candidates.push(extractToken(request, 'authorization'));
+    const cookie = readSessionCookie(request);
+    if (cookie && cookieCsrfAllowed(request)) candidates.push({ token: cookie, csrfFailed: false });
+    for (const ext of candidates) {
+      if (!ext || ext.csrfFailed || !ext.token) continue;
+      const ctx = await loadSession(ext.token);
+      if (ctx && donorLinkSessionOk(ctx) && typeof ctx.account.address === 'string' && ctx.account.address) return ctx.account.address;
+    }
+    return null;
+  };
   // Explicit vcas_ token only (charity portal bridge); never reads cookies.
   handleAccount.loadAccountSession = async (token) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return null;

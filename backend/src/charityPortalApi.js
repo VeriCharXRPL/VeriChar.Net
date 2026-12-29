@@ -537,10 +537,14 @@ function createCharityPortalRoutes({
     if (!secretMatches) {
       return sendJson(response, 404, { error: 'xaman_request_not_found' });
     }
-    if (record.consumedAt) return sendJson(response, 409, { error: 'xaman_request_used', outcome: record.outcome });
+    const endResume = () => {
+      if (resumeByCookie) clearXamanResumeCookie(request, response, 'charitySignIn', requestId);
+    };
+    if (record.consumedAt) { endResume(); return sendJson(response, 409, { error: 'xaman_request_used', outcome: record.outcome }); }
     const nowMs = now();
     if (Date.parse(record.expiresAt) <= nowMs) {
       await portalStore.finishXamanRequest(requestId, 'expired', nowMs);
+      endResume();
       return sendJson(response, 410, { error: 'xaman_expired' });
     }
     const message = xaman.signInMessage({
@@ -560,14 +564,17 @@ function createCharityPortalRoutes({
     if (result.state === 'pending') return sendJson(response, 202, { status: 'pending' });
     if (result.state === 'expired') {
       await portalStore.finishXamanRequest(requestId, 'expired', nowMs);
+      endResume();
       return sendJson(response, 410, { error: 'xaman_expired' });
     }
     if (result.state === 'rejected') {
       await portalStore.finishXamanRequest(requestId, 'rejected', nowMs);
+      endResume();
       return sendJson(response, 401, { error: 'xaman_rejected' });
     }
     if (result.state !== 'signed') {
       await portalStore.finishXamanRequest(requestId, 'invalid', nowMs);
+      endResume();
       return sendJson(response, 401, { error: 'wallet_proof_failed', reason: result.reason });
     }
 
@@ -585,10 +592,12 @@ function createCharityPortalRoutes({
     }
     if (!linked) {
       await portalStore.finishXamanRequest(requestId, 'not_linked', nowMs);
+      endResume();
       return sendJson(response, 403, { error: 'wallet_not_linked', address: result.address });
     }
     // Single use: the request row and the nonce are each consumed exactly once.
     if (!(await portalStore.finishXamanRequest(requestId, 'signed', nowMs))) {
+      endResume();
       return sendJson(response, 409, { error: 'xaman_request_used' });
     }
     let consumed;
@@ -598,7 +607,7 @@ function createCharityPortalRoutes({
       console.error('Wallet-proof nonce check failed.');
       return sendJson(response, 503, { error: 'wallet_proof_unavailable' });
     }
-    if (!consumed.ok) return sendJson(response, 401, { error: 'wallet_proof_failed', reason: consumed.reason });
+    if (!consumed.ok) { endResume(); return sendJson(response, 401, { error: 'wallet_proof_failed', reason: consumed.reason }); }
     clearXamanResumeCookie(request, response, 'charitySignIn', requestId);
     return establishSession(request, response, { ...linked, address: result.address, authMethod: 'wallet', nowMs });
   }

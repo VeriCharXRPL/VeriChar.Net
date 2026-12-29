@@ -601,7 +601,8 @@ function createApiServer({
     donorPortalUrl: siblingPortalUrl(portalUrl, 'donate'),
     charityAuth: handleCharityPortal,
     screeningGate,
-    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, requireDonorRecordsSession: handleAccount.requireDonorRecordsSession },
+    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, requireDonorRecordsSession: handleAccount.requireDonorRecordsSession, signedAccount: handleAccount.signedAccount },
+    giftSecretKey: Buffer.isBuffer(accountDataKey) ? accountDataKey : null,
   });
   const handleEnterpriseGrants = createEnterpriseGrantRoutes({
     sendJson,

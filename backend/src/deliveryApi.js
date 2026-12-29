@@ -426,7 +426,14 @@ function createDeliveryRoutes({
     }
     const match = await matchFor(facts, loaded.need);
     const mismatch = match.reason;
-    if (mismatch) return { status: mismatch === 'escrow_not_found' ? 404 : 409, body: { error: mismatch, destinationTag: loaded.need.destinationTag } };
+    if (mismatch) {
+      const rejected = { status: mismatch === 'escrow_not_found' ? 404 : 409, body: { error: mismatch, destinationTag: loaded.need.destinationTag } };
+      // Only the request's own escrow may free its reservation.
+      if (mismatch === 'escrow_cancel_after_passed' && expect.giftRequest) {
+        rejected.releaseReservation = require('./donorGiftOwnership').escrowBelongsToRequest(facts, expect.giftRequest, { originalOwner: expect.originalOwner || null });
+      }
+      return rejected;
+    }
     if (expect.condition && facts.condition !== expect.condition) return { status: 409, body: { error: 'escrow_condition_mismatch' } };
     if (Number.isInteger(expect.minCancelAfter) && !(facts.cancelAfter > expect.minCancelAfter)) {
       return { status: 409, body: { error: 'rollover_cancel_after_not_extended' } };
@@ -633,7 +640,7 @@ function createDeliveryRoutes({
    * SignIn) or manual (a raw statement signature). Sends the error answer itself and
    * returns null, or returns the signature object to store.
    */
-  async function resolveSignature(response, requestRecord, body, { resumedByCookie = false } = {}) {
+  async function resolveSignature(response, requestRecord, body, { resumedByCookie = false, request = null } = {}) {
     const nowMs = now();
     const secretOk = resumedByCookie && body.requestSecret === undefined
       ? Boolean(requestRecord)
@@ -642,12 +649,20 @@ function createDeliveryRoutes({
       sendJson(response, 404, { error: 'signature_request_not_found' });
       return null;
     }
+    const endResume = () => {
+      if (resumedByCookie && request) {
+        const kind = requestRecord.purpose === 'vendor_proof' ? 'vendorProof' : 'charityDecision';
+        clearXamanResumeCookie(request, response, kind, requestRecord.id);
+      }
+    };
     if (requestRecord.consumedAt) {
+      endResume();
       sendJson(response, 409, { error: 'signature_request_used' });
       return null;
     }
     if (Date.parse(requestRecord.expiresAt) <= nowMs) {
       await deliveryStore.finishSignatureRequest(requestRecord.id, 'expired', nowMs);
+      endResume();
       sendJson(response, 410, { error: 'signature_request_expired' });
       return null;
     }
@@ -677,6 +692,7 @@ function createDeliveryRoutes({
       }
       if (result.state !== 'signed') {
         await deliveryStore.finishSignatureRequest(requestRecord.id, result.state === 'invalid' ? 'invalid' : result.state, nowMs);
+        endResume();
         sendJson(response, 409, { error: `signature_${result.state}` });
         return null;
       }
@@ -684,6 +700,8 @@ function createDeliveryRoutes({
     }
     const checked = statements.verifyStatementSignature(signature, { statement: requestRecord.statement, address: requestRecord.signerAddress });
     if (!checked.valid) {
+      // A manual signature can be corrected and sent again; a rejected Xaman signature cannot.
+      if (body.signature === undefined) endResume();
       if (checked.reason === 'signer_mismatch') {
         sendJson(response, 403, { error: 'wrong_wallet', expected: requestRecord.signerAddress });
       } else {
@@ -701,7 +719,7 @@ function createDeliveryRoutes({
     if (record && record.purpose !== 'vendor_proof') return sendJson(response, 404, { error: 'signature_request_not_found' });
     const resumedByCookie = body.requestSecret === undefined && Boolean(record)
       && readProofResumeCookie(request, requestId, record.secretHash);
-    const signature = await resolveSignature(response, record, body, { resumedByCookie });
+    const signature = await resolveSignature(response, record, body, { resumedByCookie, request });
     if (!signature) return undefined;
     const nowMs = now();
     if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) return sendJson(response, 409, { error: 'signature_request_used' });
@@ -902,7 +920,7 @@ function createDeliveryRoutes({
     const decision = record && record.purpose === 'charity_confirm' ? 'confirm' : 'dispute';
     if (record && !charityAuth.requireVerified(ctx, response, { allowFlagged: decision === 'dispute' })) return undefined;
     if (record && decision === 'confirm' && !(await charityStepUp(request, response, record.signerAddress))) return undefined;
-    const signature = await resolveSignature(response, record, body, { resumedByCookie });
+    const signature = await resolveSignature(response, record, body, { resumedByCookie, request });
     if (!signature) return undefined;
     const loaded = await loadCharityProof(ctx, response, record.proofId);
     if (!loaded) return undefined;

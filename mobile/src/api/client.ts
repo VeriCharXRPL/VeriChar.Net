@@ -100,13 +100,17 @@ export function createApiClient(opts: ClientOptions) {
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>);
   if (!base.startsWith('https://') && !(opts.config.variant === 'development' && base.startsWith('http://'))) throw new Error('https_required');
 
-  async function call<T>(method: string, rawPath: string, body?: unknown, query?: Record<string, string>): Promise<T> {
+  async function call<T>(method: string, rawPath: string, body?: unknown, query?: Record<string, string>, optionalAccount = false): Promise<T> {
     const path = normalizePath(rawPath);
     assertCompanionRoute(opts.getRole(), method, path);
     assertSafeOutbound(method, path, body);
     const headers: Record<string, string> = { accept: 'application/json', 'x-verichar-client': 'companion/0.1' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     const auth = authFor(method, path);
+    if (optionalAccount) {
+      const t = opts.getAccountToken();
+      if (t && ACCOUNT.test(t)) headers['x-verichar-account-session'] = t;
+    }
     if (auth === 'account' || auth === 'portal+account' || auth === 'account-session') {
       const t = opts.getAccountToken();
       if (!t || !ACCOUNT.test(t)) throw new ApiError(401, 'account_session_required');
@@ -245,8 +249,9 @@ export function createApiClient(opts: ClientOptions) {
     donorNeeds: () => call<DonorNeeds>('GET', '/v1/donor/needs'),
     startDonorGift: (needId: string, body: { condition: string; sealedEnvelope: unknown; oracleShares: unknown; account: string }) =>
       call<DonorGiftStart>('POST', `/v1/donor/needs/${needId}/gifts`, { method: 'xaman', client: 'mobile', ...body }),
-    finishDonorGift: async (giftId: string) => {
-      const out = await call<Record<string, unknown>>('POST', `/v1/donor/gifts/${giftId}/finish`, {});
+    finishDonorGift: async (giftId: string, requestSecret?: string) => {
+      const hasSecret = typeof requestSecret === 'string' && /^[0-9a-f]{64}$/.test(requestSecret) && requestSecret !== '0'.repeat(64);
+      const out = await call<Record<string, unknown>>('POST', `/v1/donor/gifts/${giftId}/finish`, hasSecret ? { requestSecret } : {}, undefined, !hasSecret);
       const state = out && typeof out.state === 'string' ? out.state : '';
       if (state === 'declined') throw new ApiError(409, 'signature_declined', out);
       if (state === 'expired') throw new ApiError(410, 'signature_expired', out);
@@ -293,6 +298,6 @@ export interface DonorNeed {
   givingPausedReason?: string | null;
 }
 export interface DonorNeeds { network: string; giving: { xaman: boolean; available: boolean; postQuantumRequired?: boolean }; needs: DonorNeed[] }
-export interface DonorGiftStart { network: string; gift: { id: string; heldUntil: string }; unsignedTx: Record<string, unknown>; xaman?: XamanLinks }
+export interface DonorGiftStart { network: string; requestSecret?: string; gift: { id: string; heldUntil: string }; unsignedTx: Record<string, unknown>; xaman?: XamanLinks }
 export interface DonorGiftRow { need: { id: string; item: string; quantity: number; totalXrp: string; amountUsd: string | null; charity?: { name?: string }; vendor: { name: string } }; escrow: { status: string; destinationTag?: number | null } }
 export interface DonorGifts { network: string; gifts: DonorGiftRow[]; pending?: { heldUntil: string }[] }
