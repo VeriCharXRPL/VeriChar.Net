@@ -12,7 +12,7 @@
  *  - Active orders list (Needs proof, Waiting, Confirmed, Done)
  */
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type {
   ApiClient,
   NeedGiftCandidate,
@@ -20,7 +20,7 @@ import type {
   VendorGift,
   VendorNeedView,
 } from '../../api/client.ts';
-import { Body, Button, Field, Note, Row, Title, Workspace, short } from '../../ui/kit.tsx';
+import { Body, Button, EmptyState, Field, FilterTabs, Note, Row, Title, Workspace, short } from '../../ui/kit.tsx';
 import { theme } from '../../ui/theme.ts';
 import { plain, say } from '../../ui/copy.ts';
 import { toggleReveal } from '../../ui/money.ts';
@@ -98,6 +98,7 @@ export function VendorOrders({
   focusId?: string | null;
   onFocusHandled?: () => void;
 }) {
+  const { height } = useWindowDimensions();
   const [address, setAddress] = useState<string | null>(null);
   const [gifts, setGifts] = useState<VendorGift[] | null>(null);
   const [analytics, setAnalytics] = useState<VendorAnalytics | null>(null);
@@ -379,7 +380,7 @@ export function VendorOrders({
 
   if (!address) {
     return (
-      <Workspace subtitle="Vendor" onMenu={onMenu}>
+      <Workspace home subtitle="Vendor" onMenu={onMenu}>
         <Title>Set up payments</Title>
         <Body>Add your payment details once, then confirm in Xaman. After this, your VeriChar account remembers them. Nothing is sent and there is no fee.</Body>
         <Button label="Confirm in Xaman" busy={busy} onPress={() => { void link(); }} />
@@ -398,7 +399,7 @@ export function VendorOrders({
   );
 
   return (
-    <Workspace subtitle="Vendor" onMenu={onMenu}>
+    <Workspace home subtitle="Vendor" onMenu={onMenu}>
       <VendorTabs active="vendor-orders" onSelect={onTab} />
       <Title>Delivered an order? Send your proof.</Title>
 
@@ -418,16 +419,12 @@ export function VendorOrders({
 
       <View style={st.section}>
         <Text style={st.sectionTitle}>Orders</Text>
-        <Row>
-          {([['needs', 'Needs proof'], ['waiting', 'Waiting'], ['confirmed', 'Confirmed'], ['done', 'Done']] as const).map(([t, l]) => (
-            <View key={t} style={{ flexBasis: '45%', flexGrow: 1 }}><Button kind={tab === t ? 'primary' : 'ghost'} label={l} onPress={() => setTab(t)} /></View>
-          ))}
-        </Row>
+        <FilterTabs tabs={[['needs', 'Needs proof'], ['waiting', 'Waiting'], ['confirmed', 'Confirmed'], ['done', 'Done']] as const} value={tab} onChange={setTab} />
         {err ? <Note kind="err">{err}</Note> : null}
         <FlatList
-          style={{ maxHeight: 260 }} data={shown} keyExtractor={(g, i) => (g.gift.escrowId ?? '') + i}
+          style={{ maxHeight: Math.max(260, height - 300) }} data={shown} keyExtractor={(g, i) => (g.gift.escrowId ?? '') + i}
           onRefresh={() => { void load(); }} refreshing={false}
-          ListEmptyComponent={gifts ? <Body muted>No orders here yet.</Body> : <Body muted>Loading…</Body>}
+          ListEmptyComponent={gifts ? <EmptyState>No orders here yet.</EmptyState> : <Body muted>Loading…</Body>}
           renderItem={({ item, index }) => {
             const key = (item.gift.escrowId ?? '') + index;
             const src = [item.need as Record<string, unknown> | null | undefined];
@@ -579,10 +576,10 @@ const st = StyleSheet.create({
   kpiCell: { flexBasis: '44%', flexGrow: 1, minWidth: 0, borderTopWidth: 1, borderColor: theme.line, paddingTop: 8 },
   kpiLabel: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 12.5 },
   kpiVal: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 20, marginTop: 2 },
-  row: { minHeight: 56, paddingVertical: 10, borderBottomWidth: 1, borderColor: theme.line, justifyContent: 'center' },
-  main: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 15 },
-  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13 },
-  reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 13 },
+  row: { minHeight: 72, paddingVertical: 16, gap: 4, borderBottomWidth: 1, borderColor: theme.line2, justifyContent: 'center' },
+  main: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, lineHeight: 23 },
+  sub: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14, lineHeight: 20 },
+  reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
   detailBlock: { borderTopWidth: 1, borderColor: theme.line, paddingTop: 12, gap: 8 },
   subBlock: { borderTopWidth: 1, borderColor: theme.line, paddingTop: 10, gap: 8 },
   stage: { color: theme.champ, fontFamily: theme.font.semibold, fontSize: 12.5, textTransform: 'uppercase', letterSpacing: 0.8 },
