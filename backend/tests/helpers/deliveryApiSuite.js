@@ -821,12 +821,12 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       assert.equal((await decide()).body.error, 'second_factor_required', 'a passcode alone is not enough');
       const en = await asAccount('POST', '/v1/account/2fa/totp/enroll', {});
       assert.equal((await asAccount('POST', '/v1/account/2fa/totp/confirm', { code: sec.totpCode(en.body.secret, clock) })).status, 200);
-      let security = await asAccount('GET', '/v1/account/security');
+      let security = await asAccount('GET', '/v1/account/session');
       assert.equal(security.body.session.stepUpFresh, true);
 
       // Stale: more than 5 minutes since the last passcode / second-factor check.
       clock += 6 * 60_000;
-      security = await asAccount('GET', '/v1/account/security');
+      security = await asAccount('GET', '/v1/account/session');
       assert.equal(security.body.session.stepUpFresh, false);
       const stale = await decide();
       assert.equal(stale.status, 403);
@@ -932,7 +932,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       const ok1 = await propose(g1.id);
       assert.equal(ok1.status, 201, JSON.stringify(ok1.body));
       assert.equal((await proofsFor(g1.id)).length, 1);
-      assert.equal((await asAccount('GET', '/v1/account/security')).body.session.stepUpFresh, false, 'the check was spent');
+      assert.equal((await asAccount('GET', '/v1/account/session')).body.session.stepUpFresh, false, 'the check was spent');
 
       // 3. Replay: the same unlock cannot send a second proof, for another gift or the same one.
       const replay = await propose(g2.id);

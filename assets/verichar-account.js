@@ -209,7 +209,8 @@
     show('#vaultHave', s.vault.present);
     $('#vaultState').textContent = vaultSession.isUnlocked() ? 'Unlocked on this device (keys in memory only). Lock when done.' : 'Locked.';
     show('#vaultUnlocked', vaultSession.isUnlocked() || donorNoVault);
-    show('#recoveryKitBtn', !donorNoVault);
+    // Download Recovery Kit makes a NEW kit and replaces the stored slot, so offer it only when the server vault has none.
+    show('#recoveryKitBtn', !donorNoVault && s.vault.present === true && s.vault.hasRecoveryKit === false);
     show('#vaultRotate', !donorNoVault);
     show('#vaultLock', !donorNoVault);
     if (s.vault.present && !vaultSession.isUnlocked()) {
@@ -597,7 +598,7 @@
     setup.record = out.record; setup.kitKey = out.recoveryKey;
     setup.kitText = Vault.formatRecoveryKitText({ accountId: accountId(), role: status.account.role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId });
     $('#vaultSetupKitKey').textContent = out.recoveryKey;
-    downloadText(setup.kitText, 'verichar-vault-recovery-kit-' + out.recoveryId + '.txt');
+    setup.kitId = out.recoveryId;
     say('#vaultMsg', 'warn', 'Save your Vault Recovery Kit, then type its last 4 characters to confirm.');
     return renderSetup();
   });
@@ -607,6 +608,8 @@
     if (!confirmedLast4($('#vaultSetupKitConfirm').value, setup.kitKey)) return say('#vaultMsg', 'err', 'Those are not the last 4 characters of your Recovery Key. Check your saved kit and try again.');
     const record = await Vault.sealAsNewVault(setup.record, { dek: setup.dek, payload: setup.payload, accountId: accountId() });
     if (!(await putVault(record, null, false))) return undefined;
+    // Hand over the kit file only after the server stored it.
+    if (setup.kitText) downloadText(setup.kitText, 'verichar-vault-recovery-kit-' + setup.kitId + '.txt');
     vaultSession.unlock({ payload: setup.payload, dek: setup.dek, record });
     Vault.wipe(setup.dek);
     setup = null;
@@ -649,8 +652,9 @@
     unlocked.record = out.record;
     if (!migrate) migrate = { kitKey: null, kitConfirmed: false };
     migrate.kitKey = out.recoveryKey; migrate.kitConfirmed = false;
+    migrate.kitId = out.recoveryId;
+    migrate.kitText = Vault.formatRecoveryKitText({ accountId: accountId(), role: status.account.role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId });
     $('#vaultMigrateKitKey').textContent = out.recoveryKey;
-    downloadText(Vault.formatRecoveryKitText({ accountId: accountId(), role: status.account.role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId }), 'verichar-vault-recovery-kit-' + out.recoveryId + '.txt');
     say('#vaultMsg', 'warn', 'Save your Vault Recovery Kit, then type its last 4 characters to confirm.');
     return renderMigrate();
   });
@@ -660,10 +664,23 @@
     for (const s of (localRecord.slots || [])) {
       if (!s || s.kind === 'passcode') continue;
       if (s.kind === 'webauthn_prf' && !slots.some((x) => x.kind === 'webauthn_prf' && x.credentialId === s.credentialId)) slots.push(s);
-      if (s.kind === 'recovery' && !slots.some((x) => x.kind === 'recovery' && x.recoveryId === s.recoveryId)) slots.push(s);
+      // A vault holds one Recovery Kit. If the server record already has one, it stays; a local kit is never added beside it.
+      if (s.kind === 'recovery' && !slots.some((x) => x.kind === 'recovery')) slots.push(s);
     }
     merged.slots = slots;
     return merged;
+  }
+  /** The kit made on this device was not stored (another device saved a kit first). Take it off the screen. */
+  async function dropUnsavedKit(unlocked, savedRecord) {
+    let stored = savedRecord || null;
+    if (!stored) {
+      const fresh = await api('/v1/account/vault');
+      if (fresh.ok && fresh.body && fresh.body.vault) stored = fresh.body.vault;
+    }
+    if (migrate) { migrate.kitKey = null; migrate.kitText = null; migrate.kitId = null; migrate.kitConfirmed = false; }
+    if ($('#vaultMigrateKitKey')) $('#vaultMigrateKitKey').textContent = '';
+    if ($('#vaultMigrateKitConfirm')) $('#vaultMigrateKitConfirm').value = '';
+    if (unlocked && stored) unlocked.record = stored;
   }
   async function finishMigration() {
     const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
@@ -685,7 +702,17 @@
         res = await putVaultResult(saved, fresh.body.vaultVersion, false);
       }
     }
-    if (!res.ok) { say('#vaultMsg', 'err', errText(res.body, res.status)); renderMigrate(); return false; }
+    if (!res.ok) {
+      if (res.body && res.body.error === 'recovery_kit_exists') await dropUnsavedKit(unlocked);
+      say('#vaultMsg', 'err', errText(res.body, res.status)); renderMigrate(); return false;
+    }
+    // Hand over a kit made during this update only once the server stored that same kit.
+    const madeKit = migrate && migrate.kitKey ? migrate : null;
+    if (madeKit) {
+      const storedSlot = (saved.slots || []).find((x) => x && x.kind === 'recovery');
+      if (storedSlot && storedSlot.id === madeKit.kitId && madeKit.kitText) downloadText(madeKit.kitText, 'verichar-vault-recovery-kit-' + madeKit.kitId + '.txt');
+      else await dropUnsavedKit(unlocked, saved);
+    }
     unlocked.record = saved;
     migrate = null;
     if ($('#vaultMigrateKitConfirm')) $('#vaultMigrateKitConfirm').value = '';
@@ -869,6 +896,9 @@
   if ($('#recoveryKitBtn')) $('#recoveryKitBtn').addEventListener('click', async () => {
     const unlocked = (typeof vaultSession.get === 'function' ? vaultSession.get() : null);
     if (!unlocked) return undefined;
+    const onServer = await api('/v1/account/vault');
+    if (!onServer.ok || !onServer.body || !onServer.body.vault) return refresh();
+    if (hasRecoverySlot(onServer.body.vault)) { show('#recoveryKitBtn', false); return refresh(); }
     say('#vaultMsg', 'warn', 'Generating a 256-bit Vault Recovery Kit on this device…');
     let out;
     try {
@@ -880,7 +910,10 @@
       if (!migrate) migrate = { kitKey: null, kitConfirmed: false };
       migrate.kitKey = out.recoveryKey; migrate.kitConfirmed = false;
       if ($('#vaultMigrateKitKey')) $('#vaultMigrateKitKey').textContent = out.recoveryKey;
-      renderMigrate();
+      migrate.kitId = out.recoveryId;
+      migrate.kitText = Vault.formatRecoveryKitText({ accountId: accountId(), role: status.account.role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId });
+      say('#vaultMsg', 'warn', 'Save your Vault Recovery Kit, then type its last 4 characters to confirm.');
+      return renderMigrate();
     } else if (!(await putVault(out.record, unlocked.record.vaultVersion, false))) return undefined;
     else unlocked.record = out.record;
     const kitText = Vault.formatRecoveryKitText({
