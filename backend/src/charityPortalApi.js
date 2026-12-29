@@ -72,7 +72,7 @@ const { decryptPrivateData, encryptPrivateData, getApplicationDataKey, getPrevio
 const { normalizeEin } = require('./irsRegistry');
 const { createSlidingWindow } = require('./securityHeaders');
 const xaman = require('./xamanSignIn');
-const { setXamanResumeCookie, readXamanResumeCookie } = require('./xamanResumeCookie');
+const { setXamanResumeCookie, verifyXamanResumeCookie } = require('./xamanResumeCookie');
 const emailLogin = require('./emailLogin');
 const { createCharityAccountBridge, selectAccountToken, sendBridgeError } = require('./charityAccountBridge');
 
@@ -503,7 +503,7 @@ function createCharityPortalRoutes({
       console.error(`Xaman sign-in could not start (${error && error.code ? error.code : 'error'}).`);
       return sendJson(response, 503, { error: 'xaman_unavailable' });
     }
-    setXamanResumeCookie(request, response, 'charitySignIn', requestId, requestSecret, expiresAt);
+    setXamanResumeCookie(request, response, 'charitySignIn', requestId, sha256(requestSecret), expiresAt);
     return sendJson(response, 201, {
       requestId,
       requestSecret,
@@ -520,11 +520,9 @@ function createCharityPortalRoutes({
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
     const requestId = typeof body.requestId === 'string' ? body.requestId.toLowerCase() : '';
-    let requestSecret = typeof body.requestSecret === 'string' ? body.requestSecret.toLowerCase() : '';
-    if (!requestSecret && body.requestSecret === undefined && UUID_ONLY.test(requestId)) {
-      requestSecret = readXamanResumeCookie(request, 'charitySignIn', requestId) || '';
-    }
-    if (!UUID_ONLY.test(requestId) || !HEX64.test(requestSecret)) return sendJson(response, 400, { error: 'invalid_request' });
+    const requestSecret = typeof body.requestSecret === 'string' ? body.requestSecret.toLowerCase() : '';
+    const resumeByCookie = body.requestSecret === undefined;
+    if (!UUID_ONLY.test(requestId) || !(HEX64.test(requestSecret) || resumeByCookie)) return sendJson(response, 400, { error: 'invalid_request' });
     let portalKeys;
     try {
       portalKeys = keys();
@@ -533,7 +531,10 @@ function createCharityPortalRoutes({
       return sendJson(response, 503, { error: 'charity_portal_unavailable' });
     }
     const record = await portalStore.getXamanRequest(requestId);
-    if (!record || !sameHex(record.secretHash, sha256(requestSecret))) {
+    const secretMatches = resumeByCookie
+      ? Boolean(record) && verifyXamanResumeCookie(request, 'charitySignIn', requestId, record.secretHash)
+      : Boolean(record) && sameHex(record.secretHash, sha256(requestSecret));
+    if (!secretMatches) {
       return sendJson(response, 404, { error: 'xaman_request_not_found' });
     }
     if (record.consumedAt) return sendJson(response, 409, { error: 'xaman_request_used', outcome: record.outcome });

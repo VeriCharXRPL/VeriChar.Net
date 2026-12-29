@@ -40,7 +40,7 @@
  */
 
 const { NETWORK } = require('./config');
-const { setXamanResumeCookie, readXamanResumeCookie } = require('./xamanResumeCookie');
+const { setXamanResumeCookie, verifyXamanResumeCookie } = require('./xamanResumeCookie');
 const { xamanReturnUrl } = require('./mobileReturn');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
@@ -656,9 +656,12 @@ function createDeliveryRoutes({
    * SignIn) or manual (a raw statement signature). Sends the error answer itself and
    * returns null, or returns the signature object to store.
    */
-  async function resolveSignature(response, requestRecord, body) {
+  async function resolveSignature(response, requestRecord, body, { resumedByCookie = false } = {}) {
     const nowMs = now();
-    if (!requestRecord || !sameSecret(body.requestSecret, requestRecord.secretHash)) {
+    const secretOk = resumedByCookie && body.requestSecret === undefined
+      ? Boolean(requestRecord)
+      : Boolean(requestRecord) && sameSecret(body.requestSecret, requestRecord.secretHash);
+    if (!secretOk) {
       sendJson(response, 404, { error: 'signature_request_not_found' });
       return null;
     }
@@ -868,7 +871,7 @@ function createDeliveryRoutes({
       console.error(`Delivery decision could not start (${error && error.code ? error.code : 'error'}).`);
       return sendJson(response, 503, { error: 'delivery_unavailable' });
     }
-    setXamanResumeCookie(request, response, 'charityDecision', requestId, requestSecret, expiresAt);
+    setXamanResumeCookie(request, response, 'charityDecision', requestId, sha256(requestSecret), expiresAt);
     return sendJson(response, 201, {
       network: NETWORK,
       requestId,
@@ -918,14 +921,12 @@ function createDeliveryRoutes({
     if (record && (record.applicationId !== ctx.application.id || record.purpose === 'vendor_proof')) {
       return sendJson(response, 404, { error: 'signature_request_not_found' });
     }
-    if (body.requestSecret === undefined) {
-      const resumed = readXamanResumeCookie(request, 'charityDecision', requestId);
-      if (resumed) body.requestSecret = resumed;
-    }
+    const resumedByCookie = body.requestSecret === undefined && Boolean(record)
+      && verifyXamanResumeCookie(request, 'charityDecision', requestId, record.secretHash);
     const decision = record && record.purpose === 'charity_confirm' ? 'confirm' : 'dispute';
     if (record && !charityAuth.requireVerified(ctx, response, { allowFlagged: decision === 'dispute' })) return undefined;
     if (record && decision === 'confirm' && !(await charityStepUp(request, response, record.signerAddress))) return undefined;
-    const signature = await resolveSignature(response, record, body);
+    const signature = await resolveSignature(response, record, body, { resumedByCookie });
     if (!signature) return undefined;
     const loaded = await loadCharityProof(ctx, response, record.proofId);
     if (!loaded) return undefined;

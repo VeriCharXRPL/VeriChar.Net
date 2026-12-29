@@ -61,7 +61,7 @@ const { shippingSnapshotOf } = require('./shippingTiers');
 
 const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
-const { setXamanResumeCookie, readXamanResumeCookie } = require('./xamanResumeCookie');
+const { setXamanResumeCookie, verifyXamanResumeCookie } = require('./xamanResumeCookie');
 const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -865,7 +865,7 @@ function createDonorRoutes({
       needId, role, statement, message, jwk, mlKemPublicKey: mlKem.value, keyProtection: body.keyProtection || 'software',
       payloadUuid: String(created.uuid || '').toLowerCase(), secretHash: sha256(secret), expiresAtMs: nowMs + KEY_REQUEST_TTL_MS,
     });
-    setXamanResumeCookie(request, response, 'releaseKey', id, secret, nowMs + KEY_REQUEST_TTL_MS);
+    setXamanResumeCookie(request, response, 'releaseKey', id, sha256(secret), nowMs + KEY_REQUEST_TTL_MS);
     return sendJson(response, 201, {
       network: NETWORK, requestId: id, requestSecret: secret, statement,
       expiresAt: new Date(nowMs + KEY_REQUEST_TTL_MS).toISOString(),
@@ -881,11 +881,11 @@ function createDonorRoutes({
     const rec = keyRequests.get(requestId);
     if (!rec) return sendJson(response, 410, { error: 'signature_request_expired' });
     if (body.requestSecret === undefined) {
-      const resumed = readXamanResumeCookie(request, 'releaseKey', requestId);
-      if (resumed) body.requestSecret = resumed;
+      if (!verifyXamanResumeCookie(request, 'releaseKey', requestId, rec.secretHash)) return sendJson(response, 403, { error: 'invalid_request_secret' });
+    } else {
+      const given = typeof body.requestSecret === 'string' && /^[0-9a-f]{64}$/.test(body.requestSecret) ? sha256(body.requestSecret) : null;
+      if (!given || !timingSafeEqual(given, rec.secretHash)) return sendJson(response, 403, { error: 'invalid_request_secret' });
     }
-    const given = typeof body.requestSecret === 'string' && /^[0-9a-f]{64}$/.test(body.requestSecret) ? sha256(body.requestSecret) : null;
-    if (!given || !timingSafeEqual(given, rec.secretHash)) return sendJson(response, 403, { error: 'invalid_request_secret' });
     let payload;
     try {
       payload = await xamanClient.getPayload(rec.payloadUuid);
