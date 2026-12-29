@@ -724,7 +724,14 @@
   const PENDING_XAMAN_MAX_MS = 15 * 60_000;
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const XAMAN_KINDS = ['signin', 'reset', 'link'];
-  const safeXamanUrl = (u) => (typeof u === 'string' && /^https:\/\/(xumm\.app|xaman\.app)\//.test(u) ? u : null);
+  const safeXamanUrl = (u) => {
+    if (typeof u !== 'string') return null;
+    try {
+      const parsed = new URL(u);
+      if (parsed.protocol !== 'https:' || (parsed.hostname !== 'xumm.app' && parsed.hostname !== 'xaman.app')) return null;
+      return parsed.href;
+    } catch (e) { return null; }
+  };
   function readPendingXaman() {
     let p = null;
     try { p = JSON.parse(localStorage.getItem(PENDING_XAMAN_KEY) || 'null'); } catch (e) { p = null; }
