@@ -183,9 +183,14 @@ export function SettingsScreen({
   const vaultPresent = sec?.vault?.present === true;
 
   useEffect(() => {
-    if (panel !== 'vault' || !vaultPresent) { setLegacyKnown(false); return; }
+    if (panel !== 'vault' || !vaultPresent) { setLegacyKnown(false); setKitOnServer('unknown'); return; }
     let cancelled = false;
-    void fetchVaultOrNone().then((v) => { if (!cancelled) setLegacyKnown(Boolean(v && Vault.hasPasscodeSlot(v.vault))); }).catch(() => { if (!cancelled) setLegacyKnown(false); });
+    void fetchVaultOrNone().then((v) => {
+      if (cancelled) return;
+      setLegacyKnown(Boolean(v && Vault.hasPasscodeSlot(v.vault)));
+      // The server record is the authority on whether a Vault Recovery Kit exists.
+      setKitOnServer(v ? (hasRecoverySlot(v.vault) ? 'yes' : 'no') : 'unknown');
+    }).catch(() => { if (!cancelled) { setLegacyKnown(false); setKitOnServer('unknown'); } });
     return () => { cancelled = true; };
   }, [panel, vaultPresent]);
 
@@ -205,16 +210,22 @@ export function SettingsScreen({
   const PRF_UNSUPPORTED = 'This phone cannot lock your vault with a passkey. Use a supported phone (Android, or iPhone with iOS 18 or later) or browser.';
   const last4 = (key: string) => key.replace(/[^A-Za-z0-9]/g, '').slice(-4).toUpperCase();
   const hasSlot = (record: { slots: { kind: string }[] } | null | undefined, kind: string) => Boolean(record && record.slots.some((x) => x.kind === kind));
+  const hasRecoverySlot = (record: { slots: { kind: string }[] } | null | undefined) => hasSlot(record, 'recovery');
   type Draft = { record: import('../crypto/shared/keyVault.js').VaultRecord; dek: Uint8Array; payload: import('../crypto/shared/keyVault.js').VaultPayload; kitKey: string | null; kitText: string | null };
   const [draftVault, setDraftVault] = useState<Draft | null>(null);
   const [kitConfirm, setKitConfirm] = useState('');
   const [legacy, setLegacy] = useState(false);
   const [legacyKnown, setLegacyKnown] = useState(false);
   const [pendingRecord, setPendingRecord] = useState<import('../crypto/shared/keyVault.js').VaultRecord | null>(null);
+  // 'unknown' until the server vault record has been read. Create is offered only when the server says there is no kit.
+  const [kitOnServer, setKitOnServer] = useState<'yes' | 'no' | 'unknown'>('unknown');
   const [migrateKit, setMigrateKit] = useState<{ key: string; text: string } | null>(null);
   const createVault = () => run(async () => {
     if (!acct || !accountId) return;
     if (!passkeysSupported()) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
+    // Never start a new vault when the server already holds one, even if the status on screen is stale.
+    const existing = await fetchVaultOrNone();
+    if (existing) { await refresh(); vaultChanged(); return; }
     const k = await api.getKdf();
     try {
       const made = await Vault.createVaultForPasskey({ accountId, kdf: k.kdf });
@@ -286,6 +297,7 @@ export function SettingsScreen({
     }
     setPendingRecord(null);
     setLegacy(false); setMigrateKit(null); setKitConfirm('');
+    setKitOnServer('yes');
     await refresh();
     setMsg({ kind: 'ok', text: 'Your vault is updated. It opens only with your fingerprint or passkey, or your Vault Recovery Kit.' });
     return true;
@@ -357,6 +369,11 @@ export function SettingsScreen({
     const v = await fetchVaultOrNone();
     if (!v) return setMsg({ kind: 'err', text: 'No encrypted vault yet.' });
     const base = pendingRecord ?? v.vault;
+    // addRecoverySlot replaces any existing recovery slot. Never do that silently: an existing kit stays as it is.
+    if (hasRecoverySlot(v.vault) || hasRecoverySlot(pendingRecord) || migrateKit) {
+      setKitOnServer(hasRecoverySlot(v.vault) ? 'yes' : kitOnServer);
+      return;
+    }
     const out = await Vault.addRecoverySlot(base, { dek, payload, accountId });
     if (Vault.hasPasscodeSlot(base)) {
       // Legacy vault: keep the new slot on the phone until the migration is finished and saved together.
@@ -367,6 +384,7 @@ export function SettingsScreen({
       return;
     }
     await api.saveVault(out.record, v.vaultVersion);
+    setKitOnServer('yes');
     setKit({
       key: out.recoveryKey,
       text: Vault.formatRecoveryKitText({ accountId, role, recoveryId: out.recoveryId, recoveryKey: out.recoveryKey, keyId: out.record.publicKeys.keyId }),
@@ -573,7 +591,7 @@ export function SettingsScreen({
                 <>
                   <Note kind="warn">Update your vault. It now opens only with your fingerprint or passkey, or your Vault Recovery Kit.</Note>
                   <Button label="Add a passkey for your vault" kind="ghost" busy={busy} onPress={() => { void migratePasskey(); }} />
-                  <Button label="Create Vault Recovery Kit" kind="ghost" busy={busy} onPress={() => { void createRecoveryKit(); }} />
+                  {kitOnServer === 'no' && !hasRecoverySlot(pendingRecord) && !migrateKit ? <Button label="Create Vault Recovery Kit" kind="ghost" busy={busy} onPress={() => { void createRecoveryKit(); }} /> : null}
                   {migrateKit ? (
                     <PrivateSecretBlock id="settings-migrate-kit">
                       <Note kind="warn">Save this Vault Recovery Kit offline now. VeriChar never holds a copy. It will not be shown again.</Note>
@@ -592,7 +610,7 @@ export function SettingsScreen({
                   <Button label="Share or save Vault Recovery Kit" onPress={() => { void Share.share({ title: 'VeriChar Vault Recovery Kit', message: kit.text }); }} />
                   <Button label="I saved my Vault Recovery Kit" kind="ghost" onPress={() => setKit(null)} />
                 </PrivateSecretBlock>
-              ) : !legacy ? <Button label="Create Vault Recovery Kit" busy={busy} onPress={() => { void createRecoveryKit(); }} /> : null}
+              ) : !legacy && kitOnServer === 'no' ? <Button label="Create Vault Recovery Kit" busy={busy} onPress={() => { void createRecoveryKit(); }} /> : null}
               <Button label="Lock" kind="ghost" onPress={() => { lockVault(); setKit(null); vaultChanged(); }} />
             </>
           )}

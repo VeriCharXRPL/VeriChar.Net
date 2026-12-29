@@ -1277,6 +1277,15 @@ function createAccountSecurityRoutes({
       if (record.keyVersion !== current.keyVersion + 1 || record.publicKeys.keyId === current.record.publicKeys.keyId) return err(response, 'rotation_requires_new_key', 409);
     } else if (current && (record.keyVersion !== current.keyVersion || canonicalize(record.publicKeys) !== canonicalize(current.record.publicKeys))) return err(response, 'use_rotate_for_new_key', 409);
     if (!current && record.vaultVersion !== 1) return err(response, 'vault_version_must_start_at_1', 409);
+    // A stored Vault Recovery Kit is never replaced or removed by an ordinary save. addRecoverySlot on the
+    // client drops the previous recovery slot, so a save that changes the stored recovery slot id is refused.
+    if (current) {
+      const storedRecovery = (current.record.slots || []).filter((slot) => slot && slot.kind === 'recovery').map((slot) => slot.id);
+      if (storedRecovery.length) {
+        const incomingRecovery = (record.slots || []).filter((slot) => slot && slot.kind === 'recovery').map((slot) => slot.id);
+        if (storedRecovery.some((id) => !incomingRecovery.includes(id))) return err(response, 'recovery_kit_exists', 409);
+      }
+    }
     const out = await store.putVault(ctx.account.id, record, { expectedVersion }, now());
     if (out.conflict) return err(response, out.conflict, 409, { currentVersion: out.currentVersion });
     return sendJson(response, current ? 200 : 201, { vaultVersion: out.vault.vaultVersion, keyVersion: out.vault.keyVersion, updatedAt: out.vault.updatedAt, keyId: record.publicKeys.keyId });
