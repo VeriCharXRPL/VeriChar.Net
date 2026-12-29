@@ -231,7 +231,7 @@ describe('Vault Security Upgrades: HttpOnly __Host- Cookie Session, CORS Credent
     assert.match(cookieStr, /Path=\//);
     assert.doesNotMatch(cookieStr, /Domain=/i, 'host-only cookie must not set Domain');
 
-    const cookiePair = cookieStr.split(';')[0];
+    let cookiePair = cookieStr.split(';')[0];
 
     // GET authenticates via HttpOnly cookie alone (no Authorization header)
     const secRes = await rawReq(port, 'GET', '/v1/account/security', {
@@ -262,20 +262,22 @@ describe('Vault Security Upgrades: HttpOnly __Host- Cookie Session, CORS Credent
     // State-changing cookie request WITH X-VeriChar-CSRF: 1 + allowed Origin succeeds
     delete process.env.VAULT_VERIFIER_PEPPER;
     const setPass = await rawReq(port, 'POST', '/v1/account/passcode', {
-      headers: { cookie: cookiePair, origin: 'https://verichar.net', 'x-verichar-csrf': '1' },
+      headers: { cookie: cookiePair, origin: 'https://verichar.net', 'x-verichar-csrf': '1', 'x-forwarded-proto': 'https' },
       body: { authVerifier, kdf },
     });
     assert.equal(setPass.status, 200);
+    if (setPass.headers['set-cookie'] && setPass.headers['set-cookie'][0]) cookiePair = setPass.headers['set-cookie'][0].split(';')[0];
     const acctBefore = await store.getAccountById(fin.body.account.id);
     assert.ok(acctBefore.passcodeVerifier.startsWith('scrypt$'));
 
     // Now enable VAULT_VERIFIER_PEPPER and verify transparent upgrade on /v1/account/passcode/verify
     process.env.VAULT_VERIFIER_PEPPER = PEPPER_A;
     const verifyRes = await rawReq(port, 'POST', '/v1/account/passcode/verify', {
-      headers: { cookie: cookiePair, origin: 'https://verichar.net', 'x-verichar-csrf': '1' },
+      headers: { cookie: cookiePair, origin: 'https://verichar.net', 'x-verichar-csrf': '1', 'x-forwarded-proto': 'https' },
       body: { authVerifier },
     });
     assert.equal(verifyRes.status, 200);
+    if (verifyRes.headers['set-cookie'] && verifyRes.headers['set-cookie'][0]) cookiePair = verifyRes.headers['set-cookie'][0].split(';')[0];
     const acctAfter = await store.getAccountById(fin.body.account.id);
     assert.ok(acctAfter.passcodeVerifier.startsWith('scrypt-peppered$v1$'), 'legacy verifier transparently upgraded to peppered hash');
 
@@ -468,7 +470,9 @@ describe('Browser isolation headers, cookie-write Origin/Referer requirement & w
     let cookie = (fin.headers['set-cookie'] || [])[0].split(';')[0];
     const kdf = Vault.newKdf();
     const { authVerifier } = await Vault.deriveSecrets(PASS, kdf);
-    assert.equal((await rawReq(port, 'POST', '/v1/account/passcode', { headers: { ...SITE, cookie }, body: { authVerifier, kdf } })).status, 200);
+    const sp = await rawReq(port, 'POST', '/v1/account/passcode', { headers: { ...SITE, cookie }, body: { authVerifier, kdf } });
+    assert.equal(sp.status, 200);
+    if (sp.headers['set-cookie'] && sp.headers['set-cookie'][0]) cookie = sp.headers['set-cookie'][0].split(';')[0];
 
     const reset = await rawReq(port, 'POST', '/v1/account/reset/contact', { headers: { ...SITE, cookie }, body: { confirm: 'ERASE' } });
     assert.equal(reset.status, 200, JSON.stringify(reset.body));

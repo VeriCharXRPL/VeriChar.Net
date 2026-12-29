@@ -105,6 +105,7 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const { authVerifier } = await Vault.deriveSecrets('correct horse 42', session.kdf);
     const r = await call('POST', '/v1/account/passcode/verify', { body: { authVerifier }, headers: { authorization: 'Bearer ' + session.token } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
+    if (r.body.sessionToken) session.token = r.body.sessionToken;
   };
 
   /** Account sessions last 30 minutes: sign in again with the wallet, passcode and a fresh TOTP step. */
@@ -116,8 +117,10 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const { authVerifier } = await Vault.deriveSecrets('correct horse 42', session.kdf);
     const p = await call('POST', '/v1/account/passcode/verify', { body: { authVerifier }, headers: { authorization: 'Bearer ' + s.token } });
     assert.equal(p.status, 200, JSON.stringify(p.body));
+    if (p.body.sessionToken) s.token = p.body.sessionToken;
     const t = await call('POST', '/v1/account/2fa/verify', { body: { method: 'totp', code: sec.totpCode(session.totpSecret, clock) }, headers: { authorization: 'Bearer ' + s.token } });
     assert.equal(t.status, 200, JSON.stringify(t.body));
+    if (t.body.sessionToken) s.token = t.body.sessionToken;
     return { ...session, token: s.token };
   }
   let lastLogin = 0;
