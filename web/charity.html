@@ -885,6 +885,14 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    </div>
    <div id="deliveriesMsg" aria-live="polite"></div>
    <div id="deliveriesList"></div>
+   <div class="card" id="charityRecords" style="margin-top:16px">
+    <div class="rowh"><div><h3>Received gifts &amp; deliveries</h3><p class="sub" style="margin:0">Your records of gifts received, deliveries, and releases.</p></div><button class="btn sm" type="button" id="recordsCsv">Download CSV</button></div>
+    <div id="recordsTotals"></div>
+    <div id="recordsList" aria-live="polite"></div>
+    <div class="btns" id="recordsPager" style="margin-top:8px"></div>
+    <p class="note" id="recordsNote" style="margin-top:8px"></p>
+    <div id="recordsMsg" aria-live="polite"></div>
+   </div>
   </section>
 
   <!-- VIEW 3: Incoming shipments / carrier notices -->
@@ -1906,10 +1914,55 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const r = await api('/v1/charity/deliveries', { auth: true });
     if (!r.ok) { deliveries = null; showMsg($('#deliveriesMsg'), 'err', errorText(r.body, r.status)); renderDeliveries(); return; }
     deliveries = r.body;
+    recordsState.stack = []; loadRecords(null);
     if (!deliveries.canDecide) showMsg($('#deliveriesMsg'), 'warn', deliveries.labels.emailSession);
     renderDeliveries();
   }
   $('#refreshDeliveries').addEventListener('click', loadDeliveries);
+
+  // Received gifts and deliveries records (GET /v1/charity/records). Pages are loaded one at a time;
+  // the CSV download always contains every record.
+  const recordsState = { cursor: null, stack: [], page: 0 };
+  const recDay = (v) => (v ? String(v).slice(0, 10) : null);
+  async function loadRecords(cursor) {
+    const box = $('#recordsList');
+    if (!session || !charity || !charity.canListNeeds) { box.innerHTML = ''; return; }
+    const r = await api('/v1/charity/records?limit=20' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), { auth: true });
+    if (!r.ok || !r.body || !Array.isArray(r.body.records)) { box.innerHTML = ''; return showMsg($('#recordsMsg'), 'err', errorText(r.body, r.status)); }
+    showMsg($('#recordsMsg'), '', '');
+    const b = r.body;
+    const t = b.totals || {};
+    $('#recordsTotals').innerHTML = '<p class="note">' + esc(t.gifts) + (t.gifts === 1 ? ' gift' : ' gifts') + ' · ' + esc(t.released) + ' released · ' + esc(t.returned) + ' returned to donors'
+      + (t.amountUsd != null ? ' · total ' + amtHtml(t.amountUsd, Number(t.releasedXrp)) : '') + '</p>';
+    box.innerHTML = b.records.length ? '<div class="shiplist">' + b.records.map((x) => '<article class="shipcard"><div class="rowh"><b>' + esc(x.need) + (x.quantity ? ' × ' + esc(x.quantity) : '') + '</b><span>' + (x.amountUsd ? amtHtml(x.amountUsd, x.amountXrp) : esc(x.amountXrp + ' XRP')) + '</span></div>'
+      + '<dl class="kv"><dt>Vendor</dt><dd>' + esc(x.vendor || '—') + '</dd><dt>Received</dt><dd>' + esc(recDay(x.receivedAt) || '—') + '</dd>'
+      + '<dt>Delivered</dt><dd>' + esc(recDay(x.deliveredAt) || 'Not yet') + '</dd><dt>Released</dt><dd>' + esc(recDay(x.releasedAt) || (x.returnedAt ? 'Returned ' + recDay(x.returnedAt) : 'Not yet')) + '</dd>'
+      + (x.closeTxHash ? '<dt>Close transaction</dt><dd class="mono">' + esc(shortHash(x.closeTxHash)) + '</dd>' : '') + '</dl></article>').join('') + '</div>'
+      : '<div class="empty"><b>No gifts received yet</b></div>';
+    $('#recordsNote').textContent = b.note || '';
+    const pager = $('#recordsPager');
+    pager.innerHTML = (recordsState.stack.length ? '<button class="btn sm" type="button" data-rec-prev>Previous</button>' : '')
+      + (b.nextCursor ? '<button class="btn sm" type="button" data-rec-next>Next</button>' : '')
+      + '<span class="note"> Page ' + (recordsState.stack.length + 1) + (b.hasMore ? '' : ' · last page') + '</span>';
+    const prev = pager.querySelector('[data-rec-prev]');
+    if (prev) prev.addEventListener('click', () => { const c = recordsState.stack.pop(); loadRecords(c || null); });
+    const next = pager.querySelector('[data-rec-next]');
+    if (next) next.addEventListener('click', () => { recordsState.stack.push(cursor || null); loadRecords(b.nextCursor); });
+  }
+  async function downloadRecordsCsv() {
+    if (!session) return;
+    const headers = { accept: 'text/csv', authorization: 'Bearer ' + session.token };
+    try {
+      const res = await fetch(API + '/v1/charity/records.csv', { headers, credentials: 'include' });
+      if (!res.ok) return showMsg($('#recordsMsg'), 'err', 'The CSV could not be downloaded. Try again.');
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'verichar-charity-records.csv';
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { showMsg($('#recordsMsg'), 'err', 'The CSV could not be downloaded. Try again.'); }
+  }
+  $('#recordsCsv').addEventListener('click', downloadRecordsCsv);
+  $('#refreshDeliveries').addEventListener('click', () => { recordsState.stack = []; loadRecords(null); });
 
   function giftFor(id) { const gifts = $('#deliveriesList').__gifts || []; return gifts[Number(id.slice(1))]; }
 

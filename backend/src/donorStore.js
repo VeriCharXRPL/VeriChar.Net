@@ -172,7 +172,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     },
     async listLinkedKitsForDestination(destination) {
       return [...requests.values()].filter((r) => r.destination === destination && r.status === 'linked' && r.conditionSource === 'donor_device' && !r.supersededByEscrowId)
-        .sort((a, b) => Date.parse(a.linkedAt) - Date.parse(b.linkedAt)).slice(0, 100).map(kitOf);
+        .sort((a, b) => Date.parse(a.linkedAt) - Date.parse(b.linkedAt)).map(kitOf);
     },
     async isEscrowSuperseded(escrowId) {
       if (!escrowId) return false;
@@ -249,6 +249,10 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     async listRequestsByAccount(account) {
       return [...requests.values()].filter((r) => r.donorAccount === account)
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 100).map(strip);
+    },
+    async listAllRequestsByAccount(account) {
+      return [...requests.values()].filter((r) => r.donorAccount === account)
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).map(strip);
     },
   };
 }
@@ -354,7 +358,7 @@ function createPgDonorStore({ pool } = {}) {
       const { rows } = await getPool().query(
         `SELECT * FROM donor_gift_requests WHERE destination = $1 AND status = 'linked' AND condition_source = 'donor_device'
            AND superseded_by_escrow_id IS NULL
-         ORDER BY linked_at ASC LIMIT 100`, [destination]
+         ORDER BY linked_at ASC, id`, [destination]
       );
       return rows.map(kitFromRow);
     },
@@ -493,6 +497,12 @@ function createPgDonorStore({ pool } = {}) {
     async listRequestsByAccount(account) {
       const { rows } = await getPool().query(
         'SELECT * FROM donor_gift_requests WHERE donor_account = $1 ORDER BY created_at DESC LIMIT 100', [account]
+      );
+      return rows.map(requestFromRow);
+    },
+    async listAllRequestsByAccount(account) {
+      const { rows } = await getPool().query(
+        'SELECT * FROM donor_gift_requests WHERE donor_account = $1 ORDER BY created_at DESC, id', [account]
       );
       return rows.map(requestFromRow);
     },

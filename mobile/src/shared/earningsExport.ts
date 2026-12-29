@@ -8,6 +8,11 @@ export const EARNINGS_DISCLAIMER =
   'Testnet bookkeeping export for your records. These are payments for goods and services, not charitable donations, and this is not a Form 1099-K. VeriChar fee: 0%. Network fees are separate.';
 export const EARNINGS_USD_NOTE =
   'USD amounts are the invoice totals entered for each need and are counted once per need.';
+export const VERIPRO_USD_NOTE = 'USD amounts are the amounts entered for each job and are counted once per job.';
+
+function usdNoteFor(report: EarningsReport): string {
+  return report.product === 'VeriPro' ? VERIPRO_USD_NOTE : EARNINGS_USD_NOTE;
+}
 
 export interface CompletedOrder {
   id: string;
@@ -190,7 +195,7 @@ export function earningsCsv(report: EarningsReport): string {
   if (report.missingUsdCount) lines.push(['Orders without a dollar amount', report.missingUsdCount]);
   if (report.undatedCount) lines.push(['Orders without a completion date', report.undatedCount]);
   lines.push(['Note', EARNINGS_DISCLAIMER]);
-  lines.push(['Note', EARNINGS_USD_NOTE]);
+  lines.push(['Note', usdNoteFor(report)]);
   return lines.map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
@@ -204,7 +209,7 @@ export function earningsSummary(report: EarningsReport): string {
   if (report.missingUsdCount) lines.push('Orders without a dollar amount (not included in the total): ' + report.missingUsdCount);
   if (report.undatedCount) lines.push('Orders without a completion date: ' + report.undatedCount + (report.year === null ? '' : ' (shown under All years)'));
   lines.push(EARNINGS_DISCLAIMER);
-  lines.push(EARNINGS_USD_NOTE);
+  lines.push(usdNoteFor(report));
   return lines.join('\n');
 }
 

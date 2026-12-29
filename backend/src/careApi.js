@@ -703,6 +703,40 @@ function createCareRoutes({
   }
 
   /** The clinician's own settlements: one row per funded care block. No voucher ids, codes or patient data. */
+  const records = require('./branchRecords');
+
+  /**
+   * GET /v1/clinician/payouts(.csv): the signed-in clinician's own settlements.
+   * ?format=csv (or the .csv path) downloads every settlement; ?year= keeps one UTC year.
+   */
+  async function handlePayouts(request, response, url) {
+    const forceCsv = url.pathname === '/v1/clinician/payouts.csv';
+    if (!forceCsv && url.searchParams.get('format') !== 'csv') return handlePayoutsGet(request, response);
+    let q;
+    try {
+      q = records.parseRecordsQuery(url.searchParams, { scope: 'clinician', forceCsv });
+    } catch (error) {
+      if (error instanceof records.EarningsError) return err(response, error.status, error.code, error.field ? { field: error.field } : {});
+      throw error;
+    }
+    const captured = { status: 0, body: null };
+    const sink = {
+      writeHead(status) { captured.status = status; },
+      setHeader() {},
+      get headersSent() { return captured.status !== 0; },
+      end(body) { captured.body = body; },
+    };
+    await handlePayoutsGet(request, sink);
+    if (captured.status !== 200) {
+      response.writeHead(captured.status || 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      response.end(captured.body || JSON.stringify({ error: 'care_unavailable' }));
+      return undefined;
+    }
+    const payouts = JSON.parse(captured.body);
+    return records.sendCsv(response, records.clinicianPayoutsCsv(payouts, { year: q.year }),
+      'vericare-clinician-payouts-' + (q.year === null ? 'all' : q.year) + '.csv');
+  }
+
   async function handlePayoutsGet(request, response) {
     const ctx = await clinicianSession(request, response);
     if (!ctx) return undefined;
@@ -1003,9 +1037,9 @@ function createCareRoutes({
         if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
         return await handleNpiVerify(request, response), true;
       }
-      if (path === '/v1/clinician/payouts') {
+      if (path === '/v1/clinician/payouts' || path === '/v1/clinician/payouts.csv') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
-        return await handlePayoutsGet(request, response), true;
+        return await handlePayouts(request, response, url), true;
       }
       if (path === '/v1/clinician/payout-preference') {
         if (request.method !== 'PATCH') return methodNotAllowed(response, 'PATCH'), true;

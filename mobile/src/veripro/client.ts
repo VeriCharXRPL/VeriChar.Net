@@ -24,6 +24,7 @@ const ALLOW: readonly (readonly [string, RegExp])[] = [
   ['GET', new RegExp('^/v1/veripro/members/' + U + '$', 'i')],
   ['POST', new RegExp('^/v1/veripro/members/' + U + '/verify-email$', 'i')],
   ['GET', /^\/v1\/veripro\/jobs$/],
+  ['GET', /^\/v1\/veripro\/earnings$/],
   ['POST', /^\/v1\/veripro\/jobs$/],
   ['GET', new RegExp('^/v1/veripro/jobs/' + U + '$', 'i')],
   ['POST', new RegExp('^/v1/veripro/jobs/' + U + '/accept$', 'i')],
@@ -63,6 +64,30 @@ export interface VeriProSession {
   expiresAt: string;
   address: string;
   authMethod: string;
+}
+
+export interface VeriProEarningsOrder {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  counterparty: string;
+  amountUsd: string | null;
+  amountXrp: string;
+  currency?: string;
+  status: string;
+  settledAt: string | null;
+  settleTxHash: string | null;
+}
+
+export interface VeriProEarningsPage {
+  network: string;
+  scope: string;
+  taxYear: number;
+  orders: VeriProEarningsOrder[];
+  totals: { count: number; amountUsdCents: number | null; amountXrp: string };
+  nextCursor: string | null;
+  hasMore: boolean;
+  undatedReleased?: number;
 }
 
 export interface ClientOptions {
@@ -132,6 +157,13 @@ export function createVeriProClient(opts: ClientOptions) {
     createJob: async (body: JobBody) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs', body, undefined, true)).json,
     acceptJob: async (needId: string) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs/' + needId + '/accept', {}, undefined, true)).json,
     withdrawJob: async (needId: string) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs/' + needId + '/withdraw', {}, undefined, true)).json,
+    earnings: async (q: { year: number; cursor?: string | null; limit?: number }): Promise<VeriProEarningsPage> => {
+      const query: Record<string, string> = { taxYear: String(q.year), limit: String(q.limit ?? 100) };
+      if (q.cursor) query.cursor = q.cursor;
+      const page = (await call<VeriProEarningsPage>('GET', '/v1/veripro/earnings', undefined, query, true)).json;
+      if (!page || page.scope !== 'veripro' || !Array.isArray(page.orders) || !page.totals) throw new ApiError(502, 'invalid_completed_orders');
+      return page;
+    },
     escrow: async (needId: string) => (await call<EscrowView>('GET', '/v1/veripro/jobs/' + needId + '/escrow')).json,
     submitProof: async (escrowId: string, p: { evidence: readonly EvidenceCommitment[]; deliveredAt: string; location: LocationBlock }) =>
       (await call<{ requestId: string; requestSecret: string; xaman: { signUrl: string } | null; expiresAt: string }>('POST', '/v1/deliveries/escrows/' + escrowId + '/proofs', { ...p, client: 'veripro-mobile' })).json,

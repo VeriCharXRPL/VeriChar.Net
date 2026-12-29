@@ -30,3 +30,21 @@ jobs:
       - run: npm test
         env:
           RUN_LIVE_TESTNET: '1'
+
+  mobile-config:
+    name: mobile Expo config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - name: Resolve the full Expo configuration
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/expoConfig.test.ts
