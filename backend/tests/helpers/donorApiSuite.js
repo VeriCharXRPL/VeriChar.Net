@@ -1072,7 +1072,7 @@ describe(`donor API (${label})`, { skip }, () => {
 
   it('release-key resume cookie stays while pending and clears on each terminal outcome', async () => {
     walletToken = await newWalletSession();
-    const device = await kitLib.generateDeviceKeyPair();
+    const device = await kitLib.generateHybridPartyKeyPair(); // new release keys are hybrid on Testnet too
     const send = async (url, body, cookie, csrf = true) => {
       const headers = { 'content-type': 'application/json' };
       if (cookie) headers.cookie = cookie;
@@ -1084,7 +1084,7 @@ describe(`donor API (${label})`, { skip }, () => {
     for (const outcome of ['declined', 'expired', 'wrong_wallet', 'invalid', 'stale', 'success']) {
       const need = await publishNeed({}, { keys: false });
       const start = await send('/v1/custody/needs/' + need.id + '/release-keys',
-        { role: 'vendor', publicKeyJwk: device.publicKeyJwk, keyProtection: 'zk_vault', via: 'xaman' });
+        { role: 'vendor', publicKeyJwk: device.publicKeyJwk, mlKemPublicKey: device.mlKemPublicKey, keyProtection: 'zk_vault', via: 'xaman' });
       assert.equal(start.status, 201, JSON.stringify(start.body));
       const set = start.cookies.find((c) => c.startsWith('vc_xaman_release_key='));
       assert.ok(set, JSON.stringify(start.cookies));
@@ -1120,6 +1120,78 @@ describe(`donor API (${label})`, { skip }, () => {
         assert.equal(clearsCookie(r), true, outcome + ': replay clears');
       }
     }
+  });
+
+  it('two gifts open in one browser resume independently from the donor gift cookie', async () => {
+    clock += 61 * 1000;
+    walletToken = await newWalletSession();
+    const raw = async (method, url, { body, cookie, csrf = false } = {}) => {
+      const headers = {};
+      if (body !== undefined) headers['content-type'] = 'application/json';
+      if (cookie) headers.cookie = cookie;
+      if (csrf) { headers['x-verichar-csrf'] = '1'; headers.origin = 'https://verichar.net'; }
+      const res = await fetch(base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
+      return { status: res.status, body: await res.json(), cookies: res.headers.getSetCookie() };
+    };
+    // Browser jar for the donor gift cookie.
+    const jar = { value: null };
+    const apply = (r) => {
+      for (const c of r.cookies.filter((x) => x.startsWith('vc_xaman_gift='))) {
+        jar.value = /Max-Age=0(;|$)/.test(c) ? null : c.split(';')[0];
+      }
+      return r;
+    };
+    const start = async (need) => {
+      clock += 61 * 1000;
+      const kit = await kitFor(need);
+      const r = apply(await raw('POST', '/v1/donor/needs/' + need.id + '/gifts', {
+        body: { method: 'xaman', account: donor.classicAddress, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, condition: kit.condition },
+        cookie: jar.value,
+      }));
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      return { id: r.body.gift.id, payload: xaman.last().uuid };
+    };
+    const finish = (g) => raw('POST', '/v1/donor/gifts/' + g.id + '/finish', { body: {}, cookie: jar.value, csrf: true });
+    const listed = async (g) => {
+      const r = await raw('GET', '/v1/donor/gifts?account=' + donor.classicAddress, { cookie: jar.value, csrf: true });
+      return r.body.pending.some((p) => p.id === g.id);
+    };
+
+    const needA = await publishNeed();
+    const needB = await publishNeed({ item: 'Blankets' });
+    const a = await start(needA);
+    const b = await start(needB);
+    assert.equal(jar.value.split('~').length, 2, 'starting the second gift keeps the first gift proof');
+    assert.equal(await listed(a), true, 'first gift still resumes after the second started');
+    assert.equal(await listed(b), true);
+    const noCsrf = await raw('GET', '/v1/donor/gifts?account=' + donor.classicAddress, { cookie: jar.value });
+    assert.ok(!JSON.stringify(noCsrf.body.pending).includes(a.id) && !JSON.stringify(noCsrf.body.pending).includes(b.id), 'CSRF header still required');
+
+    // Both are still waiting for a signature: pending answers, and both proofs stay.
+    for (const g of [a, b, a]) {
+      const r = apply(await finish(g));
+      assert.deepEqual([r.status, r.body.state], [202, 'waiting_for_signature'], JSON.stringify(r.body));
+    }
+    assert.equal(jar.value.split('~').length, 2);
+
+    // The second gift is declined: only its proof is removed, and the first gift still resumes.
+    xaman.reject(b.payload);
+    let r = apply(await finish(b));
+    assert.deepEqual([r.status, r.body.state], [202, 'declined'], JSON.stringify(r.body));
+    assert.ok(jar.value && !jar.value.includes(b.id), 'declined gift proof removed');
+    assert.ok(jar.value.includes(a.id), 'first gift proof kept');
+    r = apply(await finish(a));
+    assert.deepEqual([r.status, r.body.state], [202, 'waiting_for_signature'], JSON.stringify(r.body));
+    // Asking again about the ended gift is a clean answer, not a loop, and leaves the first gift alone.
+    r = apply(await finish(b));
+    assert.ok([202, 404, 409, 410].includes(r.status), JSON.stringify(r.body));
+    assert.ok(jar.value && jar.value.includes(a.id));
+
+    // The first gift is declined too: now the cookie is cleared.
+    xaman.reject(a.payload);
+    r = apply(await finish(a));
+    assert.deepEqual([r.status, r.body.state], [202, 'declined'], JSON.stringify(r.body));
+    assert.equal(jar.value, null, 'last gift ending clears the cookie');
   });
 
   it('answers only the methods each route supports', async () => {
