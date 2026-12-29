@@ -69,3 +69,24 @@ test('an expired local record is cleared without calling the server', async () =
   await h.s.start({ ...h.rec, expiresAt: new Date(Date.now() - 1000).toISOString() }, SIGN);
   assert.equal((await h.s.resolvePending('appstate')).state, 'expired'); assert.equal(h.finishes, 0); assert.equal(h.stored, null);
 });
+
+test('a signed request that first looks declined is finished on retry, and a session 401 is not called cancelled', async () => {
+  let n = 0;
+  const h = harness(async () => {
+    n++;
+    if (n === 1) throw new ApiError(409, 'signature_declined');
+    return { pending: false, linked: true };
+  });
+  await h.s.start(h.rec, SIGN);
+  const o = await h.s.resolvePending('appstate');
+  assert.equal(o.state, 'done');
+  assert.equal(h.stored, null);
+  assert.ok(h.finishes >= 2);
+
+  const s401 = harness(async () => { throw new ApiError(401, 'account_session_required'); });
+  await s401.s.start(s401.rec, SIGN);
+  const bad = await s401.s.resolvePending('appstate');
+  assert.equal(bad.state, 'error');
+  assert.equal(bad.state === 'error' ? bad.code : '', 'account_session_required');
+  assert.equal(s401.stored?.requestId, UUID_A);
+});

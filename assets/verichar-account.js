@@ -712,6 +712,7 @@
     let p = null;
     try { p = JSON.parse(localStorage.getItem(PENDING_XAMAN_KEY) || 'null'); } catch (e) { p = null; }
     const until = p ? Math.min(Date.parse(p.expiresAt), Number(p.savedAt) + PENDING_XAMAN_MAX_MS) : NaN;
+    if (p && p.kind && !XAMAN_KINDS.includes(p.kind)) return null; // another portal's pending request
     if (!p || !XAMAN_KINDS.includes(p.kind) || !UUID_RE.test(String(p.challengeId || '')) || !(until > Date.now())) {
       try { localStorage.removeItem(PENDING_XAMAN_KEY); } catch (e) { /* storage unavailable */ }
       return null;
@@ -723,8 +724,11 @@
   }
   function forgetXaman(kind) {
     try {
-      if (!kind) { localStorage.removeItem(PENDING_XAMAN_KEY); return; }
       const p = JSON.parse(localStorage.getItem(PENDING_XAMAN_KEY) || 'null');
+      if (!kind) {
+        if (!p || XAMAN_KINDS.includes(p.kind)) localStorage.removeItem(PENDING_XAMAN_KEY);
+        return;
+      }
       if (!p || p.kind === kind) localStorage.removeItem(PENDING_XAMAN_KEY);
     } catch (e) { /* storage unavailable */ }
   }

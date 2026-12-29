@@ -1934,7 +1934,7 @@ details.vc-flat > summary{display:none}
     const p = readSign();
     const say = (k, t) => showMsg($('#signMsg') || $('#findMsg'), k, t);
     if (!p) return say('err', ERRORS.signature_request_expired);
-    const body = { requestSecret: p.requestSecret };
+    const body = p.requestSecret ? { requestSecret: p.requestSecret } : {};
     if (manual) {
       let sig = null;
       try { sig = JSON.parse($('#manualSig').value); } catch (e) { sig = null; }
@@ -2386,7 +2386,13 @@ details.vc-flat > summary{display:none}
       if (keyBack) { history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase() + location.hash); const k = readKeySign(); if (k && k.requestId === keyBack) finishKey(k, { attempts: 4 }); }
       if (!returned) return;
       history.replaceState(null, '', location.pathname + '?need=' + startNeed.toLowerCase() + location.hash);
-      const p = readSign();
+      let p = readSign();
+      // A new tab does not have this tab's sessionStorage. The return URL names the
+      // request, and the HttpOnly cookie set when signing started lets the API finish it.
+      if ((!p || p.requestId !== returned) && UUID_RE.test(returned)) {
+        p = { needId: startNeed.toLowerCase(), requestId: returned.toLowerCase(), expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString() };
+        try { sessionStorage.setItem(SIGN_KEY, JSON.stringify(p)); } catch (e) { /* ignore */ }
+      }
       if (p && p.requestId === returned) { showSign(p); finish(false, { auto: true, attempts: 4 }); } else showMsg($('#findMsg'), 'warn', 'Please open this page in the same browser where you started signing, or send the proof again.');
     });
   }

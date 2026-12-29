@@ -535,6 +535,8 @@ function createAccountSecurityRoutes({
         try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { err(response, 'xaman_unavailable', 503); return false; }
         const result = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
         if (result.state === 'pending') { sendJson(response, 202, { state: 'waiting_for_signature' }); return false; }
+        if (result.state === 'expired') { err(response, 'challenge_expired', 410); return false; }
+        if (result.state === 'invalid') { err(response, 'signin_statement_invalid', 400, { reason: result.reason }); return false; }
         if (result.state !== 'signed') { err(response, 'signature_declined', 409); return false; }
         const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
         if (!blob.valid) { err(response, 'signin_statement_invalid', 400, { reason: blob.reason }); return false; }
@@ -554,6 +556,8 @@ function createAccountSecurityRoutes({
       try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { err(response, 'xaman_unavailable', 503); return false; }
       const result = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
       if (result.state === 'pending') { sendJson(response, 202, { state: 'waiting_for_signature' }); return false; }
+      if (result.state === 'expired') { err(response, 'challenge_expired', 410); return false; }
+      if (result.state === 'invalid') { err(response, 'signin_statement_invalid', 400, { reason: result.reason }); return false; }
       if (result.state !== 'signed') { err(response, 'signature_declined', 409); return false; }
       const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address });
       if (!blob.valid) { err(response, 'signin_statement_invalid', 400, { reason: blob.reason }); return false; }
