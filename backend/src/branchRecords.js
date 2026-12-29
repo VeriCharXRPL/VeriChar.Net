@@ -423,7 +423,7 @@ function charityRecordsCsv(report) {
 
 // ---------------------------------------------------------------- Donor
 
-/** Every gift funded by one donor address, all statuses. Public ledger facts only. */
+/** Every gift funded by one donor address, all statuses. Public ledger facts only. The route checks that the address belongs to the signed-in donor. */
 async function donorGiftRecords({ portalStore, deliveryStore, resolveCharity, account, query, network = 'testnet', nowMs = Date.now() }) {
   const listOwned = deliveryStore.listAllEscrowsByOwner || deliveryStore.listEscrowsByOwner;
   const escrows = (await listOwned.call(deliveryStore, account)).filter((e) => e.owner === account);

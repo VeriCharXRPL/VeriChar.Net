@@ -142,3 +142,15 @@ test('client: VeriPro variant sends client veripro-mobile on account sign-in and
   assert.equal(body(base.calls[0]!).client, 'mobile');
   assert.equal(body(base.calls[1]!).client, 'mobile');
 });
+
+test('client: donor gift records send the signed-in account session', async () => {
+  const d = make('donor');
+  await d.client.donorGiftRecords(ADDR);
+  assert.equal(d.calls[0]!.init.headers.authorization, 'Bearer ' + TOKEN);
+  assert.equal(authFor('GET', '/v1/donor/gifts/records.csv'), 'account');
+  await d.client.donorGifts(ADDR);
+  assert.equal(d.calls[1]!.init.headers.authorization, undefined);
+  const none = make('donor', {}, { account: null });
+  await assert.rejects(() => none.client.donorGiftRecords(ADDR), (e: unknown) => e instanceof ApiError && e.status === 401);
+  assert.equal(none.calls.length, 0);
+});

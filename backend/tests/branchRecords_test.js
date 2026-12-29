@@ -180,25 +180,99 @@ function suite(label, postgres = false, skip = false) {
       const a = await f.addEscrow(app, { usd: 25000 });
       const b = await f.addEscrow(app, { status: 'refunded', usd: 3000 });
       const donor = f.donor.classicAddress;
-      assert.equal((await f.call('GET', '/v1/donor/gifts/records?account=nope')).status, 400);
-      const r = await f.call('GET', '/v1/donor/gifts/records?account=' + donor + '&limit=1');
+      const own = await f.account('donor', donor, { secondFactorOk: false });
+      const auth = { bearer: own.token };
+      assert.equal((await f.call('GET', '/v1/donor/gifts/records?account=nope', auth)).status, 400);
+      const r = await f.call('GET', '/v1/donor/gifts/records?account=' + donor + '&limit=1', auth);
       assert.equal(r.status, 200, r.text);
       assert.equal(r.body.records.length, 1);
       assert.equal(r.body.hasMore, true);
       assert.equal(r.body.totals.gifts, 2);
-      const p2 = await f.call('GET', '/v1/donor/gifts/records?account=' + donor + '&limit=1&cursor=' + encodeURIComponent(r.body.nextCursor));
+      const p2 = await f.call('GET', '/v1/donor/gifts/records?account=' + donor + '&limit=1&cursor=' + encodeURIComponent(r.body.nextCursor), auth);
       assert.equal(p2.body.records.length, 1);
       assert.equal(p2.body.hasMore, false);
       assert.deepEqual([r.body.records[0].id, p2.body.records[0].id].sort(), [a.id, b.id].sort());
-      const stranger = await f.call('GET', '/v1/donor/gifts/records?account=' + xrpl.Wallet.generate().classicAddress);
-      assert.equal(stranger.body.records.length, 0);
-      const csv = await f.call('GET', '/v1/donor/gifts/records.csv?account=' + donor);
+      const stranger = await f.call('GET', '/v1/donor/gifts/records?account=' + xrpl.Wallet.generate().classicAddress, auth);
+      assert.equal(stranger.status, 403);
+      const csv = await f.call('GET', '/v1/donor/gifts/records.csv?account=' + donor, auth);
       assert.equal(csv.status, 200, csv.text);
       assert.equal(parseCsv(csv.text).filter((x) => [a.id, b.id].includes(x[2])).length, 2);
       assert.ok(csv.text.includes(records.DONOR_NOTE));
       const mine = await f.call('GET', '/v1/donor/gifts?account=' + donor);
       assert.equal(mine.status, 200);
       assert.equal(mine.body.gifts.length, 2);
+    });
+
+    it('donor gift records: only the signed-in donor can read or export their linked wallet', async (t) => {
+      const f = await fixture(t, { postgres });
+      const app = await f.addCharity();
+      const first = await f.addEscrow(app, { usd: 25000 });
+      await f.addEscrow(app, { status: 'funded', usd: 3000 });
+      const donor = f.donor.classicAddress;
+      const otherAddress = xrpl.Wallet.generate().classicAddress;
+      const own = await f.account('donor', donor, { secondFactorOk: false });
+      const other = await f.account('donor', otherAddress, { secondFactorOk: false });
+      const unlinked = await f.account('donor', null, { secondFactorOk: false });
+      const partial = await f.account('donor', donor, { passcodeOk: false, secondFactorOk: false });
+      const expired = await f.account('donor', donor, { secondFactorOk: false, expiresIn: -1000 });
+      const revoked = await f.account('donor', donor, { secondFactorOk: false });
+      await f.accounts.revokeSession(revoked.hash, f.clock);
+      const charity = await f.account('charity', donor);
+      const vendor = await f.account('vendor', donor);
+
+      const page = await f.call('GET', '/v1/donor/gifts/records?account=' + donor + '&limit=1', { bearer: own.token });
+      assert.equal(page.status, 200, page.text);
+      assert.equal(page.body.hasMore, true);
+
+      for (const suffix of ['', '.csv']) {
+        const path = '/v1/donor/gifts/records' + suffix;
+        const denied = async (url, options, status, error) => {
+          const r = await f.call('GET', url, options);
+          assert.equal(r.status, status, url + ' ' + r.text);
+          assert.equal(r.body.error, error);
+          assert.equal(r.text.includes(first.id), false);
+          assert.equal(r.headers.get('x-verichar-export-hash'), null);
+        };
+        await denied(path + '?account=' + donor, {}, 401, 'account_session_required');
+        await denied(path + '?account=' + donor, { bearer: 'vcas_' + '0'.repeat(64) }, 401, 'account_session_required');
+        await denied(path + '?account=' + donor, { bearer: expired.token }, 401, 'account_session_required');
+        await denied(path + '?account=' + donor, { bearer: revoked.token }, 401, 'account_session_required');
+        await denied(path + '?account=' + donor, { bearer: partial.token }, 403, 'passcode_verification_required');
+        await denied(path + '?account=' + donor, { bearer: other.token }, 403, 'account_mismatch');
+        await denied(path + '?account=' + otherAddress, { bearer: own.token }, 403, 'account_mismatch');
+        await denied(path + '?account=' + donor, { bearer: unlinked.token }, 403, 'wallet_link_required');
+        await denied(path + '?account=' + donor, { bearer: charity.token }, 403, 'account_mismatch');
+        await denied(path + '?account=' + donor, { bearer: vendor.token }, 403, 'account_mismatch');
+        await denied(path + '?account=' + otherAddress + '&account=' + donor, { bearer: own.token }, 400, 'duplicate_query_parameter');
+
+        const cookie = await f.call('GET', path + '?account=' + donor, { headers: { cookie: '__Host-vc_account_session=' + own.token } });
+        assert.equal(cookie.status, 200, cookie.text);
+        assert.ok(cookie.text.includes(first.id));
+        assert.equal(cookie.headers.get('cache-control'), 'no-store');
+
+        const derived = await f.call('GET', path, { bearer: other.token });
+        assert.equal(derived.status, 200, derived.text);
+        assert.equal(derived.text.includes(first.id), false);
+        if (!suffix) {
+          assert.deepEqual(derived.body.records, []);
+          await denied('/v1/donor/gifts/records?cursor=' + encodeURIComponent(page.body.nextCursor), { bearer: expired.token }, 401, 'account_session_required');
+          const otherPage = await f.call('GET', '/v1/donor/gifts/records?cursor=' + encodeURIComponent(page.body.nextCursor), { bearer: other.token });
+          assert.equal(otherPage.status, 200, otherPage.text);
+          assert.deepEqual(otherPage.body.records, []);
+        }
+      }
+
+      const formatCsv = await f.call('GET', '/v1/donor/gifts/records?account=' + donor + '&format=csv');
+      assert.equal(formatCsv.status, 401);
+      await f.accounts.updateAccount(own.id, { totpEnabledAt: new Date(f.clock).toISOString() }, f.clock);
+      for (const suffix of ['', '.csv']) {
+        const path = '/v1/donor/gifts/records' + suffix + '?account=' + donor;
+        const r = await f.call('GET', path, { bearer: own.token });
+        assert.equal(r.status, 403, r.text);
+        assert.equal(r.body.error, 'second_factor_required');
+      }
+      const verified = await f.account('donor', donor, { secondFactorOk: true });
+      assert.equal((await f.call('GET', '/v1/donor/gifts/records.csv?account=' + donor, { bearer: verified.token })).status, 200);
     });
 
     it('vendor release queue returns every linked gift and the escrow closedAt', async (t) => {

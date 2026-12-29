@@ -513,10 +513,23 @@ function createDonorRoutes({
     return donorStore.listRequestsByAccount(account);
   }
 
-  /** GET /v1/donor/gifts/records(.csv): bookkeeping records of the gifts funded by one address. */
-  async function handleGiftRecords(response, url) {
-    const account = url.searchParams.get('account');
-    if (typeof account !== 'string' || !xrpl.isValidClassicAddress(account)) return sendJson(response, 400, { error: 'invalid_account' });
+  /** GET /v1/donor/gifts/records(.csv): bookkeeping records of the signed-in donor's linked wallet only. */
+  async function handleGiftRecords(request, response, url) {
+    if (!accountGate || typeof accountGate.requireDonorRecordsSession !== 'function') {
+      return sendJson(response, 401, { error: 'account_session_required' });
+    }
+    const ctx = await accountGate.requireDonorRecordsSession(request, response);
+    if (!ctx) return undefined;
+    if (ctx.account.role !== 'donor') return sendJson(response, 403, { error: 'account_mismatch' });
+    const linked = ctx.account.address;
+    if (typeof linked !== 'string' || !xrpl.isValidClassicAddress(linked)) return sendJson(response, 403, { error: 'wallet_link_required' });
+    const requested = url.searchParams.getAll('account');
+    if (requested.length > 1) return sendJson(response, 400, { error: 'duplicate_query_parameter', field: 'account' });
+    if (requested.length === 1) {
+      if (!xrpl.isValidClassicAddress(requested[0])) return sendJson(response, 400, { error: 'invalid_account' });
+      if (requested[0] !== linked) return sendJson(response, 403, { error: 'account_mismatch' });
+    }
+    const account = linked;
     try {
       const params = new URLSearchParams(url.searchParams);
       params.delete('account');
@@ -1204,7 +1217,7 @@ function createDonorRoutes({
       }
       if (path === '/v1/donor/gifts/records' || path === '/v1/donor/gifts/records.csv') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
-        return await handleGiftRecords(response, url), true;
+        return await handleGiftRecords(request, response, url), true;
       }
       for (const [re, handler] of [[ROUTES.start, handleStart], [ROUTES.finish, handleFinish], [ROUTES.refundXaman, handleRefundXaman], [ROUTES.rollover, handleRollover]]) {
         const m = re.exec(path);

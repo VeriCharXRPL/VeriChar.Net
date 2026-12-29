@@ -956,8 +956,23 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   $('#mineCsv').addEventListener('click', async () => {
     if (!mineCsvAccount) return;
     try {
-      const res = await fetch(API + '/v1/donor/gifts/records.csv?account=' + encodeURIComponent(mineCsvAccount), { headers: { accept: 'text/csv' } });
-      if (!res.ok) return showMsg($('#mineMsg'), 'err', 'The CSV could not be downloaded. Try again.');
+      const res = await fetch(API + '/v1/donor/gifts/records.csv?account=' + encodeURIComponent(mineCsvAccount), { headers: { accept: 'text/csv' }, credentials: 'include', cache: 'no-store' });
+      if (!res.ok) {
+        const el = $('#mineMsg');
+        showMsg(el, 'err', 'The CSV could not be downloaded. Try again.');
+        if (res.status === 401 || res.status === 403) {
+          const actions = document.createElement('div');
+          actions.className = 'btns';
+          actions.style.marginTop = '10px';
+          const link = document.createElement('a');
+          link.className = 'btn';
+          link.href = '/account?returnPortal=donate';
+          link.textContent = 'Account & Privacy Settings';
+          actions.append(link);
+          el.append(actions);
+        }
+        return undefined;
+      }
       const blob = await res.blob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = 'verichar-donor-gifts.csv';

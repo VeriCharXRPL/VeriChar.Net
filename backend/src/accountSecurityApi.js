@@ -1453,6 +1453,8 @@ function createAccountSecurityRoutes({
   handleAccount.consumeStepUp = consumeStepUp;
   handleAccount.requireSession = requireSession;
   handleAccount.requireRoleSession = requireRoleSession;
+  // Donor bookkeeping records: same donor sign-in rules as wallet linking (2-step only when enabled).
+  handleAccount.requireDonorRecordsSession = requireLinkSession;
   // Explicit vcas_ token only (charity portal bridge); never reads cookies.
   handleAccount.loadAccountSession = async (token) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return null;

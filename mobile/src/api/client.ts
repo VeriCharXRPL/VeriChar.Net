@@ -65,6 +65,7 @@ export function authFor(method: string, path: string): Auth {
   if (path.startsWith('/v1/account/') || path.startsWith('/v1/mobile/')) return 'account';
   if (/^\/v1\/charity\/deliveries\/[^/]+\/decision$/.test(path) || /^\/v1\/charity\/deliveries\/signatures\//.test(path) || /\/charity-half$/.test(path)) return 'portal+account';
   if (path.startsWith('/v1/charity/')) return 'portal';
+  if (method === 'GET' && (path === '/v1/donor/gifts/records' || path === '/v1/donor/gifts/records.csv')) return 'account';
   if (path.startsWith('/v1/vendor/')) return 'account-session';
   // Vendor proof start: the API spends one fresh step-up per proof (single use), from the vendor's
   // account session in X-VeriChar-Account-Session. The Xaman signature finish stays public.
