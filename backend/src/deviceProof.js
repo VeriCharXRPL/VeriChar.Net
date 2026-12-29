@@ -53,8 +53,9 @@ function jwkThumbprint(jwk) {
   return createHash('sha256').update(json, 'utf8').digest('base64url');
 }
 
-function accessTokenHash(token) {
-  return createHash('sha256').update(String(token), 'utf8').digest('base64url');
+function accessTokenHashFromHex(tokenSha256Hex) {
+  if (typeof tokenSha256Hex !== 'string' || !/^[0-9a-f]{64}$/i.test(tokenSha256Hex)) return null;
+  return Buffer.from(tokenSha256Hex, 'hex').toString('base64url');
 }
 
 function normalizeProofPath(rawUrl) {
@@ -77,7 +78,7 @@ function constantTimeEqualStr(a, b) {
  * Cryptographically verifies a compact DPoP-style proof header.
  * Replay protection (consuming (jkt, jti)) is enforced by the caller via the store.
  */
-function verifyDeviceProof(proofHeader, { method, url, accessToken = null, expectedJkt = null, nowMs = Date.now() }) {
+function verifyDeviceProof(proofHeader, { method, url, accessTokenSha256Hex = null, expectedJkt = null, nowMs = Date.now() }) {
   if (typeof proofHeader !== 'string' || proofHeader.length === 0 || proofHeader.length > 2048) {
     return { ok: false, reason: 'proof_malformed' };
   }
@@ -116,9 +117,9 @@ function verifyDeviceProof(proofHeader, { method, url, accessToken = null, expec
     return { ok: false, reason: 'proof_expired' };
   }
 
-  if (accessToken) {
-    const expectedAth = accessTokenHash(accessToken);
-    if (!constantTimeEqualStr(payload.ath, expectedAth)) {
+  if (accessTokenSha256Hex) {
+    const expectedAth = accessTokenHashFromHex(accessTokenSha256Hex);
+    if (!expectedAth || !constantTimeEqualStr(payload.ath, expectedAth)) {
       return { ok: false, reason: 'proof_ath_mismatch' };
     }
   } else if (payload.ath !== undefined) {
@@ -155,7 +156,7 @@ module.exports = {
   DPOP_NONCE_TTL_MS,
   canonicalPublicJwk,
   jwkThumbprint,
-  accessTokenHash,
+  accessTokenHashFromHex,
   normalizeProofPath,
   verifyDeviceProof,
 };

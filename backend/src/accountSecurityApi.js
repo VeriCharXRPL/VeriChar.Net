@@ -190,14 +190,14 @@ function createAccountSecurityRoutes({
   const verifiedRequestProofs = new WeakMap();
   const originalRequestOf = (req) => (req && req._vericharOriginalRequest) || req;
 
-  async function verifyRequestDeviceProof(request, { accessToken = null, expectedJkt = null, required = false } = {}) {
+  async function verifyRequestDeviceProof(request, { accessTokenSha256Hex = null, expectedJkt = null, required = false } = {}) {
     const raw = request && request.headers && request.headers[DPOP_HEADER];
     if (!raw || typeof raw !== 'string') {
       return required ? { ok: false, error: 'device_proof_required', status: 401 } : { ok: true, present: false, proof: null };
     }
     const keyReq = originalRequestOf(request);
     const cached = keyReq && typeof keyReq === 'object' ? verifiedRequestProofs.get(keyReq) : null;
-    if (cached && cached.raw === raw && (!accessToken || cached.accessToken === accessToken)) {
+    if (cached && cached.raw === raw && (!accessTokenSha256Hex || cached.accessTokenSha256Hex === accessTokenSha256Hex)) {
       if (expectedJkt && cached.proof.jkt !== expectedJkt) {
         return { ok: false, error: 'device_proof_invalid', reason: 'device_key_mismatch', status: 401 };
       }
@@ -207,7 +207,7 @@ function createAccountSecurityRoutes({
     const v = verifyDeviceProof(raw, {
       method: request.method,
       url: request.url,
-      accessToken,
+      accessTokenSha256Hex,
       expectedJkt,
       nowMs,
     });
@@ -215,7 +215,7 @@ function createAccountSecurityRoutes({
     const fresh = await store.consumeDeviceProofNonce(v.jkt, v.jti, nowMs + DPOP_NONCE_TTL_MS, nowMs);
     if (!fresh) return { ok: false, error: 'device_proof_replayed', status: 401 };
     if (keyReq && typeof keyReq === 'object') {
-      verifiedRequestProofs.set(keyReq, { raw, accessToken: accessToken || null, proof: v });
+      verifiedRequestProofs.set(keyReq, { raw, accessTokenSha256Hex: accessTokenSha256Hex || null, proof: v });
     }
     return { ok: true, present: true, proof: v };
   }
@@ -423,7 +423,7 @@ function createAccountSecurityRoutes({
     let deviceProof = null;
     if (s.deviceJkt) {
       if (viaCookie || !request) return { authError: { error: 'device_proof_required', status: 401 } };
-      const dp = await verifyRequestDeviceProof(request, { accessToken: token, expectedJkt: s.deviceJkt, required: true });
+      const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: tokenHash, expectedJkt: s.deviceJkt, required: true });
       if (!dp.ok) return { authError: dp };
       deviceProof = dp.proof;
     }
@@ -443,7 +443,7 @@ function createAccountSecurityRoutes({
       await store.touchSession(tokenHash, { lastSeenAt: nowMs }, nowMs);
       s.lastSeenAt = new Date(nowMs).toISOString();
     }
-    const ctx = { session: s, account, tokenHash, token, viaCookie, deviceProof };
+    const ctx = { session: s, account, tokenHash, viaCookie, deviceProof };
     // Full email-first charity / vendor sessions with no wallet: bind the wallet on the verified
     // application, so this very request already sees it. Never throws; leaves the account unlinked.
     if (account.address == null && (account.role === 'charity' || account.role === 'vendor')) {
@@ -716,7 +716,7 @@ function createAccountSecurityRoutes({
         deviceJkt = cached.proof.jkt;
         devicePublicJwk = cached.proof.jwk;
       } else {
-        const dp = await verifyRequestDeviceProof(request, { accessToken: null, required: true });
+        const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: null, required: true });
         if (!dp.ok) throw new sec.AccountSecurityError(dp.error, dp.status || 401);
         deviceJkt = dp.proof.jkt;
         devicePublicJwk = dp.proof.jwk;
@@ -756,7 +756,7 @@ function createAccountSecurityRoutes({
     let proof = deviceProof || ctx.deviceProof || null;
     if (!proof && request && request.headers && request.headers[DPOP_HEADER] && !ctx.viaCookie) {
       const dp = await verifyRequestDeviceProof(request, {
-        accessToken: ctx.token || null,
+        accessTokenSha256Hex: ctx.tokenHash || null,
         expectedJkt: ctx.session.deviceJkt || null,
         required: true,
       });
@@ -811,7 +811,6 @@ function createAccountSecurityRoutes({
     const expiresAt = new Date(expMs).toISOString();
     const absoluteExpiresAt = absMs != null ? new Date(absMs).toISOString() : null;
     ctx.tokenHash = tokenHash;
-    ctx.token = token;
     ctx.deviceProof = proof;
     ctx.session = {
       ...ctx.session,
@@ -1647,7 +1646,7 @@ function createAccountSecurityRoutes({
       const ctx = await requireSession(q, r); if (!ctx) return;
       let rotated = {};
       if (!ctx.session.remembered && !ctx.viaCookie && !ctx.session.webOrigin && q.headers && q.headers[DPOP_HEADER]) {
-        const dp = await verifyRequestDeviceProof(q, { accessToken: ctx.token, expectedJkt: ctx.session.deviceJkt || null, required: true });
+        const dp = await verifyRequestDeviceProof(q, { accessTokenSha256Hex: ctx.tokenHash, expectedJkt: ctx.session.deviceJkt || null, required: true });
         if (!dp.ok) return err(r, dp.error, dp.status || 401, dp.reason ? { reason: dp.reason } : {});
         if (canRememberDeviceBound(ctx, ctx.session, dp.proof)) {
           rotated = await rotateSession(ctx, {}, now(), q, r, { deviceProof: dp.proof });
@@ -1682,7 +1681,7 @@ function createAccountSecurityRoutes({
       const nowMs = now();
       let proof = ctx.deviceProof || null;
       if (!proof && !ctx.viaCookie && q.headers && q.headers[DPOP_HEADER]) {
-        const dp = await verifyRequestDeviceProof(q, { accessToken: ctx.token, expectedJkt: ctx.session.deviceJkt || null, required: true });
+        const dp = await verifyRequestDeviceProof(q, { accessTokenSha256Hex: ctx.tokenHash, expectedJkt: ctx.session.deviceJkt || null, required: true });
         if (!dp.ok) return err(r, dp.error, dp.status || 401, dp.reason ? { reason: dp.reason } : {});
         proof = dp.proof;
       }
