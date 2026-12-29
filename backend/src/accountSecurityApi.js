@@ -120,6 +120,7 @@ const OTP_WINDOW_MS = 10 * 60_000;
 const SIGNIN_MEMO_TYPE = 'verichar/account-signin';
 const RESET_MEMO_TYPE = 'verichar/account-reset';
 const LINK_MEMO_TYPE = 'verichar/account-link';
+  const DISCOVER_LINK_ROLES = new Set(['enterprise', 'donor', 'charity', 'vendor']);
 const LINK_EFFECT = 'Link this XRPL address to this VeriChar account so it can receive and release gifts. This sends nothing and costs nothing.';
 // Email / phone-first accounts: every gated role except Phase 2 clinicians (care stays wallet-first and dark).
 const CONTACT_ROLES = Object.freeze(['vendor', 'charity', 'enterprise', 'donor']);
@@ -389,6 +390,32 @@ function createAccountSecurityRoutes({
     return ctx;
   }
   /**
+   * Donor wallet linking only. Donor 2-step verification is optional, so a donor who has not
+   * turned it on is signed in once the passcode is checked. A donor who did turn it on still
+   * needs the second factor. Every other role keeps the full-session rule.
+   */
+  function donorLinkSessionOk(ctx) {
+    if (!ctx || !ctx.session.passcodeOk) return false;
+    if (ctx.session.secondFactorOk) return true;
+    return ctx.account.role === 'donor' && !secondFactorEnabled(ctx.account);
+  }
+  async function requireLinkSession(request, response) {
+    const ext = extractToken(request, 'authorization');
+    if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
+    const ctx = await loadSession(ext.token);
+    if (!ctx) { err(response, 'account_session_required', 401); return null; }
+    if (!ctx.session.passcodeOk) { err(response, 'passcode_verification_required', 403); return null; }
+    if (!donorLinkSessionOk(ctx)) { err(response, 'second_factor_required', 403); return null; }
+    return ctx;
+  }
+  function linkStepUpFresh(ctx) {
+    if (stepUpFresh(ctx.session)) return true;
+    if (!donorLinkSessionOk(ctx) || ctx.account.role !== 'donor' || secondFactorEnabled(ctx.account)) return false;
+    const at = ctx.session.steppedUpAt ? Date.parse(ctx.session.steppedUpAt) : NaN;
+    const nowMs = now();
+    return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= STEP_UP_TTL_MS;
+  }
+  /**
    * For other route modules: a FULL session (passcode + second factor) for exactly this role
    * and address, from X-VeriChar-Account-Session header or HttpOnly session cookie. Returns ctx, or null after answering.
    */
@@ -656,6 +683,8 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['role', 'method', 'email', 'phone'])) return err(response, 'unknown_field');
     if (!CONTACT_ROLES.includes(body.role)) return err(response, 'invalid_role');
+    // Donors sign in with email only. No phone number is collected for a donor account.
+    if (body.role === 'donor' && body.method !== 'email') return err(response, 'donor_email_required');
     const c = readContact(body, response); if (!c) return;
     const { method, destination } = c;
     let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
@@ -748,22 +777,23 @@ function createAccountSecurityRoutes({
 
   // ---------- deferred wallet linking (only when funds move or a release needs a signature) ----------
   async function handleLinkChallenge(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['address', 'via', 'client', 'returnPortal'])) return err(response, 'unknown_field');
     if (!validClientField(body)) return err(response, 'invalid_client');
-    // Enterprise portal (December 2026): the company links its wallet from Xaman alone. No address is
-    // typed: the statement names no address, and the wallet that signs it in Xaman is the one linked.
-    // Only an enterprise account, only with via 'xaman'. Every other request keeps the address rule.
+    // Enterprise portal and signed-in donors (December 2026): link the wallet from Xaman alone. No address
+    // is typed: the statement names no address, and the wallet that signs it in Xaman is the one linked.
+    // Only an enterprise or donor account, only with via 'xaman'. Every other request keeps the address rule.
     const discover = body.address === undefined;
-    if (body.returnPortal !== undefined && body.returnPortal !== 'enterprise') return err(response, 'invalid_return_portal');
+    if (body.returnPortal !== undefined && body.returnPortal !== 'enterprise' && body.returnPortal !== 'donate') return err(response, 'invalid_return_portal');
     let address = null;
     if (!discover) { try { address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); } }
     const a = ctx.account;
-    if (discover && (a.role !== 'enterprise' || body.via !== 'xaman')) return err(response, 'invalid_address');
+    if (discover && (!DISCOVER_LINK_ROLES.has(a.role) || body.via !== 'xaman')) return err(response, 'invalid_address');
     if (body.returnPortal === 'enterprise' && a.role !== 'enterprise') return err(response, 'invalid_return_portal');
+    if (body.returnPortal === 'donate' && a.role !== 'donor') return err(response, 'invalid_return_portal');
     if (a.address) return err(response, 'already_linked', 409);
-    if (!stepUpFresh(ctx.session)) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
+    if (!linkStepUpFresh(ctx)) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
     if (!limiter.hit('link:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
     if (!discover && await store.getAccount(a.role, address)) return err(response, 'address_unavailable', 409);
     const nowMs = now();
@@ -775,12 +805,12 @@ function createAccountSecurityRoutes({
     const rec = { purpose: 'link', accountId: a.id, statement, message: canonicalize(statement), expiresAtMs: nowMs + CHALLENGE_TTL_MS };
     const out = { network: NETWORK, challengeId: id, statement, message: rec.message, messageHex: partyKeys.messageHex(statement), expiresAt: statement.expiresAt };
     const instruction = 'Link this account to VeriChar. This sends nothing and costs nothing.';
-    if (!(await attachXaman(request, response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'link', id, 'https://' + domain + (body.returnPortal === 'enterprise' ? '/enterprise' : '/account') + '?xaman=link&challenge=' + id) }))) return;
+    if (!(await attachXaman(request, response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'link', id, 'https://' + domain + (body.returnPortal === 'enterprise' ? '/enterprise' : body.returnPortal === 'donate' ? '/donate' : '/account') + '?xaman=link&challenge=' + id) }))) return;
     await saveChallenge(id, rec, nowMs);
     return sendJson(response, 201, out);
   }
   async function handleLinkFinish(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
     const rec = await loadChallenge(body.challengeId, 'link', ctx.account.id);
@@ -789,7 +819,7 @@ function createAccountSecurityRoutes({
     let linkTo = rec.statement.address;
     if (linkTo === undefined) {
       // Discover link (enterprise, Xaman only): the linked wallet is the one that signed the statement.
-      if (!rec.payloadUuid || !xamanClient || ctx.account.role !== 'enterprise') return err(response, 'invalid_request');
+      if (!rec.payloadUuid || !xamanClient || !DISCOVER_LINK_ROLES.has(ctx.account.role)) return err(response, 'invalid_request');
       let payload;
       try { payload = await xamanClient.getPayload(rec.payloadUuid); } catch { return err(response, 'xaman_unavailable', 503); }
       const signed = verifySignedSignIn(payload, { payloadUuid: rec.payloadUuid, message: rec.message });
@@ -952,8 +982,9 @@ function createAccountSecurityRoutes({
       await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier) }, nowMs);
     }
     // On a full session, re-checking the passcode is a step-up.
-    await store.updateSession(ctx.tokenHash, { passcodeOk: true, ...(ctx.session.secondFactorOk ? { steppedUpAt: nowMs } : {}) });
-    return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk) });
+    const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
+    await store.updateSession(ctx.tokenHash, { passcodeOk: true, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) });
+    return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk || donorPasscodeStepUp) });
   }
 
   // ---------- second factor ----------
@@ -1195,11 +1226,11 @@ function createAccountSecurityRoutes({
   const stepUpNeeded = (response) => err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
 
   async function handlePasskeyRegisterOptions(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, [])) return err(response, 'unknown_field');
     // Adding a factor that can step up needs a fresh check, so a stolen session token alone cannot add one.
-    if (!stepUpFresh(ctx.session)) return stepUpNeeded(response);
+    if (!linkStepUpFresh(ctx)) return stepUpNeeded(response);
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-register:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
     const existing = await store.listWebauthnCredentials(ctx.account.id);
@@ -1214,7 +1245,7 @@ function createAccountSecurityRoutes({
     } });
   }
   async function handlePasskeyRegisterVerify(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readWebauthnBody(request, response, ['challengeId', 'credential', 'label']); if (!body) return;
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-register-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
@@ -1247,7 +1278,7 @@ function createAccountSecurityRoutes({
     return sendJson(response, 200, { revoked: true });
   }
   async function handlePasskeyStepUpOptions(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, [])) return err(response, 'unknown_field');
     const cfg = webauthnConfig(response); if (!cfg) return;
@@ -1261,7 +1292,7 @@ function createAccountSecurityRoutes({
     } });
   }
   async function handlePasskeyStepUpVerify(request, response) {
-    const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
+    const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const body = await readWebauthnBody(request, response, ['challengeId', 'credential']); if (!body) return;
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-step-up-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);

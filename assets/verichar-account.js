@@ -143,9 +143,23 @@
     }
     return render();
   }
+  let accountPasskeyOk = false;
+  function passkeyCount() {
+    if (!status) return 0;
+    return status.webauthn && Array.isArray(status.webauthn.credentials) ? status.webauthn.credentials.length : 0;
+  }
+  function b64uBytes(s) {
+    const pad = s.replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(pad + '==='.slice((pad.length + 3) % 4));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  }
   function render() {
     show('#signinCard', !status);
-    show('#securityCards', Boolean(status));
+    const needsPasskey = Boolean(status) && passkeyCount() > 0 && !accountPasskeyOk;
+    show('#accountPasskeyGate', needsPasskey);
+    show('#securityCards', Boolean(status) && !needsPasskey);
     if (!status) return;
     const s = status;
     const contact = s.account.signInContact && s.account.signInContact.sentTo;
@@ -160,8 +174,9 @@
     show('#passUnlock', s.passcode.set && !s.session.passcodeOk);
     show('#twoEnroll', s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk));
     show('#twoVerify', s.session.passcodeOk && s.secondFactor.enabled && !s.session.secondFactorOk);
-    show('#vaultCard', s.session.passcodeOk && s.session.secondFactorOk);
-    show('#linkCard', s.session.passcodeOk && s.session.secondFactorOk && !s.account.walletLinked);
+    const donorPasscode = s.account.role === 'donor' && s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk);
+    show('#vaultCard', (s.session.passcodeOk && s.session.secondFactorOk) || donorPasscode);
+    show('#linkCard', ((s.session.passcodeOk && s.session.secondFactorOk) || donorPasscode) && !s.account.walletLinked);
     // Wallet-first account with no email / phone sign-in yet: add one (never a second account).
     const full = Boolean(s.session.passcodeOk && s.session.secondFactorOk);
     show('#attachCard', full && !s.account.signInContact && (s.secondFactor.emailAvailable || s.secondFactor.smsAvailable));
@@ -657,18 +672,20 @@
 
   // ---------- link a signing account (only when money moves or a release needs a signature) ----------
   let linkChallenge = null;
+  const syncLinkAddress = () => { const wrap = $('#linkAddressWrap'); if (wrap) wrap.hidden = $('#linkViaXaman').checked; };
+  if ($('#linkViaXaman')) { $('#linkViaXaman').addEventListener('change', syncLinkAddress); syncLinkAddress(); }
   $('#linkStart').addEventListener('click', async () => {
-    const address = $('#linkAddress').value.trim();
-    if (!CLASSIC_RE.test(address)) return say('#linkMsg', 'err', 'Enter your XRPL wallet address (starts with r).');
     const via = $('#linkViaXaman').checked ? 'xaman' : undefined;
-    const r = await api('/v1/account/wallet/link/challenge', { method: 'POST', body: via ? { address, via } : { address } });
+    const address = $('#linkAddress').value.trim();
+    if (!via && !CLASSIC_RE.test(address)) return say('#linkMsg', 'err', 'Enter your XRPL wallet address (starts with r).');
+    const r = await api('/v1/account/wallet/link/challenge', { method: 'POST', body: via ? { via } : { address } });
     if (!r.ok) {
       show('#linkStepUp', Boolean(r.body && r.body.error === 'step_up_required'));
       return say('#linkMsg', 'err', errText(r.body, r.status));
     }
     show('#linkStepUp', false);
     linkChallenge = r.body;
-    if (via && r.body.xaman) rememberXaman({ kind: 'link', challengeId: r.body.challengeId, accountId: status && status.account ? status.account.id : null, address: address, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
+    if (via && r.body.xaman) rememberXaman({ kind: 'link', challengeId: r.body.challengeId, accountId: status && status.account ? status.account.id : null, address: via ? null : address, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
     else forgetXaman('link');
     show('#linkManual', !via); show('#linkXaman', Boolean(via));
     if (via) { $('#linkXamanLink').href = r.body.xaman.signUrl; $('#linkQr').src = r.body.xaman.qrUrl; }
@@ -818,6 +835,32 @@
     } finally { resuming = false; }
   }
 
+  const unlockBtn = $('#accountPasskeyUnlock');
+  if (unlockBtn) unlockBtn.addEventListener('click', async () => {
+    const msg = '#accountPasskeyMsg';
+    if (!status || !Vault.passkeySupported()) return say(msg, 'err', 'This browser does not support passkeys.');
+    const o = await api('/v1/account/security/webauthn/step-up/options', { method: 'POST', body: {} });
+    if (!o.ok || !o.body || !o.body.publicKey) return say(msg, 'err', errText(o.body, o.status));
+    const pk = o.body.publicKey;
+    let got;
+    try {
+      got = await navigator.credentials.get({ publicKey: {
+        challenge: b64uBytes(pk.challenge),
+        rpId: pk.rpId,
+        timeout: pk.timeout || 120000,
+        userVerification: 'required',
+        allowCredentials: (pk.allowCredentials || []).map((c) => ({ type: 'public-key', id: b64uBytes(c.id), transports: c.transports })),
+      } });
+    } catch (e) {
+      return say(msg, 'err', e && e.name === 'NotAllowedError' ? 'The passkey prompt was cancelled.' : 'Could not confirm with your passkey.');
+    }
+    const v = await api('/v1/account/security/webauthn/step-up/verify', { method: 'POST', body: { challengeId: o.body.challengeId, credential: Vault.assertionJSON(got) } });
+    if (!v.ok || !v.body || v.body.steppedUp !== true) return say(msg, 'err', errText(v.body, v.status));
+    accountPasskeyOk = true;
+    say(msg, '', '');
+    return render();
+  });
+
   refresh().then(resumeXaman);
-  window.addEventListener('pageshow', (ev) => { if (ev && ev.persisted) refresh().then(resumeXaman); });
+  window.addEventListener('pageshow', (ev) => { if (ev && ev.persisted) { accountPasskeyOk = false; refresh().then(resumeXaman); } });
 })();

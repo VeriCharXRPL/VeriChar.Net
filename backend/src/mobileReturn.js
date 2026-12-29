@@ -15,6 +15,7 @@
  *   proof    POST /v1/deliveries/escrows/:id/proofs        (deliveryApi.js)
  *   decision POST /v1/charity/deliveries/:proofId/decision (deliveryApi.js)
  *   key      POST /v1/custody/needs/:id/release-keys (via Xaman) (donorApi.js)
+ *   gift     POST /v1/donor/needs/:needId/gifts (via Xaman, client: 'mobile') (donorApi.js)
  *
  * The link carries only a kind and a non-secret request id. The request secret stays on the
  * phone and is what the matching finish route checks. Xaman's Return is a button the user taps;
@@ -23,7 +24,7 @@
 
 const APP_SCHEME = 'verichar'; // pinned constant, never from a request (bundle net.verichar.companion)
 const VERIPRO_SCHEME = 'veripro'; // pinned constant, never from a request (standalone VeriPro app)
-const KINDS = Object.freeze(['portal', 'account', 'proof', 'decision', 'key', 'link']);
+const KINDS = Object.freeze(['portal', 'account', 'proof', 'decision', 'key', 'link', 'gift']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mobileReturnUrl(kind, requestId, scheme = APP_SCHEME) {

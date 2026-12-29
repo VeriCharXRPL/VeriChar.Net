@@ -6,7 +6,7 @@
  */
 import { VENDOR_EARNINGS_PATH } from '../shared/earningsExport.ts';
 
-export const COMPANION_ROLES = ['charity', 'vendor'] as const;
+export const COMPANION_ROLES = ['charity', 'vendor', 'donor'] as const;
 export type CompanionRole = (typeof COMPANION_ROLES)[number];
 
 export class ScopeError extends Error {
@@ -19,7 +19,7 @@ export class ScopeError extends Error {
 }
 
 export function isCompanionRole(role: unknown): role is CompanionRole {
-  return role === 'charity' || role === 'vendor';
+  return role === 'charity' || role === 'vendor' || role === 'donor';
 }
 export function assertCompanionRole(role: unknown): asserts role is CompanionRole {
   if (!isCompanionRole(role)) throw new ScopeError('role_not_supported', `The companion app serves charity and vendor accounts only; refused role "${String(role)}".`);
@@ -32,7 +32,7 @@ const r = (m: string, p: string): Rule => [m, new RegExp('^' + p + '$', 'i')];
 
 /** Hard deny: wins over any allow. Includes the medical / DV-sensitive and money-moving doors. */
 const DENY: readonly RegExp[] = [
-  /^\/v1\/care(\/|$)/i, /^\/v1\/clinician(\/|$)/i, /^\/v1\/donor(s)?(\/|$)/i, /^\/v1\/enterprise(\/|$)/i,
+  /^\/v1\/care(\/|$)/i, /^\/v1\/clinician(\/|$)/i, /^\/v1\/donors(\/|$)/i, /^\/v1\/enterprise(\/|$)/i,
   /^\/v1\/admin(\/|$)/i, /^\/v1\/review(er)?s?(\/|$)/i, /^\/v1\/donations?(\/|$)/i, /^\/v1\/gifts?(\/|$)/i,
   /^\/v1\/escrows?(\/|$)/i, /^\/v1\/vouchers?(\/|$)/i, /^\/v1\/wallets?(\/|$)/i,
 ];
@@ -68,7 +68,16 @@ const VENDOR: readonly Rule[] = [
   r('GET', `/v1/deliveries/needs/${U}`), r('POST', `/v1/deliveries/escrows/${U}/proofs`),
   r('POST', `/v1/deliveries/escrows/${U}/check`), r('POST', `/v1/deliveries/signatures/${U}/finish`),
 ];
-const BY_ROLE: Record<CompanionRole, readonly Rule[]> = { charity: [...COMMON, ...CHARITY], vendor: [...COMMON, ...VENDOR] };
+// Donor: browse public verified needs, start and finish a gift from the donor's own wallet, and list that wallet's gifts.
+const DONOR: readonly Rule[] = [
+  r('GET', '/v1/donor/needs'),
+  r('POST', '/v1/donor/needs/' + U + '/gifts'),
+  r('POST', '/v1/donor/gifts/' + U + '/finish'),
+  r('GET', '/v1/donor/gifts'),
+];
+const BY_ROLE: Record<CompanionRole, readonly Rule[]> = { charity: [...COMMON, ...CHARITY], vendor: [...COMMON, ...VENDOR], donor: [...COMMON, ...DONOR] };
+// Charity and vendor still cannot call any donor route.
+const DONOR_PATH = /^\/v1\/donor(\/|$)/i;
 
 /** Strip the query, then refuse anything that is not a plain, normalised absolute path. */
 export function normalizePath(rawPath: string): string {
@@ -81,6 +90,7 @@ export function assertCompanionRoute(role: unknown, method: string, rawPath: str
   assertCompanionRole(role);
   const path = normalizePath(rawPath);
   if (DENY.some((d) => d.test(path))) throw new ScopeError('route_forbidden', 'This route is outside the companion app scope.');
+  if (role !== 'donor' && DONOR_PATH.test(path)) throw new ScopeError('route_forbidden', 'This route is outside the companion app scope.');
   const m = method.toUpperCase();
   if (!BY_ROLE[role].some(([rm, re]) => rm === m && re.test(path))) throw new ScopeError('route_not_allowlisted', `${m} ${path} is not an allowed ${role} route.`);
 }

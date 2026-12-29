@@ -12,14 +12,14 @@ const CLASSIC = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 export type SignerLike = Pick<ReturnType<typeof useSigner>, 'sign' | 'confirmItsYou'>;
 export type LinkResult = { state: 'linked'; address: string } | { state: 'cancelled' } | { state: 'failed'; code: string };
 
-export async function linkAccount(api: Pick<ApiClient, 'linkChallenge'>, signer: SignerLike, address: string, ctx: PendingRequest['ctx']): Promise<LinkResult> {
-  if (!CLASSIC.test(address)) return { state: 'failed', code: 'invalid_address' };
+export async function linkAccount(api: Pick<ApiClient, 'linkChallenge' | 'linkChallengeDiscover'>, signer: SignerLike, address: string | null, ctx: PendingRequest['ctx']): Promise<LinkResult> {
+  if (address !== null && !CLASSIC.test(address)) return { state: 'failed', code: 'invalid_address' };
   const start = async (): Promise<StartInfo> => {
     let r: Awaited<ReturnType<ApiClient['linkChallenge']>>;
-    try { r = await api.linkChallenge(address); } catch (e) {
+    try { r = address === null ? await api.linkChallengeDiscover() : await api.linkChallenge(address); } catch (e) {
       if (!(e instanceof ApiError) || !e.isStepUpRequired) throw e;
       if (!(await signer.confirmItsYou())) throw e;
-      r = await api.linkChallenge(address);
+      r = address === null ? await api.linkChallengeDiscover() : await api.linkChallenge(address);
     }
     return { requestId: r.challengeId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt };
   };
@@ -30,6 +30,6 @@ export async function linkAccount(api: Pick<ApiClient, 'linkChallenge'>, signer:
   if (t.state === 'cancelled') return { state: 'cancelled' };
   if (t.state !== 'done') return { state: 'failed', code: (t as { code?: string }).code ?? 'network' };
   const out = t.result as { account?: { address?: string | null }; alreadyUsed?: boolean };
-  if (out && out.account && out.account.address === address) return { state: 'linked', address };
+  if (out && out.account && typeof out.account.address === 'string' && (address === null || out.account.address === address)) return { state: 'linked', address: out.account.address };
   return { state: 'failed', code: out && out.alreadyUsed ? 'challenge_expired' : 'network' };
 }

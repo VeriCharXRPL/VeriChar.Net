@@ -82,6 +82,9 @@ export function AccountSignIn({
     onIdentity?.(sec, enteredContact);
     const next = nextStep(sec);
     setCode(''); setChallengeId(undefined);
+    // Donor 2-step is optional. After email sign-in and the passcode, the donor continues;
+    // a passkey and the Xaman link are finished once, from Account & Security or Donate.
+    if (role === 'donor' && sec.account.role === 'donor' && sec.session.passcodeOk && (!sec.secondFactor?.enabled || sec.session.secondFactorOk)) { onReady(sec); return; }
     if (next === 'done') { onReady(sec); return; }
     setStage(next);
   };
@@ -89,6 +92,7 @@ export function AccountSignIn({
 
   const sendSignInCode = () => run(async () => {
     const c = parseContact(contact);
+    if (role === 'donor' && (!c || c.method !== 'email')) return setMsg({ kind: 'err', text: 'Enter your email.' });
     if (!c) return setMsg({ kind: 'err', text: 'Enter your email, or your mobile number with area code.' });
     const r = await api.contactStart(role, c);
     setChallengeId(r.challengeId); setSentTo(r.sentTo); setCode(''); setStage('code');
@@ -138,7 +142,7 @@ export function AccountSignIn({
   const footer = <Body muted>{FOOTER_LINE}</Body>;
 
   return (
-    <Workspace subtitle={role === 'charity' ? 'Charity' : 'Vendor'} footer={footer} onMenu={onMenu}>
+    <Workspace subtitle={role === 'charity' ? 'Charity' : role === 'donor' ? 'Donor' : 'Vendor'} footer={footer} onMenu={onMenu}>
       <Steps labels={STEPS} at={AT[stage]} />
       {stage === 'contact' ? (
         <>
@@ -150,14 +154,14 @@ export function AccountSignIn({
           </Body>
           {onPickRole ? (
             <Row>
-              {(['charity', 'vendor'] as const).map((r) => (
-                <View key={r} style={{ flexBasis: '45%', flexGrow: 1 }}>
-                  <Button kind={role === r ? 'primary' : 'ghost'} label={r === 'charity' ? 'Charity' : 'Vendor'} onPress={() => onPickRole(r)} disabled={busy} />
+              {(['charity', 'vendor', 'donor'] as const).map((r) => (
+                <View key={r} style={{ flexBasis: '30%', flexGrow: 1 }}>
+                  <Button kind={role === r ? 'primary' : 'ghost'} label={r === 'charity' ? 'Charity' : r === 'vendor' ? 'Vendor' : 'Donor'} onPress={() => onPickRole(r)} disabled={busy} />
                 </View>
               ))}
             </Row>
           ) : null}
-          <Field label="Email or mobile number" value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
+          <Field label={role === 'donor' ? 'Email' : 'Email or mobile number'} value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
           <Button label="Send me a code" onPress={() => { void sendSignInCode(); }} busy={busy} disabled={!contact.trim()} />
         </>
       ) : stage === 'code' ? (

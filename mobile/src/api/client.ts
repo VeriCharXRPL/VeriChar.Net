@@ -171,6 +171,8 @@ export function createApiClient(opts: ClientOptions) {
     // Deferred link: only when a delivery / release needs a signature. Full + fresh session; pinned return link.
     linkChallenge: (address: string) => call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/wallet/link/challenge', { address, via: 'xaman', client: xc }),
     linkFinish: (challengeId: string, requestSecret: string) => finish<{ linked: true } & SecurityStatus>('/v1/account/wallet/link/finish', { challengeId, requestSecret }),
+    // Donor: link the wallet from Xaman alone, so no address is typed. The server links the wallet that signs.
+    linkChallengeDiscover: () => call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/wallet/link/challenge', { via: 'xaman', client: xc }),
 
     // ---------- account session (wallet challenge in Xaman, then passcode + 2FA): accounts that already sign in with Xaman
     signInChallenge: async (role: CompanionRole, address: string) => { assertCompanionRole(role); return call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/signin/challenge', { role, address, via: 'xaman', client: xc }); },
@@ -218,6 +220,20 @@ export function createApiClient(opts: ClientOptions) {
     registerDevice: (d: DeviceRegistration) => call<{ network: 'testnet'; device: DeviceView }>('POST', '/v1/mobile/devices', d),
     listDevices: () => call<{ network: 'testnet'; maxDevices: number; devices: DeviceView[] }>('GET', '/v1/mobile/devices'),
     revokeDevice: (deviceId: string) => call<null>('DELETE', `/v1/mobile/devices/${deviceId}`),
+
+    // ---------- donor gifts (same public routes as web Donate; the donor signs in their own Xaman)
+    donorNeeds: () => call<DonorNeeds>('GET', '/v1/donor/needs'),
+    startDonorGift: (needId: string, body: { condition: string; sealedEnvelope: unknown; oracleShares: unknown; account: string }) =>
+      call<DonorGiftStart>('POST', `/v1/donor/needs/${needId}/gifts`, { method: 'xaman', client: 'mobile', ...body }),
+    finishDonorGift: async (giftId: string) => {
+      const out = await call<Record<string, unknown>>('POST', `/v1/donor/gifts/${giftId}/finish`, {});
+      const state = out && typeof out.state === 'string' ? out.state : '';
+      if (state === 'declined') throw new ApiError(409, 'signature_declined', out);
+      if (state === 'expired') throw new ApiError(410, 'signature_expired', out);
+      if (state === 'waiting_for_signature' || state === 'waiting_for_ledger') return { pending: true as const };
+      return { pending: false as const, ...out };
+    },
+    donorGifts: (account: string) => call<DonorGifts>('GET', '/v1/donor/gifts', undefined, { account }),
   };
 }
 export type ApiClient = ReturnType<typeof createApiClient>;
@@ -247,3 +263,16 @@ export interface DeviceView {
   deviceId: string; deviceInstallId: string; platform: 'ios' | 'android'; provider: 'apns' | 'fcm';
   role: CompanionRole; tokenStatus: 'active' | 'revoked' | 'invalid'; tokenHint: string; appVersion: string; lastSeenAt: string; createdAt: string; expiresAt: string;
 }
+
+export interface DonorNeed {
+  id: string; item: string; quantity: number; totalXrp: string; totalDrops: string; amountUsd: string | null;
+  description?: string | null; destinationTag: number; vendor: { name: string; address: string };
+  listingExpiresAt: string; cancelAfterDays: number; funded: boolean;
+  charity: { id: string; name: string; walletAddress?: string | null };
+  releaseKeys?: { vendor: Record<string, unknown> | null; charity: Record<string, unknown> | null };
+  givingPausedReason?: string | null;
+}
+export interface DonorNeeds { network: string; giving: { xaman: boolean; available: boolean; postQuantumRequired?: boolean }; needs: DonorNeed[] }
+export interface DonorGiftStart { network: string; gift: { id: string; heldUntil: string }; unsignedTx: Record<string, unknown>; xaman?: XamanLinks }
+export interface DonorGiftRow { need: { id: string; item: string; quantity: number; totalXrp: string; amountUsd: string | null; charity?: { name?: string }; vendor: { name: string } }; escrow: { status: string; destinationTag?: number | null } }
+export interface DonorGifts { network: string; gifts: DonorGiftRow[]; pending?: { heldUntil: string }[] }

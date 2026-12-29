@@ -79,10 +79,11 @@ export function createDevicePush(opts: { api: Api; source: PushTokenSource | nul
 }
 
 /** In-app destinations (App.tsx routes). Detail screens are opened from these lists after sign-in. */
-export type PushTarget = { at: 'charity-queue' | 'vendor-orders' | 'settings'; resourceId: string };
+export type PushTarget = { at: 'charity-queue' | 'vendor-orders' | 'donor-needs' | 'settings'; resourceId: string };
 const TARGET: Record<CompanionRole, Record<PushScreen, PushTarget['at']>> = {
   charity: { CharityConfirmations: 'charity-queue', ReleaseStatus: 'charity-queue', AccountSecurity: 'settings', VendorAssignments: 'charity-queue' },
   vendor: { VendorAssignments: 'vendor-orders', ReleaseStatus: 'vendor-orders', AccountSecurity: 'settings', CharityConfirmations: 'vendor-orders' },
+  donor: { VendorAssignments: 'donor-needs', ReleaseStatus: 'donor-needs', AccountSecurity: 'settings', CharityConfirmations: 'donor-needs' },
 };
 // Keys the operating system itself adds around a remote notification's data (never ours, never read).
 const ENVELOPE = (k: string) => k === 'aps' || k === 'from' || k === 'collapse_key' || k.startsWith('google.') || k.startsWith('gcm.');

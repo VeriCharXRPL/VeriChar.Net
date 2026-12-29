@@ -13,6 +13,7 @@ import { sessions } from '../state/sessions.ts';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import type { UnlockOptions } from '../auth/appLock.ts';
 import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
+import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
 import { linkAccount } from '../flows/linkAccount.ts';
@@ -25,7 +26,7 @@ type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; chall
 export function SettingsScreen({
   role, api, authenticate, onBack, onSignOut, onDeleteAccount, onMenu, onIdentity,
 }: {
-  role: 'charity' | 'vendor';
+  role: 'charity' | 'vendor' | 'donor';
   api: ApiClient;
   authenticate: (options: UnlockOptions) => Promise<{ success: boolean; error?: string }>;
   onBack: () => void;
@@ -117,8 +118,7 @@ export function SettingsScreen({
   });
 
   const link = () => run(async () => {
-    const address = draft.trim();
-    const r = await linkAccount(api, signer, address, { screen: 'settings' });
+    const r = await linkAccount(api, signer, null, { screen: 'settings' });
     if (r.state === 'linked') {
       setDraft('');
       await refresh();
@@ -160,6 +160,7 @@ export function SettingsScreen({
               <Body>Passcode: {summary.passcode}</Body>
               <Body>2-step verification: {summary.twoStep}</Body>
               <Body>Signing account: {summary.signing}</Body>
+              {sec && linkedAddress(sec) ? <Body>Address: {linkedAddress(sec)}</Body> : null}
               <Body>App unlock: {summary.appUnlock}</Body>
             </>
           ) : <Body muted>Loading your account…</Body>}
@@ -237,9 +238,8 @@ export function SettingsScreen({
         <>
           <Title>Connect your signing account</Title>
           <Body>Add your payment details once, then confirm in Xaman. Xaman returns you straight to this app. Nothing is sent and there is no fee.</Body>
-          <Field label="Payment details" value={draft} onChangeText={(v) => setDraft(v.trim())} autoCapitalize="none" autoCorrect={false} />
-          {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
-          <Button label="Confirm in Xaman" disabled={!/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(draft)} busy={busy} onPress={() => { void link(); }} />
+                    {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+          <Button label="Confirm in Xaman" busy={busy} onPress={() => { void link(); }} />
         </>
       ) : null}
 

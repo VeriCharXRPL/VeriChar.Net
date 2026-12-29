@@ -299,6 +299,13 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
   <div id="signinMsg" aria-live="polite"></div>
  </section>
 
+ <section class="card" id="accountPasskeyGate" hidden>
+  <h2>Confirm it is you</h2>
+  <p class="note">Use your passkey (Face ID, fingerprint, or device PIN) to open Account &amp; Privacy Settings. This is asked every time.</p>
+  <div class="btns"><button class="btn gold" type="button" id="accountPasskeyUnlock">Unlock with passkey</button></div>
+  <div id="accountPasskeyMsg" aria-live="polite"></div>
+ </section>
+
  <div id="securityCards" hidden>
   <section class="card">
    <div class="row"><h2>Your account</h2><span class="spacer"></span><button class="btn sm" type="button" id="logout">Sign out</button></div>
@@ -400,7 +407,7 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
   <section class="card" id="linkCard" hidden>
    <h2>5. Link signing account</h2>
    <p class="note">You can set everything up without one. Before money moves or a delivery is released, VeriChar needs one signing account (an XRPL wallet) linked to this account. Signing proves it is yours: nothing is sent, nothing costs anything, and VeriChar never holds your funds, keys or passcode. You link it once.</p>
-   <label>Wallet address<input id="linkAddress" autocomplete="off" spellcheck="false" placeholder="r…"></label>
+   <label id="linkAddressWrap" hidden>Wallet address<input id="linkAddress" autocomplete="off" spellcheck="false" placeholder="r…"></label>
    <label class="check"><input type="checkbox" id="linkViaXaman" checked> Sign with Xaman</label>
    <div class="btns"><button class="btn gold" type="button" id="linkStart">Link signing account</button></div>
    <div id="linkStepUp" hidden>
@@ -459,6 +466,6 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-uYNR7LJQq4acIZIsb4xQZnW2Ly0GWtJa7SkYAWJ0VdgCrqtT82VA1Ys5GirmOx63"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-h24fyAZAdLUB1cgLw3kZH8LD8sP0hSXd4ouNVXx//pxGMcrEfPbEBP6C7MAFEIZZ"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-CpBvSmwUhBCLXIita2ZcefhC25aO1MgTfOXRNJ8irg7Ep0MosXRnSSukyZq03ZQG"></script>
 </body>
 </html>

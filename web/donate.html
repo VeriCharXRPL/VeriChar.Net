@@ -438,6 +438,16 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
  </section>
 
  <section class="view" id="mineView" role="tabpanel" aria-labelledby="tabMine" hidden>
+  <div class="card" id="donorWalletCard" hidden style="margin-bottom:16px">
+   <h2>Your wallet</h2>
+   <div id="donorWalletBody"></div>
+   <div id="donorLinkStepUp" hidden style="margin-top:10px"><label class="f">Passcode<input id="donorLinkPass" name="donorLinkPass" type="password" autocomplete="current-password"></label><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="donorLinkStepUpBtn">Confirm passcode</button></div></div>
+   <div id="donorLinkXaman" hidden style="margin-top:10px">
+    <div class="qrbox only-desktop" id="donorLinkQrBox" hidden><img id="donorLinkQr" alt="QR code: scan with Xaman to link your wallet"></div>
+    <div class="btns"><a class="btn gold" id="donorLinkOpen" href="#" rel="noopener noreferrer" hidden>Open Xaman</a><button class="btn" type="button" id="donorLinkDone">I’ve signed</button></div>
+   </div>
+   <div id="donorWalletMsg" aria-live="polite"></div>
+  </div>
   <div class="card">
    <h2>My gifts</h2>
    <p class="sub">Enter the wallet address you gave from. Gifts are read from the public ledger; nothing here needs a password.</p>
@@ -463,6 +473,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-uYNR7LJQq4acIZIsb4xQZnW2Ly0GWtJa7SkYAWJ0VdgCrqtT82VA1Ys5GirmOx63"></script>
 <script id="vc-donate">
 (function () {
   'use strict';
@@ -474,7 +485,6 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   }
   let DEFAULT_TITLE = document.title;
   const PENDING_KEY = 'verichar.donorGift.v1';
-  const ACCOUNT_KEY = 'verichar.donorAccount.v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const CLASSIC_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
   const HASH_RE = /^[0-9A-Fa-f]{64}$/;
@@ -592,7 +602,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 20000);
     try {
-      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+      const res = await fetch(API + path, { method, headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, credentials: 'include' });
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       return { ok: res.ok, status: res.status, body: data };
@@ -636,7 +646,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     $('#needsView').hidden = !needs; $('#mineView').hidden = needs; $('#giveView').hidden = true; $('#bioView').hidden = true;
   }
   $('#tabNeeds').addEventListener('click', () => selectTab('needs'));
-  $('#tabMine').addEventListener('click', () => { selectTab('mine'); const a = store.get(ACCOUNT_KEY); if (a && !$('#mineAcct').value) { $('#mineAcct').value = a; loadMine(a); } });
+  $('#tabMine').addEventListener('click', () => { selectTab('mine'); /* linked wallet comes from the signed-in account, not this browser */ });
   document.querySelector('nav.tabs').addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     const next = $('#tabNeeds').getAttribute('aria-selected') === 'true' ? $('#tabMine') : $('#tabNeeds');
@@ -683,6 +693,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     method = m;
     for (const b of document.querySelectorAll('.choice')) { const on = b.getAttribute('data-method') === m; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; }
     $('#acctHint').textContent = m === 'xaman' ? 'Optional with Xaman. Saved on this device so you can follow your gift.' : 'Required: the wallet that will sign. Saved on this device so you can follow your gift.';
+    if (!donorLinked()) $('#acctWrap').hidden = m === 'xaman';
   }
   for (const b of document.querySelectorAll('.choice')) b.addEventListener('click', () => setMethod(b.getAttribute('data-method')));
   document.querySelector('[role="radiogroup"]').addEventListener('keydown', (e) => {
@@ -703,8 +714,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
       <div><span>Gift tag</span><b class="tag">${esc(current.destinationTag)}</b><small class="note">Matches your gift to this need</small></div>
       <div><span>Refund window opens</span><b>${esc(current.cancelAfterDays)} days after you give</b></div></div>`;
     if (!giving.xaman) { $('#mXaman').disabled = true; setMethod('manual'); } else setMethod('xaman');
-    const a = store.get(ACCOUNT_KEY);
-    if (a && !$('#acct').value) $('#acct').value = a;
+
     showMsg($('#giveMsg'), '', ''); $('#signArea').innerHTML = '';
     $('#giveTitle').focus && $('#giveTitle').setAttribute('tabindex', '-1');
     $('#giveTitle').focus();
@@ -713,7 +723,11 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
 
   $('#prepare').addEventListener('click', async () => {
     if (!current) return undefined;
-    const account = $('#acct').value.trim();
+    let account = $('#acct').value.trim();
+    if (!donorSignedIn()) return showMsg($('#giveMsg'), 'err', 'Sign in with your donor email account before you give.');
+    if (!donorHasPasskey()) { selectTab('mine'); return showMsg($('#giveMsg'), 'err', 'Add a passkey once in Account & Privacy Settings before you give.'); }
+    if (method === 'xaman' && !donorLinked()) { selectTab('mine'); return showMsg($('#giveMsg'), 'err', 'Link your wallet once with Xaman before you give.'); }
+    if (donorLinked()) account = donorStatus.account.address;
     if (account && !CLASSIC_RE.test(account)) return showMsg($('#giveMsg'), 'err', ERRORS.invalid_account);
     if (method === 'manual' && !account) return showMsg($('#giveMsg'), 'err', 'Enter the address of the wallet that will sign.');
     const keys = current.releaseKeys || {};
@@ -758,14 +772,13 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     const t = r.body.unsignedTx || {};
     if (t.TransactionType !== 'EscrowCreate' || t.Condition !== kit.condition || t.Destination !== current.vendor.address
       || t.DestinationTag !== current.destinationTag || t.Amount !== String(current.totalDrops)) return showMsg($('#giveMsg'), 'err', ERRORS.tx_mismatch);
-    if (account) store.set(ACCOUNT_KEY, account);
     if (r.body.reserveCheck && r.body.reserveCheck.sufficient === false && r.body.reserveCheck.warning) {
       const rn = $('#reserveNote');
       if (rn) rn.insertAdjacentHTML('beforeend', `<p class="note" style="margin-top:6px"><b>Balance notice:</b> ${esc(r.body.reserveCheck.warning)}</p>`);
     }
     const kitBackup = window.VeriCharReleaseKit.buildReleaseKitBackup(kit, { network, exportedAt: new Date().toISOString() });
     const lock = { condition: kit.condition, parties: [{ name: `Vendor: ${current.vendor.name}`, keyId: keys.vendor.keyId }, { name: `Charity: ${current.charity && current.charity.name ? current.charity.name : 'the charity'}`, keyId: keys.charity.keyId }], kitUrl: r.body.releaseKit && r.body.releaseKit.url, kitBackup };
-    const pending = { giftId: r.body.gift.id, needId: current.id, method, heldUntil: r.body.gift.heldUntil, account: account || null, xaman: r.body.xaman || null, unsignedTx: r.body.unsignedTx, title: `${current.quantity} × ${current.item}`, lock };
+    const pending = { giftId: r.body.gift.id, needId: current.id, method, heldUntil: r.body.gift.heldUntil, xaman: r.body.xaman || null, unsignedTx: r.body.unsignedTx, title: `${current.quantity} × ${current.item}`, lock };
     store.set(PENDING_KEY, pending);
     showMsg($('#giveMsg'), '', '');
     renderSign(pending);
@@ -921,7 +934,6 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
         if (!r.ok) return showMsg(el, 'err', errorText(r.body, r.status));
         store.del(PENDING_KEY);
         const owner = r.body.escrow ? r.body.escrow.owner : p.account;
-        if (owner) store.set(ACCOUNT_KEY, owner);
         $('#signArea').innerHTML = `<div class="msg ok" role="status"><b>Your gift is locked.</b> It can only be paid to the vendor after delivery is confirmed, or returned to you after the refund window opens.
           ${r.body.gift && r.body.gift.createTxUrl ? ` <a href="${esc(explorerHref(r.body.gift.createTxUrl))}" target="_blank" rel="noopener noreferrer">View it on the ${esc(explorerName())} explorer<span class="sr"> (opens in a new tab)</span></a>` : ''}</div>
           <div class="btns" style="margin-top:12px"><button class="btn gold" type="button" id="goMine">Follow my gift</button></div>`;
@@ -964,7 +976,6 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     showMsg($('#mineMsg'), 'warn', 'Reading the ledger…');
     const r = await api('/v1/donor/gifts?account=' + encodeURIComponent(account));
     if (!r.ok) { $('#mineList').innerHTML = ''; return showMsg($('#mineMsg'), 'err', errorText(r.body, r.status)); }
-    store.set(ACCOUNT_KEY, account);
     mine = r.body.gifts || [];
     const pending = r.body.pending || [];
     showMsg($('#mineMsg'), '', '');
@@ -999,6 +1010,116 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   window.addEventListener('popstate', () => {
     const c = new URLSearchParams(location.search).get('charity');
     if (c && UUID_RE.test(c)) openBio(c.toLowerCase()); else { document.title = DEFAULT_TITLE; selectTab('needs'); }
+  });
+
+  // ---------------------------------------------------------------- signed-in donor wallet (link once)
+  // A donor who is signed in links a wallet once with Xaman. After that this page uses the linked
+  // wallet and does not ask for an address. Donors who are not signed in keep the address fields.
+  const LINK_KEY = 'verichar.donorLink.v1';
+  let donorStatus = null;
+  let linkChallengeId = null;
+  const donorSignedIn = () => Boolean(donorStatus && donorStatus.account && donorStatus.account.role === 'donor');
+  const donorLinked = () => donorSignedIn() && typeof donorStatus.account.address === 'string' && CLASSIC_RE.test(donorStatus.account.address);
+  const donorReady = () => Boolean(donorStatus && donorStatus.session && donorStatus.session.passcodeOk && (donorStatus.session.secondFactorOk || !(donorStatus.secondFactor && donorStatus.secondFactor.enabled)));
+  const donorHasPasskey = () => Boolean(donorStatus && ((donorStatus.vault && donorStatus.vault.passkeys > 0) || (donorStatus.webauthn && donorStatus.webauthn.credentials && donorStatus.webauthn.credentials.length > 0)));
+  function safeXamanUrl(u) { return typeof u === 'string' && /^https:\/\/xumm\.app\//.test(u) ? u : ''; }
+  function applyLinkedWallet() {
+    const card = $('#donorWalletCard');
+    if (!donorSignedIn()) {
+      if (card) {
+        card.hidden = false;
+        $('#donorWalletBody').innerHTML = '<p class="note">Sign in with your donor email account once. Then add a passkey and link your wallet with Xaman.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account">Account &amp; Privacy Settings</a></div>';
+      }
+      return;
+    }
+    card.hidden = false;
+    const body = $('#donorWalletBody');
+    if (!donorReady()) {
+      body.innerHTML = '<p class="note">Finish signing in to link your wallet.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account">Account &amp; Privacy Settings</a></div>';
+      return;
+    }
+    if (!donorHasPasskey()) {
+      body.innerHTML = '<p class="note">Add a passkey once in Account &amp; Privacy Settings.</p><div class="btns" style="margin-top:10px"><a class="btn gold" href="/account">Account &amp; Privacy Settings</a></div>';
+      return;
+    }
+    if (donorLinked()) {
+      body.innerHTML = '<p class="note">Your wallet is linked. Gifts are signed from this wallet in Xaman.</p>';
+      $('#acctWrap').hidden = true;
+      $('#acct').value = donorStatus.account.address;
+      $('#mineForm').hidden = true;
+      const sub = $('#mineView .card .sub');
+      if (sub) sub.hidden = true;
+      loadMine(donorStatus.account.address);
+      return;
+    }
+    body.innerHTML = '<p class="note">Link your wallet once with Xaman. You will not be asked for it again.</p><div class="btns" style="margin-top:10px"><button class="btn gold" type="button" id="donorLinkStart">Link wallet with Xaman</button></div>';
+    $('#donorLinkStart').addEventListener('click', startDonorLink);
+  }
+  async function refreshDonor() {
+    const r = await api('/v1/account/security');
+    donorStatus = r.ok && r.body && r.body.account ? r.body : null;
+    applyLinkedWallet();
+  }
+  async function startDonorLink() {
+    showMsg($('#donorWalletMsg'), 'warn', 'Preparing the Xaman request…');
+    const r = await api('/v1/account/wallet/link/challenge', { method: 'POST', body: { via: 'xaman', returnPortal: 'donate' } });
+    if (!r.ok) {
+      $('#donorLinkStepUp').hidden = !(r.body && r.body.error === 'step_up_required');
+      return showMsg($('#donorWalletMsg'), 'err', errorText(r.body, r.status));
+    }
+    $('#donorLinkStepUp').hidden = true;
+    linkChallengeId = r.body.challengeId;
+    store.set(LINK_KEY, { kind: 'link', challengeId: linkChallengeId, expiresAt: r.body.expiresAt || null, savedAt: Date.now() });
+    const x = r.body.xaman || {};
+    const sign = safeXamanUrl(x.signUrl); const qr = safeXamanUrl(x.qrUrl);
+    if (sign) { $('#donorLinkOpen').href = sign; $('#donorLinkOpen').hidden = false; } else $('#donorLinkOpen').hidden = true;
+    if (qr) { $('#donorLinkQr').src = qr; $('#donorLinkQrBox').hidden = false; } else $('#donorLinkQrBox').hidden = true;
+    $('#donorLinkXaman').hidden = false;
+    showMsg($('#donorWalletMsg'), '', '');
+    return undefined;
+  }
+  $('#donorLinkStepUpBtn').addEventListener('click', async () => {
+    const k = await api('/v1/account/passcode/kdf');
+    if (!k.ok) return showMsg($('#donorWalletMsg'), 'err', errorText(k.body, k.status));
+    let authVerifier;
+    try { authVerifier = (await window.VeriCharKeyVault.deriveSecrets($('#donorLinkPass').value, k.body.kdf)).authVerifier; } catch (e) { return showMsg($('#donorWalletMsg'), 'err', 'That passcode is not right.'); }
+    const r = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
+    $('#donorLinkPass').value = '';
+    if (!r.ok) return showMsg($('#donorWalletMsg'), 'err', errorText(r.body, r.status));
+    $('#donorLinkStepUp').hidden = true;
+    return showMsg($('#donorWalletMsg'), 'ok', 'Confirmed. Tap “Link wallet with Xaman” again.');
+  });
+  async function finishDonorLink(id, attempts) {
+    linkChallengeId = id;
+    for (let i = 0; i < (attempts || 1); i += 1) {
+      const r = await api('/v1/account/wallet/link/finish', { method: 'POST', body: { challengeId: id } });
+      if (r.status === 202) {
+        showMsg($('#donorWalletMsg'), 'warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed”.');
+        if (i + 1 < attempts) { await sleep(2500); continue; }
+        return undefined;
+      }
+      if (r.ok || (r.body && r.body.error === 'already_linked')) {
+        store.del(LINK_KEY); linkChallengeId = null; $('#donorLinkXaman').hidden = true;
+        await refreshDonor();
+        if (r.ok) showMsg($('#donorWalletMsg'), 'ok', 'Wallet linked.');
+        return undefined;
+      }
+      if (r.status === 0 && i + 1 < attempts) { await sleep(2500); continue; }
+      if (r.status === 401 || r.status === 403) { showMsg($('#donorWalletMsg'), 'err', errorText(r.body, r.status)); return undefined; }
+      store.del(LINK_KEY);
+      showMsg($('#donorWalletMsg'), 'err', errorText(r.body, r.status));
+      return undefined;
+    }
+    return undefined;
+  }
+  $('#donorLinkDone').addEventListener('click', () => { if (linkChallengeId) finishDonorLink(linkChallengeId, 2); });
+
+  const linkBack = params.get('xaman') === 'link' ? params.get('challenge') : null;
+  refreshDonor().then(() => {
+    const saved = store.get(LINK_KEY);
+    const id = linkBack && UUID_RE.test(linkBack) ? linkBack.toLowerCase() : (saved && saved.kind === 'link' && UUID_RE.test(saved.challengeId || '') ? saved.challengeId : null);
+    if (linkBack) history.replaceState(null, '', location.pathname);
+    if (id && donorSignedIn() && !donorLinked()) { selectTab('mine'); finishDonorLink(id, 4); }
   });
   loadNeeds().then(() => {
     if (charityParam && UUID_RE.test(charityParam)) { openBio(charityParam.toLowerCase()); return; }

@@ -66,5 +66,5 @@ test('touch targets >= 44 pt and the Testnet badge is on every workspace header'
 test('scope: no donor / clinician / care / Mainnet / seed entry / payout-signing surface in the app', () => {
   const src = walk(join(root, 'src')).filter((f) => /\.(ts|tsx)$/.test(f) && !f.includes('/crypto/shared/') && !f.endsWith('runtimeConfig.ts')).map((f) => readFileSync(f, 'utf8')).join('\n');
   assert.ok(!/EscrowFinish\b(?![^\n]*(stays|never|No |no ))/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'no EscrowFinish code path');
-  for (const re of [/\/v1\/donor/, /\/v1\/care\//, /\/v1\/clinician/, /mainnet\.|s1\.ripple\.com|xrplcluster/i, /familySeed|fromSeed|Wallet\.from/, /launchImageLibraryAsync|saveToLibraryAsync|MediaLibrary/]) assert.ok(!re.test(src), String(re));
+  for (const re of [/\/v1\/care\//, /\/v1\/clinician/, /mainnet\.|s1\.ripple\.com|xrplcluster/i, /familySeed|fromSeed|Wallet\.from/, /launchImageLibraryAsync|saveToLibraryAsync|MediaLibrary/]) assert.ok(!re.test(src), String(re));
 });

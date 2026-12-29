@@ -21,7 +21,7 @@ test('signed out, mid sign-in, or inside another screen: the tap waits (never by
   // Charity: VeriChar sign-in done but the charity's own wallet sign-in not yet (charity-signin) -> still waits.
   assert.deepEqual(decideIntent(p, { role: 'charity', at: 'charity-signin', nowMs: T0 }), { action: 'wait' });
   assert.deepEqual(decideIntent(p, { role: 'charity', at: 'charity-confirm', nowMs: T0 }), { action: 'wait' }, 'never yanks an open workspace');
-  assert.deepEqual(SIGNED_IN_HOME, { charity: 'charity-queue', vendor: 'vendor-orders' });
+  assert.deepEqual(SIGNED_IN_HOME, { charity: 'charity-queue', vendor: 'vendor-orders', donor: 'donor-needs' });
 });
 
 test('signed in: opens the role\'s list with the resource to focus', () => {

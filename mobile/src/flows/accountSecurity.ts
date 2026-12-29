@@ -39,18 +39,18 @@ export function twoStepMethods(sec: SecuritySnapshot): string[] {
   return out;
 }
 
-export function securitySummary(sec: SecuritySnapshot, role: 'charity' | 'vendor'): SecuritySummary {
+export function securitySummary(sec: SecuritySnapshot, role: 'charity' | 'vendor' | 'donor'): SecuritySummary {
   const contact = sec.account.signInContact;
   const signedInAs = contact?.sentTo
     ? contact.sentTo
     : 'Your VeriChar account';
-  const accountRole = sec.account.role === 'vendor' || sec.account.role === 'charity' ? sec.account.role : role;
+  const accountRole = sec.account.role === 'vendor' || sec.account.role === 'charity' || sec.account.role === 'donor' ? sec.account.role : role;
   const methods = twoStepMethods(sec);
   const on = sec.secondFactor?.enabled === true || methods.length > 0;
   const linked = linkedAddress(sec);
   return {
     signedInAs,
-    accountType: accountRole === 'vendor' ? 'Vendor' : 'Charity',
+    accountType: accountRole === 'vendor' ? 'Vendor' : accountRole === 'donor' ? 'Donor' : 'Charity',
     passcode: sec.passcode.set ? 'Set' : 'Not set yet',
     twoStep: on ? (methods.length ? 'On: ' + methods.join(', ') : 'On') : 'Off',
     signing: linked ? 'Connected (' + short(linked) + ')' : 'Not connected yet',

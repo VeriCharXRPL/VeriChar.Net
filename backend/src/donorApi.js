@@ -74,7 +74,7 @@ const ROUTES = {
   releaseKeys: new RegExp(`^/v1/custody/needs/(${UUID})/release-keys$`, 'i'),
   keyRequestFinish: new RegExp(`^/v1/custody/release-key-requests/(${UUID})/finish$`, 'i'),
 };
-const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares'];
+const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares', 'client'];
 const ROLLOVER_FIELDS = ['method', 'account', 'condition', 'newCancelAfter', 'sealedEnvelope', 'oracleShares'];
 const KEY_FIELDS = ['role', 'publicKeyJwk', 'mlKemPublicKey', 'keyProtection', 'publicKey', 'signature'];
 const HALF_FIELDS = ['half', 'publicKey', 'signature'];
@@ -294,6 +294,7 @@ function createDonorRoutes({
     const { method } = body;
     const account = body.account === undefined || body.account === '' ? null : body.account;
     if (!['xaman', 'manual'].includes(method)) return sendJson(response, 400, { error: 'invalid_method' });
+    if (!validClientField(body) || (body.client !== undefined && method !== 'xaman')) return sendJson(response, 400, { error: 'invalid_client' });
     if (account !== null && (typeof account !== 'string' || !xrpl.isValidClassicAddress(account))) return sendJson(response, 400, { error: 'invalid_account' });
     if (method === 'xaman' && !xamanClient) return sendJson(response, 503, { error: 'xaman_not_configured' });
     const condition = typeof body.condition === 'string' ? body.condition.toUpperCase() : '';
@@ -417,7 +418,7 @@ function createDonorRoutes({
     if (method === 'xaman') {
       try {
         const created = await xamanClient.createPayload(gifts.xamanTxPayloadBody(tx, {
-          returnUrl: returnUrl({ gift: started.id }),
+          returnUrl: xamanReturnUrl(body, 'gift', started.id, returnUrl({ gift: started.id })),
           instruction: `Give ${need.quantity} × ${need.item} (XRPL Testnet). Locked for ${need.vendorName}, gift tag ${need.destinationTag}. Paid out only on confirmed delivery, or returned to you after the refund window.`.slice(0, 280),
           kind: 'donor_escrow_create',
         }));
@@ -446,7 +447,8 @@ function createDonorRoutes({
     const meta = payload && payload.meta;
     if (!meta || meta.exists !== true || String(meta.uuid || '').toLowerCase() !== reqRecord.payloadUuid
       || !payload.payload || payload.payload.tx_type !== 'EscrowCreate') return { error: 'xaman_payload_mismatch', status: 409 };
-    if (meta.resolved !== true) return { state: meta.expired === true ? 'expired' : 'waiting_for_signature' };
+    // Xaman expiry is "open before", not "resolve before": an opened payload can still be signed after it expires.
+    if (meta.resolved !== true) return { state: meta.expired === true && meta.app_opened !== true ? 'expired' : 'waiting_for_signature' };
     if (meta.signed !== true) return { state: 'declined' };
     const txid = payload.response && payload.response.txid;
     if (typeof txid !== 'string' || !TX_HASH_RE.test(txid)) return { state: 'waiting_for_ledger' };
