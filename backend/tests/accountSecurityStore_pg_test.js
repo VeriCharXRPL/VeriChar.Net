@@ -241,8 +241,24 @@ describe('account security store on Postgres (migrations 012, 013, 014, 024)', {
       const locked = await s8.getAccountById(a.id);
       assert.equal(locked.failedPasscodeAttempts, 5);
       assert.ok(Date.parse(locked.lockedUntil) > now);
-      const later = await s8.reservePasscodeAttempt(a.id, { maxFailures: 5, lockMs: 60_000 }, now + 61_000);
-      assert.deepEqual([later.allowed, later.attempt], [true, 1], 'an expired lock restarts the count');
+      const policy = { maxFailures: 5, lockMs: 60_000 };
+      const stillLocked = await s8.reservePasscodeAttempt(a.id, policy, now + 59_000);
+      assert.deepEqual([stillLocked.allowed, stillLocked.attempt], [false, 5], 'the delay still holds before it expires');
+      // Since the escalating lockout (4e7b913), an expired delay does not restart the count: failures
+      // keep adding up (5th = 1 min, 6th = 5 min, 7th-9th = 15 min) until the 10th locks until step-up.
+      const later = await s8.reservePasscodeAttempt(a.id, policy, now + 61_000);
+      assert.deepEqual([later.allowed, later.attempt], [true, 6], 'an expired delay keeps the count, so the next failure is the 6th');
+      assert.equal(Date.parse(later.lockedUntil) - (now + 61_000), 5 * 60_000, '6th failure = 5 min delay');
+      for (const [step] of [[7, 5], [8, 15], [9, 15]]) {
+        const t = now + 61_000 + (step - 6) * 16 * 60_000;
+        const r = await s8.reservePasscodeAttempt(a.id, policy, t);
+        assert.deepEqual([r.allowed, r.attempt], [true, step], step + 'th failure is counted');
+        assert.equal(Date.parse(r.lockedUntil) - t, 15 * 60_000, step + 'th failure = 15 min delay');
+      }
+      const tenth = await s8.reservePasscodeAttempt(a.id, policy, now + 61_000 + 4 * 16 * 60_000);
+      assert.deepEqual([tenth.allowed, tenth.attempt, tenth.requiresStepUp], [true, 10, true], '10th failure locks until step-up');
+      const dayLater = await s8.reservePasscodeAttempt(a.id, policy, now + 25 * 60 * 60_000);
+      assert.deepEqual([dayLater.allowed, dayLater.requiresStepUp], [false, true], 'the 10-failure lock does not expire by time');
 
       for (const t of ['1', '2', '3']) await s8.createSession({ tokenHash: t.repeat(64), accountId: a.id, passcodeOk: true, secondFactorOk: true, expiresAt: now + 60_000 });
       assert.equal(await s8.revokeAccountSessions(a.id, { exceptTokenHash: '1'.repeat(64) }, now), 2);
