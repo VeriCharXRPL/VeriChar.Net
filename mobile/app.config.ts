@@ -137,6 +137,7 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
         android: { image: './assets/splash-icon.png', imageWidth: 200, resizeMode: 'contain', backgroundColor: BRAND_NAVY },
       }],
       'expo-secure-store',
+      './plugins/withXamanQueries.js',
       ['expo-local-authentication', { faceIDPermission: `${brand} uses Face ID only to unlock this device. ${brand} never receives biometric data.` }],
       ['expo-image-picker', { cameraPermission: `${brand} uses the camera to check a delivery. Only a fingerprint (hash) of the photo is sent; the photo is deleted right away.`, photosPermission: false, microphonePermission: false }],
       ['expo-location', { locationWhenInUsePermission: `${brand} checks your location once, only when you confirm a delivery. It is sealed on the server and never shown.`, isIosBackgroundLocationEnabled: false, isAndroidBackgroundLocationEnabled: false }],

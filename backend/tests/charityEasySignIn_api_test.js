@@ -152,7 +152,7 @@ describe('one-tap Xaman sign-in', () => {
 
   it('waits while pending, refuses a wrong secret, then signs in once with a wallet session', async () => {
     const s = await start();
-    assert.deepEqual((await finalize(s)).body, { status: 'pending' });
+    assert.deepEqual((await finalize(s)).body, { status: 'pending', payloadResolved: false });
     assert.equal((await finalize(s, 'f'.repeat(64))).status, 404);
     xaman.sign(xaman.last().uuid, charity);
     const ok = await finalize(s);
@@ -170,7 +170,7 @@ describe('one-tap Xaman sign-in', () => {
   it('fails closed for an unlinked wallet, a wrong memo, a rejection, and expiry', async () => {
     let s = await start();
     xaman.sign(xaman.last().uuid, stranger);
-    assert.deepEqual([(await finalize(s)).status, (await finalize(s)).body.error], [403, 'xaman_request_used']);
+    assert.deepEqual([(await finalize(s)).status, (await finalize(s)).body.error], [403, 'wallet_not_linked']);
 
     s = await start();
     xaman.sign(xaman.last().uuid, charity, { memoText: 'VeriChar Charity Portal sign-in v1\ndomain: evil.example' });
@@ -180,6 +180,7 @@ describe('one-tap Xaman sign-in', () => {
     s = await start();
     xaman.reject(xaman.last().uuid);
     assert.deepEqual((await finalize(s)).body, { error: 'xaman_rejected' });
+    assert.deepEqual((await finalize(s)).body, { error: 'xaman_rejected' }, 'idempotent reject: mobile retry loop never gets xaman_request_used');
 
     s = await start();
     xaman.expire(xaman.last().uuid);

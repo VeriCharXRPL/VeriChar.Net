@@ -20,7 +20,7 @@ import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
 import { linkAccount } from '../flows/linkAccount.ts';
-import { useSigner } from '../flows/signer.tsx';
+import { recoveredLink, useSigner, useXamanRecovered } from '../flows/signer.tsx';
 import { plain, say } from '../ui/copy.ts';
 import { usePrivateScreen } from '../platform/privacyScreen.ts';
 
@@ -115,9 +115,12 @@ export function SettingsScreen({
     void openSecurity();
   }, [acct]);
 
+  const runBusy = useRef(false);
   const run = async (fn: () => Promise<void>) => {
+    if (runBusy.current) return;
+    runBusy.current = true;
     setBusy(true); setMsg(null);
-    try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { runBusy.current = false; setBusy(false); }
   };
 
   const savePasscode = () => run(async () => {
@@ -158,7 +161,22 @@ export function SettingsScreen({
       setMsg({ kind: 'ok', text: 'Your signing account is connected.' });
       return;
     }
+    if (r.state === 'deferred') { setMsg(null); return; }
     setMsg({ kind: r.state === 'cancelled' ? 'warn' : 'err', text: r.state === 'cancelled' ? 'Linking cancelled. You can try again.' : plain(r.code) });
+  });
+
+  useXamanRecovered(async (event) => {
+    if (event.request.kind !== 'link' || event.request.ctx.screen !== 'settings') return false;
+    if (!recoveredLink(event)) {
+      const error = event.discarded ? event.result as { code: string } : null;
+      setMsg({ kind: 'err', text: plain(error?.code ?? ((event.result as { alreadyUsed?: boolean } | null)?.alreadyUsed ? 'challenge_expired' : 'network')) });
+      return true;
+    }
+    setDraft('');
+    await refresh();
+    setPanel('home');
+    setMsg({ kind: 'ok', text: 'Your signing account is connected.' });
+    return true;
   });
 
   const accountId = sec?.account?.id ?? '';
@@ -431,7 +449,7 @@ export function SettingsScreen({
           <Button label={sec?.passcode.set ? 'Change passcode' : 'Set passcode'} kind="ghost" onPress={() => { setMsg(null); setPanel('passcode'); }} />
           <Button label="Set up or manage 2-step verification" kind="ghost" onPress={() => { setMsg(null); setPanel('twostep'); }} />
           {passkeysSupported() ? (
-            <Button label="Add a passkey" kind="ghost" onPress={() => { void addPasskey(); }} />
+            <Button label="Add a passkey" kind="ghost" busy={busy} onPress={() => { void addPasskey(); }} />
           ) : isIosPasskeysUnavailable() ? (
             <Note kind="info">Passkeys in the iOS app are not enabled yet. Add your passkey on verichar.net in Safari, or use Android.</Note>
           ) : null}

@@ -33,6 +33,7 @@
  */
 
 const { NETWORK_CONFIG } = require('./config');
+const { formatXamanReturnUrl } = require('./mobileReturn');
 const { createHash } = require('node:crypto');
 const xrpl = require('xrpl');
 
@@ -107,11 +108,14 @@ function signInPayloadBody({ message, returnUrl, instruction = DEFAULT_INSTRUCTI
       TransactionType: 'SignIn',
       Memos: [{ Memo: { MemoType: hex(memoType), MemoFormat: hex('text/plain'), MemoData: hex(message) } }],
     },
-    // Pinned to the configured network (Testnet), like donorGifts.js and donationRails.js.
-    options: { submit: false, expire: PAYLOAD_EXPIRE_MINUTES, force_network: NETWORK_CONFIG.xamanNetwork },
+    // Off-ledger SignIn (submit: false) is never submitted to the ledger. Do not set force_network here:
+    // per Xaman's networks docs, force_network is for on-ledger transactions (donorGifts.js, donationRails.js);
+    // forcing a Testnet node on off-ledger SignIn causes Xaman's "offline, unable to connect to network node" error.
+    options: { submit: false, expire: PAYLOAD_EXPIRE_MINUTES },
     custom_meta: { instruction },
   };
-  if (returnUrl) body.options.return_url = { app: returnUrl, web: returnUrl };
+  const formattedReturnUrl = formatXamanReturnUrl(returnUrl);
+  if (formattedReturnUrl) body.options.return_url = formattedReturnUrl;
   return body;
 }
 
@@ -192,14 +196,16 @@ function verifySignedSignIn(payload, { payloadUuid, message, expiresAtMs = null,
   if (meta.exists !== true || String(meta.uuid || '').toLowerCase() !== payloadUuid) return invalid('payload_mismatch');
   if (payload.payload.tx_type !== 'SignIn') return invalid('not_signin');
   if (meta.cancelled === true) return { state: 'rejected' };
-  if (meta.resolved !== true) return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'pending' };
+  // payloadResolved: Xaman refuses to show a resolved (signed or rejected) request again
+  // ("This payload has already been signed or rejected"), so the app must not reopen it.
+  if (meta.resolved !== true) return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'pending', payloadResolved: false };
   if (meta.signed !== true) return { state: 'rejected' };
 
   const responseBody = payload.response || {};
   // Signed, but the signed blob is not in the payload yet. Treat as still waiting,
   // never as a decline: a phone return can arrive in that gap.
-  if (responseBody.hex == null || responseBody.hex === '') return { state: 'pending' };
-  const checked = verifySignedMemoBlob(responseBody.hex, { message });
+  if (responseBody.hex == null || responseBody.hex === '') return { state: 'pending', payloadResolved: true };
+  const checked = verifySignedMemoBlob(responseBody.hex, { message, payloadUuid });
   if (!checked.valid) return invalid(checked.reason);
   if (responseBody.account && responseBody.account !== checked.address) return invalid('account_mismatch');
   return { state: 'signed', address: checked.address, publicKeyHash: checked.publicKeyHash };
@@ -212,7 +218,20 @@ function verifySignedSignIn(payload, { payloadUuid, message, expiresAtMs = null,
  * @returns {{ valid: boolean, reason: string|null, address?: string, publicKey?: string,
  *   signature?: string, publicKeyHash?: string }}
  */
-function verifySignedMemoBlob(blob, { message, address } = {}) {
+const XAMAN_SIGNIN_MEMO_TYPE = hex('xaman-signin');
+
+function isXamanSignInMemo(memo, payloadUuid) {
+  if (!memo || typeof memo !== 'object') return false;
+  if (typeof payloadUuid !== 'string' || !UUID_RE.test(payloadUuid.toLowerCase())) return false;
+  if (String(memo.MemoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE) return false;
+  const raw = String(memo.MemoData || '');
+  if (!/^[0-9A-F]+$/i.test(raw) || raw.length % 2 !== 0) return false;
+  const decoded = Buffer.from(raw, 'hex').toString('utf8').toLowerCase();
+  if (!UUID_RE.test(decoded)) return false;
+  return decoded === payloadUuid.toLowerCase();
+}
+
+function verifySignedMemoBlob(blob, { message, address, payloadUuid } = {}) {
   const invalid = (reason) => ({ valid: false, reason });
   if (typeof message !== 'string' || message.length === 0) return invalid('missing_message');
   if (typeof blob !== 'string' || !/^([0-9A-F]{2}){40,4096}$/i.test(blob)) return invalid('missing_signature');
@@ -241,11 +260,22 @@ function verifySignedMemoBlob(blob, { message, address } = {}) {
   if (tx.Account !== derived) return invalid('not_master_key');
   if (address !== undefined && address !== derived) return invalid('signer_mismatch');
 
-  // The signed memo must be exactly VeriChar's text (binds every field in it).
+  // The signed memo must carry VeriChar's exact text (binds every field in it).
+  // Xaman automatically appends one 'xaman-signin' memo carrying the payload UUID
+  // on SignIn pseudo transactions; allow that memo only, never arbitrary extra memos.
   const memos = Array.isArray(tx.Memos) ? tx.Memos : [];
-  if (memos.length !== 1 || !memos[0].Memo) return invalid('challenge_mismatch');
-  const data = String(memos[0].Memo.MemoData || '').toUpperCase();
-  if (data !== hex(message)) return invalid('challenge_mismatch');
+  if (memos.length < 1 || memos.length > 2 || memos.some((m) => !m || !m.Memo)) return invalid('challenge_mismatch');
+  const expectedData = hex(message);
+  const isChallenge = (memo) => String(memo.MemoType || '').toUpperCase() !== XAMAN_SIGNIN_MEMO_TYPE
+    && String(memo.MemoData || '').toUpperCase() === expectedData;
+  const isXaman = (memo) => !Object.prototype.hasOwnProperty.call(memo, 'MemoFormat') && isXamanSignInMemo(memo, payloadUuid);
+  // One legacy challenge memo, or exactly one challenge memo and one bound xaman-signin memo in either order.
+  if (memos.length === 1) {
+    if (!isChallenge(memos[0].Memo)) return invalid('challenge_mismatch');
+  } else {
+    const [a, b] = [memos[0].Memo, memos[1].Memo];
+    if (!((isChallenge(a) && isXaman(b)) || (isXaman(a) && isChallenge(b)))) return invalid('challenge_mismatch');
+  }
 
   return {
     valid: true,
@@ -279,7 +309,7 @@ function verifySignedTxPayload(payload, {
   }
   if (meta.cancelled === true) return { state: 'declined' };
   if (meta.resolved !== true) {
-    return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'waiting_for_signature' };
+    return { state: isPayloadExpired(meta, { expiresAtMs, nowMs }) ? 'expired' : 'waiting_for_signature', payloadResolved: false };
   }
   if (meta.signed !== true) return { state: 'declined' };
   const resp = payload.response || {};
@@ -296,7 +326,7 @@ function verifySignedTxPayload(payload, {
   if (dispatchedResult && dispatchedResult !== 'tesSUCCESS' && !dispatchedResult.startsWith('ter')) {
     return { state: 'tx_failed', txResult: dispatchedResult, hash: txid };
   }
-  if (!txid) return { state: 'waiting_for_ledger' };
+  if (!txid) return { state: 'waiting_for_ledger', payloadResolved: true };
   return { hash: txid };
 }
 

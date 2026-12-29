@@ -3,7 +3,7 @@
  *  - portal: vcs_... (charity Xaman sign-in, 2 h)   - account: vcas_... (passcode + 2FA, 30 min)
  * Cleared at sign-out and expiry. Never logged.
  */
-import { deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
+import { clearAllXamanRequests, deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
 
 export interface Session { token: string; expiresAt: string; address?: string }
 const mem: { portal: Session | null; account: Session | null } = { portal: null, account: null };
@@ -16,10 +16,25 @@ export const sessions = {
   async set(kind: 'portal' | 'account', s: Session) { mem[kind] = s; await saveItem(KEY[kind], JSON.stringify(s)); },
   async restore() {
     for (const kind of ['portal', 'account'] as const) {
-      try { const v = await loadItem(KEY[kind]); const s = v ? (JSON.parse(v) as Session) : null; mem[kind] = live(s); if (s && !mem[kind]) await deleteItem(KEY[kind]); } catch { mem[kind] = null; }
+      try {
+        const v = await loadItem(KEY[kind]);
+        const s = v ? (JSON.parse(v) as Session) : null;
+        mem[kind] = live(s);
+        // Saved Xaman requests remain bound to their account after the session expires.
+        if (s && !mem[kind]) await deleteItem(KEY[kind]);
+      } catch { mem[kind] = null; }
     }
   },
   /** Drop only the VeriChar account session (vcas_), keeping any portal / member sign-in. */
-  async clearAccount() { mem.account = null; await deleteItem(KEY.account); },
-  async clear() { mem.portal = null; mem.account = null; await Promise.all([deleteItem(KEY.portal), deleteItem(KEY.account)]); },
+  async clearAccount() {
+    mem.account = null;
+    await Promise.all([clearAllXamanRequests(), deleteItem(KEY.account)]);
+  },
+  async clear(options?: { keepXaman?: boolean }) {
+    mem.portal = null; mem.account = null;
+    await Promise.all([
+      options?.keepXaman ? Promise.resolve() : clearAllXamanRequests(),
+      deleteItem(KEY.portal), deleteItem(KEY.account),
+    ]);
+  },
 };

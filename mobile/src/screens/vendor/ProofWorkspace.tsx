@@ -9,7 +9,7 @@ import { ApiError, type ApiClient, type VendorGift } from '../../api/client.ts';
 import { Body, Button, Check, Note, Row, Steps, Title, Workspace, short, s as ks } from '../../ui/kit.tsx';
 import { say } from '../../ui/copy.ts';
 import { usePrivateScreen } from '../../platform/privacyScreen.ts';
-import { useSigner } from '../../flows/signer.tsx';
+import { useSigner, useXamanRecovered } from '../../flows/signer.tsx';
 import { buildLocationBlock, type EvidenceCommitment, type EvidenceKind, type GpsFix } from '../../security/proofHash.ts';
 import { CONSENT_TEXT, MAX_EVIDENCE, evidenceProblem, hashFileThenDelete, hashLivePhotoThenDelete } from '../../security/evidence.ts';
 import { currentFix, fileIO, pickFile, takePhoto } from '../../platform/device.ts';
@@ -30,6 +30,13 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const clearPrivate = () => { setConsentAt(null); setPhotoMeta(null); setFix(null); };
+  useXamanRecovered((event) => {
+    if (event.request.kind !== 'proof' || event.request.ctx.screen !== 'vendor-proof' || event.request.ctx.id !== gift.gift.escrowId) return false;
+    clearPrivate();
+    if (event.discarded) setMsg({ kind: 'warn', text: 'Proof not signed. Start again.' });
+    else onSent();
+    return true;
+  });
   const problem = evidenceProblem(items);
   const add = async (from: 'file' | 'camera') => {
     if (items.length >= MAX_EVIDENCE) return setMsg({ kind: 'err', text: 'Up to 16 files.' });
@@ -72,6 +79,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
       const t = await signer.sign({ kind: 'proof', purpose: 'Sign your proof of delivery.', ctx: { screen: 'vendor-proof', id: escrowId }, start: async () => { let r: Awaited<ReturnType<typeof submit>>; try { r = await submit(); } catch (e) { if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou())) throw e; r = await submit(); } return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
       clearPrivate();
       if (t.state === 'done') onSent();
+      else if (t.state === 'deferred') setMsg(null);
       else setMsg({ kind: 'warn', text: t.state === 'busy' ? 'Signing is busy. Try again in a minute, then send the proof again.' : 'Proof not signed. Start again.' });
     } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
   };

@@ -65,6 +65,22 @@ describe('Xaman SignIn verification', () => {
     assert.equal(r.state, 'signed');
   });
 
+  it('accepts Xaman-added xaman-signin UUID memo alongside VeriChar memo, and refuses wrong UUID or extra memos', () => {
+    const wallet = xrpl.Wallet.generate();
+    const withXamanMemo = signInBlob(wallet, msg(), { memoType: 'verichar/account-link', xamanSignInUuid: UUID });
+    const ok = verifySignedSignIn(signedPayload(withXamanMemo, { account: wallet.classicAddress }), { payloadUuid: UUID, message: msg() });
+    assert.deepEqual([ok.state, ok.address], ['signed', wallet.classicAddress]);
+
+    for (const blob of [
+      signInBlob(wallet, msg(), { memoType: 'verichar/account-link', xamanSignInUuid: '11111111-2222-4333-8444-555555555555' }),
+      signInBlob(wallet, msg(), { memoType: 'verichar/account-link', xamanSignInUuid: 'not-a-uuid' }),
+      signInBlob(wallet, msg(), { memoType: 'verichar/account-link', xamanSignInUuid: UUID, extraMemo: true }),
+    ]) {
+      const bad = verifySignedSignIn(signedPayload(blob, { account: wallet.classicAddress }), { payloadUuid: UUID, message: msg() });
+      assert.deepEqual([bad.state, bad.reason], ['invalid', 'challenge_mismatch']);
+    }
+  });
+
   it('refuses a different memo (other nonce, other domain, extra memo)', () => {
     const wallet = xrpl.Wallet.generate();
     for (const blob of [
@@ -136,8 +152,10 @@ describe('Xaman sign-in message and payload', () => {
     const body = signInPayloadBody({ message: m, returnUrl: 'https://verichar.net/charity?xaman=abc' });
     assert.equal(body.txjson.TransactionType, 'SignIn');
     assert.equal(body.options.submit, false);
-    assert.equal(body.options.force_network, 'TESTNET', 'pinned to the configured network, like donorGifts.js and donationRails.js');
+    assert.equal(body.options.force_network, undefined, 'off-ledger SignIn omits force_network so Xaman never requires a live Testnet node just to sign');
     assert.deepEqual(body.options.return_url, { app: 'https://verichar.net/charity?xaman=abc', web: 'https://verichar.net/charity?xaman=abc' });
+    const mobileBody = signInPayloadBody({ message: m, returnUrl: 'verichar://xaman/return?k=link&r=2500693e-9dc5-469a-b7d3-82997dd06e3e' });
+    assert.deepEqual(mobileBody.options.return_url, { app: 'verichar://xaman/return?k=link&r=2500693e-9dc5-469a-b7d3-82997dd06e3e' }, 'native app return_url sets app only (no web) to avoid Android browser hop');
     assert.equal(Buffer.from(body.txjson.Memos[0].Memo.MemoData, 'hex').toString('utf8'), m);
     assert.ok(SIGNIN_TTL_SECONDS <= 900);
   });

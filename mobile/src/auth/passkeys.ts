@@ -5,7 +5,8 @@
  */
 import { Platform } from 'react-native';
 import { create, get, isSupported } from 'react-native-passkeys';
-import type { ApiClient } from '../api/client.ts';
+import { ApiError, type ApiClient } from '../api/client.ts';
+import { plain } from '../ui/copy.ts';
 import Vault from '../crypto/shared/keyVault.js';
 
 type Json = Record<string, unknown>;
@@ -243,25 +244,49 @@ export async function addAccountPasskey(
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const prfSalt = b64u(salt);
   Vault.wipe(salt);
+  const isCancelledErr = (e: unknown): boolean => {
+    if (!e || typeof e !== 'object') return false;
+    const err = e as { message?: unknown; code?: unknown; name?: unknown };
+    // iOS: react-native-passkeys UserCancelledException. WebAuthn: NotAllowedError / AbortError.
+    if (err.code === 'ERR_USER_CANCELLED' || err.code === 'UserCancelled') return true;
+    if (err.name === 'NotAllowedError' || err.name === 'AbortError' || err.name === 'UserCancelledException') return true;
+    // Android: react-native-passkeys rejects with the code "Passkey Create" and puts its reason in the message.
+    if (err.code === 'Passkey Create' && typeof err.message === 'string') {
+      return err.message === 'UserCancelled' || /^DomError: (?:NotAllowedError|AbortError|NotAllowed|Abort) - /.test(err.message);
+    }
+    return false;
+  };
+  const baseCreateReq = {
+    challenge: pk.challenge,
+    rp: pk.rp,
+    user: pk.user,
+    pubKeyCredParams: pk.pubKeyCredParams,
+    timeout: pk.timeout,
+    attestation: pk.attestation,
+    authenticatorSelection: {
+      userVerification: 'required' as const,
+      residentKey: (['required', 'preferred', 'discouraged'] as const).includes(pk.authenticatorSelection?.residentKey as 'required')
+        ? (pk.authenticatorSelection?.residentKey as 'required' | 'preferred' | 'discouraged')
+        : undefined,
+    },
+    excludeCredentials: pk.excludeCredentials,
+  };
   let created: Json | null;
   try {
-    created = (await create({
-      challenge: pk.challenge,
-      rp: pk.rp,
-      user: pk.user,
-      pubKeyCredParams: pk.pubKeyCredParams,
-      timeout: pk.timeout,
-      attestation: pk.attestation,
-      authenticatorSelection: {
-        userVerification: 'required',
-        residentKey: (['required', 'preferred', 'discouraged'] as const).includes(pk.authenticatorSelection?.residentKey as 'required')
-          ? (pk.authenticatorSelection?.residentKey as 'required' | 'preferred' | 'discouraged')
-          : undefined,
-      },
-      excludeCredentials: pk.excludeCredentials,
-      extensions: { prf: { eval: { first: prfSalt } } },
-    })) as unknown as Json | null;
-  } catch { return { ok: false, message: 'The passkey prompt was cancelled.' }; }
+    created = (await create(vault ? { ...baseCreateReq, extensions: { prf: { eval: { first: prfSalt } } } } : baseCreateReq)) as unknown as Json | null;
+  } catch (e) {
+    if (isCancelledErr(e)) return { ok: false, message: 'The passkey prompt was cancelled.' };
+    if (vault) {
+      // Some Android Credential Manager providers reject PRF on create(); retry without PRF so registration still succeeds.
+      try {
+        created = (await create(baseCreateReq)) as unknown as Json | null;
+      } catch (retryErr) {
+        return { ok: false, message: isCancelledErr(retryErr) ? 'The passkey prompt was cancelled.' : 'Could not add a passkey. Try again.' };
+      }
+    } else {
+      return { ok: false, message: 'Could not add a passkey. Try again.' };
+    }
+  }
   if (!created) return { ok: false, message: 'The passkey prompt was cancelled.' };
   const credentialId = typeof created.rawId === 'string' ? created.rawId : String(created.id ?? '');
 
@@ -295,10 +320,16 @@ export async function addAccountPasskey(
     }
   }
   let oneTap = false;
+  let verifyErr: unknown = null;
   try {
     await api.passkeyRegisterVerify(options.challengeId, credentialForServer(created, 'create'));
     oneTap = true;
-  } catch { oneTap = false; }
-  if (!oneTap && !vaultSlot) return { ok: false, message: 'Could not add a passkey. Try again.' };
+  } catch (e) { oneTap = false; verifyErr = e; }
+  if (!oneTap && !vaultSlot) {
+    if (verifyErr instanceof ApiError && (verifyErr.code === 'step_up_required' || verifyErr.code === 'rate_limited' || verifyErr.code === 'account_session_required')) {
+      return { ok: false, message: plain(verifyErr.code) };
+    }
+    return { ok: false, message: 'Could not add a passkey. Try again.' };
+  }
   return { ok: true, vaultSlot, oneTap, record: nextRecord, prfMissing };
 }

@@ -404,7 +404,7 @@ function webauthnConfigFromEnv(env) {
     origins: String(env.WEBAUTHN_ORIGINS || 'https://verichar.net,https://www.verichar.net').split(',').map((o) => o.trim()).filter(Boolean),
     // The preview Android build is accepted on Testnet only.
     androidOrigins: String(env.WEBAUTHN_ANDROID_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean)
-      .filter((o) => o !== require('./webauthn').TESTNET_PREVIEW_ANDROID_ORIGIN || (env.NETWORK === 'testnet' && NETWORK === 'testnet')),
+      .filter((o) => o !== require('./webauthn').TESTNET_PREVIEW_ANDROID_ORIGIN || (NETWORK === 'testnet' && require('./webauthn').previewAndroidAllowed(env))),
     allowLocalhost: env.WEBAUTHN_ALLOW_LOCALHOST === 'true',
   };
 }

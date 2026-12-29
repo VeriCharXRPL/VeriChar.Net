@@ -34,7 +34,7 @@ export function assertNoSeedString(s: string, path = ''): void {
 }
 
 /** Storage allowlist: the ONLY things the app may persist. A seed has no key here, and values are scanned anyway. */
-export const ALLOWED_STORAGE_KEYS = Object.freeze(['vc.session', 'vc.portalSession', 'vc.deviceInstallId', 'vc.role', 'vc.lastNetworkBanner', 'vc.xamanPending', 'vc.vendorAddress', 'vc.accountProfile'] as const);
+export const ALLOWED_STORAGE_KEYS = Object.freeze(['vc.session', 'vc.portalSession', 'vc.deviceInstallId', 'vc.role', 'vc.lastNetworkBanner', 'vc.xamanPending', 'vc.xamanCheckLater', 'vc.vendorAddress', 'vc.accountProfile'] as const);
 export type AllowedStorageKey = (typeof ALLOWED_STORAGE_KEYS)[number];
 
 export function assertStorable(key: string, value: string): void {

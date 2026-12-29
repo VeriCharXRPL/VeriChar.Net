@@ -571,7 +571,7 @@ function buildOnRampIntent(p = {}, env = process.env) {
     return {
       ...base,
       wallet_setup: 'The donor installs Xaman from xaman.app and creates or imports a wallet on their own device. Keys never leave the device.',
-      connect_payload: { txjson: { TransactionType: 'SignIn' }, options: { force_network: NETWORK_CONFIG.xamanNetwork, expire: 10 } },
+      connect_payload: { txjson: { TransactionType: 'SignIn' }, options: { submit: false, expire: 10 } },
       api_endpoint: XAMAN_PAYLOAD_ENDPOINT,
       requires_server_side: ['XAMAN_API_KEY', 'XAMAN_API_SECRET (app credential, never a wallet secret)'],
     };

@@ -399,7 +399,7 @@ describe('enterprise.html standalone portal', () => {
     const scriptSrcs = [...PAGE.matchAll(/<script[^>]*\bsrc=["']([^"']+)/g)].map((m) => m[1]);
     // Fund a grant (December 2026) uses the same first-party release-kit, post-quantum, and key-vault
     // files as Donate and Account, pinned with SRI. No third-party scripts.
-    assert.deepEqual(scriptSrcs, ['/assets/verichar-pq.js', '/assets/verichar-release-kit.js', '/assets/verichar-key-vault.js']);
+    assert.deepEqual(scriptSrcs, ['/assets/verichar-pq.js', '/assets/verichar-release-kit.js', '/assets/verichar-key-vault.js', '/assets/verichar-xaman-watch.js']);
     assert.doesNotMatch(PAGE, /<link[^>]+rel=["']stylesheet["']/i);
     assert.doesNotMatch(PAGE, /@import|fonts\.googleapis|cdn\.|unpkg|jsdelivr|cdnjs/i);
     assert.doesNotMatch(PAGE, /\beval\(|new Function\(/);

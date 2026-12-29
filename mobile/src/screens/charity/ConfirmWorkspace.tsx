@@ -11,7 +11,7 @@ import { SlideToConfirm } from '../../ui/SlideToConfirm.tsx';
 import { say } from '../../ui/copy.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { usePrivateScreen } from '../../platform/privacyScreen.ts';
-import { useSigner } from '../../flows/signer.tsx';
+import { useSigner, useXamanRecovered } from '../../flows/signer.tsx';
 import { buildLocationBlock, type GpsFix } from '../../security/proofHash.ts';
 import { CONSENT_TEXT, hashLivePhotoThenDelete } from '../../security/evidence.ts';
 import { currentFix, fileIO, takePhoto } from '../../platform/device.ts';
@@ -34,6 +34,21 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const clearPrivate = () => { setConsentAt(null); setPhotoMeta(null); setFix(null); };
+  useXamanRecovered((event) => {
+    if (event.request.kind !== 'decision' || event.request.ctx.id !== proof.id) return false;
+    if (event.request.ctx.screen === 'charity-confirm') {
+      clearPrivate();
+      if (event.discarded) setMsg({ kind: 'warn', text: 'Confirming did not finish. Start again.' });
+      else onConfirmed();
+      return true;
+    }
+    if (event.request.ctx.screen === 'charity-dispute') {
+      if (event.discarded) setMsg({ kind: 'warn', text: 'Not reported. Nothing was sent.' });
+      else { setMsg({ kind: 'ok', text: 'Reported. The gift is paused; the donor can get a refund after the refund date.' }); setTimeout(onBack, 1500); }
+      return true;
+    }
+    return false;
+  });
   const ready = !!consentAt && !!photoMeta && !!fix;
 
   // One-tap drop-off capture: live receipt photo + foreground GPS fix in a single tap (zero background tracking).
@@ -66,7 +81,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
       const location = buildLocationBlock({ consentAcceptedAt: consentAt!, gps: live, photoMetadataSha256: photoMeta! });
       const t = await signer.sign({ kind: 'decision', purpose: 'Confirm this delivery for your charity.', ctx: { screen: 'charity-confirm', id: proof.id }, start: async () => { const r = await api.decideDelivery(proof.id, { decision: 'confirm', location }); return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
       clearPrivate();
-      if (t.state === 'done') onConfirmed(); else setMsg({ kind: 'warn', text: t.state === 'cancelled' ? 'Not confirmed. Nothing was sent.' : 'Confirming did not finish. Start again.' });
+      if (t.state === 'done') onConfirmed(); else if (t.state === 'deferred') setMsg(null); else setMsg({ kind: 'warn', text: t.state === 'cancelled' ? 'Not confirmed. Nothing was sent.' : 'Confirming did not finish. Start again.' });
     } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
   };
   const report = async () => {
@@ -75,6 +90,7 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
     try {
       const t = await signer.sign({ kind: 'decision', purpose: 'Report a problem with this delivery.', ctx: { screen: 'charity-dispute', id: proof.id }, start: async () => { const r = await api.decideDelivery(proof.id, { decision: 'dispute', reason }); return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
       if (t.state === 'done') { setMsg({ kind: 'ok', text: 'Reported. The gift is paused; the donor can get a refund after the refund date.' }); setTimeout(onBack, 1500); }
+      else if (t.state === 'deferred') setMsg(null);
       else setMsg({ kind: 'warn', text: 'Not reported. Nothing was sent.' });
     } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }
   };

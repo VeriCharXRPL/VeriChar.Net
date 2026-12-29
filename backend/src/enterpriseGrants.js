@@ -298,7 +298,7 @@ function createEnterpriseGrantRoutes({
       await releaseIfSupported(reqRecord.id);
       return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt });
     }
-    if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt });
+    if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
     if (!ledgerAllowed(response)) return undefined;
     let created;
     try {
@@ -318,7 +318,7 @@ function createEnterpriseGrantRoutes({
     } catch {
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
-    if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt });
+    if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
     if (created.owner !== account) return sendJson(response, 409, { error: 'grant_wrong_owner' });
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });

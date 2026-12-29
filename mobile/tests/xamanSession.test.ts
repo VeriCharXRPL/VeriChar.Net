@@ -6,6 +6,7 @@ import { UUID_A, UUID_B } from './helpers.ts';
 import { plain } from '../src/ui/copy.ts';
 
 const SIGN = 'https://xumm.app/sign/' + UUID_B;
+const NATIVE_SIGN = 'xumm://xumm.app/sign/' + UUID_B;
 function harness(finish: () => Promise<{ pending: true } | { pending: false; [k: string]: unknown }>) {
   let stored: PendingRequest | null = null; const opened: string[] = []; let finishes = 0;
   const s = createXamanSession({ save: async (r) => { stored = r; }, load: async () => stored, clear: async () => { stored = null; }, openUrl: async (u) => { opened.push(u); }, finish: async () => { finishes++; return finish(); } });
@@ -19,7 +20,7 @@ test('start persists BEFORE opening, and only opens an allowlisted Xaman URL', a
   assert.equal(h.opened.length, 0);
   await assert.rejects(() => h.s.start(h.rec, null), { code: 'xaman_busy' });
   await h.s.start(h.rec, SIGN);
-  assert.deepEqual(h.opened, [SIGN]); assert.equal(h.stored?.requestId, UUID_A);
+  assert.deepEqual(h.opened, [NATIVE_SIGN]); assert.equal(h.stored?.requestId, UUID_A);
   assert.ok(!JSON.stringify(h.stored).match(/latitude|photoMetadata|acceptedAt|vcas_|vcs_/));
 });
 test('AppState resume resolves without any link (mandatory path); done clears the record', async () => {
@@ -50,6 +51,8 @@ test('outcome mapping: pending, rejected, expired, used, step-up (record kept fo
   const cases: [unknown, string, boolean][] = [
     [{ pending: true }, 'pending', true],
     [new ApiError(401, 'xaman_rejected'), 'rejected', false],
+    [new ApiError(401, 'wallet_proof_failed'), 'rejected', false],
+    [new ApiError(401, 'account_session_required'), 'error', true],
     [new ApiError(409, 'signature_rejected'), 'rejected', false],
     [new ApiError(410, 'signature_request_expired'), 'expired', false],
     [new ApiError(409, 'signature_request_used'), 'done', false],
@@ -92,7 +95,7 @@ test('a signed request that first looks declined is finished on retry, and a ses
   assert.equal(s401.stored?.requestId, UUID_A);
 });
 
-test('hardening: wrong_network, wrong_wallet, and escrow_tx_failed clear pending request with plain copy', async () => {
+test('hardening: wrong_network, wrong_wallet, and escrow_tx_failed clear rejected requests with plain copy', async () => {
   for (const code of ['wrong_network', 'wrong_wallet', 'grant_wrong_owner', 'donor_account_mismatch', 'escrow_tx_failed']) {
     let saved: PendingRequest | null = {
       kind: 'gift',
@@ -109,7 +112,7 @@ test('hardening: wrong_network, wrong_wallet, and escrow_tx_failed clear pending
       finish: async () => { throw new ApiError(409, code); },
     });
     const out = await s.resolvePending('manual');
-    assert.deepEqual(out, { state: 'error', code });
+    assert.deepEqual(out, { state: 'error', code, cleared: true });
     assert.equal(saved, null);
     assert.notEqual(outcomeCopy(out), 'Something went wrong. Nothing was sent. Try again.');
   }

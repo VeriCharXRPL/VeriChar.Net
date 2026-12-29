@@ -322,7 +322,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal(Buffer.from(sent.txjson.Memos[0].Memo.MemoType, 'hex').toString(), 'verichar/statement');
     const finish = (secret = p.body.requestSecret) => call('POST', `/v1/deliveries/signatures/${p.body.requestId}/finish`, { body: { requestSecret: secret } });
 
-    assert.deepEqual((await finish()).body, { state: 'pending' });
+    assert.deepEqual((await finish()).body, { state: 'pending', payloadResolved: false });
     assert.equal((await finish('f'.repeat(64))).status, 404);
     xaman.sign(xaman.last().uuid, stranger);
     const wrong = await finish();

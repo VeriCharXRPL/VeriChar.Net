@@ -108,7 +108,7 @@ describe('route level: charity portal start and account sign-in challenge', () =
     s = await call('POST', '/v1/charity/xaman/start', { ein: '12-3456789', client: 'mobile', returnUrl: 'https://evil.example' });
     assert.equal(s.status, 201);
     assert.equal(last().app, 'verichar://xaman/return?k=portal&r=' + s.body.requestId);
-    assert.equal(last().web, last().app);
+    assert.equal(last().web, undefined, 'mobile return_url must be app-only so Xaman skips the origin browser hop');
     assert.ok(!JSON.stringify(xaman.created[xaman.created.length - 1].body).includes('evil'));
   });
 
