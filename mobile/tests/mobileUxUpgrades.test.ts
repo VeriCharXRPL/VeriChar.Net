@@ -303,7 +303,7 @@ test('charity needs: list, create, draft, edit, publish and withdraw use the pri
   assert.throws(() => assertCompanionRoute('charity', 'DELETE', '/v1/charity/needs/' + UUID_A));
   assert.match(src('screens/charity/CharityNeeds.tsx'), /<AmountText/);
   assert.match(src('screens/charity/CharityNeeds.tsx'), /<AmountReveal/);
-  assert.match(src('ui/Sidebar.tsx'), /role === 'charity' \? \(\s*<Button label="Items needed"/);
+  assert.match(src('ui/Sidebar.tsx'), /role === 'charity' \? \(\s*(?:<>\s*)?<Button label="Items needed"/);
 });
 
 function order(over: Partial<CompletedOrder> = {}): CompletedOrder {
@@ -361,6 +361,21 @@ test('vendor earnings: CSV uses CRLF, quotes special characters, neutralizes for
   assert.equal(backend.USD_NOTE, EARNINGS_USD_NOTE);
   assert.ok(csv.includes(csvCell(EARNINGS_USD_NOTE)));
   assert.ok(earningsSummary(report).includes(EARNINGS_USD_NOTE));
+});
+
+test('VeriPro earnings exports use the per-job USD note', () => {
+  const records = recordsFromCompletedOrders([order({ closedAt: '2026-03-01T00:00:00Z' })]);
+  const report = buildEarningsReport(records, { year: 2026, product: 'VeriPro' });
+  const jobNote = 'USD amounts are the amounts entered for each job and are counted once per job.';
+  for (const output of [earningsCsv(report), earningsSummary(report)]) {
+    assert.ok(output.includes(jobNote));
+    assert.equal(output.includes(EARNINGS_USD_NOTE), false);
+  }
+  const vendor = buildEarningsReport(records, { year: 2026, product: 'VeriChar' });
+  for (const output of [earningsCsv(vendor), earningsSummary(vendor)]) {
+    assert.ok(output.includes(EARNINGS_USD_NOTE));
+    assert.equal(output.includes(jobNote), false);
+  }
 });
 
 test('vendor earnings: adapter calls the authenticated paginated endpoint and refuses partial or invalid data', async () => {

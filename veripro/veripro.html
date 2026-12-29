@@ -164,6 +164,7 @@ textarea{min-height:74px;resize:vertical}
     <button role="tab" type="button" id="mt-overview" aria-controls="tab-overview" aria-selected="true">Overview</button>
     <button role="tab" type="button" id="mt-jobs" aria-controls="tab-jobs" aria-selected="false">Job Board</button>
     <button role="tab" type="button" id="mt-post" aria-controls="tab-post" aria-selected="false">Post a Job</button>
+    <button role="tab" type="button" id="mt-earnings" aria-controls="tab-earnings" aria-selected="false">Earnings</button>
     <button role="tab" type="button" id="mt-auth" aria-controls="tab-auth" aria-selected="false">Sign In &amp; Verify</button>
     <button role="tab" type="button" id="mt-proof" aria-controls="tab-proof" aria-selected="false">Completion &amp; Proof</button>
   </nav>
@@ -176,6 +177,7 @@ textarea{min-height:74px;resize:vertical}
       <button role="tab" type="button" id="t-overview" aria-controls="tab-overview" aria-selected="true"><span>Overview</span></button>
       <button role="tab" type="button" id="t-jobs" aria-controls="tab-jobs" aria-selected="false"><span>Job Board</span></button>
       <button role="tab" type="button" id="t-post" aria-controls="tab-post" aria-selected="false"><span>Post a Job</span></button>
+      <button role="tab" type="button" id="t-earnings" aria-controls="tab-earnings" aria-selected="false"><span>Earnings</span></button>
       <button role="tab" type="button" id="t-auth" aria-controls="tab-auth" aria-selected="false"><span>Sign In &amp; Verify</span></button>
       <button role="tab" type="button" id="t-proof" aria-controls="tab-proof" aria-selected="false"><span>Completion &amp; Proof</span></button>
     </nav>
@@ -444,6 +446,29 @@ textarea{min-height:74px;resize:vertical}
       </div>
     </section>
 
+    <!-- TAB: EARNINGS -->
+    <section id="tab-earnings" role="tabpanel" aria-labelledby="t-earnings" hidden>
+      <div class="vhead">
+        <div>
+          <p class="eyebrow">VeriPro · Earnings</p>
+          <h2>Earnings &amp; past jobs</h2>
+          <p class="lede">Your paid jobs, with the dollar amount stored on each job. Hover or tap an amount to see the XRP.</p>
+        </div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <div class="btns" style="align-items:center">
+          <button class="btn" type="button" id="vpEarnPrev">Previous year</button>
+          <b id="vpEarnYear" aria-live="polite"></b>
+          <button class="btn" type="button" id="vpEarnNext">Next year</button>
+          <button class="btn gold" type="button" id="vpEarnCsv">Download CSV</button>
+        </div>
+        <div id="vpEarnTotals" style="margin-top:12px"></div>
+        <div id="vpEarnList" aria-live="polite" style="margin-top:12px"></div>
+        <p class="note" id="vpEarnNote" style="margin-top:12px"></p>
+        <div class="msg" id="vpEarnMsg" aria-live="polite"></div>
+      </div>
+    </section>
+
     <footer class="foot">
       <div>VeriPro Job Connector · In development, XRPL Testnet only · 0% platform fee · Zero custody</div>
       <nav aria-label="Footer">
@@ -459,7 +484,7 @@ textarea{min-height:74px;resize:vertical}
 (function () {
   'use strict';
   var API = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') ? '' : 'https://api.verichar.net';
-  var TABS = ['overview', 'jobs', 'post', 'auth', 'proof'];
+  var TABS = ['overview', 'jobs', 'post', 'earnings', 'auth', 'proof'];
   var state = { gateOpen: false, sessionToken: '', member: null, xaman: null, xamanSocket: null, dropPhoto: null, dropGps: null, dropConsentAt: null };
 
   function $(id) { return document.getElementById(id); }
@@ -482,6 +507,7 @@ textarea{min-height:74px;resize:vertical}
       });
     });
     if (name === 'jobs' && state.gateOpen) loadJobs();
+    if (name === 'earnings') loadEarnings();
   }
 
   TABS.forEach(function (t) {
@@ -833,6 +859,99 @@ textarea{min-height:74px;resize:vertical}
     }
   });
 
+
+  // Earnings: GET /v1/veripro/earnings (member session, own paid jobs only). Every page is loaded before
+  // anything is shown or exported, so a partial list is never presented as complete.
+  var earnYear = new Date().getUTCFullYear();
+  var earnRows = [];
+  var earnReport = null;
+  async function earningsPage(year, cursor) {
+    var q = '?taxYear=' + encodeURIComponent(String(year)) + '&limit=200' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+    return api('GET', '/earnings' + q);
+  }
+  async function loadEarnings() {
+    $('vpEarnYear').textContent = 'Tax year ' + earnYear;
+    $('vpEarnNext').disabled = earnYear >= new Date().getUTCFullYear();
+    $('vpEarnList').textContent = '';
+    $('vpEarnTotals').textContent = '';
+    if (!state.sessionToken) { setMsg('vpEarnMsg', 'Sign in with Xaman as a verified member to see your earnings.', 'warn'); return; }
+    setMsg('vpEarnMsg', 'Loading paid jobs…');
+    var rows = [], cursor = null, seen = {}, report = null, guard = 0;
+    try {
+      do {
+        var r = await earningsPage(earnYear, cursor);
+        if (!r.ok || !r.data || r.data.scope !== 'veripro' || !Array.isArray(r.data.orders)) {
+          setMsg('vpEarnMsg', r.status === 401 || r.status === 403 ? 'Sign in with Xaman as a verified member to see your earnings.' : 'Earnings could not be loaded. Try again.', 'err');
+          return;
+        }
+        report = r.data;
+        r.data.orders.forEach(function (o) { if (!seen[o.id]) { seen[o.id] = true; rows.push(o); } });
+        cursor = r.data.nextCursor;
+        if (cursor && seen['c:' + cursor]) throw new Error('cursor');
+        if (cursor) seen['c:' + cursor] = true;
+        guard += 1;
+      } while (cursor && guard < 1000);
+      if (cursor) throw new Error('incomplete');
+    } catch (e) {
+      setMsg('vpEarnMsg', 'Earnings could not be loaded completely. Try again.', 'err');
+      return;
+    }
+    earnRows = rows;
+    earnReport = report;
+    setMsg('vpEarnMsg', '');
+    var tot = document.createElement('div');
+    tot.appendChild(makeUsdPill(report.totals.amountUsd || '0.00', report.totals.amountXrp));
+    var cnt = document.createElement('p');
+    cnt.className = 'note';
+    cnt.textContent = (report.totals.count === 1 ? '1 paid job' : report.totals.count + ' paid jobs') + ' in ' + earnYear + ' (UTC)';
+    tot.appendChild(cnt);
+    if (report.undatedReleased) {
+      var un = document.createElement('p');
+      un.className = 'note';
+      un.textContent = report.undatedReleased + (report.undatedReleased === 1 ? ' paid job has' : ' paid jobs have') + ' no payment date and ' + (report.undatedReleased === 1 ? 'is' : 'are') + ' not included in this yearly report.';
+      tot.appendChild(un);
+    }
+    $('vpEarnTotals').appendChild(tot);
+    $('vpEarnNote').textContent = (report.bookkeepingNote || '') + ' ' + (report.usdNote || '');
+    if (!rows.length) { $('vpEarnList').textContent = 'No paid jobs for this period.'; return; }
+    rows.forEach(function (o) {
+      var row = document.createElement('div');
+      row.className = 'card';
+      row.style.marginTop = '8px';
+      var h = document.createElement('b');
+      h.textContent = o.jobTitle || 'Job';
+      row.appendChild(h);
+      if (o.counterparty) { var c = document.createElement('p'); c.className = 'note'; c.textContent = o.counterparty; row.appendChild(c); }
+      if (o.amountUsd) row.appendChild(makeUsdPill(o.amountUsd, o.amountXrp));
+      else { var p = document.createElement('p'); p.className = 'note'; p.textContent = 'Dollar amount pending'; row.appendChild(p); }
+      var d = document.createElement('p');
+      d.className = 'note';
+      d.textContent = o.settledAt ? 'Paid ' + String(o.settledAt).slice(0, 10) + ' (UTC)' : 'Payment date unavailable';
+      row.appendChild(d);
+      $('vpEarnList').appendChild(row);
+    });
+  }
+  function csvCellJs(v) {
+    var s = v == null ? '' : String(v);
+    if (/^[\t\r\n]/.test(s) || /^\s*[=+\-@]/.test(s)) s = "'" + s;
+    return /[",\r\n]/.test(s) || /^\s|\s$/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  async function downloadEarningsCsv() {
+    if (!state.sessionToken) { setMsg('vpEarnMsg', 'Sign in with Xaman as a verified member to download your earnings.', 'warn'); return; }
+    var headers = { accept: 'text/csv' };
+    headers['x-charity-session'] = state.sessionToken;
+    var res = await fetch(API + '/v1/veripro/earnings.csv?taxYear=' + encodeURIComponent(String(earnYear)), { headers: headers });
+    if (!res.ok) { setMsg('vpEarnMsg', 'The CSV could not be downloaded. Try again.', 'err'); return; }
+    var blob = await res.blob();
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'veripro-earnings-' + earnYear + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
+  $('vpEarnPrev').addEventListener('click', function () { if (earnYear > 2000) { earnYear -= 1; loadEarnings(); } });
+  $('vpEarnNext').addEventListener('click', function () { if (earnYear < new Date().getUTCFullYear()) { earnYear += 1; loadEarnings(); } });
+  $('vpEarnCsv').addEventListener('click', function () { downloadEarningsCsv(); });
   checkGate();
 })();
 </script>

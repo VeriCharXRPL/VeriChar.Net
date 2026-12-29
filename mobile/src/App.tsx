@@ -48,6 +48,7 @@ import { SettingsScreen } from './screens/SettingsScreen.tsx';
 import { DeleteAccountScreen } from './screens/DeleteAccountScreen.tsx';
 import { CharityNeeds } from './screens/charity/CharityNeeds.tsx';
 import { VendorEarnings } from './screens/vendor/VendorEarnings.tsx';
+import { CharityRecords } from './screens/charity/CharityRecords.tsx';
 import { AppLockedContext, LockScreen } from './screens/LockScreen.tsx';
 import { createAppLock, renderLockGate } from './auth/appLock.ts';
 import { linkedAddress, nextStep, type StatusWithSession } from './auth/signInSteps.ts';
@@ -69,7 +70,7 @@ const hardware = createHardwareSlot(expoSecureSlotStore, sha256Hex);
 
 type Route =
   | { at: 'signin' } | { at: 'settings' } | { at: 'delete-account' }
-  | { at: 'charity-needs' } | { at: 'vendor-earnings' } | { at: 'donor-needs' } | { at: 'donor-gifts' } | { at: 'charity-queue' } | { at: 'charity-confirm'; item: QueueItem } | { at: 'charity-handoff'; item: QueueItem }
+  | { at: 'charity-needs' } | { at: 'vendor-earnings' } | { at: 'charity-records' } | { at: 'donor-needs' } | { at: 'donor-gifts' } | { at: 'charity-queue' } | { at: 'charity-confirm'; item: QueueItem } | { at: 'charity-handoff'; item: QueueItem }
   | { at: 'vendor-orders' } | { at: 'vendor-proof'; gift: VendorGift };
 
 function CompanionApp() {
@@ -313,6 +314,9 @@ function CompanionApp() {
       case 'donor-gifts':
         screen = signedIn && role === 'donor' ? <DonorHome api={api} view="gifts" onMenu={openMenu} /> : null;
         break;
+      case 'charity-records':
+        screen = signedIn && role === 'charity' ? <CharityRecords api={api} onMenu={openMenu} /> : null;
+        break;
       case 'vendor-earnings':
         screen = signedIn && role === 'vendor' ? <VendorEarnings api={api} onMenu={openMenu} /> : null;
         break;
@@ -370,6 +374,7 @@ function CompanionApp() {
         onOpenSettings={() => setRoute({ at: 'settings' })}
         onOpenNeeds={() => { if (!appLock.isBlocked() && sessions.account() && role === 'charity') setRoute({ at: 'charity-needs' }); }}
         onOpenEarnings={() => { if (!appLock.isBlocked() && sessions.account() && role === 'vendor') setRoute({ at: 'vendor-earnings' }); }}
+        onOpenRecords={() => { if (!appLock.isBlocked() && sessions.account() && role === 'charity') setRoute({ at: 'charity-records' }); }}
         onOpenGifts={() => { if (!appLock.isBlocked() && sessions.account() && role === 'donor') setRoute({ at: 'donor-gifts' }); }}
         onOpenSigning={() => { if (!appLock.isBlocked()) setRoute(workspaceRoute(role)); }}
         onSignOut={() => { void signOut(); }}

@@ -52,6 +52,7 @@ const statements = require('./deliveryStatements');
 const delivery = require('./deliveryConfirmation');
 const { shippingSnapshotOf } = require('./shippingTiers');
 const rolloverPrompt = require('./rolloverPrompt');
+const records = require('./branchRecords');
 const location = require('./deliveryLocation');
 const xaman = require('./xamanSignIn');
 
@@ -732,6 +733,31 @@ function createDeliveryRoutes({
 
   const walletRequired = (response) => sendJson(response, 403, { error: 'wallet_signature_required', message: LABELS.emailSession });
 
+  /** GET /v1/charity/records: received gifts and deliveries for the signed-in charity's own needs, plus CSV. */
+  async function handleCharityRecords(request, response, url) {
+    const ctx = await charityAuth.requireSession(request, response);
+    if (!ctx) return undefined;
+    if (!charityAuth.requireVerified(ctx, response, { allowFlagged: true })) return undefined;
+    try {
+      const q = records.parseRecordsQuery(url.searchParams, {
+        scope: 'charity', forceCsv: url.pathname === '/v1/charity/records.csv',
+      });
+      const report = await records.charityRecords({
+        portalStore, deliveryStore, applicationId: ctx.application.id, query: q, network: NETWORK, nowMs: ctx.nowMs,
+      });
+      if (q.format === 'csv') {
+        return records.sendCsv(response, records.charityRecordsCsv(report),
+          'verichar-charity-records-' + (q.year === null ? 'all' : q.year) + '.csv');
+      }
+      return sendJson(response, 200, report);
+    } catch (error) {
+      if (error instanceof records.EarningsError) {
+        return sendJson(response, error.status, { error: error.code, field: error.field });
+      }
+      throw error;
+    }
+  }
+
   async function handleCharityList(request, response) {
     const ctx = await charityAuth.requireSession(request, response);
     if (!ctx) return undefined;
@@ -974,6 +1000,11 @@ function createDeliveryRoutes({
       if (path === '/v1/charity/deliveries') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         await handleCharityList(request, response);
+        return true;
+      }
+      if (path === '/v1/charity/records' || path === '/v1/charity/records.csv') {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        await handleCharityRecords(request, response, url);
         return true;
       }
       let m = ROUTES.need.exec(path);

@@ -4,7 +4,7 @@
  * No camera and no location. VeriChar never holds funds or keys. 0% platform fee.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import type { ApiClient, DonorGiftRow, DonorNeed } from '../../api/client.ts';
 import { ApiError } from '../../api/client.ts';
 import Kit from '../../crypto/shared/releaseKit.js';
@@ -16,6 +16,7 @@ import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { Body, Button, Note, Row, Title, Workspace } from '../../ui/kit.tsx';
 import { toggleReveal } from '../../ui/money.ts';
 import { theme } from '../../ui/theme.ts';
+import { DONOR_RECORDS_NOTE, donorRecordsCsv, loadAllRecords, type DonorRecord } from '../../shared/recordsCsv.ts';
 
 const STATUS: Record<string, string> = { funded: 'Locked for the vendor', released: 'Paid to the vendor', refunded: 'Returned to you' };
 const PLACEHOLDER_SECRET = '0'.repeat(64);
@@ -45,6 +46,8 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
   const [revealed, setRevealed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [chosen, setChosen] = useState<DonorNeed | null>(null);
+  const [exportText, setExportText] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
 
   useEffect(() => { setTab(view); }, [view]);
 
@@ -80,6 +83,21 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
       } catch (e) { setNote(message(e)); setNoteKind('err'); }
     })();
   }, [loadAccount, loadNeeds, loadGifts, tab]);
+
+  async function exportGifts() {
+    if (!linked || exportBusy) return;
+    setExportBusy(true);
+    try {
+      const all = await loadAllRecords<DonorRecord>((cursor) => api.donorGiftRecords(linked, cursor));
+      const csv = donorRecordsCsv(all.records, all.totals);
+      setExportText(csv);
+      try { await Share.share({ title: 'verichar-donor-gifts.csv', message: csv }); } catch { /* the export stays visible to copy */ }
+    } catch {
+      setNote('The export could not be prepared. Please try again.'); setNoteKind('err');
+    } finally {
+      setExportBusy(false);
+    }
+  }
 
   async function linkWallet() {
     setBusy(true); setNote(null);
@@ -189,6 +207,14 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
           <Title>My gifts</Title>
           {!linked ? <Body muted>Connect your signing account to see your gifts.</Body> : null}
           {linked && gifts && gifts.length === 0 ? <Body muted>No gifts from this account yet.</Body> : null}
+          {linked && gifts && gifts.length > 0 ? <Button kind="ghost" label="Share CSV of my gifts" disabled={exportBusy} onPress={() => { void exportGifts(); }} /> : null}
+          {exportText ? (
+            <View style={st.card}>
+              <Body muted>{DONOR_RECORDS_NOTE}</Body>
+              <Body muted>Press and hold the text to select and copy it.</Body>
+              <Text selectable style={st.exportText}>{exportText}</Text>
+            </View>
+          ) : null}
           {(gifts || []).map((g, i) => {
             const id = 'gift-' + i;
             return (
@@ -216,4 +242,5 @@ const st = StyleSheet.create({
   item: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16 },
   amt: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18 },
   reveal: { color: theme.ink, fontSize: 14 },
+  exportText: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 12, lineHeight: 18, flexShrink: 1 },
 });

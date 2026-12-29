@@ -455,6 +455,8 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     <label class="f" style="flex:1;min-width:240px"><span data-net="address">Your XRPL Testnet address</span><input id="mineAcct" autocomplete="off" spellcheck="false" placeholder="r…"></label>
     <button class="btn gold" type="submit" style="align-self:end">Show my gifts</button>
    </form>
+   <div class="btns" style="margin-top:10px"><button class="btn" type="button" id="mineCsv" hidden>Download CSV of my gifts</button></div>
+   <p class="note" id="mineCsvNote" hidden>Testnet bookkeeping export of your gifts for your records. VeriChar issues no tax receipts.</p>
    <div id="mineMsg" aria-live="polite"></div>
   </div>
   <div id="mineList" style="margin-top:16px"></div>
@@ -948,6 +950,35 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
   }
 
   // ---------------------------------------------------------------- my gifts
+
+  // Bookkeeping CSV of every gift from the address shown (GET /v1/donor/gifts/records.csv, complete file).
+  let mineCsvAccount = '';
+  $('#mineCsv').addEventListener('click', async () => {
+    if (!mineCsvAccount) return;
+    try {
+      const res = await fetch(API + '/v1/donor/gifts/records.csv?account=' + encodeURIComponent(mineCsvAccount), { headers: { accept: 'text/csv' }, credentials: 'include', cache: 'no-store' });
+      if (!res.ok) {
+        const el = $('#mineMsg');
+        showMsg(el, 'err', 'The CSV could not be downloaded. Try again.');
+        if (res.status === 401 || res.status === 403) {
+          const actions = document.createElement('div');
+          actions.className = 'btns';
+          actions.style.marginTop = '10px';
+          const link = document.createElement('a');
+          link.className = 'btn';
+          link.href = '/account?returnPortal=donate';
+          link.textContent = 'Account & Privacy Settings';
+          actions.append(link);
+          el.append(actions);
+        }
+        return undefined;
+      }
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'verichar-donor-gifts.csv';
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { showMsg($('#mineMsg'), 'err', 'The CSV could not be downloaded. Try again.'); }
+  });
   function timelineHtml(steps) {
     return '<ol class="tl">' + steps.map((st) => `<li class="${esc(st.state)}"><b>${esc(st.label)}${st.state === 'current' ? ' <span class="sr">(current step)</span>' : ''}</b>${st.at ? `<small>${fmtDateTime(st.at)}</small>` : ''}${st.note ? `<span>${esc(st.note)}</span>` : ''}${st.explorerUrl ? ` <a href="${esc(explorerHref(st.explorerUrl))}" target="_blank" rel="noopener noreferrer">View on the ${esc(explorerName())} explorer<span class="sr"> (opens in a new tab)</span></a>` : ''}</li>`).join('') + '</ol>';
   }
@@ -978,6 +1009,9 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     const r = await api('/v1/donor/gifts?account=' + encodeURIComponent(account));
     if (!r.ok) { $('#mineList').innerHTML = ''; return showMsg($('#mineMsg'), 'err', errorText(r.body, r.status)); }
     mine = r.body.gifts || [];
+    mineCsvAccount = mine.length ? account : '';
+    $('#mineCsv').hidden = !mine.length;
+    $('#mineCsvNote').hidden = !mine.length;
     const pending = r.body.pending || [];
     showMsg($('#mineMsg'), '', '');
     $('#mineList').innerHTML = (pending.length ? `<div class="msg warn" role="status">${pending.length === 1 ? 'One gift is' : pending.length + ' gifts are'} prepared but not on the ledger yet (held until ${esc(fmtTime(pending[0].heldUntil))}).</div>` : '')

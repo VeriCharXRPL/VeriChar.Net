@@ -31,6 +31,8 @@ const {
   shippingTierCatalog,
 } = require('./shippingTiers');
 const rolloverPrompt = require('./rolloverPrompt');
+const records = require('./branchRecords');
+const earningsQuery = require('./earningsExport');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const UUID_RE = new RegExp('^' + UUID + '$', 'i');
@@ -1276,6 +1278,35 @@ function createVeriProRoutes({
     return false;
   }
 
+  /**
+   * GET /v1/veripro/earnings: the signed-in verified member's own paid jobs (released escrows paid to
+   * the member's wallet). Member wallet session only; never another member's records.
+   */
+  async function handleEarnings(request, response, url) {
+    const ctx = await resolveMemberWalletSession(request, response);
+    if (!ctx) return undefined;
+    if (!donorStore || typeof donorStore.listReleasedEarnings !== 'function') {
+      return err(response, 503, 'veripro_earnings_unavailable');
+    }
+    try {
+      const nowMs = now();
+      const forceCsv = url.pathname === '/v1/veripro/earnings.csv';
+      // Same query rules and cursor format as GET /v1/vendor/earnings (one UTC tax year).
+      const q = earningsQuery.parseEarningsQuery(url.searchParams, { nowMs, scope: 'veripro', forceCsv });
+      const report = await records.veriproEarnings({
+        donorStore, veriproStore, member: ctx.member, query: q, network, nowMs,
+        sources: { deliveryStore, portalStore, veriproStore },
+      });
+      if (q.format === 'csv') {
+        return records.sendCsv(response, records.veriproEarningsCsv(report), 'veripro-earnings-' + q.year + '.csv');
+      }
+      return sendJson(response, 200, report);
+    } catch (error) {
+      if (error instanceof records.EarningsError) return err(response, error.status, error.code, error.field ? { field: error.field } : {});
+      throw error;
+    }
+  }
+
   async function handleVeriPro(request, response, url) {
     const path = url.pathname;
     let m;
@@ -1344,6 +1375,10 @@ function createVeriProRoutes({
       if ((m = ROUTES.member.exec(path))) {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleGetMember(request, response, m[1].toLowerCase()), true;
+      }
+      if (path === '/v1/veripro/earnings' || path === '/v1/veripro/earnings.csv') {
+        if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
+        return await handleEarnings(request, response, url), true;
       }
       if (path === '/v1/veripro/jobs') {
         if (request.method === 'POST') return await handleCreateJob(request, response), true;

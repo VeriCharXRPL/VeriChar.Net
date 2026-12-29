@@ -584,7 +584,7 @@ function createApiServer({
     donorPortalUrl: siblingPortalUrl(portalUrl, 'donate'),
     charityAuth: handleCharityPortal,
     screeningGate,
-    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession },
+    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, requireDonorRecordsSession: handleAccount.requireDonorRecordsSession },
   });
   const handleEnterpriseGrants = createEnterpriseGrantRoutes({
     sendJson,
@@ -814,7 +814,8 @@ function createApiServer({
     }
 
     // Delivery confirmation (Testnet): gifts, vendor proof, charity decision (deliveryApi.js).
-    if (url.pathname.startsWith('/v1/deliveries/') || url.pathname.startsWith('/v1/charity/deliveries')) {
+    if (url.pathname.startsWith('/v1/deliveries/') || url.pathname.startsWith('/v1/charity/deliveries')
+      || url.pathname === '/v1/charity/records' || url.pathname === '/v1/charity/records.csv') {
       if (await handleDeliveries(request, response, url)) return undefined;
     }
 
