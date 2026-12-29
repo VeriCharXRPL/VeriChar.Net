@@ -30,7 +30,7 @@ export function VendorEarnings({ api, onMenu }: { api: ApiClient; onMenu: () => 
     const g = ++generation.current;
     setBusy(true); setError(null); setRecords(null); setPreview(null);
     try {
-      const sec = await api.getSecurity();
+      const sec = await api.getSession();
       if (sec.account.role !== 'vendor' || !sec.session.passcodeOk || !sec.session.secondFactorOk) {
         if (g === generation.current) setError('Sign in with your verified vendor account to see earnings.');
         return;

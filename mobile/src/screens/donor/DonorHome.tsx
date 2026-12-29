@@ -49,12 +49,12 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
   useEffect(() => { setTab(view); }, [view]);
 
   const loadAccount = useCallback(async () => {
-    const sec = await api.getSecurity();
+    const sec = await api.getSession();
     if (sec.account.role !== 'donor') { setNote('Sign in with a donor account to give.'); setNoteKind('warn'); return null; }
     const address = typeof sec.account.address === 'string' ? sec.account.address : null;
     setLinked(address);
     const view = sec as unknown as { vault?: { passkeys?: number }; webauthn?: { credentials?: unknown[] } };
-    setHasPasskey(Boolean((view.vault && (view.vault.passkeys || 0) > 0) || (view.webauthn && view.webauthn.credentials && view.webauthn.credentials.length > 0)));
+    setHasPasskey(Boolean((sec as { passkeyRegistered?: boolean }).passkeyRegistered || (view.vault && (view.vault.passkeys || 0) > 0) || (view.webauthn && view.webauthn.credentials && view.webauthn.credentials.length > 0)));
     return address;
   }, [api]);
 

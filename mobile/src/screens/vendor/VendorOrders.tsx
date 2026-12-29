@@ -34,7 +34,7 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
   const [revealed, setRevealed] = useState<string | null>(null);
   const signer = useSigner();
   const refreshLink = useCallback(() => {
-    void api.getSecurity().then(async (s) => {
+    void api.getSession().then(async (s) => {
       const linked = linkedAddress(s);
       if (linked) { setAddress(linked); await saveItem('vc.vendorAddress', linked); return; }
       // Only the first-time setup asks for payment details; never reuse another account's cached details.

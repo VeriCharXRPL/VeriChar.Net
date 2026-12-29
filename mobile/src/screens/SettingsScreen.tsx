@@ -8,11 +8,12 @@ import { useEffect, useRef, useState } from 'react';
 import * as Linking from 'expo-linking';
 import { View } from 'react-native';
 import { Body, Button, Check, Field, FOOTER_LINE, Note, Row, Title, Workspace } from '../ui/kit.tsx';
-import { isVaultOpen, lockVault, MIN_PASSCODE_LENGTH } from '../crypto/vault.ts';
+import { deriveAuthVerifier, isVaultOpen, lockVault, MIN_PASSCODE_LENGTH } from '../crypto/vault.ts';
 import { sessions } from '../state/sessions.ts';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import type { UnlockOptions } from '../auth/appLock.ts';
 import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
+import { registerPasskey, stepUpWithPasskey } from '../auth/passkeys.ts';
 import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
@@ -58,6 +59,11 @@ export function SettingsScreen({
   const [saved, setSaved] = useState(false);
 
   const [draft, setDraft] = useState('');
+  const [fallback, setFallback] = useState(false);
+  const [fallbackPass, setFallbackPass] = useState('');
+  const [fallbackCode, setFallbackCode] = useState('');
+  const [fallbackMethod, setFallbackMethod] = useState<'totp' | 'email' | 'sms' | 'recovery'>('totp');
+  const [fallbackChallenge, setFallbackChallenge] = useState<string | undefined>();
 
   const t = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—');
 
@@ -70,11 +76,23 @@ export function SettingsScreen({
   const openSecurity = async () => {
     setUnlocking(true);
     setLockMsg(null);
-    const out = await unlockAccountSecurity(authenticate);
-    setUnlocking(false);
-    if (!out.ok) { setLockMsg(out.message); return; }
-    setUnlocked(true);
-    try { await refresh(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); }
+    try {
+      const light = await api.getSession();
+      if (light.passkeyRegistered) {
+        const stepped = await stepUpWithPasskey(api);
+        setUnlocking(false);
+        if (!stepped.ok) { setLockMsg(stepped.message); setFallback(true); return; }
+      } else {
+        const out = await unlockAccountSecurity(authenticate);
+        setUnlocking(false);
+        if (!out.ok) { setLockMsg(out.message); return; }
+      }
+      setUnlocked(true);
+      try { await refresh(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); }
+    } catch (e) {
+      setUnlocking(false);
+      setLockMsg(say(e));
+    }
   };
 
   useEffect(() => {
@@ -146,6 +164,30 @@ export function SettingsScreen({
           <Body>Use Face ID, your fingerprint, or your phone’s passcode to open Account & Security. You stay signed in.</Body>
           {lockMsg ? <Note kind="warn">{lockMsg}</Note> : null}
           <Button label="Unlock with Face ID or fingerprint" busy={unlocking} onPress={() => { void openSecurity(); }} />
+          <Button label="Passkey not available? Use your passcode and a 2-step code" kind="ghost" onPress={() => setFallback(true)} />
+          {fallback ? (
+            <>
+              <Field label="Your VeriChar passcode" value={fallbackPass} onChangeText={setFallbackPass} secureTextEntry autoComplete="current-password" textContentType="password" />
+              <Field label="2-step code" value={fallbackCode} onChangeText={setFallbackCode} autoComplete="one-time-code" />
+              <Row>
+                {(['totp', 'email', 'sms', 'recovery'] as const).map((m) => (
+                  <Button key={m} label={m === 'totp' ? 'Authenticator app' : m === 'email' ? 'Email code' : m === 'sms' ? 'Text message code' : 'Recovery code'} kind={fallbackMethod === m ? 'primary' : 'ghost'} onPress={() => setFallbackMethod(m)} />
+                ))}
+              </Row>
+              {fallbackMethod === 'email' || fallbackMethod === 'sms' ? <Button label="Send me a code" kind="ghost" onPress={() => { void (async () => { try { const sent = await api.sendSecondFactor(fallbackMethod); setFallbackChallenge(sent.challengeId); setLockMsg('Code sent.'); } catch (e) { setLockMsg(say(e)); } })(); }} /> : null}
+              <Button label="Continue with passcode and 2-step code" onPress={() => { void (async () => { try {
+                if (!fallbackPass || !fallbackCode) { setLockMsg('Enter your passcode and a 2-step code.'); return; }
+                const kdf = await api.getKdf();
+                const authVerifier = await deriveAuthVerifier(fallbackPass, kdf.kdf);
+                await api.verifyPasscode(authVerifier);
+                await api.verifySecondFactor(fallbackMethod, fallbackCode.trim(), fallbackChallenge);
+                setFallbackPass(''); setFallbackCode('');
+                setUnlocked(true);
+                await refresh();
+              } catch (e) { setLockMsg(say(e)); } })(); }} />
+              <Body muted>A passcode alone is not enough.</Body>
+            </>
+          ) : null}
         </>
       ) : null}
 
@@ -167,6 +209,7 @@ export function SettingsScreen({
           {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
           <Button label={sec?.passcode.set ? 'Change passcode' : 'Set passcode'} kind="ghost" onPress={() => { setMsg(null); setPanel('passcode'); }} />
           <Button label="Set up or manage 2-step verification" kind="ghost" onPress={() => { setMsg(null); setPanel('twostep'); }} />
+          <Button label="Add a passkey" kind="ghost" onPress={() => { void run(async () => { const out = await registerPasskey(api); setMsg({ kind: out.ok ? 'ok' : 'warn', text: out.ok ? 'Passkey added.' : out.message }); }); }} />
           {summary && !summary.signingLinked ? (
             <Button label="Connect signing account" kind="ghost" onPress={() => { setMsg(null); setPanel('link'); }} />
           ) : null}

@@ -4457,7 +4457,7 @@ details.guidebox[open]{padding-bottom:12px}
   }
 
   async function refreshStatus() {
-    var r = await api('/v1/account/security');
+    var r = await api('/v1/account/session');
     status = r.ok && r.body && r.body.account ? r.body : null;
     renderWallet();
     if (linked()) await loadNeeds();

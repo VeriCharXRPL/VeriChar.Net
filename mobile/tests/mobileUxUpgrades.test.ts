@@ -498,7 +498,7 @@ test('regression: cold-start restored full session stays locked after a cancelle
       coldRestore: { current: true },
       devicePush: { registerAfterSignIn: async () => undefined },
       lockedRef,
-      api: { getSecurity: async () => { securityCalls += 1; return full; } },
+      api: { getSession: async () => { securityCalls += 1; return full; } },
       onAccount: () => undefined,
       onIdentity: () => undefined,
       nextStep,

@@ -37,7 +37,7 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     assert.equal((await call('POST', '/v1/account/passcode', { token, body: { authVerifier, kdf } })).status, 200);
     const en = await call('POST', '/v1/account/2fa/totp/enroll', { token, body: {} });
     assert.equal((await call('POST', '/v1/account/2fa/totp/confirm', { token, body: { code: sec.totpCode(en.body.secret, clock) } })).status, 200);
-    return { token, accountId: fin.body.account.id, authVerifier, wallet };
+    return { token, accountId: fin.body.account.id, authVerifier, wallet, totpSecret: en.body.secret };
   }
   const regOptions = (token) => call('POST', '/v1/account/security/webauthn/register/options', { token, body: {} });
   const regVerify = (token, challengeId, credential, label) => call('POST', '/v1/account/security/webauthn/register/verify', { token, body: { challengeId, credential, ...(label ? { label } : {}) } });
@@ -266,5 +266,60 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
 
     clock += 5 * 60_000 + 1;
     assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required', 'the passkey step-up is short-lived');
+  });
+
+  it('light session stays available to a passkey account, while settings stay closed until passkey or passcode plus 2-step', async () => {
+    const s = await fullSession();
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    const light = await call('GET', '/v1/account/session', { token: s.token });
+    assert.equal(light.status, 200, JSON.stringify(light.body));
+    assert.equal(light.body.signedIn, true);
+    assert.equal(light.body.account.id, s.accountId);
+    assert.equal(light.body.account.role, 'vendor');
+    assert.equal(light.body.passkeyRegistered, true);
+    assert.equal(light.body.webauthn, undefined);
+    assert.equal(light.body.secondFactor.recoveryCodesLeft, undefined);
+    assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required');
+
+    assert.equal((await call('POST', '/v1/account/passcode/verify', { token: s.token, body: { authVerifier: s.authVerifier } })).status, 200);
+    assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required', 'passcode alone never opens settings');
+
+    clock += 31_000;
+    const code = sec.totpCode(s.totpSecret, clock);
+    assert.equal((await call('POST', '/v1/account/2fa/verify', { token: s.token, body: { method: 'totp', code } })).status, 200);
+    const opened = await call('GET', '/v1/account/security', { token: s.token });
+    assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  });
+
+  it('a 2-step code alone does not open settings, and the fallback expires', async () => {
+    const s = await fullSession();
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    clock += 31_000;
+    assert.equal((await call('POST', '/v1/account/2fa/verify', { token: s.token, body: { method: 'totp', code: sec.totpCode(s.totpSecret, clock) } })).status, 200);
+    assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required', '2-step alone is not the fallback');
+    assert.equal((await call('POST', '/v1/account/passcode/verify', { token: s.token, body: { authVerifier: s.authVerifier } })).status, 200);
+    assert.equal((await call('GET', '/v1/account/security', { token: s.token })).status, 200);
+    clock += 5 * 60_000 + 1;
+    assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required', 'the fallback is short-lived');
+  });
+
+  it('web and mobile account settings offer the passcode plus 2-step fallback as a secondary option', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const root = path.join(__dirname, '..', '..');
+    const html = fs.readFileSync(path.join(root, 'web', 'account.html'), 'utf8');
+    const js = fs.readFileSync(path.join(root, 'assets', 'verichar-account.js'), 'utf8');
+    const mobile = fs.readFileSync(path.join(root, 'mobile', 'src', 'screens', 'SettingsScreen.tsx'), 'utf8');
+    assert.match(html, /id="accountFallback"/);
+    assert.match(html, /Passkey not available\? Use your passcode and a 2-step code/);
+    assert.match(html, /A passcode alone is not enough/);
+    assert.match(js, /\/v1\/account\/passcode\/verify/);
+    assert.match(js, /\/v1\/account\/2fa\/verify/);
+    assert.match(mobile, /Passkey not available\? Use your passcode and a 2-step code/);
+    assert.match(mobile, /verifyPasscode/);
+    assert.match(mobile, /verifySecondFactor/);
+    assert.match(mobile, /stepUpWithPasskey/);
   });
 });

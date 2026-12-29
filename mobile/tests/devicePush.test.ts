@@ -56,7 +56,7 @@ const view = (id: string, install: string): DeviceView => ({ deviceId: id, devic
 function fakeApi(full: boolean) {
   const calls: { m: string; arg?: unknown }[] = [];
   const api = {
-    getSecurity: async () => ({ session: { passcodeOk: full, secondFactorOk: full, expiresAt: '', steppedUpAt: null, stepUpFresh: false } }) as never,
+    getSession: async () => ({ session: { passcodeOk: full, secondFactorOk: full, expiresAt: '', steppedUpAt: null, stepUpFresh: false } }) as never,
     registerDevice: async (d: unknown) => { calls.push({ m: 'register', arg: d }); return { network: 'testnet' as const, device: view('9b2e4d1c-0a3f-4e5b-8c7d-6e5f4a3b2c1d', (d as { deviceInstallId: string }).deviceInstallId) }; },
     listDevices: async () => { calls.push({ m: 'list' }); return { network: 'testnet' as const, maxDevices: 5, devices: [view('1b2e4d1c-0a3f-4e5b-8c7d-6e5f4a3b2c1d', 'a1b2c3d4-0a3f-4e5b-8c7d-6e5f4a3b2c1d')] }; },
     revokeDevice: async (id: string) => { calls.push({ m: 'revoke', arg: id }); return null; },

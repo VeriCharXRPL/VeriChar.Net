@@ -1057,7 +1057,7 @@ main.wrap>.banner{background:rgba(255,255,255,.025);border:1px solid var(--exec-
     $('#donorLinkStart').addEventListener('click', startDonorLink);
   }
   async function refreshDonor() {
-    const r = await api('/v1/account/security');
+    const r = await api('/v1/account/session');
     donorStatus = r.ok && r.body && r.body.account ? r.body : null;
     applyLinkedWallet();
   }

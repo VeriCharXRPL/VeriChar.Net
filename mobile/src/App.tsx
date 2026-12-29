@@ -164,7 +164,7 @@ function CompanionApp() {
   useEffect(() => { void runBoot(); void hardware.available().then(setBioOk).catch(() => setBioOk(false)); }, []);
   useEffect(() => {
     if (boot?.ok && !locked && sessions.account() && !accountId) {
-      void api.getSecurity().then((s) => handleIdentity(s)).catch(() => undefined);
+      void api.getSession().then((s) => handleIdentity(s)).catch(() => undefined);
     }
   }, [role, boot, api, accountId, locked]);
   useEffect(() => {
@@ -229,7 +229,7 @@ function CompanionApp() {
   lockActions.current = {
     verify: async () => {
       const token = sessions.account()?.token;
-      const sec = await api.getSecurity();
+      const sec = await api.getSession();
       if (!token || sessions.account()?.token !== token) throw new ApiError(401, 'account_session_required');
       handleIdentity(sec);
       const donorReady = sec.account?.role === 'donor' && sec.session?.passcodeOk === true && (sec.secondFactor?.enabled !== true || sec.session?.secondFactorOk === true);

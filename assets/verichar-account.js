@@ -869,7 +869,41 @@
     if (!v.ok || !v.body || v.body.steppedUp !== true) return say(msg, 'err', errText(v.body, v.status));
     accountPasskeyOk = true;
     say(msg, '', '');
-    return render();
+    return refresh();
+  });
+
+  let fallbackChallenge = null;
+  const fallbackSend = $('#accountFallbackSend');
+  if (fallbackSend) fallbackSend.addEventListener('click', async () => {
+    const method = $('#accountFallbackMethod').value;
+    if (method !== 'email' && method !== 'sms') return say('#accountPasskeyMsg', 'warn', 'Open your authenticator app, or use a recovery code.');
+    const r = await api('/v1/account/2fa/send', { method: 'POST', body: { method } });
+    if (!r.ok) return say('#accountPasskeyMsg', 'err', errText(r.body, r.status));
+    fallbackChallenge = r.body.challengeId;
+    return say('#accountPasskeyMsg', 'ok', 'Code sent to ' + r.body.sentTo + '.');
+  });
+  const fallbackGo = $('#accountFallbackGo');
+  if (fallbackGo) fallbackGo.addEventListener('click', async () => {
+    const msg = '#accountPasskeyMsg';
+    const pass = $('#accountFallbackPass').value;
+    const method = $('#accountFallbackMethod').value;
+    const code = $('#accountFallbackCode').value.trim();
+    if (!pass || !code) return say(msg, 'warn', 'Enter your passcode and a 2-step code.');
+    const k = await api('/v1/account/passcode/kdf');
+    if (!k.ok || !k.body || !k.body.kdf) return say(msg, 'err', errText(k.body, k.status));
+    let authVerifier;
+    try { ({ authVerifier } = await Vault.deriveSecrets(pass, k.body.kdf)); } catch (e) { return say(msg, 'err', 'That passcode is not right.'); }
+    const p = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
+    if (!p.ok) return say(msg, 'err', errText(p.body, p.status));
+    const body = { method, code };
+    if (method === 'email' || method === 'sms') body.challengeId = fallbackChallenge;
+    const v = await api('/v1/account/2fa/verify', { method: 'POST', body });
+    if (!v.ok) return say(msg, 'err', errText(v.body, v.status));
+    $('#accountFallbackPass').value = '';
+    $('#accountFallbackCode').value = '';
+    accountPasskeyOk = true;
+    say(msg, '', '');
+    return refresh();
   });
 
   refresh().then(resumeXaman);

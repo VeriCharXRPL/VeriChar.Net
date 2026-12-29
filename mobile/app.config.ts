@@ -108,6 +108,7 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
     ios: {
       bundleIdentifier: id,
       supportsTablet: false,
+      associatedDomains: ['webcredentials:verichar.net'],
       infoPlist: {
         NSAppTransportSecurity: {
           NSAllowsArbitraryLoads: false,
@@ -140,7 +141,7 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
       ['expo-image-picker', { cameraPermission: `${brand} uses the camera to check a delivery. Only a fingerprint (hash) of the photo is sent; the photo is deleted right away.`, photosPermission: false, microphonePermission: false }],
       ['expo-location', { locationWhenInUsePermission: `${brand} checks your location once, only when you confirm a delivery. It is sealed on the server and never shown.`, isIosBackgroundLocationEnabled: false, isAndroidBackgroundLocationEnabled: false }],
       'expo-font',
-      ['expo-build-properties', { android: { usesCleartextTraffic: localDevUrl }, ios: {} }],
+      ['expo-build-properties', { android: { usesCleartextTraffic: localDevUrl }, ios: { deploymentTarget: '15.0' } }],
     ],
     extra: product === 'veripro' ? { network, apiBaseUrl, variant, product } : { network, apiBaseUrl, variant, eas: { projectId: VERICHAR_EAS_PROJECT_ID } },
     experiments: { typedRoutes: false },

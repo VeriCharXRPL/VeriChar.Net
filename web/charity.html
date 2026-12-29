@@ -2115,7 +2115,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   }
   /** Is this session's step-up still fresh? (Older APIs don't report it: treat as fresh.) */
   async function stepUpFresh() {
-    const r = await acctGet('/v1/account/security');
+    const r = await acctGet('/v1/account/session');
     return !(r.ok && r.body && r.body.session && r.body.session.stepUpFresh === false);
   }
   /**
@@ -2387,7 +2387,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (isVaultOpen()) return 'open';
     if (vaultOpen) lockVault(VAULT_ENDED, { quiet: true });
     if (!accountSessionInfo()) { vaultInfo = null; return 'signin'; }
-    const r = await acctGet('/v1/account/security');
+    const r = await acctGet('/v1/account/session');
     if (!r.ok || !r.body) { vaultInfo = null; return 'signin'; }
     vaultInfo = r.body;
     const want = vaultAddress();
@@ -2752,7 +2752,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       rows.innerHTML = row('Account session', 'Not signed in in this tab', false) + row('Passcode', 'Required for every charity account', false) + row('2-step verification', 'Required for every charity account', false) + row('Key vault', 'Created in Account & Privacy Settings', null);
       return;
     }
-    const r = await acctGet('/v1/account/security');
+    const r = await acctGet('/v1/account/session');
     if (!r.ok || !r.body || !r.body.account) { rows.innerHTML = row('Account session', errorText(r.body, r.status), false); return; }
     const b = r.body;
     const sess = b.session || {};

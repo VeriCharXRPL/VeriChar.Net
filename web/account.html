@@ -303,6 +303,14 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
   <h2>Confirm it is you</h2>
   <p class="note">Use your passkey (Face ID, fingerprint, or device PIN) to open Account &amp; Privacy Settings. This is asked every time.</p>
   <div class="btns"><button class="btn gold" type="button" id="accountPasskeyUnlock">Unlock with passkey</button></div>
+  <details id="accountFallback" style="margin-top:12px">
+   <summary class="note" style="cursor:pointer;min-height:44px">Passkey not available? Use your passcode and a 2-step code</summary>
+   <label class="f">Your VeriChar passcode<input id="accountFallbackPass" type="password" autocomplete="current-password"></label>
+   <label class="f">2-step method<select id="accountFallbackMethod"><option value="totp">Authenticator app</option><option value="email">Email code</option><option value="sms">Text message code</option><option value="recovery">Recovery code</option></select></label>
+   <label class="f">2-step code<input id="accountFallbackCode" inputmode="numeric" autocomplete="one-time-code" maxlength="20"></label>
+   <div class="btns"><button class="btn sm" type="button" id="accountFallbackSend">Send me a code</button><button class="btn sm" type="button" id="accountFallbackGo">Continue with passcode and 2-step code</button></div>
+   <p class="note">A passcode alone is not enough.</p>
+  </details>
   <div id="accountPasskeyMsg" aria-live="polite"></div>
  </section>
 
@@ -466,6 +474,6 @@ dl.stat{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin-t
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-Rtv8rhQsLtBmGFncbsAB1O784eXc63iNLKgBf4Jn6xAgAIPvkAUbHUDzS4t3GVgq"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-uYNR7LJQq4acIZIsb4xQZnW2Ly0GWtJa7SkYAWJ0VdgCrqtT82VA1Ys5GirmOx63"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-OlTPGuo42HJ4AisTRDwGfaBbvfFC1kCCl+Vl42HMIsi598ZHFogSyVwJbkabHD2h"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-d9QTkxtP1KhSi22znW27XdcgUSiUVme1GKZipuS49IxYwDIYj9RDNT6jVYUO0fQ/"></script>
 </body>
 </html>

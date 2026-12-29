@@ -29,7 +29,7 @@ export function StepUpSheet(p: StepUpProps) {
   const [busy, setBusy] = useState(false);
   const [useBio, setUseBio] = useState(false);
   const reset = () => { setPasscode(''); setCode(''); setChallengeId(undefined); setMsg(null); setMode('passcode'); };
-  const fresh = async () => (await p.api.getSecurity()).session.stepUpFresh;
+  const fresh = async () => (await p.api.getSession()).session.stepUpFresh;
 
   async function withPasscode() {
     if (!passcode) return setMsg('Enter your passcode.');

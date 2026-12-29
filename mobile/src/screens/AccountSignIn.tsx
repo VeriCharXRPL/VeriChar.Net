@@ -76,7 +76,7 @@ export function AccountSignIn({
   /** Ask the server where this account stands, then show the next step (or finish). */
   const advance = async (enteredContact?: string) => {
     if (lockedRef.current) return;
-    const sec = await api.getSecurity();
+    const sec = await api.getSession();
     if (lockedRef.current) return;
     onAccount(sec.account.id);
     onIdentity?.(sec, enteredContact);

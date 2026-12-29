@@ -467,12 +467,22 @@ function createAccountSecurityRoutes({
     const nowMs = now();
     return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= STEP_UP_TTL_MS;
   }
-  /** Accounts with a server passkey must have a fresh passkey step-up before account-settings reads or writes. */
+  function recentStamp(value) {
+    const at = value ? Date.parse(value) : NaN;
+    const nowMs = now();
+    return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= STEP_UP_TTL_MS;
+  }
+  /** Fallback: a fresh passcode check AND a fresh 2-step check. A passcode alone is not enough. */
+  function settingsFallbackFresh(session) {
+    return Boolean(session && session.passcodeOk && session.secondFactorOk)
+      && recentStamp(session.settingsPasscodeAt) && recentStamp(session.settingsSecondAt);
+  }
+  /** Accounts with a server passkey need a fresh passkey step-up, or the passcode + 2-step fallback. */
   async function requirePasskeySettingsStepUp(ctx, response) {
     const creds = await store.listWebauthnCredentials(ctx.account.id);
     if (!creds.length) return true;
-    if (passkeyStepUpFresh(ctx.session)) return true;
-    err(response, 'passkey_step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Confirm with your passkey to open account settings.' });
+    if (passkeyStepUpFresh(ctx.session) || settingsFallbackFresh(ctx.session)) return true;
+    err(response, 'passkey_step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Confirm with your passkey, or with your passcode and a 2-step code, to open account settings.' });
     return false;
   }
 
@@ -999,7 +1009,7 @@ function createAccountSecurityRoutes({
     }
     // On a full session, re-checking the passcode is a step-up.
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
-    await store.updateSession(ctx.tokenHash, { passcodeOk: true, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) });
+    await store.updateSession(ctx.tokenHash, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) });
     return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk || donorPasscodeStepUp) });
   }
 
@@ -1147,7 +1157,7 @@ function createAccountSecurityRoutes({
       }
       if (!consumed) return err(response, 'invalid_code', 403);
     } else return err(response, 'invalid_method');
-    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs });
+    await store.updateSession(ctx.tokenHash, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs });
     return sendJson(response, 200, { verified: true, method: body.method });
   }
 
@@ -1350,6 +1360,21 @@ function createAccountSecurityRoutes({
   const ROUTES = {
     'POST /v1/account/signin/challenge': (q, r) => handleChallenge(q, r, 'signin'),
     'POST /v1/account/signin/finish': handleFinish,
+    'GET /v1/account/session': async (q, r) => {
+      const ctx = await requireSession(q, r); if (!ctx) return;
+      const creds = await store.listWebauthnCredentials(ctx.account.id);
+      const vault = await store.getVault(ctx.account.id);
+      return sendJson(r, 200, {
+        signedIn: true,
+        network: NETWORK,
+        account: { id: ctx.account.id, role: ctx.account.role, address: ctx.account.address || null, walletLinked: Boolean(ctx.account.address) },
+        session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, stepUpFresh: stepUpFresh(ctx.session) },
+        passcode: { set: Boolean(ctx.account.passcodeVerifier) },
+        secondFactor: { enabled: secondFactorEnabled(ctx.account), totp: Boolean(ctx.account.totpEnabledAt), email: Boolean(ctx.account.emailVerifiedAt), sms: Boolean(ctx.account.phoneVerifiedAt) },
+        vault: vault ? { present: true, passkeys: vault.record.slots.filter((slot) => slot.kind === 'webauthn_prf').length } : { present: false, passkeys: 0 },
+        passkeyRegistered: creds.length > 0,
+      });
+    },
     'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (!ctx) return; if (!(await requirePasskeySettingsStepUp(ctx, r))) return; sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: stepUpFresh(ctx.session) }, ...(await statusView(ctx.account)) }); },
     'GET /v1/account/passcode/kdf': handleKdf,
     'POST /v1/account/passcode': handlePasscodeSet,
