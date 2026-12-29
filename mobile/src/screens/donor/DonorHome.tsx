@@ -4,7 +4,7 @@
  * No camera and no location. VeriChar never holds funds or keys. 0% platform fee.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { Share, StyleSheet, Text, View } from 'react-native';
 import type { ApiClient, DonorGiftRow, DonorNeed } from '../../api/client.ts';
 import { ApiError } from '../../api/client.ts';
 import Kit from '../../crypto/shared/releaseKit.js';
@@ -14,7 +14,7 @@ const ReleaseKit = Kit as unknown as ReleaseKitMaker;
 import { recoveredLink, useSigner, useXamanRecovered } from '../../flows/signer.tsx';
 import { codeOf, say } from '../../ui/copy.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
-import { Body, Button, Note, Row, Title, Workspace } from '../../ui/kit.tsx';
+import { Body, Button, EmptyState, FilterTabs, Note, Title, Workspace } from '../../ui/kit.tsx';
 import { toggleReveal } from '../../ui/money.ts';
 import { theme } from '../../ui/theme.ts';
 import { DONOR_RECORDS_NOTE, donorRecordsCsv, loadAllRecords, type DonorRecord } from '../../shared/recordsCsv.ts';
@@ -193,15 +193,8 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
   }
 
   return (
-    <Workspace subtitle="Donor" onMenu={onMenu}>
-      <Row>
-        <Pressable onPress={() => setTab('needs')} accessibilityRole="tab" accessibilityState={{ selected: tab === 'needs' }} style={[st.tab, tab === 'needs' && st.tabOn]}>
-          <Text style={[st.tabText, tab === 'needs' && st.tabTextOn]}>Needs</Text>
-        </Pressable>
-        <Pressable onPress={() => { setTab('gifts'); void loadGifts(linked); }} accessibilityRole="tab" accessibilityState={{ selected: tab === 'gifts' }} style={[st.tab, tab === 'gifts' && st.tabOn]}>
-          <Text style={[st.tabText, tab === 'gifts' && st.tabTextOn]}>My gifts</Text>
-        </Pressable>
-      </Row>
+    <Workspace home subtitle="Donor" onMenu={onMenu}>
+      <FilterTabs tabs={[['needs', 'Needs'], ['gifts', 'My gifts']] as const} value={tab} onChange={(next) => { setTab(next); if (next === 'gifts') void loadGifts(linked); }} />
       {!linked ? (
         <View style={st.block}>
           <Body>Connect your signing account once with Xaman. You will not be asked for it again.</Body>
@@ -215,7 +208,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
           <Title>Verified needs</Title>
           {network !== 'testnet' ? <Note kind="warn">Giving is open on Testnet only right now.</Note> : null}
           {needs === null ? <Body muted>Loading…</Body> : null}
-          {needs && needs.length === 0 ? <Body muted>No open needs right now.</Body> : null}
+          {needs && needs.length === 0 ? <EmptyState>No open needs right now.</EmptyState> : null}
           {(needs || []).map((n) => (
             <View key={n.id} style={st.card}>
               <Text style={st.item}>{n.quantity} × {n.item}</Text>
@@ -238,7 +231,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
         <View style={st.block}>
           <Title>My gifts</Title>
           {!linked ? <Body muted>Connect your signing account to see your gifts.</Body> : null}
-          {linked && gifts && gifts.length === 0 ? <Body muted>No gifts from this account yet.</Body> : null}
+          {linked && gifts && gifts.length === 0 ? <EmptyState>No gifts from this account yet.</EmptyState> : null}
           {linked && gifts && gifts.length > 0 ? <Button kind="ghost" label="Share CSV of my gifts" disabled={exportBusy} onPress={() => { void exportGifts(); }} /> : null}
           {exportText ? (
             <View style={st.card}>
@@ -265,14 +258,10 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
 }
 
 const st = StyleSheet.create({
-  tab: { flex: 1, minHeight: theme.minTarget, borderRadius: theme.radius.field, borderWidth: 1, borderColor: theme.pillBorder, alignItems: 'center', justifyContent: 'center' },
-  tabOn: { backgroundColor: theme.btn, borderColor: theme.btn },
-  tabText: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 14 },
-  tabTextOn: { color: theme.btnInk },
-  block: { gap: 8, marginTop: 12 },
-  card: { gap: 6, marginTop: 10, padding: 12, borderRadius: theme.radius.field, borderWidth: 1, borderColor: theme.pillBorder },
-  item: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16 },
-  amt: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18 },
-  reveal: { color: theme.ink, fontSize: 14 },
+  block: { gap: 12, marginTop: 4 },
+  card: { gap: 8, paddingVertical: 18, borderBottomWidth: 1, borderColor: theme.line2 },
+  item: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18, lineHeight: 24 },
+  amt: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 22, lineHeight: 28, marginVertical: 4, fontVariant: ['tabular-nums'] },
+  reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
   exportText: { color: theme.soft, fontFamily: theme.font.mono, fontSize: 12, lineHeight: 18, flexShrink: 1 },
 });

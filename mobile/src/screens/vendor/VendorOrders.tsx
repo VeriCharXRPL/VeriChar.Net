@@ -5,9 +5,9 @@
  * Xaman signature (UI spec 2.1).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { ApiClient, VendorGift } from '../../api/client.ts';
-import { Body, Button, Field, Note, Row, Title, Workspace } from '../../ui/kit.tsx';
+import { Body, Button, EmptyState, Field, FilterTabs, Note, Title, Workspace } from '../../ui/kit.tsx';
 import { theme } from '../../ui/theme.ts';
 import { say } from '../../ui/copy.ts';
 import { toggleReveal } from '../../ui/money.ts';
@@ -25,6 +25,7 @@ const TAB_OF: Record<string, Tab> = { waiting_for_delivery_proof: 'needs', waiti
 const STATE_COPY: Record<string, string> = { waiting_for_delivery_proof: 'Needs proof', waiting_for_charity_confirmation: 'Charity is checking', waiting_for_charity_half: 'Charity confirmed', ready: 'Ready for payment', released: 'Paid', refunded: 'Refunded to donor', disputed: 'Charity reported a problem' };
 
 export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHandled }: { api: ApiClient; onProof: (g: VendorGift, address: string) => void; onMenu?: () => void; focusId?: string | null; onFocusHandled?: () => void }) {
+  const { height } = useWindowDimensions();
   const [address, setAddress] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [gifts, setGifts] = useState<VendorGift[] | null>(null);
@@ -90,7 +91,7 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
 
   if (!address) {
     return (
-      <Workspace subtitle="Vendor" onMenu={onMenu}>
+      <Workspace home subtitle="Vendor" onMenu={onMenu}>
         <Title>Set up payments</Title>
         <Body>Add your payment details once, then confirm in Xaman. After this, your VeriChar account remembers them. Nothing is sent and there is no fee.</Body>
                 <Button label="Confirm in Xaman" busy={busy} onPress={() => { void link(); }} />
@@ -100,18 +101,14 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
   }
   const shown = (gifts ?? []).filter((g) => (TAB_OF[g.release.state] ?? 'done') === tab);
   return (
-    <Workspace subtitle="Vendor" onMenu={onMenu}>
+    <Workspace home subtitle="Vendor" onMenu={onMenu}>
       <Title>Orders</Title>
-      <Row>
-        {([['needs', 'Needs proof'], ['waiting', 'Waiting'], ['confirmed', 'Confirmed'], ['done', 'Done']] as const).map(([t, l]) => (
-          <View key={t} style={{ flexBasis: '45%', flexGrow: 1 }}><Button kind={tab === t ? 'primary' : 'ghost'} label={l} onPress={() => setTab(t)} /></View>
-        ))}
-      </Row>
+      <FilterTabs tabs={[['needs', 'Needs proof'], ['waiting', 'Waiting'], ['confirmed', 'Confirmed'], ['done', 'Done']] as const} value={tab} onChange={setTab} />
       {err ? <Note kind="err">{err}</Note> : null}
       <FlatList
-        style={{ maxHeight: 260 }} data={shown} keyExtractor={(g, i) => (g.gift.escrowId ?? '') + i}
+        style={{ maxHeight: Math.max(260, height - 300) }} data={shown} keyExtractor={(g, i) => (g.gift.escrowId ?? '') + i}
         onRefresh={() => { void load(); }} refreshing={false}
-        ListEmptyComponent={gifts ? <Body muted>No orders here yet.</Body> : <Body muted>Loading…</Body>}
+        ListEmptyComponent={gifts ? <EmptyState>No orders here yet.</EmptyState> : <Body muted>Loading…</Body>}
         renderItem={({ item, index }) => { const key = (item.gift.escrowId ?? '') + index; const src = [item.need as Record<string, unknown> | null | undefined]; return (
           <Pressable accessibilityRole="button" style={st.row} onPress={() => (item.release.state === 'waiting_for_delivery_proof' ? onProof(item, address) : undefined)}>
             <Text style={st.main}><AmountText sources={src} open={revealed === key} onToggle={() => setRevealed((o) => toggleReveal(o, key))} /> · {STATE_COPY[item.release.state] ?? 'In progress'}</Text>
@@ -124,8 +121,8 @@ export function VendorOrders({ api, onProof, onMenu, focusId = null, onFocusHand
   );
 }
 const st = StyleSheet.create({
-  row: { minHeight: 56, paddingVertical: 10, borderBottomWidth: 1, borderColor: theme.line, justifyContent: 'center' },
-  main: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 15 },
-  sub: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13 },
-  reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 13 },
+  row: { minHeight: 72, paddingVertical: 16, gap: 4, borderBottomWidth: 1, borderColor: theme.line2, justifyContent: 'center' },
+  main: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, lineHeight: 23 },
+  sub: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14, lineHeight: 20 },
+  reveal: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14 },
 });

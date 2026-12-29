@@ -3,8 +3,8 @@
  * in Instrument Sans + small caps role line, as .brand in charity.html), one centered card per step (max 480 pt),
  * a sticky bottom action bar, primary button, outlined pill buttons. Every control is >= 44 x 44 pt.
  */
-import { createContext, useContext, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type TextInputProps } from 'react-native';
+import { Children, cloneElement, createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
 import { entryTheme as t, theme } from './theme.ts';
 import { TestnetBanner } from './TestnetBanner.tsx';
 
@@ -43,6 +43,8 @@ export function Header({ subtitle, onMenu }: { subtitle: string; onMenu?: () => 
 type EntryLayout = { prominent: boolean } | null;
 const EntryContext = createContext<EntryLayout>(null);
 const EntryFooterContext = createContext(false);
+const HomeContext = createContext(false);
+export const MenuContext = createContext(false);
 
 function EntryWorkspace({ subtitle, children, footer, onMenu, prominent }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; prominent: boolean }) {
   const { fontScale, height } = useWindowDimensions();
@@ -83,33 +85,37 @@ function EntryWorkspace({ subtitle, children, footer, onMenu, prominent }: { sub
 }
 
 /** One task per card. Content fits 360 x 640 cleanly and scrolls gracefully on smaller viewports or when keyboard opens. */
-export function Workspace({ subtitle, children, footer, onMenu, entry, prominent = true }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; entry?: boolean; prominent?: boolean }) {
+export function Workspace({ subtitle, children, footer, onMenu, entry, prominent = true, home = false }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; entry?: boolean; prominent?: boolean; home?: boolean }) {
   if (entry) return <EntryWorkspace subtitle={subtitle} footer={footer} onMenu={onMenu} prominent={prominent}>{children}</EntryWorkspace>;
   return (
-    <View style={s.root}>
-      <Header subtitle={subtitle} onMenu={onMenu} />
-      <ScrollView
-        style={s.scroll}
-        contentContainerStyle={s.center}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={s.card}>{children}</View>
-      </ScrollView>
-      {footer ? <View style={s.bar}>{footer}</View> : null}
-    </View>
+    <HomeContext.Provider value={home}>
+      <View style={[s.root, home && h.root]}>
+        <Header subtitle={subtitle} onMenu={onMenu} />
+        <ScrollView
+          style={s.scroll}
+          contentContainerStyle={home ? [s.center, h.center] : s.center}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={home ? h.content : s.card}>{children}</View>
+        </ScrollView>
+        {footer ? <View style={s.bar}>{footer}</View> : null}
+      </View>
+    </HomeContext.Provider>
   );
 }
 
 export const Title = ({ children }: { children: ReactNode }) => {
   const entry = useContext(EntryContext);
+  const home = useContext(HomeContext);
   const { width } = useWindowDimensions();
-  return <Text style={[s.title, entry && e.title, entry && width <= 360 && e.titleNarrow]} accessibilityRole="header">{children}</Text>;
+  return <Text style={[s.title, entry && e.title, entry && width <= 360 && e.titleNarrow, home && h.title, home && width <= 360 && h.titleNarrow]} accessibilityRole="header">{children}</Text>;
 };
 export const Body = ({ children, muted }: { children: ReactNode; muted?: boolean }) => {
   const entry = useContext(EntryContext);
+  const home = useContext(HomeContext);
   const footer = useContext(EntryFooterContext);
-  return <Text style={[s.body, muted && s.muted, entry && e.body, entry && muted && e.muted, entry && footer && muted && e.footerText]}>{children}</Text>;
+  return <Text style={[s.body, muted && s.muted, entry && e.body, home && muted && h.muted, entry && muted && e.muted, entry && footer && muted && e.footerText]}>{children}</Text>;
 };
 export const Note = ({ kind = 'info', children }: { kind?: 'ok' | 'warn' | 'err' | 'info'; children: ReactNode }) => {
   const entry = useContext(EntryContext);
@@ -123,20 +129,25 @@ export const Note = ({ kind = 'info', children }: { kind?: 'ok' | 'warn' | 'err'
 export function Button({ label, onPress, kind = 'primary', disabled, busy, hint, subtle = false }: { label: string; onPress: () => void; kind?: 'primary' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; hint?: string; subtle?: boolean }) {
   const off = disabled || busy;
   const entry = useContext(EntryContext);
+  const home = useContext(HomeContext);
+  const menu = useContext(MenuContext);
   return (
     <Pressable
       onPress={off ? undefined : onPress}
       accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ disabled: !!off, busy: !!busy }}
-      style={({ pressed }) => entry ? [
+      style={({ pressed }) => menu ? [
+        s.btn, h.menuButton, kind === 'primary' && h.menuCurrent, pressed && s.pressed,
+      ] : entry ? [
         s.btn, e.btn,
         kind === 'primary' ? (off && !busy ? e.btnDisabled : e.btnPrimary) : [e.btnGhost, subtle && e.btnSubtle],
         kind === 'danger' && { borderColor: theme.rose },
         off && kind !== 'primary' && s.off,
         pressed && !off && (kind === 'primary' ? e.btnPrimaryPressed : s.pressed),
-      ] : [s.btn, kind === 'primary' ? s.btnPrimary : s.btnGhost, kind === 'danger' && { borderColor: theme.rose }, off && s.off, pressed && !off && (kind === 'primary' ? s.btnPrimaryPressed : s.pressed)]}
+      ] : [s.btn, kind === 'primary' ? s.btnPrimary : s.btnGhost, home && kind === 'primary' && h.primary, home && kind === 'ghost' && h.secondary, kind === 'danger' && { borderColor: theme.rose }, off && s.off, pressed && !off && (kind === 'primary' ? s.btnPrimaryPressed : s.pressed)]}
     >
       {busy ? <ActivityIndicator color={kind === 'primary' ? (entry ? t.white : theme.btnInk) : (entry ? t.green : theme.champ)} /> : (
         <Text style={[s.btnText, kind === 'primary' ? { color: theme.btnInk } : { color: kind === 'danger' ? theme.rose : theme.ink },
+          menu && h.menuText, menu && kind === 'primary' && { color: h.menuCurrentText.color }, menu && kind === 'danger' && { color: theme.rose },
           entry && e.btnText,
           entry && (kind === 'primary' ? { color: off && !busy ? t.muted : t.white } : { color: kind === 'danger' ? theme.rose : t.soft })]}>{label}</Text>
       )}
@@ -193,15 +204,157 @@ export function Steps({ labels, at }: { labels: readonly string[]; at: number })
   );
 }
 
-export const Row = ({ children }: { children: ReactNode }) => <View style={s.row}>{children}</View>;
+/** Measures the actual font and system text size so controls can wrap between words. */
+export function useLabelWidths(labels: readonly string[], textStyle: StyleProp<TextStyle>, whole = false) {
+  const [widths, setWidths] = useState<Record<string, number>>({});
+  const parts = (label: string) => whole ? [label] : label.split(/\s+/).filter(Boolean);
+  const unique = Array.from(new Set(labels.flatMap(parts)));
+  const measurement = unique.length ? (
+    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+      style={measure.clip}>
+      <View style={measure.inner}>
+        {unique.map((part) => (
+          <Text key={part} style={[textStyle, measure.text]} onLayout={(ev) => {
+            const width = ev.nativeEvent.layout.width;
+            setWidths((old) => old[part] === width ? old : { ...old, [part]: width });
+          }}>{part}</Text>
+        ))}
+      </View>
+    </View>
+  ) : null;
+  const widthOf = (label: string) => Math.max(0, ...parts(label).map((part) => widths[part] ?? 0));
+  return { widthOf, measurement };
+}
+
+const measure = StyleSheet.create({
+  clip: { position: 'absolute', top: 0, left: 0, right: 0, height: 0, overflow: 'hidden', opacity: 0 },
+  inner: { position: 'absolute', top: 0, left: 0, width: 2000, flexDirection: 'column', alignItems: 'flex-start' },
+  text: { flexShrink: 0 },
+});
+
+function fittingColumns(width: number, preferred: number, required: number, gap: number): number {
+  if (width <= 0 || required <= 0) return preferred;
+  for (let n = preferred; n > 1; n--) {
+    if ((width - gap * (n - 1)) / n >= required) return n;
+  }
+  return 1;
+}
+
+function gridCell(width: number, columns: number, gap: number): ViewStyle {
+  return { flexGrow: 1, flexShrink: 1, flexBasis: columns === 1 ? '100%' : Math.floor((width - gap * (columns - 1)) / columns), minWidth: 0, maxWidth: '100%' };
+}
+
+type RowElementProps = { children?: ReactNode; style?: StyleProp<ViewStyle>; label?: string; columns?: number };
+
+export function Row({ children }: { children: ReactNode }) {
+  const entry = useContext(EntryContext);
+  const { width: windowWidth } = useWindowDimensions();
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const items = Children.toArray(children);
+  const labels: string[] = [];
+  let preferred = 0;
+  let adaptive = items.length > 1;
+  for (const item of items) {
+    if (!isValidRowElement(item) || item.type !== View) { adaptive = false; break; }
+    const inner = item.props.children;
+    const style = StyleSheet.flatten(item.props.style) ?? {};
+    if (!isValidRowElement(inner) || inner.type !== Button || (style.flex === undefined && style.flexBasis === undefined)) {
+      adaptive = false;
+      break;
+    }
+    labels.push(inner.props.label ?? '');
+    const basis = style.flexBasis;
+    preferred = typeof basis === 'string' && basis.endsWith('%')
+      ? Math.max(1, Math.min(items.length, Math.floor(100 / parseFloat(basis))))
+      : items.length;
+  }
+  const { widthOf, measurement } = useLabelWidths(labels, [s.btnText, entry && e.btnText]);
+  if (!adaptive) return <View style={s.row}>{children}</View>;
+  const width = layoutWidth || Math.min(windowWidth - 32, theme.maxWidth) - 38;
+  // Include horizontal padding and borders, plus a small allowance for pixel rounding.
+  const required = Math.max(0, ...labels.map(widthOf)) + 36;
+  const columns = fittingColumns(width, preferred, required, 8);
+  return (
+    <View style={s.row} onLayout={(ev) => setLayoutWidth(ev.nativeEvent.layout.width)}>
+      {measurement}
+      {columns < preferred ? items.map((item) => {
+        const el = item as ReactElement<RowElementProps>;
+        return cloneElement(el, { style: [el.props.style, gridCell(width, columns, 8)] });
+      }) : children}
+    </View>
+  );
+}
+
+function isValidRowElement(node: ReactNode): node is ReactElement<RowElementProps> {
+  return typeof node === 'object' && node !== null && 'props' in node && 'type' in node;
+}
+
+/** Underline tabs, as on the web hubs. */
+export function FilterTabs<T extends string>({ tabs, value, onChange }: {
+  tabs: readonly (readonly [T, string])[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const { width: windowWidth } = useWindowDimensions();
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const { widthOf, measurement } = useLabelWidths(tabs.map(([, label]) => label), h.tabTextActiveMeasure, true);
+  const width = layoutWidth || Math.min(windowWidth, theme.maxWidth + 40) - 40;
+  const gap = 4;
+  const total = tabs.reduce((sum, [, label]) => sum + Math.max(theme.minTarget, widthOf(label) + 10), 0) + gap * (tabs.length - 1);
+  const oneLine = total <= width;
+  let columns = tabs.length;
+  if (!oneLine) {
+    const required = Math.max(0, ...tabs.map(([, label]) => widthOf(label))) + 10;
+    columns = fittingColumns(width, tabs.length === 4 ? 2 : tabs.length - 1, required, gap);
+    // Three filters look cleaner stacked than with one filter left alone.
+    if (tabs.length === 3 && columns === 2) columns = 1;
+  }
+  return (
+    <View style={h.tabs} accessibilityRole="tablist" onLayout={(ev) => setLayoutWidth(ev.nativeEvent.layout.width)}>
+      {measurement}
+      {tabs.map(([key, label]) => {
+        const selected = value === key;
+        return (
+          <Pressable key={key} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
+            onPress={() => onChange(key)}
+            style={({ pressed }) => [
+              h.tab,
+              oneLine ? { flexGrow: 1, flexShrink: 0, flexBasis: 'auto' } : gridCell(width, Math.max(1, columns), gap),
+              selected && h.tabOn,
+              pressed && s.pressed,
+            ]}>
+            <Text style={[h.tabText, selected && h.tabTextOn]}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function EmptyState({ children }: { children: ReactNode }) {
+  return <View style={h.empty}><Text style={h.emptyText}>{children}</Text></View>;
+}
 
 /** Equal, borderless choices for sign-in. Large accessibility text stacks the choices vertically. */
+const ChoiceLayoutContext = createContext(false);
 export function Choices({ children }: { children: ReactNode }) {
-  return <View style={e.choices}>{children}</View>;
+  const [width, setWidth] = useState(0);
+  const items = Children.toArray(children);
+  const choices = items.filter((item): item is ReactElement<RowElementProps> => isValidRowElement(item) && item.type === Choice);
+  const { widthOf, measurement } = useLabelWidths(choices.map((c) => c.props.label ?? ''), [e.choiceText, { fontFamily: theme.font.semibold }]);
+  const columns = choices[0]?.props.columns ?? 3;
+  const required = Math.max(0, ...choices.map((c) => widthOf(c.props.label ?? ''))) + 18;
+  const stacked = width > 0 && fittingColumns(width - 8, columns, required, 4) < columns;
+  return (
+    <ChoiceLayoutContext.Provider value={stacked}>
+      <View style={e.choices} onLayout={(ev) => setWidth(ev.nativeEvent.layout.width)}>{measurement}{children}</View>
+    </ChoiceLayoutContext.Provider>
+  );
 }
 export function Choice({ label, selected, onPress, disabled, columns = 3 }: { label: string; selected: boolean; onPress: () => void; disabled?: boolean; columns?: number }) {
   const { fontScale } = useWindowDimensions();
-  const stacked = fontScale >= 1.3;
+  const narrow = useContext(ChoiceLayoutContext);
+  const stacked = fontScale >= 1.3 || narrow;
   return (
     <View style={[e.choiceWrap, { flexBasis: stacked ? '100%' : columns === 3 ? '30%' : '45%' }]}>
       <Pressable onPress={disabled ? undefined : onPress} accessibilityRole="button" accessibilityLabel={label}
@@ -310,4 +463,28 @@ const e = StyleSheet.create({
   footerText: { fontSize: 13, lineHeight: 20 },
   footer: { alignItems: 'center', paddingHorizontal: 24, paddingTop: 8, paddingBottom: 16 },
   footerInner: { width: '100%', maxWidth: theme.maxWidth },
+});
+
+/** Home screens use the open page layout of the web hubs. */
+const h = StyleSheet.create({
+  root: { backgroundColor: theme.bg, backgroundImage: 'radial-gradient(120% 60% at 85% -10%,rgba(110,160,230,.11),transparent 58%),radial-gradient(90% 50% at -10% 10%,rgba(86,200,232,.04),transparent 60%)' },
+  center: { justifyContent: 'flex-start', paddingHorizontal: 20, paddingTop: 24, paddingBottom: 32 },
+  content: { width: '100%', maxWidth: theme.maxWidth, gap: 16 },
+  title: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 28, lineHeight: 34, letterSpacing: -0.3, marginBottom: 4 },
+  titleNarrow: { fontSize: 26, lineHeight: 32 },
+  muted: { color: theme.soft, fontFamily: theme.font.body, fontSize: 14, lineHeight: 21 },
+  primary: { backgroundImage: 'linear-gradient(135deg,#cdeedd,#19c37d)', borderColor: 'transparent', borderWidth: 1 },
+  secondary: { backgroundColor: theme.panel, borderWidth: 0 },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 4, rowGap: 0, borderBottomWidth: 1, borderBottomColor: theme.line2 },
+  tab: { minHeight: 48, minWidth: theme.minTarget, paddingHorizontal: 4, paddingVertical: 10, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' },
+  tabOn: { borderBottomColor: theme.champ },
+  tabText: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  tabTextOn: { color: theme.champ, fontFamily: theme.font.semibold },
+  tabTextActiveMeasure: { color: theme.champ, fontFamily: theme.font.semibold, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  empty: { minHeight: 160, paddingHorizontal: 20, paddingVertical: 40, alignItems: 'center', justifyContent: 'center' },
+  emptyText: { maxWidth: 320, color: theme.soft, fontFamily: theme.font.body, fontSize: 15, lineHeight: 23, textAlign: 'center' },
+  menuButton: { alignItems: 'flex-start', paddingHorizontal: 12, paddingVertical: 10, borderWidth: 0, borderRadius: 10, backgroundColor: 'transparent' },
+  menuCurrent: { backgroundColor: 'rgba(25,195,125,.12)', paddingHorizontal: 12 },
+  menuText: { color: theme.ink, fontFamily: theme.font.medium, fontSize: 15, lineHeight: 21, textAlign: 'left' },
+  menuCurrentText: { color: '#7fe7b6' },
 });
