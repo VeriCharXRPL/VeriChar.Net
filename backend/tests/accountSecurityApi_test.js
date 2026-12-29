@@ -123,6 +123,11 @@ describe('Account & Privacy Settings API', () => {
     assert.equal(s.status, 201);
     clock += 11 * 60_000;
     const late = /(\d{6})/.exec(texts.at(-1).text)[1];
+    // Enrolling another 2-step factor is a settings change: refresh the passcode plus 2-step check first.
+    for (const [m, pth, body] of [['POST', '/v1/account/passcode/verify', { authVerifier }], ['POST', '/v1/account/2fa/verify', { method: 'totp', code: sec.totpCode(totpSecret, clock) }]]) {
+      const st = await call(m, pth, { body });
+      assert.equal(st.status, 200, JSON.stringify(st.body));
+    }
     assert.equal((await call('POST', '/v1/account/2fa/confirm', { body: { challengeId: s.body.challengeId, code: late } })).body.error, 'code_expired');
   });
 
@@ -210,11 +215,11 @@ describe('Account & Privacy Settings API', () => {
     clock += 30_000;
     assert.equal((await call('POST', '/v1/account/2fa/verify', { body: { method: 'totp', code: sec.totpCode(totpSecret, clock) } })).status, 200);
     assert.equal(await gate(), 'ok', 'fresh right after the second factor');
-    assert.equal((await call('GET', '/v1/account/security')).body.session.stepUpFresh, true);
+    assert.equal((await call('GET', '/v1/account/session')).body.session.stepUpFresh, true);
     clock += 5 * 60_000 + 1000;
     assert.equal(await gate(), 'step_up_required', 'stale after 5 minutes');
     assert.equal(await gate({ fresh: false }), 'ok', 'routes that do not ask for a step-up are unchanged');
-    const sec2 = (await call('GET', '/v1/account/security')).body.session;
+    const sec2 = (await call('GET', '/v1/account/session')).body.session;
     assert.equal(sec2.stepUpFresh, false);
     assert.equal((await call('POST', '/v1/account/passcode/verify', { body: { authVerifier: (await Vault.deriveSecrets('wrong passcode 1', (await call('GET', '/v1/account/passcode/kdf')).body.kdf)).authVerifier } })).body.error, 'passcode_incorrect');
     assert.equal(await gate(), 'step_up_required', 'a wrong passcode does not step up');

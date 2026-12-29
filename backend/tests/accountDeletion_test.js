@@ -176,6 +176,15 @@ describe('M4: stored contact codes, attach sign-in, account deletion', () => {
     const d2 = await device({ id, role: 'charity' }, second.body.token, 42);
     assert.ok((await store.getAccountById(id)).contactHash);
 
+    // Settings (including deletion) need a fresh passcode plus 2-step check; the last one is over 5 minutes old.
+    const pv = await call('POST', '/v1/account/passcode/verify', { token, body: { authVerifier } });
+    assert.equal(pv.status, 200, JSON.stringify(pv.body));
+    if (pv.body.sessionToken) token = pv.body.sessionToken;
+    const sv = await call('POST', '/v1/account/2fa/send', { token, body: { method: 'sms' } });
+    assert.equal(sv.status, 201, JSON.stringify(sv.body));
+    const fv = await call('POST', '/v1/account/2fa/verify', { token, body: { method: 'sms', challengeId: sv.body.challengeId, code: lastCode(texts) } });
+    assert.equal(fv.status, 200, JSON.stringify(fv.body));
+    if (fv.body.sessionToken) token = fv.body.sessionToken;
     const del = await call('POST', '/v1/account/delete', { token, body: { confirm: 'DELETE', authVerifier } });
     assert.equal(del.status, 200, JSON.stringify(del.body));
     assert.deepEqual(del.body, { ok: true, deleted: true });

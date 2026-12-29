@@ -559,11 +559,17 @@ function createAccountSecurityRoutes({
     return Boolean(session && session.passcodeOk && session.secondFactorOk)
       && recentStamp(session.settingsPasscodeAt) && recentStamp(session.settingsSecondAt);
   }
-  /** Accounts with a server passkey need a fresh passkey step-up, or the passcode + 2-step fallback. */
+  /**
+   * Accounts with a server passkey need a fresh passkey step-up, or the passcode + 2-step fallback.
+   * Accounts without a passkey need the same fresh passcode + 2-step check (5 minutes). An account that
+   * has no 2-step factor yet cannot pass that check, so it keeps the earlier behavior (otherwise it could
+   * never enroll its first 2-step factor or open settings).
+   */
   async function requirePasskeySettingsStepUp(ctx, response) {
     const creds = await store.listWebauthnCredentials(ctx.account.id);
-    if (!creds.length) return true;
-    if (passkeyStepUpFresh(ctx.session) || settingsFallbackFresh(ctx.session)) return true;
+    if (!creds.length) {
+      if (!secondFactorEnabled(ctx.account) || settingsFallbackFresh(ctx.session)) return true;
+    } else if (passkeyStepUpFresh(ctx.session) || settingsFallbackFresh(ctx.session)) return true;
     err(response, 'passkey_step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Confirm with your passkey, or with your passcode and a 2-step code, to open account settings.' });
     return false;
   }
@@ -1502,6 +1508,8 @@ function createAccountSecurityRoutes({
       if (record.keyVersion !== current.keyVersion + 1 || record.publicKeys.keyId === current.record.publicKeys.keyId) return err(response, 'rotation_requires_new_key', 409);
     } else if (current && (record.keyVersion !== current.keyVersion || canonicalize(record.publicKeys) !== canonicalize(current.record.publicKeys))) return err(response, 'use_rotate_for_new_key', 409);
     if (!current && record.vaultVersion !== 1) return err(response, 'vault_version_must_start_at_1', 409);
+    // A stored Vault Recovery Kit is never replaced or removed. The store applies one shared guard on every
+    // vault write (this save, vault/rotate and passcode/rotate): a stored recovery slot must come back unchanged.
     const out = await store.putVault(ctx.account.id, record, { expectedVersion }, now());
     if (out.conflict) return err(response, out.conflict, 409, { currentVersion: out.currentVersion });
     return sendJson(response, current ? 200 : 201, { vaultVersion: out.vault.vaultVersion, keyVersion: out.vault.keyVersion, updatedAt: out.vault.updatedAt, keyId: record.publicKeys.keyId });

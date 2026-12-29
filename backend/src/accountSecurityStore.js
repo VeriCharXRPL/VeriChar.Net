@@ -511,6 +511,8 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       if (!cur || cur.vaultVersion !== expectedVersion) return { conflict: 'vault_version_conflict', currentVersion: curVersion };
       if (record.vaultVersion !== cur.vaultVersion + 1) return { conflict: 'vault_version_must_increase', currentVersion: curVersion };
       if (record.keyVersion < cur.keyVersion) return { conflict: 'key_version_must_not_decrease', currentVersion: curVersion };
+      const kitConflict = recoveryKitConflict(cur.record, record);
+      if (kitConflict) return { conflict: kitConflict, currentVersion: curVersion };
       const v = { record: clone(record), vaultVersion: record.vaultVersion, keyVersion: record.keyVersion, createdAt: cur.createdAt, updatedAt: at };
       vaults.set(accountId, v);
       return { vault: clone(v) };
@@ -524,6 +526,8 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       const cur = vaults.get(accountId) || null;
       const check = rotationConflict(a.passcodeVerifier, expectedPasscodeVerifier, cur, record, expectedVersion);
       if (check) return check;
+      const kitConflict = recoveryKitConflict(cur && cur.record, record);
+      if (kitConflict) return { conflict: kitConflict, currentVersion: cur.vaultVersion };
       Object.assign(a, { passcodeVerifier, passcodeKdf: clone(passcodeKdf), passcodeSetAt: iso(nowMs), failedPasscodeAttempts: 0, lockedUntil: null, updatedAt: iso(nowMs) });
       const v = { record: clone(record), vaultVersion: record.vaultVersion, keyVersion: record.keyVersion, createdAt: cur.createdAt, updatedAt: iso(nowMs) };
       vaults.set(accountId, v);
@@ -534,6 +538,33 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       return { account: clone(a), vault: clone(v), revokedSessions };
     },
   };
+}
+
+
+/**
+ * One shared guard for every vault write (putVault and rotatePasscodeAndVault, both stores).
+ * A stored Vault Recovery Kit is never replaced or removed: when the stored record has a recovery
+ * slot, the incoming record must carry exactly the same recovery slot(s), every field included
+ * (kind, id, recoverySalt, iv, wrappedDek, tag, createdAt). A first kit is accepted only when the
+ * stored record has no recovery slot. Returns 'recovery_kit_exists' or null.
+ */
+function stableJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map((k) => JSON.stringify(k) + ':' + stableJson(value[k])).join(',') + '}';
+  }
+  return JSON.stringify(value === undefined ? null : value);
+}
+function recoverySlotsOf(record) {
+  return ((record && Array.isArray(record.slots)) ? record.slots : []).filter((slot) => slot && slot.kind === 'recovery').map(stableJson).sort();
+}
+function recoveryKitConflict(currentRecord, incomingRecord) {
+  if (!currentRecord) return null;
+  const stored = recoverySlotsOf(currentRecord);
+  if (!stored.length) return null;
+  const incoming = recoverySlotsOf(incomingRecord);
+  if (stored.length !== incoming.length || stored.some((slot, i) => slot !== incoming[i])) return 'recovery_kit_exists';
+  return null;
 }
 
 /** Why an atomic passcode + vault rotation must be refused (same rules in both stores), or null. */
@@ -977,6 +1008,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
         if (!cur || cur.vaultVersion !== expectedVersion) conflict = 'vault_version_conflict';
         else if (record.vaultVersion !== cur.vaultVersion + 1) conflict = 'vault_version_must_increase';
         else if (record.keyVersion < cur.keyVersion) conflict = 'key_version_must_not_decrease';
+        if (!conflict && recoveryKitConflict(cur.record, record)) conflict = 'recovery_kit_exists';
         if (conflict) { await client.query('ROLLBACK'); return { conflict, currentVersion: curVersion }; }
         const out = await client.query(
           'UPDATE account_key_vaults SET vault_version = $2, key_version = $3, record = $4::jsonb, updated_at = $5 WHERE account_id = $1 AND vault_version = $6 RETURNING *',
@@ -1006,6 +1038,8 @@ function createPgAccountSecurityStore({ pool } = {}) {
         const cur = vaultFromRow(vlt.rows[0]);
         const check = rotationConflict(acc.rows[0].passcode_verifier, expectedPasscodeVerifier, cur, record, expectedVersion);
         if (check) { await client.query('ROLLBACK'); return check; }
+        const kitConflict = recoveryKitConflict(cur && cur.record, record);
+        if (kitConflict) { await client.query('ROLLBACK'); return { conflict: kitConflict, currentVersion: cur.vaultVersion }; }
         const at = iso(nowMs);
         const a = await client.query(
           'UPDATE account_security SET passcode_verifier = $2, passcode_kdf = $3::jsonb, passcode_set_at = $4, failed_passcode_attempts = 0, locked_until = NULL, updated_at = $4 '
