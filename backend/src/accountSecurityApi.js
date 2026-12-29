@@ -1175,8 +1175,11 @@ function createAccountSecurityRoutes({
 
   // ---------- zero-knowledge vault ----------
   async function handleVaultGet(request, response) {
+    // Ciphertext only. Delivery and release unlocks fetch it before their own vault unlock (passkey PRF,
+    // passcode, or Recovery Kit) on the device, so the settings gate is not required here. A full
+    // signed-in session (passcode + 2-step verified) is still required. Saving, rotating, and replacing
+    // the vault stay behind the settings gate.
     const ctx = await requireSession(request, response, 'full'); if (!ctx) return;
-    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const vault = await store.getVault(ctx.account.id);
     if (!vault) return err(response, 'vault_not_found', 404);
     return sendJson(response, 200, { vault: vault.record, vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt });

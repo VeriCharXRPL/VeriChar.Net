@@ -8,7 +8,8 @@
 import { useContext, useState } from 'react';
 import { AppLockedContext } from '../screens/LockScreen.tsx';
 import { Modal, StyleSheet, View } from 'react-native';
-import type { ApiClient } from '../api/client.ts';
+import { ApiError, type ApiClient } from '../api/client.ts';
+import { unlockVaultWithAccountPasskey, vaultPasskeySlots } from '../auth/passkeys.ts';
 import { Body, Button, Check, Field, Note, Row, Title } from '../ui/kit.tsx';
 import { theme } from '../ui/theme.ts';
 import { say } from '../ui/copy.ts';
@@ -29,6 +30,13 @@ export function StepUpSheet(p: StepUpProps) {
   const [busy, setBusy] = useState(false);
   const [useBio, setUseBio] = useState(false);
   const reset = () => { setPasscode(''); setCode(''); setChallengeId(undefined); setMsg(null); setMode('passcode'); };
+  /** The encrypted vault, or null only when the account has none. Any other failure stops the confirmation. */
+  const fetchVaultOrNone = async () => {
+    try { return await p.api.getVault(); } catch (e) {
+      if (e instanceof ApiError && e.status === 404 && e.code === 'vault_not_found') return null;
+      throw e;
+    }
+  };
   const fresh = async () => (await p.api.getSession()).session.stepUpFresh;
 
   async function withPasscode() {
@@ -38,7 +46,7 @@ export function StepUpSheet(p: StepUpProps) {
       const acct = sessions.account();
       let verifier: string;
       if (p.accountId && acct && !isVaultOpen()) {
-        const v = await p.api.getVault().catch(() => null);
+        const v = await fetchVaultOrNone();
         const accountId = p.accountId; const hw = p.hardware;
         verifier = v ? await openVaultWithPasscode(v.vault, passcode, { accountId, sessionExpiresAt: acct.expiresAt, beforeWipe: useBio && hw ? (dek, payload) => hw.enable(v.vault, accountId, dek, payload) : undefined }) : await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
       } else verifier = await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
@@ -48,14 +56,23 @@ export function StepUpSheet(p: StepUpProps) {
     } catch (e) { setMsg(say(e)); } finally { setPasscode(''); setBusy(false); }
   }
   async function biometric() {
-    if (!p.hardware || !p.accountId) return;
+    if (!p.accountId) return;
     setBusy(true);
     try {
       const acct = sessions.account();
-      const v = await p.api.getVault();
-      const r = acct ? await p.hardware.unlock(v.vault, p.accountId) : null;
-      if (!r || !acct) { setMsg('Face ID / fingerprint did not work. Use your passcode instead.'); return; }
-      try { setOpen(r.payload, v.vault.publicKeys.keyId, acct.expiresAt); } finally { wipe(r.dek); }
+      const v = await fetchVaultOrNone();
+      if (!v || !acct) { setMsg('Face ID / fingerprint did not work. Use your passcode instead.'); return; }
+      // Prefer the account passkey (WebAuthn PRF, same vault slot as the website). The phone-only
+      // biometric slot stays as the fallback for vaults that have no account passkey.
+      const pk = await unlockVaultWithAccountPasskey(v.vault, p.accountId);
+      if (pk.ok) {
+        try { setOpen(pk.payload, v.vault.publicKeys.keyId, acct.expiresAt, pk.dek); } finally { wipe(pk.dek); }
+      } else {
+        if (pk.reason === 'cancelled' && vaultPasskeySlots(v.vault).length) { setMsg('The passkey prompt was cancelled. Try again, or use your passcode.'); return; }
+        const r = p.hardware ? await p.hardware.unlock(v.vault, p.accountId) : null;
+        if (!r) { setMsg('Face ID / fingerprint did not work. Use your passcode instead.'); return; }
+        try { setOpen(r.payload, v.vault.publicKeys.keyId, acct.expiresAt, r.dek); } finally { wipe(r.dek); }
+      }
       if (await fresh()) { reset(); p.onDone(); return; }
       setMsg('Unlocked on this phone. Now enter your passcode or a 2-step code to finish.');
     } catch (e) { setMsg(say(e)); } finally { setBusy(false); }
@@ -95,7 +112,7 @@ export function StepUpSheet(p: StepUpProps) {
                 ))}
               </Row>
               {mode === 'email' || mode === 'sms' ? <Button kind="ghost" label={challengeId ? 'Send a new code' : 'Send me a code'} onPress={() => { void sendCode(mode); }} disabled={busy} /> : null}
-              <Field label={mode === 'recovery' ? 'Recovery code' : '6-digit code'} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType={mode === 'recovery' ? 'default' : 'number-pad'} />
+              <Field label={mode === 'recovery' ? 'Sign-in recovery code' : '6-digit code'} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType={mode === 'recovery' ? 'default' : 'number-pad'} />
               <Button label="Confirm" onPress={() => { void withCode(); }} busy={busy} disabled={!code.trim()} />
               <Button label="Use my passcode instead" kind="ghost" onPress={() => { setMsg(null); setMode('passcode'); }} disabled={busy} />
             </>

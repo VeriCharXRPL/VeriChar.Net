@@ -12,9 +12,12 @@ declare const Vault: {
   unlockWithPasscode(record: VaultRecord, passcode: string, opts: { accountId: string }): Promise<{ payload: VaultPayload; dek: Uint8Array; authVerifier: string }>;
   releaseKeyFor(payload: VaultPayload, keyId: string): ReleaseKey;
   currentKey(payload: VaultPayload): ReleaseKey;
-  createVault(opts: { passcode: string; accountId: string }): Promise<{ record: VaultRecord; authVerifier: string; kdf: VaultKdf }>;
+  createVault(opts: { passcode: string; accountId: string; kdf?: VaultKdf }): Promise<{ record: VaultRecord; authVerifier: string; kdf: VaultKdf; dek: Uint8Array; payload: VaultPayload }>;
   unlockWithPrf(record: VaultRecord, opts: { prfOutput: Uint8Array; credentialId: string; accountId: string }): Promise<{ payload: VaultPayload; dek: Uint8Array }>;
-  addPrfSlot(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; prfOutput: Uint8Array; credentialId: string; prfSalt: Uint8Array; rpId: string; label?: string; accountId: string }): Promise<VaultRecord>;
+  addPrfSlot(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; prfOutput: Uint8Array; credentialId: string; prfSalt: Uint8Array | string; rpId: string; label?: string; accountId: string }): Promise<VaultRecord>;
   wipe(...buffers: unknown[]): void;
+  unlockWithRecoveryKey(record: VaultRecord, recoveryKey: string, opts: { accountId: string }): Promise<{ payload: VaultPayload; dek: Uint8Array }>;
+  addRecoverySlot(record: VaultRecord, opts: { dek: Uint8Array; payload: VaultPayload; accountId: string }): Promise<{ record: VaultRecord; recoveryKey: string; recoveryId: string }>;
+  formatRecoveryKitText(opts: { accountId?: string; role?: string; recoveryId?: string; recoveryKey?: string; keyId?: string; createdAt?: string }): string;
 };
 export default Vault;

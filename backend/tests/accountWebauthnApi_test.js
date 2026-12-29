@@ -247,7 +247,7 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     const locked = await call('GET', '/v1/account/security', { token: s.token });
     assert.deepEqual([locked.status, locked.body.error], [403, 'passkey_step_up_required']);
     assert.equal(locked.body.account, undefined);
-    assert.equal((await call('GET', '/v1/account/vault', { token: s.token })).body.error, 'passkey_step_up_required');
+    assert.equal((await call('GET', '/v1/account/vault', { token: s.token })).body.error, 'vault_not_found', 'the encrypted vault is readable by the full session; this account has none yet');
     assert.equal((await call('GET', '/v1/account/security/webauthn/credentials', { token: s.token })).body.error, 'passkey_step_up_required');
 
     assert.equal((await call('POST', '/v1/account/passcode/verify', { token: s.token, body: { authVerifier: s.authVerifier } })).status, 200);
@@ -321,5 +321,33 @@ describe('Account passkeys: server-side WebAuthn registration and one-tap step-u
     assert.match(mobile, /verifyPasscode/);
     assert.match(mobile, /verifySecondFactor/);
     assert.match(mobile, /stepUpWithPasskey/);
+  });
+  it('a passkey account can fetch its encrypted vault for a delivery unlock more than 5 minutes after settings unlock', async () => {
+    const s = await fullSession('charity');
+    const a = createSoftAuthenticator();
+    await register(s, a);
+    const o = await stepOptions(s.token);
+    assert.equal((await stepVerify(s.token, o.body.challengeId, a.assert({ challenge: o.body.publicKey.challenge }))).status, 200);
+    const kdf = (await call('GET', '/v1/account/passcode/kdf', { token: s.token })).body.kdf;
+    const made = await Vault.createVault({ passcode: 'correct horse 42', accountId: s.accountId, kdf });
+    assert.equal((await call('POST', '/v1/account/vault', { token: s.token, body: { record: made.record } })).status, 201);
+
+    clock += 5 * 60_000 + 1;
+    assert.equal((await call('GET', '/v1/account/security', { token: s.token })).body.error, 'passkey_step_up_required', 'settings stay closed');
+    const got = await call('GET', '/v1/account/vault', { token: s.token });
+    assert.equal(got.status, 200, JSON.stringify(got.body));
+    assert.equal(got.body.vault.publicKeys.keyId, made.record.publicKeys.keyId);
+    assert.equal(typeof got.body.vault.ciphertext, 'string');
+    assert.doesNotMatch(JSON.stringify(got.body), /"d":/, 'ciphertext only');
+
+    // Writes stay behind the settings gate.
+    assert.equal((await call('POST', '/v1/account/vault', { token: s.token, body: { record: made.record, expectedVersion: got.body.vaultVersion } })).body.error, 'passkey_step_up_required');
+    assert.equal((await call('POST', '/v1/account/vault/rotate', { token: s.token, body: { record: made.record, expectedVersion: got.body.vaultVersion } })).body.error, 'passkey_step_up_required');
+
+    // Still needs a full session: no token, and a session that has not passed the passcode.
+    assert.equal((await call('GET', '/v1/account/vault')).status, 401);
+    const ch = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: s.wallet.classicAddress } });
+    const fin = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, s.wallet) } });
+    assert.equal((await call('GET', '/v1/account/vault', { token: fin.body.token })).body.error, 'passcode_verification_required');
   });
 });

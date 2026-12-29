@@ -222,16 +222,16 @@ export function AccountSignIn({
           <Title>2-step code</Title>
           <Row>
             {(['totp', 'email', 'sms', 'recovery'] as const).map((m) => (
-              <View key={m} style={{ flexBasis: '22%', flexGrow: 1 }}><Button kind={method === m ? 'primary' : 'ghost'} label={m === 'totp' ? 'App' : m === 'sms' ? 'Text' : m === 'email' ? 'Email' : 'Recovery'} onPress={() => { setMethod(m); setChallengeId(undefined); }} /></View>
+              <View key={m} style={{ flexBasis: '22%', flexGrow: 1 }}><Button kind={method === m ? 'primary' : 'ghost'} label={m === 'totp' ? 'App' : m === 'sms' ? 'Text' : m === 'email' ? 'Email' : 'Sign-in recovery'} onPress={() => { setMethod(m); setChallengeId(undefined); }} /></View>
             ))}
           </Row>
           {method === 'email' || method === 'sms' ? <Button kind="ghost" label={challengeId ? 'Send a new code' : 'Send me a code'} onPress={() => { void sendCode(method); }} disabled={busy} /> : null}
-          <Field label={method === 'recovery' ? 'Recovery code' : '6-digit code'} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType={method === 'recovery' ? 'default' : 'number-pad'} />
+          <Field label={method === 'recovery' ? 'Sign-in recovery code' : '6-digit code'} value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType={method === 'recovery' ? 'default' : 'number-pad'} />
           <Button label="Finish" onPress={() => { void verifyCode(); }} busy={busy} disabled={!code.trim()} />
         </>
       ) : (
         <>
-          <Title>Save your recovery codes</Title>
+          <Title>Save your sign-in recovery codes</Title>
           <Body>Each code works once if you lose your phone or 2-step. Keep them somewhere safe, away from this phone.</Body>
           <Body>{(codes ?? []).join('\n')}</Body>
           <Check label="I saved these codes" value={saved} onChange={setSaved} />

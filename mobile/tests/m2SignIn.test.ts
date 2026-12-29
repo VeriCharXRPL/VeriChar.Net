@@ -102,7 +102,9 @@ test('scope: the new account routes are allowed for both roles; donor / enterpri
     for (const p of ['/v1/account/contact/start', '/v1/account/contact/finish', '/v1/account/passcode', '/v1/account/2fa/totp/enroll', '/v1/account/2fa/totp/confirm', '/v1/account/2fa/email/enroll', '/v1/account/2fa/sms/enroll', '/v1/account/2fa/confirm', '/v1/account/wallet/link/challenge', '/v1/account/wallet/link/finish']) {
       assert.doesNotThrow(() => assertCompanionRoute(role, 'POST', p), p);
     }
-    for (const p of ['/v1/account/vault', '/v1/account/reset/contact']) {
+    // Vault create, passkey slot, and Recovery Kit slot upload ciphertext only (POST /v1/account/vault).
+    assert.doesNotThrow(() => assertCompanionRoute(role, 'POST', '/v1/account/vault'));
+    for (const p of ['/v1/account/reset/contact']) {
       assert.throws(() => assertCompanionRoute(role, 'POST', p), (e: unknown) => (e as ScopeError).code === 'route_not_allowlisted', p);
     }
     // In-app passcode change once a vault exists: read the vault, then rotate passcode + re-wrapped vault together.

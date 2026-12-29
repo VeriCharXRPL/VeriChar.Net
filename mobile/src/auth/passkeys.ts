@@ -5,6 +5,7 @@
  */
 import { create, get, isSupported } from 'react-native-passkeys';
 import type { ApiClient } from '../api/client.ts';
+import Vault from '../crypto/shared/keyVault.js';
 
 type Json = Record<string, unknown>;
 
@@ -80,4 +81,152 @@ export async function registerPasskey(api: ApiClient): Promise<{ ok: true } | { 
   if (!created) return { ok: false, message: 'The passkey prompt was cancelled.' };
   await api.passkeyRegisterVerify(options.challengeId, credentialForServer(created as unknown as Json, 'create'));
   return { ok: true };
+}
+
+// ---------- account passkey opens the vault (WebAuthn PRF), same slot format as the website ----------
+// react-native-passkeys 0.4.x takes and returns PRF values as base64url strings (W3C WebAuthn PRF extension).
+// The PRF output stays on this phone: it opens the vault here and is wiped. It is never sent to VeriChar.
+
+export const PASSKEY_RP_ID = 'verichar.net';
+
+type PrfSlot = { kind: string; credentialId?: string; prfSalt?: string; rpId?: string };
+type ExtResults = { prf?: { enabled?: boolean; results?: { first?: string } } };
+
+const b64u = (b: Uint8Array) => {
+  let s = '';
+  for (const x of b) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const unb64u = (t: string) => {
+  const s = atob(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+};
+
+function prfResultOf(cred: Json): Uint8Array | null {
+  const first = ((cred.clientExtensionResults ?? {}) as ExtResults).prf?.results?.first;
+  if (typeof first !== 'string' || !first) return null;
+  const out = unb64u(first);
+  return out.length === 32 ? out : null;
+}
+
+/** User verification flag (UV, 0x04) in authenticatorData, as the website checks before using a PRF output. */
+function userVerified(cred: Json): boolean {
+  const data = (cred.response as Json | undefined)?.authenticatorData;
+  if (typeof data !== 'string') return false;
+  const bytes = unb64u(data);
+  return bytes.length > 32 && (bytes[32]! & 0x04) !== 0;
+}
+
+export function vaultPasskeySlots(record: { slots: { kind: string }[] }): PrfSlot[] {
+  return (record.slots as PrfSlot[]).filter((s) => s.kind === 'webauthn_prf' && s.rpId === PASSKEY_RP_ID && typeof s.credentialId === 'string' && typeof s.prfSalt === 'string');
+}
+
+export type PasskeyVaultOpen =
+  | { ok: true; payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array }
+  | { ok: false; reason: 'no_passkey_in_vault' | 'unsupported' | 'cancelled' | 'failed' };
+
+/** Open the vault with an account passkey: one get() with the PRF extension, then keyVault.unlockWithPrf. */
+export async function unlockVaultWithAccountPasskey(record: import('../crypto/shared/keyVault.js').VaultRecord, accountId: string): Promise<PasskeyVaultOpen> {
+  const slots = vaultPasskeySlots(record);
+  if (!slots.length) return { ok: false, reason: 'no_passkey_in_vault' };
+  if (!passkeysSupported()) return { ok: false, reason: 'unsupported' };
+  const evalByCredential: Record<string, { first: string }> = {};
+  for (const s of slots) evalByCredential[s.credentialId!] = { first: s.prfSalt! };
+  const challenge = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  let got: Json | null;
+  try {
+    got = (await get({
+      challenge,
+      rpId: PASSKEY_RP_ID,
+      timeout: 120000,
+      userVerification: 'required',
+      allowCredentials: slots.map((s) => ({ type: 'public-key' as const, id: s.credentialId! })),
+      extensions: { prf: { evalByCredential } },
+    })) as unknown as Json | null;
+  } catch { return { ok: false, reason: 'cancelled' }; }
+  if (!got) return { ok: false, reason: 'cancelled' };
+  if (!userVerified(got)) return { ok: false, reason: 'failed' };
+  const prfOutput = prfResultOf(got);
+  if (!prfOutput) return { ok: false, reason: 'unsupported' };
+  try {
+    const credentialId = typeof got.rawId === 'string' ? got.rawId : String(got.id ?? '');
+    const opened = await Vault.unlockWithPrf(record, { prfOutput, credentialId, accountId });
+    return { ok: true, payload: opened.payload, dek: opened.dek };
+  } catch { return { ok: false, reason: 'failed' }; } finally { Vault.wipe(prfOutput); }
+}
+
+export type PasskeyAdded =
+  | { ok: true; vaultSlot: boolean; oneTap: boolean }
+  | { ok: false; message: string };
+
+/**
+ * "Add a passkey", like the website: register with the PRF extension and, when the vault is open, add a
+ * vault PRF slot (credential ID + random salt + wrapped key) so this passkey opens the vault on any device
+ * where it syncs. Without an open vault it only registers the passkey for server step-up.
+ */
+export async function addAccountPasskey(
+  api: ApiClient,
+  vault: { record: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number; dek: Uint8Array; payload: import('../crypto/shared/keyVault.js').VaultPayload; accountId: string } | null,
+): Promise<PasskeyAdded> {
+  if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
+  const options = await api.passkeyRegisterOptions();
+  const pk = options.publicKey;
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const prfSalt = b64u(salt);
+  Vault.wipe(salt);
+  let created: Json | null;
+  try {
+    created = (await create({
+      challenge: pk.challenge,
+      rp: pk.rp,
+      user: pk.user,
+      pubKeyCredParams: pk.pubKeyCredParams,
+      timeout: pk.timeout,
+      attestation: pk.attestation,
+      authenticatorSelection: {
+        userVerification: 'required',
+        residentKey: (['required', 'preferred', 'discouraged'] as const).includes(pk.authenticatorSelection?.residentKey as 'required')
+          ? (pk.authenticatorSelection?.residentKey as 'required' | 'preferred' | 'discouraged')
+          : undefined,
+      },
+      excludeCredentials: pk.excludeCredentials,
+      extensions: { prf: { eval: { first: prfSalt } } },
+    })) as unknown as Json | null;
+  } catch { return { ok: false, message: 'The passkey prompt was cancelled.' }; }
+  if (!created) return { ok: false, message: 'The passkey prompt was cancelled.' };
+  const credentialId = typeof created.rawId === 'string' ? created.rawId : String(created.id ?? '');
+
+  let vaultSlot = false;
+  if (vault) {
+    let prfOutput = prfResultOf(created);
+    if (!prfOutput) {
+      // Some authenticators only return the PRF output on get().
+      let got: Json | null = null;
+      try {
+        got = (await get({
+          challenge: b64u(crypto.getRandomValues(new Uint8Array(32))),
+          rpId: pk.rp.id || PASSKEY_RP_ID,
+          timeout: 120000,
+          userVerification: 'required',
+          allowCredentials: [{ type: 'public-key', id: credentialId }],
+          extensions: { prf: { eval: { first: prfSalt } } },
+        })) as unknown as Json | null;
+      } catch { got = null; }
+      if (got && userVerified(got)) prfOutput = prfResultOf(got);
+    }
+    if (prfOutput) {
+      try {
+        const next = await Vault.addPrfSlot(vault.record, { dek: vault.dek, payload: vault.payload, prfOutput, credentialId, prfSalt, rpId: PASSKEY_RP_ID, accountId: vault.accountId });
+        await api.saveVault(next, vault.vaultVersion);
+        vaultSlot = true;
+      } finally { Vault.wipe(prfOutput); }
+    }
+  }
+  let oneTap = false;
+  try {
+    await api.passkeyRegisterVerify(options.challengeId, credentialForServer(created, 'create'));
+    oneTap = true;
+  } catch { oneTap = false; }
+  if (!oneTap && !vaultSlot) return { ok: false, message: 'Could not add a passkey. Try again.' };
+  return { ok: true, vaultSlot, oneTap };
 }

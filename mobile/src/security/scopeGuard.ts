@@ -48,7 +48,7 @@ const COMMON: readonly Rule[] = [
   r('POST', '/v1/account/2fa/send'), r('POST', '/v1/account/2fa/verify'),
   r('POST', '/v1/account/delete'),
   // In-app Account & Security: read the vault and change the passcode together with its re-wrapped vault.
-  r('GET', '/v1/account/vault'), r('POST', '/v1/account/passcode/rotate'),
+  r('GET', '/v1/account/vault'), r('POST', '/v1/account/vault'), r('POST', '/v1/account/passcode/rotate'),
   r('GET', '/v1/mobile/devices'), r('POST', '/v1/mobile/devices'), r('DELETE', `/v1/mobile/devices/${U}`),
 ];
 const CHARITY: readonly Rule[] = [
