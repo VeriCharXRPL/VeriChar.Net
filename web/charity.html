@@ -1426,13 +1426,24 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       const rest = params.toString();
       history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
     }
+    // A new tab does not have this tab's sessionStorage (phones often return from the Xaman app
+    // in a new tab). The return URL names the request, and the HttpOnly cookie set when signing
+    // started lets the API finish it, as on the vendor page.
+    let resumedFromCookie = false;
+    if (!x && returned && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(returned)) {
+      // Only the request id and an expiry: the secret stays in the HttpOnly cookie.
+      const resumedX = { requestId: returned.toLowerCase(), expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString() };
+      x = resumedX;
+      resumedFromCookie = true;
+      try { sessionStorage.setItem(XAMAN_KEY, JSON.stringify(resumedX)); } catch (e) { /* storage unavailable */ }
+    }
     if (!x) {
       if (returned) showMsg($('#xamanMsg'), 'warn', 'Please open this page in the same browser where you started signing in, or start again here.');
       return;
     }
     selectMethod('xaman');
-    showXamanWait(x);
-    if (returned && returned === x.requestId) finalizeXaman({ auto: true, attempts: 4 });
+    if (!resumedFromCookie) showXamanWait(x);
+    if (returned && returned.toLowerCase() === String(x.requestId).toLowerCase()) finalizeXaman({ auto: true, attempts: 4 });
   }
 
   // ---------- email code ----------
