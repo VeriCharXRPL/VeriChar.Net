@@ -152,6 +152,21 @@ function checkPatch(patch) {
   for (const k of Object.keys(patch)) if (!ACCOUNT_FIELDS.includes(k)) throw new Error('unknown account field ' + k);
 }
 
+// Both stores apply the same rule. Refreshing a session revokes its old token and sets replacedByHash;
+// that token can still have issued a challenge, which the active replacement in the same family finishes.
+function webauthnChallengeSessions(c, tokenHash, accountId, issued, current, nowMs) {
+  const same = c.tokenHash === tokenHash;
+  const related = same || Boolean(issued && current && issued.familyId && issued.familyId === current.familyId
+    && issued.accountId === accountId && current.accountId === accountId);
+  if (!related) return { related: false, valid: false };
+  const unexpired = (s) => Boolean(s) && s.accountId === accountId && Date.parse(s.expiresAt) > nowMs
+    && (!s.absoluteExpiresAt || Date.parse(s.absoluteExpiresAt) > nowMs);
+  const currentValid = unexpired(current) && !current.revokedAt;
+  const rotated = !same && Boolean(issued && issued.replacedByHash);
+  const issuedValid = unexpired(issued) && (!issued.revokedAt || rotated);
+  return { related: true, valid: Boolean(currentValid && issuedValid) };
+}
+
 function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
   const accounts = new Map();
   const byRoleAddress = new Map();
@@ -174,14 +189,10 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
     async consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs = now()) {
       const c = webauthnChallenges.get(id);
       if (!c || c.accountId !== accountId || c.purpose !== purpose) return null;
-      if (c.tokenHash !== tokenHash) {
-        // Same sign-in after a token rotation (unlock refresh): same session family, same account.
-        const issued = sessions.get(c.tokenHash);
-        const current = sessions.get(tokenHash);
-        if (!issued || !current || !issued.familyId || issued.familyId !== current.familyId || issued.accountId !== accountId || current.accountId !== accountId) return null;
-      }
+      const state = webauthnChallengeSessions(c, tokenHash, accountId, sessions.get(c.tokenHash), sessions.get(tokenHash), nowMs);
+      if (!state.related) return null;
       webauthnChallenges.delete(id);
-      return Date.parse(c.expiresAt) > nowMs ? clone(c) : null;
+      return state.valid && Date.parse(c.expiresAt) > nowMs ? clone(c) : null;
     },
     async pruneWebauthnChallenges(beforeMs) {
       let n = 0;
@@ -647,20 +658,41 @@ function createPgAccountSecurityStore({ pool } = {}) {
         [rec.id, rec.accountId, rec.tokenHash, rec.purpose, rec.challengeHash, iso(rec.expiresAt), iso(rec.createdAt)]);
     },
     async consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs = Date.now()) {
-      // One statement: the first attempt deletes the row (even an expired one), so nothing can retry it.
       // The challenge stays bound to the sign-in, not to one token: a remembered device-bound session rotates its
-      // token on every unlock refresh, which can happen while the phone's passkey sheet is open. A token issued
-      // earlier in the same session family (same account) is the same sign-in, so it may finish the challenge.
-      const { rows } = await q(`DELETE FROM account_webauthn_challenges c
-          WHERE c.id = $1 AND c.account_id = $2 AND c.purpose = $4
-            AND (c.session_token_hash = $3 OR EXISTS (
-              SELECT 1 FROM account_sessions issued JOIN account_sessions current
-                ON current.family_id = issued.family_id AND current.account_id = issued.account_id
-              WHERE issued.token_hash = c.session_token_hash AND current.token_hash = $3 AND issued.account_id = $2))
-          RETURNING c.*`,
-        [id, accountId, tokenHash, purpose]);
-      const c = webauthnChallengeFromRow(rows[0]);
-      return c && Date.parse(c.expiresAt) > nowMs ? c : null;
+      // token on every unlock refresh, which can happen while the phone's passkey sheet is open.
+      const client = await getPool().connect();
+      try {
+        await client.query('BEGIN');
+        const initial = await client.query(
+          'SELECT session_token_hash FROM account_webauthn_challenges WHERE id = $1 AND account_id = $2 AND purpose = $3',
+          [id, accountId, purpose]);
+        let result = null;
+        if (initial.rows[0]) {
+          const issuedHash = initial.rows[0].session_token_hash;
+          // Lock sessions before the challenge, in the same order as account deletion. Revocation waits until
+          // this transaction ends, or this transaction waits for revocation and then sees it.
+          const locked = await client.query(
+            'SELECT * FROM account_sessions WHERE token_hash = ANY($1::text[]) ORDER BY token_hash FOR SHARE',
+            [[issuedHash, tokenHash].filter((v) => v != null)]);
+          const byHash = new Map(locked.rows.map((row) => [row.token_hash, sessionFromRow(row)]));
+          const state = webauthnChallengeSessions({ tokenHash: issuedHash }, tokenHash, accountId, byHash.get(issuedHash), byHash.get(tokenHash), nowMs);
+          if (state.related) {
+            // The first attempt deletes the row (even an expired one), so nothing can retry it.
+            const { rows } = await client.query(
+              'DELETE FROM account_webauthn_challenges WHERE id = $1 AND account_id = $2 AND purpose = $3 AND session_token_hash = $4 RETURNING *',
+              [id, accountId, purpose, issuedHash]);
+            const c = webauthnChallengeFromRow(rows[0]);
+            if (c && state.valid && Date.parse(c.expiresAt) > nowMs) result = c;
+          }
+        }
+        await client.query('COMMIT');
+        return result;
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
     },
     async pruneWebauthnChallenges(beforeMs) { const { rowCount } = await q('DELETE FROM account_webauthn_challenges WHERE expires_at <= $1', [iso(beforeMs)]); return rowCount; },
     async addWebauthnCredential(rec, { maxPerAccount = 10 } = {}, nowMs = Date.now()) {

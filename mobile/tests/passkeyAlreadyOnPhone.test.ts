@@ -23,7 +23,7 @@ const compile = (s: string) => ts.transpileModule(s, {
 const CRED = 'bqA4p4pneGvendorpasskey';
 
 function loadPasskeys(createError: unknown) {
-  const calls = { create: 0, options: 0, verify: 0 };
+  const calls = { create: 0, options: 0, verify: 0, list: 0, stepUpOptions: 0 };
   const mocks: Record<string, Any> = {
     'react-native': { Platform: { OS: 'android' } },
     'expo-constants': { __esModule: true, default: { expoConfig: { extra: { variant: 'preview' } } } },
@@ -38,7 +38,7 @@ function loadPasskeys(createError: unknown) {
   };
   const module = { exports: {} as Any };
   vm.runInNewContext(compile(read('src/auth/passkeys.ts')), {
-    module, exports: module.exports, console, crypto, btoa, atob, Uint8Array, Error, Promise, process,
+    module, exports: module.exports, console, crypto, btoa, atob, Uint8Array, Error, Promise, process, setTimeout, clearTimeout,
     require: (name: string) => { if (name in mocks) return mocks[name]; throw new Error('Unexpected import: ' + name); },
   });
   return { mod: module.exports, calls };
@@ -84,7 +84,8 @@ function collectText(node: Any, out: string[] = []): string[] {
   return out;
 }
 
-async function tapAddPasskey(createError: unknown, { exclude = true, vaultHasSlot = true } = {}) {
+type ServerList = 'present' | 'removed' | 'other' | 'otherAccount' | 'offline' | 'transient' | 'stepUpExpired' | 'stepUpExpiredRemoved';
+async function tapAddPasskey(createError: unknown, { exclude = true, vaultHasSlot = true, server = 'present' as ServerList } = {}) {
   const { mod, calls } = loadPasskeys(createError);
   const hooks = hookRuntime();
   const api = {
@@ -94,7 +95,22 @@ async function tapAddPasskey(createError: unknown, { exclude = true, vaultHasSlo
     },
     passkeyRegisterVerify: async () => { calls.verify++; return {}; },
     getSession: async () => ({ passkeyRegistered: true, account: { id: 'acct', role: 'vendor' } }),
-    getSecurity: async () => props_sec,
+    getSecurity: async () => {
+      if (!calls.create) return props_sec;
+      calls.list++;
+      if (server === 'offline') throw new TypeError('Network request failed');
+      if (server === 'transient' && calls.list === 1) throw new ApiError(503, 'unavailable');
+      if (server === 'stepUpExpired' || server === 'stepUpExpiredRemoved') throw new ApiError(403, 'passkey_step_up_required');
+      if (server === 'removed') return { ...props_sec, webauthn: { available: true, credentials: [] } };
+      if (server === 'other') return { ...props_sec, webauthn: { available: true, credentials: [{ credentialId: 'another-credential', label: null }] } };
+      if (server === 'otherAccount') return { ...props_sec, account: { ...props_sec.account, id: 'another-account' } };
+      return props_sec;
+    },
+    passkeyStepUpOptions: async () => {
+      calls.stepUpOptions++;
+      if (server === 'stepUpExpiredRemoved') throw new ApiError(409, 'no_passkey_registered');
+      return { challengeId: 'c2', publicKey: { challenge: 'abc', rpId: 'verichar.net', allowCredentials: [{ type: 'public-key', id: CRED }] } };
+    },
     getVault: async () => ({ vault: { slots: vaultHasSlot ? [{ kind: 'passcode' }, { kind: 'webauthn_prf', credentialId: CRED, prfSalt: 's', rpId: 'verichar.net' }] : [{ kind: 'passcode' }] }, vaultVersion: 2 }),
     saveVault: async () => ({ vaultVersion: 3, keyVersion: 1 }),
   };
@@ -136,7 +152,7 @@ async function tapAddPasskey(createError: unknown, { exclude = true, vaultHasSlo
     },
   });
   const Screen = module.exports.SettingsScreen || module.exports.default;
-  const props_sec = { passcode: { set: true }, secondFactor: { enabled: true }, account: { id: 'acct', role: 'vendor', address: 'rVendor' }, vault: { present: true, passkeys: 1 }, passkeyRegistered: true };
+  const props_sec = { webauthn: { available: true, credentials: [{ credentialId: CRED, label: null }] }, passcode: { set: true }, secondFactor: { enabled: true }, account: { id: 'acct', role: 'vendor', address: 'rVendor' }, vault: { present: true, passkeys: 1 }, passkeyRegistered: true };
   const props = {
     api, role: 'vendor', accountId: 'acct', unlocked: true,
     acct: { expiresAt: new Date(Date.now() + 3600_000).toISOString() },
@@ -161,6 +177,8 @@ const androidAlreadyExists = () => Object.assign(new Error('DomError: InvalidSta
 test('Add a passkey when this account\'s passkey is already on this phone ends as Passkey added', async () => {
   const out = await tapAddPasskey(androidAlreadyExists());
   assert.equal(out.calls.create, 1);
+  assert.ok(out.calls.list >= 1, 'the server passkey list is read again');
+  assert.equal(out.calls.verify, 0);
   assert.ok(out.text.includes('Passkey added.'), out.text);
   assert.ok(!out.text.includes('Could not add a passkey'), out.text);
   assert.ok(!out.text.includes('did not let it open your vault'), out.text);
@@ -174,4 +192,41 @@ test('Add a passkey: InvalidStateError with no registered passkey on the server 
 test('Add a passkey: cancelling the prompt still says it was cancelled', async () => {
   const out = await tapAddPasskey(Object.assign(new Error('UserCancelled'), { code: 'Passkey Create' }));
   assert.ok(out.text.includes('The passkey prompt was cancelled.'), out.text);
+});
+
+for (const server of ['removed', 'other', 'otherAccount', 'offline'] as const) {
+  test('Add a passkey: an existing phone passkey is not reported as added when the server list is ' + server, async () => {
+    const out = await tapAddPasskey(androidAlreadyExists(), { server });
+    assert.ok(out.text.includes('Could not add a passkey. Try again.'), out.text);
+    assert.ok(!out.text.includes('Passkey added.'), out.text);
+    assert.equal(out.calls.create, 1);
+    assert.equal(out.calls.verify, 0);
+  });
+}
+
+for (const server of ['transient', 'stepUpExpired'] as const) {
+  test('Add a passkey: confirmation of an existing passkey recovers from ' + server, async () => {
+    const out = await tapAddPasskey(androidAlreadyExists(), { server });
+    assert.ok(out.text.includes('Passkey added.'), out.text);
+    assert.ok(!out.text.includes('Could not add a passkey'), out.text);
+    assert.equal(out.calls.create, 1);
+  });
+}
+
+test('Add a passkey: an expired settings check and no server passkey is a failure', async () => {
+  const out = await tapAddPasskey(androidAlreadyExists(), { server: 'stepUpExpiredRemoved' });
+  assert.ok(out.text.includes('Could not add a passkey. Try again.'), out.text);
+  assert.ok(!out.text.includes('Passkey added.'), out.text);
+});
+
+test('Add a passkey returns an existing passkey as a distinct result, not a new registration', async () => {
+  const { mod, calls } = loadPasskeys(androidAlreadyExists());
+  const api = {
+    passkeyRegisterOptions: async () => ({ challengeId: 'c1', publicKey: { challenge: 'abc', rp: { id: 'verichar.net', name: 'VeriChar' }, user: { id: 'u', name: 'u', displayName: 'u' }, pubKeyCredParams: [], authenticatorSelection: {}, excludeCredentials: [{ type: 'public-key', id: CRED }] } }),
+    passkeyRegisterVerify: async () => { calls.verify++; return {}; },
+  };
+  const out = await mod.addAccountPasskey(api, null);
+  assert.equal(out.ok, false);
+  assert.equal(out.alreadyRegistered, true);
+  assert.equal(calls.verify, 0);
 });

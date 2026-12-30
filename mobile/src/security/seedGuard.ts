@@ -6,10 +6,12 @@
 const RIPPLE_B58 = 'rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz';
 // XRPL family seed: starts with "s" (secp256k1) or "sEd" (ed25519), 25 to 31 base58 characters in total.
 // A seed is the whole value, or a token bounded by whitespace or punctuation. Base64url / ciphertext blobs
-// use 0 O I l - _ (not in the XRPL alphabet) inside one long token, so those characters are NOT token
-// boundaries: only a token that is itself exactly seed-shaped counts. "-" and "_" split a token only when
-// the piece is a real seed (valid XRPL base58check), so a seed joined by "-" or "_" is still caught.
+// use 0 O I l - _ (not in the XRPL alphabet) inside one long token. Inside such a token, each piece bounded by
+// those characters counts only when it is a real seed (valid XRPL base58check). A whole seed-shaped token is
+// always refused.
 const TOKEN_SPLIT = new RegExp(`[^${RIPPLE_B58}0OIl_-]+`);
+const NON_B58 = /[0OIl_-]+/;
+const NON_B58_TEST = /[0OIl_-]/;
 const SEED_SHAPE = new RegExp(`^s[${RIPPLE_B58}]{24,30}$`);
 // Hex-encoded 32-byte private key (optionally with ED / 00 prefix) next to a key-like name is caught by the key-name rule;
 // a bare 64/66-hex value is a normal SHA-256 hash and is allowed.
@@ -89,8 +91,8 @@ export const looksLikeFamilySeed = (s: string): boolean => {
   for (const token of s.split(TOKEN_SPLIT)) {
     if (!token) continue;
     if (SEED_SHAPE.test(token)) return true;
-    if (token.includes('-') || token.includes('_')) {
-      for (const piece of token.split(/[-_]+/)) if (SEED_SHAPE.test(piece) && seedChecksumValid(piece)) return true;
+    if (NON_B58_TEST.test(token)) {
+      for (const piece of token.split(NON_B58)) if (SEED_SHAPE.test(piece) && seedChecksumValid(piece)) return true;
     }
   }
   return false;

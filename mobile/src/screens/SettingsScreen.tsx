@@ -15,7 +15,7 @@ import { sessions } from '../state/sessions.ts';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import type { UnlockOptions } from '../auth/appLock.ts';
 import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
-import { addAccountPasskey, appendPasskeyDiagnostic, isIosPasskeysUnavailable, passkeyPromptFailureMessage, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
+import { addAccountPasskey, appendPasskeyDiagnostic, confirmAlreadyRegisteredPasskey, isIosPasskeysUnavailable, passkeyPromptFailureMessage, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
 import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
@@ -284,10 +284,28 @@ export function SettingsScreen({
     } catch { return setMsg({ kind: 'err', text: 'Could not create the vault on this phone.' }); }
     setMsg({ kind: 'warn', text: 'Vault made on this phone. Now add a passkey, then create and confirm your Vault Recovery Kit.' });
   });
+  const existingPasskeyConfirmed = async (out: import('../auth/passkeys.ts').PasskeyAlreadyRegistered) => {
+    const generation = sessions.accountGeneration?.();
+    const confirmed = await confirmAlreadyRegisteredPasskey(api, out, accountId);
+    if (latestProps.current.api !== api || latestProps.current.role !== role || sessions.accountGeneration?.() !== generation) return null;
+    if (confirmed) {
+      try { await refresh(); } catch { /* The list was just read from the server; keep that confirmation. */ }
+      if (latestProps.current.api !== api || latestProps.current.role !== role || sessions.accountGeneration?.() !== generation) return null;
+    }
+    return confirmed;
+  };
   const setupPasskey = () => run(async () => {
     if (!draftVault) return;
     const out = await addWithStepUp(() => addAccountPasskey(api, { record: draftVault.record, vaultVersion: 1, dek: draftVault.dek, payload: draftVault.payload, accountId }, { deferSave: true }));
     if ('stepUpFailed' in out) return showStepUpFailure(out, 'setup');
+    if (out.alreadyRegistered) {
+      const confirmed = await existingPasskeyConfirmed(out);
+      if (!confirmed) return setMsg({ kind: 'warn', text: out.message });
+      if (!confirmed.vaultSlot || !out.record) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
+      setDraftVault({ ...draftVault, record: out.record });
+      setMsg({ kind: 'ok', text: 'Passkey added. Now create your Vault Recovery Kit.' });
+      return;
+    }
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
     if (!out.oneTap || !out.vaultSlot || !out.record) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
     setDraftVault({ ...draftVault, record: out.record });
@@ -402,6 +420,15 @@ export function SettingsScreen({
     if (!v || !dek || !payload) return setMsg({ kind: 'warn', text: 'Unlock your vault first.' });
     const out = await addWithStepUp(() => addAccountPasskey(api, { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId }, { deferSave: true }));
     if ('stepUpFailed' in out) return showStepUpFailure(out, 'migrate');
+    if (out.alreadyRegistered) {
+      const confirmed = await existingPasskeyConfirmed(out);
+      if (!confirmed) return setMsg({ kind: 'warn', text: out.message });
+      if (!confirmed.vaultSlot) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
+      if (out.record) setPendingRecord(out.record);
+      setMsg({ kind: 'ok', text: 'Passkey added. Finish the update to save it.' });
+      vaultChanged();
+      return;
+    }
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
     if (!out.oneTap || !out.vaultSlot) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
     // Keep the new slot locally until migration finishes; save it together with the migration.
@@ -532,13 +559,17 @@ export function SettingsScreen({
     const legacyVault = Boolean(v && Vault.hasPasscodeSlot(v.vault));
     const out = await addWithStepUp(() => addAccountPasskey(api, v && dek && payload ? { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId } : null, { deferSave: legacyVault }));
     if ('stepUpFailed' in out) return showStepUpFailure(out, 'add');
+    if (out.alreadyRegistered) {
+      const confirmed = await existingPasskeyConfirmed(out);
+      if (!confirmed) return setMsg({ kind: 'warn', text: out.message });
+      // Already on this phone: nothing changed, so no "did not open your vault" warning.
+      return setMsg({ kind: 'ok', text: 'Passkey added.' });
+    }
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
-    if (legacyVault && out.record && !out.alreadyPresent) setPendingRecord(out.record);
+    if (legacyVault && out.record) setPendingRecord(out.record);
     try { await refresh(); } catch (e) {
       if (!(e instanceof ApiError && e.code === 'passkey_step_up_required')) throw e;
     }
-    // Already on this phone: nothing changed, so no "did not open your vault" warning.
-    if (out.alreadyPresent) return setMsg({ kind: 'ok', text: 'Passkey added.' });
     if (v && !out.vaultSlot) return setMsg({ kind: 'warn', text: 'Passkey added, but this phone did not let it open your vault. Your Vault Recovery Kit still opens it.' });
     setMsg({ kind: 'ok', text: out.vaultSlot ? 'Passkey added. It can open your vault on every device where the passkey syncs.' : 'Passkey added.' });
   });
