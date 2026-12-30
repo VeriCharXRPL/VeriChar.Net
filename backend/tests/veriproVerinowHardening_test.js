@@ -119,19 +119,33 @@ describe('VeriPro / VeriNow / Contact-Start hardening (B-1, B-3, B-6, B-7)', () 
     const okC = await req(base, 'POST', '/v1/account/contact/start', { body: { role: 'donor', method: 'email', email: 'a@example.org', challengeToken: 'good-contact' } });
     assert.equal(okC.status, 202);
 
-    // Native mobile path (client:'mobile' without Origin) works without Turnstile, but hits 5/15m per-IP cap
+    // Native mobile path (client:'mobile' without Origin) works without Turnstile, but hits 5/min per-IP cap
     for (let i = 0; i < 5; i++) {
       const m = await req(base, 'POST', '/v1/account/contact/start', {
         body: { role: 'donor', method: 'email', email: `mob${i}@example.org`, client: 'mobile' },
-        headers: { 'x-forwarded-for': '203.0.113.55' },
+        headers: { 'cf-connecting-ip': '203.0.113.55' },
       });
       assert.equal(m.status, 202, 'mobile #' + i);
     }
     const m6 = await req(base, 'POST', '/v1/account/contact/start', {
       body: { role: 'donor', method: 'email', email: 'mob5@example.org', client: 'mobile' },
-      headers: { 'x-forwarded-for': '203.0.113.55' },
+      headers: { 'cf-connecting-ip': '203.0.113.55' },
     });
     assert.deepEqual([m6.status, m6.body.error], [429, 'rate_limited']);
+
+    // Client-controlled X-Forwarded-For must NOT bypass the mobile per-IP rate limit
+    for (let i = 0; i < 5; i++) {
+      const xff = await req(base, 'POST', '/v1/account/contact/start', {
+        body: { role: 'donor', method: 'email', email: `spoof${i}@example.org`, client: 'mobile' },
+        headers: { 'x-forwarded-for': `198.51.100.${i + 1}` },
+      });
+      assert.equal(xff.status, 202, 'spoof xff #' + i);
+    }
+    const xff6 = await req(base, 'POST', '/v1/account/contact/start', {
+      body: { role: 'donor', method: 'email', email: 'spoof5@example.org', client: 'mobile' },
+      headers: { 'x-forwarded-for': '198.51.100.99' },
+    });
+    assert.deepEqual([xff6.status, xff6.body.error], [429, 'rate_limited']);
 
     // 2. verinow/applicants requires Turnstile and caps email sends at 3/15m
     const badVn = await req(base, 'POST', '/v1/verinow/applicants', { body: makeVnApplicantBody(xrpl.Wallet.generate(), 'cap@fema.gov') });
