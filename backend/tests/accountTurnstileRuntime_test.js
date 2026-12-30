@@ -85,13 +85,18 @@ async function load() {
     }
     return { ok: status >= 200 && status < 300, status, json: async () => out };
   };
+  const loadTimers = new Map();
+  let nextTimer = 1;
   const sandbox = {
     window, document, fetch, URL, URLSearchParams, AbortController, console,
     location: { hostname: 'verichar.net', pathname: '/account', search: '', hash: '' },
     history: { replaceState() {} },
     localStorage: storage(), sessionStorage: storage(),
-    setTimeout(fn, ms) { const t = setTimeout(fn, ms); t.unref(); return t; },
-    clearTimeout,
+    setTimeout(fn, ms) {
+      if (ms === 12000) { const id = nextTimer++; loadTimers.set(id, fn); return id; }
+      const t = setTimeout(fn, ms); t.unref(); return t;
+    },
+    clearTimeout(t) { if (!loadTimers.delete(t)) clearTimeout(t); },
   };
   el('#contactMethod').value = 'email';
   el('#role').value = 'charity';
@@ -100,7 +105,8 @@ async function load() {
   await flush();
 
   return {
-    el, appended, scripts,
+    el, appended, scripts, loadTimers,
+    timeout() { for (const [id, fn] of Array.from(loadTimers)) { loadTimers.delete(id); fn(); } },
     sends: () => calls.filter((c) => c.path === '/v1/account/contact/start'),
     failScript() { appended[appended.length - 1].onerror(); },
     loadScript() {
@@ -170,5 +176,45 @@ describe('/account security check runtime', () => {
     assert.equal(p.sends().length, 1);
     assert.equal(p.sends()[0].body.challengeToken, 'valid-token');
     assert.equal(p.el('#contactStep2').hidden, false);
+  });
+
+  it('a hung or silently blocked script times out after 12 seconds and the next click retries', async () => {
+    const p = await load();
+    assert.equal(p.appended.length, 1);
+    assert.equal(p.loadTimers.size, 1);
+    await p.el('#contactStart').click();
+    assert.equal(p.appended.length, 1);
+    assert.equal(p.sends().length, 0);
+
+    const stale = p.appended[0];
+    p.timeout();
+    assert.equal(p.scripts.length, 0);
+    await p.el('#contactStart').click();
+    assert.equal(p.appended.length, 2);
+    assert.equal(p.scripts.length, 1);
+    assert.equal(p.sends().length, 0);
+    assert.equal(p.el('#signinMsg').textContent, UNAVAILABLE);
+    assert.equal(p.el('#contactValue').value, 'person@example.com');
+
+    // Late events from the removed script do not disturb the retry.
+    stale.onload();
+    stale.onerror();
+    p.loadScript();
+    assert.equal(p.renders(), 1);
+    assert.equal(p.loadTimers.size, 0);
+    p.token('recovered-token');
+    await p.el('#contactStart').click();
+    assert.equal(p.sends().length, 1);
+    assert.equal(p.sends()[0].body.challengeToken, 'recovered-token');
+  });
+
+  it('double tapping Send my code sends only one request', async () => {
+    const p = await load();
+    p.loadScript();
+    p.token('valid-token');
+    const first = p.el('#contactStart').click();
+    const second = p.el('#contactStart').click();
+    await Promise.all([first, second]);
+    assert.equal(p.sends().length, 1);
   });
 });

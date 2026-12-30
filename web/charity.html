@@ -1154,6 +1154,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     xaman_expired: 'That sign-in request expired. Please start again.',
     xaman_request_used: 'That sign-in request was already used. Please start again.',
     xaman_request_not_found: 'That sign-in request is not valid here. Please start again in this browser.',
+    csrf_check_failed: 'That sign-in request is not valid here. Please start again in this browser.',
     email_signin_unavailable: 'Email sign-in is not switched on for this server yet.',
     invalid_email: 'Enter the email address from your VeriChar application.',
     invalid_code: 'Enter the 6-digit code from the email.',
@@ -1290,14 +1291,16 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#signinCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  async function loadOptions() {
+  let signInOptionsLoaded = false;
+  async function loadOptions(keepMethod = false) {
     const r = await api('/v1/charity/signin-options');
-    if (r.ok && r.body) options = r.body;
+    if (r.ok && r.body) { options = r.body; signInOptionsLoaded = true; }
     $('#xamanOff').hidden = Boolean(options.xaman);
-    $('#xamanForm').hidden = !options.xaman;
+    $('#xamanForm').hidden = !$('#xamanWait').hidden || !options.xaman;
     $('#emailOff').hidden = Boolean(options.email);
     $('#emailForm').hidden = !options.email;
     const preferred = 'email'; // Brianne (Dec 13, 2026): Email code is the default sign-in tab
+    if (keepMethod === true) return;
     if (!$('#xamanWait').hidden) return; // a Xaman sign-in is already in progress
     selectMethod(preferred);
   }
@@ -1310,9 +1313,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   let xamanWatchGen = 0;
   let finalizing = false;
   let xamanResumeWatch = null;
+  let xamanTransientMessage = false;
   const readXaman = () => { try { localStorage.removeItem(XAMAN_KEY); } catch (e) {} try { const x = JSON.parse(sessionStorage.getItem(XAMAN_KEY) || 'null'); if (x && Date.parse(x.expiresAt) > Date.now()) return x; } catch (e) { /* ignore */ } sessionStorage.removeItem(XAMAN_KEY); return null; };
   function stopXaman(clear) {
     xamanWatchGen += 1;
+    xamanTransientMessage = false;
     if (xamanRetryTimer) { clearTimeout(xamanRetryTimer); xamanRetryTimer = null; }
     if (xamanPollTimer) { clearInterval(xamanPollTimer); xamanPollTimer = null; }
     if (xamanSocket) { try { xamanSocket.close(); } catch (e) { /* ignore */ } xamanSocket = null; }
@@ -1333,10 +1338,13 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     qr.hidden = !x.qrUrl;
     if (qr.parentElement) qr.parentElement.hidden = !x.qrUrl;
     open.hidden = resumed;
+    $$('#xamanSteps .only-mobile').forEach((step) => { step.hidden = resumed; });
+    $$('#xamanSteps .only-desktop').forEach((step) => { step.hidden = !x.qrUrl; });
     const openBy = Date.now() + (x.openWithinSeconds || 300) * 1000;
     clearInterval(xamanTimer);
     const expireResumed = () => {
-      if (!resumed || Date.now() < Date.parse(x.expiresAt)) return false;
+      if (Date.now() < Date.parse(x.expiresAt)) return false;
+      if (finalizing) return true; // the request in progress decides the result
       stopXaman(true);
       showMsg($('#xamanMsg'), 'err', ERRORS.xaman_expired);
       return true;
@@ -1354,7 +1362,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     xamanWatchGen += 1;
     const watchGen = xamanWatchGen;
     xamanResumeWatch = resumed ? x : null;
-    const watchStopAt = resumed ? Date.parse(x.expiresAt) : Date.now() + 300000;
+    const watchStopAt = Date.parse(x.expiresAt);
     if (xamanRetryTimer) { clearTimeout(xamanRetryTimer); xamanRetryTimer = null; }
     if (xamanPollTimer) { clearInterval(xamanPollTimer); xamanPollTimer = null; }
     if (xamanSocket) { try { xamanSocket.close(); } catch (e) { /* closed */ } xamanSocket = null; }
@@ -1410,18 +1418,44 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#xamanWait').focus({ preventScroll: true });
   });
   $('#xamanCheck').addEventListener('click', () => finalizeXaman({ auto: false }));
-  $('#xamanCancel').addEventListener('click', () => { stopXaman(true); showMsg($('#xamanMsg'), '', ''); });
+  $('#xamanCancel').addEventListener('click', () => {
+    stopXaman(true); showMsg($('#xamanMsg'), '', '');
+    if (!signInOptionsLoaded) loadOptions(true);
+  });
+
+  let xamanPendingSeen = null;
+
+  const transientXaman = (status) => status === 0 || status >= 500 || status === 408 || status === 429;
+  function keepXamanWaiting(x, r, auto) {
+    if (Date.now() >= Date.parse(x.expiresAt)) {
+      stopXaman(true);
+      showMsg($('#xamanMsg'), 'err', ERRORS.xaman_expired);
+      return undefined;
+    }
+    if ($('#xamanWait').hidden || !xamanPollTimer) showXamanWait(x);
+    // Automatic polls retry quietly unless the user has already asked to check.
+    if (!auto || xamanTransientMessage) {
+      showMsg($('#xamanMsg'), 'err', errorText(r.body, r.status));
+      xamanTransientMessage = true;
+    }
+    return undefined;
+  }
 
   async function finalizeXaman({ auto, attempts = 1 }) {
     const x = readXaman();
     if (!x) { stopXaman(true); return showMsg($('#xamanMsg'), 'err', ERRORS.xaman_expired); }
     if (finalizing) return undefined;
     finalizing = true;
+    const generation = xamanWatchGen;
     let r;
     try {
       r = await api('/v1/charity/xaman/finalize', { method: 'POST', body: x.requestSecret ? { requestId: x.requestId, requestSecret: x.requestSecret } : { requestId: x.requestId } });
     } finally { finalizing = false; }
+    // A successful sign-in still counts because the server has already set the session cookie.
+    if (generation !== xamanWatchGen && !(r.ok && r.status !== 202)) return undefined;
     if (r.status === 202) {
+      xamanPendingSeen = x.requestId;
+      if (xamanTransientMessage) { showMsg($('#xamanMsg'), '', ''); xamanTransientMessage = false; }
       // The server's expiry is the actual end of a request resumed in a new tab.
       if (!x.signUrl && r.body && Number.isFinite(Date.parse(r.body.expiresAt))) {
         const remaining = Math.max(0, Math.min(Date.parse(r.body.expiresAt) - Date.now(), Date.parse(x.expiresAt) - Date.now(), 10 * 60 * 1000));
@@ -1433,9 +1467,38 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
         }
         if (xamanResumeWatch && xamanResumeWatch.requestId === x.requestId) xamanResumeWatch.expiresAt = expiresAt;
       }
-      if (attempts > 1) return setTimeout(() => finalizeXaman({ auto, attempts: attempts - 1 }), 2500);
+      if (attempts > 1) return setTimeout(() => {
+        if (generation === xamanWatchGen) finalizeXaman({ auto, attempts: attempts - 1 });
+      }, 2500);
       if (!auto) showMsg($('#xamanMsg'), 'warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
       return undefined;
+    }
+    if (transientXaman(r.status)) return keepXamanWaiting(x, r, auto);
+    if (r.status === 404 || r.status === 409) {
+      // Another tab may have completed this same sign-in; the browser shares its session cookie.
+      let me;
+      finalizing = true;
+      try {
+        me = await api('/v1/charity/session');
+        // The other tab can consume the request just before its session cookie is set.
+        if (!me.ok && me.status === 401 && (r.status === 409 || xamanPendingSeen === x.requestId)) {
+          for (let i = 0; i < 2 && !me.ok && me.status === 401; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            me = await api('/v1/charity/session');
+            if (generation !== xamanWatchGen) break;
+          }
+        }
+      } finally { finalizing = false; }
+      if (generation !== xamanWatchGen) return undefined;
+      if (me.ok && me.body && me.body.session && me.body.charity) {
+        stopXaman(true);
+        showMsg($('#xamanMsg'), 'ok', 'Signed in.');
+        signedIn(me.body);
+        render();
+        await refreshAll();
+        return undefined;
+      }
+      if (transientXaman(me.status)) return keepXamanWaiting(x, me, auto);
     }
     stopXaman(true);
     if (!r.ok) return showMsg($('#xamanMsg'), 'err', errorText(r.body, r.status));
@@ -1444,6 +1507,16 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     await refreshAll();
     return undefined;
   }
+
+  // Returning from Xaman, the Back button, or a restored connection should check a pending request now.
+  function resumeXamanAfterPause() {
+    if (document.visibilityState === 'hidden') return;
+    if (!signInOptionsLoaded) loadOptions(true);
+    if (!$('#xamanWait').hidden) finalizeXaman({ auto: true });
+  }
+  window.addEventListener('online', resumeXamanAfterPause);
+  window.addEventListener('pageshow', (ev) => { if (ev && ev.persisted) resumeXamanAfterPause(); });
+  document.addEventListener('visibilitychange', resumeXamanAfterPause);
 
   // Back from the Xaman app: /charity?xaman=<request id>
   function resumeXaman() {

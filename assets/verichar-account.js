@@ -252,15 +252,31 @@
   const metaTurnstile = document.querySelector('meta[name="turnstile-site-key"]');
   const TURNSTILE_KEY = IS_LOCAL ? '1x00000000000000000000AA' : ((metaTurnstile && metaTurnstile.content.trim()) || '');
   let turnstileId = null;
+  let turnstileTimedOut = false;
+  let turnstileRetry = 0;
   let turnstileToken = '';
   function ensureTurnstile() {
     if (turnstileId !== null || !TURNSTILE_KEY || !$('#contactChallenge')) return;
     if (!document.head || typeof document.head.append !== 'function' || typeof document.createElement !== 'function') return;
     turnstileId = 'loading';
     const script = document.createElement('script');
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' + (turnstileTimedOut ? '&retry=' + (++turnstileRetry) : '');
     script.async = true;
+    let finished = false;
+    const failLoad = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(loadTimer);
+      turnstileId = null;
+      if (typeof script.remove === 'function') script.remove();
+      else if (script.parentNode) script.parentNode.removeChild(script);
+    };
+    // A content blocker may drop the script without sending an error event.
+    const loadTimer = setTimeout(() => { turnstileTimedOut = true; failLoad(); }, 12000);
     script.onload = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(loadTimer);
       try {
         turnstileId = window.turnstile.render('#contactChallenge', {
           sitekey: TURNSTILE_KEY,
@@ -272,7 +288,7 @@
         });
       } catch (e) { turnstileId = null; }
     };
-    script.onerror = () => { turnstileId = null; if (typeof script.remove === 'function') script.remove(); };
+    script.onerror = failLoad;
     document.head.append(script);
   }
   function resetTurnstile() {
@@ -289,7 +305,9 @@
   }
   $('#contactMethod').addEventListener('change', contactFields);
   ensureTurnstile();
+  let contactSending = false;
   $('#contactStart').addEventListener('click', async () => {
+    if (contactSending) return undefined;
     const method = $('#contactMethod').value; const value = $('#contactValue').value.trim();
     if (!value) return say('#signinMsg', 'err', method === 'sms' ? 'Enter your mobile number.' : 'Enter your email address.');
     if (!turnstileToken) {
@@ -299,7 +317,10 @@
     const body = { role: $('#role').value, method };
     if (method === 'sms') body.phone = value.replace(/[\s().-]/g, ''); else body.email = value;
     body.challengeToken = turnstileToken;
-    const r = await api('/v1/account/contact/start', { method: 'POST', body });
+    contactSending = true;
+    let r;
+    try { r = await api('/v1/account/contact/start', { method: 'POST', body }); }
+    finally { contactSending = false; }
     resetTurnstile();
     if (!r.ok) return say('#signinMsg', 'err', (r.body && CONTACT_ERRORS[r.body.error]) || errText(r.body, r.status));
     contactChallenge = r.body.challengeId;

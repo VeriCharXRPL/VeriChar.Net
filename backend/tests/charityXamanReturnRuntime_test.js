@@ -36,7 +36,7 @@ function storage(init = {}) {
   };
 }
 
-async function load({ returned = ID, stored = null, responses = [201], serverExpiry = null } = {}) {
+async function load({ returned = ID, stored = null, responses = [201], serverExpiry = null, browserSession = { status: 401 }, hold = null } = {}) {
   const url = new URL('https://verichar.net/charity');
   url.searchParams.set('keep', '1');
   if (returned !== null) url.searchParams.set('xaman', returned);
@@ -67,6 +67,10 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
     }
     return elements.get(sel);
   };
+  $('#xamanSteps .only-mobile[0]').hidden = false;
+  $('#xamanSteps .only-desktop[0]').hidden = false;
+  $('#xamanSteps .only-desktop[1]').hidden = false;
+  const windowEvents = {};
   const sessionStorage = storage(stored ? { [XAMAN_KEY]: JSON.stringify(stored) } : {});
   const localStorage = storage();
   const calls = [];
@@ -101,13 +105,27 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
         ? { session: { expiresAt: new Date(Date.now() + 3600_000).toISOString(), address: null, authMethod: 'wallet' }, charity: { name: 'Test charity' } }
         : status === 202 ? { status: 'pending', ...(serverExpiry === null ? {} : { expiresAt: new Date(startedAt + serverExpiry).toISOString() }) }
           : status === 410 ? { error: 'xaman_expired' } : { error: 'not_found' };
+    } else if (p === '/v1/charity/session') {
+      status = browserSession.status;
+      body = status === 200
+        ? { session: { expiresAt: new Date(Date.now() + 3600_000).toISOString(), address: null, authMethod: 'wallet' }, charity: { name: 'Test charity', canListNeeds: true } }
+        : { error: status === 401 ? 'unauthorized' : 'charity_portal_unavailable' };
     } else throw new Error('Unexpected request: ' + p);
+    if (p === '/v1/charity/xaman/finalize' && hold && hold.promise) await hold.promise;
+    if (status === 0) throw new TypeError('Failed to fetch');
     return { ok: status >= 200 && status < 300, status, json: async () => body };
   }
 
   const sandbox = {
-    $, $$: () => [], location, history, sessionStorage, localStorage, fetch,
-    document: { visibilityState: 'visible' },
+    $, $$: (sel) => {
+      const prefixes = { '#xamanSteps .only-mobile': 'only-mobile', '#xamanSteps .only-desktop': 'only-desktop' };
+      const cls = prefixes[sel];
+      if (!cls) return [];
+      return Array.from({ length: (html.match(new RegExp('<li class="' + cls + '">', 'g')) || []).length }, (_, i) => $(sel + '[' + i + ']'));
+    },
+    location, history, sessionStorage, localStorage, fetch,
+    window: { addEventListener(type, fn) { windowEvents[type] = fn; } },
+    document: { visibilityState: 'visible', addEventListener(type, fn) { windowEvents[type] = fn; } },
     URL, URLSearchParams, AbortController, console,
     API,
     Date: FakeDate,
@@ -126,7 +144,8 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
     setInterval(fn, ms) { const id = nextInterval++; intervals.set(id, { fn, ms, next: elapsed + ms }); return id; },
     clearInterval(id) { intervals.delete(id); },
     saveSession(s) { sessions.push(s); },
-    async refreshAll() {},
+    render() { $('#dashView').hidden = sessions.length === 0; },
+    async refreshAll() { $('#dashView').hidden = sessions.length === 0; },
     ensureTurnstile() {},
   };
   const boot = source.split('\n').find((line) => line.includes('loadOptions().then(resumeXaman)'));
@@ -138,10 +157,14 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
     'let charity = null; let options = { xaman: false, email: false, manual: true };',
     'const METHODS = ' + /const METHODS = (\[[^\]]*\]);/.exec(source)[1] + ';',
     between('  function selectMethod(', "  $$('.choice')"),
-    between('  async function loadOptions(', '  // ---------- one-tap Xaman'),
+    between(source.includes('  let signInOptionsLoaded =') ? '  let signInOptionsLoaded =' : '  async function loadOptions(', '  // ---------- one-tap Xaman'),
     between('  // ---------- one-tap Xaman', "  $('#xamanForm').addEventListener"),
-    source.split('\n').filter((line) => /^  \$\('#xaman(Check|Cancel)'\)\.addEventListener/.test(line)).join('\n'),
-    between('  async function finalizeXaman(', '  // ---------- email code'),
+    source.includes('  let xamanPendingSeen =')
+      ? between("  $('#xamanCheck').addEventListener", '  let xamanPendingSeen =')
+      : between("  $('#xamanCheck').addEventListener", '  async function finalizeXaman('),
+    source.includes('  let xamanPendingSeen =')
+      ? between('  let xamanPendingSeen =', '  // ---------- email code')
+      : between('  async function finalizeXaman(', '  // ---------- email code'),
     between('  function signedIn(', '  const isEmailSession'),
     boot,
   ].join('\n');
@@ -150,7 +173,9 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
   const flush = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
   await flush();
   return {
-    $, url, sessionStorage, calls, sessions, errors, intervals,
+    $, url, sessionStorage, calls, sessions, errors, intervals, browserSession,
+    async event(type) { if (windowEvents[type]) windowEvents[type]({ persisted: true }); await flush(); },
+    flush,
     async advance(ms) {
       const end = elapsed + ms;
       while (elapsed < end) {
@@ -410,4 +435,151 @@ describe('Charity Portal executes the Xaman return flow', () => {
       assert.equal(p.$('#xamanQr').src, 'https://xumm.app/sign/test_q.png');
     });
   });
+
+  function waitingStored(p) {
+    assert.equal(p.$('#xamanWait').hidden, false);
+    assert.equal(p.$('#xamanForm').hidden, true);
+    const saved = JSON.parse(p.sessionStorage.getItem(XAMAN_KEY));
+    assert.equal(saved.requestId, ID);
+    assert.ok(Date.parse(saved.expiresAt) > 0);
+    return saved;
+  }
+
+  it('offline return from Xaman keeps waiting, then finalizes after the connection and signature return', async (t) => {
+    const responses = [0];
+    await run(t, { responses }, async (p) => {
+      const saved = waitingStored(p);
+      assert.deepEqual(Object.keys(saved).sort(), ['expiresAt', 'requestId']);
+      await p.click('#xamanCheck');
+      waitingStored(p);
+      assert.match(p.$('#xamanMsg').innerHTML, /Could not reach the VeriChar API\./);
+      responses[0] = 202;
+      await p.event('visibilitychange');
+      waitingStored(p);
+      assert.equal(p.$('#xamanMsg').innerHTML, '');
+      responses[0] = 0;
+      await p.event('visibilitychange');
+      waitingStored(p);
+      responses[0] = 201;
+      await p.event('online');
+      assert.equal(p.sessions.length, 1);
+      assert.match(p.$('#xamanMsg').innerHTML, /Signed in\./);
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      assert.equal(p.intervals.size, 0);
+    });
+  });
+
+  it('503 keeps both new-tab and same-tab requests waiting until polling succeeds', async (t) => {
+    for (const stored of [null, pending()]) {
+      const responses = [503];
+      await run(t, { stored, responses }, async (p) => {
+        waitingStored(p);
+        await p.advance(8000);
+        waitingStored(p);
+        assert.ok(p.finalizes().length >= 3);
+        responses[0] = 201;
+        await p.advance(4000);
+        assert.equal(p.sessions.length, 1);
+        assert.equal(p.intervals.size, 0);
+      });
+    }
+  });
+
+  it('repeated network errors end at expiry', async (t) => {
+    await run(t, { responses: [0] }, async (p) => {
+      await p.advance(20000);
+      waitingStored(p);
+      await p.advance(10 * 60 * 1000);
+      assert.match(p.$('#xamanMsg').innerHTML, /That sign-in request expired\. Please start again\./);
+      assert.equal(p.$('#xamanWait').hidden, true);
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      assert.equal(p.intervals.size, 0);
+    });
+  });
+
+  it('two-tab race: the losing tab shows the signed-in dashboard after 404 or 409', async (t) => {
+    for (const status of [404, 409]) {
+      await run(t, { responses: [status], browserSession: { status: 200 } }, async (p) => {
+        assert.ok(p.calls.some((c) => c.path === '/v1/charity/session' && c.method === 'GET'));
+        assert.equal(p.sessions.length, 1);
+        assert.equal(p.$('#dashView').hidden, false);
+        assert.match(p.$('#xamanMsg').innerHTML, /Signed in\./);
+        assert.equal(p.$('#xamanWait').hidden, true);
+        assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+        assert.equal(p.intervals.size, 0);
+      });
+    }
+  });
+
+  it('404 or 409 shows the original error when the browser has no session', async (t) => {
+    for (const status of [404, 409]) {
+      await run(t, { responses: [status] }, async (p) => {
+        if (status === 409) { await new Promise((resolve) => setTimeout(resolve, 1100)); await p.flush(); }
+        assert.equal(p.sessions.length, 0);
+        assert.match(p.$('#xamanMsg').innerHTML, /not_found/);
+        assert.equal(p.$('#xamanWait').hidden, true);
+        assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      });
+    }
+  });
+
+  it('a failed session check after a two-tab conflict keeps waiting for the next poll', async (t) => {
+    const browserSession = { status: 0 };
+    await run(t, { responses: [404], browserSession }, async (p) => {
+      waitingStored(p);
+      browserSession.status = 200;
+      await p.advance(4000);
+      assert.equal(p.sessions.length, 1);
+      assert.equal(p.$('#dashView').hidden, false);
+    });
+  });
+
+  it('new tab hides instructions for opening or scanning when those controls are hidden', async (t) => {
+    await run(t, { responses: [202] }, async (p) => {
+      assert.equal(p.$('#xamanOpen').hidden, true);
+      assert.equal(p.$('#xamanSteps .only-mobile[0]').hidden, true);
+      assert.equal(p.$('#xamanSteps .only-desktop[0]').hidden, true);
+      assert.equal(p.$('#xamanSteps .only-desktop[1]').hidden, true);
+      const stored = JSON.parse(p.sessionStorage.getItem(XAMAN_KEY));
+      await run(t, { returned: null, stored }, async (reload) => {
+        assert.equal(reload.$('#xamanSteps .only-mobile[0]').hidden, true);
+      });
+      await run(t, { stored: pending(), responses: [202] }, async (same) => {
+        assert.equal(same.$('#xamanOpen').hidden, false);
+        assert.equal(same.$('#xamanSteps .only-mobile[0]').hidden, false);
+        assert.equal(same.$('#xamanSteps .only-desktop[0]').hidden, false);
+      });
+    });
+  });
+
+  it('double taps send one finalize request, and a late error after Cancel does not change the page', async (t) => {
+    let release;
+    const hold = { promise: new Promise((resolve) => { release = resolve; }) };
+    await run(t, { responses: [503], hold }, async (p) => {
+      p.$('#xamanCheck').listeners.click();
+      p.$('#xamanCheck').listeners.click();
+      await p.flush();
+      assert.equal(p.finalizes().length, 1);
+      await p.click('#xamanCancel');
+      hold.promise = null;
+      release();
+      await p.flush();
+      assert.equal(p.$('#xamanWait').hidden, true);
+      assert.equal(p.$('#xamanForm').hidden, false);
+      assert.equal(p.$('#xamanMsg').innerHTML, '');
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      assert.equal(p.intervals.size, 0);
+    });
+  });
+
+  it('CSRF failure displays an existing charity page message instead of the raw error', async () => {
+    const start = source.indexOf('  const ERRORS = {');
+    const end = source.indexOf('  function showMsg(', start);
+    const context = {};
+    vm.runInNewContext(source.slice(start, end) + '\nthis.errors = ERRORS; this.errorText = errorText;', context);
+    const text = context.errorText({ error: 'csrf_check_failed' }, 403);
+    assert.equal(text, context.errors.xaman_request_not_found);
+    assert.equal(text, 'That sign-in request is not valid here. Please start again in this browser.');
+  });
+
 });
