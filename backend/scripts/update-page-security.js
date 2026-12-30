@@ -71,7 +71,7 @@ const PAGES = [
   { file: 'verinow/verinow.html', paths: ['/verinow', '/verinow.html', '/verinow/*'], xaman: true, sensors: true },
   { file: 'veripro/veripro.html', paths: ['/veripro', '/veripro.html', '/veripro/*'], api: true, xaman: true, sensors: true },
   { file: 'donate.html', paths: ['/donate', '/donate.html', '/donate/*'], api: true, xaman: true },
-  { file: 'account.html', paths: ['/account', '/account.html', '/account/*'], api: true, xaman: true },
+  { file: 'account.html', paths: ['/account', '/account.html', '/account/*'], api: true, turnstile: true, xaman: true },
   { file: 'review.html', paths: ['/review', '/review.html', '/review/*'], api: true },
   { file: 'privacy.html', paths: ['/privacy', '/privacy.html', '/privacy/*'] },
   { file: 'terms.html', paths: ['/terms', '/terms.html', '/terms/*'] },

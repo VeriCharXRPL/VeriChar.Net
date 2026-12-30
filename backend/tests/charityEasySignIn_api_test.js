@@ -152,7 +152,9 @@ describe('one-tap Xaman sign-in', () => {
 
   it('waits while pending, refuses a wrong secret, then signs in once with a wallet session', async () => {
     const s = await start();
-    assert.deepEqual((await finalize(s)).body, { status: 'pending', payloadResolved: false });
+    const { expiresAt: pendingExpiresAt, ...pendingBody } = (await finalize(s)).body;
+    assert.ok(Date.parse(pendingExpiresAt) > 0);
+    assert.deepEqual(pendingBody, { status: 'pending', payloadResolved: false });
     assert.equal((await finalize(s, 'f'.repeat(64))).status, 404);
     xaman.sign(xaman.last().uuid, charity);
     const ok = await finalize(s);

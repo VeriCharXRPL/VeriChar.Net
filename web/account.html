@@ -26,6 +26,7 @@
 <meta name="twitter:image:alt" content="VeriChar.Net: Proof over promises. Verifiable charity on the XRP Ledger.">
 <meta name="theme-color" content="#07090d">
 <meta name="verichar-api-base-url" content="https://api.verichar.net">
+<meta name="turnstile-site-key" content="0x4AAAAAAGaifTetgq1SppMC">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -272,6 +273,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
      <label>Send my code by<select id="contactMethod"><option value="email">Email</option><option value="sms">Text message</option></select></label>
      <label><span id="contactLabel">Email address</span><input id="contactValue" type="email" autocomplete="email" spellcheck="false" placeholder="you@example.com"></label>
     </div>
+    <div id="contactChallenge" class="turnstile" aria-label="Security check"></div>
     <div class="btns"><button class="btn gold" type="button" id="contactStart">Send my code</button></div>
     <p class="note">We never ask for a password. VeriChar keeps your email or phone only as a one-way lookup plus an encrypted copy used to send codes.</p>
    </div>
@@ -497,6 +499,6 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-TQHMUO8D08oDNfcf+Ier+mQ4NFlQ3BCxQa2RKAJPlDulTin9R/6gR9trR0/0vuYD"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-IDkJewysrY40RZDvD6V6XK5N0mg6sTRx8oeuecSvRxzd8iUv57fiDQrMloaIhTga"></script>
 </body>
 </html>

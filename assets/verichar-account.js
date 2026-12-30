@@ -245,6 +245,58 @@
   $('#tabContact').addEventListener('click', () => pickTab('contact'));
   $('#tabWallet').addEventListener('click', () => pickTab('wallet'));
   let contactChallenge = null;
+  // Cloudflare Turnstile bot check for POST /v1/account/contact/start (action account_contact_start).
+  // Same widget and site key as the Charity Portal email form. Tokens are single-use, so the
+  // widget is reset after every send.
+  const IS_LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+  const metaTurnstile = document.querySelector('meta[name="turnstile-site-key"]');
+  const TURNSTILE_KEY = IS_LOCAL ? '1x00000000000000000000AA' : ((metaTurnstile && metaTurnstile.content.trim()) || '');
+  let turnstileId = null;
+  let turnstileTimedOut = false;
+  let turnstileRetry = 0;
+  let turnstileToken = '';
+  function ensureTurnstile() {
+    if (turnstileId !== null || !TURNSTILE_KEY || !$('#contactChallenge')) return;
+    if (!document.head || typeof document.head.append !== 'function' || typeof document.createElement !== 'function') return;
+    turnstileId = 'loading';
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' + (turnstileTimedOut ? '&retry=' + (++turnstileRetry) : '');
+    script.async = true;
+    let finished = false;
+    const failLoad = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(loadTimer);
+      turnstileId = null;
+      if (typeof script.remove === 'function') script.remove();
+      else if (script.parentNode) script.parentNode.removeChild(script);
+    };
+    // A content blocker may drop the script without sending an error event.
+    const loadTimer = setTimeout(() => { turnstileTimedOut = true; failLoad(); }, 12000);
+    script.onload = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(loadTimer);
+      try {
+        turnstileId = window.turnstile.render('#contactChallenge', {
+          sitekey: TURNSTILE_KEY,
+          action: 'account_contact_start',
+          theme: 'dark',
+          callback: (t) => { turnstileToken = t; },
+          'expired-callback': () => { turnstileToken = ''; },
+          'error-callback': () => { turnstileToken = ''; },
+        });
+      } catch (e) { turnstileId = null; }
+    };
+    script.onerror = failLoad;
+    document.head.append(script);
+  }
+  function resetTurnstile() {
+    turnstileToken = '';
+    if (window.turnstile && turnstileId !== null && turnstileId !== 'loading') {
+      try { window.turnstile.reset(turnstileId); } catch (e) { /* widget gone */ }
+    }
+  }
   function contactFields() {
     const sms = $('#contactMethod').value === 'sms';
     $('#contactLabel').textContent = sms ? 'Mobile number (with country code)' : 'Email address';
@@ -252,12 +304,24 @@
     input.type = sms ? 'tel' : 'email'; input.autocomplete = sms ? 'tel' : 'email'; input.placeholder = sms ? '+1 555 123 4567' : 'you@example.com';
   }
   $('#contactMethod').addEventListener('change', contactFields);
+  ensureTurnstile();
+  let contactSending = false;
   $('#contactStart').addEventListener('click', async () => {
+    if (contactSending) return undefined;
     const method = $('#contactMethod').value; const value = $('#contactValue').value.trim();
     if (!value) return say('#signinMsg', 'err', method === 'sms' ? 'Enter your mobile number.' : 'Enter your email address.');
+    if (!turnstileToken) {
+      ensureTurnstile();
+      return say('#signinMsg', 'err', 'The security check is unavailable right now. Please try again in a minute.');
+    }
     const body = { role: $('#role').value, method };
     if (method === 'sms') body.phone = value.replace(/[\s().-]/g, ''); else body.email = value;
-    const r = await api('/v1/account/contact/start', { method: 'POST', body });
+    body.challengeToken = turnstileToken;
+    contactSending = true;
+    let r;
+    try { r = await api('/v1/account/contact/start', { method: 'POST', body }); }
+    finally { contactSending = false; }
+    resetTurnstile();
     if (!r.ok) return say('#signinMsg', 'err', (r.body && CONTACT_ERRORS[r.body.error]) || errText(r.body, r.status));
     contactChallenge = r.body.challengeId;
     show('#contactStep1', false); show('#contactStep2', true);
