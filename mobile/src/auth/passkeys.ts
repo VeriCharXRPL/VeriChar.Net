@@ -9,6 +9,7 @@ import { create as nativeCreate, get as nativeGet, isSupported } from 'react-nat
 import { ApiError, type ApiClient, type SecurityStatus } from '../api/client.ts';
 import { plain } from '../ui/copy.ts';
 import Vault from '../crypto/shared/keyVault.js';
+import { duringCredentialPrompt } from './credentialOperation.ts';
 
 type Json = Record<string, unknown>;
 
@@ -65,60 +66,6 @@ function previewPasskeyDetail(e: unknown): string {
     return code ? ' (Code: ' + name + ' / ' + code + ')' : ' (Code: ' + name + ')';
   } catch {
     return ' (Code: Error)';
-  }
-}
-
-// Passkey prompt tracking shared with the app lock (see credentialOperation.ts).
-const CREDENTIAL_RETURN_GRACE_MS = 3000;
-
-type PromptState = { depth: number; endedAt: number | null; timer: ReturnType<typeof setTimeout> | null; listeners: Set<() => void> };
-const KEY = '__vericharCredentialPrompt';
-function shared(): PromptState {
-  // Stored on the process object when there is one, which every module instance shares.
-    const host = typeof process === 'object' && process !== null ? process : globalThis;
-  const g = host as unknown as Record<string, PromptState | undefined>;
-  if (!g[KEY]) g[KEY] = { depth: 0, endedAt: null, timer: null, listeners: new Set() };
-  return g[KEY]!;
-}
-
-function notify() { for (const l of [...shared().listeners]) l(); }
-
-/** True while a passkey prompt is open, or within the grace period after the last one closed. */
-function credentialPromptActive(now: number = Date.now()): boolean {
-  const s = shared();
-  if (s.depth > 0) return true;
-  return s.endedAt !== null && now - s.endedAt < CREDENTIAL_RETURN_GRACE_MS;
-}
-
-/** True only while a native passkey prompt is actually open. */
-function credentialPromptOpen(): boolean {
-  return shared().depth > 0;
-}
-
-function subscribeCredentialPrompt(listener: () => void): () => void {
-  const s = shared();
-  s.listeners.add(listener);
-  return () => { s.listeners.delete(listener); };
-}
-
-/** Runs a native passkey call and marks the prompt as open for its whole duration. */
-async function duringCredentialPrompt<T>(call: () => Promise<T>): Promise<T> {
-  const s = shared();
-  s.depth += 1;
-  if (s.timer) { clearTimeout(s.timer); s.timer = null; }
-  try {
-    return await call();
-  } finally {
-    s.depth = Math.max(0, s.depth - 1);
-    if (s.depth === 0) {
-      s.endedAt = Date.now();
-      // Once the grace ends, listeners apply any lock that was held back while the app stayed away.
-      // Some test sandboxes have no timers; the next AppState change then settles the held lock.
-      if (typeof setTimeout === 'function') {
-        s.timer = setTimeout(() => { s.timer = null; notify(); }, CREDENTIAL_RETURN_GRACE_MS + 10);
-        (s.timer as unknown as { unref?: () => void }).unref?.();
-      }
-    }
   }
 }
 

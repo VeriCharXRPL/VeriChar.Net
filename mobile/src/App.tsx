@@ -208,13 +208,22 @@ function CompanionApp() {
         const heldSince = heldAwaySince;
         heldAwaySince = null;
         if (away !== null && away > 60_000) lockVaultAfterLeaving();
-        else if (heldSince !== null && !appLock.heldForCredentialPrompt() && Date.now() - heldSince > 60_000) lockVaultAfterLeaving();
+        // Back from a passkey prompt after its grace (the app lock is locked by then): lock the vault too.
+        else if (heldSince !== null && !appLock.heldForCredentialPrompt()) lockVaultAfterLeaving();
       }
     });
     const unsubPrompt = subscribeCredentialPrompt(() => {
+      const held = heldAwaySince !== null;
       appLock.settlePromptHold();
+      if (!held || appLock.getState().foreground !== false) return;
+      if (!appLock.heldForCredentialPrompt()) {
+        // The grace ended (or the prompt passed its cap) while the app stayed away: lock the vault with the app.
+        heldAwaySince = null;
+        lockVaultAfterLeaving();
+        return;
+      }
       // The prompt closed and the app is still away: start counting the 60 s vault lock from here.
-      if (heldAwaySince !== null && appLock.getState().foreground === false) heldAwaySince = Date.now();
+      heldAwaySince = Date.now();
     });
     return () => { sub.remove(); unsubPrompt(); };
   }, [appLock]);

@@ -3,59 +3,7 @@
  * it never extends a server session, never stores a passcode or biometric data, and never replaces
  * the server's fresh step-up for proofs, releases, or linking.
  */
-// Passkey prompt tracking shared with the passkey module (see credentialOperation.ts).
-const CREDENTIAL_RETURN_GRACE_MS = 3000;
-
-type PromptState = { depth: number; endedAt: number | null; timer: ReturnType<typeof setTimeout> | null; listeners: Set<() => void> };
-const KEY = '__vericharCredentialPrompt';
-function shared(): PromptState {
-  // Stored on the process object when there is one, which every module instance shares.
-    const host = typeof process === 'object' && process !== null ? process : globalThis;
-  const g = host as unknown as Record<string, PromptState | undefined>;
-  if (!g[KEY]) g[KEY] = { depth: 0, endedAt: null, timer: null, listeners: new Set() };
-  return g[KEY]!;
-}
-
-function notify() { for (const l of [...shared().listeners]) l(); }
-
-/** True while a passkey prompt is open, or within the grace period after the last one closed. */
-function credentialPromptActive(now: number = Date.now()): boolean {
-  const s = shared();
-  if (s.depth > 0) return true;
-  return s.endedAt !== null && now - s.endedAt < CREDENTIAL_RETURN_GRACE_MS;
-}
-
-/** True only while a native passkey prompt is actually open. */
-function credentialPromptOpen(): boolean {
-  return shared().depth > 0;
-}
-
-function subscribeCredentialPrompt(listener: () => void): () => void {
-  const s = shared();
-  s.listeners.add(listener);
-  return () => { s.listeners.delete(listener); };
-}
-
-/** Runs a native passkey call and marks the prompt as open for its whole duration. */
-async function duringCredentialPrompt<T>(call: () => Promise<T>): Promise<T> {
-  const s = shared();
-  s.depth += 1;
-  if (s.timer) { clearTimeout(s.timer); s.timer = null; }
-  try {
-    return await call();
-  } finally {
-    s.depth = Math.max(0, s.depth - 1);
-    if (s.depth === 0) {
-      s.endedAt = Date.now();
-      // Once the grace ends, listeners apply any lock that was held back while the app stayed away.
-      // Some test sandboxes have no timers; the next AppState change then settles the held lock.
-      if (typeof setTimeout === 'function') {
-        s.timer = setTimeout(() => { s.timer = null; notify(); }, CREDENTIAL_RETURN_GRACE_MS + 10);
-        (s.timer as unknown as { unref?: () => void }).unref?.();
-      }
-    }
-  }
-}
+import { credentialPromptActive, credentialPromptOpen, credentialPromptRemainingMs, subscribeCredentialPrompt } from './credentialOperation.ts';
 
 export interface UnlockOptions {
   promptMessage: string;
@@ -96,20 +44,30 @@ export const UNLOCK_OPTIONS: UnlockOptions = Object.freeze({
   disableDeviceFallback: false,
 });
 
-/** Resolves once no native passkey prompt is open. Polls, because a prompt can close without a listener. */
+/**
+ * Resolves once no native passkey prompt is open. Polls, because a prompt can close without a listener.
+ * Never waits past the prompt's time cap, so a native call that never settles cannot hold unlock forever.
+ */
 function waitForCredentialPromptClose(): Promise<void> {
   return new Promise((resolve) => {
     if (!credentialPromptOpen()) { resolve(); return; }
     let done = false;
-    const finish = () => {
-      if (done || credentialPromptOpen()) return;
+    let off: () => void = () => {};
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let cap: ReturnType<typeof setTimeout> | null = null;
+    const finish = (force = false) => {
+      if (done || (!force && credentialPromptOpen())) return;
       done = true;
       off();
       if (poll) clearInterval(poll);
+      if (cap) clearTimeout(cap);
       resolve();
     };
-    const off = subscribeCredentialPrompt(finish);
-    const poll = typeof setInterval === 'function' ? setInterval(finish, 250) : null;
+    off = subscribeCredentialPrompt(() => finish());
+    poll = typeof setInterval === 'function' ? setInterval(() => finish(), 250) : null;
+    // Stop waiting when the open prompt reaches its cap; unlock then continues to the normal biometric prompt.
+    if (typeof setTimeout === 'function') cap = setTimeout(() => finish(true), credentialPromptRemainingMs() + 10);
+    (cap as unknown as { unref?: () => void } | null)?.unref?.();
   });
 }
 
@@ -282,7 +240,15 @@ export function createAppLock(deps: LockDeps) {
       if (heldForPrompt) {
         // Returned from the passkey sheet: the app was never locked for it.
         heldForPrompt = false;
-        return credentialPromptActive(now()) ? 0 : away;
+        // Still open, or back within the grace after it closed: not time away.
+        if (credentialPromptActive(now())) return 0;
+        // Back after the grace, and the grace timer may not have run while the app was away: lock now.
+        if (state.phase === 'unlocked') {
+          generation += 1;
+          pendingUnlock = null;
+          set({ phase: 'locked', message: null });
+        }
+        return away;
       }
       const pending = pendingUnlock;
       if (pending) {
