@@ -12,6 +12,16 @@ import ts from 'typescript';
 import { ApiError } from '../src/api/client.ts';
 import { plain, say } from '../src/ui/copy.ts';
 
+// The passkey module and the app lock import the shared prompt tracker; load the real one in the sandbox.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function loadCredentialOperation(): any {
+  const m = { exports: {} as any };
+  const code = ts.transpileModule(readFileSync(new URL('../src/auth/credentialOperation.ts', import.meta.url).pathname, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(code, { module: m, exports: m.exports, process, setTimeout, clearTimeout, Date });
+  return m.exports;
+}
+
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 const root = new URL('..', import.meta.url).pathname;
@@ -23,14 +33,14 @@ const compile = (s: string) => ts.transpileModule(s, {
 const CRED = 'bqA4p4pneGvendorpasskey';
 
 function loadPasskeys(createError: unknown) {
-  const calls = { create: 0, options: 0, verify: 0, list: 0, stepUpOptions: 0 };
+  const calls = { create: 0, get: 0, options: 0, verify: 0, list: 0, stepUpOptions: 0 };
   const mocks: Record<string, Any> = {
     'react-native': { Platform: { OS: 'android' } },
     'expo-constants': { __esModule: true, default: { expoConfig: { extra: { variant: 'preview' } } } },
     'react-native-passkeys': {
       isSupported: () => true,
       create: async () => { calls.create++; throw createError; },
-      get: async () => { throw createError; },
+      get: async () => { calls.get++; throw createError; },
     },
     '../api/client.ts': { ApiError },
     '../ui/copy.ts': { plain },
@@ -39,7 +49,7 @@ function loadPasskeys(createError: unknown) {
   const module = { exports: {} as Any };
   vm.runInNewContext(compile(read('src/auth/passkeys.ts')), {
     module, exports: module.exports, console, crypto, btoa, atob, Uint8Array, Error, Promise, process, setTimeout, clearTimeout,
-    require: (name: string) => { if (name in mocks) return mocks[name]; throw new Error('Unexpected import: ' + name); },
+    require: (name: string) => { if (name === './credentialOperation.ts') return loadCredentialOperation(); if (name in mocks) return mocks[name]; throw new Error('Unexpected import: ' + name); },
   });
   return { mod: module.exports, calls };
 }
@@ -96,7 +106,7 @@ async function tapAddPasskey(createError: unknown, { exclude = true, vaultHasSlo
     passkeyRegisterVerify: async () => { calls.verify++; return {}; },
     getSession: async () => ({ passkeyRegistered: true, account: { id: 'acct', role: 'vendor' } }),
     getSecurity: async () => {
-      if (!calls.create) return props_sec;
+      if (!calls.create && !calls.get) return props_sec;
       calls.list++;
       if (server === 'offline') throw new TypeError('Network request failed');
       if (server === 'transient' && calls.list === 1) throw new ApiError(503, 'unavailable');
@@ -145,7 +155,7 @@ async function tapAddPasskey(createError: unknown, { exclude = true, vaultHasSlo
   vm.runInNewContext(compile(src), {
     module, exports: module.exports, console, crypto, btoa, atob, Uint8Array, Error, Promise, process, setTimeout, clearTimeout, React: hooks.React,
     require: (name: string) => {
-      if (name in mocks) return mocks[name];
+      if (name === './credentialOperation.ts') return loadCredentialOperation(); if (name in mocks) return mocks[name];
       if (name.endsWith('.png') || name.endsWith('.jpg')) return 1;
       // Unknown UI imports render nothing.
       return new Proxy({}, { get: (_t, k) => (k === '__esModule' ? true : k === 'default' ? stub(String(k)) : stub(String(k))) });
@@ -176,7 +186,7 @@ const androidAlreadyExists = () => Object.assign(new Error('DomError: InvalidSta
 
 test('Add a passkey when this account\'s passkey is already on this phone ends as Passkey added', async () => {
   const out = await tapAddPasskey(androidAlreadyExists());
-  assert.equal(out.calls.create, 1);
+  assert.equal(out.calls.create + out.calls.get, 1); // one prompt: the existing passkey is reused with get()
   assert.ok(out.calls.list >= 1, 'the server passkey list is read again');
   assert.equal(out.calls.verify, 0);
   assert.ok(out.text.includes('Passkey added.'), out.text);
@@ -199,7 +209,7 @@ for (const server of ['removed', 'other', 'otherAccount', 'offline'] as const) {
     const out = await tapAddPasskey(androidAlreadyExists(), { server });
     assert.ok(out.text.includes('Could not add a passkey. Try again.'), out.text);
     assert.ok(!out.text.includes('Passkey added.'), out.text);
-    assert.equal(out.calls.create, 1);
+    assert.equal(out.calls.create + out.calls.get, 1); // one prompt: the existing passkey is reused with get()
     assert.equal(out.calls.verify, 0);
   });
 }
@@ -209,7 +219,7 @@ for (const server of ['transient', 'stepUpExpired'] as const) {
     const out = await tapAddPasskey(androidAlreadyExists(), { server });
     assert.ok(out.text.includes('Passkey added.'), out.text);
     assert.ok(!out.text.includes('Could not add a passkey'), out.text);
-    assert.equal(out.calls.create, 1);
+    assert.equal(out.calls.create + out.calls.get, 1); // one prompt: the existing passkey is reused with get()
   });
 }
 

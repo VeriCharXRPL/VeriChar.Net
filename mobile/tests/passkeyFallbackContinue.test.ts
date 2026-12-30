@@ -18,6 +18,16 @@ import { securitySummary } from '../src/flows/accountSecurity.ts';
 import { plain, say } from '../src/ui/copy.ts';
 import { GOOD_ENV, TOKEN, UUID_A, UUID_B } from './helpers.ts';
 
+// The passkey module and the app lock import the shared prompt tracker; load the real one in the sandbox.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function loadCredentialOperation(): any {
+  const m = { exports: {} as any };
+  const code = ts.transpileModule(readFileSync(new URL('../src/auth/credentialOperation.ts', import.meta.url).pathname, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(code, { module: m, exports: m.exports, process, setTimeout, clearTimeout, Date });
+  return m.exports;
+}
+
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 const root = new URL('..', import.meta.url).pathname;
@@ -36,7 +46,7 @@ const load = (f: string, mocks: Record<string, Any>) => {
     module, exports: module.exports, console, crypto, btoa, atob, Uint8Array, Error, Promise, process, setTimeout, clearTimeout,
     React: mocks.react,
     require: (name: string) => {
-      if (name in mocks) return mocks[name];
+      if (name === './credentialOperation.ts') return loadCredentialOperation(); if (name in mocks) return mocks[name];
       if (f === 'src/auth/passkeys.ts') throw new Error('Unexpected import: ' + name);
       if (name.endsWith('.png') || name.endsWith('.jpg')) return 1;
       return new Proxy({}, { get: (_t, k) => (k === '__esModule' ? true : stub(String(k))) });

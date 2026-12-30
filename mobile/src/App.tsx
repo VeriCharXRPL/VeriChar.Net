@@ -53,6 +53,7 @@ import { VendorEarnings } from './screens/vendor/VendorEarnings.tsx';
 import { CharityRecords } from './screens/charity/CharityRecords.tsx';
 import { AppLockedContext, LockScreen } from './screens/LockScreen.tsx';
 import { createAppLock, renderLockGate } from './auth/appLock.ts';
+import { subscribeCredentialPrompt } from './auth/credentialOperation.ts';
 import { linkedAddress, nextStep, type StatusWithSession } from './auth/signInSteps.ts';
 import { CharityQueue, type QueueItem } from './screens/charity/CharityQueue.tsx';
 import { ConfirmWorkspace } from './screens/charity/ConfirmWorkspace.tsx';
@@ -193,15 +194,38 @@ function CompanionApp() {
     if (d.target.at !== route.at) setRoute({ at: d.target.at });
   }, [pendingTap, boot, role, route.at, locked, appLock]);
   useEffect(() => {
+    const lockVaultAfterLeaving = () => {
+      lockVault();
+      setRoute((r) => (r.at === 'charity-confirm' || r.at === 'charity-handoff' ? { at: 'charity-queue' } : r.at === 'vendor-proof' ? { at: 'vendor-orders' } : r));
+    };
+    // Background time spent away after a passkey prompt closed while the app stayed in the background.
+    let heldAwaySince: number | null = null;
     const sub = AppState.addEventListener('change', (s) => {
       const away = appLock.appState(s);
       if (s === 'background') setMenuOpen(false);
-      if (away !== null && away > 60_000) {
-        lockVault();
-        setRoute((r) => (r.at === 'charity-confirm' || r.at === 'charity-handoff' ? { at: 'charity-queue' } : r.at === 'vendor-proof' ? { at: 'vendor-orders' } : r));
+      if (s === 'background' && appLock.heldForCredentialPrompt()) heldAwaySince = Date.now();
+      if (s === 'active') {
+        const heldSince = heldAwaySince;
+        heldAwaySince = null;
+        if (away !== null && away > 60_000) lockVaultAfterLeaving();
+        // Back from a passkey prompt after its grace (the app lock is locked by then): lock the vault too.
+        else if (heldSince !== null && !appLock.heldForCredentialPrompt()) lockVaultAfterLeaving();
       }
     });
-    return () => sub.remove();
+    const unsubPrompt = subscribeCredentialPrompt(() => {
+      const held = heldAwaySince !== null;
+      appLock.settlePromptHold();
+      if (!held || appLock.getState().foreground !== false) return;
+      if (!appLock.heldForCredentialPrompt()) {
+        // The grace ended (or the prompt passed its cap) while the app stayed away: lock the vault with the app.
+        heldAwaySince = null;
+        lockVaultAfterLeaving();
+        return;
+      }
+      // The prompt closed and the app is still away: start counting the 60 s vault lock from here.
+      heldAwaySince = Date.now();
+    });
+    return () => { sub.remove(); unsubPrompt(); };
   }, [appLock]);
 
   const signOut = async () => {
