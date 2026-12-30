@@ -59,6 +59,7 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
       elements.set(sel, {
         hidden: true, value: '', textContent: '', innerHTML: '', src: '', href: '', attrs: {}, listeners: {},
         parentElement: { hidden: false },
+        scrollIntoView() {},
         setAttribute(k, v) { this.attrs[k] = v; },
         removeAttribute(k) { delete this.attrs[k]; this[k] = ''; },
         addEventListener(type, fn) { this.listeners[type] = fn; },
@@ -104,7 +105,19 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
       body = status === 201
         ? { session: { expiresAt: new Date(Date.now() + 3600_000).toISOString(), address: null, authMethod: 'wallet' }, charity: { name: 'Test charity' } }
         : status === 202 ? { status: 'pending', ...(serverExpiry === null ? {} : { expiresAt: new Date(startedAt + serverExpiry).toISOString() }) }
-          : status === 410 ? { error: 'xaman_expired' } : { error: 'not_found' };
+          : status === 410 ? { error: 'xaman_expired' }
+          : status === 403 ? { error: 'csrf_check_failed' }
+          : status === 408 ? { error: 'request_timeout' }
+          : status === 429 ? { error: 'rate_limited' } : { error: 'not_found' };
+    } else if (p === '/v1/charity/xaman/start') {
+      status = 201;
+      body = {
+        requestId: OTHER_ID,
+        requestSecret: 'b'.repeat(64),
+        signUrl: 'https://xumm.app/sign/restart',
+        qrUrl: 'https://xumm.app/sign/restart_q.png',
+        expiresAt: new Date(FakeDate.now() + 600_000).toISOString(),
+      };
     } else if (p === '/v1/charity/session') {
       status = browserSession.status;
       body = status === 200
@@ -130,9 +143,11 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
     API,
     Date: FakeDate,
     esc: (v) => String(v),
-    ERRORS: {
-      xaman_expired: /xaman_expired: '([^']+)'/.exec(source)[1],
-    }, REASONS: {},
+    ERRORS: Object.fromEntries(['xaman_expired', 'xaman_request_not_found', 'csrf_check_failed', 'rate_limited']
+      .map((key) => [key, new RegExp("^\\s*" + key + ": '([^']+)'", 'm').exec(source)])
+      .filter(([, match]) => match)
+      .map(([key, match]) => [key, match[1]])),
+    REASONS: {},
     WebSocket: class { constructor() { throw new Error('unexpected websocket'); } },
     setTimeout(fn, ms) {
       if (ms === 2500) { delayed.push(fn); return 0; }
@@ -160,8 +175,8 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
     between(source.includes('  let signInOptionsLoaded =') ? '  let signInOptionsLoaded =' : '  async function loadOptions(', '  // ---------- one-tap Xaman'),
     between('  // ---------- one-tap Xaman', "  $('#xamanForm').addEventListener"),
     source.includes('  let xamanPendingSeen =')
-      ? between("  $('#xamanCheck').addEventListener", '  let xamanPendingSeen =')
-      : between("  $('#xamanCheck').addEventListener", '  async function finalizeXaman('),
+      ? between("  $('#xamanForm').addEventListener", '  let xamanPendingSeen =')
+      : between("  $('#xamanForm').addEventListener", '  async function finalizeXaman('),
     source.includes('  let xamanPendingSeen =')
       ? between('  let xamanPendingSeen =', '  // ---------- email code')
       : between('  async function finalizeXaman(', '  // ---------- email code'),
@@ -174,7 +189,7 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
   await flush();
   return {
     $, url, sessionStorage, calls, sessions, errors, intervals, browserSession,
-    async event(type) { if (windowEvents[type]) windowEvents[type]({ persisted: true }); await flush(); },
+    async event(type, ev = { persisted: true }) { if (windowEvents[type]) windowEvents[type](ev); await flush(); },
     flush,
     async advance(ms) {
       const end = elapsed + ms;
@@ -572,14 +587,128 @@ describe('Charity Portal executes the Xaman return flow', () => {
     });
   });
 
-  it('CSRF failure displays an existing charity page message instead of the raw error', async () => {
-    const start = source.indexOf('  const ERRORS = {');
-    const end = source.indexOf('  function showMsg(', start);
-    const context = {};
-    vm.runInNewContext(source.slice(start, end) + '\nthis.errors = ERRORS; this.errorText = errorText;', context);
-    const text = context.errorText({ error: 'csrf_check_failed' }, 403);
-    assert.equal(text, context.errors.xaman_request_not_found);
-    assert.equal(text, 'That sign-in request is not valid here. Please start again in this browser.');
+  it('CSRF failure on a new-tab return displays the existing message and the user can start again', async (t) => {
+    const responses = [403];
+    await run(t, { responses }, async (p) => {
+      assert.equal(p.finalizes().length, 1);
+      assertFinalize(p.finalizes()[0]);
+      assert.equal(p.$('#xamanMsg').innerHTML, '<div class="msg err">That sign-in request is not valid here. Please start again in this browser.</div>');
+      assert.doesNotMatch(p.$('#xamanMsg').innerHTML, /csrf_check_failed/);
+      assert.equal(p.$('#xamanWait').hidden, true);
+      assert.equal(p.$('#xamanForm').hidden, false);
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      assert.equal(p.intervals.size, 0);
+      await p.advance(8000);
+      assert.equal(p.finalizes().length, 1);
+
+      p.$('#xEin').value = '123456789';
+      let prevented = false;
+      await p.$('#xamanForm').listeners.submit({ preventDefault() { prevented = true; } });
+      await p.flush();
+      assert.equal(prevented, true);
+      const starts = p.calls.filter((c) => c.path === '/v1/charity/xaman/start');
+      assert.equal(starts.length, 1);
+      assert.deepEqual(starts[0].body, { ein: '123456789' });
+      assert.equal(starts[0].headers['x-verichar-csrf'], '1');
+      assert.equal(p.$('#xamanMsg').innerHTML, '');
+      assert.equal(p.$('#xamanWait').hidden, false);
+      assert.equal(p.$('#xamanOpen').hidden, false);
+      assert.equal(p.$('#xamanOpen').href, 'https://xumm.app/sign/restart');
+      assert.equal(JSON.parse(p.sessionStorage.getItem(XAMAN_KEY)).requestId, OTHER_ID);
+
+      responses[0] = 202;
+      await p.advance(4000);
+      assert.equal(p.sessions.length, 0);
+      responses[0] = 201;
+      await p.advance(4000);
+      assertFinalize(p.finalizes()[p.finalizes().length - 1], OTHER_ID);
+      assert.equal(p.sessions.length, 1);
+      assert.equal(p.$('#dashView').hidden, false);
+      assert.match(p.$('#xamanMsg').innerHTML, /Signed in\./);
+      assert.equal(p.intervals.size, 0);
+    });
+  });
+
+  for (const status of [408, 429]) {
+    it(status + ' during new-tab polling keeps waiting and finalizes once the user signs', async (t) => {
+      const responses = [202];
+      await run(t, { responses }, async (p) => {
+        const saved = p.sessionStorage.getItem(XAMAN_KEY);
+        responses[0] = status;
+        await p.advance(4000);
+        await p.advance(4000);
+        assert.equal(p.finalizes().length, 3);
+        waitingStored(p);
+        assert.equal(p.sessionStorage.getItem(XAMAN_KEY), saved);
+        assert.equal(p.sessions.length, 0);
+        assert.equal(Array.from(p.intervals.values()).filter((timer) => timer.ms === 4000).length, 1);
+
+        responses[0] = 201;
+        await p.advance(4000);
+        assert.equal(p.finalizes().length, 4);
+        p.finalizes().forEach((c) => assertFinalize(c));
+        assert.equal(p.sessions.length, 1);
+        assert.equal(p.$('#dashView').hidden, false);
+        assert.match(p.$('#xamanMsg').innerHTML, /Signed in\./);
+        assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+        assert.equal(p.intervals.size, 0);
+        await p.advance(8000);
+        assert.equal(p.finalizes().length, 4);
+      });
+    });
+  }
+
+  it('continuous 429 during new-tab polling stops at expiry with the expired message', async (t) => {
+    await run(t, { responses: [202, 429], serverExpiry: 30000 }, async (p) => {
+      await p.advance(28000);
+      waitingStored(p);
+      assert.equal(p.finalizes().length, 8);
+      await p.advance(2000);
+      assert.match(p.$('#xamanMsg').innerHTML, /That sign-in request expired\. Please start again\./);
+      assert.equal(p.$('#xamanWait').hidden, true);
+      assert.equal(p.$('#xamanForm').hidden, false);
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      assert.equal(p.intervals.size, 0);
+      const count = p.finalizes().length;
+      await p.advance(12000);
+      assert.equal(p.finalizes().length, count);
+      assert.equal(p.sessions.length, 0);
+    });
+  });
+
+  it('restoring the page from the back-forward cache leaves one poller and completes sign-in', async (t) => {
+    const responses = [202];
+    await run(t, { responses }, async (p) => {
+      const pollers = () => Array.from(p.intervals.values()).filter((timer) => timer.ms === 4000).length;
+      assert.equal(pollers(), 1);
+      await p.event('pageshow', { persisted: false });
+      assert.equal(p.finalizes().length, 1);
+
+      await p.event('pageshow', { persisted: true });
+      assert.equal(p.finalizes().length, 2);
+      waitingStored(p);
+      await p.event('pageshow', { persisted: true });
+      assert.equal(p.finalizes().length, 3);
+      assert.equal(pollers(), 1);
+      assert.equal(p.intervals.size, 2);
+
+      await p.advance(4000);
+      assert.equal(p.finalizes().length, 4);
+      assert.equal(pollers(), 1);
+      responses[0] = 201;
+      await p.event('pageshow', { persisted: true });
+      assert.equal(p.finalizes().length, 5);
+      assert.equal(p.sessions.length, 1);
+      assert.equal(p.$('#dashView').hidden, false);
+      assert.match(p.$('#xamanMsg').innerHTML, /Signed in\./);
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      assert.equal(p.intervals.size, 0);
+
+      await p.event('pageshow', { persisted: true });
+      await p.advance(8000);
+      assert.equal(p.finalizes().length, 5);
+      assert.equal(p.sessions.length, 1);
+    });
   });
 
 });
