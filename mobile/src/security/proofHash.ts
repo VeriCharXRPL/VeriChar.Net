@@ -95,7 +95,7 @@ function isLocationRoute(method: string, path: string): boolean {
   return LOCATION_ROUTES.some((r) => r.method === method && r.re.test(path));
 }
 
-function scan(value: unknown, path: string, depth: number, allowLocationAt: string | null): void {
+function scan(value: unknown, path: string, depth: number, allowLocationAt: string | null, webauthnRoute = false): void {
   if (depth > MAX_DEPTH) throw new ProofError('payload_too_deep', path);
   if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number') return;
   if (typeof value === 'string') {
@@ -107,13 +107,15 @@ function scan(value: unknown, path: string, depth: number, allowLocationAt: stri
   if (typeof value === 'object') {
     if (value instanceof Uint8Array || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) throw new ProofError('raw_bytes_forbidden', path);
     if (typeof Blob !== 'undefined' && value instanceof Blob) throw new ProofError('raw_bytes_forbidden', path);
-    if (Array.isArray(value)) { value.forEach((v, i) => scan(v, `${path}[${i}]`, depth + 1, null)); return; }
+    if (Array.isArray(value)) { value.forEach((v, i) => scan(v, `${path}[${i}]`, depth + 1, null, webauthnRoute)); return; }
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       const p = path ? `${path}.${k}` : k;
-      if (isForbiddenKeyName(k)) throw new ProofError('forbidden_field', p);
+      // Standard WebAuthn response fields, only at credential.response on the passkey register/verify and step-up/verify routes.
+      const webauthnField = webauthnRoute && path === 'credential.response' && WEBAUTHN_RESPONSE_KEYS.has(k);
+      if (isForbiddenKeyName(k) && !webauthnField) throw new ProofError('forbidden_field', p);
       if (path === '' && k === 'location' && allowLocationAt === 'location') { assertLocationBlock(v); continue; }
       if (RAW_KEYS.test(k)) throw new ProofError(/gps|geo|lat|lng|lon|coord|position|location|altitude/i.test(k) ? 'gps_forbidden' : 'raw_photo_forbidden', p);
-      scan(v, p, depth + 1, null);
+      scan(v, p, depth + 1, null, webauthnRoute);
     }
   }
 }
@@ -129,7 +131,11 @@ function assertLocationBlock(v: unknown): void {
 }
 
 /** Throws ProofError unless the body is safe to send to `method path`. Call on EVERY outbound JSON body. */
+const WEBAUTHN_ROUTES = /^\/v1\/account\/security\/webauthn\/(register|step-up)\/verify$/i;
+const WEBAUTHN_RESPONSE_KEYS = new Set(['attestationObject', 'clientDataJSON', 'authenticatorData', 'signature', 'userHandle']);
+
 export function assertSafeOutbound(method: string, path: string, body: unknown): void {
   if (body === undefined) return;
-  scan(body, '', 0, isLocationRoute(method.toUpperCase(), path) ? 'location' : null);
+  const m = method.toUpperCase();
+  scan(body, '', 0, isLocationRoute(m, path) ? 'location' : null, m === 'POST' && WEBAUTHN_ROUTES.test(path));
 }

@@ -6,7 +6,7 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { create as nativeCreate, get as nativeGet, isSupported } from 'react-native-passkeys';
-import { ApiError, type ApiClient } from '../api/client.ts';
+import { ApiError, type ApiClient, type SecurityStatus } from '../api/client.ts';
 import { plain } from '../ui/copy.ts';
 import Vault from '../crypto/shared/keyVault.js';
 
@@ -326,9 +326,67 @@ export async function passkeyStepUpAndUnlockVault(
   return { ok: true, payload: opened.payload, dek: opened.dek, steppedUp };
 }
 
+export type PasskeyAlreadyRegistered = {
+  ok: false;
+  alreadyRegistered: true;
+  message: string;
+  credentialIds: string[];
+  record?: import('../crypto/shared/keyVault.js').VaultRecord;
+  code?: undefined;
+};
+
 export type PasskeyAdded =
-  | { ok: true; vaultSlot: boolean; oneTap: boolean; record?: import('../crypto/shared/keyVault.js').VaultRecord; prfMissing?: boolean }
-  | { ok: false; message: string };
+  | { ok: true; vaultSlot: boolean; oneTap: boolean; record?: import('../crypto/shared/keyVault.js').VaultRecord; prfMissing?: boolean; alreadyRegistered?: undefined }
+  | { ok: false; message: string; code?: string; alreadyRegistered?: undefined }
+  | PasskeyAlreadyRegistered;
+
+/**
+ * The phone reported an existing passkey. That is not a registration: read this account's passkey list from the
+ * server again, and continue only if one of the same credentials is still there.
+ */
+export async function confirmAlreadyRegisteredPasskey(
+  api: ApiClient,
+  existing: PasskeyAlreadyRegistered,
+  accountId: string,
+): Promise<{ vaultSlot: boolean } | null> {
+  try {
+    const transient = (e: unknown): boolean => {
+      if (e instanceof ApiError) return e.status >= 500 || e.status === 408;
+      const name = e && typeof e === 'object' ? (e as { name?: unknown }).name : undefined;
+      return name === 'TypeError' || name === 'AbortError' || name === 'TimeoutError';
+    };
+    const readSecurity = async () => {
+      try { return await api.getSecurity(); }
+      catch (e) {
+        if (!transient(e)) throw e;
+        return await api.getSecurity();
+      }
+    };
+    let serverIds: string[];
+    try {
+      const sec = await readSecurity() as SecurityStatus & { webauthn?: { credentials?: { credentialId: string }[] } };
+      if (!sec || sec.account?.id !== accountId || !Array.isArray(sec.webauthn?.credentials)) return null;
+      serverIds = sec.webauthn.credentials.map((c) => c.credentialId);
+    } catch (e) {
+      // The settings check may lapse while the phone's prompt is open. The step-up options still list this
+      // signed-in account's server-verified passkeys.
+      if (!(e instanceof ApiError) || (e.code !== 'step_up_required' && e.code !== 'passkey_step_up_required')) return null;
+      const before = await api.getSession();
+      if (before.account?.id !== accountId) return null;
+      const options = await api.passkeyStepUpOptions();
+      const after = await api.getSession();
+      if (after.account?.id !== accountId || !Array.isArray(options.publicKey?.allowCredentials)) return null;
+      serverIds = options.publicKey.allowCredentials.map((c) => c.id);
+    }
+    const confirmed = new Set(serverIds.filter((id) => typeof id === 'string' && id.length > 0 && existing.credentialIds.includes(id)));
+    if (!confirmed.size) return null;
+    const vaultSlot = Boolean(existing.record?.slots.some((s: { kind: string; credentialId?: string }) =>
+      s.kind === 'webauthn_prf' && typeof s.credentialId === 'string' && confirmed.has(s.credentialId)));
+    return { vaultSlot };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * "Add a passkey", like the website: register with the PRF extension and, when the vault is open, add a
@@ -343,7 +401,7 @@ export async function addAccountPasskey(
   try {
     return await addAccountPasskeyInner(api, vault, opts);
   } catch (e) {
-    if (e instanceof ApiError) return { ok: false, message: plain(e.code) === 'Something went wrong. Nothing was sent. Try again.' ? 'Could not add a passkey. Try again.' : plain(e.code) };
+    if (e instanceof ApiError) return { ok: false, code: e.code, message: plain(e.code) === 'Something went wrong. Nothing was sent. Try again.' ? 'Could not add a passkey. Try again.' : plain(e.code) };
     return { ok: false, message: 'Could not add a passkey. Try again.' };
   }
 }
@@ -371,6 +429,14 @@ async function addAccountPasskeyInner(
     }
     return false;
   };
+  // Android Credential Manager reports "this account already has a passkey on this phone" as InvalidStateError
+  // when the server's excludeCredentials lists a passkey the provider already holds.
+  const isAlreadyPresentErr = (e: unknown): boolean => {
+    if (!e || typeof e !== 'object') return false;
+    const err = e as { message?: unknown; name?: unknown };
+    if (err.name === 'InvalidStateError') return true;
+    return typeof err.message === 'string' && (/^DomError: InvalidState(?:Error)? - /.test(err.message) || err.message === 'InvalidStateError');
+  };
   const baseCreateReq = {
     challenge: pk.challenge,
     rp: pk.rp,
@@ -391,6 +457,16 @@ async function addAccountPasskeyInner(
   try {
     created = (await create(vault ? { ...baseCreateReq, extensions: { prf: { eval: { first: prfSalt } } } } : baseCreateReq)) as unknown as Json | null;
   } catch (e) {
+    if (isAlreadyPresentErr(e) && Array.isArray(pk.excludeCredentials) && pk.excludeCredentials.length > 0) {
+      // The phone holds an existing passkey. Nothing new was registered; the caller confirms it with the server.
+      return {
+        ok: false,
+        alreadyRegistered: true,
+        message: 'Could not add a passkey. Try again.',
+        credentialIds: pk.excludeCredentials.map((c) => c.id),
+        ...(vault ? { record: vault.record } : {}),
+      };
+    }
     const message = isCancelledErr(e) ? 'The passkey prompt was cancelled.' : 'Could not add a passkey. Try again.';
     return { ok: false, message: message + promptDiagnostic(e) };
   }
@@ -425,9 +501,10 @@ async function addAccountPasskeyInner(
     await api.passkeyRegisterVerify(options.challengeId, credentialForServer(created, 'create'));
     oneTap = true;
   } catch (e) { oneTap = false; verifyErr = e; }
-  if (!oneTap && !vaultSlot) {
-    if (verifyErr instanceof ApiError && (verifyErr.code === 'step_up_required' || verifyErr.code === 'rate_limited' || verifyErr.code === 'account_session_required')) {
-      return { ok: false, message: plain(verifyErr.code) };
+  // "Passkey added" only when the server verified and stored the new passkey. A vault PRF slot alone is not that.
+  if (!oneTap) {
+    if (verifyErr instanceof ApiError && (verifyErr.code === 'step_up_required' || verifyErr.code === 'passkey_step_up_required' || verifyErr.code === 'rate_limited' || verifyErr.code === 'account_session_required')) {
+      return { ok: false, code: verifyErr.code, message: plain(verifyErr.code) };
     }
     return { ok: false, message: 'Could not add a passkey. Try again.' };
   }
