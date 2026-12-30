@@ -61,9 +61,9 @@ describe('/account email or phone sign-in sends the Turnstile token', () => {
       for (const p of ['/account', '/account.html', '/account/*']) {
         const csp = cspFor(yaml, p);
         assert.ok(csp, file + ' ' + p);
-        assert.ok(directive(csp, 'script-src').includes('https://challenges.cloudflare.com'), file + ' ' + p + ' script-src');
-        assert.ok(directive(csp, 'connect-src').includes('https://challenges.cloudflare.com'), file + ' ' + p + ' connect-src');
-        assert.ok(directive(csp, 'frame-src').includes('https://challenges.cloudflare.com'), file + ' ' + p + ' frame-src');
+        assert.ok(directive(csp, 'script-src').some((source) => source === 'https://challenges.cloudflare.com'), file + ' ' + p + ' script-src');
+        assert.ok(directive(csp, 'connect-src').some((source) => source === 'https://challenges.cloudflare.com'), file + ' ' + p + ' connect-src');
+        assert.ok(directive(csp, 'frame-src').some((source) => source === 'https://challenges.cloudflare.com'), file + ' ' + p + ' frame-src');
         assert.ok(!directive(csp, 'script-src').includes("'unsafe-inline'"), 'no unsafe-inline scripts');
       }
     }
