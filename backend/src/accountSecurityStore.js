@@ -152,9 +152,29 @@ function checkPatch(patch) {
   for (const k of Object.keys(patch)) if (!ACCOUNT_FIELDS.includes(k)) throw new Error('unknown account field ' + k);
 }
 
-// Both stores apply the same rule. Refreshing a session revokes its old token and sets replacedByHash;
-// that token can still have issued a challenge, which the active replacement in the same family finishes.
-function webauthnChallengeSessions(c, tokenHash, accountId, issued, current, nowMs) {
+// A challenge issued to one token can be finished by that token, or, after unlock refreshes rotated it,
+// by a token that replaced it. Only rotation writes replacedByHash, so the replacements form a chain:
+// issued -> issued.replacedByHash -> that token's replacedByHash -> ... A different token counts only when
+// it is on that chain. Another token of the same sign-in that the chain does not reach is refused.
+// The walk is bounded and stops (refusing) on a missing link, a link that leaves the sign-in, or a cycle.
+const WEBAUTHN_ROTATION_CHAIN_MAX = 64;
+function onReplacementChain(issued, tokenHash, accountId, lookup) {
+  if (!issued || !issued.replacedByHash) return false;
+  const seen = new Set([issued.tokenHash]);
+  let next = issued.replacedByHash;
+  for (let hops = 0; hops < WEBAUTHN_ROTATION_CHAIN_MAX; hops += 1) {
+    if (!next || seen.has(next)) return false;
+    if (next === tokenHash) return true;
+    seen.add(next);
+    const link = lookup(next);
+    if (!link || link.accountId !== accountId || link.familyId !== issued.familyId) return false;
+    next = link.replacedByHash;
+  }
+  return false;
+}
+
+// Both stores apply the same rule. lookup(tokenHash) returns a session of the same store (or null).
+function webauthnChallengeSessions(c, tokenHash, accountId, issued, current, nowMs, lookup) {
   const same = c.tokenHash === tokenHash;
   const related = same || Boolean(issued && current && issued.familyId && issued.familyId === current.familyId
     && issued.accountId === accountId && current.accountId === accountId);
@@ -162,8 +182,8 @@ function webauthnChallengeSessions(c, tokenHash, accountId, issued, current, now
   const unexpired = (s) => Boolean(s) && s.accountId === accountId && Date.parse(s.expiresAt) > nowMs
     && (!s.absoluteExpiresAt || Date.parse(s.absoluteExpiresAt) > nowMs);
   const currentValid = unexpired(current) && !current.revokedAt;
-  const rotated = !same && Boolean(issued && issued.replacedByHash);
-  const issuedValid = unexpired(issued) && (!issued.revokedAt || rotated);
+  const rotated = !same && onReplacementChain(issued, tokenHash, accountId, lookup);
+  const issuedValid = unexpired(issued) && (same ? !issued.revokedAt : rotated);
   return { related: true, valid: Boolean(currentValid && issuedValid) };
 }
 
@@ -189,7 +209,7 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
     async consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs = now()) {
       const c = webauthnChallenges.get(id);
       if (!c || c.accountId !== accountId || c.purpose !== purpose) return null;
-      const state = webauthnChallengeSessions(c, tokenHash, accountId, sessions.get(c.tokenHash), sessions.get(tokenHash), nowMs);
+      const state = webauthnChallengeSessions(c, tokenHash, accountId, sessions.get(c.tokenHash), sessions.get(tokenHash), nowMs, (h) => sessions.get(h));
       if (!state.related) return null;
       webauthnChallenges.delete(id);
       return state.valid && Date.parse(c.expiresAt) > nowMs ? clone(c) : null;
@@ -657,7 +677,17 @@ function createPgAccountSecurityStore({ pool } = {}) {
       await q('INSERT INTO account_webauthn_challenges (id, account_id, session_token_hash, purpose, challenge_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
         [rec.id, rec.accountId, rec.tokenHash, rec.purpose, rec.challengeHash, iso(rec.expiresAt), iso(rec.createdAt)]);
     },
-    async consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs = Date.now()) {
+    async consumeWebauthnChallenge(id, where, nowMs = Date.now()) {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await this.consumeWebauthnChallengeOnce(id, where, nowMs);
+        } catch (e) {
+          // 40P01 deadlock_detected, 40001 serialization_failure: the transaction rolled back and deleted nothing.
+          if (attempt >= 3 || !e || !['40P01', '40001'].includes(e.code)) throw e;
+        }
+      }
+    },
+    async consumeWebauthnChallengeOnce(id, { accountId, tokenHash, purpose }, nowMs = Date.now()) {
       // The challenge stays bound to the sign-in, not to one token: a remembered device-bound session rotates its
       // token on every unlock refresh, which can happen while the phone's passkey sheet is open.
       const client = await getPool().connect();
@@ -671,11 +701,42 @@ function createPgAccountSecurityStore({ pool } = {}) {
           const issuedHash = initial.rows[0].session_token_hash;
           // Lock sessions before the challenge, in the same order as account deletion. Revocation waits until
           // this transaction ends, or this transaction waits for revocation and then sees it.
+          const pair = [issuedHash, tokenHash].filter((v) => v != null);
+          // Also lock the rest of the sign-in, so the replacement chain is read under the same locks.
+          // One statement, ordered by token_hash, takes every lock in that order.
+          const families = (await client.query('SELECT DISTINCT family_id FROM account_sessions WHERE token_hash = ANY($1::text[]) AND family_id IS NOT NULL', [pair]))
+            .rows.map((row) => row.family_id);
           const locked = await client.query(
-            'SELECT * FROM account_sessions WHERE token_hash = ANY($1::text[]) ORDER BY token_hash FOR SHARE',
-            [[issuedHash, tokenHash].filter((v) => v != null)]);
+            'SELECT * FROM account_sessions WHERE token_hash = ANY($1::text[]) OR (account_id = $2 AND family_id = ANY($3::uuid[])) ORDER BY token_hash FOR SHARE',
+            [pair, accountId, families]);
           const byHash = new Map(locked.rows.map((row) => [row.token_hash, sessionFromRow(row)]));
-          const state = webauthnChallengeSessions({ tokenHash: issuedHash }, tokenHash, accountId, byHash.get(issuedHash), byHash.get(tokenHash), nowMs);
+          // Follow the replacement chain from the issuing token, only when another token of the same sign-in
+          // presents the challenge. Links come from the locked rows above.
+          const chain = new Map();
+          const issuedRow = byHash.get(issuedHash);
+          const currentRow = byHash.get(tokenHash);
+          if (issuedHash !== tokenHash && issuedRow && currentRow && issuedRow.family_id && issuedRow.family_id === currentRow.family_id) {
+            const seen = new Set([issuedHash]);
+            let next = issuedRow.replaced_by_hash;
+            for (let hops = 0; next && next !== tokenHash && !seen.has(next) && hops < WEBAUTHN_ROTATION_CHAIN_MAX; hops += 1) {
+              seen.add(next);
+              const link = byHash.get(next);
+              if (!link) {
+                // Not locked with the sign-in: it was added after the lock statement took its snapshot, or the
+                // link leaves this sign-in. Lock and read it; a link outside the sign-in is refused below.
+                // If this extra lock deadlocks with a concurrent revocation, the transaction is retried.
+                const found = await client.query('SELECT * FROM account_sessions WHERE token_hash = $1 FOR SHARE', [next]);
+                if (!found.rows[0]) break;
+                chain.set(next, sessionFromRow(found.rows[0]));
+                next = found.rows[0].replaced_by_hash;
+                continue;
+              }
+              chain.set(next, link);
+              next = link.replacedByHash;
+            }
+          }
+          const lookup = (h) => (byHash.has(h) ? byHash.get(h) : chain.get(h) || null);
+          const state = webauthnChallengeSessions({ tokenHash: issuedHash }, tokenHash, accountId, issuedRow, currentRow, nowMs, lookup);
           if (state.related) {
             // The first attempt deletes the row (even an expired one), so nothing can retry it.
             const { rows } = await client.query(
@@ -1017,10 +1078,12 @@ function createPgAccountSecurityStore({ pool } = {}) {
         const { rows } = await client.query('UPDATE account_security SET ' + nulls.join(', ') + ", failed_passcode_attempts = 0, recovery_code_hashes = '[]'::jsonb, updated_at = $2 WHERE account_id = $1 RETURNING *", [accountId, t]);
         if (!rows[0]) { await client.query('ROLLBACK'); return null; }
         await client.query('DELETE FROM account_key_vaults WHERE account_id = $1', [accountId]);
+        // Revoke sessions before deleting passkey challenges, the same order challenge consumption and
+        // account deletion use, so a reset racing a challenge cannot deadlock on the opposite order.
+        await client.query('UPDATE account_sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [accountId, t]);
         await client.query('DELETE FROM account_webauthn_challenges WHERE account_id = $1', [accountId]);
         await client.query('DELETE FROM account_webauthn_credentials WHERE account_id = $1', [accountId]);
         await client.query('UPDATE account_otp_challenges SET consumed_at = $2 WHERE account_id = $1 AND consumed_at IS NULL', [accountId, t]);
-        await client.query('UPDATE account_sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [accountId, t]);
         await client.query('COMMIT');
         return accountFromRow(rows[0]);
       } catch (e) {
