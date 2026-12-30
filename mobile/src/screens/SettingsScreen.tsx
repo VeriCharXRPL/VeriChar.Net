@@ -488,10 +488,12 @@ export function SettingsScreen({
     const legacyVault = Boolean(v && Vault.hasPasscodeSlot(v.vault));
     const out = await addAccountPasskey(api, v && dek && payload ? { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId } : null, { deferSave: legacyVault });
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
-    if (legacyVault && out.record) setPendingRecord(out.record);
+    if (legacyVault && out.record && !out.alreadyPresent) setPendingRecord(out.record);
     try { await refresh(); } catch (e) {
       if (!(e instanceof ApiError && e.code === 'passkey_step_up_required')) throw e;
     }
+    // Already on this phone: nothing changed, so no "did not open your vault" warning.
+    if (out.alreadyPresent) return setMsg({ kind: 'ok', text: 'Passkey added.' });
     if (v && !out.vaultSlot) return setMsg({ kind: 'warn', text: 'Passkey added, but this phone did not let it open your vault. Your Vault Recovery Kit still opens it.' });
     setMsg({ kind: 'ok', text: out.vaultSlot ? 'Passkey added. It can open your vault on every device where the passkey syncs.' : 'Passkey added.' });
   });

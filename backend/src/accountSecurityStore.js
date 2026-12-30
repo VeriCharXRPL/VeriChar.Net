@@ -173,7 +173,13 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
     },
     async consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs = now()) {
       const c = webauthnChallenges.get(id);
-      if (!c || c.accountId !== accountId || c.tokenHash !== tokenHash || c.purpose !== purpose) return null;
+      if (!c || c.accountId !== accountId || c.purpose !== purpose) return null;
+      if (c.tokenHash !== tokenHash) {
+        // Same sign-in after a token rotation (unlock refresh): same session family, same account.
+        const issued = sessions.get(c.tokenHash);
+        const current = sessions.get(tokenHash);
+        if (!issued || !current || !issued.familyId || issued.familyId !== current.familyId || issued.accountId !== accountId || current.accountId !== accountId) return null;
+      }
       webauthnChallenges.delete(id);
       return Date.parse(c.expiresAt) > nowMs ? clone(c) : null;
     },
@@ -642,7 +648,16 @@ function createPgAccountSecurityStore({ pool } = {}) {
     },
     async consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs = Date.now()) {
       // One statement: the first attempt deletes the row (even an expired one), so nothing can retry it.
-      const { rows } = await q('DELETE FROM account_webauthn_challenges WHERE id = $1 AND account_id = $2 AND session_token_hash = $3 AND purpose = $4 RETURNING *',
+      // The challenge stays bound to the sign-in, not to one token: a remembered device-bound session rotates its
+      // token on every unlock refresh, which can happen while the phone's passkey sheet is open. A token issued
+      // earlier in the same session family (same account) is the same sign-in, so it may finish the challenge.
+      const { rows } = await q(`DELETE FROM account_webauthn_challenges c
+          WHERE c.id = $1 AND c.account_id = $2 AND c.purpose = $4
+            AND (c.session_token_hash = $3 OR EXISTS (
+              SELECT 1 FROM account_sessions issued JOIN account_sessions current
+                ON current.family_id = issued.family_id AND current.account_id = issued.account_id
+              WHERE issued.token_hash = c.session_token_hash AND current.token_hash = $3 AND issued.account_id = $2))
+          RETURNING c.*`,
         [id, accountId, tokenHash, purpose]);
       const c = webauthnChallengeFromRow(rows[0]);
       return c && Date.parse(c.expiresAt) > nowMs ? c : null;

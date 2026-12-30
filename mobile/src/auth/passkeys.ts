@@ -327,7 +327,7 @@ export async function passkeyStepUpAndUnlockVault(
 }
 
 export type PasskeyAdded =
-  | { ok: true; vaultSlot: boolean; oneTap: boolean; record?: import('../crypto/shared/keyVault.js').VaultRecord; prfMissing?: boolean }
+  | { ok: true; vaultSlot: boolean; oneTap: boolean; record?: import('../crypto/shared/keyVault.js').VaultRecord; prfMissing?: boolean; alreadyPresent?: boolean }
   | { ok: false; message: string };
 
 /**
@@ -371,6 +371,14 @@ async function addAccountPasskeyInner(
     }
     return false;
   };
+  // Android Credential Manager reports "this account already has a passkey on this phone" as InvalidStateError
+  // when the server's excludeCredentials lists a passkey the provider already holds.
+  const isAlreadyPresentErr = (e: unknown): boolean => {
+    if (!e || typeof e !== 'object') return false;
+    const err = e as { message?: unknown; name?: unknown };
+    if (err.name === 'InvalidStateError') return true;
+    return typeof err.message === 'string' && (/^DomError: InvalidState(?:Error)? - /.test(err.message) || err.message === 'InvalidStateError');
+  };
   const baseCreateReq = {
     challenge: pk.challenge,
     rp: pk.rp,
@@ -391,6 +399,12 @@ async function addAccountPasskeyInner(
   try {
     created = (await create(vault ? { ...baseCreateReq, extensions: { prf: { eval: { first: prfSalt } } } } : baseCreateReq)) as unknown as Json | null;
   } catch (e) {
+    if (isAlreadyPresentErr(e) && Array.isArray(pk.excludeCredentials) && pk.excludeCredentials.length > 0) {
+      // This account's passkey is already on this phone: it is set up, not a failure.
+      const excluded = new Set(pk.excludeCredentials.map((c) => c.id));
+      const vaultSlot = Boolean(vault && vault.record.slots.some((s: { kind: string; credentialId?: string }) => s.kind === 'webauthn_prf' && typeof s.credentialId === 'string' && excluded.has(s.credentialId)));
+      return { ok: true, vaultSlot, oneTap: true, alreadyPresent: true, ...(vault ? { record: vault.record } : {}) };
+    }
     const message = isCancelledErr(e) ? 'The passkey prompt was cancelled.' : 'Could not add a passkey. Try again.';
     return { ok: false, message: message + promptDiagnostic(e) };
   }
