@@ -374,6 +374,9 @@ services:
       - path: /*
         name: Cross-Origin-Opener-Policy
         value: same-origin
+      - path: /*
+        name: Cross-Origin-Resource-Policy
+        value: same-site
       # Reviewer workspace: never indexed (also <meta name="robots"> in review.html; not in sitemap.xml).
       - path: /review
         name: X-Robots-Tag

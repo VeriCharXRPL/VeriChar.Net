@@ -351,3 +351,141 @@ describe('render-static.yaml: static-only Blueprint mirrors the render.yaml veri
     assert.deepEqual(pageSecurity.run({ check: true }), [], 'run: node backend/scripts/update-page-security.js');
   });
 });
+
+describe('static-site Cross-Origin-Resource-Policy in both Blueprints', () => {
+  // The backend has no YAML dependency. Parse the block mappings and sequences used by
+  // these Blueprints, and fail on any syntax this reader does not understand.
+  function parseBlueprint(text, file) {
+    const rows = [];
+    text.split(/\r?\n/).forEach((raw, i) => {
+      if (!raw.trim() || /^\s*#/.test(raw)) return;
+      const indent = raw.length - raw.trimStart().length;
+      rows.push({ indent, content: raw.trim(), line: i + 1 });
+    });
+    let pos = 0;
+    const fail = (row, message) => { throw new Error(file + ':' + row.line + ': ' + message); };
+    const isItem = (row) => row.content === '-' || row.content.startsWith('- ');
+
+    function scalar(value, row) {
+      let end = -1;
+      let result;
+      if (value[0] === '"') {
+        for (let i = 1; i < value.length; i++) {
+          if (value[i] === '\\') { i++; continue; }
+          if (value[i] === '"') { end = i + 1; break; }
+        }
+        if (end < 0) return fail(row, 'unterminated double-quoted value');
+        try { result = JSON.parse(value.slice(0, end)); }
+        catch { return fail(row, 'unsupported double-quoted value'); }
+      } else if (value[0] === "'") {
+        result = '';
+        for (let i = 1; i < value.length; i++) {
+          if (value[i] === "'") {
+            if (value[i + 1] === "'") { result += "'"; i++; continue; }
+            end = i + 1;
+            break;
+          }
+          result += value[i];
+        }
+        if (end < 0) return fail(row, 'unterminated single-quoted value');
+      } else {
+        if (/^[\[{|>&*!%@\x60]/.test(value)) return fail(row, 'unsupported YAML syntax');
+        return value.replace(/\s+#.*$/, '').trim();
+      }
+      const rest = value.slice(end).trim();
+      if (rest && !rest.startsWith('#')) return fail(row, 'unexpected text after quoted value');
+      return result;
+    }
+
+    function node(indent) {
+      const row = rows[pos];
+      if (isItem(row)) {
+        const list = [];
+        while (pos < rows.length && rows[pos].indent === indent && isItem(rows[pos])) {
+          const item = rows[pos];
+          const rest = item.content.slice(1).trimStart();
+          if (!rest) return fail(item, 'unsupported empty list item');
+          if (/^[A-Za-z0-9_.-]+:(?:\s|$)/.test(rest) || rest.startsWith('- ')) {
+            item.indent += item.content.length - rest.length;
+            item.content = rest;
+            list.push(node(item.indent));
+          } else {
+            pos++;
+            list.push(scalar(rest, item));
+          }
+        }
+        return list;
+      }
+      const map = Object.create(null);
+      while (pos < rows.length && rows[pos].indent === indent && !isItem(rows[pos])) {
+        const item = rows[pos++];
+        const match = /^([A-Za-z0-9_.-]+):(?:\s+(.*))?$/.exec(item.content);
+        if (!match) return fail(item, 'unsupported YAML syntax');
+        const key = match[1];
+        const value = (match[2] || '').trim();
+        if (Object.hasOwn(map, key)) return fail(item, 'duplicate key ' + key);
+        if (!value || value.startsWith('#')) {
+          const next = rows[pos];
+          if (next && next.indent > indent) map[key] = node(next.indent);
+          else if (next && next.indent === indent && isItem(next)) map[key] = node(indent);
+          else map[key] = null;
+        } else {
+          map[key] = scalar(value, item);
+        }
+      }
+      return map;
+    }
+
+    assert.ok(rows.length, file + ' is empty');
+    const doc = node(rows[0].indent);
+    if (pos !== rows.length) fail(rows[pos], 'unexpected indentation');
+    return doc;
+  }
+
+  for (const file of ['render.yaml', 'render-static.yaml']) {
+    it(file + ' sends Cross-Origin-Resource-Policy: same-site on every static-site path', () => {
+      const doc = parseBlueprint(read(file), file);
+      assert.ok(Array.isArray(doc.services), file + ' services');
+      const staticSites = doc.services.filter((s) => s.runtime === 'static' || s.env === 'static');
+      assert.ok(staticSites.length > 0, file + ' defines a static site');
+      for (const site of staticSites) {
+        const headers = site.headers || [];
+        const corp = headers.filter((h) => String(h.name).toLowerCase() === 'cross-origin-resource-policy');
+        // Like COOP, one /* rule covers pages and every asset. Render does not document
+        // what happens when several rules for the same header overlap.
+        assert.deepEqual(corp.map((h) => ({ path: h.path, value: h.value })), [{ path: '/*', value: 'same-site' }], file + ' ' + site.name);
+        const matches = (pattern, target) => pattern.endsWith('/*')
+          ? target.startsWith(pattern.slice(0, -1))
+          : pattern === target;
+        const paths = new Set(headers.map((h) => h.path));
+        for (const p of paths) {
+          const targets = p.endsWith('/*') ? [p.slice(0, -1), p.slice(0, -1) + 'file'] : [p];
+          for (const target of targets) {
+            const applicable = corp.filter((h) => matches(h.path, target));
+            assert.equal(applicable.length, 1, file + ' ' + p + ' must receive one CORP header');
+            assert.equal(applicable[0].value, 'same-site', file + ' ' + p);
+          }
+        }
+      }
+    });
+
+    it(file + ' does not set Cross-Origin-Embedder-Policy', () => {
+      const doc = parseBlueprint(read(file), file);
+      const found = [];
+      const visit = (value) => {
+        if (typeof value === 'string') {
+          if (/cross-origin-embedder-policy/i.test(value)) found.push(value);
+        } else if (Array.isArray(value)) {
+          value.forEach(visit);
+        } else if (value && typeof value === 'object') {
+          for (const [key, child] of Object.entries(value)) {
+            visit(key);
+            visit(child);
+          }
+        }
+      };
+      visit(doc);
+      assert.deepEqual(found, [], file + ' must not restrict cross-site Turnstile or Xaman resources');
+    });
+  }
+});
