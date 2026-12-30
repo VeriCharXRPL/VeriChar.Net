@@ -92,3 +92,21 @@ test('copy: the released payout unit is used once, only by the vendor overview p
   assert.equal(visible(src).filter((v) => v === '${paid.totalXrp} XRP').length, 1);
   assert.match(src, /function payoutReleasedTotal\(analytics: VendorAnalytics\)/);
 });
+
+test('entry logo stays fully visible: centered scroll content cannot start above the scroll origin', () => {
+  const kit = readFileSync(join(root, 'src', 'ui', 'kit.tsx'), 'utf8');
+  // The entry ScrollView must not center its content container. Centering a container that is
+  // shorter than its children shifts the logo above the scroll origin, where it is clipped and
+  // cannot be scrolled back into view. Centering belongs on the inner content, which grows.
+  assert.match(kit, /contentContainerStyle=\{\[e\.scroll, e\.scrollStart\]\}/);
+  assert.match(kit, /scrollStart: \{ justifyContent: 'flex-start' \}/);
+  assert.match(kit, /<View style=\{\[e\.content, e\.contentCenter\]\}>/);
+  assert.match(kit, /contentCenter: \{ flexGrow: 1, justifyContent: 'center' \}/);
+  // The hero logo keeps the 240 x 209 proportions and cannot be shrunk by the compact row.
+  assert.match(kit, /logo: \{ width: 56, height: 56 \* 209 \/ 240, maxWidth: '100%', flexShrink: 0, margin: 2 \}/);
+  assert.match(kit, /logoCompact: \{ width: 44, height: 44 \* 209 \/ 240, maxWidth: '100%', flexShrink: 0, margin: 2 \}/);
+  assert.match(kit, /logoImage: \{ width: 56, height: 56 \* 209 \/ 240 \}/);
+  assert.match(kit, /logoImageCompact: \{ width: 44, height: 44 \* 209 \/ 240 \}/);
+  assert.match(kit, /resizeMode="contain"/);
+  assert.match(kit, /brandCompact: \{ flexDirection: 'row', alignItems: 'center'/);
+});
