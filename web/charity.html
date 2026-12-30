@@ -1420,7 +1420,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   function resumeXaman() {
     const params = new URLSearchParams(location.search);
     const returned = params.get('xaman');
-    const x = readXaman();
+    let x = readXaman();
     if (returned) {
       params.delete('xaman');
       const rest = params.toString();
