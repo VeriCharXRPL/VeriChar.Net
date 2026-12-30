@@ -278,9 +278,10 @@ export function SettingsScreen({
   });
   const setupPasskey = () => run(async () => {
     if (!draftVault) return;
-    const out = await addAccountPasskey(api, { record: draftVault.record, vaultVersion: 1, dek: draftVault.dek, payload: draftVault.payload, accountId }, { deferSave: true });
+    const out = await addWithStepUp(() => addAccountPasskey(api, { record: draftVault.record, vaultVersion: 1, dek: draftVault.dek, payload: draftVault.payload, accountId }, { deferSave: true }));
+    if ('stepUpFailed' in out) return showStepUpFailure(out);
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
-    if (!out.vaultSlot || !out.record) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
+    if (!out.oneTap || !out.vaultSlot || !out.record) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
     setDraftVault({ ...draftVault, record: out.record });
     setMsg({ kind: 'ok', text: 'Passkey added. Now create your Vault Recovery Kit.' });
   });
@@ -391,9 +392,10 @@ export function SettingsScreen({
     const dek = openVaultDek(); const payload = openVaultPayload();
     const v = await fetchVaultOrNone();
     if (!v || !dek || !payload) return setMsg({ kind: 'warn', text: 'Unlock your vault first.' });
-    const out = await addAccountPasskey(api, { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId }, { deferSave: true });
+    const out = await addWithStepUp(() => addAccountPasskey(api, { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId }, { deferSave: true }));
+    if ('stepUpFailed' in out) return showStepUpFailure(out);
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
-    if (!out.vaultSlot) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
+    if (!out.oneTap || !out.vaultSlot) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
     // Keep the new slot locally until migration finishes; save it together with the migration.
     if (out.record) setPendingRecord(out.record);
     setMsg({ kind: 'ok', text: 'Passkey added. Finish the update to save it.' });
@@ -481,12 +483,41 @@ export function SettingsScreen({
     });
     setMsg({ kind: 'ok', text: 'Recovery Kit created on this phone. Only the wrapped slot was uploaded; save the key offline.' });
   });
+  // Adding a passkey needs a check from the last 5 minutes. When it has expired, run the existing step-up
+  // (passkey prompt, or the passcode + 2-step fallback when this account has no passkey) and continue once.
+  const needsStepUp = (out: { ok: boolean; code?: string }) => !out.ok && (out.code === 'step_up_required' || out.code === 'passkey_step_up_required');
+  const confirmStepUp = async (): Promise<{ ok: true } | { ok: false; message: string; fallback: boolean }> => {
+    let registered = true;
+    try { registered = (await api.getSession()).passkeyRegistered; } catch { registered = true; }
+    if (!registered) return { ok: false, message: plain('step_up_required'), fallback: true };
+    try {
+      const stepped = await stepUpWithPasskey(api);
+      return stepped.ok ? { ok: true } : { ok: false, message: stepped.message, fallback: false };
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'no_passkey_registered') return { ok: false, message: plain('step_up_required'), fallback: true };
+      if (e instanceof ApiError) { const text = say(e); return { ok: false, message: text === plain(undefined) ? 'Could not confirm with your passkey.' : text, fallback: false }; }
+      return { ok: false, message: passkeyPromptFailureMessage(e), fallback: false };
+    }
+  };
+  const addWithStepUp = async <T extends { ok: boolean; code?: string }>(add: () => Promise<T>): Promise<T | { stepUpFailed: string; fallback: boolean }> => {
+    let out = await add();
+    if (!needsStepUp(out)) return out;
+    const stepped = await confirmStepUp();
+    if (!stepped.ok) return { stepUpFailed: stepped.message, fallback: stepped.fallback };
+    out = await add();
+    return out;
+  };
+  const showStepUpFailure = (r: { stepUpFailed: string; fallback: boolean }) => {
+    if (r.fallback) { setUnlocked(false); setFallback(true); setLockMsg(r.stepUpFailed); return; }
+    setMsg({ kind: 'warn', text: r.stepUpFailed });
+  };
   const addPasskey = () => run(async () => {
     const v = await fetchVaultOrNone();
     const dek = openVaultDek(); const payload = openVaultPayload();
     if (v && (!dek || !payload)) { setPanel('vault'); return setMsg({ kind: 'warn', text: 'Unlock your vault first, then add a passkey so it can open your vault.' }); }
     const legacyVault = Boolean(v && Vault.hasPasscodeSlot(v.vault));
-    const out = await addAccountPasskey(api, v && dek && payload ? { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId } : null, { deferSave: legacyVault });
+    const out = await addWithStepUp(() => addAccountPasskey(api, v && dek && payload ? { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId } : null, { deferSave: legacyVault }));
+    if ('stepUpFailed' in out) return showStepUpFailure(out);
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
     if (legacyVault && out.record && !out.alreadyPresent) setPendingRecord(out.record);
     try { await refresh(); } catch (e) {

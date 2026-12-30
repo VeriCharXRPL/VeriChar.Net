@@ -328,7 +328,7 @@ export async function passkeyStepUpAndUnlockVault(
 
 export type PasskeyAdded =
   | { ok: true; vaultSlot: boolean; oneTap: boolean; record?: import('../crypto/shared/keyVault.js').VaultRecord; prfMissing?: boolean; alreadyPresent?: boolean }
-  | { ok: false; message: string };
+  | { ok: false; message: string; code?: string };
 
 /**
  * "Add a passkey", like the website: register with the PRF extension and, when the vault is open, add a
@@ -343,7 +343,7 @@ export async function addAccountPasskey(
   try {
     return await addAccountPasskeyInner(api, vault, opts);
   } catch (e) {
-    if (e instanceof ApiError) return { ok: false, message: plain(e.code) === 'Something went wrong. Nothing was sent. Try again.' ? 'Could not add a passkey. Try again.' : plain(e.code) };
+    if (e instanceof ApiError) return { ok: false, code: e.code, message: plain(e.code) === 'Something went wrong. Nothing was sent. Try again.' ? 'Could not add a passkey. Try again.' : plain(e.code) };
     return { ok: false, message: 'Could not add a passkey. Try again.' };
   }
 }
@@ -439,9 +439,10 @@ async function addAccountPasskeyInner(
     await api.passkeyRegisterVerify(options.challengeId, credentialForServer(created, 'create'));
     oneTap = true;
   } catch (e) { oneTap = false; verifyErr = e; }
-  if (!oneTap && !vaultSlot) {
-    if (verifyErr instanceof ApiError && (verifyErr.code === 'step_up_required' || verifyErr.code === 'rate_limited' || verifyErr.code === 'account_session_required')) {
-      return { ok: false, message: plain(verifyErr.code) };
+  // "Passkey added" only when the server verified and stored the new passkey. A vault PRF slot alone is not that.
+  if (!oneTap) {
+    if (verifyErr instanceof ApiError && (verifyErr.code === 'step_up_required' || verifyErr.code === 'passkey_step_up_required' || verifyErr.code === 'rate_limited' || verifyErr.code === 'account_session_required')) {
+      return { ok: false, code: verifyErr.code, message: plain(verifyErr.code) };
     }
     return { ok: false, message: 'Could not add a passkey. Try again.' };
   }
