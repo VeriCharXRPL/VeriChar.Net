@@ -30,6 +30,7 @@ function PrivateSecretBlock({ id, children }: { id: string; children: ReactNode 
 }
 
 type Panel = 'home' | 'passcode' | 'twostep' | 'link' | 'vault';
+type PasskeyAction = 'add' | 'setup' | 'migrate';
 type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; challengeId: string; sentTo: string } | null;
 
 export function SettingsScreen({
@@ -72,6 +73,12 @@ export function SettingsScreen({
   const [fallbackCode, setFallbackCode] = useState('');
   const [fallbackMethod, setFallbackMethod] = useState<'totp' | 'email' | 'sms' | 'recovery'>('totp');
   const [fallbackChallenge, setFallbackChallenge] = useState<string | undefined>();
+  // The one passkey action waiting for the passcode + 2-step fallback. Cleared before it runs, and when the person leaves.
+  const pendingAdd = useRef<{ action: PasskeyAction; accountId: string; role: string; api: ApiClient; generation: number | undefined } | null>(null);
+  const fallbackBusy = useRef(false);
+  const latestProps = useRef({ role, api });
+  latestProps.current = { role, api };
+  useEffect(() => () => { pendingAdd.current = null; }, []);
 
   const [vaultPass, setVaultPass] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
@@ -85,6 +92,7 @@ export function SettingsScreen({
     const s = await api.getSecurity();
     setSec(s);
     onIdentity?.(s);
+    return s;
   };
 
   /** Pick a 2-step method this account actually has, so the fallback does not start on an authenticator app that is not set up. */
@@ -276,10 +284,10 @@ export function SettingsScreen({
     } catch { return setMsg({ kind: 'err', text: 'Could not create the vault on this phone.' }); }
     setMsg({ kind: 'warn', text: 'Vault made on this phone. Now add a passkey, then create and confirm your Vault Recovery Kit.' });
   });
-  const setupPasskey = () => run(async () => {
+  const setupPasskey = (resumed = false) => run(async () => {
     if (!draftVault) return;
-    const out = await addWithStepUp(() => addAccountPasskey(api, { record: draftVault.record, vaultVersion: 1, dek: draftVault.dek, payload: draftVault.payload, accountId }, { deferSave: true }));
-    if ('stepUpFailed' in out) return showStepUpFailure(out);
+    const out = await addWithStepUp(() => addAccountPasskey(api, { record: draftVault.record, vaultVersion: 1, dek: draftVault.dek, payload: draftVault.payload, accountId }, { deferSave: true }), resumed === true);
+    if ('stepUpFailed' in out) return showStepUpFailure(out, 'setup');
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
     if (!out.oneTap || !out.vaultSlot || !out.record) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
     setDraftVault({ ...draftVault, record: out.record });
@@ -388,12 +396,12 @@ export function SettingsScreen({
     if (hasSlot(record, 'webauthn_prf') && hasSlot(record, 'recovery')) await finishMigration();
     else setMsg({ kind: 'warn', text: 'Unlocked. Update your vault now: it will open only with your fingerprint or passkey, or your Vault Recovery Kit.' });
   };
-  const migratePasskey = () => run(async () => {
+  const migratePasskey = (resumed = false) => run(async () => {
     const dek = openVaultDek(); const payload = openVaultPayload();
     const v = await fetchVaultOrNone();
     if (!v || !dek || !payload) return setMsg({ kind: 'warn', text: 'Unlock your vault first.' });
-    const out = await addWithStepUp(() => addAccountPasskey(api, { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId }, { deferSave: true }));
-    if ('stepUpFailed' in out) return showStepUpFailure(out);
+    const out = await addWithStepUp(() => addAccountPasskey(api, { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId }, { deferSave: true }), resumed === true);
+    if ('stepUpFailed' in out) return showStepUpFailure(out, 'migrate');
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
     if (!out.oneTap || !out.vaultSlot) return setMsg({ kind: 'err', text: PRF_UNSUPPORTED });
     // Keep the new slot locally until migration finishes; save it together with the migration.
@@ -499,25 +507,30 @@ export function SettingsScreen({
       return { ok: false, message: passkeyPromptFailureMessage(e), fallback: false };
     }
   };
-  const addWithStepUp = async <T extends { ok: boolean; code?: string }>(add: () => Promise<T>): Promise<T | { stepUpFailed: string; fallback: boolean }> => {
+  const addWithStepUp = async <T extends { ok: boolean; code?: string }>(add: () => Promise<T>, resumed = false): Promise<T | { stepUpFailed: string; fallback: boolean }> => {
     let out = await add();
     if (!needsStepUp(out)) return out;
+    // A continuation after the passcode + 2-step check tries once and stops with the existing message.
+    if (resumed) return { stepUpFailed: plain(out.code) === plain(undefined) ? plain('step_up_required') : plain(out.code), fallback: false };
     const stepped = await confirmStepUp();
     if (!stepped.ok) return { stepUpFailed: stepped.message, fallback: stepped.fallback };
     out = await add();
     return out;
   };
-  const showStepUpFailure = (r: { stepUpFailed: string; fallback: boolean }) => {
-    if (r.fallback) { setUnlocked(false); setFallback(true); setLockMsg(r.stepUpFailed); return; }
+  const showStepUpFailure = (r: { stepUpFailed: string; fallback: boolean }, action: PasskeyAction) => {
+    if (r.fallback) {
+      pendingAdd.current = { action, accountId, role, api, generation: sessions.accountGeneration?.() };
+      setUnlocked(false); setFallback(true); setLockMsg(r.stepUpFailed); return;
+    }
     setMsg({ kind: 'warn', text: r.stepUpFailed });
   };
-  const addPasskey = () => run(async () => {
+  const addPasskey = (resumed = false) => run(async () => {
     const v = await fetchVaultOrNone();
     const dek = openVaultDek(); const payload = openVaultPayload();
     if (v && (!dek || !payload)) { setPanel('vault'); return setMsg({ kind: 'warn', text: 'Unlock your vault first, then add a passkey so it can open your vault.' }); }
     const legacyVault = Boolean(v && Vault.hasPasscodeSlot(v.vault));
-    const out = await addWithStepUp(() => addAccountPasskey(api, v && dek && payload ? { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId } : null, { deferSave: legacyVault }));
-    if ('stepUpFailed' in out) return showStepUpFailure(out);
+    const out = await addWithStepUp(() => addAccountPasskey(api, v && dek && payload ? { record: pendingRecord ?? v.vault, vaultVersion: v.vaultVersion, dek, payload, accountId } : null, { deferSave: legacyVault }), resumed === true);
+    if ('stepUpFailed' in out) return showStepUpFailure(out, 'add');
     if (!out.ok) return setMsg({ kind: 'warn', text: out.message });
     if (legacyVault && out.record && !out.alreadyPresent) setPendingRecord(out.record);
     try { await refresh(); } catch (e) {
@@ -529,15 +542,82 @@ export function SettingsScreen({
     setMsg({ kind: 'ok', text: out.vaultSlot ? 'Passkey added. It can open your vault on every device where the passkey syncs.' : 'Passkey added.' });
   });
 
+  type PendingAdd = NonNullable<typeof pendingAdd.current>;
+  const sameAccount = (pending: PendingAdd, current?: SecuritySnapshot) =>
+    pendingAdd.current === pending && Boolean(sessions.account()) &&
+    latestProps.current.role === pending.role && latestProps.current.api === pending.api &&
+    sessions.accountGeneration?.() === pending.generation &&
+    (!current || current.account?.id === pending.accountId);
+
+  const resumePendingAdd = async (pending: PendingAdd | null, current?: SecuritySnapshot) => {
+    if (!pending || pendingAdd.current !== pending) return;
+    const ok = sameAccount(pending, current);
+    pendingAdd.current = null;
+    if (!ok) return;
+    if (pending.action === 'setup') await setupPasskey(true);
+    else if (pending.action === 'migrate') await migratePasskey(true);
+    else await addPasskey(true);
+  };
+
+  const completeFallback = async () => {
+    if (fallbackBusy.current) return;
+    fallbackBusy.current = true;
+    const pending = pendingAdd.current;
+    try {
+      if (!fallbackPass || !fallbackCode) { setLockMsg('Enter your passcode and a 2-step code.'); return; }
+      const kdf = await api.getKdf();
+      const authVerifier = await deriveAuthVerifier(fallbackPass, kdf.kdf);
+      await api.verifyPasscode(authVerifier);
+      await api.verifySecondFactor(fallbackMethod, fallbackCode.trim(), fallbackChallenge);
+      setFallbackPass(''); setFallbackCode('');
+      setUnlocked(true);
+      let current: SecuritySnapshot;
+      try {
+        current = await refresh();
+      } catch (e) {
+        const transient = !(e instanceof ApiError) || e.status >= 500;
+        if (!pending || !transient) {
+          if (pending && pendingAdd.current === pending) {
+            pendingAdd.current = null;
+            setMsg({ kind: 'err', text: say(e) });
+          }
+          throw e;
+        }
+        // The step-up itself succeeded. Retry the read once; the add below still checks with the server.
+        try {
+          current = await refresh();
+        } catch (again) {
+          if (sec && (!(again instanceof ApiError) || again.status >= 500)) {
+            // Keep the account already shown; the server still checks the step-up when the passkey is added.
+            current = sec;
+          } else {
+            if (pendingAdd.current === pending) {
+              pendingAdd.current = null;
+              setMsg({ kind: 'err', text: say(again) });
+            }
+            throw again;
+          }
+        }
+      }
+      setLockMsg(null);
+      await resumePendingAdd(pending, current);
+    } catch (e) {
+      setLockMsg(say(e));
+      throw e;
+    } finally {
+      fallbackBusy.current = false;
+    }
+  };
+
   const summary = sec ? securitySummary(sec, role) : null;
-  const backToHome = () => { setPanel('home'); setMsg(null); setEnroll(null); setCodes(null); setCode(''); };
+  const backToHome = () => { pendingAdd.current = null; setPanel('home'); setMsg(null); setEnroll(null); setCodes(null); setCode(''); };
 
   return (
     <Workspace
       plain
       subtitle="Account & security"
       onMenu={onMenu}
-      footer={<Button label={panel === 'home' ? 'Back' : 'Back to Account & Security'} kind="ghost" onPress={panel === 'home' ? onBack : backToHome} />}
+      footer={<Button label={panel === 'home' ? 'Back' : 'Back to Account & Security'} kind="ghost" onPress={() => { pendingAdd.current = null; if (panel === 'home') onBack(); else backToHome(); }} />}
     >
       <Title>Account & Security</Title>
       {!acct ? <Body>Sign in to manage your account.</Body> : null}
@@ -558,16 +638,7 @@ export function SettingsScreen({
                 ))}
               </Row>
               {fallbackMethod === 'email' || fallbackMethod === 'sms' ? <Button label="Send me a code" kind="ghost" onPress={() => { void (async () => { try { const sent = await api.sendSecondFactor(fallbackMethod); setFallbackChallenge(sent.challengeId); setLockMsg('Code sent.'); } catch (e) { setLockMsg(say(e)); } })(); }} /> : null}
-              <Button label="Continue with passcode and 2-step code" onPress={() => { void (async () => { try {
-                if (!fallbackPass || !fallbackCode) { setLockMsg('Enter your passcode and a 2-step code.'); return; }
-                const kdf = await api.getKdf();
-                const authVerifier = await deriveAuthVerifier(fallbackPass, kdf.kdf);
-                await api.verifyPasscode(authVerifier);
-                await api.verifySecondFactor(fallbackMethod, fallbackCode.trim(), fallbackChallenge);
-                setFallbackPass(''); setFallbackCode('');
-                setUnlocked(true);
-                await refresh();
-              } catch (e) { setLockMsg(say(e)); } })(); }} />
+              <Button label="Continue with passcode and 2-step code" onPress={() => { void completeFallback().catch(() => {}); }} />
               <Body muted>A passcode alone is not enough.</Body>
             </>
           ) : null}
