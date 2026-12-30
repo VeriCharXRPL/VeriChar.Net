@@ -1435,7 +1435,13 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if ($('#xamanWait').hidden || !xamanPollTimer) showXamanWait(x);
     // Automatic polls retry quietly unless the user has already asked to check.
     if (!auto || xamanTransientMessage) {
-      showMsg($('#xamanMsg'), 'err', errorText(r.body, r.status));
+      const code = r.body && r.body.error;
+      const existing = typeof code === 'string' && Object.prototype.hasOwnProperty.call(ERRORS, code) ? ERRORS[code] : null;
+      const message = existing
+        || (r.status === 429 ? ERRORS.rate_limited
+          : r.status === 0 || r.status === 408 || code === 'timeout' || code === 'request_timeout' ? errorText(null, 0)
+            : ERRORS.xaman_unavailable);
+      showMsg($('#xamanMsg'), 'err', message);
       xamanTransientMessage = true;
     }
     return undefined;

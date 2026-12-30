@@ -109,6 +109,10 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
           : status === 403 ? { error: 'csrf_check_failed' }
           : status === 408 ? { error: 'request_timeout' }
           : status === 429 ? { error: 'rate_limited' } : { error: 'not_found' };
+      if (status && typeof status === 'object') {
+        body = status.body;
+        status = status.status;
+      }
     } else if (p === '/v1/charity/xaman/start') {
       status = 201;
       body = {
@@ -143,7 +147,7 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
     API,
     Date: FakeDate,
     esc: (v) => String(v),
-    ERRORS: Object.fromEntries(['xaman_expired', 'xaman_request_not_found', 'csrf_check_failed', 'rate_limited']
+    ERRORS: Object.fromEntries(['xaman_expired', 'xaman_request_not_found', 'csrf_check_failed', 'rate_limited', 'xaman_unavailable', 'xaman_busy']
       .map((key) => [key, new RegExp("^\\s*" + key + ": '([^']+)'", 'm').exec(source)])
       .filter(([, match]) => match)
       .map(([key, match]) => [key, match[1]])),
@@ -708,6 +712,80 @@ describe('Charity Portal executes the Xaman return flow', () => {
       await p.advance(8000);
       assert.equal(p.finalizes().length, 5);
       assert.equal(p.sessions.length, 1);
+    });
+  });
+
+  for (const sameTab of [false, true]) {
+    it('manual continue during temporary failures shows existing messages and keeps waiting (' + (sameTab ? 'same tab' : 'new tab') + ')', async (t) => {
+      const unavailable = 'Xaman sign-in is not available right now. Please try again in a minute, or use the advanced option.';
+      const unreachable = 'Could not reach the VeriChar API.';
+      const limited = 'Too many requests. Please wait a minute and try again.';
+      const cases = [
+        [503, { error: 'unavailable' }, unavailable],
+        [503, { error: 'charity_portal_unavailable' }, unavailable],
+        [503, { error: 'application_service_unavailable' }, unavailable],
+        [503, { error: 'wallet_proof_unavailable' }, unavailable],
+        [503, { error: 'xaman_unavailable' }, unavailable],
+        [503, null, unavailable],
+        [500, { error: 'internal_error' }, unavailable],
+        [502, null, unavailable],
+        [408, { error: 'timeout' }, unreachable],
+        [408, { error: 'request_timeout' }, unreachable],
+        [408, null, unreachable],
+        [408, {}, unreachable],
+        [504, { error: 'timeout' }, unreachable],
+        [429, { error: 'rate_limited' }, limited],
+        [429, null, limited],
+        [429, {}, limited],
+        [429, { error: 'too_many_requests' }, limited],
+        [429, { error: 'xaman_busy' }, 'Many people are signing in right now. Please wait a minute and try again.'],
+        [0, null, unreachable],
+      ];
+      const responses = [202];
+      const opts = sameTab ? { returned: null, stored: pending(), responses } : { responses };
+      await run(t, opts, async (p) => {
+        const saved = p.sessionStorage.getItem(XAMAN_KEY);
+        for (const [status, body, expected] of cases) {
+          responses[0] = status === 0 ? 0 : { status, body };
+          const before = p.finalizes().length;
+          await p.click('#xamanCheck');
+          assert.equal(p.finalizes().length, before + 1);
+          waitingStored(p);
+          assert.equal(p.sessionStorage.getItem(XAMAN_KEY), saved);
+          assert.equal(p.$('#xamanMsg').innerHTML, '<div class="msg err">' + expected + '</div>');
+          assert.doesNotMatch(p.$('#xamanMsg').innerHTML, /Request failed/);
+          assert.equal(p.intervals.size, 2);
+          await p.advance(4000);
+          assert.equal(p.finalizes().length, before + 2);
+          waitingStored(p);
+          assert.equal(p.$('#xamanMsg').innerHTML, '<div class="msg err">' + expected + '</div>');
+        }
+        responses[0] = 201;
+        await p.click('#xamanCheck');
+        assert.equal(p.sessions.length, 1);
+        assert.equal(p.$('#dashView').hidden, false);
+        assert.match(p.$('#xamanMsg').innerHTML, /Signed in\./);
+        assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+        assert.equal(p.intervals.size, 0);
+      });
+    });
+  }
+
+  it('manual continue shows an existing message when the shared session check is temporarily unavailable', async (t) => {
+    const responses = [202];
+    const browserSession = { status: 503 };
+    await run(t, { responses, browserSession }, async (p) => {
+      const saved = p.sessionStorage.getItem(XAMAN_KEY);
+      responses[0] = { status: 409, body: { error: 'xaman_request_used' } };
+      await p.click('#xamanCheck');
+      waitingStored(p);
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), saved);
+      assert.equal(p.$('#xamanMsg').innerHTML, '<div class="msg err">Xaman sign-in is not available right now. Please try again in a minute, or use the advanced option.</div>');
+      browserSession.status = 200;
+      await p.advance(4000);
+      assert.equal(p.sessions.length, 1);
+      assert.equal(p.$('#dashView').hidden, false);
+      assert.equal(p.intervals.size, 0);
     });
   });
 
