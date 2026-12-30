@@ -3,6 +3,8 @@
  * it never extends a server session, never stores a passcode or biometric data, and never replaces
  * the server's fresh step-up for proofs, releases, or linking.
  */
+import { credentialPromptActive, credentialPromptOpen, credentialPromptRemainingMs, subscribeCredentialPrompt } from './credentialOperation.ts';
+
 export interface UnlockOptions {
   promptMessage: string;
   cancelLabel: string;
@@ -42,6 +44,33 @@ export const UNLOCK_OPTIONS: UnlockOptions = Object.freeze({
   disableDeviceFallback: false,
 });
 
+/**
+ * Resolves once no native passkey prompt is open. Polls, because a prompt can close without a listener.
+ * Never waits past the prompt's time cap, so a native call that never settles cannot hold unlock forever.
+ */
+function waitForCredentialPromptClose(): Promise<void> {
+  return new Promise((resolve) => {
+    if (!credentialPromptOpen()) { resolve(); return; }
+    let done = false;
+    let off: () => void = () => {};
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let cap: ReturnType<typeof setTimeout> | null = null;
+    const finish = (force = false) => {
+      if (done || (!force && credentialPromptOpen())) return;
+      done = true;
+      off();
+      if (poll) clearInterval(poll);
+      if (cap) clearTimeout(cap);
+      resolve();
+    };
+    off = subscribeCredentialPrompt(() => finish());
+    poll = typeof setInterval === 'function' ? setInterval(() => finish(), 250) : null;
+    // Stop waiting when the open prompt reaches its cap; unlock then continues to the normal biometric prompt.
+    if (typeof setTimeout === 'function') cap = setTimeout(() => finish(true), credentialPromptRemainingMs() + 10);
+    (cap as unknown as { unref?: () => void } | null)?.unref?.();
+  });
+}
+
 export function createAppLock(deps: LockDeps) {
   let state: LockState = { phase: 'starting', authenticating: false, signingOut: false, foreground: true, message: null };
   const listeners = new Set<() => void>();
@@ -50,6 +79,8 @@ export function createAppLock(deps: LockDeps) {
   let backgroundAt: number | null = null;
   let pendingUnlock: { generation: number; session: string; sessionGeneration: number | null } | null = null;
   let enteredWorkspaceSession = false;
+  // Set when the app went to the background while a passkey prompt was open (Google's sheet pauses the app).
+  let heldForPrompt = false;
 
   const set = (patch: Partial<LockState>) => {
     state = { ...state, ...patch };
@@ -100,6 +131,16 @@ export function createAppLock(deps: LockDeps) {
   const unlock = (): Promise<boolean> => {
     if (inFlight) return inFlight;
     if (state.phase !== 'locked' || state.signingOut || !state.foreground) return Promise.resolve(false);
+    // Never open the fingerprint prompt while a passkey sheet is open: one cancels the other.
+    // Wait for the sheet to close, then continue this same unlock, so the lock screen is never left stuck.
+    if (credentialPromptOpen()) {
+      const waiting: Promise<boolean> = waitForCredentialPromptClose().then(() => {
+        if (inFlight === waiting) inFlight = null;
+        return unlock();
+      });
+      inFlight = waiting;
+      return waiting;
+    }
     const session = deps.currentSession();
     if (!session) return expire().then(() => false);
     const g = generation;
@@ -157,10 +198,29 @@ export function createAppLock(deps: LockDeps) {
       generation += 1; pendingUnlock = null; backgroundAt = null;
       set({ phase: 'signedOut', signingOut: false, message: null });
     },
+    /** Apply a lock that was held back because a passkey prompt was open, once the prompt and its grace are over. */
+    settlePromptHold() {
+      if (!heldForPrompt || credentialPromptActive(now())) return;
+      heldForPrompt = false;
+      if (state.foreground) return; // back in the app: the return already decided
+      if (state.phase === 'unlocked') {
+        generation += 1;
+        pendingUnlock = null;
+        set({ phase: 'locked', message: null });
+      }
+    },
+    /** True when the last background was the passkey sheet, so the vault must not treat it as leaving. */
+    heldForCredentialPrompt(): boolean { return heldForPrompt || credentialPromptActive(now()); },
     /** Returns how long the app was away when it becomes active again, else null. */
     appState(next: string): number | null {
       if (next === 'background') {
         if (backgroundAt === null) backgroundAt = now();
+        if (credentialPromptActive(now())) {
+          heldForPrompt = true;
+          set({ foreground: false });
+          return null;
+        }
+        heldForPrompt = false;
         const protectedSession = state.phase === 'unlocked' || state.phase === 'locked';
         if (state.phase === 'unlocked') {
           generation += 1;
@@ -177,6 +237,19 @@ export function createAppLock(deps: LockDeps) {
       const away = backgroundAt === null ? null : Math.max(0, now() - backgroundAt);
       backgroundAt = null;
       if (!state.foreground) set({ foreground: true });
+      if (heldForPrompt) {
+        // Returned from the passkey sheet: the app was never locked for it.
+        heldForPrompt = false;
+        // Still open, or back within the grace after it closed: not time away.
+        if (credentialPromptActive(now())) return 0;
+        // Back after the grace, and the grace timer may not have run while the app was away: lock now.
+        if (state.phase === 'unlocked') {
+          generation += 1;
+          pendingUnlock = null;
+          set({ phase: 'locked', message: null });
+        }
+        return away;
+      }
       const pending = pendingUnlock;
       if (pending) {
         pendingUnlock = null;

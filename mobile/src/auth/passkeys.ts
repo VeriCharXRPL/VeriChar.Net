@@ -9,6 +9,7 @@ import { create as nativeCreate, get as nativeGet, isSupported } from 'react-nat
 import { ApiError, type ApiClient, type SecurityStatus } from '../api/client.ts';
 import { plain } from '../ui/copy.ts';
 import Vault from '../crypto/shared/keyVault.js';
+import { duringCredentialPrompt } from './credentialOperation.ts';
 
 type Json = Record<string, unknown>;
 
@@ -70,7 +71,7 @@ function previewPasskeyDetail(e: unknown): string {
 
 async function trackPrompt<T>(call: () => Promise<T>): Promise<T> {
   try {
-    return await call();
+    return await duringCredentialPrompt(call);
   } catch (e) {
     const detail = previewPasskeyDetail(e);
     if (detail) {
@@ -424,7 +425,7 @@ async function addAccountPasskeyInner(
     if (err.code === 'ERR_USER_CANCELLED' || err.code === 'UserCancelled') return true;
     if (err.name === 'NotAllowedError' || err.name === 'AbortError' || err.name === 'UserCancelledException') return true;
     // Android: react-native-passkeys rejects with the code "Passkey Create" and puts its reason in the message.
-    if (err.code === 'Passkey Create' && typeof err.message === 'string') {
+    if ((err.code === 'Passkey Create' || err.code === 'Passkey Get') && typeof err.message === 'string') {
       return err.message === 'UserCancelled' || /^DomError: (?:NotAllowedError|AbortError|NotAllowed|Abort) - /.test(err.message);
     }
     return false;
@@ -452,6 +453,74 @@ async function addAccountPasskeyInner(
     },
     excludeCredentials: pk.excludeCredentials,
   };
+  const existingIds = Array.isArray(pk.excludeCredentials)
+    ? pk.excludeCredentials.map((c) => c.id).filter((id) => typeof id === 'string' && id.length > 0)
+    : [];
+  const isNoCredentialErr = (e: unknown): boolean => {
+    if (!e || typeof e !== 'object') return false;
+    const err = e as { message?: unknown };
+    return typeof err.message === 'string' && (err.message === 'NoCredentials' || /^DomError: NotFound(?:Error)? - /.test(err.message));
+  };
+  /**
+   * One passkey serves both roles. When this account already has a server passkey and the vault is open,
+   * reuse that passkey: one get() with the PRF extension derives the vault slot for it. Google Password
+   * Manager keeps one passkey per account on verichar.net, so a second create() collides with it.
+   * Returns null when none of the existing passkeys is on this phone, so a new one can be created.
+   */
+  const reuseExistingPasskey = async (ids: string[] | null): Promise<PasskeyAdded | null> => {
+    if (!vault) return null;
+    const evalByCredential: Record<string, { first: string }> = {};
+    for (const id of ids ?? []) evalByCredential[id] = { first: prfSalt };
+    let got: Json | null;
+    try {
+      got = (await get({
+        challenge: pk.challenge,
+        rpId: pk.rp?.id || PASSKEY_RP_ID,
+        timeout: pk.timeout,
+        userVerification: 'required',
+        ...(ids ? { allowCredentials: ids.map((id) => ({ type: 'public-key' as const, id })) } : {}),
+        extensions: ids ? { prf: { evalByCredential } } : { prf: { eval: { first: prfSalt } } },
+      })) as unknown as Json | null;
+    } catch (e) {
+      if (ids && isNoCredentialErr(e)) return null;
+      if (ids && !isCancelledErr(e)) {
+        // The existing passkey could not be used here. Let the caller confirm it with the server, as before.
+        return {
+          ok: false,
+          alreadyRegistered: true,
+          message: 'Could not add a passkey. Try again.',
+          credentialIds: ids,
+          ...(vault ? { record: vault.record } : {}),
+        };
+      }
+      const message = isCancelledErr(e) || (e && typeof e === 'object' && (e as { message?: unknown }).message === 'UserCancelled')
+        ? 'The passkey prompt was cancelled.' : 'Could not add a passkey. Try again.';
+      return { ok: false, message: message + promptDiagnostic(e) };
+    }
+    if (!got) return { ok: false, message: 'The passkey prompt was cancelled.' };
+    const credentialId = typeof got.rawId === 'string' ? got.rawId : String(got.id ?? '');
+    if (ids && !ids.includes(credentialId)) return { ok: false, message: 'Could not add a passkey. Try again.' };
+    if (!ids) {
+      // Discoverable lookup: only a passkey of this same account may be reused.
+      const handle = (got.response as Json | undefined)?.userHandle;
+      if (typeof handle !== 'string' || !handle || handle !== pk.user?.id) return { ok: false, message: 'Could not add a passkey. Try again.' };
+    }
+    if (!userVerified(got)) return { ok: false, message: 'Could not add a passkey. Try again.' };
+    let prfOutput: Uint8Array | null = null;
+    try { prfOutput = prfResultOf(got); } catch { prfOutput = null; }
+    if (!prfOutput) return { ok: true, vaultSlot: false, oneTap: true, prfMissing: true };
+    try {
+      const nextRecord = await Vault.addPrfSlot(vault.record, { dek: vault.dek, payload: vault.payload, prfOutput, credentialId, prfSalt, rpId: PASSKEY_RP_ID, accountId: vault.accountId });
+      if (!opts.deferSave) await api.saveVault(nextRecord, vault.vaultVersion);
+      return { ok: true, vaultSlot: true, oneTap: true, record: nextRecord, prfMissing: false };
+    } catch {
+      return { ok: true, vaultSlot: false, oneTap: true, prfMissing: true };
+    } finally { Vault.wipe(prfOutput); }
+  };
+  if (vault && existingIds.length > 0) {
+    const reused = await reuseExistingPasskey(existingIds);
+    if (reused) return reused;
+  }
   // One passkey prompt per tap. A failed prompt is never retried automatically.
   let created: Json | null;
   try {

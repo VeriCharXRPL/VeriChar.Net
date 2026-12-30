@@ -12,6 +12,16 @@ import * as xamanRecords from '../src/auth/xamanRecords.ts';
 import type { Outcome, PendingRequest } from '../src/auth/xamanSession.ts';
 import { UUID_A, UUID_B } from './helpers.ts';
 
+// The passkey module and the app lock import the shared prompt tracker; load the real one in the sandbox.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function loadCredentialOperation(): any {
+  const m = { exports: {} as any };
+  const code = ts.transpileModule(readFileSync(new URL('../src/auth/credentialOperation.ts', import.meta.url).pathname, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(code, { module: m, exports: m.exports, process, setTimeout, clearTimeout, Date });
+  return m.exports;
+}
+
+
 const mobile = join(import.meta.dirname, '..');
 const require = createRequire(import.meta.url);
 // The component harness executes TSX with mocked React and collects rendered elements.
@@ -27,7 +37,7 @@ function loadTsx(file: string, mocks: Record<string, Any>): Any {
   const module = { exports: {} as Any };
   const context = { module, exports: module.exports, console, setTimeout, clearTimeout, Date, crypto, btoa, atob, Uint8Array, Error, Promise,
     require: (name: string) => {
-      if (name in mocks) return mocks[name];
+      if (name === './credentialOperation.ts') return loadCredentialOperation(); if (name in mocks) return mocks[name];
       throw new Error('Unexpected import: ' + name);
     } };
   vm.runInNewContext(js, context, { filename: file });
