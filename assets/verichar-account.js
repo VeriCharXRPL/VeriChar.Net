@@ -161,9 +161,22 @@
     for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
     return out;
   }
+  let gateSetup = null; // existing passcode setup form, moved into the gate while it is needed
+  let gateSetupInfo = null;
+  function restoreGateSetup() {
+    if (!gateSetup) return;
+    const saved = gateSetup;
+    gateSetup = null;
+    for (const item of saved.slice().reverse()) {
+      if (item.next && item.next.parentNode === item.parent) item.parent.insertBefore(item.el, item.next);
+      else item.parent.appendChild(item.el);
+    }
+    show('#accountFallback', true);
+  }
   function render() {
     show('#signinCard', !status);
     const needsPasskey = Boolean(status) && passkeyCount() > 0 && !accountPasskeyOk;
+    if (!needsPasskey) restoreGateSetup();
     show('#accountPasskeyGate', needsPasskey);
     show('#securityCards', Boolean(status) && !needsPasskey);
     if (!status) return;
@@ -465,20 +478,52 @@
   $('#logout').addEventListener('click', async () => { await api('/v1/account/session/logout', { method: 'POST', body: {} }); forgetXaman(); lockVault(); saveSession(null); status = null; render(); });
 
   // ---------- passcode ----------
+  let passSetBusy = false;
   $('#passSetBtn').addEventListener('click', async () => {
+    const inGate = Boolean(gateSetup);
+    if (inGate && passSetBusy) return undefined;
     const p1 = $('#pass1').value; const p2 = $('#pass2').value;
     if (p1 !== p2) return say('#passMsg', 'err', 'The two passcodes do not match.');
-    try { Vault.checkPasscode(p1); } catch (e) { return say('#passMsg', 'err', ERRORS[e.message] || e.message); }
+    try { Vault.checkPasscode(p1); } catch (e) { return say('#passMsg', 'err', ERRORS[e.message] || (inGate ? ERRORS.passcode_too_short : e.message)); }
     say('#passMsg', 'warn', 'Deriving keys on this device…');
-    const kdf = Vault.newKdf();
-    const { authVerifier } = await Vault.deriveSecrets(p1, kdf);
-    $('#pass1').value = ''; $('#pass2').value = '';
-    const r = await api('/v1/account/passcode', { method: 'POST', body: { authVerifier, kdf } });
-    if (!r.ok) return say('#passMsg', 'err', errText(r.body, r.status));
-    pendingPasscode = p1; // kept in memory only until the vault is created in this visit
-    setTimeout(() => { pendingPasscode = null; }, 10 * 60_000);
-    say('#passMsg', 'ok', 'Passcode set. Now turn on 2-step verification.');
-    return refresh();
+    if (inGate) passSetBusy = true;
+    try {
+      const kdf = Vault.newKdf();
+      const { authVerifier } = await Vault.deriveSecrets(p1, kdf);
+      if (!inGate) { $('#pass1').value = ''; $('#pass2').value = ''; }
+      const r = await api('/v1/account/passcode', { method: 'POST', body: { authVerifier, kdf } });
+      if (inGate) {
+        if (r.ok) {
+          $('#pass1').value = ''; $('#pass2').value = '';
+          pendingPasscode = p1;
+          setTimeout(() => { pendingPasscode = null; }, 10 * 60_000);
+          say('#passMsg', '', '');
+          return continueAfterGatePasscode(p1);
+        }
+        if (r.status === 401) return gateFailure(r, '#passMsg');
+        // The request may have saved the passcode, or another device may have set one.
+        const info = await gateRead('/v1/account/session');
+        if (info.ok && info.body && info.body.passcode && info.body.passcode.set) {
+          gateSetupInfo = info.body;
+          const again = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
+          $('#pass1').value = ''; $('#pass2').value = '';
+          say('#passMsg', '', '');
+          return continueAfterGatePasscode(again.ok ? p1 : '');
+        }
+        if (info.status === 401) return gateFailure(info, '#passMsg');
+        return gateFailure(r, '#passMsg');
+      }
+      if (!r.ok) return say('#passMsg', 'err', errText(r.body, r.status));
+      pendingPasscode = p1; // kept in memory only until the vault is created in this visit
+      setTimeout(() => { pendingPasscode = null; }, 10 * 60_000);
+      say('#passMsg', 'ok', 'Passcode set. Now turn on 2-step verification.');
+      return refresh();
+    } catch (e) {
+      if (!inGate) throw e;
+      return say('#passMsg', 'err', 'The security check is unavailable right now. Please try again in a minute.');
+    } finally {
+      if (inGate) passSetBusy = false;
+    }
   });
   let pendingPasscode = null;
   $('#passUnlockBtn').addEventListener('click', async () => {
@@ -1309,65 +1354,421 @@
     } finally { resuming = false; }
   }
 
+  const gateCode = (r) => (r && r.body && typeof r.body.error === 'string' ? r.body.error : '');
+  const GATE_ERRORS = {
+    passkey_verification_failed: 'Could not confirm with your passkey.',
+    webauthn_challenge_invalid: 'Could not confirm with your passkey.',
+    passkey_not_found: 'Could not confirm with your passkey.',
+    webauthn_unavailable: 'Could not confirm with your passkey.',
+    code_already_used: ERRORS.replayed_code,
+    code_not_found: ERRORS.code_expired,
+    method_not_enrolled: 'Open your authenticator app, or use a recovery code.',
+    second_factor_not_enrolled: ERRORS.second_factor_required,
+  };
+  const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  function gateErrorText(r, fallback) {
+    const code = gateCode(r);
+    if (r && r.status === 401) return ERRORS.account_session_required;
+    if (own(GATE_ERRORS, code)) return GATE_ERRORS[code];
+    if (own(ERRORS, code)) return ERRORS[code];
+    if (r && r.status === 429) return ERRORS.rate_limited;
+    if (fallback) return fallback;
+    if (r && r.status === 0) return 'Could not reach the VeriChar API.';
+    return 'The security check is unavailable right now. Please try again in a minute.';
+  }
+  function gateFailure(r, msg = '#accountPasskeyMsg', fallback) {
+    if (r && r.status === 401) return say('#signinMsg', 'err', ERRORS.account_session_required);
+    return say(msg, 'err', gateErrorText(r, fallback));
+  }
+  function gateTransient(r) {
+    return Boolean(r && !r.ok && (r.status === 0 || r.status === 408 || r.status >= 500) && !['webauthn_unavailable', 'email_send_failed', 'sms_send_failed'].includes(gateCode(r)));
+  }
+  async function gateRead(path, options) {
+    let r = await api(path, options);
+    for (let i = 0; i < 2 && gateTransient(r); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 400 * (i + 1)));
+      r = await api(path, options);
+    }
+    return r;
+  }
+
+  let gateMethodInfo = null;
+  function chooseGateMethod(info) {
+    const sf = info && info.secondFactor;
+    const sel = $('#accountFallbackMethod');
+    if (!sf || !sel) return;
+    gateMethodInfo = info;
+    const available = ['totp', 'email', 'sms'].filter((m) => Boolean(sf[m]));
+    if (available.length && sel.value !== 'recovery' && !available.includes(sel.value)) sel.value = available[0];
+  }
+  function openAccountFallback(focus = true) {
+    const box = $('#accountFallback');
+    if (gateSetup) {
+      $('#pass1').focus();
+      return;
+    }
+    if (box) { box.hidden = false; box.open = true; }
+    const first = $('#accountFallbackPass');
+    if (focus && first) first.focus();
+  }
+  function showGatePasscodeSetup(info) {
+    if (info && info.ok === undefined) gateSetupInfo = info;
+    const gate = $('#accountPasskeyGate');
+    const form = $('#passSet');
+    const formMsg = $('#passMsg');
+    const anchor = $('#accountPasskeyMsg');
+    if (!gate || !form || !formMsg || !anchor) return openAccountFallback(true);
+    if (!gateSetup) {
+      gateSetup = [form, formMsg].map((el) => ({ el, parent: el.parentNode, next: el.nextSibling }));
+      gate.insertBefore(form, anchor);
+      gate.insertBefore(formMsg, anchor);
+    }
+    form.hidden = false;
+    show('#accountFallback', false);
+    say('#accountPasskeyMsg', '', '');
+    $('#pass1').focus();
+    reveal('#passSet');
+    return undefined;
+  }
+
+  // Only the server can open settings: a successful security read is required.
+  async function tryOpenGate() {
+    const r = await gateRead('/v1/account/security');
+    if (r.ok && r.body) {
+      status = r.body;
+      if (r.body.session && r.body.session.expiresAt) saveSession({ expiresAt: r.body.session.expiresAt });
+      accountPasskeyOk = true;
+      say('#accountPasskeyMsg', '', '');
+      render();
+      return true;
+    }
+    if (r.status === 401) say('#signinMsg', 'err', ERRORS.account_session_required);
+    return false;
+  }
+
+  let gateReloadPending = false;
+  async function finishGateUnlock() {
+    const msg = '#accountPasskeyMsg';
+    const r = await gateRead('/v1/account/security');
+    if (r.ok && r.body) {
+      status = r.body;
+      if (r.body.session && r.body.session.expiresAt) saveSession({ expiresAt: r.body.session.expiresAt });
+      accountPasskeyOk = true;
+      gateReloadPending = false;
+      $('#accountFallbackPass').value = '';
+      $('#accountFallbackCode').value = '';
+      say(msg, '', '');
+      return render();
+    }
+    accountPasskeyOk = false;
+    if (r.status === 401) return gateFailure(r);
+    if (r.status === 403 && gateCode(r) === 'passkey_step_up_required') {
+      gateReloadPending = false;
+      openAccountFallback(true);
+      return say(msg, 'err', ERRORS.step_up_required);
+    }
+    gateReloadPending = true;
+    return gateFailure(r, msg, 'Could not reach the VeriChar API.');
+  }
+  window.addEventListener('online', () => {
+    if (gateReloadPending && status && !$('#accountPasskeyGate').hidden) finishGateUnlock().catch(() => undefined);
+  });
+
+  async function handleMissingPasskey() {
+    const msg = '#accountPasskeyMsg';
+    say(msg, '', '');
+    const info = await gateRead('/v1/account/session');
+    if (info.status === 401) return gateFailure(info);
+    if (info.ok && info.body) {
+      chooseGateMethod(info.body);
+      if (info.body.secondFactor && info.body.secondFactor.enabled === false) {
+        if (await tryOpenGate()) return undefined;
+        if (!status) return undefined;
+      }
+      if (info.body.passcode && info.body.passcode.set === false) {
+        gateSetupInfo = info.body;
+        return showGatePasscodeSetup(info.body);
+      }
+    } else {
+      const k = await api('/v1/account/passcode/kdf');
+      if (k.status === 401) return gateFailure(k);
+      if (gateCode(k) === 'passcode_not_set') return showGatePasscodeSetup(null);
+    }
+    openAccountFallback(true);
+    return say(msg, '', '');
+  }
+
+  async function continueAfterGatePasscode(pass) {
+    const info = await gateRead('/v1/account/session');
+    if (info.status === 401) return gateFailure(info);
+    const details = info.ok && info.body ? info.body : gateSetupInfo;
+    chooseGateMethod(details);
+    if (await tryOpenGate()) return undefined;
+    if (!status) return undefined;
+    restoreGateSetup();
+    show('#passSet', false);
+    $('#accountFallbackPass').value = pass || '';
+    openAccountFallback(!pass);
+    if (pass) {
+      const method = $('#accountFallbackMethod').value;
+      if (method === 'email' || method === 'sms') return sendGateCode();
+      $('#accountFallbackCode').focus();
+    }
+    return undefined;
+  }
+
+  let gateUnlockBusy = false;
   const unlockBtn = $('#accountPasskeyUnlock');
   if (unlockBtn) unlockBtn.addEventListener('click', async () => {
     const msg = '#accountPasskeyMsg';
-    if (!status || !Vault.passkeySupported()) return say(msg, 'err', 'This browser does not support passkeys.');
-    const o = await api('/v1/account/security/webauthn/step-up/options', { method: 'POST', body: {} });
-    if (!o.ok || !o.body || !o.body.publicKey) return say(msg, 'err', errText(o.body, o.status));
-    const pk = o.body.publicKey;
-    let got;
+    if (gateUnlockBusy) return undefined;
+    gateUnlockBusy = true;
     try {
-      got = await navigator.credentials.get({ publicKey: {
-        challenge: b64uBytes(pk.challenge),
-        rpId: pk.rpId,
-        timeout: pk.timeout || 120000,
-        userVerification: 'required',
-        allowCredentials: (pk.allowCredentials || []).map((c) => ({ type: 'public-key', id: b64uBytes(c.id), transports: c.transports })),
-      } });
+      if (!status) return say('#signinMsg', 'err', ERRORS.account_session_required);
+      if (gateReloadPending) {
+        if (await tryOpenGate()) { gateReloadPending = false; return undefined; }
+        if (!status) return undefined;
+      }
+      say(msg, '', '');
+      if (!Vault.passkeySupported() || (status && !status.accountSettingsLocked && passkeyCount() === 0)) {
+        if (!Vault.passkeySupported()) {
+          const info = await gateRead('/v1/account/session');
+          if (info.status === 401) return gateFailure(info);
+          if (info.ok && info.body) {
+            chooseGateMethod(info.body);
+            if (info.body.passcode && info.body.passcode.set === false) return showGatePasscodeSetup(info.body);
+          }
+          openAccountFallback(true);
+          return say(msg, 'err', 'This browser does not support passkeys.');
+        }
+        return await handleMissingPasskey();
+      }
+      const o = await gateRead('/v1/account/security/webauthn/step-up/options', { method: 'POST', body: {} });
+      if (o.status === 401) return gateFailure(o);
+      if (gateCode(o) === 'no_passkey_registered' || (o.ok && o.body && o.body.publicKey && Array.isArray(o.body.publicKey.allowCredentials) && o.body.publicKey.allowCredentials.length === 0)) {
+        return await handleMissingPasskey();
+      }
+      const passkeyFailed = async (text) => {
+        if (await tryOpenGate()) return undefined;
+        if (!status) return undefined;
+        const info = await api('/v1/account/session');
+        if (info.status === 401) return gateFailure(info);
+        if (info.ok && info.body) {
+          chooseGateMethod(info.body);
+          if (info.body.passcode && info.body.passcode.set === false) return showGatePasscodeSetup(info.body);
+        }
+        openAccountFallback(true);
+        return say(msg, 'err', text);
+      };
+      if (!o.ok || !o.body || !o.body.publicKey) {
+        return await passkeyFailed(gateErrorText(o, 'Could not confirm with your passkey.'));
+      }
+      const pk = o.body.publicKey;
+      let credential;
+      try {
+        const got = await navigator.credentials.get({ publicKey: {
+          challenge: b64uBytes(pk.challenge),
+          rpId: pk.rpId,
+          timeout: pk.timeout || 120000,
+          userVerification: 'required',
+          allowCredentials: (pk.allowCredentials || []).map((c) => ({ type: 'public-key', id: b64uBytes(c.id), transports: c.transports })),
+        } });
+        if (!got) { const e = new Error('cancelled'); e.name = 'NotAllowedError'; throw e; }
+        credential = Vault.assertionJSON(got);
+      } catch (e) {
+        openAccountFallback(false);
+        return say(msg, 'err', e && e.name === 'NotAllowedError' ? 'The passkey prompt was cancelled.' : 'Could not confirm with your passkey.');
+      }
+      const v = await api('/v1/account/security/webauthn/step-up/verify', { method: 'POST', body: { challengeId: o.body.challengeId, credential } });
+      if (v.status === 401) return gateFailure(v);
+      if (gateCode(v) === 'no_passkey_registered') return await handleMissingPasskey();
+      if (!v.ok || !v.body || v.body.steppedUp !== true) {
+        return await passkeyFailed(gateErrorText(v, 'Could not confirm with your passkey.'));
+      }
+      return await finishGateUnlock();
     } catch (e) {
-      return say(msg, 'err', e && e.name === 'NotAllowedError' ? 'The passkey prompt was cancelled.' : 'Could not confirm with your passkey.');
+      openAccountFallback(true);
+      return say(msg, 'err', 'Could not confirm with your passkey.');
+    } finally {
+      gateUnlockBusy = false;
     }
-    const v = await api('/v1/account/security/webauthn/step-up/verify', { method: 'POST', body: { challengeId: o.body.challengeId, credential: Vault.assertionJSON(got) } });
-    if (!v.ok || !v.body || v.body.steppedUp !== true) return say(msg, 'err', errText(v.body, v.status));
-    accountPasskeyOk = true;
-    say(msg, '', '');
-    return refresh();
   });
 
   let fallbackChallenge = null;
-  const fallbackSend = $('#accountFallbackSend');
-  if (fallbackSend) fallbackSend.addEventListener('click', async () => {
-    const method = $('#accountFallbackMethod').value;
-    if (method !== 'email' && method !== 'sms') return say('#accountPasskeyMsg', 'warn', 'Open your authenticator app, or use a recovery code.');
-    const r = await api('/v1/account/2fa/send', { method: 'POST', body: { method } });
-    if (!r.ok) return say('#accountPasskeyMsg', 'err', errText(r.body, r.status));
-    fallbackChallenge = r.body.challengeId;
-    return say('#accountPasskeyMsg', 'ok', 'Code sent to ' + r.body.sentTo + '.');
-  });
-  const fallbackGo = $('#accountFallbackGo');
-  if (fallbackGo) fallbackGo.addEventListener('click', async () => {
+  let fallbackChallengeMethod = null;
+  async function verifyGatePasscode(pass) {
+    const k = await gateRead('/v1/account/passcode/kdf');
+    if (gateCode(k) === 'passcode_not_set') { showGatePasscodeSetup(gateMethodInfo); return false; }
+    if (k.status === 401) { gateFailure(k); return false; }
+    if (!k.ok || !k.body || !k.body.kdf) { openAccountFallback(false); gateFailure(k); return false; }
+    let authVerifier;
+    try { ({ authVerifier } = await Vault.deriveSecrets(pass, k.body.kdf)); } catch (e) {
+      openAccountFallback(true);
+      say('#accountPasskeyMsg', 'err', 'That passcode is not right.');
+      return false;
+    }
+    const p = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
+    if (p.ok) return true;
+    if (gateCode(p) === 'passcode_not_set') { showGatePasscodeSetup(gateMethodInfo); return false; }
+    openAccountFallback(false);
+    gateFailure(p);
+    return false;
+  }
+
+  async function sendGateCode() {
     const msg = '#accountPasskeyMsg';
+    const pass = $('#accountFallbackPass').value;
+    let method = $('#accountFallbackMethod').value;
+    if (method !== 'email' && method !== 'sms') return say(msg, 'warn', 'Open your authenticator app, or use a recovery code.');
+    let verified = false;
+    // The server sends a sign-in code only after the passcode has been checked in this session.
+    let r = await api('/v1/account/2fa/send', { method: 'POST', body: { method } });
+    if (gateCode(r) === 'passcode_verification_required') {
+      if (!pass) {
+        openAccountFallback(true);
+        return say(msg, 'warn', ERRORS.passcode_verification_required);
+      }
+      if (!(await verifyGatePasscode(pass))) return undefined;
+      verified = true;
+      r = await api('/v1/account/2fa/send', { method: 'POST', body: { method } });
+    }
+    if (['method_not_enrolled', 'invalid_method'].includes(gateCode(r))) {
+      const info = await gateRead('/v1/account/session');
+      if (info.status === 401) return gateFailure(info);
+      if (info.ok && info.body && info.body.secondFactor) {
+        const sf = info.body.secondFactor;
+        const other = ['email', 'sms', 'totp'].find((m) => m !== method && Boolean(sf[m]));
+        if (other) {
+          $('#accountFallbackMethod').value = other;
+          method = other;
+          if (other === 'totp') {
+            $('#accountFallbackCode').focus();
+            return say(msg, 'warn', 'Open your authenticator app, or use a recovery code.');
+          }
+          if (!verified && pass) {
+            // Sending to the other enrolled method still needs the passcode check above.
+          }
+          r = await api('/v1/account/2fa/send', { method: 'POST', body: { method } });
+          if (gateCode(r) === 'passcode_verification_required' && pass) {
+            if (!(await verifyGatePasscode(pass))) return undefined;
+            r = await api('/v1/account/2fa/send', { method: 'POST', body: { method } });
+          }
+        }
+      }
+    }
+    if (!r.ok || !r.body || !r.body.challengeId) {
+      openAccountFallback(false);
+      return gateFailure(r);
+    }
+    fallbackChallenge = r.body.challengeId;
+    fallbackChallengeMethod = method;
+    $('#accountFallbackCode').focus();
+    return say(msg, 'ok', 'Code sent to ' + r.body.sentTo + '.');
+  }
+
+  function gateSerial(fn) {
+    let busy = false;
+    return async () => {
+      if (busy) return undefined;
+      busy = true;
+      try { return await fn(); } catch (e) {
+        openAccountFallback(false);
+        return say('#accountPasskeyMsg', 'err', 'The security check is unavailable right now. Please try again in a minute.');
+      } finally { busy = false; }
+    };
+  }
+  const fallbackSend = $('#accountFallbackSend');
+  if (fallbackSend) fallbackSend.addEventListener('click', gateSerial(async () => {
+    say('#accountPasskeyMsg', '', '');
+    return sendGateCode();
+  }));
+
+  const fallbackGo = $('#accountFallbackGo');
+  if (fallbackGo) fallbackGo.addEventListener('click', gateSerial(async () => {
+    const msg = '#accountPasskeyMsg';
+    if (gateReloadPending) {
+      if (await tryOpenGate()) {
+        gateReloadPending = false;
+        $('#accountFallbackPass').value = '';
+        $('#accountFallbackCode').value = '';
+        return undefined;
+      }
+      if (!status) return undefined;
+      gateReloadPending = false;
+    }
     const pass = $('#accountFallbackPass').value;
     const method = $('#accountFallbackMethod').value;
     const code = $('#accountFallbackCode').value.trim();
-    if (!pass || !code) return say(msg, 'warn', 'Enter your passcode and a 2-step code.');
-    const k = await api('/v1/account/passcode/kdf');
-    if (!k.ok || !k.body || !k.body.kdf) return say(msg, 'err', errText(k.body, k.status));
-    let authVerifier;
-    try { ({ authVerifier } = await Vault.deriveSecrets(pass, k.body.kdf)); } catch (e) { return say(msg, 'err', 'That passcode is not right.'); }
-    const p = await api('/v1/account/passcode/verify', { method: 'POST', body: { authVerifier } });
-    if (!p.ok) return say(msg, 'err', errText(p.body, p.status));
+    if (!pass || !code) {
+      const k = await gateRead('/v1/account/passcode/kdf');
+      if (k.status === 401) return gateFailure(k);
+      if (gateCode(k) === 'passcode_not_set') return showGatePasscodeSetup(gateMethodInfo);
+      openAccountFallback(false);
+      $(!pass ? '#accountFallbackPass' : '#accountFallbackCode').focus();
+      return say(msg, 'warn', 'Enter your passcode and a 2-step code.');
+    }
+    if (!(await verifyGatePasscode(pass))) return undefined;
+
+    if ((method === 'email' || method === 'sms') && fallbackChallenge && fallbackChallengeMethod !== method) {
+      // A code requested for another method cannot be verified with this one.
+      return sendGateCode();
+    }
     const body = { method, code };
-    if (method === 'email' || method === 'sms') body.challengeId = fallbackChallenge;
+    if ((method === 'email' || method === 'sms') && fallbackChallenge) body.challengeId = fallbackChallenge;
+    else if (method === 'email' || method === 'sms') body.challengeId = null;
     const v = await api('/v1/account/2fa/verify', { method: 'POST', body });
-    if (!v.ok) return say(msg, 'err', errText(v.body, v.status));
-    $('#accountFallbackPass').value = '';
-    $('#accountFallbackCode').value = '';
-    accountPasskeyOk = true;
-    say(msg, '', '');
-    return refresh();
-  });
+    if (!v.ok) {
+      if (v.status === 401) return gateFailure(v);
+      const c = gateCode(v);
+      if (gateTransient(v)) {
+        // The server may have accepted the code before the connection dropped.
+        if (await tryOpenGate()) {
+          $('#accountFallbackPass').value = '';
+          $('#accountFallbackCode').value = '';
+          return undefined;
+        }
+        if (!status) return undefined;
+      }
+      if (c === 'passcode_verification_required') {
+        if (!(await verifyGatePasscode(pass))) return undefined;
+        const again = await api('/v1/account/2fa/verify', { method: 'POST', body });
+        if (again.ok) return finishGateUnlock();
+        openAccountFallback(false);
+        return gateFailure(again);
+      }
+      if ((method === 'email' || method === 'sms') && ['code_not_found', 'code_expired', 'code_already_used', 'too_many_attempts'].includes(c)) {
+        $('#accountFallbackCode').value = '';
+        fallbackChallenge = null;
+        return sendGateCode();
+      }
+      if (c === 'second_factor_not_enrolled') {
+        if (await tryOpenGate()) {
+          $('#accountFallbackPass').value = '';
+          $('#accountFallbackCode').value = '';
+          return undefined;
+        }
+        if (!status) return undefined;
+      }
+      if (['method_not_enrolled', 'invalid_method'].includes(c)) {
+        const info = await gateRead('/v1/account/session');
+        if (info.status === 401) return gateFailure(info);
+        if (info.ok && info.body && info.body.secondFactor) {
+          const sf = info.body.secondFactor;
+          const other = ['totp', 'email', 'sms'].find((m) => m !== method && Boolean(sf[m]));
+          if (other) {
+            $('#accountFallbackMethod').value = other;
+            $('#accountFallbackCode').value = '';
+            if (other === 'email' || other === 'sms') return sendGateCode();
+            $('#accountFallbackCode').focus();
+            return say(msg, 'warn', 'Open your authenticator app, or use a recovery code.');
+          }
+        }
+      }
+      openAccountFallback(false);
+      return gateFailure(v);
+    }
+    return finishGateUnlock();
+  }));
 
   refresh().then(resumeXaman);
   window.addEventListener('pageshow', (ev) => { if (ev && ev.persisted) { accountPasskeyOk = false; refresh().then(resumeXaman); } });
