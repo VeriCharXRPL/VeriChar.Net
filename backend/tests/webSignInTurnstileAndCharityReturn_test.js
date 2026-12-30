@@ -44,7 +44,7 @@ describe('/account email or phone sign-in sends the Turnstile token', () => {
   it('renders the widget with the action the API checks and sends challengeToken', () => {
     assert.match(js, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js\?render=explicit/);
     assert.match(js, /action: 'account_contact_start'/);
-    assert.match(js, /if \(turnstileToken\) body\.challengeToken = turnstileToken;/);
+    assert.match(js, /if \(!turnstileToken\)[\s\S]*?body\.challengeToken = turnstileToken;/);
     assert.match(read('backend/src/api.js'), /verifyApplicationChallenge\(token, process\.env\.TURNSTILE_SECRET_KEY, 'account_contact_start'\)/);
   });
 
@@ -82,7 +82,7 @@ describe('Charity Portal Xaman sign-in returns in a new tab', () => {
 
   it('finalizes with the request id only, so the API checks the HttpOnly cookie', () => {
     assert.match(html, /x\.requestSecret \? \{ requestId: x\.requestId, requestSecret: x\.requestSecret \} : \{ requestId: x\.requestId \}/);
-    assert.match(resume, /finalizeXaman\(\{ auto: true, attempts: 4 \}\)/);
+    assert.match(resume, /finalizeXaman\(\{ auto: true, attempts: x\.signUrl \? 4 : 1 \}\)/);
   });
 
   it('still keeps the request secret out of browser storage', () => {

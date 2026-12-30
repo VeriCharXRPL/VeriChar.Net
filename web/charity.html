@@ -1309,6 +1309,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   let xamanPollTimer = null;
   let xamanWatchGen = 0;
   let finalizing = false;
+  let xamanResumeWatch = null;
   const readXaman = () => { try { localStorage.removeItem(XAMAN_KEY); } catch (e) {} try { const x = JSON.parse(sessionStorage.getItem(XAMAN_KEY) || 'null'); if (x && Date.parse(x.expiresAt) > Date.now()) return x; } catch (e) { /* ignore */ } sessionStorage.removeItem(XAMAN_KEY); return null; };
   function stopXaman(clear) {
     xamanWatchGen += 1;
@@ -1323,11 +1324,25 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   function showXamanWait(x) {
     $('#xamanForm').hidden = true;
     $('#xamanWait').hidden = false;
-    $('#xamanQr').src = x.qrUrl;
-    $('#xamanOpen').href = x.signUrl;
+    // A new tab only has the request id; the server finishes it with the HttpOnly resume cookie.
+    const resumed = !x.signUrl;
+    const qr = $('#xamanQr');
+    const open = $('#xamanOpen');
+    if (x.qrUrl) qr.src = x.qrUrl; else qr.removeAttribute('src');
+    if (x.signUrl) open.href = x.signUrl; else open.removeAttribute('href');
+    qr.hidden = !x.qrUrl;
+    if (qr.parentElement) qr.parentElement.hidden = !x.qrUrl;
+    open.hidden = resumed;
     const openBy = Date.now() + (x.openWithinSeconds || 300) * 1000;
     clearInterval(xamanTimer);
+    const expireResumed = () => {
+      if (!resumed || Date.now() < Date.parse(x.expiresAt)) return false;
+      stopXaman(true);
+      showMsg($('#xamanMsg'), 'err', ERRORS.xaman_expired);
+      return true;
+    };
     const tickTimer = () => {
+      if (expireResumed()) return;
       const left = Math.max(0, Math.round((Math.min(openBy, Date.parse(x.expiresAt)) - Date.now()) / 1000));
       $('#xamanTimer').textContent = left > 0
         ? `Waiting for you in Xaman… Open the request within ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}.`
@@ -1338,12 +1353,15 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     // Live status from Xaman with bounded reconnect + polling fallback. Only a trigger: the server re-checks itself.
     xamanWatchGen += 1;
     const watchGen = xamanWatchGen;
-    const watchStopAt = Date.now() + 300000;
+    xamanResumeWatch = resumed ? x : null;
+    const watchStopAt = resumed ? Date.parse(x.expiresAt) : Date.now() + 300000;
     if (xamanRetryTimer) { clearTimeout(xamanRetryTimer); xamanRetryTimer = null; }
     if (xamanPollTimer) { clearInterval(xamanPollTimer); xamanPollTimer = null; }
     if (xamanSocket) { try { xamanSocket.close(); } catch (e) { /* closed */ } xamanSocket = null; }
     xamanPollTimer = setInterval(() => {
-      if (watchGen !== xamanWatchGen || Date.now() > watchStopAt) { clearInterval(xamanPollTimer); xamanPollTimer = null; return; }
+      if (watchGen !== xamanWatchGen) { clearInterval(xamanPollTimer); xamanPollTimer = null; return; }
+      if (expireResumed()) return;
+      if (Date.now() > watchStopAt) { clearInterval(xamanPollTimer); xamanPollTimer = null; return; }
       if (document.visibilityState === 'hidden') return;
       finalizeXaman({ auto: true });
     }, 4000);
@@ -1404,6 +1422,17 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       r = await api('/v1/charity/xaman/finalize', { method: 'POST', body: x.requestSecret ? { requestId: x.requestId, requestSecret: x.requestSecret } : { requestId: x.requestId } });
     } finally { finalizing = false; }
     if (r.status === 202) {
+      // The server's expiry is the actual end of a request resumed in a new tab.
+      if (!x.signUrl && r.body && Number.isFinite(Date.parse(r.body.expiresAt))) {
+        const remaining = Math.max(0, Math.min(Date.parse(r.body.expiresAt) - Date.now(), Date.parse(x.expiresAt) - Date.now(), 10 * 60 * 1000));
+        const expiresAt = new Date(Date.now() + remaining).toISOString();
+        x.expiresAt = expiresAt;
+        const current = readXaman();
+        if (current && current.requestId === x.requestId) {
+          try { sessionStorage.setItem(XAMAN_KEY, JSON.stringify({ ...current, expiresAt })); } catch (e) { /* storage unavailable */ }
+        }
+        if (xamanResumeWatch && xamanResumeWatch.requestId === x.requestId) xamanResumeWatch.expiresAt = expiresAt;
+      }
       if (attempts > 1) return setTimeout(() => finalizeXaman({ auto, attempts: attempts - 1 }), 2500);
       if (!auto) showMsg($('#xamanMsg'), 'warn', 'Not signed yet. Finish in Xaman, then tap “I’ve signed, continue”.');
       return undefined;
@@ -1429,12 +1458,10 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     // A new tab does not have this tab's sessionStorage (phones often return from the Xaman app
     // in a new tab). The return URL names the request, and the HttpOnly cookie set when signing
     // started lets the API finish it, as on the vendor page.
-    let resumedFromCookie = false;
     if (!x && returned && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(returned)) {
       // Only the request id and an expiry: the secret stays in the HttpOnly cookie.
-      const resumedX = { requestId: returned.toLowerCase(), expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString() };
+      const resumedX = { requestId: returned.toLowerCase(), expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString() };
       x = resumedX;
-      resumedFromCookie = true;
       try { sessionStorage.setItem(XAMAN_KEY, JSON.stringify(resumedX)); } catch (e) { /* storage unavailable */ }
     }
     if (!x) {
@@ -1442,8 +1469,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       return;
     }
     selectMethod('xaman');
-    if (!resumedFromCookie) showXamanWait(x);
-    if (returned && returned.toLowerCase() === String(x.requestId).toLowerCase()) finalizeXaman({ auto: true, attempts: 4 });
+    showXamanWait(x);
+    if (returned && returned.toLowerCase() === String(x.requestId).toLowerCase()) finalizeXaman({ auto: true, attempts: x.signUrl ? 4 : 1 });
   }
 
   // ---------- email code ----------

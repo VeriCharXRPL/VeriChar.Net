@@ -272,7 +272,7 @@
         });
       } catch (e) { turnstileId = null; }
     };
-    script.onerror = () => { turnstileId = null; };
+    script.onerror = () => { turnstileId = null; if (typeof script.remove === 'function') script.remove(); };
     document.head.append(script);
   }
   function resetTurnstile() {
@@ -292,9 +292,13 @@
   $('#contactStart').addEventListener('click', async () => {
     const method = $('#contactMethod').value; const value = $('#contactValue').value.trim();
     if (!value) return say('#signinMsg', 'err', method === 'sms' ? 'Enter your mobile number.' : 'Enter your email address.');
+    if (!turnstileToken) {
+      ensureTurnstile();
+      return say('#signinMsg', 'err', 'The security check is unavailable right now. Please try again in a minute.');
+    }
     const body = { role: $('#role').value, method };
     if (method === 'sms') body.phone = value.replace(/[\s().-]/g, ''); else body.email = value;
-    if (turnstileToken) body.challengeToken = turnstileToken;
+    body.challengeToken = turnstileToken;
     const r = await api('/v1/account/contact/start', { method: 'POST', body });
     resetTurnstile();
     if (!r.ok) return say('#signinMsg', 'err', (r.body && CONTACT_ERRORS[r.body.error]) || errText(r.body, r.status));

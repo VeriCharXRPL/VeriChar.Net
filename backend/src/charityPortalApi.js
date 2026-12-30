@@ -571,7 +571,7 @@ function createCharityPortalRoutes({
       return sendJson(response, 503, { error: 'xaman_unavailable' });
     }
     const result = xaman.verifySignedSignIn(payload, { payloadUuid: String(record.payloadUuid).toLowerCase(), message });
-    if (result.state === 'pending') return sendJson(response, 202, { status: 'pending', payloadResolved: result.payloadResolved === true });
+    if (result.state === 'pending') return sendJson(response, 202, { status: 'pending', payloadResolved: result.payloadResolved === true, expiresAt: record.expiresAt });
     if (result.state === 'expired') {
       await portalStore.finishXamanRequest(requestId, 'expired', nowMs);
       endResume();

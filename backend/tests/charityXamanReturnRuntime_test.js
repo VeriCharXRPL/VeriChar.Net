@@ -36,7 +36,7 @@ function storage(init = {}) {
   };
 }
 
-async function load({ returned = ID, stored = null, responses = [201] } = {}) {
+async function load({ returned = ID, stored = null, responses = [201], serverExpiry = null } = {}) {
   const url = new URL('https://verichar.net/charity');
   url.searchParams.set('keep', '1');
   if (returned !== null) url.searchParams.set('xaman', returned);
@@ -57,9 +57,11 @@ async function load({ returned = ID, stored = null, responses = [201] } = {}) {
   const $ = (sel) => {
     if (!elements.has(sel)) {
       elements.set(sel, {
-        hidden: true, value: '', textContent: '', innerHTML: '', src: '', href: '', attrs: {},
+        hidden: true, value: '', textContent: '', innerHTML: '', src: '', href: '', attrs: {}, listeners: {},
+        parentElement: { hidden: false },
         setAttribute(k, v) { this.attrs[k] = v; },
-        addEventListener() {},
+        removeAttribute(k) { delete this.attrs[k]; this[k] = ''; },
+        addEventListener(type, fn) { this.listeners[type] = fn; },
         focus() {},
       });
     }
@@ -72,6 +74,14 @@ async function load({ returned = ID, stored = null, responses = [201] } = {}) {
   const errors = [];
   const delayed = [];
   const timers = new Set();
+  const intervals = new Map();
+  let nextInterval = 1;
+  let elapsed = 0;
+  const startedAt = Date.now();
+  class FakeDate extends Date {
+    constructor(...args) { if (args.length) super(...args); else super(startedAt + elapsed); }
+    static now() { return startedAt + elapsed; }
+  }
 
   async function fetch(target, opts = {}) {
     const p = new URL(target).pathname;
@@ -89,7 +99,8 @@ async function load({ returned = ID, stored = null, responses = [201] } = {}) {
       status = responses.length > 1 ? responses.shift() : responses[0];
       body = status === 201
         ? { session: { expiresAt: new Date(Date.now() + 3600_000).toISOString(), address: null, authMethod: 'wallet' }, charity: { name: 'Test charity' } }
-        : status === 202 ? { state: 'waiting_for_signature' } : { error: 'not_found' };
+        : status === 202 ? { status: 'pending', ...(serverExpiry === null ? {} : { expiresAt: new Date(startedAt + serverExpiry).toISOString() }) }
+          : status === 410 ? { error: 'xaman_expired' } : { error: 'not_found' };
     } else throw new Error('Unexpected request: ' + p);
     return { ok: status >= 200 && status < 300, status, json: async () => body };
   }
@@ -99,8 +110,11 @@ async function load({ returned = ID, stored = null, responses = [201] } = {}) {
     document: { visibilityState: 'visible' },
     URL, URLSearchParams, AbortController, console,
     API,
+    Date: FakeDate,
     esc: (v) => String(v),
-    ERRORS: {}, REASONS: {},
+    ERRORS: {
+      xaman_expired: /xaman_expired: '([^']+)'/.exec(source)[1],
+    }, REASONS: {},
     WebSocket: class { constructor() { throw new Error('unexpected websocket'); } },
     setTimeout(fn, ms) {
       if (ms === 2500) { delayed.push(fn); return 0; }
@@ -109,8 +123,8 @@ async function load({ returned = ID, stored = null, responses = [201] } = {}) {
       return t;
     },
     clearTimeout(t) { clearTimeout(t); timers.delete(t); },
-    setInterval() { return 1; },
-    clearInterval() {},
+    setInterval(fn, ms) { const id = nextInterval++; intervals.set(id, { fn, ms, next: elapsed + ms }); return id; },
+    clearInterval(id) { intervals.delete(id); },
     saveSession(s) { sessions.push(s); },
     async refreshAll() {},
     ensureTurnstile() {},
@@ -126,6 +140,7 @@ async function load({ returned = ID, stored = null, responses = [201] } = {}) {
     between('  function selectMethod(', "  $$('.choice')"),
     between('  async function loadOptions(', '  // ---------- one-tap Xaman'),
     between('  // ---------- one-tap Xaman', "  $('#xamanForm').addEventListener"),
+    source.split('\n').filter((line) => /^  \$\('#xaman(Check|Cancel)'\)\.addEventListener/.test(line)).join('\n'),
     between('  async function finalizeXaman(', '  // ---------- email code'),
     between('  function signedIn(', '  const isEmailSession'),
     boot,
@@ -135,7 +150,22 @@ async function load({ returned = ID, stored = null, responses = [201] } = {}) {
   const flush = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
   await flush();
   return {
-    $, url, sessionStorage, calls, sessions, errors,
+    $, url, sessionStorage, calls, sessions, errors, intervals,
+    async advance(ms) {
+      const end = elapsed + ms;
+      while (elapsed < end) {
+        elapsed = Math.min(end, elapsed + 1000);
+        for (const [id, timer] of Array.from(intervals)) {
+          if (intervals.has(id) && elapsed >= timer.next) {
+            timer.next += timer.ms;
+            timer.fn();
+            await flush();
+          }
+        }
+      }
+      await flush();
+    },
+    async click(sel) { await $(sel).listeners.click(); await flush(); },
     finalizes: () => calls.filter((c) => c.path === '/v1/charity/xaman/finalize'),
     async retry() {
       while (delayed.length) { delayed.shift()(); await flush(); }
@@ -197,7 +227,7 @@ describe('Charity Portal executes the Xaman return flow', () => {
       const saved = JSON.parse(p.sessionStorage.getItem(XAMAN_KEY));
       assert.deepEqual(Object.keys(saved).sort(), ['expiresAt', 'requestId']);
       assert.equal(saved.requestId, ID);
-      await p.retry();
+      await p.advance(4000);
       assert.equal(p.finalizes().length, 2);
       p.finalizes().forEach((c) => assertFinalize(c));
       assert.equal(p.sessions.length, 1);
@@ -255,6 +285,129 @@ describe('Charity Portal executes the Xaman return flow', () => {
       assert.equal(p.sessions.length, 0);
       assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
       assert.match(p.$('#xamanMsg').innerHTML, /not_found/);
+    });
+  });
+
+  function assertUnknownLinksHidden(p) {
+    assert.equal(p.$('#xamanWait').hidden, false);
+    assert.equal(p.$('#xamanForm').hidden, true);
+    assert.equal(p.$('#xamanOpen').hidden, true);
+    assert.equal(p.$('#xamanQr').hidden, true);
+    assert.equal(p.$('#xamanQr').parentElement.hidden, true);
+    for (const sel of ['#xamanOpen', '#xamanQr']) {
+      assert.ok(!String(p.$(sel).href).includes('undefined'));
+      assert.ok(!String(p.$(sel).src).includes('undefined'));
+      assert.ok(!String(p.$(sel).attrs.href || '').includes('undefined'));
+    }
+    assert.ok(!p.$('#xamanOpen').href || p.$('#xamanOpen').href === '#');
+  }
+
+  it('new pending tab keeps showing the waiting state and polls every 4s until signed', async (t) => {
+    const responses = [202];
+    await run(t, { responses }, async (p) => {
+      assertUnknownLinksHidden(p);
+      assert.equal(Date.parse(JSON.parse(p.sessionStorage.getItem(XAMAN_KEY)).expiresAt) <= Date.now() + 10 * 60 * 1000, true);
+      await p.retry();
+      assert.equal(p.finalizes().length, 1);
+      await p.advance(4000);
+      await p.advance(4000);
+      await p.advance(4000);
+      await p.advance(6000);
+      assert.equal(p.finalizes().length, 5);
+      assert.equal(p.$('#xamanWait').hidden, false);
+
+      await p.click('#xamanCheck');
+      assert.match(p.$('#xamanMsg').innerHTML, /Not signed yet\. Finish in Xaman, then tap “I’ve signed, continue”\./);
+
+      await p.advance(6 * 60 * 1000);
+      assert.equal(p.$('#xamanWait').hidden, false);
+      responses[0] = 201;
+      await p.advance(4000);
+      assert.equal(p.sessions.length, 1);
+      assert.match(p.$('#xamanMsg').innerHTML, /Signed in\./);
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      assert.equal(p.intervals.size, 0);
+      const count = p.finalizes().length;
+      await p.advance(8000);
+      assert.equal(p.finalizes().length, count);
+      p.finalizes().forEach((c) => assertFinalize(c));
+    });
+  });
+
+  it('reloading a pending new tab keeps unknown signing links hidden and resumes polling', async (t) => {
+    let stored;
+    await run(t, { responses: [202] }, async (p) => {
+      stored = JSON.parse(p.sessionStorage.getItem(XAMAN_KEY));
+    });
+    const responses = [202];
+    await run(t, { returned: null, stored, responses }, async (p) => {
+      assertUnknownLinksHidden(p);
+      responses[0] = 201;
+      await p.advance(4000);
+      assert.equal(p.sessions.length, 1);
+    });
+  });
+
+  it('new tab stops at ten minutes and shows the existing expiry message', async (t) => {
+    await run(t, { responses: [202] }, async (p) => {
+      await p.advance(10 * 60 * 1000 - 1000);
+      assert.equal(p.$('#xamanWait').hidden, false);
+      assert.ok(p.finalizes().length > 4);
+      await p.advance(1000);
+      assert.match(p.$('#xamanMsg').innerHTML, /That sign-in request expired\. Please start again\./);
+      assert.equal(p.$('#xamanWait').hidden, true);
+      assert.equal(p.$('#xamanForm').hidden, false);
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      assert.equal(p.intervals.size, 0);
+      const count = p.finalizes().length;
+      await p.advance(8000);
+      assert.equal(p.finalizes().length, count);
+      assert.equal(p.sessions.length, 0);
+    });
+  });
+
+  it('new tab respects the earlier expiry reported by the server', async (t) => {
+    await run(t, { responses: [202], serverExpiry: 30000 }, async (p) => {
+      await p.advance(30000);
+      assert.match(p.$('#xamanMsg').innerHTML, /That sign-in request expired\. Please start again\./);
+      assert.equal(p.$('#xamanWait').hidden, true);
+      assert.equal(p.intervals.size, 0);
+    });
+  });
+
+  it('an expired server response during polling shows the existing expiry message', async (t) => {
+    const responses = [202];
+    await run(t, { responses }, async (p) => {
+      await p.advance(12000);
+      responses[0] = 410;
+      await p.advance(4000);
+      assert.match(p.$('#xamanMsg').innerHTML, /That sign-in request expired\. Please start again\./);
+      assert.equal(p.$('#xamanWait').hidden, true);
+      assert.equal(p.intervals.size, 0);
+    });
+  });
+
+  it('Cancel on a pending new tab returns to the start and stops polling', async (t) => {
+    await run(t, { responses: [202] }, async (p) => {
+      assert.equal(p.$('#xamanWait').hidden, false);
+      await p.click('#xamanCancel');
+      assert.equal(p.$('#xamanWait').hidden, true);
+      assert.equal(p.$('#xamanForm').hidden, false);
+      assert.equal(p.sessionStorage.getItem(XAMAN_KEY), null);
+      assert.equal(p.$('#xamanMsg').innerHTML, '');
+      const count = p.finalizes().length;
+      await p.advance(12000);
+      assert.equal(p.finalizes().length, count);
+    });
+  });
+
+  it('same tab still shows its signing link and QR code', async (t) => {
+    await run(t, { stored: pending(), responses: [202] }, async (p) => {
+      assert.equal(p.$('#xamanWait').hidden, false);
+      assert.equal(p.$('#xamanOpen').hidden, false);
+      assert.equal(p.$('#xamanOpen').href, 'https://xumm.app/sign/test');
+      assert.equal(p.$('#xamanQr').hidden, false);
+      assert.equal(p.$('#xamanQr').src, 'https://xumm.app/sign/test_q.png');
     });
   });
 });
