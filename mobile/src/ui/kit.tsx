@@ -65,11 +65,15 @@ function EntryWorkspace({ subtitle, children, footer, onMenu, prominent }: { sub
             <TestnetBanner quiet />
           </View>
         </View>
-        <ScrollView style={s.scroll} contentContainerStyle={e.scroll} keyboardShouldPersistTaps="handled"
+        <ScrollView style={s.scroll} contentContainerStyle={[e.scroll, e.scrollStart]} keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
-          <View style={e.content}>
+          {/* Center the entry content only while it fits. If it is taller than the screen, keep the top
+              (the logo) at the scroll origin so Android cannot clip it above an unreachable offset. */}
+          <View style={[e.content, e.contentCenter]}>
             <View style={[e.brand, !large && e.brandCompact]} accessible accessibilityRole="header" accessibilityLabel={'VeriChar ' + subtitle}>
-              <Image source={heroLogo} style={large ? e.logo : e.logoCompact} resizeMode="contain" />
+              <View style={[e.logoBox, large ? e.logo : e.logoCompact]}>
+                <Image source={heroLogo} style={large ? e.logoImage : e.logoImageCompact} resizeMode="contain" />
+              </View>
               <View style={[e.brandText, !large && e.brandTextCompact]}>
                 <Text style={[e.brandName, !large && e.brandNameCompact]}>VeriChar</Text>
                 <Text style={[e.subtitle, !large && e.alignLeft]}>{subtitle}</Text>
@@ -455,9 +459,15 @@ const e = StyleSheet.create({
   menu: { width: theme.minTarget, height: theme.minTarget, justifyContent: 'center', alignItems: 'flex-start', gap: 5, borderRadius: theme.radius.field },
   menuSpace: { width: theme.minTarget, height: theme.minTarget },
   scroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingTop: 16, paddingBottom: 24 },
+  // The scroll container starts at the top. Centering lives on the inner content, which grows with its children.
+  scrollStart: { justifyContent: 'flex-start' },
   content: { width: '100%', maxWidth: theme.maxWidth, gap: 16 },
+  contentCenter: { flexGrow: 1, justifyContent: 'center' },
   brand: { alignSelf: 'stretch', alignItems: 'center', gap: 6, marginBottom: 12 },
-  brandCompact: { flexDirection: 'row', gap: 12, justifyContent: 'center', marginBottom: 8 },
+  brandCompact: { flexDirection: 'row', alignItems: 'center', gap: 12, justifyContent: 'center', marginBottom: 8 },
+  logoBox: { flexShrink: 0, alignSelf: 'center', overflow: 'visible' },
+  logoImage: { width: 56, height: 56 * 209 / 240 },
+  logoImageCompact: { width: 44, height: 44 * 209 / 240 },
   // The hero symbol is 240 x 209; keep its proportions and leave room around the edges.
   logo: { width: 56, height: 56 * 209 / 240, maxWidth: '100%', flexShrink: 0, margin: 2 },
   logoCompact: { width: 44, height: 44 * 209 / 240, maxWidth: '100%', flexShrink: 0, margin: 2 },

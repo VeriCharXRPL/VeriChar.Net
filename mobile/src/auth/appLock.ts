@@ -13,6 +13,12 @@ export interface LockDeps {
   authenticate: (options: UnlockOptions) => Promise<{ success: boolean; error?: string }>;
   /** The current unexpired account session identifier, held in memory only; null when signed out or expired. */
   currentSession: () => string | null;
+  /**
+   * Increments only when the account session is cleared, never on token rotation.
+   * Remembered device-bound sessions rotate their token on every refresh, so the unlock check
+   * uses this instead of comparing tokens. Without it, a changed token is treated as a new session.
+   */
+  currentSessionGeneration?: () => number;
   /** Server check after local unlock. Must not extend the session. */
   verifySession: () => Promise<void>;
   onExpired: () => Promise<void> | void;
@@ -42,7 +48,7 @@ export function createAppLock(deps: LockDeps) {
   let generation = 0;
   let inFlight: Promise<boolean> | null = null;
   let backgroundAt: number | null = null;
-  let pendingUnlock: { generation: number; session: string } | null = null;
+  let pendingUnlock: { generation: number; session: string; sessionGeneration: number | null } | null = null;
   let enteredWorkspaceSession = false;
 
   const set = (patch: Partial<LockState>) => {
@@ -60,9 +66,17 @@ export function createAppLock(deps: LockDeps) {
     await deps.onExpired();
   };
 
-  const finishUnlock = async (g: number, session: string): Promise<boolean> => {
+  const sessionGeneration = (): number | null => (deps.currentSessionGeneration ? deps.currentSessionGeneration() : null);
+  /** Same sign-in as when unlock started. A rotated token is still the same sign-in; a cleared one is not. */
+  const sameSession = (session: string, startedGeneration: number | null): boolean => {
+    if (!deps.currentSession()) return false;
+    if (deps.currentSessionGeneration) return sessionGeneration() === startedGeneration;
+    return deps.currentSession() === session;
+  };
+
+  const finishUnlock = async (g: number, session: string, startedGeneration: number | null): Promise<boolean> => {
     if (g !== generation || state.phase !== 'locked') return false;
-    if (deps.currentSession() !== session) { await expire(); return false; }
+    if (!sameSession(session, startedGeneration)) { await expire(); return false; }
     try {
       await deps.verifySession();
     } catch (e) {
@@ -73,10 +87,10 @@ export function createAppLock(deps: LockDeps) {
       return false;
     }
     if (g !== generation || state.phase !== 'locked') return false;
-    if (deps.currentSession() !== session) { await expire(); return false; }
+    if (!sameSession(session, startedGeneration)) { await expire(); return false; }
     if (!state.foreground) {
       // Android may background the app while showing its device-passcode screen.
-      pendingUnlock = { generation: g, session };
+      pendingUnlock = { generation: g, session, sessionGeneration: startedGeneration };
       return false;
     }
     set({ phase: 'unlocked', message: null });
@@ -89,6 +103,7 @@ export function createAppLock(deps: LockDeps) {
     const session = deps.currentSession();
     if (!session) return expire().then(() => false);
     const g = generation;
+    const startedGeneration = sessionGeneration();
     set({ authenticating: true, message: null });
     const task = (async () => {
       try {
@@ -104,7 +119,7 @@ export function createAppLock(deps: LockDeps) {
           set({ message });
           return false;
         }
-        return await finishUnlock(g, session);
+        return await finishUnlock(g, session, startedGeneration);
       } catch {
         if (g === generation) set({ message: 'Could not unlock. Try again, or sign out.' });
         return false;
@@ -166,7 +181,7 @@ export function createAppLock(deps: LockDeps) {
       if (pending) {
         pendingUnlock = null;
         if (pending.generation === generation && state.phase === 'locked') {
-          if (deps.currentSession() === pending.session) set({ phase: 'unlocked', message: null });
+          if (sameSession(pending.session, pending.sessionGeneration)) set({ phase: 'unlocked', message: null });
           else void expire();
         }
       }
