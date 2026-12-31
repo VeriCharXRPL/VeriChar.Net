@@ -396,17 +396,19 @@ test('cancelling or expiring a Settings wallet sign-in clears its saved panel', 
       m.server.result = ending === 'cancel' ? 'signed' : ending;
       await m.check();
       await m.settle();
-      if (ending === 'expired') {
-        // A 410 restarts wallet sign-in once. If that replacement also expires, nothing is kept.
-        assert.equal(m.route(), 'settings');
-        m.server.result = 'expired';
-        await m.check();
-        await m.settle();
-        await m.go('away');
-      }
       assert.equal(m.route(), 'away', ending + ' must not reopen Settings');
-      assert.equal(m.stored(), '', ending + ' clears the saved request');
+      assert.equal(m.opened.length, 1, ending + ' must not open Xaman automatically');
+      if (ending === 'expired') {
+        assert.match(m.stored(), /"gone":true/);
+      } else {
+        assert.equal(m.stored(), '', ending + ' clears the saved request');
+      }
       await m.go('settings');
+      if (ending === 'expired') {
+        assert.match(m.text(), /That request expired/);
+        assert.equal(m.opened.length, 1);
+        assert.equal(m.stored(), '');
+      }
       assert.doesNotMatch(m.text(), /Set your passcode/);
     } finally { m.stop(); }
   }
@@ -508,28 +510,100 @@ for (const screen of ['signin', 'settings'] as const) {
   });
 }
 
-test('a cold start that finds a 410 restarts once and stops if the new request is also gone', async () => {
+test('a cold start that finds a 410 waits for the person to open Settings and start again', async () => {
   const m = await app('settings');
   try {
     await m.beginSettings();
     m.server.result = 'signed';
-    m.server.goneFinishes = 2;
+    m.server.goneFinishes = 1;
     await m.coldStart();
     await m.settle();
-    assert.equal(m.route(), 'settings');
-    assert.equal(m.sent.filter((s) => s.path === '/v1/account/signin/challenge').length, 2, m.text());
+    assert.equal(m.route(), 'signin', m.text());
+    assert.equal(m.opened.length, 1);
+    assert.equal(m.sheet().visible, false);
+    await m.go('settings');
+    assert.match(m.text(), /That request expired\. Start again to get a fresh one\./);
+    assert.equal(m.sent.filter((s) => s.path === '/v1/account/signin/challenge').length, 1);
+    assert.equal(m.opened.length, 1);
+    await m.click('Sign in with Xaman');
     assert.equal(m.opened.length, 2);
     await m.check();
     await m.settle();
-    assert.equal(m.sent.filter((s) => s.path === '/v1/account/signin/challenge').length, 2);
-    assert.equal(m.stored(), '');
-    assert.equal(m.sheet().visible, false);
-    // The user can still start again manually.
-    await m.click('Sign in with Xaman');
-    assert.equal(m.opened.length, 3);
-    await m.check();
-    await m.settle();
     assert.match(m.text(), /Set your passcode/);
+    assert.equal(m.stored(), '');
+  } finally { m.stop(); }
+});
+
+for (const screen of ['settings', 'signin'] as const) {
+  test('a deferred 410 on ' + screen + ' leaves the person where they are and shows expiry on return', async () => {
+    const m = await app(screen);
+    try {
+      if (screen === 'settings') await m.beginSettings();
+      else await m.click('Sign in with Xaman');
+      assert.equal(m.opened.length, 1);
+      m.sheet().onCancel();
+      await m.settle();
+      await m.go('away');
+      m.server.goneFinishes = 1;
+      m.server.result = 'signed';
+      await m.check();
+      await m.settle();
+      assert.equal(m.route(), 'away');
+      assert.equal(m.opened.length, 1);
+      assert.equal(m.sheet().visible, false);
+      assert.equal(m.sent.filter((s) => s.path === '/v1/account/signin/challenge').length, 1);
+
+      await m.go(screen);
+      await m.settle();
+      assert.equal(m.route(), screen);
+      assert.match(m.text(), /That request expired\. Start again to get a fresh one\./);
+      assert.equal(m.opened.length, 1);
+      await m.click('Sign in with Xaman');
+      assert.equal(m.opened.length, 2);
+      await m.check();
+      await m.settle();
+      assert.match(m.text(), screen === 'settings' ? /Set your passcode/ : /Create your passcode/);
+      assert.equal(m.stored(), '');
+    } finally { m.stop(); }
+  });
+}
+
+test('a cold start already on the sign-in screen does not reopen Xaman for a previous attempt', async () => {
+  const m = await app('signin');
+  try {
+    await m.click('Sign in with Xaman');
+    m.server.result = 'signed';
+    m.server.goneFinishes = 1;
+    await m.coldStart();
+    await m.settle();
+    assert.equal(m.route(), 'signin');
+    assert.equal(m.opened.length, 1, m.text());
+    assert.equal(m.sheet().visible, false);
+    assert.match(m.text(), /That request expired\. Start again to get a fresh one\./);
+    await m.click('Sign in with Xaman');
+    assert.equal(m.opened.length, 2);
+  } finally { m.stop(); }
+});
+
+test('navigating away while an automatic restart loads its challenge does not open Xaman', async () => {
+  const m = await app('settings');
+  try {
+    await m.beginSettings();
+    m.server.holdChallenge = true;
+    m.server.goneFinishes = 1;
+    m.server.result = 'signed';
+    await m.check();
+    assert.ok(m.server.releaseChallenge, 'the automatic restart requested a new challenge');
+    await m.go('away');
+    m.server.holdChallenge = false;
+    m.server.releaseChallenge!();
+    await m.settle();
+    assert.equal(m.route(), 'away');
+    assert.equal(m.opened.length, 1);
+    await m.go('settings');
+    assert.match(m.text(), /That request expired\. Start again to get a fresh one\./);
+    await m.click('Sign in with Xaman');
+    assert.equal(m.opened.length, 2);
   } finally { m.stop(); }
 });
 

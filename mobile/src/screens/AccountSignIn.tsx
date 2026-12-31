@@ -79,7 +79,10 @@ export function AccountSignIn({
     setWalletAvailable(null);
     setEnroll(null); setCode(''); setChallengeId(undefined);
     await advance();
-  }, setMsg);
+  }, setMsg, undefined, {
+    focused: () => stage === 'xaman' && !lockedRef.current,
+    show: () => setStage('xaman'),
+  });
   const startReverify = async (accountId?: string, force = false) => {
     if (accountId) reverifyAccount.current = accountId;
     try {

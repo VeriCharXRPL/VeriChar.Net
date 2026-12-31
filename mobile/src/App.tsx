@@ -25,7 +25,7 @@ import { bootGate, BOOT_COPY, type BootResult } from './boot/bootGate.ts';
 import { setSha256Provider, sha256Hex } from './security/proofHash.ts';
 import { expoSha256 } from './security/expoSha256.ts';
 import type { CompanionRole } from './security/scopeGuard.ts';
-import { clearAllXamanRequests, deleteItem, loadItem, saveItem } from './storage/sessionStore.ts';
+import { clearAllXamanRequests, deleteItem, loadItem, loadPendingWalletReverifications, saveItem } from './storage/sessionStore.ts';
 import { sessions } from './state/sessions.ts';
 import {
   clearRememberedProfile,
@@ -90,7 +90,7 @@ function CompanionApp() {
   // A tapped push waits here until every sign-in step is done; focusId then picks the matching row once.
   const [pendingTap, setPendingTap] = useState<PendingIntent | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
-  const api = useMemo(() => createApiClient({ config, fetchImpl, charityAccountFallback: true, signDeviceProof: deviceKey.signProof, onAccountSessionChecked: sessions.updateAccountExpiry, getAccountToken: () => sessions.account()?.token ?? null, onAccountTokenRotated: (s) => { const cur = sessions.account(); return sessions.set('account', { ...(cur || {}), token: s.token, expiresAt: s.expiresAt || cur?.expiresAt || new Date(Date.now() + 30 * 60_000).toISOString() }); }, getPortalToken: () => sessions.portal()?.token ?? null, getRole: () => role }), [role]);
+  const api = useMemo(() => createApiClient({ config, fetchImpl, getPendingWalletReverifications: loadPendingWalletReverifications, getAccountGeneration: sessions.accountGeneration, charityAccountFallback: true, signDeviceProof: deviceKey.signProof, onAccountSessionChecked: sessions.updateAccountExpiry, getAccountToken: () => sessions.account()?.token ?? null, onAccountTokenRotated: (s) => { const cur = sessions.account(); return sessions.set('account', { ...(cur || {}), token: s.token, expiresAt: s.expiresAt || cur?.expiresAt || new Date(Date.now() + 30 * 60_000).toISOString() }); }, getPortalToken: () => sessions.portal()?.token ?? null, getRole: () => role }), [role]);
   // Push (M3): register this phone only after a FULL sign-in; stop pushes before signing out. Never blocks either.
   const devicePush = useMemo(() => createDevicePush({
     api, source: nativePushTokenSource, appVersion: COMPANION_APP_VERSION, newUuid: randomUUID,
@@ -389,6 +389,7 @@ function CompanionApp() {
       <StatusBar style="light" />
       <AppLockedContext.Provider value={locked}>
         <SignerProvider api={api} accountId={accountId} role={role} identityReady={!!boot} isAuthenticated={() => !!sessions.account()} recoverSession={{ isAuthenticated: () => !!sessions.account(), onSignInRequired: () => { void lockActions.current?.expired(); } }}
+          menuOpen={menuOpen}
           onSettingsReverify={() => {
             if (appLock.isBlocked() || !sessions.account() || route.at === 'delete-account') return false;
             coldRestore.current = false;

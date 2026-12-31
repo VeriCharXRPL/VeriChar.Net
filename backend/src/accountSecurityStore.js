@@ -211,7 +211,12 @@ function handoffOperations(run) {
         } else if (p.replacedByHash) return false;
         p.replacedByHash = nextHash;
         await db.saveSession(p);
-        await db.saveHandoff({ previousHash, nextHash, expiresAt: iso(expiresAt), proof, attempts: 0 });
+        // Repeating verification never extends the two-minute window from the first handoff.
+        const deadline = Math.min(new Date(expiresAt).getTime(), current ? Date.parse(current.expiresAt) : at + 2 * 60_000);
+        await db.saveHandoff({
+          previousHash, nextHash, expiresAt: iso(deadline), proof,
+          attempts: current ? current.attempts : 0,
+        });
         return true;
       });
     },
@@ -248,19 +253,14 @@ function handoffOperations(run) {
         return true;
       });
     },
-    async transferSessionHandoff({ previousHash, nextPreviousHash }, at) {
-      return run([previousHash, nextPreviousHash], async (db) => {
-        const h = await db.handoff(previousHash);
+    async rotateSessionWithoutHandoff({ previousHash, nextHash }, at) {
+      return run([previousHash, nextHash], async (db) => {
         const p = await db.session(previousHash);
-        const n = await db.session(nextPreviousHash);
-        if (!h || !p || !n || p.revokedAt || n.revokedAt || Date.parse(h.expiresAt) <= at) return false;
-        await revoke(db, p, at);
-        p.replacedByHash = nextPreviousHash;
-        await db.saveSession(p);
-        n.replacedByHash = h.nextHash;
-        await db.saveSession(n);
-        await db.deleteHandoff(previousHash);
-        await db.saveHandoff({ ...h, previousHash: nextPreviousHash });
+        const n = await db.session(nextHash);
+        if (!p || !n || p.revokedAt || p.replacedByHash || n.revokedAt || p.accountId !== n.accountId) return false;
+        // The previous side of a handoff can only retry its verification, never refresh.
+        if (await db.handoff(previousHash)) return false;
+        await revoke(db, p, at, nextHash);
         return true;
       });
     },

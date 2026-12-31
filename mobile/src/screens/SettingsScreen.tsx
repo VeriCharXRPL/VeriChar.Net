@@ -194,6 +194,9 @@ export function SettingsScreen({
     },
     restore: (saved) => { walletFrom.current = saved; },
     showRestart: () => setPanel('wallet'),
+  }, {
+    focused: () => panel === 'wallet' && unlocked && Boolean(sessions.account()),
+    show: () => setPanel('wallet'),
   });
 
   // First-time setup refused because this session is not fresh from sign-in: send the existing

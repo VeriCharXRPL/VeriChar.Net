@@ -804,11 +804,13 @@ function createAccountSecurityRoutes({
     for (const previousHash of await store.getExpiredSessionHandoffs(at)) await store.expireSessionHandoff(previousHash, at);
   }
   function scheduleHandoffExpiry() {
-    const timer = setTimeout(() => { void expireSessionHandoffs().catch(() => console.error('Session handover expiry failed.')); }, HANDOFF_MS);
+    // Reading an expired handoff also revokes the previous session.
+    const timer = setTimeout(() => { void expireSessionHandoffs().catch(() => undefined); }, HANDOFF_MS);
     if (timer.unref) timer.unref();
   }
 
   async function rotateSession(ctx, patch, nowMs, request, response, { deviceProof = null, refresh = false, reverified = false, handoff = null, handoffRetry = null } = {}) {
+    if (refresh && ctx.session.handoff) throw new sec.AccountSecurityError('account_session_required', 401);
     let proof = deviceProof || ctx.deviceProof || null;
     if (!proof && request && request.headers && request.headers[DPOP_HEADER] && !ctx.viaCookie) {
       const dp = await verifyRequestDeviceProof(request, {
@@ -893,10 +895,11 @@ function createAccountSecurityRoutes({
         throw new sec.AccountSecurityError('challenge_expired', 410);
       }
     } else {
-      const stored = ctx.session.handoff ? await store.getSession(ctx.tokenHash) : null;
-      if (ctx.session.handoff || stored?.handoff) {
-        // Unlocking the app refreshes the previous session; keep the same recovery window on the new token.
-        const ok = await store.transferSessionHandoff({ previousHash: ctx.tokenHash, nextPreviousHash: tokenHash }, nowMs);
+      const stored = await store.getSession(ctx.tokenHash);
+      if (ctx.session.handoff || stored?.handoff || (refresh && store.rotateSessionWithoutHandoff)) {
+        const ok = store.rotateSessionWithoutHandoff
+          ? await store.rotateSessionWithoutHandoff({ previousHash: ctx.tokenHash, nextHash: tokenHash }, nowMs)
+          : false;
         if (!ok) {
           await store.revokeSession(tokenHash, nowMs);
           throw new sec.AccountSecurityError('account_session_required', 401);

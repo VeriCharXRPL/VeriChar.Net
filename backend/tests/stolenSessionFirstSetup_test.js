@@ -618,22 +618,162 @@ function suite(name, makeStore) {
       assert.equal(late.body.token, undefined);
       assert.ok((await store.getSession(hash(first.token))).revokedAt);
 
-      // Unlocking the phone can refresh the previous session while the lost response is still recoverable.
+      // A refused refresh leaves the lost response recoverable with the previous session.
       const second = await w.signIn(wallet);
       const ch2 = await w.challenge(second.token);
       const lost2 = await call('POST', '/v1/account/signin/finish', { token: second.token, body: w.signature(ch2, wallet) });
       assert.equal(lost2.status, 201, JSON.stringify(lost2.body));
       const refreshed = await call('POST', '/v1/account/session/refresh', { token: second.token, body: {} });
-      assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
-      const refreshedToken = refreshed.body.sessionToken;
-      assert.ok(refreshedToken);
-      const recovered = await call('POST', '/v1/account/signin/finish', { token: refreshedToken, body: w.signature(ch2, wallet) });
+      assert.equal(refreshed.status, 401, JSON.stringify(refreshed.body));
+      assert.equal(refreshed.body.sessionToken, undefined);
+      const recovered = await call('POST', '/v1/account/signin/finish', { token: second.token, body: w.signature(ch2, wallet) });
       assert.equal(recovered.status, 201, JSON.stringify(recovered.body));
       assert.notEqual(recovered.body.token, lost2.body.token);
-      assert.equal((await call('POST', '/v1/account/session/logout', { token: refreshedToken, body: {} })).status, 200);
-      for (const t of [refreshedToken, recovered.body.token]) {
+      assert.equal((await call('POST', '/v1/account/session/logout', { token: second.token, body: {} })).status, 200);
+      for (const t of [second.token, recovered.body.token]) {
         assert.equal((await call('GET', '/v1/account/session', { token: t })).status, 401);
       }
+    });
+
+    it('repeated re-verification cannot extend the two minutes from the first handoff', async () => {
+      const w = walletFixture();
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      for (const method of ['wallet', 'contact']) {
+        const wallet = w.xrpl.Wallet.generate();
+        const first = method === 'wallet'
+          ? await w.signIn(wallet)
+          : await contactSignIn('vendor', 'email', 'fixed.grace.' + clock + '@example.org');
+        clock += 11 * MIN;
+        const prepare = async (token) => {
+          if (method === 'wallet') {
+            const ch = await w.challenge(token);
+            assert.equal(ch.status, 201, JSON.stringify(ch.body));
+            const body = w.signature(ch, wallet);
+            return () => call('POST', '/v1/account/signin/finish', { token, body });
+          }
+          const rv = await call('POST', '/v1/account/contact/reverify', { token, body: {} });
+          assert.equal(rv.status, 202, JSON.stringify(rv.body));
+          const body = { challengeId: rv.body.challengeId, code: lastCode(emails) };
+          return () => call('POST', '/v1/account/contact/reverify/finish', { token, body });
+        };
+        let old = first.token;
+        let replacement = null;
+        const started = clock;
+        let finish = await prepare(old);
+        let result = await finish();
+        assert.equal(result.status, 201, method + ': ' + JSON.stringify(result.body));
+        replacement = result.body.token;
+
+        clock = started + 50_000;
+        finish = await prepare(old);
+        result = await finish();
+        assert.equal(result.status, 201, method + ': ' + JSON.stringify(result.body));
+        assert.ok((await store.getSession(hash(replacement))).revokedAt);
+        replacement = result.body.token;
+        assert.equal(Date.parse((await store.getSession(hash(old))).handoff.expiresAt), started + 2 * MIN, method);
+
+        if (method === 'wallet') {
+          const refreshed = await call('POST', '/v1/account/session/refresh', { token: old, body: {} });
+          assert.equal(refreshed.status, 401, JSON.stringify(refreshed.body));
+        }
+        clock = started + 100_000;
+        finish = await prepare(old);
+        result = await finish();
+        assert.equal(result.status, 201, method + ': ' + JSON.stringify(result.body));
+        replacement = result.body.token;
+        assert.equal(Date.parse((await store.getSession(hash(old))).handoff.expiresAt), started + 2 * MIN, method);
+
+        clock = started + 2 * MIN - 1;
+        result = await finish();
+        assert.equal(result.status, 201, method + ': lost response still recovers before the deadline: ' + JSON.stringify(result.body));
+        assert.notEqual(result.body.token, replacement);
+        replacement = result.body.token;
+
+        clock = started + 2 * MIN;
+        assert.equal((await call('GET', '/v1/account/session', { token: old })).status, 401, method);
+        const late = await finish();
+        assert.ok([401, 410].includes(late.status), JSON.stringify(late.body));
+        assert.equal(late.body?.token, undefined);
+        assert.ok((await store.getSession(hash(old))).revokedAt);
+        assert.ok((await store.getSession(hash(first.token))).revokedAt);
+
+        // Using the newest replacement starts from a live session; a later verification gets its own window.
+        assert.equal((await call('GET', '/v1/account/session', { token: replacement })).status, 200, method);
+      }
+    });
+
+    it('the previous session cannot refresh during a handoff, and the replacement can refresh', async () => {
+      const w = walletFixture();
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      for (const method of ['wallet', 'contact']) {
+        const wallet = w.xrpl.Wallet.generate();
+        const device = method === 'contact' ? deviceKey() : null;
+        const first = method === 'wallet' ? await w.signIn(wallet)
+          : await contactSignIn('vendor', 'email', 'no.refresh.' + clock + '@example.org', device);
+        clock += 11 * MIN;
+        let path; let body;
+        if (method === 'wallet') {
+          const ch = await w.challenge(first.token);
+          assert.equal(ch.status, 201, JSON.stringify(ch.body));
+          path = '/v1/account/signin/finish';
+          body = w.signature(ch, wallet);
+        } else {
+          const rv = await call('POST', '/v1/account/contact/reverify', { token: first.token, body: {}, device });
+          assert.equal(rv.status, 202, JSON.stringify(rv.body));
+          path = '/v1/account/contact/reverify/finish';
+          body = { challengeId: rv.body.challengeId, code: lastCode(emails) };
+        }
+        const lost = await call('POST', path, { token: first.token, device, body });
+        assert.equal(lost.status, 201, JSON.stringify(lost.body));
+        const before = await store.getSession(hash(first.token));
+
+        const refusedRefresh = await call('POST', '/v1/account/session/refresh', { token: first.token, device, body: {} });
+        assert.equal(refusedRefresh.status, 401, method + ': ' + JSON.stringify(refusedRefresh.body));
+        assert.equal(refusedRefresh.body.error, 'account_session_required');
+        assert.equal(refusedRefresh.body.sessionToken, undefined);
+        const after = await store.getSession(hash(first.token));
+        assert.equal(after.revokedAt || null, null);
+        assert.equal(after.replacedByHash, before.replacedByHash);
+        assert.equal(after.handoff.expiresAt, before.handoff.expiresAt);
+
+        const recovered = await call('POST', path, { token: first.token, device, body });
+        assert.equal(recovered.status, 201, method + ': ' + JSON.stringify(recovered.body));
+        const refreshed = await call('POST', '/v1/account/session/refresh', { token: recovered.body.token, device, body: {} });
+        assert.equal(refreshed.status, 200, method + ': ' + JSON.stringify(refreshed.body));
+        const current = refreshed.body.sessionToken;
+        assert.ok(current);
+        assert.equal((await call('GET', '/v1/account/session', { token: current, device })).status, 200);
+        assert.ok((await store.getSession(hash(first.token))).revokedAt);
+      }
+
+      // A refresh that loaded the old session before verification completed must not split the handoff.
+      const wallet = w.xrpl.Wallet.generate();
+      const first = await w.signIn(wallet);
+      clock += 11 * MIN;
+      const ch = await w.challenge(first.token);
+      const original = store.createSession;
+      let verified = null;
+      let intercepted = false;
+      store.createSession = async function (rec, ...rest) {
+        const created = await original.call(this, rec, ...rest);
+        if (!intercepted) {
+          intercepted = true;
+          verified = await call('POST', '/v1/account/signin/finish', { token: first.token, body: w.signature(ch, wallet) });
+        }
+        return created;
+      };
+      let raced;
+      try {
+        raced = await call('POST', '/v1/account/session/refresh', { token: first.token, body: {} });
+      } finally {
+        store.createSession = original;
+      }
+      assert.ok(verified);
+      assert.equal(verified.status, 201, JSON.stringify(verified.body));
+      assert.equal(raced.status, 401, JSON.stringify(raced.body));
+      const retry = await call('POST', '/v1/account/signin/finish', { token: first.token, body: w.signature(ch, wallet) });
+      assert.equal(retry.status, 201, JSON.stringify(retry.body));
+      assert.equal((await call('GET', '/v1/account/session', { token: retry.body.token })).status, 200);
     });
 
     for (const ending of ['revoked', 'expired', 'absolute expiry']) {

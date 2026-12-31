@@ -47,6 +47,9 @@ export interface ClientOptions {
   getAccountToken: () => string | null;
   /** Called when the server rotates the account session token on privilege upgrade. */
   onAccountTokenRotated?: (session: { token: string; expiresAt?: string }) => void | Promise<void>;
+  /** Saved wallet re-verifications, used only to recover a lost response before unlocking. */
+  getPendingWalletReverifications?: () => Promise<Array<{ challengeId: string; requestSecret: string; accountId?: string }>>;
+  getAccountGeneration?: () => number;
   /** Companion only: sign a DPoP-style device proof (X-VeriChar-Device-Proof) with this phone's P-256 key. */
   signDeviceProof?: (input: { method: string; path: string; apiOrigin?: string; accessToken?: string }) => Promise<string>;
   onAccountSessionChecked?: (token: string, expiresAt: string) => void | Promise<void>;
@@ -106,7 +109,7 @@ export function createApiClient(opts: ClientOptions) {
   const fetchImpl: FetchLike = opts.fetchImpl ?? ((url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>);
   if (!base.startsWith('https://') && !(opts.config.variant === 'development' && base.startsWith('http://'))) throw new Error('https_required');
 
-  async function call<T>(method: string, rawPath: string, body?: unknown, query?: Record<string, string>, optionalAccount = false): Promise<T> {
+  async function sendCall<T>(method: string, rawPath: string, body?: unknown, query?: Record<string, string>, optionalAccount = false): Promise<T> {
     const path = normalizePath(rawPath);
     assertCompanionRoute(opts.getRole(), method, path);
     assertSafeOutbound(method, path, body);
@@ -175,6 +178,11 @@ export function createApiClient(opts: ClientOptions) {
       const rotated = (json as { sessionToken?: unknown; sessionExpiresAt?: unknown }).sessionToken;
       if (typeof rotated === 'string' && ACCOUNT.test(rotated)) {
         const exp = (json as { sessionExpiresAt?: unknown }).sessionExpiresAt;
+        const previous = headers.authorization?.startsWith('Bearer ') ? headers.authorization.slice(7) : headers['x-verichar-account-session'];
+        if (previous && trackingEnabled) {
+          rotations.set(previous, { token: rotated, expiresAt: typeof exp === 'string' ? exp : undefined });
+          if (rotations.size > 20) rotations.delete(rotations.keys().next().value!);
+        }
         await opts.onAccountTokenRotated({ token: rotated, expiresAt: typeof exp === 'string' ? exp : undefined });
       }
     }
@@ -187,6 +195,163 @@ export function createApiClient(opts: ClientOptions) {
     }
     return json as T;
   }
+  type Verification = {
+    path: string;
+    body: Record<string, string>;
+    previous: string;
+    generation: number | undefined;
+    at: number;
+    result?: Record<string, unknown>;
+    deliver?: boolean;
+    accountId?: string;
+  };
+  const trackingEnabled = Boolean(opts.getPendingWalletReverifications);
+  const verifications = new Map<string, Verification>();
+  const finishing = new Map<string, Promise<unknown>>();
+  const rotations = new Map<string, { token: string; expiresAt?: string }>();
+  let recovering: Promise<boolean> | null = null;
+  const WALLET_FINISH = '/v1/account/signin/finish';
+  const CONTACT_FINISH = '/v1/account/contact/reverify/finish';
+  const REFRESH = '/v1/account/session/refresh';
+
+  const sameGeneration = (v: Verification) => v.generation === opts.getAccountGeneration?.();
+  const latest = (token: string): { token: string; expiresAt?: string } => {
+    let out: { token: string; expiresAt?: string } = { token };
+    for (let i = 0; i < 20 && rotations.has(out.token); i++) out = rotations.get(out.token)!;
+    return out;
+  };
+  const activeVerification = (key: string): Verification | undefined => {
+    const v = verifications.get(key);
+    if (!v) return undefined;
+    if (!sameGeneration(v) || Date.now() - v.at >= 120_000) {
+      verifications.delete(key);
+      return undefined;
+    }
+    return v;
+  };
+
+  async function trackedFinish<T>(key: string, v: Verification, recover: boolean): Promise<T> {
+    for (const k of [...verifications.keys()]) activeVerification(k);
+    verifications.set(key, v);
+    const promise = (async () => {
+      try {
+        const out = await sendCall<T>('POST', v.path, v.body, undefined, v.path === WALLET_FINISH);
+        const r = out as Record<string, unknown> | null;
+        if (r && typeof r.token === 'string' && ACCOUNT.test(r.token) && typeof r.expiresAt === 'string') {
+          const account = r.account as { id?: string } | undefined;
+          if (v.accountId && account?.id !== v.accountId) {
+            verifications.delete(key);
+          } else {
+            v.result = r;
+            v.deliver = recover && v.path === WALLET_FINISH;
+            v.at = Date.now();
+          }
+        } else if (!recover) {
+          verifications.delete(key);
+        }
+        return out;
+      } catch (e) {
+        const transient = e instanceof ApiError ? e.status >= 500 : !(e instanceof NetworkRefusedError);
+        if (!transient && !recover) verifications.delete(key);
+        throw e;
+      }
+    })();
+    finishing.set(key, promise);
+    try { return await promise; }
+    finally { if (finishing.get(key) === promise) finishing.delete(key); }
+  }
+
+  async function call<T>(method: string, rawPath: string, body?: unknown, query?: Record<string, string>, optionalAccount = false): Promise<T> {
+    if (!trackingEnabled || method !== 'POST') return sendCall<T>(method, rawPath, body, query, optionalAccount);
+    const path = normalizePath(rawPath);
+    if (path === '/v1/account/session/logout') {
+      verifications.clear();
+      rotations.clear();
+    }
+    const isVerification = (path === WALLET_FINISH && optionalAccount) || path === CONTACT_FINISH;
+    const previous = opts.getAccountToken();
+    const b = body as Record<string, string> | undefined;
+    if (!isVerification || !previous || !b || typeof b.challengeId !== 'string') {
+      return sendCall<T>(method, rawPath, body, query, optionalAccount);
+    }
+    const key = path + ':' + b.challengeId;
+    if (recovering) await recovering.catch(() => false);
+    const saved = activeVerification(key);
+    if (saved?.deliver && saved.result) {
+      const nowToken = opts.getAccountToken();
+      const current = latest(String(saved.result.token));
+      if (nowToken && nowToken === current.token) {
+        verifications.delete(key);
+        return {
+          ...saved.result,
+          token: current.token,
+          ...(current.token !== saved.result.token && current.expiresAt ? { expiresAt: current.expiresAt } : {}),
+        } as T;
+      }
+    }
+    const inflight = finishing.get(key);
+    if (inflight) return await inflight as T;
+    return trackedFinish<T>(key, {
+      path, body: { ...b }, previous: opts.getAccountToken() ?? previous,
+      generation: opts.getAccountGeneration?.(), at: Date.now(),
+    }, false);
+  }
+
+  async function adoptVerification(previous: string, v: Verification): Promise<boolean> {
+    if (!opts.onAccountTokenRotated || !v.result || !sameGeneration(v) || opts.getAccountToken() !== previous || v.previous !== previous) return false;
+    const account = v.result.account as { id?: string } | undefined;
+    if (v.accountId && account?.id !== v.accountId) return false;
+    await opts.onAccountTokenRotated({ token: String(v.result.token), expiresAt: String(v.result.expiresAt) });
+    return opts.getAccountToken() === v.result.token;
+  }
+
+  async function recoverRefresh(previous: string): Promise<boolean> {
+    if (!opts.onAccountTokenRotated || !previous) return false;
+    await Promise.allSettled([...finishing.values()]);
+    const current = opts.getAccountToken();
+    if (!current) return false;
+    if (current !== previous) return true;
+
+    for (const key of [...verifications.keys()].reverse()) {
+      const v = activeVerification(key);
+      if (v?.result && await adoptVerification(previous, v)) return true;
+    }
+
+    const candidates: Verification[] = [];
+    for (const key of [...verifications.keys()].reverse()) {
+      const v = activeVerification(key);
+      if (v && !v.result && v.previous === previous) candidates.push(v);
+    }
+    try {
+      const saved = await opts.getPendingWalletReverifications?.() ?? [];
+      for (const item of saved) {
+        if (!item.challengeId || !item.requestSecret) continue;
+        if (candidates.some((v) => v.path === WALLET_FINISH && v.body.challengeId === item.challengeId)) continue;
+        candidates.push({
+          path: WALLET_FINISH,
+          body: { challengeId: item.challengeId, requestSecret: item.requestSecret },
+          previous, generation: opts.getAccountGeneration?.(), at: Date.now(),
+          ...(item.accountId ? { accountId: item.accountId } : {}),
+        });
+      }
+    } catch { /* Try the verification already held in memory. */ }
+
+    for (const v of candidates) {
+      if (opts.getAccountToken() !== previous) {
+        return Boolean(opts.getAccountToken()) && sameGeneration(v);
+      }
+      if (!sameGeneration(v)) return false;
+      const key = v.path + ':' + v.body.challengeId;
+      try {
+        await trackedFinish(key, v, true);
+      } catch { continue; }
+      if (await adoptVerification(previous, v)) return true;
+      const after = opts.getAccountToken();
+      if (after && after !== previous && sameGeneration(v)) return true;
+    }
+    return false;
+  }
+
   /** Finish routes answer 202 while Xaman is still waiting. */
   async function finish<T>(path: string, body: Record<string, string>, walletReverify = false): Promise<{ pending: true; payloadResolved?: boolean } | ({ pending: false } & T)> {
     const out = await call<Record<string, unknown>>('POST', path, body, undefined, walletReverify);
@@ -276,7 +441,33 @@ export function createApiClient(opts: ClientOptions) {
     logout: () => { pendingReverify = null; return call<{ signedOut: true }>('POST', '/v1/account/session/logout'); },
     getSecurity: () => call<{ session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; steppedUpAt: string | null; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/security'),
     getSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/session'),
-    refreshSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('POST', '/v1/account/session/refresh', {}),
+    refreshSession: async () => {
+      if (!trackingEnabled) return call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('POST', REFRESH, {});
+      if (recovering) await recovering.catch(() => false);
+      await Promise.allSettled([...finishing.values()]);
+      const before = opts.getAccountToken();
+      if (before) {
+        for (const key of [...verifications.keys()].reverse()) {
+          const v = activeVerification(key);
+          if (v?.result && await adoptVerification(before, v)) {
+            // The replacement is new. Read it without rotating it before its caller saves the same response.
+            return await call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/session');
+          }
+        }
+      }
+      const previous = opts.getAccountToken();
+      const generation = opts.getAccountGeneration?.();
+      try {
+        return await call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('POST', REFRESH, {});
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.status !== 401 || e.code !== 'account_session_required' || !previous) throw e;
+        if (generation !== opts.getAccountGeneration?.() || !opts.getAccountToken()) throw e;
+        if (!recovering) recovering = recoverRefresh(previous).finally(() => { recovering = null; });
+        const recovered = await recovering;
+        if (!recovered || generation !== opts.getAccountGeneration?.() || !opts.getAccountToken()) throw e;
+        return await call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/session');
+      }
+    },
     listSessions: () => call<{ sessions: { id: string; current: boolean; remembered: boolean; deviceBound: boolean; deviceJkt: string | null; createdAt: string | null; lastSeenAt: string | null; expiresAt: string; absoluteExpiresAt: string | null; passcodeOk: boolean; secondFactorOk: boolean }[] }>('GET', '/v1/account/sessions'),
     logoutAllSessions: (keepCurrent = false) => call<{ signedOutAll: boolean; revokedOthers: boolean; revokedCount: number }>('POST', '/v1/account/sessions/logout-all', { keepCurrent }),
     getKdf: () => call<{ kdf: { salt: string; iterations: number } }>('GET', '/v1/account/passcode/kdf'),

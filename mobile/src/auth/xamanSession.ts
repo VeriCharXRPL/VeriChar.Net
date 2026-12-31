@@ -388,6 +388,24 @@ export function createXamanSession(deps: XamanDeps) {
     }
     const capacityOwner = deps.identity ? await refreshOwner() : undefined;
     if (g !== generation) throw new ApiError(503, 'xaman_busy');
+    // A new wallet verification replaces any earlier expired notice for the same screen.
+    if (rec.kind === 'account' && (rec.ctx.screen === 'xaman-reverify-signin' || rec.ctx.screen === 'xaman-reverify-settings')) {
+      let cleared = false;
+      for (const [id, item] of [...inbox.entries()]) {
+        if (id !== rec.requestId && item.request.kind === 'account' && item.request.ctx.screen === rec.ctx.screen
+            && item.recovered?.discarded && item.recovered.gone
+            && (!deps.identity || matchesOwner(item, capacityOwner))) {
+          inbox.delete(id);
+          offered.delete(id);
+          liveSignIns.delete(id);
+          cleared = true;
+        }
+      }
+      if (cleared) {
+        try { await persistLater(); } catch { /* The new request still proceeds. */ }
+        if (g !== generation) throw new ApiError(503, 'xaman_busy');
+      }
+    }
     const capacity = async (owner: XamanOwner | undefined): Promise<number> => {
       let other: DeferredRequest[] = [];
       try {

@@ -25,6 +25,7 @@ interface Signer {
   confirmItsYou(): Promise<boolean>;
   leaveWalletReverify?(screen: PendingRequest['ctx']['screen']): Promise<RecoveredSignature | null>;
   savedWalletReverify?(screen: PendingRequest['ctx']['screen']): Promise<PendingRequest | null>;
+  walletReverifyCanRestart?(requestId?: string): boolean;
   subscribeRecovered?(handler: RecoveryHandler): () => void;
 }
 type RecoveryHandler = (e: RecoveredSignature) => boolean | Promise<boolean>;
@@ -52,14 +53,19 @@ export function recoveredLink(e: RecoveredSignature): string | null {
 const isWalletReverify = (rec: PendingRequest | null | undefined): boolean =>
   rec?.kind === 'account' && (rec.ctx?.screen === 'xaman-reverify-signin' || rec.ctx?.screen === 'xaman-reverify-settings');
 
-export function SignerProvider({ api, accountId, hardware, children, role = null, identityReady = true, loadIdentity, isAuthenticated, recoverSession, onSettingsReverify }: {
+export function SignerProvider({ api, accountId, hardware, children, role = null, identityReady = true, loadIdentity, isAuthenticated, recoverSession, onSettingsReverify, menuOpen = false }: {
   api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; children: ReactNode;
   role?: string | null; identityReady?: boolean; loadIdentity?: () => Promise<XamanOwner | undefined>;
   isAuthenticated?: () => boolean;
   recoverSession?: { isAuthenticated(): boolean; onSignInRequired(): void };
   /** Open Settings when a recovered wallet sign-in belongs to a Settings panel that is no longer mounted. */
   onSettingsReverify?: () => boolean;
+  menuOpen?: boolean;
 }) {
+  // Only requests started during this app session may open Xaman again automatically.
+  const walletRequestsThisRun = useRef(new Set<string>());
+  const menuOpenRef = useRef(menuOpen);
+  menuOpenRef.current = menuOpen;
   const settingsReturn = useRef(onSettingsReverify);
   settingsReturn.current = onSettingsReverify;
   const redirected = useRef(new Set<string>());
@@ -352,7 +358,9 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
               if (!handled && !interrupted && epoch === deliveryEpoch.current && !lockedRef.current
                   && e.request.kind === 'account' && e.request.ctx.screen === 'xaman-reverify-settings'
                   && (!identityRef.current.recoverSession || verified)) {
-                if ((e.discarded && !(e.gone && !e.request.ctx.restarted)) || e.request.ctx.dismissed || !e.request.ctx.panel) {
+                if (e.discarded && e.gone && !e.request.ctx.dismissed && e.request.ctx.panel) {
+                  // Keep the expired result until the person opens this screen again. Do not navigate.
+                } else if (e.discarded || e.request.ctx.dismissed || !e.request.ctx.panel) {
                   // An expired, declined, or abandoned return must not reopen Settings later.
                   handled = true;
                 } else if (settingsReturn.current && !redirected.current.has(e.request.requestId)) {
@@ -489,7 +497,10 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
     let ownWaiter: ((t: Terminal) => void) | null = null;
     const done = new Promise<Terminal>((resolve) => { ownWaiter = resolve; waiter.current = resolve; });
     const tracked = ownWaiter as ((t: Terminal) => void) | null;
-    if (tracked && isWalletReverify(rec)) signOwners.current.set(tracked, { screen: ctx.screen, isActive });
+    if (tracked && isWalletReverify(rec)) {
+      signOwners.current.set(tracked, { screen: ctx.screen, isActive });
+      walletRequestsThisRun.current.add(rec.requestId);
+    }
     setSheet({ purpose, signUrl: info.signUrl, expiresAt: info.expiresAt, sendsFunds: kind === 'gift' });
     try {
       await session.start(rec, info.signUrl);
@@ -531,9 +542,15 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
     return null;
   }, [session]);
 
+  const walletReverifyCanRestart = useCallback((requestId?: string): boolean => {
+    if (lockedRef.current || menuOpenRef.current) return false;
+    const state = AppState.currentState;
+    if (state === 'background' || state === 'inactive') return false;
+    return requestId === undefined || walletRequestsThisRun.current.has(requestId);
+  }, []);
   const savedWalletReverify = useCallback((screen: PendingRequest['ctx']['screen']) => session.savedWalletReverify(screen), [session]);
-  const value = useMemo(() => ({ sign, confirmItsYou, subscribeRecovered, leaveWalletReverify, savedWalletReverify }),
-    [sign, confirmItsYou, subscribeRecovered, leaveWalletReverify, savedWalletReverify]);
+  const value = useMemo(() => ({ sign, confirmItsYou, subscribeRecovered, leaveWalletReverify, savedWalletReverify, walletReverifyCanRestart }),
+    [sign, confirmItsYou, subscribeRecovered, leaveWalletReverify, savedWalletReverify, walletReverifyCanRestart]);
   const stepUpBridge = useMemo(() => ({ request: (rec: PendingRequest) => recoveryStepUp.current(rec) }), []);
   return (
     <Ctx.Provider value={value}>

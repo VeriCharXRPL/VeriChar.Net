@@ -140,6 +140,26 @@ export async function saveXamanCheckLater(items: DeferredRequest[], owner: Quiet
     else await saveItem('vc.xamanCheckLater', JSON.stringify(all));
   });
 }
+/** Read saved wallet re-verifications without changing the signer's pending requests. */
+export async function loadPendingWalletReverifications(): Promise<Array<{ challengeId: string; requestSecret: string; accountId?: string }>> {
+  const [active, later] = await Promise.all([
+    loadItem('vc.xamanPending').then((v) => v ? JSON.parse(v) as import('../auth/xamanSession.ts').PendingRequest : null).catch(() => null),
+    serializeLater(readAllLater).catch(() => [] as DeferredRequest[]),
+  ]);
+  const requests = [
+    ...(active ? [active] : []),
+    ...later.filter((item) => item && !item.recovered && item.request).reverse().map((item) => item.request),
+  ];
+  const out: Array<{ challengeId: string; requestSecret: string; accountId?: string }> = [];
+  for (const r of requests) {
+    if (r.kind !== 'account' || r.ctx?.bound !== true
+        || (r.ctx.screen !== 'xaman-reverify-signin' && r.ctx.screen !== 'xaman-reverify-settings')
+        || !r.requestId || !r.requestSecret || out.some((o) => o.challengeId === r.requestId)) continue;
+    out.push({ challengeId: r.requestId, requestSecret: r.requestSecret, ...(r.ctx.id ? { accountId: r.ctx.id } : {}) });
+  }
+  return out;
+}
+
 export function onXamanCheckLaterReset(fn: () => void): () => void {
   resetListeners.add(fn);
   return () => { resetListeners.delete(fn); };
