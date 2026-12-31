@@ -305,11 +305,11 @@ for (const [mode, pgUrl] of modes) {
           await client.query(sql);
           const fingerprint = require('../src/proConfidentiality').confidentialityFingerprint(pro.address);
           await client.query(
-            'UPDATE pro_confidentiality_acceptances SET member_id = NULL, account = NULL, accepted_text = NULL, account_fingerprint = $2 WHERE member_id = $1',
+            'UPDATE pro_confidentiality_acceptances SET member_id = NULL, account = NULL, accepted_text = NULL, platform = NULL, account_fingerprint = $2 WHERE member_id = $1',
             [pro.id, fingerprint]);
           await client.query('DELETE FROM veripro_members WHERE id = $1', [pro.id]);
-          const r = await client.query('SELECT member_id, account, accepted_text FROM pro_confidentiality_acceptances WHERE account_fingerprint = $1', [fingerprint]);
-          assert.deepEqual(r.rows, [{ member_id: null, account: null, accepted_text: null }]);
+          const r = await client.query('SELECT member_id, account, accepted_text, platform FROM pro_confidentiality_acceptances WHERE account_fingerprint = $1', [fingerprint]);
+          assert.deepEqual(r.rows, [{ member_id: null, account: null, accepted_text: null, platform: null }]);
           await client.query('COMMIT');
         } catch (e) {
           await client.query('ROLLBACK');

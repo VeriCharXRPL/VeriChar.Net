@@ -26,12 +26,13 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM pg_attribute
      WHERE attrelid = 'pro_confidentiality_acceptances'::regclass
-       AND attname IN ('member_id', 'account', 'accepted_text') AND attnotnull
+       AND attname IN ('member_id', 'account', 'accepted_text', 'platform') AND attnotnull
   ) THEN
     ALTER TABLE pro_confidentiality_acceptances
       ALTER COLUMN member_id DROP NOT NULL,
       ALTER COLUMN account DROP NOT NULL,
-      ALTER COLUMN accepted_text DROP NOT NULL;
+      ALTER COLUMN accepted_text DROP NOT NULL,
+      ALTER COLUMN platform DROP NOT NULL;
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -49,10 +50,10 @@ BEGIN
   ) THEN
     ALTER TABLE pro_confidentiality_acceptances
       ADD CONSTRAINT pro_confidentiality_acceptances_retention_check CHECK (
-        (member_id IS NOT NULL AND account IS NOT NULL AND accepted_text IS NOT NULL
+        (member_id IS NOT NULL AND account IS NOT NULL AND accepted_text IS NOT NULL AND platform IS NOT NULL
           AND account_fingerprint IS NULL)
         OR
-        (member_id IS NULL AND account IS NULL AND accepted_text IS NULL
+        (member_id IS NULL AND account IS NULL AND accepted_text IS NULL AND platform IS NULL
           AND account_fingerprint IS NOT NULL AND account_fingerprint ~ '^[0-9a-f]{128}$')
       );
   END IF;
@@ -77,16 +78,18 @@ END
 $$;
 
 CREATE OR REPLACE FUNCTION pro_confidentiality_acceptances_write_once() RETURNS trigger AS $$
-DECLARE scrubbed_columns TEXT[] := ARRAY['member_id', 'account', 'accepted_text', 'account_fingerprint'];
+DECLARE scrubbed_columns TEXT[] := ARRAY['member_id', 'account', 'accepted_text', 'platform', 'account_fingerprint'];
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF OLD.member_id IS NOT NULL
        AND OLD.account IS NOT NULL
        AND OLD.accepted_text IS NOT NULL
+       AND OLD.platform IS NOT NULL
        AND OLD.account_fingerprint IS NULL
        AND NEW.member_id IS NULL
        AND NEW.account IS NULL
        AND NEW.accepted_text IS NULL
+       AND NEW.platform IS NULL
        AND NEW.account_fingerprint IS NOT NULL
        AND NEW.account_fingerprint ~ '^[0-9a-f]{128}$'
        AND (to_jsonb(NEW) - scrubbed_columns) = (to_jsonb(OLD) - scrubbed_columns) THEN
@@ -121,7 +124,7 @@ $$;
 CREATE OR REPLACE FUNCTION pro_confidentiality_acceptances_insert() RETURNS trigger AS $$
 BEGIN
   PERFORM 1 FROM veripro_members WHERE id = NEW.member_id FOR SHARE;
-  IF NOT FOUND OR NEW.account_fingerprint IS NOT NULL OR NEW.account IS NULL OR NEW.accepted_text IS NULL THEN
+  IF NOT FOUND OR NEW.account_fingerprint IS NOT NULL OR NEW.account IS NULL OR NEW.accepted_text IS NULL OR NEW.platform IS NULL THEN
     RAISE EXCEPTION 'a confidentiality acceptance requires an existing member' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;

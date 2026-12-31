@@ -35,6 +35,7 @@ for (const [mode, pgUrl] of modes) {
         assert.equal(before.account, pro.address);
         assert.equal(typeof before.text, 'string');
         assert.equal(before.accountFingerprint, undefined);
+        assert.equal(before.platform, 'web');
         const fp = expectedFingerprint(pro.address);
 
         const savedKey = process.env.APPLICATION_DATA_KEY;
@@ -49,7 +50,7 @@ for (const [mode, pgUrl] of modes) {
 
         if (c.pool) {
           await assert.rejects(c.pool.query(
-            'UPDATE pro_confidentiality_acceptances SET member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2 WHERE member_id=$1',
+            'UPDATE pro_confidentiality_acceptances SET member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2 WHERE member_id=$1',
             [pro.id, fp]));
           await assert.rejects(c.pool.query('DELETE FROM veripro_members WHERE id=$1', [pro.id]));
 
@@ -57,14 +58,16 @@ for (const [mode, pgUrl] of modes) {
             ["account=NULL", []],
             ["accepted_text=NULL", []],
             ["member_id=NULL, account=NULL, accepted_text=NULL", []],
-            ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint='bad'", []],
-            ["account=NULL, accepted_text=NULL, account_fingerprint=$2", [fp]],
-            ["member_id=NULL, accepted_text=NULL, account_fingerprint=$2", [fp]],
-            ["member_id=NULL, account=NULL, account_fingerprint=$2", [fp]],
-            ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2, version='2'", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint='bad'", []],
+            ["account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2", [fp]],
+            ["member_id=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2", [fp]],
+            ["member_id=NULL, account=NULL, platform=NULL, account_fingerprint=$2", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, version='2'", [fp]],
             ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2, platform='android'", [fp]],
-            ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2, accepted_at=NOW()+INTERVAL '1 day'", [fp]],
-            ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2, text_sha256=repeat('a',64)", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2", [fp]],
+            ["platform=NULL", []],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, accepted_at=NOW()+INTERVAL '1 day'", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, text_sha256=repeat('a',64)", [fp]],
           ];
           for (const [set, args] of attempts) {
             const client = await c.pool.connect();
@@ -94,6 +97,7 @@ for (const [mode, pgUrl] of modes) {
         await run(['find', pro.address], c.veriproStore, (line) => output.push(line));
         assert.equal(JSON.parse(output[0]).length, 1);
         assert.equal(output[0].includes(pro.address), false);
+        assert.equal(Object.hasOwn(JSON.parse(output[0])[0], 'platform'), false);
         assert.equal(await c.veriproStore.deleteMember(pro.id), false);
         assert.equal(await c.veriproStore.getConfidentialityAcceptance(pro.id), null);
 
@@ -103,7 +107,7 @@ for (const [mode, pgUrl] of modes) {
         assert.deepEqual(sort(found[0]), sort({
           memberId: null, account: null, accountFingerprint: fp,
           version: before.version, textSha256: before.textSha256, text: null,
-          acceptedAt: before.acceptedAt, platform: before.platform,
+          acceptedAt: before.acceptedAt, platform: null,
         }));
         assert.deepEqual(await c.veriproStore.findDeletedConfidentialityAcceptances(other.address), []);
         assert.deepEqual(await c.veriproStore.getConfidentialityAcceptance(other.id), otherBefore);
@@ -114,6 +118,9 @@ for (const [mode, pgUrl] of modes) {
           assert.equal(rows[0].member_id, null);
           assert.equal(rows[0].account, null);
           assert.equal(rows[0].accepted_text, null);
+          assert.equal(rows[0].platform, null);
+          assert.deepEqual(Object.entries(rows[0]).filter(([, v]) => v !== null).map(([k]) => k).sort(),
+            ['accepted_at', 'account_fingerprint', 'text_sha256', 'version']);
           const all = JSON.stringify((await c.pool.query('SELECT * FROM pro_confidentiality_acceptances')).rows);
           assert.equal(all.includes(pro.address), false);
           assert.equal(all.includes(pro.id), false);

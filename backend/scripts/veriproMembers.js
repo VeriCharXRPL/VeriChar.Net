@@ -16,7 +16,7 @@ async function run(args, store, log = console.log) {
   if (args.length === 2 && args[0] === 'find') {
     const rows = await store.findDeletedConfidentialityAcceptances(args[1]);
     log(JSON.stringify(rows.map((r) => ({
-      version: r.version, textSha256: r.textSha256, acceptedAt: r.acceptedAt, platform: r.platform,
+      version: r.version, textSha256: r.textSha256, acceptedAt: r.acceptedAt,
     })), null, 2));
     return;
   }

@@ -157,7 +157,7 @@ function createMemoryVeriProStore() {
           textSha256: r.textSha256,
           text: null,
           acceptedAt: r.acceptedAt,
-          platform: r.platform,
+          platform: null,
         });
       });
       for (const key of keys) confidentiality.delete(key);
@@ -494,7 +494,7 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
           'SELECT member_id, account, version, text_sha256 FROM pro_confidentiality_acceptances WHERE member_id = $1 FOR UPDATE', [id]);
         for (const record of records.rows) {
           const updated = await client.query(
-            'UPDATE pro_confidentiality_acceptances SET member_id = NULL, account = NULL, accepted_text = NULL, account_fingerprint = $4 '
+            'UPDATE pro_confidentiality_acceptances SET member_id = NULL, account = NULL, accepted_text = NULL, platform = NULL, account_fingerprint = $4 '
             + 'WHERE member_id = $1 AND version = $2 AND text_sha256 = $3',
             [id, record.version, record.text_sha256, confidentialityFingerprint(record.account)]);
           if (updated.rowCount !== 1) throw new Error('confidentiality acceptance could not be scrubbed');
