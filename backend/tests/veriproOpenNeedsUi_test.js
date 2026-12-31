@@ -118,6 +118,7 @@ async function loadVeriPro() {
   return {
     getEl, calls, jsonRes,
     setFetch(fn) { fetchHandler = fn; },
+    setTimer(fn) { sandbox.setTimeout = fn; },
     async dispatchWindow(type) {
       for (const fn of (windowListeners.get(type) || [])) fn({ type });
       await tick();
@@ -199,7 +200,7 @@ describe('VeriPro web review regressions', () => {
       { batch: false, status: 200, data: { job }, text: 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', kind: 'msg ok' },
       { batch: false, status: 409, data: { error: 'job_already_accepted' }, text: 'Already accepted by another verified pro.', kind: 'msg err' },
       { batch: true, status: 200, data: { accepted: [job], failed: [{ needId: randomUUID(), error: 'job_already_accepted' }] }, text: 'Accepted 1 job (1 already taken).', kind: 'msg ok' },
-      { batch: true, status: 503, data: { error: 'veripro_unavailable' }, text: 'Could not accept jobs: veripro_unavailable', kind: 'msg err' },
+      { batch: true, status: 503, data: { error: 'veripro_unavailable' }, text: 'Could not reach the VeriPro API.', kind: 'msg err' },
     ];
     for (const s of scenarios) {
       await page.getEl('refreshJobs').dispatch('click');
@@ -256,6 +257,105 @@ describe('VeriPro web review regressions', () => {
 });
 
 
+
+describe('VeriPro web acceptance recovery', () => {
+  async function setup() {
+    const page = await loadVeriPro();
+    const job = openJob('Mine');
+    const state = { jobs: [job], response: null, loads: 0, loadFails: false };
+    page.setFetch(async (url) => {
+      if (url.endsWith('/accept') || url.endsWith('/accept-batch')) {
+        if (state.response === 'offline') throw new Error('offline');
+        return state.response;
+      }
+      if (url.includes('/jobs')) {
+        state.loads++;
+        if (state.loadFails) return page.jsonRes(503, { error: 'internal_error' });
+        return page.jsonRes(200, { jobs: state.jobs });
+      }
+      return page.jsonRes(200, {});
+    });
+    await page.signIn();
+    await page.getEl('refreshJobs').dispatch('click');
+    async function act(batch) {
+      const accept = button(page, 'Accept job')[0];
+      if (batch) {
+        const pick = page.getEl('jobList').findAll((el) => el.className === 'vp-pick')[0];
+        pick.checked = true;
+        await pick.dispatch('change');
+        await page.getEl('acceptSelected').dispatch('click');
+        assert.equal(page.getEl('acceptSelected').disabled, false);
+      } else {
+        await accept.dispatch('click');
+        assert.equal(accept.disabled, false);
+      }
+      await tick();
+    }
+    return { page, job, state, act };
+  }
+
+  for (const batch of [false, true]) {
+    const kind = batch ? 'batch' : 'single';
+
+    it(kind + ' accept shows a plain race message and refreshes silently after unmapped errors', async () => {
+      const { page, job, state, act } = await setup();
+      state.response = batch
+        ? page.jsonRes(409, { accepted: [], failed: [{ needId: job.needId, error: 'job_already_accepted' }] })
+        : page.jsonRes(409, { error: 'job_already_accepted' });
+      let loads = state.loads;
+      await act(batch);
+      assert.equal(page.getEl('jobsMsg').textContent, 'Already accepted by another verified pro.');
+      assert.ok(state.loads > loads);
+
+      for (const status of [400, 403, 404, 409, 422]) {
+        loads = state.loads;
+        const error = 'unmapped_private_code';
+        state.response = batch
+          ? page.jsonRes(status, { error, failed: [{ needId: job.needId, error }] })
+          : page.jsonRes(status, { error });
+        await act(batch);
+        assert.ok(state.loads > loads, String(status));
+        assert.equal(page.getEl('jobsMsg').textContent, 'Showing 1 VeriPro job.', String(status));
+        assert.notEqual(page.getEl('jobsMsg').className, 'msg err');
+        assert.equal(button(page, 'Accept job')[0].disabled, false);
+      }
+    });
+
+    it(kind + ' accept keeps buttons enabled offline and after 5xx, then refreshes automatically', async (t) => {
+      const { page, job, state, act } = await setup();
+      const original = globalThis.setTimeout;
+      const timers = [];
+      // Capture only the page's delayed recovery timer.
+      page.setTimer((fn, ms, ...args) => {
+        if (ms === 4000) { timers.push(fn); return { unref() {} }; }
+        return original(fn, ms, ...args);
+      });
+
+      state.response = 'offline';
+      let loads = state.loads;
+      await act(batch);
+      assert.equal(page.getEl('jobsMsg').textContent, 'Could not reach the VeriPro API.');
+      assert.equal(state.loads, loads);
+      await page.dispatchWindow('online');
+      assert.ok(state.loads > loads);
+      assert.equal(page.getEl('jobsMsg').textContent, 'Showing 1 VeriPro job.');
+
+      state.response = page.jsonRes(500, { error: 'internal_error' });
+      loads = state.loads;
+      await act(batch);
+      assert.equal(page.getEl('jobsMsg').textContent, 'Could not reach the VeriPro API.');
+      assert.equal(timers.length, 1);
+      // The server accepted the job even though the response failed.
+      state.jobs = [{ ...job, status: 'accepted', acceptedProId: 'm1' }];
+      timers.shift()();
+      await tick();
+      assert.ok(state.loads > loads);
+      assert.equal(button(page, 'Accept job').length, 0);
+      assert.equal(button(page, 'Release claim').length, 1);
+      assert.equal(page.getEl('jobsMsg').textContent, 'Showing 1 VeriPro job.');
+    });
+  }
+});
 
 describe('VeriPro web release recovery', () => {
   it('refreshes silently when a claim was already released or funded', async () => {

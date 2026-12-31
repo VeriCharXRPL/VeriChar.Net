@@ -616,7 +616,7 @@ textarea{min-height:74px;resize:vertical}
   async function loadJobs(preserveMessage) {
     var loadId = ++jobsLoadId;
     var jobsMsg = $('jobsMsg');
-    var quiet = preserveMessage === 'release';
+    var quiet = preserveMessage === 'release' || preserveMessage === 'accept-race';
     var preserved = (preserveMessage === true || quiet) && jobsMsg
       ? { text: jobsMsg.textContent, className: jobsMsg.className } : null;
     var params = new URLSearchParams();
@@ -665,7 +665,7 @@ textarea{min-height:74px;resize:vertical}
       releaseRecovery = false;
       if (releaseRecoveryTimer) { clearTimeout(releaseRecoveryTimer); releaseRecoveryTimer = null; }
       releaseSavedRows = null;
-      if (preserved && !quiet) {
+      if (preserved && (!quiet || preserveMessage === 'accept-race')) {
         jobsMsg.textContent = preserved.text;
         jobsMsg.className = preserved.className;
       } else {
@@ -737,25 +737,14 @@ textarea{min-height:74px;resize:vertical}
             try {
               var ar = await api('POST', '/jobs/' + encodeURIComponent(j.needId) + '/accept', {});
               if (!ar.ok) {
-                var code = ar.data && ar.data.error;
-                if (code === 'job_already_accepted' || code === 'need_already_claimed') {
-                  setMsg('jobsMsg', 'Already accepted by another verified pro.', 'err');
-                  loadJobs(true);
-                  return;
-                }
-                if (ar.status === 401 || code === 'session_expired' || code === 'unauthorized') {
-                  state.sessionToken = '';
-                  setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
-                  showTab('auth');
-                  return;
-                }
-                setMsg('jobsMsg', 'Could not accept job: ' + (code || ar.status), 'err');
+                handleAcceptFailure(ar);
                 return;
               }
               setMsg('jobsMsg', 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', 'ok');
               loadJobs(true);
             } catch (e) {
               setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+              markReleaseRecovery(0);
             } finally {
               accBtn.disabled = false;
             }
@@ -811,6 +800,32 @@ textarea{min-height:74px;resize:vertical}
     }
   }
 
+  function handleAcceptFailure(response) {
+    var data = response.data || {};
+    var code = data.error;
+    if (response.status === 401 || code === 'session_expired' || code === 'unauthorized') {
+      state.sessionToken = '';
+      setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+      showTab('auth');
+      return;
+    }
+    if (response.status >= 500 || response.status === 0 || response.status === 408 || response.status === 429) {
+      setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+      markReleaseRecovery(4000);
+      return;
+    }
+    var isRace = function (c) { return c === 'job_already_accepted' || c === 'need_already_claimed'; };
+    var failed = Array.isArray(data.failed) ? data.failed : [];
+    var race = isRace(code) || failed.some(function (f) { return f && isRace(f.error); })
+      || (response.status === 409 && !code && failed.length === 0);
+    if (race) {
+      setMsg('jobsMsg', 'Already accepted by another verified pro.', 'err');
+      void loadJobs('accept-race');
+      return;
+    }
+    void loadJobs('release');
+  }
+
   function selectedNeedIds() {
     return Array.from(document.querySelectorAll('#jobList input.vp-pick:checked')).map(function (el) { return el.value; });
   }
@@ -843,14 +858,14 @@ textarea{min-height:74px;resize:vertical}
         var okCount = (r.data && Array.isArray(r.data.accepted)) ? r.data.accepted.length : 0;
         var failCount = (r.data && Array.isArray(r.data.failed)) ? r.data.failed.length : 0;
         if (!r.ok && okCount === 0) {
-          setMsg('jobsMsg', failCount > 0 ? 'Already accepted by another verified pro.' : ('Could not accept jobs: ' + ((r.data && r.data.error) || r.status)), 'err');
-          loadJobs(true);
+          handleAcceptFailure(r);
           return;
         }
         setMsg('jobsMsg', 'Accepted ' + okCount + ' job' + (okCount === 1 ? '' : 's') + (failCount ? ' (' + failCount + ' already taken).' : '.'), 'ok');
         loadJobs(true);
       } catch (e) {
         setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+        markReleaseRecovery(0);
       } finally {
         btn.disabled = false;
         updateBatchBtn();
