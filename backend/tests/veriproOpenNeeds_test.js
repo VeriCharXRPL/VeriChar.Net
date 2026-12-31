@@ -587,7 +587,7 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
 // Postgres atomic claim test (runs whenever DATABASE_URL is set, e.g., PG serial suite)
 const PG_TEST_URL = process.env.CHARITY_PORTAL_TEST_DATABASE_URL || process.env.DATABASE_URL;
 if (PG_TEST_URL) {
-  describe('Postgres atomic claimNeed (041_open_charity_needs.sql)', () => {
+  describe('Postgres atomic claimNeed (042_open_charity_needs.sql)', () => {
     it('allows nullable vendor on createNeed and enforces atomic first-come-first-served claimNeed', async () => {
       const { Pool } = require('pg');
       const { runMigrations } = require('../src/migrate');

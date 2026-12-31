@@ -210,7 +210,7 @@ if (PG_URL) {
     });
 
     it('reruns the vendor nullability migration without blocking readers and still applies it to legacy columns', async () => {
-      const sql = fs.readFileSync(path.join(__dirname, '..', 'migrations', '041_open_charity_needs.sql'), 'utf8');
+      const sql = fs.readFileSync(path.join(__dirname, '..', 'migrations', '042_open_charity_needs.sql'), 'utf8');
       const initial = sql.slice(0, sql.indexOf('ALTER TABLE charity_needs ADD COLUMN'));
       const reader = await pool.connect();
       const runner = await pool.connect();
