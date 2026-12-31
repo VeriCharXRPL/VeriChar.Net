@@ -101,6 +101,7 @@ function anchorWalletReadable(row, member) {
 }
 
 function createMemoryVeriProStore() {
+  let claimLimitReached = null;
   const members = new Map();
   const jobs = new Map();
   const anchors = new Map();
@@ -139,6 +140,9 @@ function createMemoryVeriProStore() {
 
     async getMember(id) {
       return clone(members.get(id) || null);
+    },
+    async getMembers(ids) {
+      return [...new Set(ids)].map((id) => members.get(id)).filter(Boolean).map(clone);
     },
 
     async getMemberByAddress(xrplAddress) {
@@ -229,6 +233,19 @@ function createMemoryVeriProStore() {
     async getJob(needId) {
       return clone(jobs.get(needId) || null);
     },
+    bindClaimLimit(check) {
+      claimLimitReached = check;
+    },
+    activeNativeClaims(memberId) {
+      return [...jobs.values()].filter((j) => j.acceptedProId === memberId && j.jobStatus === 'accepted').map((j) => j.needId);
+    },
+    nativeBindingMatches(need, memberId, address) {
+      const job = jobs.get(need.id);
+      if (!job || job.jobStatus !== 'accepted' || job.acceptedProId !== memberId || job.posterMemberId === memberId) return false;
+      const pro = members.get(memberId);
+      const poster = members.get(job.posterMemberId);
+      return Boolean(pro && poster && pro.xrplAddress === address && poster.xrplAddress === need.vendorAddress);
+    },
 
     async listJobs({ posterMemberId, acceptedProId, tradeCategory, jobStatus, sourceWing, jurisdiction, query } = {}) {
       let rows = [...jobs.values()];
@@ -260,6 +277,7 @@ function createMemoryVeriProStore() {
       if (job.jobStatus !== 'open' || job.acceptedProId) {
         return { conflict: 'job_already_accepted', jobStatus: job.jobStatus, acceptedProId: job.acceptedProId };
       }
+      if (claimLimitReached && claimLimitReached(proMemberId)) return { conflict: 'claim_limit_reached' };
       const ts = iso(nowMs);
       const next = {
         ...job,
@@ -369,6 +387,11 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
     async getMember(id) {
       const res = await db().query('SELECT * FROM veripro_members WHERE id = $1', [id]);
       return res.rows[0] ? memberFromRow(res.rows[0]) : null;
+    },
+    async getMembers(ids) {
+      if (!ids.length) return [];
+      const res = await db().query('SELECT * FROM veripro_members WHERE id = ANY($1::text[])', [[...new Set(ids)]]);
+      return res.rows.map(memberFromRow);
     },
 
     async getMemberByAddress(xrplAddress) {
@@ -592,20 +615,42 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
 
     async acceptJob(needId, proMemberId, nowMs = Date.now()) {
       const ts = new Date(nowMs);
-      const res = await db().query(
-        `UPDATE veripro_jobs
-            SET accepted_pro_id = $2,
-                job_status = 'accepted',
-                accepted_at = $3,
-                updated_at = $3
-          WHERE need_id = $1 AND job_status = 'open' AND accepted_pro_id IS NULL
-          RETURNING *`,
-        [needId, proMemberId, ts],
-      );
-      if (res.rows[0]) return jobFromRow(res.rows[0]);
-      const existing = await this.getJob(needId);
-      if (!existing) return null;
-      return { conflict: 'job_already_accepted', jobStatus: existing.jobStatus, acceptedProId: existing.acceptedProId };
+      const client = await db().connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + proMemberId]);
+        const existing = await client.query('SELECT * FROM veripro_jobs WHERE need_id = $1 FOR UPDATE', [needId]);
+        let result;
+        if (!existing.rows[0]) result = null;
+        else if (existing.rows[0].job_status !== 'open' || existing.rows[0].accepted_pro_id) {
+          result = { conflict: 'job_already_accepted', jobStatus: existing.rows[0].job_status, acceptedProId: existing.rows[0].accepted_pro_id };
+        } else {
+          const active = await client.query(
+            `SELECT count(*)::int AS count
+                FROM charity_needs n
+                LEFT JOIN veripro_jobs j ON j.need_id = n.id
+               WHERE n.status = 'open'
+                 AND (n.claimed_by_member_id = $1 OR (j.accepted_pro_id = $1 AND j.job_status = 'accepted'))
+                 AND NOT EXISTS (SELECT 1 FROM charity_need_escrows e WHERE e.need_id = n.id)`,
+            [proMemberId]);
+          if (active.rows[0].count >= 25) result = { conflict: 'claim_limit_reached' };
+          else {
+            const res = await client.query(
+              `UPDATE veripro_jobs
+                  SET accepted_pro_id = $2, job_status = 'accepted', accepted_at = $3, updated_at = $3
+                WHERE need_id = $1 AND job_status = 'open' AND accepted_pro_id IS NULL
+                RETURNING *`, [needId, proMemberId, ts]);
+            result = res.rows[0] ? jobFromRow(res.rows[0]) : null;
+          }
+        }
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
     },
 
     async releaseAcceptance(needId, proMemberId, nowMs = Date.now()) {

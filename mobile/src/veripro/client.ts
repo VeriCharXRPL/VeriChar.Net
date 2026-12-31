@@ -1,7 +1,7 @@
 /**
  * VeriPro API client. Talks only to https://api.verichar.net (same Testnet runtime guard as the companion).
  * Routes are an explicit allowlist of /v1/veripro/* plus the shared hash-only proof start and signature finish.
- * Member session: Authorization: Bearer vcs_... (also accepted as X-Charity-Session by veriproApi.js).
+ * Member session: Authorization: Bearer vcs_....
  * Never logs bodies. Refuses any response whose network is not testnet.
  */
 import { assertTestnetRuntimeConfig, type RuntimeConfig } from '../config/runtimeConfig.ts';
@@ -29,6 +29,7 @@ const ALLOW: readonly (readonly [string, RegExp])[] = [
   ['GET', new RegExp('^/v1/veripro/jobs/' + U + '$', 'i')],
   ['POST', new RegExp('^/v1/veripro/jobs/' + U + '/accept$', 'i')],
   ['POST', new RegExp('^/v1/veripro/jobs/' + U + '/withdraw$', 'i')],
+  ['POST', new RegExp('^/v1/veripro/jobs/' + U + '/release-claim$', 'i')],
   ['GET', new RegExp('^/v1/veripro/jobs/' + U + '/escrow$', 'i')],
   ['POST', new RegExp('^/v1/deliveries/escrows/' + U + '/proofs$', 'i')],
   ['POST', new RegExp('^/v1/deliveries/signatures/' + U + '/finish$', 'i')],
@@ -113,6 +114,10 @@ export function createVeriProClient(opts: ClientOptions) {
       const t = opts.getSessionToken();
       if (!t || !SESSION.test(t)) throw new ApiError(401, 'unauthorized');
       headers.authorization = 'Bearer ' + t;
+    } else if (method === 'GET' && (path === '/v1/veripro/jobs' || new RegExp('^/v1/veripro/jobs/' + U + '$', 'i').test(path))) {
+      // The claiming professional sees the protected charity; other readers get the public view.
+      const t = opts.getSessionToken();
+      if (t && SESSION.test(t)) headers.authorization = 'Bearer ' + t;
     }
     // Proof start: the API spends one fresh step-up per proof from the professional's VeriChar account
     // session (deliveryApi.js vendorStepUp -> requireFullSession). Same header the companion sends.
@@ -142,7 +147,7 @@ export function createVeriProClient(opts: ClientOptions) {
 
   return {
     status: async () => (await call<{ network: string; gate: { allowed: boolean; reason: string }; tradeCategories: string[]; memberRoles: string[]; shippingTiers: unknown }>('GET', '/v1/veripro/status')).json,
-    xamanStart: async () => (await call<XamanStart>('POST', '/v1/veripro/auth/xaman/start', {})).json,
+    xamanStart: async () => (await call<XamanStart>('POST', '/v1/veripro/auth/xaman/start', { client: 'veripro-mobile' })).json,
     xamanPoll: async (requestId: string, requestSecret: string) => {
       const r = await call<{ status?: string; session?: VeriProSession; member?: VeriProMember }>('POST', '/v1/veripro/auth/xaman/' + requestId, { requestSecret });
       if (r.status === 202 || r.json?.status === 'pending') return { pending: true as const };
@@ -152,7 +157,20 @@ export function createVeriProClient(opts: ClientOptions) {
     register: async (body: RegisterBody) => (await call<{ member: VeriProMember; emailVerification: { delivery: string; expiresAt: string; testChallengeToken?: string } }>('POST', '/v1/veripro/members', body)).json,
     verifyEmail: async (memberId: string, token: string) => (await call<{ member: VeriProMember }>('POST', '/v1/veripro/members/' + memberId + '/verify-email', { token })).json,
     getMember: async (memberId: string) => (await call<{ member: VeriProMember }>('GET', '/v1/veripro/members/' + memberId, undefined, undefined, true)).json,
-    listJobs: async (query: Record<string, string> = {}) => (await call<{ jobs: VeriProJob[] }>('GET', '/v1/veripro/jobs', undefined, query)).json,
+    listJobs: async (query: Record<string, string> = {}) => {
+      const jobs: VeriProJob[] = [];
+      const cursors = new Set<string>();
+      let cursor = query.cursor;
+      while (true) {
+        const page = (await call<{ jobs: VeriProJob[]; nextCursor?: string | null }>('GET', '/v1/veripro/jobs', undefined, cursor ? { ...query, cursor } : query)).json;
+        jobs.push(...page.jobs);
+        if (!page.nextCursor) return { jobs };
+        cursor = page.nextCursor;
+        if (cursors.has(cursor)) throw new ApiError(502, 'veripro_unavailable');
+        cursors.add(cursor);
+      }
+    },
+    releaseClaim: async (needId: string) => (await call<{ released: true }>('POST', '/v1/veripro/jobs/' + needId + '/release-claim', {}, undefined, true)).json,
     getJob: async (needId: string) => (await call<{ job: VeriProJob }>('GET', '/v1/veripro/jobs/' + needId)).json,
     createJob: async (body: JobBody) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs', body, undefined, true)).json,
     acceptJob: async (needId: string) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs/' + needId + '/accept', {}, undefined, true)).json,

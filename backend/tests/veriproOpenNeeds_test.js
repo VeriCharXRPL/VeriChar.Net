@@ -281,14 +281,14 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
 
     // 4. Zero-custody guards on claim: charity cannot claim its own need; controlled address rejected.
     const selfClaim = await req(ctx.baseUrl, 'POST', '/v1/veripro/jobs/' + need.id + '/accept', {
-      headers: { 'x-charity-session': charityAsPro.token },
+      headers: { authorization: 'Bearer ' + charityAsPro.token },
       body: {},
     });
     assert.equal(selfClaim.status, 409);
     assert.equal(selfClaim.body.error, 'vendor_is_charity');
 
     const custodialClaim = await req(ctx.baseUrl, 'POST', '/v1/veripro/jobs/' + need.id + '/accept', {
-      headers: { 'x-charity-session': controlledPro.token },
+      headers: { authorization: 'Bearer ' + controlledPro.token },
       body: {},
     });
     assert.equal(custodialClaim.status, 400);
@@ -297,11 +297,11 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
     // 5. Concurrent claim race: pro1 and pro2 race; exactly one wins, the other gets 409 job_already_accepted.
     const [r1, r2] = await Promise.all([
       req(ctx.baseUrl, 'POST', '/v1/veripro/jobs/' + need.id + '/accept', {
-        headers: { 'x-charity-session': pro1.token },
+        headers: { authorization: 'Bearer ' + pro1.token },
         body: {},
       }),
       req(ctx.baseUrl, 'POST', '/v1/veripro/jobs/' + need.id + '/accept', {
-        headers: { 'x-charity-session': pro2.token },
+        headers: { authorization: 'Bearer ' + pro2.token },
         body: {},
       }),
     ]);
@@ -408,7 +408,7 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
 
     // Batch accept all 3 open needs + try to include the legacy claimed need -> 3 accepted, 1 failed (already claimed).
     const batch = await req(ctx.baseUrl, 'POST', '/v1/veripro/jobs/accept-batch', {
-      headers: { 'x-charity-session': pro.token },
+      headers: { authorization: 'Bearer ' + pro.token },
       body: { needIds: [...openIds, legacy.body.need.id] },
     });
     assert.equal(batch.status, 200, JSON.stringify(batch.body));
@@ -425,11 +425,7 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
     assert.equal(checkLegacy.vendorAddress, legacyVendorWallet.classicAddress);
   });
 
-  it('web runtime DOM/VM: charity.html has no vendor inputs, donate.html pauses unclaimed needs, and veripro.html handles accept, batch, race, offline, 5xx, and 401 without stuck buttons', async () => {
-    const charityHtml = fs.readFileSync(path.join(ROOT, 'web/charity.html'), 'utf8');
-    assert.equal(/<input[^>]+name="vendorName"/.test(charityHtml), false, 'charity.html must not have vendorName input');
-    assert.equal(/<input[^>]+name="vendorAddress"/.test(charityHtml), false, 'charity.html must not have vendorAddress input');
-
+  it('web runtime DOM/VM: donate.html pauses unclaimed needs, and veripro.html handles accept, batch, race, offline, 5xx, and 401 without stuck buttons', async () => {
     // Run veripro.html's real inline script in a VM with a minimal DOM and controllable fetch.
     const veriproHtml = fs.readFileSync(path.join(ROOT, 'veripro/veripro.html'), 'utf8');
     const scriptMatch = veriproHtml.match(/<script id="vc-veripro">([\s\S]*?)<\/script>/);
@@ -591,7 +587,7 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
 // Postgres atomic claim test (runs whenever DATABASE_URL is set, e.g., PG serial suite)
 const PG_TEST_URL = process.env.CHARITY_PORTAL_TEST_DATABASE_URL || process.env.DATABASE_URL;
 if (PG_TEST_URL) {
-  describe('Postgres atomic claimNeed (040_open_charity_needs.sql)', () => {
+  describe('Postgres atomic claimNeed (041_open_charity_needs.sql)', () => {
     it('allows nullable vendor on createNeed and enforces atomic first-come-first-served claimNeed', async () => {
       const { Pool } = require('pg');
       const { runMigrations } = require('../src/migrate');

@@ -549,6 +549,19 @@ function createApiServer({
 
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
+  if (charityPortalStore && charityPortalStore.kind === 'memory' && typeof charityPortalStore.bindFundingStores === 'function') {
+    charityPortalStore.bindFundingStores({
+      donorStore: typeof donorStore.hasGiftRequestsForNeed === 'function' ? donorStore : null,
+      deliveryStore: typeof deliveryStore.hasEscrowsForNeed === 'function' ? deliveryStore : null,
+      veriproStore,
+    });
+    if (typeof veriproStore.bindClaimLimit === 'function') {
+      veriproStore.bindClaimLimit((memberId) => charityPortalStore.memoryClaimLimitReached(memberId));
+    }
+  }
+  if (charityPortalStore && charityPortalStore.kind === 'memory' && donorStore && typeof donorStore.bindCharityPortal === 'function') {
+    donorStore.bindCharityPortal(charityPortalStore);
+  }
   const handleCharityPortal = createCharityPortalRoutes({
     sendJson,
     readBody,
@@ -705,6 +718,8 @@ function createApiServer({
     network: NETWORK,
     verifyChallenge: verifyVeriNowChallenge,
     env: verinowEnv,
+    production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+    corsOrigins,
     now,
   });
 
@@ -726,6 +741,8 @@ function createApiServer({
     network: NETWORK,
     verifyChallenge: verifyVeriProChallenge,
     env: veriproEnv,
+    production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+    corsOrigins,
     now,
   });
 
@@ -733,6 +750,7 @@ function createApiServer({
   // headers. Rate limiting runs before any route; unexpected errors answer a generic 500.
   return http.createServer(async (request, response) => {
     applySecurityHeaders(response);
+    response.setHeader('vary', 'Origin');
     let pathname = '/';
     try {
       pathname = new URL(request.url, 'http://localhost').pathname;
@@ -773,7 +791,6 @@ function createApiServer({
       response.setHeader('access-control-allow-headers', 'authorization, content-type, x-verichar-account-session, x-verichar-csrf');
       response.setHeader('access-control-expose-headers', 'x-verichar-export-hash, content-disposition');
       response.setHeader('access-control-max-age', '600');
-      response.setHeader('vary', 'Origin');
     }
 
     if (request.method === 'OPTIONS') {

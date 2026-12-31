@@ -29,9 +29,11 @@
  */
 
 const { Pool } = require('pg');
+const { presentBio } = require('./charityBio');
 const { allocateDestinationTag, isDestinationTag, toClassicAddress } = require('./charityPortal');
 
 const TAG_ATTEMPTS = 32;
+const MAX_ACTIVE_CLAIMS = 25;
 
 const NEED_COLUMNS = `id, application_id, status, item, quantity, unit_price_drops::text AS unit_price_drops,
   total_drops::text AS total_drops, amount_usd_cents::text AS amount_usd_cents, currency, vendor_name, vendor_address, vendor_destination_tag,
@@ -49,8 +51,9 @@ const iso = (value) => (value == null ? null : new Date(value).toISOString());
  * charity release key was signed by exactly this account before it encrypts anything.
  * null when the application has no valid linked account (giving to its needs is paused).
  */
-function publicCharity(id, name, account) {
-  return { id, name, account: account || null, walletAddress: toClassicAddress(account) };
+function publicCharity(id, name, account, bio = null) {
+  const clean = presentBio(bio);
+  return { id, name, account: account || null, walletAddress: toClassicAddress(account), ...(clean ? { bio: clean } : {}) };
 }
 
 function needFromRow(row) {
@@ -110,6 +113,40 @@ const EDITABLE = ['item', 'quantity', 'unitPriceDrops', 'totalDrops', 'amountUsd
   'vendorAddress', 'description', 'listingExpiresAt', 'cancelAfterDays',
   'shippingTier', 'shippingCutoffSeconds'];
 
+// The payee never changes while a gift request or escrow exists, and an assigned payee
+// never changes. Native VeriPro jobs are the one exception: their first value is the
+// poster's placeholder, replaced once by the pro who accepts the job.
+const FUNDED_SQL = (alias) => "(EXISTS (SELECT 1 FROM donor_gift_requests g WHERE g.need_id = " + alias + ".id)"
+  + " OR EXISTS (SELECT 1 FROM charity_need_escrows e WHERE e.need_id = " + alias + ".id))";
+
+function payeeChange(current, fields) {
+  const address = fields.vendorAddress || null;
+  const name = fields.vendorName || null;
+  if (!address && !name) return false;
+  const curAddress = current.vendorAddress || null;
+  const curName = current.vendorName || null;
+  if (!curAddress) return true;
+  return (address !== null && address !== curAddress) || (name !== null && name !== curName);
+}
+
+function releaseDenial(current, { memberId, applicationId }) {
+  if (memberId) {
+    if (!current.claimedByMemberId) return current.vendorAddress ? { conflict: 'claim_not_releasable' } : { conflict: 'need_not_claimed' };
+    if (String(current.claimedByMemberId) !== String(memberId)) return { forbidden: true };
+    return null;
+  }
+  if (!applicationId || current.applicationId !== applicationId) return { forbidden: true };
+  if (!current.claimedByMemberId) return current.vendorAddress ? { conflict: 'claim_not_releasable' } : { conflict: 'need_not_claimed' };
+  return null;
+}
+
+const ACTIVE_CLAIMS_SQL = `SELECT count(*)::int AS count
+  FROM charity_needs n
+  LEFT JOIN veripro_jobs j ON j.need_id = n.id
+  WHERE n.status = 'open'
+    AND (n.claimed_by_member_id = $1 OR (j.accepted_pro_id = $1 AND j.job_status = 'accepted'))
+    AND NOT EXISTS (SELECT 1 FROM charity_need_escrows e WHERE e.need_id = n.id)`;
+
 /**
  * @param {{ resolveCharity?: (id: string) => Promise<{ status: string, public_listing: boolean,
  *   public_name: string, public_summary?: string, xrpl_account?: string }|null>, now?: () => number }} opts
@@ -120,7 +157,14 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
   const events = [];
   const xamanRequests = new Map();
   const emailCodes = new Map();
+  const fundingSources = {};
   const clone = (r) => ({ ...r });
+  function memoryFunding(id) {
+    return Boolean(
+      (fundingSources.donorStore && fundingSources.donorStore.hasGiftRequestsForNeed(id))
+      || (fundingSources.deliveryStore && fundingSources.deliveryStore.hasEscrowsForNeed(id))
+    );
+  }
 
   function isOpen(record, nowMs) {
     return record.status === 'open' && Date.parse(record.listingExpiresAt) > nowMs;
@@ -150,6 +194,9 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       const n = needs.get(id);
       return n ? clone(n) : null;
     },
+    async getNeeds(ids) {
+      return ids.map((id) => needs.get(id)).filter(Boolean).map(clone);
+    },
     /** Non-draft needs (any status) paying this vendor this amount: the legacy-match ambiguity check. */
     async listNeedsByVendorAmount(vendorAddress, totalDrops) {
       return [...needs.values()]
@@ -165,6 +212,22 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       }
       if (existing.status !== 'open') return { conflict: 'need_not_open', status: existing.status };
       if (Date.parse(existing.listingExpiresAt) <= nowMs) return { conflict: 'need_expired', status: 'expired' };
+      if (memoryFunding(id)) return { conflict: 'need_reserved', status: existing.status };
+      if (claimedByMemberId) {
+        let active = 0;
+        for (const n of needs.values()) {
+          if (n.claimedByMemberId === claimedByMemberId && n.status === 'open'
+              && !(fundingSources.deliveryStore && fundingSources.deliveryStore.hasEscrowsForNeed(n.id))) active += 1;
+        }
+        const vp = fundingSources.veriproStore;
+        if (vp && typeof vp.activeNativeClaims === 'function') {
+          active += vp.activeNativeClaims(claimedByMemberId).filter((nid) => {
+            const n = needs.get(nid);
+            return n && n.status === 'open' && !(fundingSources.deliveryStore && fundingSources.deliveryStore.hasEscrowsForNeed(nid));
+          }).length;
+        }
+        if (active >= MAX_ACTIVE_CLAIMS) return { conflict: 'claim_limit_reached' };
+      }
       const at = iso(nowMs);
       existing.vendorName = vendorName;
       existing.vendorAddress = vendorAddress;
@@ -174,6 +237,29 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       events.push({ needId: id, action: 'claimed', actor: account, method, at });
       return clone(existing);
     },
+    async releaseClaim(id, { memberId = null, applicationId = null }, actor, nowMs = now()) {
+      const { account, method } = actorOf(actor);
+      const n = needs.get(id);
+      if (!n) return null;
+      const denied = releaseDenial({
+        claimedByMemberId: n.claimedByMemberId, vendorAddress: n.vendorAddress, applicationId: n.applicationId,
+      }, { memberId, applicationId });
+      if (denied) return denied;
+      if (memoryFunding(id)) return { conflict: 'need_reserved', status: n.status };
+      if (fundingSources.donorStore) fundingSources.donorStore.removeUnfundedVendorReleaseKey(id);
+      const at = iso(nowMs);
+      Object.assign(n, { vendorName: null, vendorAddress: null, claimedByMemberId: null, claimedAt: null, updatedAt: at });
+      events.push({ needId: id, action: 'claim_released', actor: account, method, at });
+      return clone(n);
+    },
+    claimDestinationConflict(id, destination) {
+      const n = needs.get(id);
+      if (!n) return null;
+      const managed = n.claimedByMemberId || events.some((e) => e.needId === id && e.action === 'claim_released');
+      if (!managed || n.vendorAddress === destination) return null;
+      return n.vendorAddress ? 'vendor_wallet_mismatch' : 'need_not_claimed';
+    },
+
     async listNeedsForCharity(applicationId) {
       return [...needs.values()]
         .filter((n) => n.applicationId === applicationId)
@@ -216,13 +302,49 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       events.push({ needId: record.id, action: 'created', actor: account, method, at });
       return clone(stored);
     },
-    async updateNeed(id, applicationId, fields, actor, nowMs = now(), { statuses = ['open', 'draft'] } = {}) {
+    bindFundingStores(sources) {
+      Object.assign(fundingSources, sources);
+    },
+    memoryClaimLimitReached(memberId) {
+      let active = 0;
+      for (const n of needs.values()) {
+        if (n.status !== 'open') continue;
+        const native = fundingSources.veriproStore && typeof fundingSources.veriproStore.activeNativeClaims === 'function'
+          && !n.claimedByMemberId && fundingSources.veriproStore.activeNativeClaims(memberId).includes(n.id);
+        if ((n.claimedByMemberId === memberId || native)
+            && !(fundingSources.deliveryStore && fundingSources.deliveryStore.hasEscrowsForNeed(n.id))) active += 1;
+      }
+      return active >= MAX_ACTIVE_CLAIMS;
+    },
+    async updateNeed(id, applicationId, fields, actor, nowMs = now(), { statuses = ['open', 'draft'], bindVeriProMember = null } = {}) {
       const { account, method } = actorOf(actor);
       const n = needs.get(id);
       if (!n || n.applicationId !== applicationId) return null;
       if (!statuses.includes(n.status)) return { conflict: true, status: n.status };
       if (n.status === 'open' && !isOpen(n, nowMs)) return { conflict: true, status: 'expired' };
-      for (const key of EDITABLE) if (Object.hasOwn(fields, key)) n[key] = fields[key];
+      const changing = payeeChange(n, fields);
+      if (changing) {
+        const funded = memoryFunding(id);
+        const vp = fundingSources.veriproStore;
+        const native = Boolean(bindVeriProMember && vp && vp.nativeBindingMatches && !n.claimedAt
+          && vp.nativeBindingMatches(n, bindVeriProMember, fields.vendorAddress));
+        if (funded || (n.vendorAddress && !native)) {
+          return { conflict: n.vendorAddress ? 'need_already_claimed' : 'need_reserved', status: n.status };
+        }
+      }
+      if (bindVeriProMember) {
+        n.vendorName = fields.vendorName;
+        n.vendorAddress = fields.vendorAddress;
+      } else {
+        for (const key of EDITABLE) {
+          if (key === 'vendorName' || key === 'vendorAddress') continue;
+          if (Object.hasOwn(fields, key)) n[key] = fields[key];
+        }
+        if (changing) {
+          n.vendorName = fields.vendorName || null;
+          n.vendorAddress = fields.vendorAddress || null;
+        }
+      }
       n.updatedAt = iso(nowMs);
       events.push({ needId: id, action: 'updated', actor: account, method, at: n.updatedAt });
       return clone(n);
@@ -299,7 +421,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         if (!isOpen(n, nowMs) || (charityId && n.applicationId !== charityId)) continue;
         const charity = await resolveCharity(n.applicationId);
         if (!charity || charity.kind !== 'charity' || charity.status !== 'verified' || charity.public_listing !== true || charity.flagged_at) continue;
-        out.push({ ...clone(n), charity: publicCharity(n.applicationId, charity.public_name, charity.xrpl_account) });
+        out.push({ ...clone(n), charity: publicCharity(n.applicationId, charity.public_name, charity.xrpl_account, charity.public_bio || charity.bio || null) });
       }
       return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     },
@@ -391,6 +513,11 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
       );
       return rows.map(needFromRow);
     },
+    async getNeeds(ids) {
+      if (!ids.length) return [];
+      const { rows } = await getPool().query(`SELECT ${NEED_COLUMNS} FROM charity_needs WHERE id = ANY($1::uuid[])`, [ids]);
+      return rows.map(needFromRow);
+    },
     async getNeed(id) {
       const { rows } = await getPool().query(`SELECT ${NEED_COLUMNS} FROM charity_needs WHERE id = $1`, [id]);
       return rows[0] ? needFromRow(rows[0]) : null;
@@ -464,32 +591,70 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         return needFromRow(rows[0]);
       });
     },
-    async updateNeed(id, applicationId, fields, actor, nowMs = Date.now(), { statuses = ['open', 'draft'] } = {}) {
+    async updateNeed(id, applicationId, fields, actor, nowMs = Date.now(), { statuses = ['open', 'draft'], bindVeriProMember = null } = {}) {
       const { account, method } = actorOf(actor);
       return inTransaction(async (client) => {
         const selected = await client.query(
-          'SELECT status, listing_expires_at FROM charity_needs WHERE id = $1 AND application_id = $2 FOR UPDATE',
+          `SELECT ${NEED_COLUMNS}, ${FUNDED_SQL('charity_needs')} AS has_funding
+             FROM charity_needs WHERE id = $1 AND application_id = $2 FOR UPDATE`,
           [id, applicationId]
         );
         if (!selected.rows[0]) return null;
-        const current = selected.rows[0];
+        const current = needFromRow(selected.rows[0]);
         if (!statuses.includes(current.status)) return { conflict: true, status: current.status };
-        if (current.status === 'open' && new Date(current.listing_expires_at).getTime() <= nowMs) {
+        if (current.status === 'open' && new Date(current.listingExpiresAt).getTime() <= nowMs) {
           return { conflict: true, status: 'expired' };
         }
+        const changing = payeeChange(current, fields);
+        let native = false;
+        if (changing && bindVeriProMember) {
+          if (!current.vendorAddress) {
+            native = true;
+          } else if (!current.claimedAt) {
+            const binding = await client.query(
+              `SELECT 1 FROM veripro_jobs j
+                 JOIN veripro_members p ON p.id = j.accepted_pro_id
+                 JOIN veripro_members poster ON poster.id = j.poster_member_id
+                WHERE j.need_id = $1 AND j.job_status = 'accepted' AND p.id = $2
+                  AND p.id <> poster.id AND p.xrpl_address = $3 AND poster.xrpl_address = $4
+                FOR SHARE OF j`,
+              [id, bindVeriProMember, fields.vendorAddress || null, current.vendorAddress]
+            );
+            native = Boolean(binding.rows[0] && fields.vendorName);
+          }
+        }
+        const conflict = { conflict: current.vendorAddress ? 'need_already_claimed' : 'need_reserved', status: current.status };
+        if (changing && (selected.rows[0].has_funding || (current.vendorAddress && !native))) return conflict;
+        // Binding a native VeriPro job changes only its payee, preserving any concurrent edit.
+        if (bindVeriProMember) fields = { ...current, vendorName: fields.vendorName, vendorAddress: fields.vendorAddress };
         const at = iso(nowMs);
+        const nextName = changing ? (fields.vendorName || null) : current.vendorName;
+        const nextAddress = changing ? (fields.vendorAddress || null) : current.vendorAddress;
         const { rows } = await client.query(
           `UPDATE charity_needs SET item = $3, quantity = $4, unit_price_drops = $5, total_drops = $6,
-             currency = $7, vendor_name = $8, vendor_address = $9,
+             currency = $7,
+             vendor_name = CASE WHEN NOT $18::boolean THEN vendor_name ELSE $8::text END,
+             vendor_address = CASE WHEN NOT $18::boolean THEN vendor_address ELSE $9::text END,
              description = $10, listing_expires_at = $11, cancel_after_days = $12, updated_at = $13, amount_usd_cents = $14,
              shipping_tier = $15, shipping_cutoff_seconds = $16
            WHERE id = $1 AND application_id = $2
+             AND (
+               NOT $18::boolean
+               OR (
+                 vendor_address IS NOT DISTINCT FROM $19::text
+                 AND vendor_name IS NOT DISTINCT FROM $20::text
+                 AND (vendor_address IS NULL OR $17::boolean)
+                 AND NOT ${FUNDED_SQL('charity_needs')}
+               )
+             )
            RETURNING ${NEED_COLUMNS}`,
           [id, applicationId, fields.item, fields.quantity, fields.unitPriceDrops, fields.totalDrops,
-            fields.currency, fields.vendorName || null, fields.vendorAddress || null,
+            fields.currency, nextName, nextAddress,
             fields.description, fields.listingExpiresAt, fields.cancelAfterDays, at, fields.amountUsdCents ?? null,
-            fields.shippingTier ?? null, fields.shippingCutoffSeconds ?? null]
+            fields.shippingTier ?? null, fields.shippingCutoffSeconds ?? null,
+            native, changing, current.vendorAddress, current.vendorName]
         );
+        if (!rows[0]) return conflict;
         await client.query(
           `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
            VALUES ($1, 'updated', $2, $3, $4)`,
@@ -502,6 +667,20 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
       const { account, method } = actorOf(actor);
       return inTransaction(async (client) => {
         const at = iso(nowMs);
+        if (claimedByMemberId) {
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + claimedByMemberId]);
+        }
+        const locked = await client.query(
+          `SELECT status, vendor_address, listing_expires_at, ${FUNDED_SQL('charity_needs')} AS has_funding
+             FROM charity_needs WHERE id = $1 FOR UPDATE`, [id]);
+        const before = locked.rows[0];
+        if (before && !before.vendor_address && before.status === 'open' && new Date(before.listing_expires_at).getTime() > nowMs) {
+          if (before.has_funding) return { conflict: 'need_reserved', status: before.status };
+          if (claimedByMemberId) {
+            const active = await client.query(ACTIVE_CLAIMS_SQL, [claimedByMemberId]);
+            if (active.rows[0].count >= MAX_ACTIVE_CLAIMS) return { conflict: 'claim_limit_reached' };
+          }
+        }
         const updated = await client.query(
           `UPDATE charity_needs
               SET vendor_name = $2,
@@ -536,6 +715,42 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         if (row.status !== 'open') return { conflict: 'need_not_open', status: row.status };
         if (new Date(row.listing_expires_at).getTime() <= nowMs) return { conflict: 'need_expired', status: 'expired' };
         return { conflict: 'need_not_open', status: row.status };
+      });
+    },
+    async releaseClaim(id, { memberId = null, applicationId = null }, actor, nowMs = Date.now()) {
+      const { account, method } = actorOf(actor);
+      return inTransaction(async (client) => {
+        // Same lock order as release-key registration and gift starts.
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['release_keys:' + id]);
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['donor_gift:' + id]);
+        const selected = await client.query(
+          `SELECT ${NEED_COLUMNS} FROM charity_needs WHERE id = $1 FOR UPDATE`, [id]);
+        if (!selected.rows[0]) return null;
+        const current = needFromRow(selected.rows[0]);
+        const denied = releaseDenial(current, { memberId, applicationId });
+        if (denied) return denied;
+        const at = iso(nowMs);
+        const updated = await client.query(
+          `UPDATE charity_needs
+              SET vendor_name = NULL, vendor_address = NULL, claimed_by_member_id = NULL,
+                  claimed_at = NULL, updated_at = $2
+            WHERE id = $1 AND claimed_by_member_id = $3 AND NOT ${FUNDED_SQL('charity_needs')}
+            RETURNING ${NEED_COLUMNS}`, [id, at, current.claimedByMemberId]);
+        if (!updated.rows[0]) return { conflict: 'need_reserved', status: current.status };
+        // No gift or escrow exists, so the previous pro's unused key can be retired and
+        // the next pro can register a key of their own. The charity's key stays.
+        await client.query("SELECT set_config('verichar.release_claim', $1, true)", [id]);
+        const removed = await client.query(
+          "DELETE FROM need_release_keys WHERE need_id = $1 AND role = 'vendor' RETURNING key_id", [id]);
+        await client.query("SELECT set_config('verichar.release_claim', '', true)");
+        await client.query(
+          `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at, details)
+           VALUES ($1, 'claim_released', $2, $3, $4, $5::jsonb)`,
+          [id, account, method, at, JSON.stringify({
+            claimedByMemberId: current.claimedByMemberId,
+            ...(removed.rows[0] ? { removedVendorKeyId: removed.rows[0].key_id } : {}),
+          })]);
+        return needFromRow(updated.rows[0]);
       });
     },
     async withdrawNeed(id, applicationId, actor, nowMs = Date.now()) {
@@ -662,7 +877,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
     },
     async listPublicNeeds({ nowMs = Date.now(), charityId = null } = {}) {
       const { rows } = await getPool().query(
-        `SELECT ${NEED_COLUMNS_N}, a.public_name AS charity_name, a.xrpl_account AS charity_account
+        `SELECT ${NEED_COLUMNS_N}, a.public_name AS charity_name, a.xrpl_account AS charity_account, a.public_bio AS charity_bio
          FROM charity_needs AS n
          JOIN applications AS a ON a.id = n.application_id
          WHERE n.status = 'open' AND n.listing_expires_at > $1
@@ -675,7 +890,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
       );
       return rows.map((row) => ({
         ...needFromRow(row),
-        charity: publicCharity(row.application_id, row.charity_name, row.charity_account),
+        charity: publicCharity(row.application_id, row.charity_name, row.charity_account, row.charity_bio),
       }));
     },
   };

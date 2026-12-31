@@ -18,10 +18,14 @@
 const { randomBytes, randomUUID, createHash, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const {
-  validateNeedInput, presentNeed, CharityPortalError, readSessionToken, hashSessionToken,
+  toClassicAddress, validateNeedInput, presentNeed, CharityPortalError, readSessionToken, hashSessionToken,
   createSessionToken, sameHex, SESSION_TTL_SECONDS, PORTAL_PROOF_DOMAINS,
 } = require('./charityPortal');
 const xaman = require('./xamanSignIn');
+const { xamanReturnUrl } = require('./mobileReturn');
+const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie } = require('./xamanResumeCookie');
+const { portalCookieCsrfAllowed } = require('./charityPortal');
+const { presentBio } = require('./charityBio');
 const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
 const { createSlidingWindow } = require('./securityHeaders');
 const {
@@ -79,6 +83,7 @@ const ROUTES = {
   memberVerifyEmail: new RegExp('^/v1/veripro/members/(' + UUID + ')/verify-email$', 'i'),
   job: new RegExp('^/v1/veripro/jobs/(' + UUID + ')$', 'i'),
   jobAccept: new RegExp('^/v1/veripro/jobs/(' + UUID + ')/accept$', 'i'),
+  jobReleaseClaim: new RegExp('^/v1/veripro/jobs/(' + UUID + ')/release-claim$', 'i'),
   jobWithdraw: new RegExp('^/v1/veripro/jobs/(' + UUID + ')/withdraw$', 'i'),
   jobEscrow: new RegExp('^/v1/veripro/jobs/(' + UUID + ')/escrow$', 'i'),
   // Pre-hooks on shared zero-custody XRPL escrow, release-key, delivery, and rollover routes.
@@ -254,6 +259,8 @@ function createVeriProRoutes({
   controlledAddresses = new Set(),
   network = 'testnet',
   env = process.env,
+  production = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+  corsOrigins = null,
   now = () => Date.now(),
 } = {}) {
   const err = (res, status, code, extra = {}) => sendJson(res, status, { error: code, ...extra });
@@ -334,9 +341,7 @@ function createVeriProRoutes({
   }
 
   function extractMemberToken(request) {
-    const xcs = request.headers['x-charity-session'];
-    if (typeof xcs === 'string' && xcs.trim()) return xcs.trim();
-    return readSessionToken(request);
+    return readSessionToken(request, { production, corsOrigins });
   }
 
   async function resolveMemberWalletSession(request, response) {
@@ -450,20 +455,55 @@ function createVeriProRoutes({
     return ids;
   }
 
-  async function escrowSummaryForJob(needId, nowMs, need = null) {
-    const keys = donorStore ? await donorStore.getReleaseKeys(needId) : { vendor: null, charity: null };
-    const escrows = deliveryStore ? await deliveryStore.listEscrowsForNeeds([needId]) : [];
+  async function preloadJobData(needIds) {
+    const ids = [...new Set(needIds)];
+    const [keys, escrows] = await Promise.all([
+      donorStore && ids.length ? donorStore.listReleaseKeys(ids) : new Map(),
+      deliveryStore && ids.length
+        ? (typeof deliveryStore.listAllEscrowsForNeeds === 'function' ? deliveryStore.listAllEscrowsForNeeds(ids) : deliveryStore.listEscrowsForNeeds(ids))
+        : [],
+    ]);
+    const byNeed = new Map();
+    for (const e of escrows) {
+      if (!byNeed.has(e.needId)) byNeed.set(e.needId, []);
+      byNeed.get(e.needId).push(e);
+    }
+    const live = [];
+    for (const list of byNeed.values()) live.push(list.find((e) => e.status === 'funded' || e.status === 'released') || list[0]);
+    const escrowIds = live.map((e) => e.id);
+    const load = async (store, bulk, single, args, keyOf) => {
+      if (!store || !args.length) return [];
+      if (typeof store[bulk] === 'function') return store[bulk](args);
+      if (!single || typeof store[single] !== 'function') return [];
+      return (await Promise.all(args.map((id) => store[single](id)))).filter(Boolean);
+    };
+    const [proofs, shipments] = await Promise.all([
+      load(deliveryStore, 'listProofsForEscrows', null, escrowIds),
+      vendorStore && typeof vendorStore.getShipment === 'function'
+        ? load(vendorStore, 'listShipmentsForEscrows', 'getShipment', escrowIds) : [],
+    ]);
+    return { keys, byNeed, proofs, shipments };
+  }
+
+  async function escrowSummaryForJob(needId, nowMs, need = null, preloaded = null) {
+    const keys = preloaded
+      ? (preloaded.keys.get(needId) || { vendor: null, charity: null })
+      : donorStore ? await donorStore.getReleaseKeys(needId) : { vendor: null, charity: null };
+    const escrows = preloaded ? (preloaded.byNeed.get(needId) || [])
+      : deliveryStore ? await deliveryStore.listEscrowsForNeeds([needId]) : [];
     const liveEscrow = escrows.find((e) => e.status === 'funded' || e.status === 'released') || escrows[0] || null;
     let latestProof = null;
     let shipment = null;
     let rollover = null;
     let shipping = null;
     if (liveEscrow) {
-      const proofs = typeof deliveryStore.listProofsForEscrows === 'function'
-        ? await deliveryStore.listProofsForEscrows([liveEscrow.id]) : [];
+      const proofs = preloaded ? preloaded.proofs.filter((p) => p.escrowId === liveEscrow.id)
+        : typeof deliveryStore.listProofsForEscrows === 'function'
+          ? await deliveryStore.listProofsForEscrows([liveEscrow.id]) : [];
       latestProof = proofs[proofs.length - 1] || null;
-      shipment = vendorStore && typeof vendorStore.getShipment === 'function'
-        ? await vendorStore.getShipment(liveEscrow.id) : null;
+      shipment = preloaded ? (preloaded.shipments.find((s) => s.escrowId === liveEscrow.id) || null)
+        : vendorStore && typeof vendorStore.getShipment === 'function'
+          ? await vendorStore.getShipment(liveEscrow.id) : null;
       const submitted = await rolloverSubmittedFor(needId);
       const snap = liveEscrow.shippingTier && Number.isInteger(liveEscrow.shippingCutoffSeconds)
         ? shippingSnapshotOf(liveEscrow)
@@ -536,9 +576,9 @@ function createVeriProRoutes({
     };
   }
 
-  async function charityNeedJobView(need, charityInfo, acceptedPro, nowMs) {
+  async function charityNeedJobView(need, charityInfo, acceptedPro, nowMs, viewerMemberId = null, preloaded = null) {
     const base = presentNeed(need, { nowMs });
-    const summary = await escrowSummaryForJob(need.id, nowMs, need);
+    const summary = await escrowSummaryForJob(need.id, nowMs, need, preloaded);
     const isClaimed = Boolean(need.vendorAddress);
     let derivedStatus = isClaimed ? 'accepted' : 'open';
     if (need.status === 'withdrawn') derivedStatus = 'cancelled';
@@ -551,14 +591,15 @@ function createVeriProRoutes({
     const areaOnly = Boolean(bio && bio.areaOnly);
     let jurisdiction = 'Verified charity need';
     if (bio) {
-      const parts = [bio.city, bio.state, areaOnly ? null : bio.postalCode].filter(Boolean);
+      const parts = [bio.city, bio.region, areaOnly ? null : bio.postalCode].filter(Boolean);
       if (parts.length) jurisdiction = parts.join(', ');
     }
+    const masked = areaOnly && !(viewerMemberId && need.claimedByMemberId && String(viewerMemberId) === String(need.claimedByMemberId));
     const amountUsd = base.amountUsd ? Number(base.amountUsd) : null;
     return {
       needId: need.id,
       posterMemberId: null,
-      posterOrganization: areaOnly && !isClaimed ? 'Protected charity (details after accept)' : charityName,
+      posterOrganization: masked ? 'Protected charity (details after accept)' : charityName,
       acceptedProId: need.claimedByMemberId || null,
       acceptedPro: acceptedPro ? presentProSummary(acceptedPro) : (isClaimed ? {
         id: need.claimedByMemberId || null,
@@ -588,7 +629,7 @@ function createVeriProRoutes({
       status: derivedStatus,
       needStatus: base.status,
       claimed: isClaimed,
-      sensitiveMasked: areaOnly && !isClaimed,
+      sensitiveMasked: masked,
       escrowEligible: isClaimed,
       escrow: summary.escrow,
       latestProof: summary.latestProof,
@@ -609,35 +650,9 @@ function createVeriProRoutes({
     };
   }
 
-  async function charityClassicAddressFor(need) {
-    if (!need || !need.applicationId) return null;
-    if (typeof resolveCharity === 'function') {
-      try {
-        const app = await resolveCharity(need.applicationId);
-        const raw = app && (app.xrpl_account || app.xrplAccount || app.walletAddress);
-        if (typeof raw === 'string' && raw.trim()) {
-          if (xrpl.isValidClassicAddress(raw.trim())) return raw.trim();
-          if (xrpl.isValidXAddress(raw.trim())) return xrpl.xAddressToClassicAddress(raw.trim()).classicAddress;
-        }
-      } catch {
-        // fall through to public listing lookup
-      }
-    }
-    if (portalStore && typeof portalStore.listPublicNeeds === 'function') {
-      try {
-        const rows = await portalStore.listPublicNeeds({ nowMs: now(), charityId: need.applicationId });
-        const row = rows.find((r) => r.id === need.id) || rows[0];
-        if (row && row.charity && row.charity.walletAddress) return row.charity.walletAddress;
-      } catch {
-        // ignore
-      }
-    }
-    return null;
-  }
-
-  async function jobView(job, need, poster, acceptedPro, nowMs) {
+  async function jobView(job, need, poster, acceptedPro, nowMs, preloaded = null) {
     const base = need ? presentNeed(need, nowMs) : null;
-    const summary = await escrowSummaryForJob(job.needId, nowMs, need);
+    const summary = await escrowSummaryForJob(job.needId, nowMs, need, preloaded);
     // Reflect live escrow/proof progression on the derived job stage.
     let derivedStatus = job.jobStatus;
     if (summary.escrow) {
@@ -706,6 +721,12 @@ function createVeriProRoutes({
       response.setHeader('retry-after', '60');
       return err(response, 429, 'xaman_busy');
     }
+    let body = {};
+    // Older callers may start without a body; they receive the web return link.
+    if (Number(request.headers['content-length'] || 0) > 0 || request.headers['transfer-encoding']) {
+      body = await readJson(request, response);
+      if (!body) return undefined;
+    }
     const nowMs = now();
     const nonce = randomBytes(32).toString('hex');
     const issuedAt = new Date(nowMs).toISOString();
@@ -717,7 +738,10 @@ function createVeriProRoutes({
     let created;
     try {
       await walletProofNonces.issue({ nonce, challengeHash: messageHash, expiresAt });
-      created = await xamanClient.createSignIn({ message });
+      created = await xamanClient.createSignIn({
+        message,
+        returnUrl: xamanReturnUrl(body, 'portal', requestId, 'https://verichar.net/veripro?xaman=' + requestId),
+      });
       const scope = encryptPrivateData({ scope: VERIPRO_XAMAN_SCOPE });
       await portalStore.createXamanRequest({
         id: requestId,
@@ -733,6 +757,10 @@ function createVeriProRoutes({
       if (created && xamanClient.cancelPayload) await xamanClient.cancelPayload(created.uuid);
       console.error('VeriPro Xaman sign-in could not start (' + (error && error.code ? error.code : 'error') + ').');
       return err(response, 503, 'xaman_unavailable');
+    }
+    if (body.client === 'web') {
+      setXamanResumeCookie(request, response, 'veriproSignIn', requestId, sha256Hex(requestSecret), expiresAt,
+        { secure: production, nowMs });
     }
     return sendJson(response, 201, {
       network,
@@ -751,9 +779,14 @@ function createVeriProRoutes({
     const body = await readJson(request, response);
     if (!body) return undefined;
     const requestSecret = typeof body.requestSecret === 'string' ? body.requestSecret.trim() : '';
-    if (!UUID_RE.test(requestId) || !HEX64.test(requestSecret)) return err(response, 400, 'invalid_request');
+    const resumeByCookie = body.requestSecret === undefined && body.resume === true;
+    if (!UUID_RE.test(requestId) || !(HEX64.test(requestSecret) || resumeByCookie)) return err(response, 400, 'invalid_request');
     const record = await portalStore.getXamanRequest(requestId.toLowerCase());
-    if (!record || !sameHex(record.secretHash, sha256Hex(requestSecret))) {
+    const allowed = Boolean(record) && (resumeByCookie
+      ? portalCookieCsrfAllowed(request, corsOrigins)
+        && verifyXamanResumeCookie(request, 'veriproSignIn', requestId, record.secretHash, { secure: production })
+      : sameHex(record.secretHash, sha256Hex(requestSecret)));
+    if (!allowed) {
       return err(response, 404, 'xaman_request_not_found');
     }
     try {
@@ -830,6 +863,7 @@ function createVeriProRoutes({
     } catch {
       return err(response, 503, 'veripro_unavailable');
     }
+    clearXamanResumeCookie(request, response, 'veriproSignIn', requestId);
     return sendJson(response, 201, {
       network,
       session: { token, expiresAt, address: member.xrplAddress, authMethod: 'wallet' },
@@ -1207,8 +1241,68 @@ function createVeriProRoutes({
     });
   }
 
-  async function handleListJobs(response, url) {
+  async function publicCharityForNeed(need) {
+    if (!need || !need.applicationId) return null;
+    if (typeof resolveCharity === 'function') {
+      const app = await resolveCharity(need.applicationId);
+      if (!app || app.kind !== 'charity' || app.status !== 'verified' || app.public_listing !== true || app.flagged_at) return null;
+      const raw = app.xrpl_account || app.xrplAccount || app.walletAddress || null;
+      return {
+        id: need.applicationId,
+        name: app.public_name || app.publicName || null,
+        walletAddress: toClassicAddress(raw),
+        bio: presentBio(app.public_bio || app.bio || null),
+      };
+    }
+    if (portalStore && typeof portalStore.listPublicNeeds === 'function') {
+      const rows = await portalStore.listPublicNeeds({ nowMs: now(), charityId: need.applicationId });
+      const row = rows.find((r) => r.id === need.id);
+      return row ? row.charity : null;
+    }
+    return null;
+  }
+
+  // Public reads remain public with an absent or expired session; only a valid wallet
+  // session of the claiming member can reveal a protected charity.
+  async function viewingMemberId(request) {
+    if (!request) return null;
+    const token = extractMemberToken(request);
+    if (!token || !portalStore || typeof portalStore.getSession !== 'function') return null;
+    const session = await portalStore.getSession(hashSessionToken(token), now());
+    if (!session || (session.authMethod && session.authMethod !== 'wallet')) return null;
+    const member = await veriproStore.getMemberByAddress(session.address);
+    return member && member.status === 'verified' ? member.id : null;
+  }
+
+  function decodeJobsCursor(cursor) {
+    if (!cursor) return null;
+    if (cursor.length > 200 || !/^[A-Za-z0-9_-]+$/.test(cursor)) return false;
+    try {
+      const c = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+      if (!Array.isArray(c) || c.length !== 3) return false;
+      const [group, created, id] = c;
+      if ((group !== 0 && group !== 1) || !Number.isFinite(created) || typeof id !== 'string' || !UUID_RE.test(id)) return false;
+      return { group, created, id };
+    } catch {
+      return false;
+    }
+  }
+
+  function compareJobs(a, b) {
+    if (a.group !== b.group) return a.group - b.group;
+    if (a.created !== b.created) return b.created - a.created;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  }
+
+  async function handleListJobs(response, url, request = null) {
     const nowMs = now();
+    const rawLimit = url.searchParams.get('limit');
+    const limit = rawLimit === null ? 50 : (/^[0-9]+$/.test(rawLimit) ? Number(rawLimit) : NaN);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return err(response, 400, 'invalid_field', { field: 'limit' });
+    const rawCursor = url.searchParams.get('cursor');
+    const cursor = decodeJobsCursor(rawCursor);
+    if (cursor === false) return err(response, 400, 'invalid_cursor');
+
     const tradeCategory = url.searchParams.get('tradeCategory') || undefined;
     const jobStatus = url.searchParams.get('status') || undefined;
     const sourceWing = url.searchParams.get('sourceWing') || undefined;
@@ -1216,55 +1310,106 @@ function createVeriProRoutes({
     const query = url.searchParams.get('q') || undefined;
     const posterMemberId = url.searchParams.get('posterMemberId') || undefined;
     const acceptedProId = url.searchParams.get('acceptedProId') || undefined;
+    const includeCharity = (!sourceWing || sourceWing === 'verichar') && !posterMemberId
+      && portalStore && typeof portalStore.listPublicNeeds === 'function';
 
-    const jobs = await veriproStore.listJobs({
-      tradeCategory,
-      jobStatus,
-      sourceWing,
-      jurisdiction,
-      query,
-      posterMemberId,
-      acceptedProId,
-    });
+    const [jobs, publicNeeds, viewerMemberId] = await Promise.all([
+      veriproStore.listJobs({ tradeCategory, jobStatus, sourceWing, jurisdiction, query, posterMemberId, acceptedProId }),
+      includeCharity ? portalStore.listPublicNeeds({ nowMs }) : [],
+      viewingMemberId(request),
+    ]);
 
-    const seenIds = new Set();
-    const out = [];
-    for (const job of jobs) {
-      seenIds.add(job.needId);
-      const [need, poster, pro] = await Promise.all([
-        portalStore.getNeed(job.needId),
-        veriproStore.getMember(job.posterMemberId),
-        job.acceptedProId ? veriproStore.getMember(job.acceptedProId) : null,
-      ]);
-      out.push(await jobView(job, need, poster, pro, nowMs));
+    const stamp = (v) => {
+      const t = new Date(v).getTime();
+      return Number.isFinite(t) ? t : 0;
+    };
+    const seenIds = new Set(jobs.map((j) => j.needId));
+    let candidates = jobs.map((job) => ({ group: 0, created: stamp(job.createdAt), id: job.needId, job }));
+    const charityRows = publicNeeds.filter((row) => !seenIds.has(row.id));
+
+    // Only charity status depends on escrow state before pagination.
+    const statusEscrows = new Map();
+    if (jobStatus && deliveryStore && charityRows.length) {
+      const ids = charityRows.map((r) => r.id);
+      const list = typeof deliveryStore.listAllEscrowsForNeeds === 'function'
+        ? await deliveryStore.listAllEscrowsForNeeds(ids) : await deliveryStore.listEscrowsForNeeds(ids);
+      for (const e of list) if (!statusEscrows.has(e.needId)) statusEscrows.set(e.needId, []);
+      for (const e of list) statusEscrows.get(e.needId).push(e);
     }
 
-    // Include open (and claimed) verified charity needs on the VeriPro board so every
-    // charity need is claimable first come, first served without a named vendor.
-    if ((!sourceWing || sourceWing === 'verichar') && !posterMemberId && portalStore && typeof portalStore.listPublicNeeds === 'function') {
-      const publicNeeds = await portalStore.listPublicNeeds({ nowMs });
-      const qLower = query ? query.toLowerCase() : '';
-      const jurLower = jurisdiction ? jurisdiction.toLowerCase() : '';
-      for (const row of publicNeeds) {
-        if (seenIds.has(row.id)) continue;
-        const pro = row.claimedByMemberId ? await veriproStore.getMember(row.claimedByMemberId) : null;
-        const view = await charityNeedJobView(row, row.charity, pro, nowMs);
-        if (jobStatus && view.status !== jobStatus) continue;
-        if (tradeCategory && view.tradeCategory !== tradeCategory) continue;
-        if (acceptedProId && view.acceptedProId !== acceptedProId) continue;
-        if (jurLower && !String(view.jurisdiction || '').toLowerCase().includes(jurLower)) continue;
-        if (qLower) {
-          const hay = [view.jobTitle, view.scopeSummary, view.posterOrganization, view.jurisdiction].join(' ').toLowerCase();
-          if (!hay.includes(qLower)) continue;
-        }
-        seenIds.add(row.id);
-        out.push(view);
+    const qLower = query ? query.toLowerCase() : '';
+    const jurLower = jurisdiction ? jurisdiction.toLowerCase() : '';
+    for (const row of charityRows) {
+      if (tradeCategory && tradeCategory !== 'general_contracting') continue;
+      if (acceptedProId && row.claimedByMemberId !== acceptedProId) continue;
+      if (jobStatus) {
+        const es = statusEscrows.get(row.id) || [];
+        const escrow = es.find((e) => e.status === 'funded' || e.status === 'released') || es[0] || null;
+        let status = row.vendorAddress ? 'accepted' : 'open';
+        if (row.status === 'withdrawn') status = 'cancelled';
+        else if (escrow && escrow.status === 'released') status = 'completed';
+        else if (escrow && escrow.status === 'funded') status = 'funded';
+        if (status !== jobStatus) continue;
+      }
+      const bio = row.charity && row.charity.bio;
+      let place = 'Verified charity need';
+      if (bio) {
+        const parts = [bio.city, bio.region, bio.areaOnly ? null : bio.postalCode].filter(Boolean);
+        if (parts.length) place = parts.join(', ');
+      }
+      if (jurLower && !place.toLowerCase().includes(jurLower)) continue;
+      if (qLower) {
+        const visible = !bio || !bio.areaOnly || (viewerMemberId && row.claimedByMemberId && String(viewerMemberId) === String(row.claimedByMemberId));
+        const org = visible ? ((row.charity && row.charity.name) || 'Verified charity') : 'Protected charity (details after accept)';
+        const hay = [String(row.quantity) + ' × ' + String(row.item), row.description, org, place].join(' ').toLowerCase();
+        if (!hay.includes(qLower)) continue;
+      }
+      candidates.push({ group: 1, created: stamp(row.createdAt), id: row.id, row });
+    }
+
+    candidates.sort(compareJobs);
+    if (cursor) candidates = candidates.filter((c) => compareJobs(c, cursor) > 0);
+    const page = candidates.slice(0, limit);
+    const last = page[page.length - 1];
+    const nextCursor = candidates.length > limit
+      ? Buffer.from(JSON.stringify([last.group, last.created, last.id])).toString('base64url') : null;
+
+    const nativeIds = page.filter((c) => c.group === 0).map((c) => c.id);
+    const memberIds = [];
+    for (const c of page) {
+      if (c.group === 0) {
+        memberIds.push(c.job.posterMemberId);
+        if (c.job.acceptedProId) memberIds.push(c.job.acceptedProId);
+      } else if (c.row.claimedByMemberId) memberIds.push(c.row.claimedByMemberId);
+    }
+    const uniqueMembers = [...new Set(memberIds.filter(Boolean))];
+    const [nativeNeeds, memberList, preloaded] = await Promise.all([
+      nativeIds.length
+        ? (typeof portalStore.getNeeds === 'function' ? portalStore.getNeeds(nativeIds) : Promise.all(nativeIds.map((id) => portalStore.getNeed(id))))
+        : [],
+      uniqueMembers.length
+        ? (typeof veriproStore.getMembers === 'function' ? veriproStore.getMembers(uniqueMembers) : Promise.all(uniqueMembers.map((id) => veriproStore.getMember(id))))
+        : [],
+      preloadJobData(page.map((c) => c.id)),
+    ]);
+    const needsById = new Map(nativeNeeds.filter(Boolean).map((n) => [n.id, n]));
+    const membersById = new Map(memberList.filter(Boolean).map((m) => [m.id, m]));
+    const out = [];
+    for (const c of page) {
+      if (c.group === 0) {
+        const job = c.job;
+        out.push(await jobView(job, needsById.get(job.needId) || null, membersById.get(job.posterMemberId) || null,
+          job.acceptedProId ? membersById.get(job.acceptedProId) || null : null, nowMs, preloaded));
+      } else {
+        const row = c.row;
+        out.push(await charityNeedJobView(row, row.charity,
+          row.claimedByMemberId ? membersById.get(row.claimedByMemberId) || null : null, nowMs, viewerMemberId, preloaded));
       }
     }
-    return sendJson(response, 200, { network, jobs: out });
+    return sendJson(response, 200, { network, jobs: out, nextCursor });
   }
 
-  async function handleGetJob(response, needId) {
+  async function handleGetJob(response, needId, request = null) {
     const nowMs = now();
     const job = await veriproStore.getJob(needId);
     if (job) {
@@ -1274,22 +1419,19 @@ function createVeriProRoutes({
         job.acceptedProId ? veriproStore.getMember(job.acceptedProId) : null,
       ]);
       if (!need) return err(response, 404, 'job_not_found');
-      return sendJson(response, 200, {
-        network,
-        job: await jobView(job, need, poster, pro, nowMs),
-      });
+      return sendJson(response, 200, { network, job: await jobView(job, need, poster, pro, nowMs) });
     }
     const need = portalStore ? await portalStore.getNeed(needId) : null;
     if (!need || need.status === 'draft') return err(response, 404, 'job_not_found');
-    const pro = need.claimedByMemberId ? await veriproStore.getMember(need.claimedByMemberId) : null;
-    let charityInfo = null;
-    if (portalStore && typeof portalStore.listPublicNeeds === 'function') {
-      const pub = (await portalStore.listPublicNeeds({ nowMs, charityId: need.applicationId })).find((r) => r.id === need.id);
-      if (pub) charityInfo = pub.charity;
-    }
+    const charityInfo = await publicCharityForNeed(need);
+    if (!charityInfo) return err(response, 404, 'job_not_found');
+    const [pro, viewerMemberId] = await Promise.all([
+      need.claimedByMemberId ? veriproStore.getMember(need.claimedByMemberId) : null,
+      viewingMemberId(request),
+    ]);
     return sendJson(response, 200, {
       network,
-      job: await charityNeedJobView(need, charityInfo, pro, nowMs),
+      job: await charityNeedJobView(need, charityInfo, pro, nowMs, viewerMemberId),
     });
   }
 
@@ -1333,6 +1475,10 @@ function createVeriProRoutes({
     if (!job && (!need || need.status === 'draft')) {
       return { ok: false, status: 404, code: 'job_not_found', extra: { needId } };
     }
+    const publicCharity = job ? null : await publicCharityForNeed(need);
+    if (!job && !publicCharity) {
+      return { ok: false, status: 404, code: 'job_not_found', extra: { needId } };
+    }
     if (!need || need.status !== 'open') {
       return { ok: false, status: 409, code: 'job_not_open', extra: { needId } };
     }
@@ -1355,24 +1501,10 @@ function createVeriProRoutes({
         updatedNeed = await portalStore.updateNeed(
           needId,
           need.applicationId,
-          {
-            item: need.item,
-            quantity: need.quantity,
-            unitPriceDrops: need.unitPriceDrops,
-            totalDrops: need.totalDrops,
-            amountUsdCents: need.amountUsdCents,
-            currency: need.currency,
-            vendorName: pro.organizationName,
-            vendorAddress: pro.xrplAddress,
-            description: need.description,
-            listingExpiresAt: need.listingExpiresAt,
-            cancelAfterDays: need.cancelAfterDays,
-            shippingTier: need.shippingTier,
-            shippingCutoffSeconds: need.shippingCutoffSeconds,
-          },
+          { vendorName: pro.organizationName, vendorAddress: pro.xrplAddress },
           actor,
           nowMs,
-          { statuses: ['open'] },
+          { statuses: ['open'], bindVeriProMember: pro.id },
         );
         bindFailed = !updatedNeed || updatedNeed.conflict || updatedNeed.vendorAddress !== pro.xrplAddress;
       } catch {
@@ -1393,8 +1525,11 @@ function createVeriProRoutes({
 
     // Open charity need (no veripro_jobs row): zero-custody guard ensures the charity
     // can never claim its own need, then claimNeed binds the pro's wallet atomically.
-    const charityClassic = await charityClassicAddressFor(need);
-    if (charityClassic && pro.xrplAddress === charityClassic) {
+    const charityClassic = publicCharity.walletAddress || toClassicAddress(publicCharity.account);
+    if (!charityClassic) {
+      return { ok: false, status: 409, code: 'charity_wallet_unavailable', extra: { needId } };
+    }
+    if (pro.xrplAddress === charityClassic) {
       return { ok: false, status: 409, code: 'vendor_is_charity', extra: { needId } };
     }
     const claimed = await portalStore.claimNeed(
@@ -1408,12 +1543,16 @@ function createVeriProRoutes({
       const code = claimed.conflict === 'need_already_claimed' ? 'job_already_accepted' : claimed.conflict;
       return { ok: false, status: 409, code, extra: { needId, ...(claimed.status ? { status: claimed.status } : {}) } };
     }
-    let charityInfo = null;
-    if (typeof portalStore.listPublicNeeds === 'function') {
-      const pub = (await portalStore.listPublicNeeds({ nowMs, charityId: need.applicationId })).find((r) => r.id === need.id);
-      if (pub) charityInfo = pub.charity;
-    }
-    return { ok: true, job: await charityNeedJobView(claimed, charityInfo, pro, nowMs) };
+    return { ok: true, job: await charityNeedJobView(claimed, publicCharity, pro, nowMs, pro.id) };
+  }
+
+  const claimRequests = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
+  function allowClaimRequest(caller, pro) {
+    return claimRequests.hit(String(pro.id || (caller.kind === 'member' ? caller.member.id : '')), 20);
+  }
+  function claimRateLimited(response, hit) {
+    response.setHeader('retry-after', String(Math.max(1, Math.ceil(hit.resetMs / 1000))));
+    return err(response, 429, 'rate_limited');
   }
 
   async function handleAcceptJob(request, response, needId) {
@@ -1423,11 +1562,25 @@ function createVeriProRoutes({
     if (!body) return undefined;
     exactFields(body, [], ['proMemberId']);
 
+    // Limit before screening so repeated attempts cannot keep triggering external checks.
+    if (caller.kind === 'member') {
+      const hit = allowClaimRequest(caller, caller.member);
+      if (!hit.allowed) return claimRateLimited(response, hit);
+    }
     const resolved = await resolveAcceptingPro(caller, body, response);
     if (!resolved) return undefined;
+    if (caller.kind === 'reviewer') {
+      const hit = allowClaimRequest(caller, resolved.pro);
+      if (!hit.allowed) return claimRateLimited(response, hit);
+    }
 
     const result = await claimOneNeed(needId, resolved.pro, resolved.actor, now());
     if (!result.ok) return err(response, result.status, result.code, result.extra);
+    if (caller.kind === 'reviewer' && result.job && result.job.posterMemberId === null) {
+      const current = await portalStore.getNeed(needId);
+      const charity = current ? await publicCharityForNeed(current) : null;
+      if (current && charity) result.job = await charityNeedJobView(current, charity, resolved.pro, now());
+    }
     return sendJson(response, 200, { network, job: result.job });
   }
 
@@ -1447,14 +1600,27 @@ function createVeriProRoutes({
       if (!UUID_RE.test(id)) return err(response, 400, 'invalid_field', { field: 'needIds' });
       if (!seen.has(id)) { seen.add(id); uniqueIds.push(id); }
     }
+    if (caller.kind === 'member') {
+      const hit = allowClaimRequest(caller, caller.member);
+      if (!hit.allowed) return claimRateLimited(response, hit);
+    }
     const resolved = await resolveAcceptingPro(caller, body, response);
     if (!resolved) return undefined;
+    if (caller.kind === 'reviewer') {
+      const hit = allowClaimRequest(caller, resolved.pro);
+      if (!hit.allowed) return claimRateLimited(response, hit);
+    }
 
     const nowMs = now();
     const accepted = [];
     const failed = [];
     for (const id of uniqueIds) {
       const r = await claimOneNeed(id, resolved.pro, resolved.actor, nowMs);
+      if (r.ok && caller.kind === 'reviewer' && r.job.posterMemberId === null) {
+        const current = await portalStore.getNeed(id);
+        const charity = current ? await publicCharityForNeed(current) : null;
+        if (current && charity) r.job = await charityNeedJobView(current, charity, resolved.pro, nowMs);
+      }
       if (r.ok) accepted.push(r.job);
       else failed.push({ needId: id, error: r.code });
     }
@@ -1463,6 +1629,23 @@ function createVeriProRoutes({
       accepted,
       failed,
     });
+  }
+
+  async function handleReleaseClaim(request, response, needId) {
+    const ctx = await resolveMemberWalletSession(request, response);
+    if (!ctx) return undefined;
+    const body = await readJson(request, response);
+    if (!body) return undefined;
+    exactFields(body, [], []);
+    const job = await veriproStore.getJob(needId);
+    if (job) return err(response, 409, 'claim_not_releasable');
+    const released = await portalStore.releaseClaim(
+      needId, { memberId: ctx.member.id },
+      { account: ctx.session.address, method: 'wallet' }, now());
+    if (!released) return err(response, 404, 'job_not_found');
+    if (released.forbidden) return err(response, 403, 'wrong_wallet');
+    if (released.conflict) return err(response, 409, released.conflict);
+    return sendJson(response, 200, { network, needId, released: true });
   }
 
   async function handleGetJobEscrow(response, needId) {
@@ -1645,7 +1828,7 @@ function createVeriProRoutes({
       }
       if (path === '/v1/veripro/jobs') {
         if (request.method === 'POST') return await handleCreateJob(request, response), true;
-        if (request.method === 'GET') return await handleListJobs(response, url), true;
+        if (request.method === 'GET') return await handleListJobs(response, url, request), true;
         return methodNotAllowed(response, 'GET, POST'), true;
       }
       if (path === '/v1/veripro/jobs/accept-batch') {
@@ -1660,13 +1843,17 @@ function createVeriProRoutes({
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleGetJobEscrow(response, m[1].toLowerCase()), true;
       }
+      if ((m = ROUTES.jobReleaseClaim.exec(path))) {
+        if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+        return await handleReleaseClaim(request, response, m[1].toLowerCase()), true;
+      }
       if ((m = ROUTES.jobWithdraw.exec(path))) {
         if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
         return await handleWithdrawJob(request, response, m[1].toLowerCase()), true;
       }
       if ((m = ROUTES.job.exec(path))) {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
-        return await handleGetJob(response, m[1].toLowerCase()), true;
+        return await handleGetJob(response, m[1].toLowerCase(), request), true;
       }
 
       return err(response, 404, 'not_found'), true;

@@ -95,19 +95,19 @@ services:
         value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /charity
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-lOOEFx8QvPL98BSCuLqdpCtsRMpjQMXLanEdb4vhSZA=' 'sha256-8DmopPehZUYsXvTRB3ElHeSUWoacmgMaQLJpcCUijlk=' https://challenges.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com wss://xumm.app; frame-src https://challenges.cloudflare.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-43s2sBLxN0HY0cFrIjb8cvB9CbJjwKdAyil1J6IosqY=' 'sha256-8DmopPehZUYsXvTRB3ElHeSUWoacmgMaQLJpcCUijlk=' https://challenges.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com wss://xumm.app; frame-src https://challenges.cloudflare.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /charity
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /charity.html
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-lOOEFx8QvPL98BSCuLqdpCtsRMpjQMXLanEdb4vhSZA=' 'sha256-8DmopPehZUYsXvTRB3ElHeSUWoacmgMaQLJpcCUijlk=' https://challenges.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com wss://xumm.app; frame-src https://challenges.cloudflare.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-43s2sBLxN0HY0cFrIjb8cvB9CbJjwKdAyil1J6IosqY=' 'sha256-8DmopPehZUYsXvTRB3ElHeSUWoacmgMaQLJpcCUijlk=' https://challenges.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com wss://xumm.app; frame-src https://challenges.cloudflare.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /charity.html
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /charity/*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-lOOEFx8QvPL98BSCuLqdpCtsRMpjQMXLanEdb4vhSZA=' 'sha256-8DmopPehZUYsXvTRB3ElHeSUWoacmgMaQLJpcCUijlk=' https://challenges.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com wss://xumm.app; frame-src https://challenges.cloudflare.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-43s2sBLxN0HY0cFrIjb8cvB9CbJjwKdAyil1J6IosqY=' 'sha256-8DmopPehZUYsXvTRB3ElHeSUWoacmgMaQLJpcCUijlk=' https://challenges.cloudflare.com; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net https://challenges.cloudflare.com wss://xumm.app; frame-src https://challenges.cloudflare.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /charity/*
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
@@ -185,19 +185,19 @@ services:
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /veripro
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-MDCySUB1nLjf1Y23RB5/y+/VGz9DYNz720y6hs+24I4='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-7CYVSU8RdVOT2DIeWh6oNoVHD8ZW+5WZl2y8b27/Lf4='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /veripro
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /veripro.html
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-MDCySUB1nLjf1Y23RB5/y+/VGz9DYNz720y6hs+24I4='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-7CYVSU8RdVOT2DIeWh6oNoVHD8ZW+5WZl2y8b27/Lf4='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /veripro.html
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
       - path: /veripro/*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self' 'sha256-MDCySUB1nLjf1Y23RB5/y+/VGz9DYNz720y6hs+24I4='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+        value: "default-src 'self'; script-src 'self' 'sha256-7CYVSU8RdVOT2DIeWh6oNoVHD8ZW+5WZl2y8b27/Lf4='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://xumm.app; media-src 'self'; connect-src 'self' https://api.verichar.net wss://xumm.app; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
       - path: /veripro/*
         name: Permissions-Policy
         value: "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()"
@@ -359,6 +359,10 @@ services:
       - path: /.well-known/assetlinks.json
         name: Content-Type
         value: application/json
+      # XRPL metadata: https://xrpl.org/docs/references/xrp-ledger-toml/ recommends application/toml.
+      - path: /.well-known/xrp-ledger.toml
+        name: Content-Type
+        value: application/toml
       - path: /*
         name: Strict-Transport-Security
         value: max-age=63072000; includeSubDomains; preload

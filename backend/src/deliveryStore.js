@@ -137,6 +137,10 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       log(record.needId, 'escrow_linked', record.owner, 'ledger', { escrowId: record.id, txHash: record.createTxHash, destinationTag: stored.destinationTag, matchMethod: stored.matchMethod }, nowMs);
       return clone(stored);
     },
+    hasEscrowsForNeed(needId) {
+      for (const e of escrows.values()) if (e.needId === needId) return true;
+      return false;
+    },
     async getEscrow(id) {
       const e = escrows.get(id);
       return e ? clone(e) : null;

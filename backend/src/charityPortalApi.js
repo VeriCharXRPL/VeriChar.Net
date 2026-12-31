@@ -77,7 +77,7 @@ const emailLogin = require('./emailLogin');
 const { createCharityAccountBridge, selectAccountToken, sendBridgeError } = require('./charityAccountBridge');
 
 const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
-const NEED_ROUTE = new RegExp(`^/v1/charity/needs/(${UUID_RE})(/withdraw|/publish)?$`, 'i');
+const NEED_ROUTE = new RegExp(`^/v1/charity/needs/(${UUID_RE})(/withdraw|/publish|/release-claim)?$`, 'i');
 const HEX64 = /^[0-9a-f]{64}$/;
 const MAX_DRAFTS = 50;
 // Xaman allows roughly 30 payload creations a minute per app; stay well under it.
@@ -766,6 +766,13 @@ function createCharityPortalRoutes({
 
   async function handleNeedWrite(request, response, ctx, needId, action) {
     const actor = listingActor(ctx);
+    if (action === 'release-claim') {
+      if (!isWalletSession(ctx)) return walletRequired(response);
+      const result = await portalStore.releaseClaim(needId, { applicationId: ctx.application.id }, actor, ctx.nowMs);
+      if (!result || result.forbidden) return sendJson(response, 404, { error: 'need_not_found' });
+      if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+      return sendJson(response, 200, { need: presentNeed(result, { nowMs: ctx.nowMs }) });
+    }
     if (action === 'withdraw') {
       const result = await portalStore.withdrawNeed(needId, ctx.application.id, actor, ctx.nowMs);
       if (!result) return sendJson(response, 404, { error: 'need_not_found' });
@@ -797,14 +804,13 @@ function createCharityPortalRoutes({
       // Shipping tier: omitted keeps the need's current snapshot; a sent tier is re-resolved.
       const existing = await portalStore.getNeed(needId);
       if (existing && existing.applicationId !== ctx.application.id) return sendJson(response, 404, { error: 'need_not_found' });
-      // Preserve an existing claimed/named payee when the charity edits other fields without naming a vendor.
-      if (existing && existing.vendorAddress && !fields.vendorAddress) {
-        fields.vendorName = existing.vendorName;
-        fields.vendorAddress = existing.vendorAddress;
-      }
+      // The store keeps the current payee when an edit names none, and rejects any change to it.
       Object.assign(fields, resolveNeedShippingTier(fields, existing || null));
       const result = await portalStore.updateNeed(needId, ctx.application.id, fields, actor, ctx.nowMs, { statuses });
       if (!result) return sendJson(response, 404, { error: 'need_not_found' });
+      if (result.conflict === 'need_already_claimed' || result.conflict === 'need_reserved') {
+        return sendJson(response, 409, { error: result.conflict });
+      }
       if (result.conflict && result.status === 'open' && !isWalletSession(ctx)) return walletRequired(response);
       if (result.conflict) return sendJson(response, 409, { error: 'need_not_open', status: result.status });
       return sendJson(response, 200, { need: presentNeed(result, { nowMs: ctx.nowMs }) });
@@ -866,7 +872,10 @@ function createCharityPortalRoutes({
         const rows = await portalStore.listPublicNeeds({ nowMs, charityId: charityId ? charityId.toLowerCase() : null });
         sendJson(response, 200, {
           network: NETWORK,
-          needs: rows.map((row) => ({ ...presentNeed(row, { nowMs }), charity: row.charity })),
+          needs: rows.map((row) => {
+            const { bio, ...charity } = row.charity;
+            return { ...presentNeed(row, { nowMs }), charity };
+          }),
           labels: LABELS,
         });
       } catch {
@@ -972,7 +981,7 @@ function createCharityPortalRoutes({
         if (!ctx) return true;
         const action = needRoute?.[2] ? needRoute[2].slice(1) : null;
         // Reading and withdrawing stay possible while re-screening has paused listing.
-        const readOrWithdraw = (isCollection && request.method === 'GET') || action === 'withdraw';
+        const readOrWithdraw = (isCollection && request.method === 'GET') || action === 'withdraw' || action === 'release-claim';
         if (!requireVerified(ctx, response, { allowFlagged: readOrWithdraw })) return true;
         if (isCollection && request.method === 'GET') {
           const rows = await portalStore.listNeedsForCharity(ctx.application.id);

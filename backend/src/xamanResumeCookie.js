@@ -14,6 +14,7 @@ const RESUME_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const KINDS = Object.freeze({
   charitySignIn: 'vc_xaman_charity_signin',
   charityDecision: 'vc_xaman_charity_decision',
+  veriproSignIn: 'vc_xaman_veripro_signin',
   releaseKey: 'vc_xaman_release_key',
   vendorProof: 'vc_xaman_proof',
   accountSignIn: 'vc_xaman_signin',

@@ -1,0 +1,190 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+import * as needsState from '../src/state/charityNeeds.ts';
+import type { CharityNeed } from '../src/state/charityNeeds.ts';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+
+function mount(initial: CharityNeed[] = []) {
+  const slots: Any[] = [];
+  const effects: Array<() => void> = [];
+  let index = 0;
+  const React = {
+    Fragment: 'Fragment',
+    createElement(type: Any, props: Any, ...children: Any[]) {
+      return { type, props: { ...(props || {}), children } };
+    },
+    useState(init: Any) {
+      const k = index++;
+      if (!(k in slots)) slots[k] = typeof init === 'function' ? init() : init;
+      return [slots[k], (v: Any) => { slots[k] = typeof v === 'function' ? v(slots[k]) : v; }];
+    },
+    useRef(init: Any) {
+      const k = index++;
+      if (!(k in slots)) slots[k] = { current: init };
+      return slots[k];
+    },
+    useEffect(fn: () => void) {
+      const k = index++;
+      if (!(k in slots)) { slots[k] = true; effects.push(fn); }
+    },
+    useCallback(fn: Any) { index++; return fn; },
+  };
+  let needs = initial;
+  const calls: Array<{ action: string; id?: string; body?: Any }> = [];
+  const control = { releaseError: false };
+  const api = {
+    listCharityNeeds: async () => ({ needs }),
+    getCharityProfile: async () => ({ charity: { organizationName: 'River Relief', canPublish: true } }),
+    getCharityPortalConfig: async () => ({ shippingTiers: [] }),
+    createCharityNeed: async (body: Any, draft: boolean) => {
+      calls.push({ action: 'create', body });
+      const need = { ...body, id: 'need-1', status: draft ? 'draft' : 'open', vendor: null, totalXrp: '10' } as CharityNeed;
+      needs = [need];
+      return { need };
+    },
+    updateCharityNeed: async (id: string, body: Any) => {
+      calls.push({ action: 'update', id, body });
+      needs = needs.map((n) => n.id === id ? { ...n, ...body } : n);
+      return { need: needs.find((n) => n.id === id) };
+    },
+    releaseCharityClaim: async (id: string) => {
+      calls.push({ action: 'release', id });
+      if (control.releaseError) throw Object.assign(new Error('reserved'), { code: 'need_not_open' });
+      needs = needs.map((n) => n.id === id ? { ...n, vendor: null, claimed: false, claimedByPro: false } : n);
+      return { need: needs.find((n) => n.id === id) };
+    },
+  };
+  const stubs: Record<string, Any> = {};
+  for (const name of ['AmountReveal', 'AmountText', 'Body', 'Button', 'Field', 'Note', 'Row', 'Title', 'Workspace']) {
+    const stub: Any = function Component() { return null; };
+    stub.displayName = name;
+    stubs[name] = stub;
+  }
+  const mocks: Record<string, Any> = {
+    react: { ...React, default: React },
+    'react-native': { StyleSheet: { create: (s: Any) => s }, Text: 'Text', View: 'View' },
+    '../../ui/Amount.tsx': stubs,
+    '../../ui/kit.tsx': { ...stubs, FOOTER_LINE: '' },
+    '../../ui/copy.ts': { codeOf: (e: Any) => e?.code, say: (e: Any) => String(e?.message || e) },
+    '../../ui/money.ts': { toggleReveal: () => null },
+    '../../ui/theme.ts': { theme: { font: {} } },
+    '../../state/charityNeeds.ts': needsState,
+  };
+  const module = { exports: {} as Any };
+  const source = readFileSync(new URL('../src/screens/charity/CharityNeeds.tsx', import.meta.url).pathname, 'utf8');
+  const code = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
+  }).outputText;
+  vm.runInNewContext(code, {
+    module, exports: module.exports, React, console, Date, Error, Promise,
+    require(name: string) {
+      if (name in mocks) return mocks[name];
+      throw new Error('Unexpected import: ' + name);
+    },
+  });
+
+  let tree: Any;
+  const render = () => {
+    index = 0;
+    tree = module.exports.CharityNeeds({ api, onMenu() {} });
+    while (effects.length) effects.shift()!();
+  };
+  const settle = async () => {
+    await new Promise((r) => setTimeout(r, 10));
+    render();
+  };
+  const all = (node: Any = tree, out: Any[] = []): Any[] => {
+    if (node == null || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { for (const n of node) all(n, out); return out; }
+    if (node.props) {
+      out.push(node);
+      all(node.props.children, out);
+    }
+    return out;
+  };
+  const named = (name: string) => all().filter((n) => n.type === stubs[name]);
+  const text = (node: Any = tree): string => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map((n) => text(n)).join('');
+    return node.props ? text(node.props.children) + '\n' : '';
+  };
+  const button = (label: string) => named('Button').find((b) => b.props.label === label);
+  const press = async (label: string) => {
+    const b = button(label);
+    assert.ok(b, 'Missing button: ' + label + '; have ' + named('Button').map((x) => x.props.label).join(', '));
+    assert.equal(Boolean(b.props.disabled), false);
+    b.props.onPress();
+    await settle();
+  };
+  const fill = async (label: string, value: string) => {
+    const f = named('Field').find((x) => x.props.label === label);
+    assert.ok(f, 'Missing field: ' + label);
+    f.props.onChangeText(value);
+    await settle();
+  };
+  return {
+    calls, control, named, text, button, press, fill,
+    async start() { render(); await settle(); },
+  };
+}
+
+test('CharityNeeds renders a form that submits without a vendor and shows Awaiting verified pro', async () => {
+  const s = mount();
+  await s.start();
+  await s.press('Post a need');
+  assert.equal(s.named('Field').some((f) => /vendor/i.test(f.props.label)), false);
+  await s.fill('Item', 'Winter coats');
+  await s.fill('Quantity', '2');
+  await s.fill('Total invoice amount (USD)', '100');
+  await s.press('Add settlement details from vendor invoice');
+  await s.fill(needsState.SETTLEMENT_FIELD_LABEL, '5');
+  await s.fill('Description', 'Warm coats for families.');
+  await s.press('Publish need');
+
+  assert.equal(s.calls.length, 1, s.text());
+  const body = s.calls[0]!.body;
+  assert.equal(body.item, 'Winter coats');
+  assert.equal(Object.hasOwn(body, 'vendorName'), false);
+  assert.equal(Object.hasOwn(body, 'vendorAddress'), false);
+  assert.ok(s.text().includes('Awaiting verified pro'), s.text());
+
+  await s.press('Edit');
+  assert.equal(s.named('Field').some((f) => /vendor/i.test(f.props.label)), false);
+  await s.fill('Description', 'Updated winter coats.');
+  await s.press('Save changes');
+  assert.equal(s.calls[1]!.action, 'update');
+  assert.equal(Object.hasOwn(s.calls[1]!.body, 'vendorName'), false);
+  assert.equal(Object.hasOwn(s.calls[1]!.body, 'vendorAddress'), false);
+});
+
+test('CharityNeeds renders release control only for professional claims and restores the open need', async () => {
+  const claimed: CharityNeed = {
+    id: 'claimed-1', status: 'open', item: 'Water', quantity: 1, unitPriceXrp: '2', totalXrp: '2',
+    amountUsd: '5', currency: 'XRP', vendor: { name: 'Claiming Pro', address: 'rAddress' },
+    claimed: true, claimedByPro: true, description: 'Drinking water.',
+    listingExpiresAt: new Date(Date.now() + 86400000).toISOString(), cancelAfterDays: 30,
+  };
+  const legacy: CharityNeed = {
+    ...claimed, id: 'legacy-1', item: 'Blankets', vendor: { name: 'Named vendor', address: 'rOther' }, claimedByPro: false,
+  };
+  const s = mount([claimed, legacy]);
+  await s.start();
+  assert.equal(s.named('Button').filter((b) => b.props.label === 'Release claim').length, 1);
+
+  s.control.releaseError = true;
+  await s.press('Release claim');
+  assert.ok(s.text().includes('Claiming Pro'));
+  assert.ok(s.text().includes('This need is no longer open.'));
+
+  s.control.releaseError = false;
+  await s.press('Release claim');
+  assert.deepEqual(s.calls.at(-1), { action: 'release', id: 'claimed-1' });
+  assert.ok(s.text().includes('Awaiting verified pro'));
+  assert.equal(s.button('Release claim'), undefined);
+});

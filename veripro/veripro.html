@@ -522,13 +522,15 @@ textarea{min-height:74px;resize:vertical}
     b.addEventListener('click', function () { showTab(b.getAttribute('data-goto')); });
   });
 
-  async function api(method, path, body) {
+  async function api(method, path, body, resume) {
     var headers = { accept: 'application/json' };
+    if (resume) headers['x-verichar-csrf'] = '1';
     if (body !== undefined) headers['content-type'] = 'application/json';
-    if (state.sessionToken) headers['x-charity-session'] = state.sessionToken;
+    if (state.sessionToken) headers['Authorization'] = 'Bearer ' + state.sessionToken;
     var res = await fetch(API + '/v1/veripro' + path, {
       method: method,
       headers: headers,
+      ...(resume ? { credentials: 'include' } : {}),
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     var data = null;
@@ -588,7 +590,12 @@ textarea{min-height:74px;resize:vertical}
     return btn;
   }
 
-  async function loadJobs() {
+  var jobsLoadId = 0;
+  async function loadJobs(preserveMessage) {
+    var loadId = ++jobsLoadId;
+    var jobsMsg = $('jobsMsg');
+    var preserved = preserveMessage === true && jobsMsg
+      ? { text: jobsMsg.textContent, className: jobsMsg.className } : null;
     var params = new URLSearchParams();
     var q = ($('qSearch').value || '').trim();
     var tr = $('qTrade').value;
@@ -603,12 +610,29 @@ textarea{min-height:74px;resize:vertical}
     list.innerHTML = '';
     try {
       var r = await api('GET', '/jobs' + qs);
-      if (!r.ok) {
-        setMsg('jobsMsg', 'Could not load jobs (' + ((r.data && r.data.error) || r.status) + ').', 'err');
-        return;
+      var jobs = [];
+      var cursors = {};
+      while (true) {
+        if (loadId !== jobsLoadId) return;
+        if (!r.ok) {
+          setMsg('jobsMsg', 'Could not load jobs (' + ((r.data && r.data.error) || r.status) + ').', 'err');
+          return;
+        }
+        jobs = jobs.concat((r.data && r.data.jobs) || []);
+        var next = r.data && r.data.nextCursor;
+        if (!next) break;
+        if (cursors[next]) throw new Error('cursor');
+        cursors[next] = true;
+        var nextParams = new URLSearchParams(params.toString());
+        nextParams.set('cursor', next);
+        r = await api('GET', '/jobs?' + nextParams.toString());
       }
-      var jobs = (r.data && r.data.jobs) || [];
-      setMsg('jobsMsg', jobs.length ? ('Showing ' + jobs.length + ' VeriPro job' + (jobs.length === 1 ? '' : 's') + '.') : 'No matching jobs yet.', jobs.length ? 'ok' : '');
+      if (preserved) {
+        jobsMsg.textContent = preserved.text;
+        jobsMsg.className = preserved.className;
+      } else {
+        setMsg('jobsMsg', jobs.length ? ('Showing ' + jobs.length + ' VeriPro job' + (jobs.length === 1 ? '' : 's') + '.') : 'No matching jobs yet.', jobs.length ? 'ok' : '');
+      }
       jobs.forEach(function (j) {
         var row = document.createElement('article');
         row.className = 'jobrow';
@@ -678,7 +702,7 @@ textarea{min-height:74px;resize:vertical}
                 var code = ar.data && ar.data.error;
                 if (code === 'job_already_accepted' || code === 'need_already_claimed') {
                   setMsg('jobsMsg', 'Already accepted by another verified pro.', 'err');
-                  loadJobs();
+                  loadJobs(true);
                   return;
                 }
                 if (ar.status === 401 || code === 'session_expired' || code === 'unauthorized') {
@@ -691,7 +715,7 @@ textarea{min-height:74px;resize:vertical}
                 return;
               }
               setMsg('jobsMsg', 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', 'ok');
-              loadJobs();
+              loadJobs(true);
             } catch (e) {
               setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
             } finally {
@@ -700,12 +724,38 @@ textarea{min-height:74px;resize:vertical}
           });
           right.appendChild(accBtn);
         }
+        if (j.posterMemberId === null && state.sessionToken && state.member && j.acceptedProId
+            && String(j.acceptedProId) === String(state.member.id) && j.status === 'accepted' && !j.escrow) {
+          var releaseBtn = document.createElement('button');
+          releaseBtn.type = 'button';
+          releaseBtn.className = 'btn';
+          releaseBtn.textContent = 'Release claim';
+          (function (button) {
+          button.addEventListener('click', async function () {
+            if (button.disabled) return;
+            button.disabled = true;
+            try {
+              var rr = await api('POST', '/jobs/' + encodeURIComponent(j.needId) + '/release-claim', {});
+              if (!rr.ok) {
+                setMsg('jobsMsg', 'Could not release claim: ' + ((rr.data && rr.data.error) || rr.status), 'err');
+                return;
+              }
+              await loadJobs();
+            } catch (e) {
+              setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+            } finally {
+              button.disabled = false;
+            }
+          });
+          })(releaseBtn);
+          right.appendChild(releaseBtn);
+        }
         row.appendChild(left);
         row.appendChild(right);
         list.appendChild(row);
       });
     } catch (e) {
-      setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+      if (loadId === jobsLoadId) setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
     }
   }
 
@@ -742,11 +792,11 @@ textarea{min-height:74px;resize:vertical}
         var failCount = (r.data && Array.isArray(r.data.failed)) ? r.data.failed.length : 0;
         if (!r.ok && okCount === 0) {
           setMsg('jobsMsg', failCount > 0 ? 'Already accepted by another verified pro.' : ('Could not accept jobs: ' + ((r.data && r.data.error) || r.status)), 'err');
-          loadJobs();
+          loadJobs(true);
           return;
         }
         setMsg('jobsMsg', 'Accepted ' + okCount + ' job' + (okCount === 1 ? '' : 's') + (failCount ? ' (' + failCount + ' already taken).' : '.'), 'ok');
-        loadJobs();
+        loadJobs(true);
       } catch (e) {
         setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
       } finally {
@@ -795,55 +845,182 @@ textarea{min-height:74px;resize:vertical}
   });
 
   // --- Xaman sign-in ---
+  var XAMAN_PENDING_KEY = 'veripro.xamanPending.v1';
+  var xamanStarting = false;
+  var xamanCompleted = null;
+  var xamanChannel = null;
+  var xamanHandoff = null;
+
+  function saveXaman(x) {
+    try {
+      if (x) {
+        sessionStorage.setItem(XAMAN_PENDING_KEY, JSON.stringify({
+          requestId: x.requestId, expiresAt: x.expiresAt, signUrl: x.signUrl, qrUrl: x.qrUrl
+        }));
+      } else {
+        sessionStorage.removeItem(XAMAN_PENDING_KEY);
+      }
+    } catch (e) { /* The return URL and HttpOnly cookie still restore the request. */ }
+  }
+
   function stopXamanWait() {
     if (state.xamanSocket) { try { state.xamanSocket.close(); } catch (e) { /* ignore */ } state.xamanSocket = null; }
     $('vpXamanWait').hidden = true;
     $('vpXamanStartRow').hidden = false;
   }
 
-  async function pollXaman() {
-    if (!state.xaman) return;
-    var r = await api('POST', '/auth/xaman/' + encodeURIComponent(state.xaman.requestId), { requestSecret: state.xaman.requestSecret });
-    if (r.status === 202) { setMsg('vpXamanMsg', 'Waiting for Xaman signature…', ''); return; }
+  function finishXaman() {
     stopXamanWait();
     state.xaman = null;
-    if (!r.ok) {
-      setMsg('vpXamanMsg', 'Xaman sign-in did not complete: ' + ((r.data && r.data.error) || r.status), 'err');
-      return;
+    saveXaman(null);
+    if (xamanHandoff) {
+      var h = xamanHandoff;
+      xamanHandoff = null;
+      xamanHandoffResolve(h, null);
     }
-    state.sessionToken = r.data.session.token;
-    state.member = r.data.member;
+  }
+
+  function xamanHandoffResolve(h, data) {
+    h.retry && clearIntervalSafe(h.retry);
+    clearTimeout(h.timer);
+    h.resolve(data);
+  }
+  function clearIntervalSafe(id) {
+    if (typeof clearInterval === 'function') clearInterval(id);
+  }
+
+  function showXamanSession(requestId, data) {
+    state.sessionToken = data.session.token;
+    state.member = data.member;
+    xamanCompleted = { requestId: requestId, data: { session: data.session, member: data.member } };
     $('vpXamanStart').hidden = true;
     $('vpXamanOut').hidden = false;
     $('sideSessionInfo').textContent = state.member.organizationName + ' (' + state.member.memberRole + ')';
     setMsg('vpXamanMsg', 'Signed in with Xaman as ' + state.member.organizationName + '.', 'ok');
   }
 
-  $('vpXamanStart').addEventListener('click', async function () {
-    setMsg('vpXamanMsg', 'Starting Xaman sign-in…', '');
+  // Only one request can finish a sign-in. If another tab of this site finished it,
+  // that tab shares the in-memory session with this one; nothing is stored on disk.
+  try {
+    if (typeof window.BroadcastChannel === 'function') {
+      xamanChannel = new window.BroadcastChannel('veripro-xaman-signin');
+      xamanChannel.onmessage = function (ev) {
+        var d = ev && ev.data;
+        if (!d || typeof d.requestId !== 'string') return;
+        if (d.type === 'request' && xamanCompleted && state.sessionToken && xamanCompleted.requestId === d.requestId) {
+          xamanChannel.postMessage({ type: 'session', requestId: d.requestId, data: xamanCompleted.data });
+        } else if (d.type === 'session' && xamanHandoff && xamanHandoff.requestId === d.requestId
+                   && d.data && d.data.session && d.data.member) {
+          var h = xamanHandoff;
+          xamanHandoff = null;
+          xamanHandoffResolve(h, d.data);
+        }
+      };
+    }
+  } catch (e) { xamanChannel = null; }
+
+  function recoverXamanFromOtherTab(requestId) {
+    if (!xamanChannel) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      var ask = function () { xamanChannel.postMessage({ type: 'request', requestId: requestId }); };
+      var h = { requestId: requestId, resolve: resolve, retry: null, timer: null };
+      h.timer = setTimeout(function () {
+        if (xamanHandoff === h) xamanHandoff = null;
+        xamanHandoffResolve(h, null);
+      }, 2000);
+      if (typeof setInterval === 'function') h.retry = setInterval(ask, 400);
+      xamanHandoff = h;
+      ask();
+    });
+  }
+
+  function pollXaman() {
+    if (!state.xaman) return Promise.resolve();
+    var current = state.xaman;
+    if (current.polling) return current.polling;
+    current.polling = checkXaman(current).finally(function () { current.polling = null; });
+    return current.polling;
+  }
+
+  function keepXamanWaiting(current) {
+    if (current.expiresAt && Date.now() > Date.parse(current.expiresAt) + 30000) {
+      finishXaman();
+      setMsg('vpXamanMsg', 'Xaman sign-in did not complete: xaman_expired', 'err');
+    }
+  }
+
+  async function checkXaman(current) {
+    var r;
     try {
-      var r = await api('POST', '/auth/xaman/start', {});
-      if (!r.ok) { setMsg('vpXamanMsg', 'Could not start Xaman sign-in: ' + ((r.data && r.data.error) || r.status), 'err'); return; }
-      state.xaman = { requestId: r.data.requestId, requestSecret: r.data.requestSecret };
-      $('vpXamanQr').src = r.data.qrUrl;
-      $('vpXamanOpen').href = r.data.signUrl;
-      $('vpXamanStartRow').hidden = true;
-      $('vpXamanWait').hidden = false;
-      setMsg('vpXamanMsg', 'Scan or tap Open Xaman and slide to sign in.', '');
-      if (state.xamanSocket) { try { state.xamanSocket.close(); } catch (e) { /* ignore */ } }
-      var current = state.xaman;
-      state.xamanSocket = window.VeriCharXamanWatch(r.data.websocketUrl, {
+      r = current.requestSecret
+        ? await api('POST', '/auth/xaman/' + encodeURIComponent(current.requestId), { requestSecret: current.requestSecret })
+        : await api('POST', '/auth/xaman/' + encodeURIComponent(current.requestId), { resume: true }, true);
+    } catch (e) {
+      if (state.xaman === current) keepXamanWaiting(current);
+      return;
+    }
+    if (state.xaman !== current) return;
+    if (r.status === 202) { setMsg('vpXamanMsg', 'Waiting for Xaman signature…', ''); return; }
+    if (r.status === 0 || r.status >= 500 || r.status === 408 || r.status === 429) {
+      keepXamanWaiting(current);
+      return;
+    }
+    var data = r.data;
+    if (!r.ok && r.status === 409 && r.data && r.data.error === 'xaman_request_used') {
+      data = await recoverXamanFromOtherTab(current.requestId);
+      if (state.xaman !== current) return;
+    }
+    if (data && data.session && data.member && (r.ok || r.status === 409)) {
+      finishXaman();
+      showXamanSession(current.requestId, data);
+      if (xamanChannel) xamanChannel.postMessage({ type: 'session', requestId: current.requestId, data: xamanCompleted.data });
+      return;
+    }
+    finishXaman();
+    setMsg('vpXamanMsg', 'Xaman sign-in did not complete: ' + ((r.data && r.data.error) || r.status), 'err');
+  }
+
+  function watchXaman(current, websocketUrl) {
+    if (current.qrUrl) $('vpXamanQr').src = current.qrUrl;
+    $('vpXamanQr').hidden = !current.qrUrl;
+    if (current.signUrl) $('vpXamanOpen').href = current.signUrl;
+    $('vpXamanOpen').hidden = !current.signUrl;
+    $('vpXamanStartRow').hidden = true;
+    $('vpXamanWait').hidden = false;
+    if (state.xamanSocket) { try { state.xamanSocket.close(); } catch (e) { /* ignore */ } }
+    if (typeof window.VeriCharXamanWatch === 'function') {
+      state.xamanSocket = window.VeriCharXamanWatch(websocketUrl, {
         active: function () { return state.xaman === current; },
         poll: function () { return pollXaman(); },
         message: function (d) { if (typeof d.signed === 'boolean' || d.expired === true) pollXaman(); }
       });
+    }
+  }
+
+  $('vpXamanStart').addEventListener('click', async function () {
+    if (xamanStarting || state.xaman) return;
+    xamanStarting = true;
+    setMsg('vpXamanMsg', 'Starting Xaman sign-in…', '');
+    try {
+      var r = await api('POST', '/auth/xaman/start', { client: 'web' }, true);
+      if (!r.ok) { setMsg('vpXamanMsg', 'Could not start Xaman sign-in: ' + ((r.data && r.data.error) || r.status), 'err'); return; }
+      state.xaman = {
+        requestId: r.data.requestId, requestSecret: r.data.requestSecret,
+        expiresAt: r.data.expiresAt, signUrl: r.data.signUrl, qrUrl: r.data.qrUrl
+      };
+      saveXaman(state.xaman);
+      setMsg('vpXamanMsg', 'Scan or tap Open Xaman and slide to sign in.', '');
+      watchXaman(state.xaman, r.data.websocketUrl);
     } catch (e) {
       setMsg('vpXamanMsg', 'Could not reach VeriPro API for Xaman sign-in.', 'err');
+    } finally {
+      xamanStarting = false;
     }
   });
   $('vpXamanCheck').addEventListener('click', pollXaman);
-  $('vpXamanCancel').addEventListener('click', function () { state.xaman = null; stopXamanWait(); setMsg('vpXamanMsg', 'Cancelled.', ''); });
+  $('vpXamanCancel').addEventListener('click', function () { finishXaman(); setMsg('vpXamanMsg', 'Cancelled.', ''); });
   $('vpXamanOut').addEventListener('click', async function () {
+    xamanCompleted = null;
     if (state.sessionToken) { try { await api('POST', '/auth/logout', {}); } catch (e) { /* ignore */ } }
     state.sessionToken = '';
     state.member = null;
@@ -852,6 +1029,51 @@ textarea{min-height:74px;resize:vertical}
     $('sideSessionInfo').textContent = 'Not signed in';
     setMsg('vpXamanMsg', 'Signed out.', '');
   });
+
+  function resumeXamanAfterPause() {
+    if (typeof document.visibilityState !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (!state.xaman) return;
+    var current = state.xaman;
+    if (current.expiresAt && Date.now() <= Date.parse(current.expiresAt) && !state.xamanSocket) {
+      watchXaman(current, null);
+    }
+    void pollXaman();
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', resumeXamanAfterPause);
+    window.addEventListener('pageshow', function (ev) { if (ev && ev.persisted) resumeXamanAfterPause(); });
+  }
+  if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', resumeXamanAfterPause);
+
+  (function resumeXaman() {
+    var params = new URLSearchParams(location.search || '');
+    var returned = params.get('xaman');
+    var saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(XAMAN_PENDING_KEY) || 'null'); } catch (e) { saved = null; }
+    if (params.has('xaman')) {
+      params.delete('xaman');
+      var rest = params.toString();
+      if (typeof history !== 'undefined' && history && history.replaceState) {
+        history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + (location.hash || ''));
+      }
+    }
+    var idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    var x = null;
+    if (saved && typeof saved.requestId === 'string' && idPattern.test(saved.requestId)) x = saved;
+    if (returned && idPattern.test(returned)) {
+      returned = returned.toLowerCase();
+      if (!x || x.requestId.toLowerCase() !== returned) {
+        x = { requestId: returned, expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString() };
+      }
+    }
+    if (!x) { saveXaman(null); return; }
+    showTab('auth');
+    state.xaman = { requestId: x.requestId, expiresAt: x.expiresAt, signUrl: x.signUrl, qrUrl: x.qrUrl };
+    saveXaman(state.xaman);
+    setMsg('vpXamanMsg', 'Waiting for Xaman signature…', '');
+    watchXaman(state.xaman, null);
+    void pollXaman();
+  })();
 
   $('registerForm').addEventListener('submit', async function (ev) {
     ev.preventDefault();
@@ -1020,7 +1242,7 @@ textarea{min-height:74px;resize:vertical}
   async function downloadEarningsCsv() {
     if (!state.sessionToken) { setMsg('vpEarnMsg', 'Sign in with Xaman as a verified member to download your earnings.', 'warn'); return; }
     var headers = { accept: 'text/csv' };
-    headers['x-charity-session'] = state.sessionToken;
+    headers['Authorization'] = 'Bearer ' + state.sessionToken;
     var res = await fetch(API + '/v1/veripro/earnings.csv?taxYear=' + encodeURIComponent(String(earnYear)), { headers: headers });
     if (!res.ok) { setMsg('vpEarnMsg', 'The CSV could not be downloaded. Try again.', 'err'); return; }
     var blob = await res.blob();

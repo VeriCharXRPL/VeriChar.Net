@@ -525,6 +525,11 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
     return () => sub.remove();
   }, [pending]);
 
+  const releaseId = jobs.find(function (j): boolean {
+    return Boolean(selected && session?.memberId && j.needId === selected && j.posterMemberId == null
+      && j.acceptedProId === session.memberId && j.status === 'accepted' && !j.escrow);
+  })?.needId ?? null;
+
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
       <Title>Drop-off proof</Title>
@@ -536,6 +541,22 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
         </Pressable>
       ))}
       {selected ? <Button label="Check live status" kind="ghost" onPress={() => { void refresh(selected); }} /> : null}
+      {releaseId ? (
+        <Button label="Release claim" kind="ghost" busy={busy} disabled={busy} onPress={() => {
+          const id = releaseId;
+          setBusy(true); setMsg(null);
+          void (async () => {
+            try {
+              await api.releaseClaim(id);
+              setSelected(null); setLive(null);
+              await loadMine();
+            } catch (e) {
+              setMsg({ kind: 'err', text: sayPro(e) });
+              await loadMine();
+            } finally { setBusy(false); }
+          })();
+        }} />
+      ) : null}
       <Note kind="info">{escrowStatusLine(live)}</Note>
       {live?.destinationTag != null ? <Body muted>{'Gift tag ' + String(live.destinationTag)}</Body> : null}
       <Check label={CONSENT_TEXT.vendor.title} value={!!consentAt} onChange={(v) => { if (v) setConsentAt(new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')); else clearPrivate(); }} />

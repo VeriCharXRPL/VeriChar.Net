@@ -112,4 +112,25 @@ function publicBioView({ id, name, summary, bio }) {
   };
 }
 
-module.exports = { BIO_FIELDS, MAX, CharityBioError, normalizeBio, placeOf, mapsUrl, publicBioView };
+/** Sanitized location fields carried with public need listings. */
+function presentBio(value) {
+  let b = value;
+  if (typeof b === 'string') {
+    try { b = JSON.parse(b); } catch { b = { areaOnly: true }; }
+  }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
+  const areaOnly = Boolean(b.areaOnly);
+  const field = (key) => {
+    if (typeof b[key] !== 'string') return '';
+    return b[key].replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, MAX[key]);
+  };
+  return {
+    city: field('city'),
+    region: field('region'),
+    postalCode: areaOnly ? '' : field('postalCode'),
+    country: field('country'),
+    areaOnly,
+  };
+}
+
+module.exports = { presentBio, BIO_FIELDS, MAX, CharityBioError, normalizeBio, placeOf, mapsUrl, publicBioView };

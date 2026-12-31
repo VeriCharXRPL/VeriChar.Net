@@ -130,7 +130,18 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
   });
   const keysFor = (needId) => ({ vendor: clone(keys.get(`${needId}:vendor`) || null), charity: clone(keys.get(`${needId}:charity`) || null) });
   return {
+    bindCharityPortal(store) {
+      memorySources.portalStore = store;
+    },
+    removeUnfundedVendorReleaseKey(needId) {
+      keys.delete(needId + ':vendor');
+    },
     async registerReleaseKey(record, nowMs = now()) {
+      const portal = memorySources.portalStore;
+      if (record.role === 'vendor' && portal && typeof portal.claimDestinationConflict === 'function') {
+        const conflict = portal.claimDestinationConflict(record.needId, record.signerAddress);
+        if (conflict) return { conflict };
+      }
       const existing = keys.get(`${record.needId}:${record.role}`);
       if (existing) return sameKey(existing, record) ? { key: clone(existing), existing: true } : { conflict: 'release_key_already_registered' };
       const other = keys.get(`${record.needId}:${record.role === 'vendor' ? 'charity' : 'vendor'}`);
@@ -156,6 +167,11 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
         createdAt: iso(nowMs), expiresAt: iso(record.expiresAt), linkedAt: null, charityHalf: null, charityHalfStatement: null, charityHalfAt: null,
         rolledOverFromEscrowId: record.rolledOverFromEscrowId || null, supersededByEscrowId: null, supersededAt: null,
       };
+      const portal = memorySources.portalStore;
+      if (portal && typeof portal.claimDestinationConflict === 'function') {
+        const conflict = portal.claimDestinationConflict(record.needId, record.destination);
+        if (conflict) return { conflict };
+      }
       requests.set(record.id, stored);
       return strip(stored);
     },
@@ -170,6 +186,10 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       const current = Date.parse(r.expiresAt);
       const next = Math.min(current, Math.max(created + 1, nowMs));
       r.expiresAt = iso(next);
+    },
+    hasGiftRequestsForNeed(needId) {
+      for (const r of requests.values()) if (r.needId === needId) return true;
+      return false;
     },
     async getRequest(id) {
       const r = requests.get(id);
@@ -266,6 +286,17 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
   };
 }
 
+// Serialize donor writes with releasing an unfunded VeriPro claim.
+async function pgClaimDestinationConflict(client, needId, destination) {
+  const { rows } = await client.query(
+    `SELECT n.vendor_address, n.claimed_by_member_id,
+            EXISTS (SELECT 1 FROM charity_need_events e WHERE e.need_id = n.id AND e.action = 'claim_released') AS was_released
+       FROM charity_needs n WHERE n.id = $1 FOR SHARE`, [needId]);
+  const n = rows[0];
+  if (!n || (!n.claimed_by_member_id && !n.was_released) || n.vendor_address === destination) return null;
+  return n.vendor_address ? 'vendor_wallet_mismatch' : 'need_not_claimed';
+}
+
 function createPgDonorStore({ pool } = {}) {
   let connectionPool = pool;
   function getPool() {
@@ -305,6 +336,10 @@ function createPgDonorStore({ pool } = {}) {
     async registerReleaseKey(record, nowMs = Date.now()) {
       return inTransaction(async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`release_keys:${record.needId}`]);
+        if (record.role === 'vendor') {
+          const conflict = await pgClaimDestinationConflict(client, record.needId, record.signerAddress);
+          if (conflict) return { conflict };
+        }
         const { rows } = await client.query('SELECT * FROM need_release_keys WHERE need_id = $1', [record.needId]);
         const existing = rows.find((r) => r.role === record.role);
         if (existing) {
@@ -341,6 +376,8 @@ function createPgDonorStore({ pool } = {}) {
             [record.needId, iso(nowMs)]
           );
           if (held.rows[0]) return { conflict: 'need_reserved' };
+          const claimConflict = await pgClaimDestinationConflict(client, record.needId, record.destination);
+          if (claimConflict) return { conflict: claimConflict };
           const { rows } = await client.query(
             `INSERT INTO donor_gift_requests (id, need_id, condition, condition_source, sealed_envelope, oracle_shares,
                destination, destination_tag, amount_drops, cancel_after, method, donor_account, status, created_at, expires_at,

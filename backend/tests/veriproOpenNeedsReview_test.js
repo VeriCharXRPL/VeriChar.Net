@@ -1,0 +1,501 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { randomUUID, createHash } = require('node:crypto');
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const xrpl = require('xrpl');
+
+const { createApiServer } = require('../src/api');
+const { hashSessionToken, createSessionToken, presentNeed, validateNeedInput } = require('../src/charityPortal');
+const { encryptPrivateData } = require('../src/applicationData');
+const { createMemoryCharityPortalStore, createPgCharityPortalStore } = require('../src/charityPortalStore');
+const { createMemoryVeriProStore } = require('../src/veriproStore');
+const { createMemoryDeliveryStore } = require('../src/deliveryStore');
+const { createMemoryDonorStore } = require('../src/donorStore');
+const { createMemoryVendorStore } = require('../src/vendorStore');
+const { createMemoryReviewStore } = require('../src/reviewStore');
+const { createFakeApplicationStore } = require('./helpers/fakeApplicationStore');
+const partyKeys = require('../src/partyKeys');
+const releaseKit = require('../src/releaseKit');
+const { toXrplTime } = require('../src/xrplEpoch');
+const RIPPLE_EPOCH_UNIX = 946684800;
+
+if (!process.env.APPLICATION_DATA_KEY) process.env.APPLICATION_DATA_KEY = '5a'.repeat(32);
+
+const ROOT = path.resolve(__dirname, '../..');
+const DATA_KEY = process.env.APPLICATION_DATA_KEY;
+const REVIEWER_TOKEN = 'veripro-open-needs-reviewer-token-0123456789';
+const sha256 = (v) => createHash('sha256').update(v, 'utf8').digest('hex');
+
+async function req(baseUrl, method, p, { body, headers = {} } = {}) {
+  const h = { ...headers };
+  let payload;
+  if (body !== undefined) {
+    h['content-type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  const r = await fetch(baseUrl + p, { method, headers: h, body: payload });
+  const text = await r.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+  return { status: r.status, body: json, text };
+}
+
+async function createVerifiedCharity({ applicationStore, portalStore, charityWallet, name = 'River Relief Charity', ein = '12-3456789', nowMs = Date.now() }) {
+  const appId = randomUUID();
+  const enc = encryptPrivateData({
+    legalName: name,
+    taxId: ein,
+    contactEmail: 'ops@riverrelief.org',
+    xrplAccount: charityWallet.classicAddress,
+  }, Buffer.from(DATA_KEY, 'hex'));
+  await applicationStore.create({
+    id: appId,
+    kind: 'charity',
+    publicListing: true,
+    publicName: name,
+    publicSummary: 'Community relief',
+    xrplAccount: charityWallet.classicAddress,
+  }, enc);
+  Object.assign(applicationStore.rows.get(appId), { status: 'verified', xrpl_account: charityWallet.classicAddress });
+  const token = createSessionToken();
+  await portalStore.createSession({
+    tokenHash: hashSessionToken(token),
+    applicationId: appId,
+    address: charityWallet.classicAddress,
+    expiresAt: nowMs + 3600_000,
+    authMethod: 'wallet',
+  });
+  return { appId, token, address: charityWallet.classicAddress };
+}
+
+async function createVerifiedPro({ veriproStore, portalStore, wallet, name, role = 'supplier', trade = 'emergency_equipment', nowMs = Date.now() }) {
+  const member = await veriproStore.createMember({
+    id: randomUUID(),
+    memberRole: role,
+    organizationName: name,
+    tradeCategory: trade,
+    jurisdiction: 'TX',
+    xrplAddress: wallet.classicAddress,
+    publicRecordSource: 'state_business_registry',
+    publicRecordRef: 'TX-REG-' + randomUUID().slice(0, 8),
+    contactEmailEnc: 'enc',
+    contactEmailHash: sha256(name + '@example.org'),
+    emailVerified: true,
+    status: 'verified',
+    nowMs,
+  });
+  const anchorId = await veriproStore.ensureAnchorApplication(member, nowMs);
+  const token = createSessionToken();
+  await portalStore.createSession({
+    tokenHash: hashSessionToken(token),
+    applicationId: anchorId,
+    address: wallet.classicAddress,
+    expiresAt: nowMs + 3600_000,
+    authMethod: 'wallet',
+  });
+  return { member, token, address: wallet.classicAddress };
+}
+
+function futureDateIso(days = 20, nowMs = Date.now()) {
+  return new Date(nowMs + days * 86400_000).toISOString();
+}
+
+async function registerPqKey(baseUrl, needId, role, wallet) {
+  const pair = await releaseKit.generateHybridPartyKeyPair();
+  const statement = partyKeys.keyStatement({
+    needId,
+    role,
+    address: wallet.classicAddress,
+    publicKeyJwk: pair.publicKeyJwk,
+    mlKemPublicKey: pair.mlKemPublicKey,
+  });
+  const signature = partyKeys.signStatement(statement, wallet);
+  const res = await req(baseUrl, 'POST', '/v1/custody/needs/' + needId + '/release-keys', {
+    body: {
+      role,
+      keyProtection: 'zk_vault',
+      publicKeyJwk: pair.publicKeyJwk,
+      mlKemPublicKey: pair.mlKemPublicKey,
+      publicKey: wallet.publicKey,
+      signature: typeof signature === 'string' ? signature : signature.signature,
+    },
+  });
+  return { res, pair };
+}
+
+const servers = [];
+async function boot({ controlledAddresses = new Set() } = {}) {
+  const nowMs = Math.floor(Date.now() / 1000) * 1000;
+  const clock = { now: nowMs };
+  const applicationStore = createFakeApplicationStore();
+  const reviewStore = createMemoryReviewStore();
+  const resolveCharity = (id) => applicationStore.getForReview(id);
+  const portalStore = createMemoryCharityPortalStore({ resolveCharity, now: () => clock.now });
+  const veriproStore = createMemoryVeriProStore();
+  const deliveryStore = createMemoryDeliveryStore();
+  const donorStore = createMemoryDonorStore();
+  const vendorStore = createMemoryVendorStore();
+  const server = createApiServer({
+    corsOrigins: ['https://verichar.net'],
+    rateLimiter: null,
+    tokenRecords: [{ tenantId: 'rev-1', keyHash: sha256(REVIEWER_TOKEN), scopes: ['applications:review'] }],
+    applicationDataKey: DATA_KEY,
+    reviewStore,
+    applicationStore,
+    charityPortalStore: portalStore,
+    veriproStore,
+    deliveryStore,
+    donorStore,
+    vendorStore,
+    veriproEnv: { VERIPRO_TESTNET: 'enabled' },
+    railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: JSON.stringify([...controlledAddresses]) },
+    screeningGate: { async check() { return { ok: true }; } },
+    accountSecurityEnforced: false,
+    deliveryLedger: {
+      async validatedLedgerIndex() { return 5000000; },
+      async readRecipientCredential() { return { exists: true, accepted: true, expiration: toXrplTime(nowMs) + 365 * 86400, closeTime: toXrplTime(nowMs) }; },
+    },
+    now: () => clock.now,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  servers.push(server);
+  const { port } = server.address();
+  return {
+    baseUrl: 'http://127.0.0.1:' + port,
+    nowMs,
+    applicationStore,
+    reviewStore,
+    portalStore,
+    veriproStore,
+    donorStore,
+    deliveryStore,
+    clock,
+  };
+}
+
+
+after(async () => {
+  for (const s of servers) {
+    s.closeAllConnections();
+    await new Promise((resolve) => s.close(resolve));
+  }
+});
+
+const auth = (x) => ({ authorization: 'Bearer ' + x.token });
+
+async function fixture() {
+  const c = await boot();
+  c.charityWallet = xrpl.Wallet.generate();
+  c.charity = await createVerifiedCharity({ applicationStore: c.applicationStore, portalStore: c.portalStore, charityWallet: c.charityWallet, nowMs: c.nowMs });
+  c.wallets = [xrpl.Wallet.generate(), xrpl.Wallet.generate()];
+  c.pro1 = await createVerifiedPro({ veriproStore: c.veriproStore, portalStore: c.portalStore, wallet: c.wallets[0], name: 'First Supply Pro', nowMs: c.nowMs });
+  c.pro2 = await createVerifiedPro({ veriproStore: c.veriproStore, portalStore: c.portalStore, wallet: c.wallets[1], name: 'Second Supply Pro', nowMs: c.nowMs });
+  c.body = (extra = {}) => ({
+    item: 'Winter coats', quantity: 2, unitPriceXrp: '5', amountUsd: '100.00', currency: 'XRP',
+    description: 'Warm coats for families.', listingExpiresAt: futureDateIso(20, c.nowMs), cancelAfterDays: 30, ...extra,
+  });
+  c.create = async () => {
+    const fields = validateNeedInput(c.body(), { nowMs: c.nowMs, charityAddress: c.charity.address });
+    return c.portalStore.createNeed({ ...fields, id: randomUUID(), applicationId: c.charity.appId }, { account: c.charity.address, method: 'wallet' }, { nowMs: c.nowMs });
+  };
+  c.call = (method, p, who, body) => req(c.baseUrl, method, p, { headers: who ? auth(who) : {}, ...(body !== undefined ? { body } : {}) });
+  c.accept = (id, who = c.pro1) => c.call('POST', '/v1/veripro/jobs/' + id + '/accept', who, {});
+  c.claim = (id, who = c.pro1) => c.portalStore.claimNeed(id,
+    { vendorName: who.member.organizationName, vendorAddress: who.address, claimedByMemberId: who.member.id },
+    { account: who.address, method: 'wallet' }, c.clock.now);
+  c.edit = (id, extra = {}) => c.call('POST', '/v1/charity/needs/' + id, c.charity, c.body(extra));
+  return c;
+}
+function ok(r, status = 200) { assert.equal(r.status, status, JSON.stringify(r.body)); return r; }
+function conflict(r, code) { ok(r, 409); assert.equal(r.body.error, code); }
+
+async function gift(c, id, proIndex = 0) {
+  const existingKeys = await c.donorStore.getReleaseKeys(id);
+  const charityKey = existingKeys.charity ? { res: { status: 200 } } : await registerPqKey(c.baseUrl, id, 'charity', c.charityWallet);
+  assert.ok([200, 201].includes(charityKey.res.status), JSON.stringify(charityKey.res.body));
+  const vendorKey = await registerPqKey(c.baseUrl, id, 'vendor', c.wallets[proIndex]);
+  assert.ok([200, 201].includes(vendorKey.res.status), JSON.stringify(vendorKey.res.body));
+  const list = ok(await c.call('GET', '/v1/donor/needs'));
+  const n = list.body.needs.find((x) => x.id === id);
+  const kit = await releaseKit.createVerifiedReleaseKit({
+    need: { id: n.id, vendorAddress: n.vendor.address, destinationTag: n.destinationTag, totalDrops: n.totalDrops },
+    keys: { vendor: n.releaseKeys.vendor, charity: n.releaseKeys.charity },
+    network: 'testnet', requirePostQuantum: true,
+  });
+  return {
+    method: 'manual', account: xrpl.Wallet.generate().classicAddress,
+    condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares,
+  };
+}
+
+describe('Open charity needs review regressions', () => {
+  it('API and memory store reject payee changes on claimed and funded needs while allowing other edits', async () => {
+    const c = await fixture();
+    const n = await c.create();
+    ok(await c.accept(n.id));
+    const swap = { vendorName: 'Other vendor', vendorAddress: c.pro2.address };
+    conflict(await c.edit(n.id, swap), 'need_already_claimed');
+    conflict(await c.edit(n.id, { vendorName: 'Renamed vendor', vendorAddress: c.pro1.address }), 'need_already_claimed');
+    const fields = { ...(await c.portalStore.getNeed(n.id)), vendorName: 'Other vendor', vendorAddress: c.pro2.address };
+    const stored = await c.portalStore.updateNeed(n.id, c.charity.appId, fields, { account: c.charity.address, method: 'wallet' }, c.nowMs);
+    assert.equal(stored.conflict, 'need_already_claimed');
+    ok(await c.edit(n.id, { description: 'Updated description.' }));
+    let current = await c.portalStore.getNeed(n.id);
+    assert.equal(current.vendorAddress, c.pro1.address);
+    assert.equal(current.vendorName, c.pro1.member.organizationName);
+    assert.equal(current.description, 'Updated description.');
+
+    ok(await c.call('POST', '/v1/donor/needs/' + n.id + '/gifts', null, await gift(c, n.id)), 201);
+    conflict(await c.edit(n.id, swap), 'need_already_claimed');
+
+    const funded = await c.create();
+    await c.deliveryStore.linkEscrow({ id: randomUUID(), needId: funded.id, owner: xrpl.Wallet.generate().classicAddress, sequence: 1, createdOnLedgerAt: c.nowMs });
+    conflict(await c.edit(funded.id, swap), 'need_reserved');
+    current = await c.portalStore.getNeed(funded.id);
+    assert.equal(current.vendorAddress, null);
+  });
+
+  it('an edit racing a claim preserves the claiming professional as payee', async () => {
+    const c = await fixture();
+    const n = await c.create();
+    const original = c.portalStore.updateNeed.bind(c.portalStore);
+    let raced = false;
+    c.portalStore.updateNeed = async (...args) => {
+      if (!raced) { raced = true; ok(await c.accept(n.id)); }
+      return original(...args);
+    };
+    ok(await c.edit(n.id, { description: 'Edited during the claim.' }));
+    assert.equal(raced, true);
+    const current = await c.portalStore.getNeed(n.id);
+    assert.equal(current.vendorAddress, c.pro1.address);
+    assert.equal(current.vendorName, c.pro1.member.organizationName);
+    assert.equal(current.claimedByMemberId, c.pro1.member.id);
+    assert.equal(current.description, 'Edited during the claim.');
+  });
+
+  it('masks area-only charities before and after a claim except for the claiming professional', async () => {
+    const c = await fixture();
+    const n = await c.create();
+    c.applicationStore.rows.get(c.charity.appId).public_bio = {
+      areaOnly: true, city: 'Austin', region: 'TX', postalCode: '78701', street: 'Private street', internalNote: 'private',
+    };
+    const publicRows = await c.portalStore.listPublicNeeds({ nowMs: c.nowMs });
+    assert.deepEqual(publicRows.find((r) => r.id === n.id).charity.bio,
+      { city: 'Austin', region: 'TX', postalCode: '', country: '', areaOnly: true });
+
+    const views = async (who) => {
+      const list = ok(await c.call('GET', '/v1/veripro/jobs', who));
+      const one = ok(await c.call('GET', '/v1/veripro/jobs/' + n.id, who));
+      return [list.body.jobs.find((j) => j.needId === n.id), one.body.job];
+    };
+    const masked = (j) => {
+      assert.equal(j.sensitiveMasked, true);
+      assert.equal(j.posterOrganization, 'Protected charity (details after accept)');
+      assert.equal(j.jurisdiction, 'Austin, TX');
+      assert.equal(JSON.stringify(j).includes('River Relief Charity'), false);
+    };
+    (await views(null)).forEach(masked);
+    (await views(c.pro1)).forEach(masked);
+
+    const claimed = ok(await c.accept(n.id));
+    assert.equal(claimed.body.job.posterOrganization, 'River Relief Charity');
+    (await views(null)).forEach(masked);
+    (await views(c.pro2)).forEach(masked);
+    (await views(c.charity)).forEach(masked);
+    for (const j of await views(c.pro1)) {
+      assert.equal(j.sensitiveMasked, false);
+      assert.equal(j.posterOrganization, 'River Relief Charity');
+    }
+    const search = ok(await c.call('GET', '/v1/veripro/jobs?q=River%20Relief'));
+    assert.equal(search.body.jobs.length, 0);
+
+    const normal = await fixture();
+    const m = await normal.create();
+    normal.applicationStore.rows.get(normal.charity.appId).public_bio = { areaOnly: false, city: 'Austin', region: 'TX', postalCode: '78701' };
+    const visible = ok(await normal.call('GET', '/v1/veripro/jobs/' + m.id)).body.job;
+    assert.equal(visible.jurisdiction, 'Austin, TX, 78701');
+    assert.equal(visible.posterOrganization, 'River Relief Charity');
+  });
+
+  it('refuses to show or claim needs of unverified, private, or flagged charities and fails closed without a charity wallet', async () => {
+    const c = await fixture();
+    const n = await c.create();
+    const row = c.applicationStore.rows.get(c.charity.appId);
+    const base = { ...row, flagged_at: null };
+    for (const change of [{ status: 'rejected' }, { public_listing: false }, { flagged_at: new Date().toISOString() }, { kind: 'vendor' }]) {
+      Object.assign(row, base, change);
+      ok(await c.call('GET', '/v1/veripro/jobs/' + n.id), 404);
+      ok(await c.accept(n.id), 404);
+      assert.equal((await c.portalStore.getNeed(n.id)).vendorAddress, null);
+    }
+    Object.assign(row, base, { xrpl_account: null });
+    conflict(await c.accept(n.id), 'charity_wallet_unavailable');
+    assert.equal((await c.portalStore.getNeed(n.id)).vendorAddress, null);
+    Object.assign(row, base);
+    ok(await c.accept(n.id));
+  });
+
+  it('caps each professional at 25 active unfunded claims across acceptance paths', async () => {
+    const c = await fixture();
+    const ids = [];
+    for (let i = 0; i < 25; i++) {
+      const n = await c.create();
+      ids.push(n.id);
+      const claimed = await c.claim(n.id);
+      assert.equal(claimed.claimedByMemberId, c.pro1.member.id);
+    }
+    const extra = await c.create();
+    conflict(await c.accept(extra.id), 'claim_limit_reached');
+    const batch = await c.call('POST', '/v1/veripro/jobs/accept-batch', c.pro1, { needIds: [extra.id] });
+    assert.equal(batch.body.failed[0].error, 'claim_limit_reached');
+
+    const native = await c.call('POST', '/v1/veripro/jobs', c.pro2, {
+      posterMemberId: c.pro2.member.id, tradeCategory: 'electrical', sourceWing: 'veripro',
+      jobTitle: 'Panel replacement', jurisdiction: 'TX', scopeSummary: 'Replace an electrical panel.',
+      amountUsd: 100, unitPriceXrp: 5, quantity: 1, listingExpiresAt: futureDateIso(14, c.nowMs), cancelAfterDays: 14,
+    });
+    ok(native, 201);
+    conflict(await c.accept(native.body.job.needId), 'claim_limit_reached');
+
+    await c.deliveryStore.linkEscrow({ id: randomUUID(), needId: ids[0], owner: xrpl.Wallet.generate().classicAddress, sequence: 7, createdOnLedgerAt: c.nowMs });
+    ok(await c.accept(extra.id));
+    const another = await c.create();
+    conflict(await c.accept(another.id), 'claim_limit_reached');
+  });
+
+  it('rate limits accept and accept-batch together per professional and allows requests after the window', async () => {
+    const c = await fixture();
+    const missing = randomUUID();
+    for (let i = 0; i < 20; i++) {
+      if (i % 2 === 0) ok(await c.accept(missing), 404);
+      else {
+        const r = await c.call('POST', '/v1/veripro/jobs/accept-batch', c.pro1, { needIds: [missing] });
+        assert.notEqual(r.status, 429);
+      }
+    }
+    const n = await c.create();
+    conflictless429(await c.accept(n.id));
+    conflictless429(await c.call('POST', '/v1/veripro/jobs/accept-batch', c.pro1, { needIds: [n.id] }));
+    assert.equal((await c.portalStore.getNeed(n.id)).vendorAddress, null);
+    ok(await c.accept(n.id, c.pro2));
+
+    c.clock.now += 60_001;
+    const next = await c.create();
+    ok(await c.accept(next.id));
+  });
+
+  it('lets the claiming professional or owning charity release only unfunded claims, and the next professional can register a key', async () => {
+    const c = await fixture();
+    const n = await c.create();
+    ok(await c.accept(n.id));
+    ok((await registerPqKey(c.baseUrl, n.id, 'charity', c.charityWallet)).res, 201);
+    ok((await registerPqKey(c.baseUrl, n.id, 'vendor', c.wallets[0])).res, 201);
+
+    ok(await c.call('POST', '/v1/veripro/jobs/' + n.id + '/release-claim', null, {}), 401);
+    ok(await c.call('POST', '/v1/veripro/jobs/' + n.id + '/release-claim', c.pro2, {}), 403);
+    const other = await createVerifiedCharity({ applicationStore: c.applicationStore, portalStore: c.portalStore, charityWallet: xrpl.Wallet.generate(), name: 'Other charity', ein: '98-7654321', nowMs: c.nowMs });
+    ok(await c.call('POST', '/v1/charity/needs/' + n.id + '/release-claim', other), 404);
+
+    // Claims have no automatic expiry.
+    c.clock.now += 30 * 60_000;
+    assert.equal((await c.portalStore.getNeed(n.id)).claimedByMemberId, c.pro1.member.id);
+
+    ok(await c.call('POST', '/v1/veripro/jobs/' + n.id + '/release-claim', c.pro1, {}));
+    let current = await c.portalStore.getNeed(n.id);
+    assert.equal(current.status, 'open');
+    for (const k of ['vendorName', 'vendorAddress', 'claimedByMemberId', 'claimedAt']) assert.equal(current[k], null, k);
+    assert.equal(current.destinationTag, n.destinationTag);
+    let keys = await c.donorStore.getReleaseKeys(n.id);
+    assert.equal(keys.vendor, null);
+    assert.ok(keys.charity);
+    ok((await registerPqKey(c.baseUrl, n.id, 'vendor', c.wallets[0])).res, 409);
+
+    ok(await c.accept(n.id, c.pro2));
+    ok(await c.call('POST', '/v1/charity/needs/' + n.id + '/release-claim', c.charity));
+    current = await c.portalStore.getNeed(n.id);
+    assert.equal(current.vendorAddress, null);
+
+    ok(await c.accept(n.id, c.pro2));
+    const staleGift = await gift(c, n.id, 1);
+    ok(await c.call('POST', '/v1/donor/needs/' + n.id + '/gifts', null, staleGift), 201);
+    conflict(await c.call('POST', '/v1/veripro/jobs/' + n.id + '/release-claim', c.pro2, {}), 'need_reserved');
+    conflict(await c.call('POST', '/v1/charity/needs/' + n.id + '/release-claim', c.charity), 'need_reserved');
+
+    const funded = await c.create();
+    ok(await c.accept(funded.id));
+    await c.deliveryStore.linkEscrow({ id: randomUUID(), needId: funded.id, owner: xrpl.Wallet.generate().classicAddress, sequence: 9, createdOnLedgerAt: c.nowMs });
+    conflict(await c.call('POST', '/v1/veripro/jobs/' + funded.id + '/release-claim', c.pro1, {}), 'need_reserved');
+    assert.equal((await c.portalStore.getNeed(funded.id)).vendorAddress, c.pro1.address);
+  });
+
+  it('applies production cookie and allowed-origin checks to VeriPro sessions', async () => {
+    const c = await fixture();
+    const previous = process.env.NODE_ENV;
+    let prod;
+    try {
+      process.env.NODE_ENV = 'production';
+      prod = await boot();
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    }
+    const wallet = xrpl.Wallet.generate();
+    const charity = await createVerifiedCharity({ applicationStore: prod.applicationStore, portalStore: prod.portalStore, charityWallet: wallet, nowMs: prod.nowMs });
+    const pro = await createVerifiedPro({ veriproStore: prod.veriproStore, portalStore: prod.portalStore, wallet: xrpl.Wallet.generate(), name: 'Cookie Pro', nowMs: prod.nowMs });
+    const created = ok(await req(prod.baseUrl, 'POST', '/v1/charity/needs', { headers: auth(charity), body: c.body({ listingExpiresAt: futureDateIso(20, prod.nowMs) }) }), 201);
+    const p = '/v1/veripro/jobs/' + created.body.need.id + '/accept';
+
+    // In this plain-HTTP production server setup, only the secure host cookie is accepted in production.
+    const dev = await req(prod.baseUrl, 'POST', p, { body: {}, headers: { cookie: 'vc_charity_session=' + pro.token, 'x-verichar-csrf': '1', origin: 'https://verichar.net' } });
+    ok(dev, 401);
+    const wrongOrigin = await req(prod.baseUrl, 'POST', p, { body: {}, headers: { cookie: '__Host-vc_charity_session=' + pro.token, 'x-verichar-csrf': '1', origin: 'https://other.example' } });
+    ok(wrongOrigin, 401);
+    assert.equal((await prod.portalStore.getNeed(created.body.need.id)).vendorAddress, null);
+    ok(await req(prod.baseUrl, 'POST', p, { body: {}, headers: { cookie: '__Host-vc_charity_session=' + pro.token, 'x-verichar-csrf': '1', origin: 'https://verichar.net' } }));
+
+  });
+
+  it('paginates jobs with a default of 50, a maximum of 100, and a stable cursor without per-job reads', async () => {
+    const c = await fixture();
+    const ids = new Set();
+    for (let i = 0; i < 103; i++) ids.add((await c.create()).id);
+
+    let perJob = 0;
+    const count = (store, methods) => {
+      for (const m of methods) {
+        if (typeof store[m] !== 'function') continue;
+        const orig = store[m].bind(store);
+        store[m] = async (...args) => { perJob += 1; return orig(...args); };
+      }
+    };
+    count(c.donorStore, ['getReleaseKeys']);
+    count(c.portalStore, ['getNeed']);
+    count(c.deliveryStore, ['listEscrowsForNeeds']);
+
+    const first = ok(await c.call('GET', '/v1/veripro/jobs')).body;
+    assert.equal(first.jobs.length, 50);
+    assert.ok(first.nextCursor);
+    const seen = [];
+    let page = first;
+    while (page) {
+      seen.push(...page.jobs.map((j) => j.needId));
+      page = page.nextCursor ? ok(await c.call('GET', '/v1/veripro/jobs?cursor=' + encodeURIComponent(page.nextCursor))).body : null;
+    }
+    assert.equal(seen.length, ids.size);
+    assert.deepEqual(new Set(seen), ids);
+    const max = ok(await c.call('GET', '/v1/veripro/jobs?limit=100')).body;
+    assert.equal(max.jobs.length, 100);
+    for (const q of ['limit=0', 'limit=101', 'limit=abc', 'cursor=bad%21']) ok(await c.call('GET', '/v1/veripro/jobs?' + q), 400);
+    // Delivery reads are bulk: at most one per list request, never one per job.
+    assert.ok(perJob <= 4, 'bulk delivery reads: ' + perJob);
+  });
+});
+
+function conflictless429(r) {
+  ok(r, 429);
+  assert.equal(r.body.error, 'rate_limited');
+}

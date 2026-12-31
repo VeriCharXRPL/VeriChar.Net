@@ -134,7 +134,7 @@ async function startServer({
 async function req(base, method, urlPath, { body, token, sessionToken, headers = {} } = {}) {
   const h = { ...headers };
   if (token) h.authorization = 'Bearer ' + token;
-  if (sessionToken) h['x-charity-session'] = sessionToken;
+  if (sessionToken) h.authorization = 'Bearer ' + sessionToken;
   if (body !== undefined) h['content-type'] = 'application/json';
   const res = await fetch(base + urlPath, {
     method,
@@ -466,8 +466,8 @@ describe('VeriPro accept binds the pro wallet without wiping the shared need', (
       }
       assert.equal(after.item, 'Main breaker panel replacement');
 
-      // Simulate a bind that left the poster's wallet on the shared need.
-      await srv.stores.portalStore.updateNeed(
+      // An accepted job's payee cannot be changed back through the store.
+      const refused = await srv.stores.portalStore.updateNeed(
         job.needId,
         after.applicationId,
         { vendorAddress: client.wallet.classicAddress },
@@ -475,6 +475,14 @@ describe('VeriPro accept binds the pro wallet without wiping the shared need', (
         Date.now(),
         { statuses: ['open'] },
       );
+      assert.equal(refused.conflict, 'need_already_claimed');
+      assert.equal((await srv.stores.portalStore.getNeed(job.needId)).vendorAddress, pro.wallet.classicAddress);
+      // Simulate a previously stored bind that left the poster's wallet on the shared need.
+      const getNeed = srv.stores.portalStore.getNeed.bind(srv.stores.portalStore);
+      srv.stores.portalStore.getNeed = async (id) => {
+        const n = await getNeed(id);
+        return n && id === job.needId ? { ...n, vendorAddress: client.wallet.classicAddress } : n;
+      };
       const mismatched = await srv.stores.portalStore.getNeed(job.needId);
       assert.equal(mismatched.vendorAddress, client.wallet.classicAddress);
       const blocked = await req(srv.base, 'POST', '/v1/donor/needs/' + job.needId + '/gifts', {

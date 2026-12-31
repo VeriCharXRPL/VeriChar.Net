@@ -867,7 +867,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    </div>
    <div class="card">
    <div class="rowh">
-    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item and one vendor. Drafts are private until you publish them. Gifts pay the vendor directly.</p></div>
+    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item. Drafts are private until you publish them. Gifts pay the vendor directly.</p></div>
     <div class="btns"><button class="btn gold" type="button" id="newNeed">New need</button></div>
    </div>
    <div id="deviceKeyMsg" aria-live="polite"></div>
@@ -1827,7 +1827,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (!charity.publicDirectory) showMsg($('#needsMsg'), 'warn', 'Your charity is verified but not in the public directory, so donors cannot see these needs yet. Ask VeriChar to approve a public listing.');
     else showMsg($('#needsMsg'), '', '');
     if (!needs.length) {
-      $('#needsTable').innerHTML = '<div class="empty"><b>No needs yet</b>List your first itemized need: one item, a quantity, a price, and the vendor that will supply it. You can save it as a private draft first.</div>';
+      $('#needsTable').innerHTML = '<div class="empty"><b>No needs yet</b>List your first itemized need: one item, a quantity, and a price. You can save it as a private draft first.</div>';
       return;
     }
     const wallet = !isEmailSession();
@@ -1838,9 +1838,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
           + `<button class="btn sm gold" type="button" data-publish="${id}" ${wallet ? '' : 'disabled title="Sign in with your wallet to publish"'}>Publish</button>`
           + `<button class="btn sm danger" type="button" data-withdraw="${id}">Discard</button></div>`;
       }
-      if (n.status === 'open') {
+      if (n.status === 'open' || (n.status === 'expired' && n.claimedByPro)) {
+        const release = wallet && n.claimedByPro ? `<button class="btn sm" type="button" data-release-claim="${id}">Release claim</button>` : '';
+        if (n.status === 'expired') return `<div class="btns">${release}</div>`;
         return `<div class="btns">${wallet ? `<button class="btn sm" type="button" data-edit="${id}">Edit</button>` : ''}`
-          + `<button class="btn sm danger" type="button" data-withdraw="${id}">Withdraw</button></div>`;
+          + release + `<button class="btn sm danger" type="button" data-withdraw="${id}">Withdraw</button></div>`;
       }
       return '';
     };
@@ -1854,6 +1856,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $$('[data-edit]').forEach((b) => b.addEventListener('click', () => openDrawer(needs.find((n) => n.id === b.dataset.edit))));
     $$('[data-withdraw]').forEach((b) => b.addEventListener('click', () => withdraw(b.dataset.withdraw)));
     $$('[data-publish]').forEach((b) => b.addEventListener('click', () => publish(b.dataset.publish)));
+    $$('[data-release-claim]').forEach((b) => b.addEventListener('click', () => releaseClaim(b)));
   }
 
   async function withdraw(id) {
@@ -1865,6 +1868,22 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (!r.ok) return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
     toast(draft ? 'Draft discarded' : 'Need withdrawn');
     await refreshAll();
+  }
+
+  async function releaseClaim(button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const r = await api('/v1/charity/needs/' + encodeURIComponent(button.dataset.releaseClaim) + '/release-claim', { method: 'POST', auth: true });
+      if (!r.ok) {
+        await refreshAll();
+        showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
+        return;
+      }
+      await refreshAll();
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function publish(id) {

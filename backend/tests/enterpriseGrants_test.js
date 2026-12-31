@@ -213,6 +213,25 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     assert.notEqual(r.status, 201);
   });
 
+  it('returns need_not_claimed when an enterprise grants to a need no professional has claimed', async () => {
+    const created = await call('POST', '/v1/charity/needs', {
+      token: walletToken,
+      body: {
+        item: 'Unclaimed winter coats', quantity: 6, unitPriceXrp: '5', amountUsd: '300',
+        description: 'Coats for the shelter.',
+        listingExpiresAt: new Date(clock + 20 * DAY).toISOString(), cancelAfterDays: 21,
+      },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const claimed = await publishNeed();
+    const kit = await kitFor(claimed);
+    const r = await call('POST', '/v1/enterprise/needs/' + created.body.need.id + '/grants', {
+      token: ent.token,
+      body: { condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, policy: POLICY },
+    });
+    assert.deepEqual([r.status, r.body.error], [409, 'need_not_claimed']);
+  });
+
   it('blocks a grant at or above the dual sign-off threshold, and stale screening pauses giving', async () => {
     const big = await publishNeed({ amountUsd: '5000' });
     const r = await startGrant(ent.token, big);

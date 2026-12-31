@@ -122,6 +122,15 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
     setFilter('open'); await load();
     setMsg({ kind: 'ok', text: 'Need published.' });
   });
+  const releaseClaim = (n: CharityNeed) => run(async () => {
+    try {
+      await api.releaseCharityClaim(n.id);
+    } catch (e) {
+      await load();
+      throw e;
+    }
+    await load();
+  });
   const withdraw = (n: CharityNeed) => run(async () => {
     await api.withdrawCharityNeed(n.id);
     setConfirmWithdraw(null); await load();
@@ -218,6 +227,7 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
             ) : (
               <>
                 <Button kind="ghost" label="Edit" disabled={busy} onPress={() => start(n)} />
+                {n.status === 'open' && n.claimedByPro ? <Button kind="ghost" label="Release claim" disabled={busy} onPress={() => { void releaseClaim(n); }} /> : null}
                 {n.status === 'draft' && charity?.canPublish !== false ? <Button label="Publish" disabled={busy} onPress={() => { void publish(n); }} /> : null}
                 <Button kind="danger" label={n.status === 'draft' ? 'Discard draft' : 'Withdraw'} disabled={busy} onPress={() => setConfirmWithdraw(n.id)} />
               </>

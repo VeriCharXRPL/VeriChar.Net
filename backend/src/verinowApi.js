@@ -218,6 +218,8 @@ function createVeriNowRoutes({
   walletProofNonces = null,
   network,
   env = process.env,
+  production = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+  corsOrigins = null,
   now = Date.now,
 }) {
   const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
@@ -275,7 +277,7 @@ function createVeriNowRoutes({
    * The caller still requires the session wallet to be the applicant's own wallet.
    */
   async function resolveApplicantWalletSession(request, response) {
-    const token = readSessionToken(request);
+    const token = readSessionToken(request, { production, corsOrigins });
     if (!token) {
       err(response, 401, 'unauthorized');
       return null;
@@ -646,7 +648,7 @@ function createVeriNowRoutes({
   }
 
   async function handleLogout(request, response) {
-    const token = readSessionToken(request);
+    const token = readSessionToken(request, { production, corsOrigins });
     if (!token) return err(response, 401, 'unauthorized');
     try {
       await portalStore.revokeSession(hashSessionToken(token), now());
