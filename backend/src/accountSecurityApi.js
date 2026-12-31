@@ -754,6 +754,8 @@ function createAccountSecurityRoutes({
       remembered: false,
       webOrigin,
       createdAt: nowMs,
+      signedInAt: nowMs,
+      refreshRotated: false,
       lastSeenAt: nowMs,
       absoluteExpiresAt: null,
       expiresAt: expiresAtMs,
@@ -772,7 +774,8 @@ function createAccountSecurityRoutes({
     return Boolean(session.secondFactorOk || (ctx.account.role === 'donor' && !secondFactorEnabled(ctx.account)));
   }
 
-  async function rotateSession(ctx, patch, nowMs, request, response, { deviceProof = null } = {}) {
+  const replacementTokens = new WeakMap();
+  async function rotateSession(ctx, patch, nowMs, request, response, { deviceProof = null, refresh = false, reverified = false } = {}) {
     let proof = deviceProof || ctx.deviceProof || null;
     if (!proof && request && request.headers && request.headers[DPOP_HEADER] && !ctx.viaCookie) {
       const dp = await verifyRequestDeviceProof(request, {
@@ -801,13 +804,13 @@ function createAccountSecurityRoutes({
     let absMs = null;
     let expMs;
     if (remembered) {
-      absMs = ctx.session.absoluteExpiresAt ? Date.parse(ctx.session.absoluteExpiresAt) : (nowMs + absTtlMs);
+      absMs = !reverified && ctx.session.absoluteExpiresAt ? Date.parse(ctx.session.absoluteExpiresAt) : (nowMs + absTtlMs);
       if (!Number.isFinite(absMs) || absMs <= nowMs) {
         throw new sec.AccountSecurityError('account_session_required', 401);
       }
       expMs = Math.min(nowMs + idleTtlMs, absMs);
     } else {
-      expMs = Math.min(Date.parse(ctx.session.expiresAt), nowMs + SESSION_TTL_MS);
+      expMs = reverified ? nowMs + SESSION_TTL_MS : Math.min(Date.parse(ctx.session.expiresAt), nowMs + SESSION_TTL_MS);
     }
     const familyId = ctx.session.familyId || randomUUID();
     // Device binding happens only when the session is created (newSession, from the proof on the
@@ -815,9 +818,10 @@ function createAccountSecurityRoutes({
     // so a bearer token for an unbound session cannot be turned into a device-bound one later.
     const boundJkt = ctx.session.deviceJkt || null;
     const boundJwk = boundJkt ? (ctx.session.devicePublicJwk || null) : null;
+    const reverifiedFamily = reverified ? randomUUID() : null;
     await store.createSession({
       tokenHash,
-      familyId,
+      familyId: reverifiedFamily || familyId,
       accountId: ctx.account.id,
       passcodeOk: merged.passcodeOk,
       secondFactorOk: merged.secondFactorOk,
@@ -826,6 +830,9 @@ function createAccountSecurityRoutes({
       remembered,
       webOrigin: Boolean(ctx.session.webOrigin || ctx.viaCookie),
       createdAt: nowMs,
+      // The sign-in event stays the one that started this session family; a refresh is remembered.
+      signedInAt: reverified ? nowMs : (ctx.session.signedInAt || ctx.session.createdAt || nowMs),
+      refreshRotated: !reverified && (Boolean(ctx.session.refreshRotated) || refresh),
       lastSeenAt: nowMs,
       absoluteExpiresAt: absMs,
       expiresAt: expMs,
@@ -835,15 +842,18 @@ function createAccountSecurityRoutes({
     if (response && !boundJkt) setSessionCookie(request, response, token);
     const expiresAt = new Date(expMs).toISOString();
     const absoluteExpiresAt = absMs != null ? new Date(absMs).toISOString() : null;
+    replacementTokens.set(ctx, token);
     ctx.tokenHash = tokenHash;
     ctx.deviceProof = proof;
     ctx.session = {
       ...ctx.session,
       ...merged,
-      familyId,
+      familyId: reverifiedFamily || familyId,
       deviceJkt: boundJkt,
       devicePublicJwk: boundJwk,
       remembered,
+      signedInAt: new Date(Date.parse(ctx.session.signedInAt || ctx.session.createdAt || nowMs)).toISOString(),
+      refreshRotated: Boolean(ctx.session.refreshRotated) || refresh,
       expiresAt,
       absoluteExpiresAt,
       lastSeenAt: new Date(nowMs).toISOString(),
@@ -1014,6 +1024,68 @@ function createAccountSecurityRoutes({
       console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: account.id, method: 'email_otp' }));
     }
     return sendJson(response, 201, { ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
+  }
+
+  /**
+   * Re-verify the sign-in contact of the signed-in account before first-time setup on a session
+   * that is not fresh. Sends the existing sign-in code to the stored contact (the caller never
+   * supplies or sees it). The client finishes with POST /v1/account/contact/finish, which issues a
+   * new session from that sign-in, so the setup that follows is fresh.
+   */
+  async function handleContactReverify(request, response) {
+    const ctx = await requireSession(request, response); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['client'])) return err(response, 'unknown_field');
+    const a = ctx.account;
+    if (!a.contactEnc || !a.contactMethod) return err(response, 'contact_unavailable', 409);
+    if (!limiter.hit('reverify:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
+    if (!limiter.hit('contact:all', 600).allowed) return err(response, 'rate_limited', 429);
+    let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
+    let destination;
+    try { destination = sec.openSecret(openKeys(), a.contactEnc, a.id + ':contact'); } catch (e) { return err(response, 'account_security_key_missing', 503); }
+    const method = a.contactMethod;
+    if (!(method === 'email' ? emailSender : smsSender)) return err(response, method + '_unavailable', 503, { note: unavailableNote(method) });
+    const hashes = keys.map((k) => sec.keyedHash(k, contactLabel(method), destination));
+    const out = await issueContactCode(response, { purpose: 'signin', role: a.role, method, destination, keys, hashes }); if (!out) return;
+    return sendJson(response, 202, out);
+  }
+
+  // Finish re-verifying the sign-in contact. The replacement session is a new sign-in, and keeps
+  // only the unlock checks this same session already passed, so setup can continue where it stopped.
+  async function handleContactReverifyFinish(request, response) {
+    const ctx = await requireSession(request, response); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['challengeId', 'code'])) return err(response, 'unknown_field');
+    const rec = await checkContactCode(response, body, { purpose: 'signin' }); if (!rec) return;
+    let account = null;
+    for (const h of rec.contactHashes) { account = await store.getAccountByContact(rec.role, rec.method, h); if (account) break; }
+    if (!account || account.id !== ctx.account.id || account.deletedAt) return err(response, 'invalid_code', 403);
+    const previous = await store.getSession(ctx.tokenHash);
+    const nowMs = now();
+    if (!previous || previous.revokedAt || Date.parse(previous.expiresAt) <= nowMs
+        || (previous.absoluteExpiresAt && Date.parse(previous.absoluteExpiresAt) <= nowMs)) {
+      return err(response, 'account_session_required', 401);
+    }
+    ctx.account = account;
+    ctx.session = previous;
+    if (rec.method === 'email' && account.failedPasscodeAttempts > 0) {
+      await store.clearPasscodeFailures(account.id, nowMs);
+      console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: account.id, method: 'email_otp' }));
+      account = await store.getAccountById(account.id);
+      ctx.account = account;
+    }
+    const previousHash = ctx.tokenHash;
+    await rotateSession(ctx, {}, nowMs, request, response, { deviceProof: ctx.deviceProof || null, reverified: true });
+    const latest = await store.getSession(previousHash);
+    if (!latest || latest.replacedByHash !== ctx.tokenHash) {
+      await store.revokeSession(ctx.tokenHash, nowMs);
+      return err(response, 'account_session_required', 401);
+    }
+    return sendJson(response, 201, {
+      token: replacementTokens.get(ctx),
+      expiresAt: new Date(Date.parse(ctx.session.expiresAt)).toISOString(),
+      ...(await statusView(account)),
+    });
   }
 
   // ---------- add an email / phone sign-in to an existing (wallet-first) account ----------
@@ -1206,6 +1278,30 @@ function createAccountSecurityRoutes({
   }
 
   // ---------- passcode (only the HKDF authVerifier ever arrives) ----------
+  const SIGN_IN_FRESH_MS = 10 * 60_000;
+  /**
+   * First-time setup (the first passcode, the first 2-step factor) is allowed only from a session
+   * freshly issued by the original sign-in: within 10 minutes of it, and never rotated by a refresh.
+   * A remembered / stolen session that is older, or was refreshed, must re-verify the sign-in
+   * contact first (POST /v1/account/contact/start + /finish issues a new, fresh session).
+   * A device-bound session on an account with no email / phone sign-in has no contact to re-verify;
+   * it cannot be used as a bare bearer token (every request needs the device key proof), so it stays allowed.
+   */
+  function signInFresh(session) {
+    if (!session || session.refreshRotated) return false;
+    const at = session.signedInAt ? Date.parse(session.signedInAt) : NaN;
+    const nowMs = now();
+    return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= SIGN_IN_FRESH_MS;
+  }
+  function firstSetupAllowed(ctx) {
+    if (signInFresh(ctx.session)) return true;
+    return Boolean(ctx.session.deviceJkt && ctx.deviceProof && !ctx.account.contactEnc);
+  }
+  function setupNeedsReverify(ctx) {
+    const a = ctx.account;
+    if (a.passcodeVerifier && secondFactorEnabled(a)) return false;
+    return !firstSetupAllowed(ctx);
+  }
   async function handlePasscodeSet(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
@@ -1214,6 +1310,7 @@ function createAccountSecurityRoutes({
     try { sec.validateAuthVerifier(body.authVerifier); kdf = sec.validateKdf(body.kdf); } catch (e) { return err(response, e.code); }
     const a = ctx.account;
     const changing = Boolean(a.passcodeVerifier);
+    if (!changing && !firstSetupAllowed(ctx)) return err(response, 'step_up_required', 403, { reverifySignIn: true });
     if (changing) {
       // Changing it: a full session (or donor without 2-step), settings step-up for passkey accounts, AND the current passcode.
       if (!donorLinkSessionOk(ctx)) return err(response, 'second_factor_required', 403);
@@ -1226,8 +1323,16 @@ function createAccountSecurityRoutes({
       if (a.passcodeKdf && a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
       if (!(await checkPasscodeWithLockout(response, a, body.currentAuthVerifier, now(), 'passcode-change:' + a.id))) return;
     } else if (body.currentAuthVerifier !== undefined) return err(response, 'unknown_field');
+    const passcodeVerifier = await sec.hashVerifier(body.authVerifier);
+    if (!changing) {
+      const latest = await store.getSession(ctx.tokenHash);
+      const current = await store.getAccountById(a.id);
+      if (!latest || latest.revokedAt || !current || current.deletedAt) return err(response, 'account_session_required', 401);
+      if (current.passcodeVerifier) return err(response, 'passcode_confirmation_required', 409);
+      if (!firstSetupAllowed({ ...ctx, session: latest, account: current })) return err(response, 'step_up_required', 403, { reverifySignIn: true });
+    }
     const nowMs = now();
-    await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier), passcodeKdf: kdf, passcodeSetAt: nowMs, failedPasscodeAttempts: 0, lockedUntil: null }, nowMs);
+    await store.updateAccount(a.id, { passcodeVerifier, passcodeKdf: kdf, passcodeSetAt: nowMs, failedPasscodeAttempts: 0, lockedUntil: null }, nowMs);
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
     const rotated = await rotateSession(ctx, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) }, nowMs, request, response);
     // A changed passcode signs out every other session of this account.
@@ -1316,6 +1421,7 @@ function createAccountSecurityRoutes({
     if (secondFactorEnabled(ctx.account) && !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return false; }
     // Passkey accounts must pass the settings gate before enrolling or replacing a 2-step factor.
     if (!(await requirePasskeySettingsStepUp(ctx, response))) return false;
+    if (!secondFactorEnabled(ctx.account) && !firstSetupAllowed(ctx)) { err(response, 'step_up_required', 403, { reverifySignIn: true }); return false; }
     return true;
   }
   async function handleTotpEnroll(request, response) {
@@ -1334,6 +1440,7 @@ function createAccountSecurityRoutes({
     if (!onlyFields(body, ['code'])) return err(response, 'unknown_field');
     if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const a = ctx.account;
+    if (!secondFactorEnabled(a) && !firstSetupAllowed(ctx)) return err(response, 'step_up_required', 403, { reverifySignIn: true });
     if (!a.totpPendingEnc) return err(response, 'totp_not_started', 409);
     if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
     const secret = sec.openSecret(openKeys(), a.totpPendingEnc, a.id + ':totp');
@@ -1401,6 +1508,7 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'code'])) return err(response, 'unknown_field');
     if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
+    if (!secondFactorEnabled(ctx.account) && !firstSetupAllowed(ctx)) return err(response, 'step_up_required', 403, { reverifySignIn: true });
     const otp = await checkOtp(response, ctx.account, body.challengeId, body.code, 'enroll'); if (!otp) return;
     const nowMs = now();
     const recoveryCodes = await issueRecoveryCodesIfFirst(ctx.account, nowMs);
@@ -1707,6 +1815,7 @@ function createAccountSecurityRoutes({
         secondFactor: { enabled: secondFactorEnabled(ctx.account), totp: Boolean(ctx.account.totpEnabledAt), email: Boolean(ctx.account.emailVerifiedAt), sms: Boolean(ctx.account.phoneVerifiedAt) },
         vault: vault ? { present: true, passkeys: vault.record.slots.filter((slot) => slot.kind === 'webauthn_prf').length } : { present: false, passkeys: 0 },
         passkeyRegistered: creds.length > 0,
+        setupNeedsReverify: setupNeedsReverify(ctx),
       });
     },
     'POST /v1/account/session/refresh': async (q, r) => {
@@ -1716,7 +1825,7 @@ function createAccountSecurityRoutes({
       const nowMs = now();
       // Refresh never binds a key: a bound session already proved its key in requireSession, and an
       // unbound session stays unbound and keeps its 30-minute life.
-      const rotated = await rotateSession(ctx, {}, nowMs, q, r, { deviceProof: ctx.deviceProof || null });
+      const rotated = await rotateSession(ctx, {}, nowMs, q, r, { deviceProof: ctx.deviceProof || null, refresh: true });
       const creds = await store.listWebauthnCredentials(ctx.account.id);
       const vault = await store.getVault(ctx.account.id);
       return sendJson(r, 200, {
@@ -1736,6 +1845,7 @@ function createAccountSecurityRoutes({
         secondFactor: { enabled: secondFactorEnabled(ctx.account), totp: Boolean(ctx.account.totpEnabledAt), email: Boolean(ctx.account.emailVerifiedAt), sms: Boolean(ctx.account.phoneVerifiedAt) },
         vault: vault ? { present: true, passkeys: vault.record.slots.filter((slot) => slot.kind === 'webauthn_prf').length } : { present: false, passkeys: 0 },
         passkeyRegistered: creds.length > 0,
+        setupNeedsReverify: setupNeedsReverify(ctx),
         ...rotated,
       });
     },
@@ -1799,6 +1909,8 @@ function createAccountSecurityRoutes({
     'POST /v1/account/security/webauthn/step-up/options': handlePasskeyStepUpOptions,
     'POST /v1/account/security/webauthn/step-up/verify': handlePasskeyStepUpVerify,
     'POST /v1/account/contact/start': handleContactStart,
+    'POST /v1/account/contact/reverify': handleContactReverify,
+    'POST /v1/account/contact/reverify/finish': handleContactReverifyFinish,
     'POST /v1/account/contact/finish': handleContactFinish,
     'POST /v1/account/contact/attach/start': handleAttachStart,
     'POST /v1/account/contact/attach/finish': handleAttachFinish,

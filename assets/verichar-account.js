@@ -337,27 +337,56 @@
     resetTurnstile();
     if (!r.ok) return say('#signinMsg', 'err', (r.body && CONTACT_ERRORS[r.body.error]) || errText(r.body, r.status));
     contactChallenge = r.body.challengeId;
+    reverifyChallenge = null;
     show('#contactStep1', false); show('#contactStep2', true);
     $('#contactCode').value = ''; $('#contactCode').focus();
     return say('#signinMsg', 'ok', 'Code sent to ' + r.body.sentTo + '. It expires in 10 minutes.');
   });
   $('#contactBack').addEventListener('click', () => {
     contactChallenge = null; show('#contactStep2', false); show('#contactStep1', true); say('#signinMsg', '', '');
+    if (reverifyChallenge) {
+      reverifyChallenge = null;
+      return refresh();
+    }
+    return undefined;
   });
+  let contactFinishing = false;
   $('#contactFinish').addEventListener('click', async () => {
+    if (contactFinishing) return undefined;
+    contactFinishing = true;
+    try { return await finishContactSignIn(); } finally { contactFinishing = false; }
+  });
+  async function finishContactSignIn() {
     const code = $('#contactCode').value.trim();
     if (!/^\d{6}$/.test(code)) return say('#signinMsg', 'err', 'Enter the 6-digit code.');
-    const r = await api('/v1/account/contact/finish', { method: 'POST', body: { challengeId: contactChallenge, code } });
+    const wasReverify = Boolean(reverifyChallenge && reverifyChallenge === contactChallenge);
+    const r = await api(wasReverify ? '/v1/account/contact/reverify/finish' : '/v1/account/contact/finish', { method: 'POST', body: { challengeId: contactChallenge, code } });
     if (!r.ok) {
-      if (r.status === 410 || (r.body && r.body.error === 'too_many_attempts')) { contactChallenge = null; show('#contactStep2', false); show('#contactStep1', true); }
+      if (r.status === 410 || (r.body && r.body.error === 'too_many_attempts')) {
+        contactChallenge = null; reverifyChallenge = null;
+        show('#contactStep2', false); show('#contactStep1', true);
+        if (wasReverify) return beginSignInReverify();
+      } else if (wasReverify && (r.status === 0 || r.status >= 500)) {
+        // The code may have been accepted before the connection failed.
+        const info = await api('/v1/account/session');
+        if (info.ok && info.body && info.body.setupNeedsReverify === false
+            && (!reverifyAccount || (info.body.account && info.body.account.id === reverifyAccount.id))) {
+          reverifyChallenge = null; contactChallenge = null;
+          $('#contactCode').value = '';
+          show('#contactStep2', false); show('#contactStep1', true);
+          say('#signinMsg', '', '');
+          return refresh();
+        }
+      }
       return say('#signinMsg', 'err', (r.body && CONTACT_ERRORS[r.body.error]) || errText(r.body, r.status));
     }
     saveSession({ token: r.body.token, expiresAt: r.body.expiresAt });
+    reverifyChallenge = null;
     contactChallenge = null; $('#contactCode').value = ''; $('#contactValue').value = '';
     show('#contactStep2', false); show('#contactStep1', true);
     say('#signinMsg', '', '');
     return refresh();
-  });
+  }
 
   // ---------- wallet sign-in ----------
   let challenge = null;
@@ -477,6 +506,69 @@
 
   $('#logout').addEventListener('click', async () => { await api('/v1/account/session/logout', { method: 'POST', body: {} }); forgetXaman(); lockVault(); saveSession(null); status = null; render(); });
 
+
+  // First-time setup on a session that is not fresh from sign-in: the server answers
+  // step_up_required with reverifySignIn. Send the existing sign-in code to the stored sign-in
+  // contact and show the existing code step; finishing it renews the sign-in without losing unlock checks.
+  let reverifyChallenge = null;
+  let reverifyAccount = null;
+  let reverifySending = null;
+  const needsSignInReverify = (r) => Boolean(r && !r.ok && r.body && r.body.error === 'step_up_required' && r.body.reverifySignIn === true);
+  function showSignInAgain(account, failure) {
+    reverifyChallenge = null;
+    status = null;
+    accountPasskeyOk = false;
+    render();
+    show('#signinCard', true);
+    show('#contactStep2', false); show('#contactStep1', true);
+    if (account && account.role) $('#role').value = account.role;
+    if (account && !account.signInContact && account.address) {
+      pickTab('wallet');
+      mode = 'signin';
+      $('#address').value = account.address;
+      show('#signinManual', false); show('#signinXaman', false);
+      return say('#signinMsg', 'warn', ERRORS.account_session_required);
+    }
+    pickTab('contact');
+    if (failure) return say('#signinMsg', 'err', (failure.body && CONTACT_ERRORS[failure.body.error]) || errText(failure.body, failure.status));
+    return undefined;
+  }
+  function beginSignInReverify() {
+    if (!reverifySending) reverifySending = sendSignInReverify().finally(() => { reverifySending = null; });
+    return reverifySending;
+  }
+  async function sendSignInReverify() {
+    let account = status && status.account && status.account.id ? status.account : null;
+    if (!account) {
+      const info = await api('/v1/account/session');
+      if (info.ok && info.body) account = info.body.account || null;
+    }
+    if (account && !account.signInContact && account.address) return showSignInAgain(account);
+    let r = await api('/v1/account/contact/reverify', { method: 'POST', body: {} });
+    if (r.status === 401) return undefined;
+    // An offline request never reached the server; try once more.
+    if (r.status === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      r = await api('/v1/account/contact/reverify', { method: 'POST', body: {} });
+      if (r.status === 401) return undefined;
+    }
+    if (!r.ok || !r.body || !r.body.challengeId) return showSignInAgain(account, r);
+    reverifyChallenge = r.body.challengeId;
+    reverifyAccount = account;
+    contactChallenge = r.body.challengeId;
+    status = null;
+    accountPasskeyOk = false;
+    render();
+    pickTab('contact');
+    show('#signinCard', true);
+    show('#contactStep1', false); show('#contactStep2', true);
+    say('#passMsg', '', ''); say('#twoMsg', '', '');
+    show('#totpBox', false); show('#otpConfirmBox', false);
+    $('#contactCode').value = ''; $('#contactCode').focus();
+    reveal('#signinCard');
+    return say('#signinMsg', 'ok', 'Code sent to ' + r.body.sentTo + '. It expires in 10 minutes.');
+  }
+
   // ---------- passcode ----------
   let passSetBusy = false;
   $('#passSetBtn').addEventListener('click', async () => {
@@ -492,6 +584,7 @@
       const { authVerifier } = await Vault.deriveSecrets(p1, kdf);
       if (!inGate) { $('#pass1').value = ''; $('#pass2').value = ''; }
       const r = await api('/v1/account/passcode', { method: 'POST', body: { authVerifier, kdf } });
+      if (needsSignInReverify(r)) { $('#pass1').value = ''; $('#pass2').value = ''; return beginSignInReverify(); }
       if (inGate) {
         if (r.ok) {
           $('#pass1').value = ''; $('#pass2').value = '';
@@ -556,6 +649,7 @@
   }
   $('#totpStart').addEventListener('click', async () => {
     const r = await api('/v1/account/2fa/totp/enroll', { method: 'POST', body: {} });
+    if (needsSignInReverify(r)) return beginSignInReverify();
     if (!r.ok) return say('#twoMsg', 'err', errText(r.body, r.status));
     $('#totpSecret').textContent = r.body.secret.replace(/(.{4})/g, '$1 ').trim();
     $('#totpLink').href = r.body.otpauthUri;
@@ -568,6 +662,7 @@
   });
   $('#totpConfirm').addEventListener('click', async () => {
     const r = await api('/v1/account/2fa/totp/confirm', { method: 'POST', body: { code: $('#totpCode').value.trim() } });
+    if (needsSignInReverify(r)) return beginSignInReverify();
     if (!r.ok) return say('#twoMsg', 'err', errText(r.body, r.status));
     show('#totpBox', false); showRecovery(r.body.recoveryCodes);
     say('#twoMsg', 'ok', 'Authenticator app is on.');
@@ -577,6 +672,7 @@
   async function otpEnroll(method) {
     const body = method === 'email' ? { email: $('#emailAddr').value.trim() } : { phone: $('#phoneNum').value.trim() };
     const r = await api('/v1/account/2fa/' + method + '/enroll', { method: 'POST', body });
+    if (needsSignInReverify(r)) return beginSignInReverify();
     if (!r.ok) return say('#twoMsg', 'err', errText(r.body, r.status));
     otpChallenge = r.body.challengeId;
     show('#otpConfirmBox', true);
@@ -586,6 +682,7 @@
   $('#smsStart').addEventListener('click', () => otpEnroll('sms'));
   $('#otpConfirm').addEventListener('click', async () => {
     const r = await api('/v1/account/2fa/confirm', { method: 'POST', body: { challengeId: otpChallenge, code: $('#otpCode').value.trim() } });
+    if (needsSignInReverify(r)) return beginSignInReverify();
     if (!r.ok) return say('#twoMsg', 'err', errText(r.body, r.status));
     show('#otpConfirmBox', false); showRecovery(r.body.recoveryCodes);
     say('#twoMsg', 'ok', (r.body.enabled === 'email' ? 'Email' : 'SMS') + ' codes are on.');

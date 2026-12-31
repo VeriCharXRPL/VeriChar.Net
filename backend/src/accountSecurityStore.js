@@ -377,12 +377,16 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
         remembered: false,
         webOrigin: false,
         createdAt,
+        signedInAt: createdAt,
+        refreshRotated: false,
         lastSeenAt: rec.lastSeenAt != null ? iso(rec.lastSeenAt) : createdAt,
         absoluteExpiresAt: null,
         replacedByHash: null,
         revokedAt: null,
         ...clone(rec),
         createdAt,
+        signedInAt: iso(rec.signedInAt ?? rec.createdAt ?? now()),
+        refreshRotated: Boolean(rec.refreshRotated),
         lastSeenAt: rec.lastSeenAt != null ? iso(rec.lastSeenAt) : createdAt,
         absoluteExpiresAt: rec.absoluteExpiresAt != null ? iso(rec.absoluteExpiresAt) : null,
         expiresAt: iso(rec.expiresAt),
@@ -644,6 +648,8 @@ const sessionFromRow = (r) => (r ? {
   remembered: Boolean(r.remembered),
   webOrigin: Boolean(r.web_origin),
   createdAt: iso(r.created_at),
+  signedInAt: iso(r.signed_in_at ?? r.created_at),
+  refreshRotated: Boolean(r.refresh_rotated),
   lastSeenAt: iso(r.last_seen_at),
   absoluteExpiresAt: iso(r.absolute_expires_at),
   replacedByHash: r.replaced_by_hash ?? null,
@@ -918,7 +924,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
       const createdAt = iso(rec.createdAt ?? Date.now());
       const lastSeenAt = rec.lastSeenAt != null ? iso(rec.lastSeenAt) : createdAt;
       await q(
-        'INSERT INTO account_sessions (token_hash, family_id, account_id, passcode_ok, second_factor_ok, device_jkt, device_public_jwk, remembered, web_origin, created_at, last_seen_at, absolute_expires_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13)',
+        'INSERT INTO account_sessions (token_hash, family_id, account_id, passcode_ok, second_factor_ok, device_jkt, device_public_jwk, remembered, web_origin, created_at, last_seen_at, absolute_expires_at, expires_at, signed_in_at, refresh_rotated) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15)',
         [
           rec.tokenHash,
           rec.familyId || randomUUID(),
@@ -933,6 +939,8 @@ function createPgAccountSecurityStore({ pool } = {}) {
           lastSeenAt,
           rec.absoluteExpiresAt != null ? iso(rec.absoluteExpiresAt) : null,
           iso(rec.expiresAt),
+          iso(rec.signedInAt ?? rec.createdAt ?? Date.now()),
+          Boolean(rec.refreshRotated),
         ]
       );
     },

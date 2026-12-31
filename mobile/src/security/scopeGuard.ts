@@ -39,7 +39,7 @@ const DENY: readonly RegExp[] = [
 
 const COMMON: readonly Rule[] = [
   // M2: email / phone sign-in, first-time passcode + 2-step set-up, deferred account link (accountSecurityApi.js)
-  r('POST', '/v1/account/contact/start'), r('POST', '/v1/account/contact/finish'), r('POST', '/v1/account/passcode'),
+  r('POST', '/v1/account/contact/start'), r('POST', '/v1/account/contact/finish'), r('POST', '/v1/account/contact/reverify'), r('POST', '/v1/account/contact/reverify/finish'), r('POST', '/v1/account/passcode'),
   r('POST', '/v1/account/2fa/totp/enroll'), r('POST', '/v1/account/2fa/totp/confirm'), r('POST', '/v1/account/2fa/email/enroll'),
   r('POST', '/v1/account/2fa/sms/enroll'), r('POST', '/v1/account/2fa/confirm'),
   r('POST', '/v1/account/wallet/link/challenge'), r('POST', '/v1/account/wallet/link/finish'),

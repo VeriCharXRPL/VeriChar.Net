@@ -9,7 +9,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { AppLockedContext } from './LockScreen.tsx';
 import * as Linking from 'expo-linking';
-import type { ApiClient, SecurityStatus } from '../api/client.ts';
+import { ApiError, type ApiClient, type SecurityStatus } from '../api/client.ts';
 import { Body, Button, Check, Choice, Choices, Field, FOOTER_LINE, Note, RecoveryCodes, Steps, Title, Workspace } from '../ui/kit.tsx';
 import { say } from '../ui/copy.ts';
 import { sessions } from '../state/sessions.ts';
@@ -66,7 +66,38 @@ export function AccountSignIn({
   const [saved, setSaved] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const run = async (fn: () => Promise<void>) => { setBusy(true); setMsg(null); try { await fn(); } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); } };
+  // First-time setup refused because this session is not fresh from sign-in: send the existing
+  // sign-in code to the stored sign-in contact and show the existing code step. Finishing it
+  // renews the sign-in, and advance() returns to the setup step.
+  const reverifying = useRef(false);
+  const reverifyAccount = useRef<string | undefined>(undefined);
+  const startReverify = async (accountId?: string, force = false) => {
+    if (accountId) reverifyAccount.current = accountId;
+    try {
+      let r;
+      try {
+        r = await api.contactReverify(reverifyAccount.current, force);
+      } catch (e) {
+        if (e instanceof ApiError) throw e;
+        // Retry one connection failure; the latest code is the one shown.
+        r = await api.contactReverify(reverifyAccount.current, force);
+      }
+      reverifying.current = true;
+      setChallengeId(r.challengeId); setSentTo(r.sentTo); setCode(''); setEnroll(null); setStage('code');
+      setMsg({ kind: 'ok', text: 'Code sent to ' + r.sentTo + '.' });
+    } catch (e) {
+      reverifying.current = false;
+      setChallengeId(undefined); setCode(''); setStage('contact');
+      setMsg({ kind: 'err', text: say(e) });
+    }
+  };
+  const reverifyIfNeeded = async (e: unknown): Promise<boolean> => {
+    const body = e instanceof ApiError ? (e.body as { error?: string; reverifySignIn?: boolean } | null) : null;
+    if (!body || body.error !== 'step_up_required' || body.reverifySignIn !== true) return false;
+    await startReverify();
+    return true;
+  };
+  const run = async (fn: () => Promise<void>) => { setBusy(true); setMsg(null); try { await fn(); } catch (e) { if (!(await reverifyIfNeeded(e))) setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); } };
 
   useEffect(() => {
     if (initialContact && !contact) setContact(initialContact);
@@ -80,6 +111,13 @@ export function AccountSignIn({
     onAccount(sec.account.id);
     onIdentity?.(sec, enteredContact);
     const next = nextStep(sec);
+    reverifyAccount.current = sec.account.id;
+    // A remembered session that is not fresh from sign-in re-verifies the sign-in contact first.
+    if ((next === 'passcode-new' || next === 'second-new') && (sec as { setupNeedsReverify?: boolean }).setupNeedsReverify === true) {
+      await startReverify(sec.account.id);
+      return;
+    }
+    reverifying.current = false;
     setCode(''); setChallengeId(undefined);
     // Donor 2-step is optional. After email sign-in and the passcode, the donor continues;
     // a passkey and the Xaman link are finished once, from Account & Security or Donate.
@@ -94,11 +132,26 @@ export function AccountSignIn({
     if (role === 'donor' && (!c || c.method !== 'email')) return setMsg({ kind: 'err', text: 'Enter your email.' });
     if (!c) return setMsg({ kind: 'err', text: 'Enter your email, or your mobile number with area code.' });
     const r = await api.contactStart(role, c);
+    reverifying.current = false;
     setChallengeId(r.challengeId); setSentTo(r.sentTo); setCode(''); setStage('code');
   });
   const finishSignIn = () => run(async () => {
     if (!challengeId) { setStage('contact'); return; }
-    const r = await api.contactFinish(challengeId, code.trim());
+    let r;
+    if (reverifying.current) {
+      try {
+        r = await api.contactReverifyFinish(challengeId, code.trim());
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 410 || e.code === 'too_many_attempts')) {
+          await startReverify(reverifyAccount.current, true);
+          return;
+        }
+        throw e;
+      }
+    } else {
+      r = await api.contactFinish(challengeId, code.trim());
+    }
+    reverifying.current = false;
     setCode('');
     await sessions.set('account', { token: r.token, expiresAt: r.expiresAt });
     await advance(contact.trim() || undefined);
@@ -167,7 +220,7 @@ export function AccountSignIn({
           <Body>{sentTo ? 'We sent a 6-digit code to ' + sentTo + '. It works once, for 10 minutes.' : 'Enter the 6-digit code we sent you.'}</Body>
           {codeField()}
           <Button label="Continue" onPress={() => { void finishSignIn(); }} busy={busy} disabled={code.trim().length !== 6} />
-          <Button label="Use a different email or number" kind="ghost" onPress={() => { setCode(''); setStage('contact'); }} disabled={busy} />
+          <Button label="Use a different email or number" kind="ghost" onPress={() => { reverifying.current = false; setCode(''); setStage('contact'); }} disabled={busy} />
         </>
       ) : stage === 'passcode-new' ? (
         <>

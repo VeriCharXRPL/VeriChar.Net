@@ -96,6 +96,9 @@ function isAccountBridgeRoute(method: string, path: string): boolean {
   return rules.some(([m, pattern]) => m === method && new RegExp('^' + pattern + '$', 'i').test(path));
 }
 
+type ReverifyChallenge = { challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string };
+let pendingReverify: { key: string; until: number; result: Promise<ReverifyChallenge> } | null = null;
+
 export function createApiClient(opts: ClientOptions) {
   assertTestnetRuntimeConfig(opts.config);
   const xc = opts.xamanClient === 'veripro-mobile' ? 'veripro-mobile' : 'mobile';
@@ -200,7 +203,41 @@ export function createApiClient(opts: ClientOptions) {
       assertCompanionRole(role);
       return call<{ challengeId: string; method: 'email' | 'sms'; sentTo: string; expiresAt: string }>('POST', '/v1/account/contact/start', contact.method === 'email' ? { role, method: 'email', email: contact.email, client: 'mobile' } : { role, method: 'sms', phone: contact.phone, client: 'mobile' });
     },
-    contactFinish: (challengeId: string, code: string) => call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code }),
+    // Sends the existing sign-in code to this account's stored sign-in contact.
+    // The sign-in screen unmounts when the user leaves to read the code, so reuse the still-valid code on return.
+    contactReverify: async (accountId?: string, force = false): Promise<ReverifyChallenge> => {
+      const role = opts.getRole();
+      const key = role + ':' + (accountId || '');
+      const current = pendingReverify;
+      if (!force && accountId && current && current.key === key && current.until > Date.now()) return current.result;
+      const result = call<ReverifyChallenge>('POST', '/v1/account/contact/reverify', { client: 'mobile' });
+      const entry = { key, until: Date.now() + 9 * 60_000, result };
+      pendingReverify = accountId ? entry : null;
+      try { return await result; }
+      catch (e) { if (pendingReverify === entry) pendingReverify = null; throw e; }
+    },
+    contactReverifyFinish: async (challengeId: string, code: string): Promise<{ token: string; expiresAt: string } & SecurityStatus> => {
+      try {
+        let r: { token: string; expiresAt: string } & SecurityStatus;
+        try {
+          r = await call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/reverify/finish', { challengeId, code });
+        } catch (e) {
+          // The previous session ended while the code was being read. The unused code still signs in.
+          if (!(e instanceof ApiError) || e.status !== 401) throw e;
+          r = await call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code });
+        }
+        pendingReverify = null;
+        return r;
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 410 || e.code === 'too_many_attempts')) pendingReverify = null;
+        throw e;
+      }
+    },
+    contactFinish: async (challengeId: string, code: string) => {
+      const r = await call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code });
+      pendingReverify = null;
+      return r;
+    },
     setPasscode: (authVerifier: string, kdf: NewKdf, currentAuthVerifier?: string) => call<SecurityStatus>('POST', '/v1/account/passcode', currentAuthVerifier ? { authVerifier, kdf, currentAuthVerifier } : { authVerifier, kdf }),
     // Change the passcode together with the vault re-wrapped under it (required once a vault exists).
     rotatePasscode: (body: { currentAuthVerifier: string; authVerifier: string; kdf: unknown; record: unknown; expectedVersion: number }) => call<{ passcodeRotated: true; vaultVersion: number }>('POST', '/v1/account/passcode/rotate', body),
@@ -217,7 +254,7 @@ export function createApiClient(opts: ClientOptions) {
     // ---------- account session (wallet challenge in Xaman, then passcode + 2FA): accounts that already sign in with Xaman
     signInChallenge: async (role: CompanionRole, address: string) => { assertCompanionRole(role); return call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/signin/challenge', { role, address, via: 'xaman', client: xc }); },
     signInFinish: (challengeId: string, requestSecret: string) => finish<{ token: string; expiresAt: string }>('/v1/account/signin/finish', { challengeId, requestSecret }),
-    logout: () => call<{ signedOut: true }>('POST', '/v1/account/session/logout'),
+    logout: () => { pendingReverify = null; return call<{ signedOut: true }>('POST', '/v1/account/session/logout'); },
     getSecurity: () => call<{ session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; steppedUpAt: string | null; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/security'),
     getSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/session'),
     refreshSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('POST', '/v1/account/session/refresh', {}),
