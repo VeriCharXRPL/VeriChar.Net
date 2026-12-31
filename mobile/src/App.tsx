@@ -306,6 +306,8 @@ function CompanionApp() {
             onPickRole={selectRole}
             initialContact={profile?.contact ?? null}
             remembered={!!profile?.contact || !!profile?.accountId}
+            rememberedWallet={profile && profile.role === role && profile.accountId && profile.signingAddress && !profile.contact
+              ? { id: profile.accountId, role: profile.role, address: profile.signingAddress } : null}
             onAccount={setAccountId}
             onIdentity={handleIdentity}
             onReady={(sec) => {
@@ -333,6 +335,7 @@ function CompanionApp() {
             onIdentity={handleIdentity}
             onBack={() => setRoute(signedIn ? workspaceRoute(role) : { at: 'signin' })}
             onSignOut={() => { void signOut(); }}
+            onContinueSignIn={() => setRoute({ at: 'signin' })}
             onDeleteAccount={() => setRoute({ at: 'delete-account' })}
             onMenu={openMenu}
           />

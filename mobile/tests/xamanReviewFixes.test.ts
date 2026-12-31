@@ -134,6 +134,7 @@ function mount(storage: Map<string, string>, answer: () => Promise<Any>, realRet
       '../sheets/XamanSheet.tsx': { XamanSheet },
       '../sheets/StepUpSheet.tsx': { StepUpSheet },
       '../storage/sessionStore.ts': realStore,
+      '../state/sessions.ts': { sessions: {} },
       '../platform/device.ts': { openUrl: async () => {} },
     });
     const props = { api, accountId: 'account-a' as string | null, role: 'donor', hardware: null, children: null as Any };

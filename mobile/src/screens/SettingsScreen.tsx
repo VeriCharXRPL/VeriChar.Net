@@ -20,6 +20,8 @@ import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
 import { linkAccount } from '../flows/linkAccount.ts';
+import { useWalletReverify, walletFromRefusal } from '../flows/walletReverify.ts';
+import { nextStep } from '../auth/signInSteps.ts';
 import { recoveredLink, useSigner, useXamanRecovered } from '../flows/signer.tsx';
 import { plain, say } from '../ui/copy.ts';
 import { usePrivateScreen } from '../platform/privacyScreen.ts';
@@ -29,12 +31,12 @@ function PrivateSecretBlock({ id, children }: { id: string; children: ReactNode 
   return <>{children}</>;
 }
 
-type Panel = 'home' | 'passcode' | 'twostep' | 'link' | 'vault' | 'reverify';
+type Panel = 'home' | 'passcode' | 'twostep' | 'link' | 'vault' | 'reverify' | 'wallet';
 type PasskeyAction = 'add' | 'setup' | 'migrate';
 type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; challengeId: string; sentTo: string } | null;
 
 export function SettingsScreen({
-  role, api, authenticate, onBack, onSignOut, onDeleteAccount, onMenu, onIdentity,
+  role, api, authenticate, onBack, onSignOut, onDeleteAccount, onMenu, onIdentity, onContinueSignIn,
 }: {
   role: 'charity' | 'vendor' | 'donor';
   api: ApiClient;
@@ -44,6 +46,7 @@ export function SettingsScreen({
   onDeleteAccount?: () => void;
   onMenu?: () => void;
   onIdentity?: (sec: SecurityStatus) => void;
+  onContinueSignIn?: () => void;
 }) {
   const acct = sessions.account();
   const signer = useSigner();
@@ -67,6 +70,7 @@ export function SettingsScreen({
   const [codes, setCodes] = useState<string[] | null>(null);
   const [saved, setSaved] = useState(false);
   const [reverify, setReverify] = useState<{ challengeId: string; sentTo: string; from?: Panel } | null>(null);
+  const walletFrom = useRef<Panel>('home');
 
   const [draft, setDraft] = useState('');
   const [fallback, setFallback] = useState(false);
@@ -172,6 +176,19 @@ export function SettingsScreen({
     const body = e instanceof ApiError ? (e.body as { error?: string; reverifySignIn?: boolean } | null) : null;
     return Boolean(body && body.error === 'step_up_required' && body.reverifySignIn === true);
   };
+  const walletReverify = useWalletReverify(api, 'xaman-reverify-settings', async () => {
+    const s = await api.getSession();
+    setEnroll(null); setCode('');
+    const next = nextStep(s);
+    if ((next === 'passcode' || next === 'second') && onContinueSignIn) {
+      // A new wallet sign-in checks the existing passcode (and 2-step) before setup continues.
+      onContinueSignIn();
+      return;
+    }
+    setPanel(walletFrom.current);
+    await refresh();
+  }, setMsg);
+
   // First-time setup refused because this session is not fresh from sign-in: send the existing
   // sign-in code to the stored sign-in contact and ask for it here; finishing signs in again fresh.
   const beginReverify = async (force = false) => {
@@ -187,6 +204,13 @@ export function SettingsScreen({
       setReverify({ challengeId: r.challengeId, sentTo: r.sentTo, from }); setCode(''); setPanel('reverify');
       setMsg({ kind: 'ok', text: 'Code sent to ' + r.sentTo + '.' });
     } catch (e) {
+      const account = walletFromRefusal(e, sec?.account?.id);
+      if (account) {
+        if (panel !== 'wallet') walletFrom.current = panel === 'reverify' ? (reverify?.from ?? 'home') : panel;
+        walletReverify.setWallet(account);
+        setPanel('wallet'); setMsg(null);
+        return;
+      }
       setMsg({ kind: 'err', text: say(e) });
     }
   };
@@ -231,7 +255,7 @@ export function SettingsScreen({
   const savePasscode = () => run(async () => {
     const out = await saveAccountPasscode(api, { current, next, again, alreadySet: sec?.passcode.set === true });
     setCurrent(''); setNext(''); setAgain('');
-    if (!out.ok && sec?.passcode.set !== true && out.code === 'step_up_required') { await beginReverify(); return; }
+    if (!out.ok && sec?.passcode.set !== true && out.code === 'step_up_required' && out.reverifySignIn === true) { await beginReverify(); return; }
     if (!out.ok) { setMsg({ kind: 'err', text: out.message ?? plain(out.code) }); return; }
     await refresh();
     setPanel('home');
@@ -830,6 +854,15 @@ export function SettingsScreen({
             {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
           </>
         )
+      ) : null}
+
+      {acct && unlocked && panel === 'wallet' && (walletReverify.wallet || walletReverify.pending) ? (
+        <>
+          <Title>Sign in with Xaman</Title>
+          <Body>{walletReverify.wallet?.address}</Body>
+          <Button label={walletReverify.pending ? 'Continue' : 'Sign in with Xaman'} onPress={() => { void run(() => walletReverify.start()); }} busy={busy} />
+          {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+        </>
       ) : null}
 
       {acct && unlocked && panel === 'reverify' && reverify ? (

@@ -271,6 +271,145 @@ function suite(name, makeStore) {
       assert.equal(rolled.signedInAt, prev.signedInAt);
     });
 
+    it('a wallet-only account on a device needs a fresh wallet sign-in for first-time setup', async () => {
+      const xrpl = require('xrpl');
+      const partyKeys = require('../src/partyKeys');
+      const device = deviceKey();
+      const wallet = xrpl.Wallet.generate();
+      const signIn = async () => {
+        const ch = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: wallet.classicAddress } });
+        const fin = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) }, device });
+        assert.equal(fin.status, 201, JSON.stringify(fin.body));
+        return fin.body;
+      };
+      const first = await signIn();
+      assert.equal(first.account.signInContact, null);
+      const body = await passcodeBody();
+      clock += 11 * MIN;
+      const stale = await call('POST', '/v1/account/passcode', { token: first.token, body, device });
+      assert.ok(refused(stale), JSON.stringify(stale));
+      const rv = await call('POST', '/v1/account/contact/reverify', { token: first.token, body: { client: 'mobile' }, device });
+      assert.equal(rv.status, 409);
+      assert.deepEqual(rv.body.wallet, { id: first.account.id, role: 'charity', address: wallet.classicAddress });
+
+      const refreshed = await signIn();
+      assert.equal((await call('POST', '/v1/account/session/refresh', { token: refreshed.token, body: {}, device })).status, 200);
+      assert.ok(refused(await call('POST', '/v1/account/passcode', { token: refreshed.token, body, device })));
+      assert.equal((await store.getAccountById(first.account.id)).passcodeVerifier || null, null);
+
+      const second = await signIn();
+      assert.equal(second.account.id, first.account.id);
+      assert.equal((await call('POST', '/v1/account/passcode', { token: second.token, body, device })).status, 200);
+      assert.equal((await call('POST', '/v1/account/session/refresh', { token: second.token, body: {}, device })).status, 200);
+      const info = await call('GET', '/v1/account/session', { token: second.token, device });
+      assert.equal(info.body.session.deviceBound, true);
+      assert.equal(info.body.setupNeedsReverify, true);
+      assert.ok(refused(await call('POST', '/v1/account/2fa/totp/enroll', { token: second.token, body: {}, device })));
+
+      const third = await signIn();
+      const en = await call('POST', '/v1/account/2fa/totp/enroll', { token: third.token, body: {}, device });
+      // The new wallet sign-in first confirms the existing passcode.
+      assert.equal(en.status, 403, JSON.stringify(en));
+      const unlock = await call('POST', '/v1/account/passcode/verify', { token: third.token, body: { authVerifier: body.authVerifier }, device });
+      assert.equal(unlock.status, 200, JSON.stringify(unlock.body));
+      const started = await call('POST', '/v1/account/2fa/totp/enroll', { token: third.token, body: {}, device });
+      assert.equal(started.status, 201, JSON.stringify(started.body));
+
+      assert.equal((await call('POST', '/v1/account/session/refresh', { token: third.token, body: {}, device })).status, 200);
+      const confirmation = { code: sec.totpCode(started.body.secret, clock) };
+      assert.ok(refused(await call('POST', '/v1/account/2fa/totp/confirm', { token: third.token, body: confirmation, device })));
+      const fourth = await signIn();
+      assert.equal((await call('POST', '/v1/account/passcode/verify', { token: fourth.token, body: { authVerifier: body.authVerifier }, device })).status, 200);
+      const confirmed = await call('POST', '/v1/account/2fa/totp/confirm', { token: fourth.token, body: confirmation, device });
+      assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    });
+
+    for (const ending of ['revoked', 'expired', 'absolute expiry']) {
+      it('a session that ends while re-verifying (' + ending + ') leaves the code usable for sign-in', async () => {
+        const name = ending.replace(' ', '-');
+        const s = await contactSignIn('vendor', 'email', 'ended.' + name + '@example.org');
+        const token = resolveToken(s.token);
+        const hash = crypto.createHash('sha256').update(token).digest('hex');
+        const rv = await call('POST', '/v1/account/contact/reverify', { token, body: {} });
+        assert.equal(rv.status, 202, JSON.stringify(rv.body));
+        const code = lastCode(emails);
+        const original = store.getSession;
+        let armed = true;
+        store.getSession = async function (tokenHash, ...rest) {
+          const found = await original.call(this, tokenHash, ...rest);
+          if (armed && tokenHash === hash) {
+            armed = false;
+            // The request was authenticated, then the session ended before the code was checked.
+            if (ending === 'revoked') await store.revokeSession(hash, clock);
+            else if (ending === 'expired') await store.updateSession(hash, { expiresAt: clock });
+            else await store.updateSession(hash, { absoluteExpiresAt: clock });
+          }
+          return found;
+        };
+        let fin;
+        try {
+          fin = await call('POST', '/v1/account/contact/reverify/finish', { token, body: { challengeId: rv.body.challengeId, code } });
+        } finally { store.getSession = original; }
+        assert.equal(fin.status, 401, JSON.stringify(fin));
+        const kept = await store.getContactCode(rv.body.challengeId);
+        assert.ok(!kept.consumedAt, 'the refused request did not consume the code');
+        assert.equal(Number(kept.attempts || 0), 0, 'the refused request did not use an attempt');
+        const fallback = await call('POST', '/v1/account/contact/finish', { body: { challengeId: rv.body.challengeId, code } });
+        assert.equal(fallback.status, 201, JSON.stringify(fallback.body));
+        assert.equal(fallback.body.account.id, s.account.id);
+        assert.equal((await call('POST', '/v1/account/passcode', { token: fallback.body.token, body: await passcodeBody() })).status, 200);
+      });
+    }
+
+    it('re-verifying keeps the original lifetime of unremembered and remembered sessions and renews freshness', async () => {
+      const hash = (token) => crypto.createHash('sha256').update(token).digest('hex');
+      const finishReverify = async (token, device = null) => {
+        const rv = await call('POST', '/v1/account/contact/reverify', { token, body: {}, device });
+        assert.equal(rv.status, 202, JSON.stringify(rv.body));
+        const fin = await call('POST', '/v1/account/contact/reverify/finish', { token, body: { challengeId: rv.body.challengeId, code: lastCode(emails) }, device });
+        assert.equal(fin.status, 201, JSON.stringify(fin.body));
+        return fin.body;
+      };
+
+      const web = await contactSignIn('vendor', 'email', 'lifetime.web@example.org');
+      clock += 20 * MIN;
+      assert.equal((await call('POST', '/v1/account/session/refresh', { token: web.token, body: {} })).status, 200);
+      const renewed = await finishReverify(web.token);
+      assert.equal(Date.parse(renewed.expiresAt), Date.parse(web.expiresAt));
+      assert.equal(renewed.setupNeedsReverify, false, 'the response describes the renewed session');
+      const stored = await store.getSession(hash(renewed.token));
+      assert.equal(Date.parse(stored.expiresAt), Date.parse(web.expiresAt));
+      assert.equal(stored.absoluteExpiresAt || null, null);
+      assert.equal(Date.parse(stored.signedInAt), clock);
+      assert.equal(stored.refreshRotated, false);
+
+      const device = deviceKey();
+      const phone = await contactSignIn('donor', 'email', 'lifetime.phone@example.org', device);
+      assert.equal((await call('POST', '/v1/account/passcode', { token: phone.token, body: await passcodeBody(), device })).status, 200);
+      const before = await store.getSession(hash(resolveToken(phone.token)));
+      assert.equal(before.remembered, true);
+      const cap = Date.parse(before.absoluteExpiresAt);
+      assert.equal(cap, clock + 90 * 24 * 60 * MIN);
+      // Move close to the original 90-day cap, using the session often enough to avoid the idle timeout.
+      for (let day = 0; day < 4; day++) {
+        clock += 20 * 24 * 60 * MIN;
+        assert.equal((await call('GET', '/v1/account/session', { token: phone.token, device })).status, 200);
+      }
+      clock = cap - 20 * MIN;
+      assert.equal((await call('POST', '/v1/account/session/refresh', { token: phone.token, body: {}, device })).status, 200);
+      const phoneRenewed = await finishReverify(phone.token, device);
+      assert.equal(phoneRenewed.setupNeedsReverify, false);
+      const after = await store.getSession(hash(phoneRenewed.token));
+      assert.equal(after.remembered, true);
+      assert.equal(Date.parse(after.absoluteExpiresAt), cap);
+      assert.ok(Date.parse(after.expiresAt) <= cap);
+      assert.equal(Date.parse(after.signedInAt), clock);
+      assert.equal(after.refreshRotated, false);
+
+      clock = cap;
+      assert.equal((await call('GET', '/v1/account/session', { token: phoneRenewed.token, device })).status, 401);
+    });
+
     it('the re-verify code goes only to the stored contact and needs a session', async () => {
       const none = await call('POST', '/v1/account/contact/reverify', { body: {} });
       assert.equal(none.status, 401);

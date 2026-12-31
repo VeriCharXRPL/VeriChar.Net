@@ -13,6 +13,7 @@ import { useXamanReturn } from '../auth/useXamanReturn.ts';
 import type { XamanKind } from '../auth/xaman.ts';
 import { XamanSheet } from '../sheets/XamanSheet.tsx';
 import { StepUpSheet } from '../sheets/StepUpSheet.tsx';
+import { sessions } from '../state/sessions.ts';
 import { clearXamanPending, deleteItem, loadItem, loadOtherXamanCheckLater, loadXamanCheckLater, migrateXamanPending, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { openUrl } from '../platform/device.ts';
 import type { createHardwareSlot } from '../crypto/hardwareSlot.ts';
@@ -29,6 +30,7 @@ export interface StepUpBridge { request(rec: PendingRequest): Promise<boolean> }
 const Ctx = createContext<Signer | null>(null);
 export const XamanStepUpContext = createContext<StepUpBridge | null>(null);
 export const useSigner = (): Signer => { const s = useContext(Ctx); if (!s) throw new Error('SignerProvider missing'); return s; };
+export const useOptionalSigner = (): Signer | null => useContext(Ctx);
 
 /** Deliver a recovered signature to the screen that started it. Return false to leave it for another screen. */
 export function useXamanRecovered(handler: (e: RecoveredSignature) => boolean | void | Promise<boolean | void>): void {
@@ -103,10 +105,27 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
       },
     },
     openUrl,
-    finish: (rec) => {
+    finish: async (rec) => {
       switch (rec.kind) {
         case 'portal': return api.charityXamanFinalize(rec.requestId, rec.requestSecret);
-        case 'account': return api.signInFinish(rec.requestId, rec.requestSecret);
+        case 'account': {
+          const screen = rec.ctx?.screen;
+          if (screen !== 'xaman-reverify-signin' && screen !== 'xaman-reverify-settings') return api.signInFinish(rec.requestId, rec.requestSecret);
+          const generation = sessions.accountGeneration();
+          const out = await api.signInFinish(rec.requestId, rec.requestSecret);
+          if (out.pending) return out;
+          const r = out as typeof out & { token?: string; expiresAt?: string; account?: { id?: string } };
+          if (!r.token || !r.expiresAt) return out;
+          if (!r.account?.id || r.account.id !== rec.ctx.id) {
+            // Never replace this account with a different one.
+            return { pending: false, account: { id: r.account?.id ?? '' } };
+          }
+          const changed = sessions.accountGeneration() !== generation;
+          if (changed && !(sessions.endedByExpiry() && !sessions.account())) return { pending: false };
+          // Opening Xaman can unmount the screen or restart the app; keep the new session in secure storage now.
+          await sessions.set('account', { token: r.token, expiresAt: r.expiresAt });
+          return out;
+        }
         case 'proof': return api.finishVendorSignature(rec.requestId, rec.requestSecret);
         case 'decision': return api.finishCharitySignature(rec.requestId, rec.requestSecret);
         case 'link': return api.linkFinish(rec.requestId, rec.requestSecret);

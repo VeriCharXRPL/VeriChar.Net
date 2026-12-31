@@ -17,12 +17,13 @@ import { deriveAuthVerifier, MIN_PASSCODE_LENGTH, newPasscodeVerifier } from '..
 import { newPasscodeProblem, nextStep, parseContact } from '../auth/signInSteps.ts';
 import { usePrivateScreen } from '../platform/privacyScreen.ts';
 import type { CompanionRole } from '../security/scopeGuard.ts';
+import { useWalletReverify, walletFromRefusal, type WalletAccount } from '../flows/walletReverify.ts';
 
 const STEPS = ['Sign in', 'Passcode', '2-step'] as const;
-type Stage = 'contact' | 'code' | 'passcode-new' | 'passcode' | 'second-new' | 'second' | 'codes';
+type Stage = 'contact' | 'code' | 'xaman' | 'passcode-new' | 'passcode' | 'second-new' | 'second' | 'codes';
 type Method = 'totp' | 'email' | 'sms' | 'recovery';
 type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; challengeId: string; sentTo: string } | null;
-const AT: Record<Stage, number> = { contact: 0, code: 0, 'passcode-new': 1, passcode: 1, 'second-new': 2, second: 2, codes: 2 };
+const AT: Record<Stage, number> = { contact: 0, code: 0, xaman: 0, 'passcode-new': 1, passcode: 1, 'second-new': 2, second: 2, codes: 2 };
 
 export interface AccountSignInProps {
   api: ApiClient;
@@ -30,6 +31,7 @@ export interface AccountSignInProps {
   onPickRole?: (r: CompanionRole) => void;
   initialContact?: string | null;
   remembered?: boolean;
+  rememberedWallet?: WalletAccount | null;
   onAccount: (id: string) => void;
   onIdentity?: (sec: SecurityStatus, enteredContact?: string) => void;
   onReady: (sec?: SecurityStatus) => void;
@@ -42,6 +44,7 @@ export function AccountSignIn({
   onPickRole,
   initialContact,
   remembered = false,
+  rememberedWallet = null,
   onAccount,
   onIdentity,
   onReady,
@@ -71,6 +74,10 @@ export function AccountSignIn({
   // renews the sign-in, and advance() returns to the setup step.
   const reverifying = useRef(false);
   const reverifyAccount = useRef<string | undefined>(undefined);
+  const walletReverify = useWalletReverify(api, 'xaman-reverify-signin', async () => {
+    setEnroll(null); setCode(''); setChallengeId(undefined);
+    await advance();
+  }, setMsg);
   const startReverify = async (accountId?: string, force = false) => {
     if (accountId) reverifyAccount.current = accountId;
     try {
@@ -87,7 +94,14 @@ export function AccountSignIn({
       setMsg({ kind: 'ok', text: 'Code sent to ' + r.sentTo + '.' });
     } catch (e) {
       reverifying.current = false;
-      setChallengeId(undefined); setCode(''); setStage('contact');
+      setChallengeId(undefined); setCode('');
+      const account = walletFromRefusal(e, reverifyAccount.current);
+      if (account) {
+        walletReverify.setWallet(account);
+        setEnroll(null); setStage('xaman'); setMsg(null);
+        return;
+      }
+      setStage('contact');
       setMsg({ kind: 'err', text: say(e) });
     }
   };
@@ -213,6 +227,13 @@ export function AccountSignIn({
           ) : null}
           <Field label={role === 'donor' ? 'Email' : 'Email or mobile number'} value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
           <Button label="Send me a code" onPress={() => { void sendSignInCode(); }} busy={busy} disabled={!contact.trim()} />
+          {rememberedWallet ? <Button label="Sign in with Xaman" kind="ghost" onPress={() => { setMsg(null); setStage('xaman'); walletReverify.setWallet(rememberedWallet); }} disabled={busy} /> : null}
+        </>
+      ) : stage === 'xaman' ? (
+        <>
+          <Title>Sign in with Xaman</Title>
+          <Body>{walletReverify.wallet?.address}</Body>
+          <Button label={walletReverify.pending ? 'Continue' : 'Sign in with Xaman'} onPress={() => { void run(() => walletReverify.start()); }} busy={busy} disabled={!walletReverify.wallet && !walletReverify.pending} />
         </>
       ) : stage === 'code' ? (
         <>

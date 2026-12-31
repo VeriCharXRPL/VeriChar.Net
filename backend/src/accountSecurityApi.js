@@ -800,18 +800,23 @@ function createAccountSecurityRoutes({
     const stillLive = Date.parse(ctx.session.expiresAt) > nowMs
       && (!ctx.session.absoluteExpiresAt || Date.parse(ctx.session.absoluteExpiresAt) > nowMs);
     // Only a session already bound to this device at creation can be (or stay) remembered.
-    const remembered = stillLive && Boolean(boundAtCreation) && canRememberDeviceBound(ctx, merged, proof);
+    // Re-verifying the sign-in contact renews freshness only; it never extends the session's lifetime.
+    const remembered = stillLive && Boolean(boundAtCreation) && canRememberDeviceBound(ctx, merged, proof)
+      && (!reverified || Boolean(ctx.session.absoluteExpiresAt));
     let absMs = null;
     let expMs;
     if (remembered) {
-      absMs = !reverified && ctx.session.absoluteExpiresAt ? Date.parse(ctx.session.absoluteExpiresAt) : (nowMs + absTtlMs);
+      absMs = ctx.session.absoluteExpiresAt ? Date.parse(ctx.session.absoluteExpiresAt) : (nowMs + absTtlMs);
       if (!Number.isFinite(absMs) || absMs <= nowMs) {
         throw new sec.AccountSecurityError('account_session_required', 401);
       }
       expMs = Math.min(nowMs + idleTtlMs, absMs);
     } else {
-      expMs = reverified ? nowMs + SESSION_TTL_MS : Math.min(Date.parse(ctx.session.expiresAt), nowMs + SESSION_TTL_MS);
+      expMs = Math.min(Date.parse(ctx.session.expiresAt), nowMs + SESSION_TTL_MS);
+      if (reverified && ctx.session.absoluteExpiresAt) expMs = Math.min(expMs, Date.parse(ctx.session.absoluteExpiresAt));
     }
+    const signedInAt = reverified ? nowMs : (ctx.session.signedInAt || ctx.session.createdAt || nowMs);
+    const refreshRotated = !reverified && (Boolean(ctx.session.refreshRotated) || refresh);
     const familyId = ctx.session.familyId || randomUUID();
     // Device binding happens only when the session is created (newSession, from the proof on the
     // sign-in finishing request). A rotation never attaches a key to a session created without one,
@@ -831,8 +836,8 @@ function createAccountSecurityRoutes({
       webOrigin: Boolean(ctx.session.webOrigin || ctx.viaCookie),
       createdAt: nowMs,
       // The sign-in event stays the one that started this session family; a refresh is remembered.
-      signedInAt: reverified ? nowMs : (ctx.session.signedInAt || ctx.session.createdAt || nowMs),
-      refreshRotated: !reverified && (Boolean(ctx.session.refreshRotated) || refresh),
+      signedInAt,
+      refreshRotated,
       lastSeenAt: nowMs,
       absoluteExpiresAt: absMs,
       expiresAt: expMs,
@@ -852,8 +857,8 @@ function createAccountSecurityRoutes({
       deviceJkt: boundJkt,
       devicePublicJwk: boundJwk,
       remembered,
-      signedInAt: new Date(Date.parse(ctx.session.signedInAt || ctx.session.createdAt || nowMs)).toISOString(),
-      refreshRotated: Boolean(ctx.session.refreshRotated) || refresh,
+      signedInAt: new Date(typeof signedInAt === 'number' ? signedInAt : Date.parse(signedInAt)).toISOString(),
+      refreshRotated,
       expiresAt,
       absoluteExpiresAt,
       lastSeenAt: new Date(nowMs).toISOString(),
@@ -1037,7 +1042,8 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['client'])) return err(response, 'unknown_field');
     const a = ctx.account;
-    if (!a.contactEnc || !a.contactMethod) return err(response, 'contact_unavailable', 409);
+    if (!a.contactEnc || !a.contactMethod) return err(response, 'contact_unavailable', 409,
+      a.address ? { wallet: { id: a.id, role: a.role, address: a.address } } : {});
     if (!limiter.hit('reverify:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
     if (!limiter.hit('contact:all', 600).allowed) return err(response, 'rate_limited', 429);
     let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
@@ -1056,16 +1062,17 @@ function createAccountSecurityRoutes({
     const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'code'])) return err(response, 'unknown_field');
+    // An ended session must not use up the code; the client can still sign in with that code.
+    const live = (session, at) => Boolean(session && !session.revokedAt && Date.parse(session.expiresAt) > at
+      && (!session.absoluteExpiresAt || Date.parse(session.absoluteExpiresAt) > at));
+    if (!live(await store.getSession(ctx.tokenHash), now())) return err(response, 'account_session_required', 401);
     const rec = await checkContactCode(response, body, { purpose: 'signin' }); if (!rec) return;
     let account = null;
     for (const h of rec.contactHashes) { account = await store.getAccountByContact(rec.role, rec.method, h); if (account) break; }
     if (!account || account.id !== ctx.account.id || account.deletedAt) return err(response, 'invalid_code', 403);
     const previous = await store.getSession(ctx.tokenHash);
     const nowMs = now();
-    if (!previous || previous.revokedAt || Date.parse(previous.expiresAt) <= nowMs
-        || (previous.absoluteExpiresAt && Date.parse(previous.absoluteExpiresAt) <= nowMs)) {
-      return err(response, 'account_session_required', 401);
-    }
+    if (!live(previous, nowMs)) return err(response, 'account_session_required', 401);
     ctx.account = account;
     ctx.session = previous;
     if (rec.method === 'email' && account.failedPasscodeAttempts > 0) {
@@ -1083,6 +1090,7 @@ function createAccountSecurityRoutes({
     }
     return sendJson(response, 201, {
       token: replacementTokens.get(ctx),
+      setupNeedsReverify: setupNeedsReverify(ctx),
       expiresAt: new Date(Date.parse(ctx.session.expiresAt)).toISOString(),
       ...(await statusView(account)),
     });
@@ -1284,8 +1292,7 @@ function createAccountSecurityRoutes({
    * freshly issued by the original sign-in: within 10 minutes of it, and never rotated by a refresh.
    * A remembered / stolen session that is older, or was refreshed, must re-verify the sign-in
    * contact first (POST /v1/account/contact/start + /finish issues a new, fresh session).
-   * A device-bound session on an account with no email / phone sign-in has no contact to re-verify;
-   * it cannot be used as a bare bearer token (every request needs the device key proof), so it stays allowed.
+   * An account with no email / phone sign-in signs in again with its wallet.
    */
   function signInFresh(session) {
     if (!session || session.refreshRotated) return false;
@@ -1294,8 +1301,7 @@ function createAccountSecurityRoutes({
     return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= SIGN_IN_FRESH_MS;
   }
   function firstSetupAllowed(ctx) {
-    if (signInFresh(ctx.session)) return true;
-    return Boolean(ctx.session.deviceJkt && ctx.deviceProof && !ctx.account.contactEnc);
+    return signInFresh(ctx.session);
   }
   function setupNeedsReverify(ctx) {
     const a = ctx.account;

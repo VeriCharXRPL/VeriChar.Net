@@ -9,6 +9,7 @@ import { clearAllXamanRequests, deleteItem, loadItem, saveItem } from '../storag
 export interface Session { token: string; expiresAt: string; address?: string }
 const mem: { portal: Session | null; account: Session | null } = { portal: null, account: null };
 let accountGen = 0;
+let endedByExpiry = false;
 const KEY = { portal: 'vc.portalSession', account: 'vc.session' } as const;
 const live = (s: Session | null) => (s && Date.parse(s.expiresAt) > Date.now() ? s : null);
 
@@ -27,7 +28,10 @@ export const sessions = {
   account: () => live(mem.account),
   /** Increments only when the account session is cleared (not on token rotation). */
   accountGeneration: () => accountGen,
+  /** True when the last account session ended only because it expired or the server ended it. */
+  endedByExpiry: () => endedByExpiry,
   async set(kind: 'portal' | 'account', s: Session) {
+    if (kind === 'account') endedByExpiry = false;
     mem[kind] = s;
     const value = JSON.stringify(s);
     if (kind === 'account') await serializeAccount(() => saveItem(KEY.account, value));
@@ -69,11 +73,13 @@ export const sessions = {
   /** Drop only the VeriChar account session (vcas_), keeping any portal / member sign-in. */
   async clearAccount() {
     accountGen += 1;
+    endedByExpiry = false;
     mem.account = null;
     await Promise.all([clearAllXamanRequests(), remove('account')]);
   },
   async clear(options?: { keepXaman?: boolean }) {
     accountGen += 1;
+    endedByExpiry = Boolean(options?.keepXaman);
     mem.portal = null; mem.account = null;
     await Promise.all([
       options?.keepXaman ? Promise.resolve() : clearAllXamanRequests(),
