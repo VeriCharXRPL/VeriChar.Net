@@ -264,6 +264,11 @@ function createCareRoutes({
       ...(forCharity && att.status === 'pending' && proof && proof.vendorSignature
         ? { countersignMessage: vv.podCountersignMessage(proof.bundle, proof.vendorSignature), signer: proof.receiverAddress } : {}),
     } : null;
+    let needView = need ? presentNeed(need, { nowMs: now() }) : null;
+    if (needView && !forCharity) {
+      const { postalCode, ...rest } = needView;
+      needView = rest;
+    }
     return {
       needId: block.needId,
       category: care.categoryView(block.serviceCategory),
@@ -272,7 +277,7 @@ function createCareRoutes({
       redeemed: block.counts ? block.counts.redeemed : 0,
       capUsdCentsPerVoucher: block.capUsdCentsPerVoucher,
       clinician: clinician ? { id: clinician.id, displayName: clinician.displayName, payeeAddress: clinician.payeeAddress } : null,
-      need: need ? presentNeed(need, { nowMs: now() }) : null,
+      need: needView,
       gift: escrow ? { escrowId: escrow.id, status: escrow.status, destinationTag: escrow.destinationTag, cancelAfter: escrow.cancelAfter } : null,
       completion,
     };

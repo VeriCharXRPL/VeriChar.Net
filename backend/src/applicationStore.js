@@ -225,7 +225,7 @@ function createApplicationStore({ pool } = {}) {
       // Without a database this store cannot hold any applications.
       if (!connectionPool && !process.env.DATABASE_URL) return [];
       const { rows } = await getPool().query(
-        "SELECT public_bio AS bio FROM applications WHERE kind = 'charity' AND xrpl_account = $1",
+        "SELECT public_bio AS bio FROM applications WHERE kind = 'charity' AND (xrpl_account = $1 OR wallet_proof_account = $1)",
         [account]
       );
       return rows.map((row) => row.bio);

@@ -53,6 +53,8 @@ const hardware = createHardwareSlot(expoSecureSlotStore, sha256Hex);
 const fetchImpl: FetchLike = (url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>;
 
 import { VeriProEarnings } from './VeriProEarnings.tsx';
+import { ConfidentialityScreen, CONFIDENTIALITY_AGREEMENT } from './ConfidentialityScreen.tsx';
+import { amountView } from '../ui/money.ts';
 type Tab = 'jobs' | 'post' | 'proof' | 'earnings' | 'account';
 type Msg = { kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null;
 
@@ -221,9 +223,9 @@ export function VeriProApp() {
         <TestnetBanner />
       </View>
       <View style={st.body}>
-        {tab === 'jobs' ? <JobsTab api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
+        {tab === 'jobs' ? <JobsTab key={session?.memberId ?? 'public'} api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
-        {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} signInRequest={proofSignIn} /> : null}
+        {tab === 'proof' ? <ProofTab key={session?.memberId ?? 'public'} api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} signInRequest={proofSignIn} /> : null}
         {tab === 'earnings' ? <VeriProEarnings api={api} signedIn={signedIn} onSignIn={() => setTab('account')} /> : null}
         <View style={tab === 'account' ? st.body : { display: 'none' }}>
           <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} />
@@ -267,30 +269,86 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
   const [openAmt, setOpenAmt] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const accepting = useRef(false);
+  const loadSequence = useRef(0);
+  const mounted = useRef(true);
+  const [agreementOpen, setAgreementOpen] = useState(false);
+  const agreementResolve = useRef<((agreed: boolean) => void) | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      agreementResolve.current?.(false);
+      agreementResolve.current = null;
+    };
+  }, []);
 
   const load = async () => {
+    const sequence = ++loadSequence.current;
     setMsg(null);
     try {
       const query: Record<string, string> = { status: 'open' };
       if (trade) query.tradeCategory = trade;
       if (q.trim()) query.q = q.trim();
       const r = await api.listJobs(query);
-      setJobs(r.jobs.filter((j) => j.status === 'open'));
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
+      if (mounted.current && sequence === loadSequence.current) setJobs(r.jobs.filter((j) => j.status === 'open'));
+    } catch (e) {
+      if (mounted.current && sequence === loadSequence.current) setMsg({ kind: 'err', text: sayPro(e) });
+    }
   };
   useEffect(() => { void load(); }, [trade]);
+
+  const askAgreement = () => new Promise<boolean>((resolve) => {
+    agreementResolve.current = resolve;
+    setAgreementOpen(true);
+  });
+  const finishAgreement = (agreed: boolean) => {
+    const resolve = agreementResolve.current;
+    agreementResolve.current = null;
+    setAgreementOpen(false);
+    resolve?.(agreed);
+  };
 
   const accept = async (job: VeriProJob) => {
     if (!session) return setMsg({ kind: 'warn', text: 'Sign in with Xaman to accept a job.' });
     if (!canAcceptJobs(session.memberRole)) return setMsg({ kind: 'warn', text: VERIPRO_COPY.pro_role_required! });
+    if (accepting.current) return;
+    accepting.current = true;
     setBusy(job.needId); setMsg(null);
     try {
-      await api.acceptJob(job.needId);
+      try {
+        await api.acceptJob(job.needId);
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== 'confidentiality_required') throw e;
+        if (!mounted.current) return;
+        const agreed = await askAgreement();
+        if (!agreed || !mounted.current) {
+          if (mounted.current) await load();
+          return;
+        }
+        await api.acceptJob(job.needId);
+      }
+      if (!mounted.current) return;
       setMsg({ kind: 'ok', text: 'Accepted. Funds lock to you only after the payer funds this job. Nobody else holds them.' });
       await load();
-      onProof(job.needId);
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(null); }
+      if (mounted.current) onProof(job.needId);
+    } catch (e) {
+      if (!mounted.current) return;
+      if (e instanceof ApiError && (e.code === 'job_profile_mismatch' || e.code === 'job_not_found'
+          || e.code === 'job_already_accepted' || e.code === 'confidentiality_required')) {
+        await load();
+      } else {
+        setMsg({ kind: 'err', text: sayPro(e) });
+      }
+    } finally {
+      accepting.current = false;
+      if (mounted.current) setBusy(null);
+    }
   };
+
+  if (agreementOpen) {
+    return <ConfidentialityScreen api={api} onAgree={() => finishAgreement(true)} onCancel={() => finishAgreement(false)} />;
+  }
 
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
@@ -301,18 +359,28 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
       <Button label="Refresh" kind="ghost" onPress={() => { void load(); }} />
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
       {jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
-      {jobs.map((job) => (
-        <View key={job.needId} style={st.card}>
-          <Text style={st.cardTitle}>{job.jobTitle}</Text>
-          <Body muted>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Body>
-          <AmountText sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} onToggle={() => setOpenAmt(toggleReveal(openAmt, job.needId))} style={st.amount} />
-          <AmountReveal sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} style={st.reveal} />
-          <Body>{job.scopeSummary}</Body>
-          <Body muted>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Body>
-          <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} />
-          <Button label="Live status" kind="ghost" onPress={() => onProof(job.needId)} />
-        </View>
-      ))}
+      {jobs.map((job) => {
+        const ownPoster = Boolean(session?.memberId && job.posterMemberId === session.memberId);
+        const ownClaim = Boolean(session?.memberId && job.acceptedProId === session.memberId);
+        const preview = job.preview || (!ownPoster && !ownClaim);
+        return (
+          <View key={job.needId} style={st.card}>
+            <Text style={st.cardTitle}>{job.item != null ? String(job.quantity) + ' × ' + job.item : job.jobTitle}</Text>
+            {preview ? <>
+              <Body muted>{[TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory, job.postalCode ? 'ZIP code: ' + job.postalCode : ''].filter(Boolean).join(' · ')}</Body>
+              <Text style={st.amount}>{amountView(job as unknown as Record<string, unknown>).text}</Text>
+            </> : <>
+              <Body muted>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Body>
+              <AmountText sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} onToggle={() => setOpenAmt(toggleReveal(openAmt, job.needId))} style={st.amount} />
+              <AmountReveal sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} style={st.reveal} />
+              <Body>{job.scopeSummary}</Body>
+              <Body muted>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Body>
+            </>}
+            <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} />
+            {!preview ? <Button label="Live status" kind="ghost" onPress={() => onProof(job.needId)} /> : null}
+          </View>
+        );
+      })}
     </ScrollView>
   );
 }
@@ -321,6 +389,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
   const [trade, setTrade] = useState<string>('general_contracting');
   const [title, setTitle] = useState('');
   const [area, setArea] = useState('');
+  const [postalCode, setPostalCode] = useState('');
   const [scope, setScope] = useState('');
   const [usd, setUsd] = useState('');
   const [settle, setSettle] = useState('');
@@ -342,9 +411,9 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
     if (!built.ok) return setMsg({ kind: 'err', text: built.problem });
     setBusy(true); setMsg(null);
     try {
-      const r = await api.createJob(built.body);
+      const r = await api.createJob({ ...built.body, ...(postalCode.trim() ? { postalCode: postalCode.trim() } : {}) });
       setMsg({ kind: 'ok', text: 'Job posted. It stays open until a verified professional accepts it. Funds are not locked before Accept.' });
-      setTitle(''); setScope(''); setUsd(''); setSettle('');
+      setTitle(''); setScope(''); setUsd(''); setSettle(''); setPostalCode('');
       void r;
     } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
   };
@@ -357,6 +426,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
       <Chips options={TRADE_CATEGORIES} value={trade} onChange={setTrade} labelOf={(v) => TRADE_LABEL[v] ?? v} />
       <Field label="Job title" value={title} onChangeText={setTitle} />
       <Field label="State or area" value={area} onChangeText={setArea} />
+      <Field label="ZIP code" value={postalCode} onChangeText={setPostalCode} maxLength={12} />
       <Field label="What the job needs" value={scope} onChangeText={setScope} multiline />
       <Field label="Dollar amount (USD)" value={usd} onChangeText={setUsd} keyboardType="decimal-pad" placeholder="250.00" />
       <Field label="Settlement amount per unit" value={settle} onChangeText={setSettle} keyboardType="decimal-pad" placeholder="Enter the exact amount" />
@@ -441,9 +511,43 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
   useEffect(() => { void loadMine(); }, [session?.memberId]);
 
   const refresh = async (id: string) => {
-    try { setLive(await api.escrow(id)); } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
+    try {
+      const r = await api.getJob(id);
+      if (r.job.preview) { setLive(null); return; }
+      // Charity needs store escrow on the need itself and have no native VeriPro job row.
+      if (r.job.posterMemberId == null) {
+        setLive(r.job as unknown as EscrowView);
+        return;
+      }
+      setLive(await api.escrow(id));
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
   };
   useEffect(() => { if (selected) void refresh(selected); }, [selected]);
+
+  const [detail, setDetail] = useState<{ id: string; job: VeriProJob } | null>(null);
+  const [detailRevision, setDetailRevision] = useState(0);
+  const [renewAgreement, setRenewAgreement] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    setDetail(null);
+    if (selected && session?.memberId) {
+      const fetchDetail = async () => {
+        try {
+          const r = await api.getJob(selected);
+          if (active) setDetail({ id: selected, job: r.job });
+        } catch (e) {
+          if (!active) return;
+          setDetail(null);
+          if (!(e instanceof ApiError) || e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500) {
+            timer = setTimeout(() => { void fetchDetail(); }, 5000);
+          }
+        }
+      };
+      void fetchDetail();
+    }
+    return () => { active = false; if (timer) clearTimeout(timer); };
+  }, [selected, session?.memberId, detailRevision, api]);
 
   const clearPrivate = () => { setConsentAt(null); setPhotoMeta(null); setPhoto(null); setFix(null); };
 
@@ -530,6 +634,17 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
       && j.acceptedProId === session.memberId && j.status === 'accepted' && !j.escrow);
   })?.needId ?? null;
 
+  if (renewAgreement) {
+    return <ConfidentialityScreen api={api}
+      onAgree={() => { setRenewAgreement(false); setDetailRevision((n) => n + 1); }}
+      onCancel={() => setRenewAgreement(false)} />;
+  }
+
+  const acceptedDetail = detail && detail.id === selected && !detail.job.preview
+    && session?.memberId && (detail.job.acceptedProId === session.memberId || detail.job.posterMemberId === session.memberId)
+    ? detail.job : null;
+  const needsAgreement = Boolean(detail && detail.id === selected && detail.job.confidentialityRequired);
+
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
       <Title>Drop-off proof</Title>
@@ -540,7 +655,19 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
           <Body muted>{JOB_STATUS_LABEL[j.status] ?? j.status}</Body>
         </Pressable>
       ))}
-      {selected ? <Button label="Check live status" kind="ghost" onPress={() => { void refresh(selected); }} /> : null}
+      {acceptedDetail ? (
+        <View style={{ gap: 4 }}>
+          {acceptedDetail.posterOrganization ? <Text style={st.cardTitle}>{acceptedDetail.posterOrganization}</Text> : null}
+          {acceptedDetail.jurisdiction ? <Body>{acceptedDetail.jurisdiction}</Body> : null}
+          {acceptedDetail.postalCode && !String(acceptedDetail.jurisdiction || '').includes(acceptedDetail.postalCode)
+            ? <Body>{'ZIP code: ' + acceptedDetail.postalCode}</Body> : null}
+          {acceptedDetail.scopeSummary ? <Body muted>{acceptedDetail.scopeSummary}</Body> : null}
+        </View>
+      ) : null}
+      {needsAgreement ? (
+        <Button label={CONFIDENTIALITY_AGREEMENT.text.slice(0, CONFIDENTIALITY_AGREEMENT.text.indexOf('\n'))} onPress={() => setRenewAgreement(true)} />
+      ) : null}
+      {selected ? <Button label="Check live status" kind="ghost" onPress={() => { void refresh(selected); setDetailRevision((n) => n + 1); }} /> : null}
       {releaseId ? (
         <Button label="Release claim" kind="ghost" busy={busy} disabled={busy} onPress={() => {
           const id = releaseId;
@@ -609,6 +736,7 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
   const [sheetStatus, setSheetStatus] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [profile, setProfile] = useState<VeriProMember | null>(null);
+  const [readAgreement, setReadAgreement] = useState(false);
   const pendingRef = useRef<PendingRequest | null>(null);
   const cancellingRef = useRef(false);
 
@@ -815,8 +943,13 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
     await clearAllXamanRequests();
     await onSession(null);
     setProfile(null);
+    setReadAgreement(false);
     setMsg({ kind: 'ok', text: 'Signed out.' });
   };
+
+  if (session && readAgreement) {
+    return <ConfidentialityScreen api={api} readOnly onAgree={() => setReadAgreement(false)} onCancel={() => setReadAgreement(false)} />;
+  }
 
   if (session) {
     return (
@@ -825,6 +958,7 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
         <Body>{session.organizationName ?? 'Signed in'}</Body>
         <Body muted>{(session.memberRole ? ROLE_LABEL[session.memberRole as MemberRole] ?? session.memberRole : 'Member') + (profile?.status ? ' · ' + profile.status : '')}</Body>
         <Body muted>Signed in with Xaman. VeriPro never holds funds.</Body>
+        <Button label={CONFIDENTIALITY_AGREEMENT.text.slice(0, CONFIDENTIALITY_AGREEMENT.text.indexOf('\n'))} kind="ghost" onPress={() => setReadAgreement(true)} />
         {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
         <Button label="Sign out" kind="ghost" onPress={() => { void signOut(); }} />
       </ScrollView>

@@ -550,7 +550,7 @@ export function createApiClient(opts: ClientOptions) {
     verifySecondFactor: (method: 'totp' | 'email' | 'sms' | 'recovery', code: string, challengeId?: string) => call<{ secondFactorOk?: boolean }>('POST', '/v1/account/2fa/verify', { method, code, ...(challengeId ? { challengeId } : {}) }),
 
     // ---------- charity itemized needs (charityPortalApi.js)
-    getCharityProfile: () => call<{ charity: { id: string; status: string; organizationName: string; einMasked: string; canListNeeds: boolean; canPublish: boolean } }>('GET', '/v1/charity/session'),
+    getCharityProfile: () => call<{ charity: { id: string; status: string; organizationName: string; einMasked: string; canListNeeds: boolean; canPublish: boolean; postalCode?: string } }>('GET', '/v1/charity/session'),
     listCharityNeeds: () => call<{ network: string; needs: CharityNeed[]; publicDirectory: boolean }>('GET', '/v1/charity/needs'),
     createCharityNeed: (body: NeedInput, draft = false) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs', draft ? { ...body, draft: true } : body),
     updateCharityNeed: (id: string, body: NeedInput) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs/' + encodeURIComponent(id), body),

@@ -71,6 +71,18 @@ function jobFromRow(r) {
   };
 }
 
+function confidentialityFromRow(r) {
+  return {
+    memberId: r.member_id,
+    account: r.account,
+    version: r.version,
+    textSha256: r.text_sha256,
+    text: r.accepted_text,
+    acceptedAt: iso(r.accepted_at),
+    platform: r.platform,
+  };
+}
+
 function pgConflict(err) {
   if (!err || err.code !== '23505') return null;
   const c = err.constraint || '';
@@ -105,8 +117,22 @@ function createMemoryVeriProStore() {
   const members = new Map();
   const jobs = new Map();
   const anchors = new Map();
+  const confidentiality = new Map();
 
   return {
+    async recordConfidentialityAcceptance(record) {
+      const member = members.get(record.memberId);
+      if (!member || member.status !== 'verified') return null;
+      const key = JSON.stringify([record.memberId, record.version, record.textSha256]);
+      if (!confidentiality.has(key)) confidentiality.set(key, clone(record));
+      return clone(confidentiality.get(key));
+    },
+    async getConfidentialityAcceptance(memberId, version = null, textSha256 = null) {
+      const rows = [...confidentiality.values()].filter((r) => r.memberId === memberId
+        && (version === null || (r.version === version && r.textSha256 === textSha256)));
+      rows.sort((a, b) => Date.parse(b.acceptedAt) - Date.parse(a.acceptedAt));
+      return clone(rows[0] || null);
+    },
     async createMember(record, nowMs = Date.now()) {
       for (const existing of members.values()) {
         if (existing.xrplAddress === record.xrplAddress) {
@@ -384,6 +410,27 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       }
     },
 
+    async recordConfidentialityAcceptance(record) {
+      const saved = await db().query(
+        'INSERT INTO pro_confidentiality_acceptances (member_id, account, version, text_sha256, accepted_text, accepted_at, platform) ' +
+        "SELECT id, $2, $3, $4, $5, $6, $7 FROM veripro_members WHERE id = $1 AND status = 'verified' " +
+        'ON CONFLICT (member_id, version, text_sha256) DO NOTHING RETURNING *',
+        [record.memberId, record.account, record.version, record.textSha256, record.text, record.acceptedAt, record.platform]
+      );
+      if (saved.rows[0]) return confidentialityFromRow(saved.rows[0]);
+      const existing = await db().query(
+        'SELECT a.* FROM pro_confidentiality_acceptances a JOIN veripro_members m ON m.id = a.member_id ' +
+        "WHERE a.member_id = $1 AND a.version = $2 AND a.text_sha256 = $3 AND m.status = 'verified'",
+        [record.memberId, record.version, record.textSha256]
+      );
+      return existing.rows[0] ? confidentialityFromRow(existing.rows[0]) : null;
+    },
+    async getConfidentialityAcceptance(memberId, version = null, textSha256 = null) {
+      const res = version === null
+        ? await db().query('SELECT * FROM pro_confidentiality_acceptances WHERE member_id = $1 ORDER BY accepted_at DESC LIMIT 1', [memberId])
+        : await db().query('SELECT * FROM pro_confidentiality_acceptances WHERE member_id = $1 AND version = $2 AND text_sha256 = $3', [memberId, version, textSha256]);
+      return res.rows[0] ? confidentialityFromRow(res.rows[0]) : null;
+    },
     async getMember(id) {
       const res = await db().query('SELECT * FROM veripro_members WHERE id = $1', [id]);
       return res.rows[0] ? memberFromRow(res.rows[0]) : null;

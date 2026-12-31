@@ -69,7 +69,7 @@ const {
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
-const { publicBioView, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
+const { publicBioView, presentBio, protectedApplication, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
 const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
 const { createDonorRoutes } = require('./donorApi');
@@ -411,6 +411,7 @@ function webauthnConfigFromEnv(env) {
 }
 
 function createApiServer({
+  confidentialityAgreement,
   tokenRecords = API_TOKENS,
   corsOrigins = API_CORS_ORIGINS,
   openTestnetClient = connectClient,
@@ -517,6 +518,30 @@ function createApiServer({
       return veriproStore.getAnchorApplication(id);
     };
   }
+  // Relief anchors do not carry the area-only setting of a charity using the same wallet.
+  const resolveStoredApplicationPrivacy = resolveCharity;
+  resolveCharity = async (id) => {
+    const application = await resolveStoredApplicationPrivacy(id);
+    if (!application || application.kind !== 'verinow_relief') return application;
+    let hidden = protectedApplication(application);
+    if (!hidden && verinowStore && typeof verinowStore.getApplicant === 'function') {
+      const applicant = await verinowStore.getApplicant(application.id);
+      if (applicant && applicant.applicationId && applicant.applicationId !== application.id) {
+        hidden = protectedApplication(await resolveStoredApplicationPrivacy(applicant.applicationId));
+      }
+      if (!hidden && applicant && applicant.xrplAddress && applicant.xrplAddress !== application.xrpl_account) {
+        hidden = typeof applicationStore.listCharityBiosForAccount !== 'function'
+          || (await applicationStore.listCharityBiosForAccount(applicant.xrplAddress)).some(isProtectedCharity);
+      }
+    }
+    if (!hidden && application.xrpl_account) {
+      hidden = typeof applicationStore.listCharityBiosForAccount !== 'function'
+        || (await applicationStore.listCharityBiosForAccount(application.xrpl_account)).some(isProtectedCharity);
+    }
+    if (!hidden) return application;
+    const bio = presentBio(application.public_bio || application.bio || null) || {};
+    return { ...application, public_bio: { ...bio, areaOnly: true } };
+  };
   let accountDataKey = null;
   try {
     accountDataKey = Buffer.isBuffer(applicationDataKey) ? applicationDataKey
@@ -744,6 +769,7 @@ function createApiServer({
     network: NETWORK,
     verifyChallenge: verifyVeriProChallenge,
     env: veriproEnv,
+    ...(confidentialityAgreement ? { confidentialityAgreement } : {}),
     production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
     corsOrigins,
     now,

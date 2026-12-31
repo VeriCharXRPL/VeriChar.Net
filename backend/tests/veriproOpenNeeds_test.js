@@ -72,7 +72,7 @@ async function createVerifiedCharity({ applicationStore, portalStore, charityWal
   return { appId, token, address: charityWallet.classicAddress };
 }
 
-async function createVerifiedPro({ veriproStore, portalStore, wallet, name, role = 'supplier', trade = 'emergency_equipment', nowMs = Date.now() }) {
+async function createVerifiedPro({ veriproStore, portalStore, wallet, name, role = 'supplier', trade = 'general_contracting', nowMs = Date.now() }) {
   const member = await veriproStore.createMember({
     id: randomUUID(),
     memberRole: role,
@@ -96,6 +96,13 @@ async function createVerifiedPro({ veriproStore, portalStore, wallet, name, role
     address: wallet.classicAddress,
     expiresAt: nowMs + 3600_000,
     authMethod: 'wallet',
+  });
+  // Existing lifecycle tests use a professional who has already accepted the current agreement.
+  const { CURRENT_AGREEMENT } = require('../src/proConfidentiality');
+  await veriproStore.recordConfidentialityAcceptance({
+    memberId: member.id, account: wallet.classicAddress, version: CURRENT_AGREEMENT.version,
+    textSha256: CURRENT_AGREEMENT.textSha256, text: CURRENT_AGREEMENT.text,
+    acceptedAt: new Date(nowMs).toISOString(), platform: 'web',
   });
   return { member, token, address: wallet.classicAddress };
 }
@@ -247,9 +254,10 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
     const vpJob = vpList.body.jobs.find((j) => j.needId === need.id);
     assert.ok(vpJob, 'open charity need must appear on /v1/veripro/jobs');
     assert.equal(vpJob.status, 'open');
-    assert.equal(vpJob.sourceWing, 'verichar');
-    assert.equal(vpJob.destinationTag, need.destinationTag);
-    assert.equal(vpJob.escrowEligible, false);
+    assert.equal(vpJob.preview, true);
+    assert.equal(vpJob.sourceWing, undefined);
+    assert.equal(vpJob.destinationTag, undefined);
+    assert.equal(vpJob.escrowEligible, undefined);
 
     const donorListBefore = await req(ctx.baseUrl, 'GET', '/v1/donor/needs');
     assert.equal(donorListBefore.status, 200);

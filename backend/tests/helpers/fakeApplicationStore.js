@@ -79,7 +79,7 @@ function createFakeApplicationStore() {
            bio: r.public_bio || r.bio || null }));
     },
     async listCharityBiosForAccount(account) {
-      return [...rows.values()].filter((r) => r.kind === 'charity' && r.xrpl_account === account)
+      return [...rows.values()].filter((r) => r.kind === 'charity' && (r.xrpl_account === account || r.wallet_proof_account === account))
         .map((r) => r.public_bio || r.bio || null);
     },
     async getPublicCharity(id) {

@@ -74,6 +74,12 @@ const NEED_FIELDS = Object.freeze([
   // Optional logistics-based shipping tier (shippingTiers.js). Omitted on create -> domestic_express;
   // omitted on edit -> the need keeps its current tier (see resolveNeedShippingTier).
   'shippingTier',
+  'tradeCategory',
+  'postalCode',
+]);
+const NEED_TRADE_CATEGORIES = Object.freeze([
+  'electrical', 'plumbing', 'hvac', 'roofing_structural', 'general_contracting',
+  'medical_supplies', 'logistics_freight', 'emergency_equipment', 'civil_infrastructure', 'specialized_services',
 ]);
 
 const CURRENCIES = Object.freeze({
@@ -370,6 +376,15 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
   const item = text(input.item, 'item', 120);
   const description = text(input.description, 'description', 1000);
 
+  if (input.tradeCategory !== undefined && !NEED_TRADE_CATEGORIES.includes(input.tradeCategory)) {
+    fail('invalid_trade_category', 'tradeCategory');
+  }
+  let postalCode = null;
+  if (input.postalCode !== undefined && input.postalCode !== null && input.postalCode !== '') {
+    postalCode = text(input.postalCode, 'postalCode', 12);
+    if (!/^[A-Za-z0-9][A-Za-z0-9 -]*$/.test(postalCode)) fail('invalid_field', 'postalCode');
+  }
+
   const rawVendorName = input.vendorName === undefined || input.vendorName === null ? '' : (typeof input.vendorName === 'string' ? input.vendorName.trim() : input.vendorName);
   const rawVendorAddress = input.vendorAddress === undefined || input.vendorAddress === null ? '' : (typeof input.vendorAddress === 'string' ? input.vendorAddress.trim() : input.vendorAddress);
   const hasVendorName = rawVendorName !== '';
@@ -434,6 +449,8 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
     cancelAfterDays,
     // Present only when the charity sent shippingTier; the API resolves and snapshots it.
     ...(input.shippingTier === undefined ? {} : { shippingTier: shippingTierFromInput(input.shippingTier) }),
+    ...(input.tradeCategory === undefined ? {} : { tradeCategory: input.tradeCategory }),
+    ...(input.postalCode === undefined ? {} : { postalCode }),
   };
 }
 
@@ -528,6 +545,8 @@ function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {})
     claimedAt: record.claimedAt || null,
     claimedByPro: Boolean(record.claimedByMemberId),
     description: record.description,
+    ...(record.tradeCategory ? { tradeCategory: record.tradeCategory } : {}),
+    ...(record.postalCode ? { postalCode: record.postalCode } : {}),
     listingExpiresAt: record.listingExpiresAt,
     cancelAfterDays: record.cancelAfterDays,
     ...shippingView(record),
@@ -553,6 +572,7 @@ function portalCurrencies() {
 
 module.exports = {
   CharityPortalError,
+  NEED_TRADE_CATEGORIES,
   CHARITY_STATUS_COPY,
   CURRENCIES,
   MAX_CANCEL_AFTER_DAYS,

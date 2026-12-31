@@ -25,6 +25,8 @@ const ALLOW: readonly (readonly [string, RegExp])[] = [
   ['POST', new RegExp('^/v1/veripro/members/' + U + '/verify-email$', 'i')],
   ['GET', /^\/v1\/veripro\/jobs$/],
   ['GET', /^\/v1\/veripro\/earnings$/],
+  ['GET', /^\/v1\/veripro\/confidentiality$/],
+  ['POST', /^\/v1\/veripro\/confidentiality$/],
   ['POST', /^\/v1\/veripro\/jobs$/],
   ['GET', new RegExp('^/v1/veripro/jobs/' + U + '$', 'i')],
   ['POST', new RegExp('^/v1/veripro/jobs/' + U + '/accept$', 'i')],
@@ -91,6 +93,24 @@ export interface VeriProEarningsPage {
   undatedReleased?: number;
 }
 
+export interface ConfidentialityDocument {
+  version: string;
+  text: string;
+  textSha256: string;
+  effectiveDate?: string;
+}
+export interface ConfidentialityResponse {
+  accepted: boolean;
+  current: ConfidentialityDocument;
+  acceptance: (ConfidentialityDocument & { acceptedAt: string; platform: string }) | null;
+}
+export interface ConfidentialityAcceptance {
+  agreed: true;
+  version: string;
+  textSha256: string;
+  platform: 'web' | 'android' | 'ios' | 'mobile';
+}
+
 export interface ClientOptions {
   config: RuntimeConfig;
   fetchImpl?: FetchLike;
@@ -114,7 +134,7 @@ export function createVeriProClient(opts: ClientOptions) {
       const t = opts.getSessionToken();
       if (!t || !SESSION.test(t)) throw new ApiError(401, 'unauthorized');
       headers.authorization = 'Bearer ' + t;
-    } else if (method === 'GET' && (path === '/v1/veripro/jobs' || new RegExp('^/v1/veripro/jobs/' + U + '$', 'i').test(path))) {
+    } else if (method === 'GET' && (path === '/v1/veripro/jobs' || new RegExp('^/v1/veripro/jobs/' + U + '(?:/escrow)?$', 'i').test(path))) {
       // The claiming professional sees the protected charity; other readers get the public view.
       const t = opts.getSessionToken();
       if (t && SESSION.test(t)) headers.authorization = 'Bearer ' + t;
@@ -173,6 +193,8 @@ export function createVeriProClient(opts: ClientOptions) {
     releaseClaim: async (needId: string) => (await call<{ released: true }>('POST', '/v1/veripro/jobs/' + needId + '/release-claim', {}, undefined, true)).json,
     getJob: async (needId: string) => (await call<{ job: VeriProJob }>('GET', '/v1/veripro/jobs/' + needId)).json,
     createJob: async (body: JobBody) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs', body, undefined, true)).json,
+    confidentiality: async () => (await call<ConfidentialityResponse>('GET', '/v1/veripro/confidentiality', undefined, undefined, true)).json,
+    acceptConfidentiality: async (body: ConfidentialityAcceptance) => (await call<{ accepted: boolean }>('POST', '/v1/veripro/confidentiality', body, undefined, true)).json,
     acceptJob: async (needId: string) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs/' + needId + '/accept', {}, undefined, true)).json,
     withdrawJob: async (needId: string) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs/' + needId + '/withdraw', {}, undefined, true)).json,
     earnings: async (q: { year: number; cursor?: string | null; limit?: number }): Promise<VeriProEarningsPage> => {

@@ -37,7 +37,7 @@ const MAX_ACTIVE_CLAIMS = 25;
 
 const NEED_COLUMNS = `id, application_id, status, item, quantity, unit_price_drops::text AS unit_price_drops,
   total_drops::text AS total_drops, amount_usd_cents::text AS amount_usd_cents, currency, vendor_name, vendor_address, vendor_destination_tag,
-  claimed_by_member_id, claimed_at,
+  claimed_by_member_id, claimed_at, trade_category, postal_code,
   destination_tag, destination_tag_source, destination_tag_assigned_at, description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at, published_at,
   shipping_tier, shipping_cutoff_seconds`;
 
@@ -71,6 +71,8 @@ function needFromRow(row) {
     vendorAddress: row.vendor_address || null,
     vendorDestinationTag: row.vendor_destination_tag == null ? null : Number(row.vendor_destination_tag),
     claimedByMemberId: row.claimed_by_member_id || null,
+    ...(row.trade_category ? { tradeCategory: row.trade_category } : {}),
+    ...(row.postal_code ? { postalCode: row.postal_code } : {}),
     claimedAt: iso(row.claimed_at),
     destinationTag: Number(row.destination_tag),
     destinationTagSource: row.destination_tag_source,
@@ -111,7 +113,7 @@ function xamanRequestFromRow(row) {
 // The destination tag is never editable: it is the need's stable identity on the ledger.
 const EDITABLE = ['item', 'quantity', 'unitPriceDrops', 'totalDrops', 'amountUsdCents', 'currency', 'vendorName',
   'vendorAddress', 'description', 'listingExpiresAt', 'cancelAfterDays',
-  'shippingTier', 'shippingCutoffSeconds'];
+  'shippingTier', 'shippingCutoffSeconds', 'tradeCategory', 'postalCode'];
 
 // The payee never changes while a gift request or escrow exists, and an assigned payee
 // never changes. Native VeriPro jobs are the one exception: their first value is the
@@ -203,7 +205,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         .filter((n) => n.vendorAddress === vendorAddress && String(n.totalDrops) === String(totalDrops) && n.status !== 'draft')
         .slice(0, 50).map(clone);
     },
-    async claimNeed(id, { vendorName, vendorAddress, claimedByMemberId = null }, actor, nowMs = now()) {
+    async claimNeed(id, { vendorName, vendorAddress, claimedByMemberId = null, tradeCategory = null }, actor, nowMs = now()) {
       const { account, method } = actorOf(actor);
       const existing = needs.get(id);
       if (!existing) return null;
@@ -213,6 +215,9 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       if (existing.status !== 'open') return { conflict: 'need_not_open', status: existing.status };
       if (Date.parse(existing.listingExpiresAt) <= nowMs) return { conflict: 'need_expired', status: 'expired' };
       if (memoryFunding(id)) return { conflict: 'need_reserved', status: existing.status };
+      if (tradeCategory && (existing.tradeCategory || 'general_contracting') !== tradeCategory) {
+        return { conflict: 'job_profile_mismatch' };
+      }
       if (claimedByMemberId) {
         let active = 0;
         for (const n of needs.values()) {
@@ -578,15 +583,15 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
              currency, vendor_name, vendor_address, description,
              listing_expires_at, cancel_after_days, created_at, updated_at, status, published_at,
              destination_tag, destination_tag_source, destination_tag_assigned_at, amount_usd_cents,
-             shipping_tier, shipping_cutoff_seconds)
+             shipping_tier, shipping_cutoff_seconds, trade_category, postal_code)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14,
-             CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13, $16, $17, $18)
+             CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13, $16, $17, $18, $19, $20)
            RETURNING ${NEED_COLUMNS}`,
           [record.id, record.applicationId, record.item, record.quantity, record.unitPriceDrops,
             record.totalDrops, record.currency, record.vendorName || null, record.vendorAddress || null,
             record.description, record.listingExpiresAt,
             record.cancelAfterDays, at, draft ? 'draft' : 'open', destinationTag, record.amountUsdCents ?? null,
-            record.shippingTier ?? null, record.shippingCutoffSeconds ?? null]
+            record.shippingTier ?? null, record.shippingCutoffSeconds ?? null, record.tradeCategory ?? null, record.postalCode || null]
         );
         await client.query(
           `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
@@ -641,7 +646,9 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
              vendor_name = CASE WHEN NOT $18::boolean THEN vendor_name ELSE $8::text END,
              vendor_address = CASE WHEN NOT $18::boolean THEN vendor_address ELSE $9::text END,
              description = $10, listing_expires_at = $11, cancel_after_days = $12, updated_at = $13, amount_usd_cents = $14,
-             shipping_tier = $15, shipping_cutoff_seconds = $16
+             shipping_tier = $15, shipping_cutoff_seconds = $16,
+             trade_category = CASE WHEN $21::boolean THEN $22::text ELSE trade_category END,
+             postal_code = CASE WHEN $23::boolean THEN $24::text ELSE postal_code END
            WHERE id = $1 AND application_id = $2
              AND (
                NOT $18::boolean
@@ -657,7 +664,9 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
             fields.currency, nextName, nextAddress,
             fields.description, fields.listingExpiresAt, fields.cancelAfterDays, at, fields.amountUsdCents ?? null,
             fields.shippingTier ?? null, fields.shippingCutoffSeconds ?? null,
-            native, changing, current.vendorAddress, current.vendorName]
+            native, changing, current.vendorAddress, current.vendorName,
+            !bindVeriProMember && fields.tradeCategory !== undefined, fields.tradeCategory ?? null,
+            !bindVeriProMember && fields.postalCode !== undefined, fields.postalCode || null]
         );
         if (!rows[0]) return conflict;
         await client.query(
@@ -668,7 +677,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         return needFromRow(rows[0]);
       });
     },
-    async claimNeed(id, { vendorName, vendorAddress, claimedByMemberId = null }, actor, nowMs = Date.now()) {
+    async claimNeed(id, { vendorName, vendorAddress, claimedByMemberId = null, tradeCategory = null }, actor, nowMs = Date.now()) {
       const { account, method } = actorOf(actor);
       return inTransaction(async (client) => {
         const at = iso(nowMs);
@@ -676,11 +685,14 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
           await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + claimedByMemberId]);
         }
         const locked = await client.query(
-          `SELECT status, vendor_address, listing_expires_at, ${FUNDED_SQL('charity_needs')} AS has_funding
+          `SELECT status, vendor_address, listing_expires_at, trade_category, ${FUNDED_SQL('charity_needs')} AS has_funding
              FROM charity_needs WHERE id = $1 FOR UPDATE`, [id]);
         const before = locked.rows[0];
         if (before && !before.vendor_address && before.status === 'open' && new Date(before.listing_expires_at).getTime() > nowMs) {
           if (before.has_funding) return { conflict: 'need_reserved', status: before.status };
+          if (tradeCategory && (before.trade_category || 'general_contracting') !== tradeCategory) {
+            return { conflict: 'job_profile_mismatch' };
+          }
           if (claimedByMemberId) {
             const active = await client.query(ACTIVE_CLAIMS_SQL, [claimedByMemberId]);
             if (active.rows[0].count >= MAX_ACTIVE_CLAIMS) return { conflict: 'claim_limit_reached' };

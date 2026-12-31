@@ -136,6 +136,17 @@ textarea{min-height:74px;resize:vertical}
 .foot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted)}
 .foot nav{display:flex;flex-wrap:wrap;gap:12px}
 
+.confidentiality{width:100%;max-width:720px;padding:12px 4px 24px;font-size:16px;line-height:1.65;color:var(--ink)}
+.confidentiality h2{font-size:30px;line-height:1.18;margin-bottom:20px;outline:none}
+.confidentiality p{margin:0 0 16px}
+.confidentiality ul{margin:0 0 18px;padding-left:22px}
+.confidentiality li{margin:0 0 10px}
+.confidentiality .agreement-footer{color:var(--soft);font-size:13px;margin-top:18px}
+.confidentiality .btns{margin-top:24px}
+.confidentiality .btn{min-height:46px;padding:10px 22px;font-size:15px}
+.jobmeta .plainmeta{font-size:13.5px;color:var(--soft)}
+.preview-amount{font-size:16px;font-weight:600;color:var(--champ);white-space:nowrap}
+.agreement-profile{padding:16px 4px 4px;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
 @media (max-width:900px){
   .shell{grid-template-columns:1fr}
   .side{display:none}
@@ -319,6 +330,7 @@ textarea{min-height:74px;resize:vertical}
             </select>
           </div>
           <div class="fld"><label for="jobJurisdiction">Jurisdiction</label><input id="jobJurisdiction" required maxlength="120" placeholder="e.g. Cook County, IL"></div>
+          <div class="fld"><label for="jobPostalCode">ZIP code</label><input id="jobPostalCode" maxlength="12" autocomplete="postal-code"></div>
           <div class="fld"><label for="jobShippingTier">Shipping / dispatch tier</label>
             <select id="jobShippingTier">
               <option value="crew_dispatch">Crew dispatch (on-site service)</option>
@@ -366,6 +378,10 @@ textarea{min-height:74px;resize:vertical}
           </div>
         </div>
         <div class="msg" id="vpXamanMsg" aria-live="polite">Not signed in.</div>
+      </div>
+
+      <div class="agreement-profile" id="confidentialityProfile" hidden>
+        <button class="btn" type="button" id="readConfidentiality">Keep protected charities safe</button>
       </div>
 
       <div class="card" style="margin-top:12px">
@@ -470,6 +486,17 @@ textarea{min-height:74px;resize:vertical}
       </div>
     </section>
 
+    <section id="tab-confidentiality" class="confidentiality" aria-labelledby="confidentialityTitle" hidden>
+      <h2 id="confidentialityTitle" tabindex="-1"></h2>
+      <div id="confidentialityBody"></div>
+      <p class="agreement-footer" id="confidentialityFooter"></p>
+      <div class="msg" id="confidentialityMsg" aria-live="polite"></div>
+      <div class="btns">
+        <button class="btn gold" type="button" id="confidentialityAgree">I agree</button>
+        <button class="btn" type="button" id="confidentialityDecline">Not now</button>
+      </div>
+    </section>
+
     <footer class="foot">
       <div>VeriPro Job Connector · XRPL Testnet only · 0% platform fee · Zero custody</div>
       <nav aria-label="Footer">
@@ -486,7 +513,7 @@ textarea{min-height:74px;resize:vertical}
 (function () {
   'use strict';
   var API = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') ? '' : 'https://api.verichar.net';
-  var TABS = ['overview', 'jobs', 'post', 'earnings', 'auth', 'proof'];
+  var TABS = ['overview', 'jobs', 'post', 'earnings', 'auth', 'proof', 'confidentiality'];
   var state = { gateOpen: false, sessionToken: '', member: null, xaman: null, xamanSocket: null, dropPhoto: null, dropGps: null, dropConsentAt: null };
 
   function $(id) { return document.getElementById(id); }
@@ -499,6 +526,12 @@ textarea{min-height:74px;resize:vertical}
 
   function showTab(name) {
     if (TABS.indexOf(name) < 0) name = 'overview';
+    if (name !== 'confidentiality' && pendingAgreement) {
+      var cancelled = pendingAgreement;
+      pendingAgreement = null;
+      cancelled.resolve(false);
+    }
+    if ($('confidentialityProfile')) $('confidentialityProfile').hidden = !state.sessionToken;
     TABS.forEach(function (t) {
       var on = t === name;
       var panel = $('tab-' + t);
@@ -590,6 +623,271 @@ textarea{min-height:74px;resize:vertical}
     return btn;
   }
 
+  var TRADE_LABELS = {
+    electrical: 'Electrical',
+    plumbing: 'Plumbing',
+    hvac: 'HVAC',
+    roofing_structural: 'Roofing & Structural',
+    general_contracting: 'General Contracting',
+    medical_supplies: 'Medical Supplies',
+    logistics_freight: 'Logistics & Freight',
+    emergency_equipment: 'Emergency Equipment',
+    civil_infrastructure: 'Civil Infrastructure',
+    specialized_services: 'Specialized Services'
+  };
+
+  var AGREEMENT = "Keep protected charities safe\n\nSome charities on VeriChar protect people whose safety depends on staying hidden. When you accept a protected need, you'll see who the charity is and where to deliver.\n\nBy tapping I agree, you promise:\n• I will never share a protected charity's name, location, or address, or anything I learn about the people it serves. That covers posts, photos, reviews, maps, check-ins, and conversations.\n• I will use these details only to fulfill the need I accepted.\n• This promise never expires, even after I stop using VeriPro.\n\nIf you break this promise, VeriChar may remove you from VeriPro and revoke your verification.\n\nNothing here stops you from reporting a crime, or from answering a court order or law enforcement when the law requires it.\n\nConfidentiality acknowledgment v1 · December 31, 2026";
+  var AGREEMENT_VERSION = '1';
+  var pendingAgreement = null;
+
+  function agreementParts(text) {
+    var parts = String(text).split('\n\n');
+    return { title: parts[0] || '', footer: parts[parts.length - 1] || '', body: parts.slice(1, -1) };
+  }
+
+  function renderAgreement(text) {
+    var parts = agreementParts(text);
+    $('confidentialityTitle').textContent = parts.title;
+    var body = $('confidentialityBody');
+    body.innerHTML = '';
+    parts.body.forEach(function (part) {
+      var lines = part.split('\n');
+      var paragraph = null;
+      var list = null;
+      lines.forEach(function (line) {
+        if (line.indexOf('• ') === 0) {
+          if (!list) { list = document.createElement('ul'); body.appendChild(list); }
+          var li = document.createElement('li');
+          li.textContent = line.slice(2);
+          list.appendChild(li);
+        } else {
+          paragraph = document.createElement('p');
+          paragraph.textContent = line;
+          body.appendChild(paragraph);
+        }
+      });
+    });
+    $('confidentialityFooter').textContent = parts.footer;
+  }
+
+  function agreementDelay(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  async function agreementRequest(method, body, active) {
+    var last = null;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (active && !active()) return last || { ok: false, status: 0, data: null };
+      var timeout;
+      try {
+        last = await Promise.race([
+          api(method, '/confidentiality', body),
+          new Promise(function (resolve) {
+            timeout = setTimeout(function () { resolve({ ok: false, status: 0, data: null }); }, 15000);
+          })
+        ]);
+      } catch (e) {
+        last = { ok: false, status: 0, data: null };
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+      if (last.ok || !(last.status === 0 || last.status === 408 || last.status === 429 || last.status >= 500)) return last;
+      if (attempt < 2) await agreementDelay(400 * (attempt + 1));
+    }
+    return last;
+  }
+
+  function askConfidentiality(readOnly) {
+    if (pendingAgreement) return pendingAgreement.promise;
+    var token = state.sessionToken;
+    var pending = { current: null, saving: false, readOnly: Boolean(readOnly) };
+    pending.promise = new Promise(function (resolve) { pending.resolve = resolve; });
+    pendingAgreement = pending;
+    var active = function () { return pendingAgreement === pending && state.sessionToken === token; };
+    pending.active = active;
+
+    renderAgreement(AGREEMENT);
+    setMsg('confidentialityMsg', '', '');
+    $('confidentialityAgree').hidden = pending.readOnly;
+    $('confidentialityAgree').disabled = true;
+    $('confidentialityDecline').disabled = false;
+    $('confidentialityDecline').textContent = pending.readOnly ? 'Close' : 'Not now';
+    showTab('confidentiality');
+    if ($('confidentialityTitle').focus) $('confidentialityTitle').focus();
+    if (window.scrollTo) window.scrollTo(0, 0);
+
+    pending.recoverLater = function () {
+      if (pending.timer) clearTimeout(pending.timer);
+      pending.timer = setTimeout(function () {
+        pending.timer = null;
+        if (pendingAgreement !== pending || !pending.recover) return;
+        if (!pending.active()) { finishAgreement(false, true); return; }
+        if (pending.recover === 'save') void saveConfidentiality();
+        else void pending.load();
+      }, 5000);
+    };
+    pending.load = async function () {
+      $('confidentialityAgree').disabled = true;
+      var r = await agreementRequest('GET', undefined, active);
+      if (!active()) {
+        if (pendingAgreement === pending) finishAgreement(false, true);
+        return;
+      }
+      if (!r.ok) {
+        if (r.status === 401 || r.status === 403) {
+          state.sessionToken = '';
+          $('jobList').innerHTML = '';
+          finishAgreement(false, false);
+          setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+          showTab('auth');
+          return;
+        }
+        setMsg('confidentialityMsg', 'Could not reach the VeriPro API.', 'err');
+        pending.recover = true;
+        pending.recoverLater();
+        return;
+      }
+      pending.recover = false;
+      setMsg('confidentialityMsg', '', '');
+      var data = r.data || {};
+      if (!data.current || !data.current.version || !data.current.textSha256 || typeof data.current.text !== 'string') {
+        setMsg('confidentialityMsg', 'Could not reach the VeriPro API.', 'err');
+        pending.recover = true;
+        pending.recoverLater();
+        return;
+      }
+      pending.current = data.current;
+      if (pending.readOnly) {
+        renderAgreement(data.acceptance ? data.acceptance.text : localAgreementText(data.current));
+      } else if (data.accepted) {
+        finishAgreement(true, true);
+      } else {
+        renderAgreement(localAgreementText(data.current));
+        $('confidentialityAgree').disabled = false;
+      }
+    };
+    void pending.load();
+    return pending.promise;
+  }
+
+  function localAgreementText(current) {
+    return current.version === AGREEMENT_VERSION && current.text === AGREEMENT ? AGREEMENT : current.text;
+  }
+
+  function finishAgreement(agreed, navigate) {
+    var pending = pendingAgreement;
+    if (!pending) return;
+    pendingAgreement = null;
+    if (navigate) showTab(pending.readOnly ? 'auth' : 'jobs');
+    pending.resolve(Boolean(agreed));
+  }
+
+  $('readConfidentiality').addEventListener('click', function () {
+    if (!state.sessionToken) { showTab('auth'); return; }
+    void askConfidentiality(true);
+  });
+
+  $('confidentialityDecline').addEventListener('click', function () {
+    finishAgreement(false, true);
+  });
+
+  async function saveConfidentiality() {
+    var pending = pendingAgreement;
+    if (!pending || pending.readOnly || pending.saving) return;
+    if (!pending.current) { await pending.load(); return; }
+    pending.saving = true;
+    $('confidentialityAgree').disabled = true;
+    try {
+      var r = await agreementRequest('POST', {
+        agreed: true,
+        version: pending.current.version,
+        textSha256: pending.current.textSha256,
+        platform: 'web'
+      }, pending.active);
+      if (pendingAgreement !== pending) return;
+      if (!pending.active()) { finishAgreement(false, true); return; }
+      if (r.ok && r.data && r.data.accepted) {
+        pending.recover = false;
+        finishAgreement(true, true);
+        return;
+      }
+      if (r.status === 409) {
+        // Show the updated agreement and wait for a new explicit agreement.
+        pending.current = null;
+        await pending.load();
+        return;
+      }
+      if (r.status === 401 || r.status === 403) {
+        state.sessionToken = '';
+        $('jobList').innerHTML = '';
+        finishAgreement(false, false);
+        setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+        showTab('auth');
+        return;
+      }
+      pending.recover = 'save';
+      pending.recoverLater();
+      setMsg('confidentialityMsg', 'Could not reach the VeriPro API.', 'err');
+    } finally {
+      pending.saving = false;
+      if (pendingAgreement === pending && pending.current) $('confidentialityAgree').disabled = false;
+    }
+  }
+  $('confidentialityAgree').addEventListener('click', saveConfidentiality);
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', function () {
+      var pending = pendingAgreement;
+      if (!pending || !pending.recover) return;
+      if (pending.recover === 'save') void saveConfidentiality();
+      else void pending.load();
+    });
+  }
+
+  async function acceptWithConfidentiality(path, body) {
+    var token = state.sessionToken;
+    var r = await api('POST', path, body);
+    for (var attempt = 0; attempt < 2 && requiresConfidentiality(r); attempt++) {
+      if (token !== state.sessionToken) return null;
+      // A mixed batch may already have accepted other jobs if the agreement changed mid-request.
+      var requestBody = body;
+      var requestPath = path;
+      if (r.data && Array.isArray(r.data.accepted) && r.data.accepted.length) {
+        var remaining = (r.data.failed || []).filter(function (f) { return f.error === 'confidentiality_required'; })
+          .map(function (f) { return f.needId; });
+        var agreedPartial = await askConfidentiality(false);
+        if (!agreedPartial || token !== state.sessionToken) {
+          void loadJobs();
+          return r;
+        }
+        var next = await api('POST', '/jobs/accept-batch', { needIds: remaining });
+        var nextAccepted = next.data && Array.isArray(next.data.accepted) ? next.data.accepted : [];
+        var nextFailed = next.data && Array.isArray(next.data.failed) ? next.data.failed :
+          remaining.map(function (id) { return { needId: id, error: (next.data && next.data.error) || 'veripro_unavailable' }; });
+        r = {
+          ok: true,
+          status: 200,
+          data: {
+            accepted: r.data.accepted.concat(nextAccepted),
+            failed: (r.data.failed || []).filter(function (f) { return f.error !== 'confidentiality_required'; }).concat(nextFailed)
+          }
+        };
+        continue;
+      }
+      var agreed = await askConfidentiality(false);
+      if (!agreed) return null;
+      if (token !== state.sessionToken) return null;
+      r = await api('POST', requestPath, requestBody);
+    }
+    return r;
+  }
+
+  function requiresConfidentiality(r) {
+    if (!r || !r.data) return false;
+    return r.data.error === 'confidentiality_required'
+      || (Array.isArray(r.data.failed) && r.data.failed.some(function (f) { return f.error === 'confidentiality_required'; }));
+  }
+
   var jobsLoadId = 0;
   var releaseRecoveryTimer = null;
   var releaseRecovery = false;
@@ -676,28 +974,41 @@ textarea{min-height:74px;resize:vertical}
         row.className = 'jobrow';
         var left = document.createElement('div');
         var title = document.createElement('h3');
-        title.textContent = j.jobTitle;
-        var scope = document.createElement('p');
-        scope.style.fontSize = '13.5px';
-        scope.style.color = 'var(--soft)';
-        scope.style.marginTop = '4px';
-        scope.textContent = j.scopeSummary;
+        title.textContent = j.item != null ? (String(j.quantity) + ' × ' + String(j.item)) : j.jobTitle;
         var meta = document.createElement('div');
         meta.className = 'jobmeta';
-        [
-          j.tradeCategory,
-          j.jurisdiction,
-          'Wing: ' + j.sourceWing,
-          'Status: ' + j.status,
-          j.acceptedPro ? ('Pro: ' + j.acceptedPro.organizationName) : 'Awaiting verified pro',
-        ].forEach(function (t) {
-          var s = document.createElement('span');
-          s.className = 'chip';
-          s.textContent = t;
-          meta.appendChild(s);
-        });
         left.appendChild(title);
-        left.appendChild(scope);
+        if (j.preview || j.status === 'open' && !(j.posterMemberId && state.member && String(j.posterMemberId) === String(state.member.id))) {
+          var tradeLabel = TRADE_LABELS[j.tradeCategory] || j.tradeCategory;
+          [tradeLabel, j.postalCode ? ('ZIP code: ' + j.postalCode) : ''].filter(Boolean).forEach(function (t) {
+            var s = document.createElement('span');
+            s.className = 'plainmeta';
+            s.textContent = t;
+            meta.appendChild(s);
+          });
+          meta.style.gap = '14px';
+        } else {
+          var scope = document.createElement('p');
+          scope.style.fontSize = '13.5px';
+          scope.style.color = 'var(--soft)';
+          scope.style.marginTop = '4px';
+          scope.textContent = j.scopeSummary;
+          left.appendChild(scope);
+          [
+            j.posterOrganization,
+            j.tradeCategory,
+            j.jurisdiction,
+            j.postalCode && String(j.jurisdiction || '').indexOf(j.postalCode) < 0 ? ('ZIP code: ' + j.postalCode) : '',
+            'Wing: ' + j.sourceWing,
+            'Status: ' + j.status,
+            j.acceptedPro ? ('Pro: ' + j.acceptedPro.organizationName) : 'Awaiting verified pro',
+          ].filter(Boolean).forEach(function (t) {
+            var s = document.createElement('span');
+            s.className = 'chip';
+            s.textContent = t;
+            meta.appendChild(s);
+          });
+        }
         left.appendChild(meta);
 
         var right = document.createElement('div');
@@ -705,7 +1016,29 @@ textarea{min-height:74px;resize:vertical}
         right.style.flexDirection = 'column';
         right.style.gap = '8px';
         right.style.alignItems = 'flex-end';
-        right.appendChild(makeUsdPill(j.amountUsd, j.totalXrp));
+        if (j.preview || j.status === 'open' && !(j.posterMemberId && state.member && String(j.posterMemberId) === String(state.member.id))) {
+          var payout = document.createElement('span');
+          payout.className = 'preview-amount';
+          payout.textContent = j.amountUsd != null ? formatUsd(j.amountUsd) : (j.totalXrp ? j.totalXrp + ' XRP' : '');
+          right.appendChild(payout);
+        } else {
+          right.appendChild(makeUsdPill(j.amountUsd, j.totalXrp));
+        }
+
+        if (j.confidentialityRequired) {
+          var renew = document.createElement('button');
+          renew.type = 'button';
+          renew.className = 'btn gold';
+          renew.textContent = 'Keep protected charities safe';
+          renew.addEventListener('click', async function () {
+            if (renew.disabled) return;
+            renew.disabled = true;
+            try {
+              if (await askConfidentiality(false)) await loadJobs();
+            } finally { renew.disabled = false; }
+          });
+          right.appendChild(renew);
+        }
 
         if (j.status === 'open') {
           var pickWrap = document.createElement('label');
@@ -735,7 +1068,8 @@ textarea{min-height:74px;resize:vertical}
             }
             accBtn.disabled = true;
             try {
-              var ar = await api('POST', '/jobs/' + encodeURIComponent(j.needId) + '/accept', {});
+              var ar = await acceptWithConfidentiality('/jobs/' + encodeURIComponent(j.needId) + '/accept', {});
+              if (!ar) return;
               if (!ar.ok) {
                 handleAcceptFailure(ar);
                 return;
@@ -848,7 +1182,8 @@ textarea{min-height:74px;resize:vertical}
       var btn = $('acceptSelected');
       btn.disabled = true;
       try {
-        var r = await api('POST', '/jobs/accept-batch', { needIds: ids });
+        var r = await acceptWithConfidentiality('/jobs/accept-batch', { needIds: ids });
+        if (!r) return;
         if (r.status === 401 || (r.data && (r.data.error === 'session_expired' || r.data.error === 'unauthorized'))) {
           state.sessionToken = '';
           setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
@@ -889,6 +1224,7 @@ textarea{min-height:74px;resize:vertical}
       sourceWing: $('jobWing').value,
       jobTitle: $('jobTitle').value.trim(),
       jurisdiction: $('jobJurisdiction').value.trim(),
+      ...($('jobPostalCode').value.trim() ? { postalCode: $('jobPostalCode').value.trim() } : {}),
       scopeSummary: $('jobScope').value.trim(),
       amountUsd: Number($('jobUsd').value),
       unitPriceXrp: $('jobXrp').value.trim(),
@@ -959,6 +1295,10 @@ textarea{min-height:74px;resize:vertical}
   function showXamanSession(requestId, data) {
     state.sessionToken = data.session.token;
     state.member = data.member;
+    $('confidentialityProfile').hidden = false;
+    $('jobList').innerHTML = '';
+    updateBatchBtn();
+    if ($('tab-jobs') && !$('tab-jobs').hidden && state.gateOpen) void loadJobs();
     xamanCompleted = { requestId: requestId, data: { session: data.session, member: data.member } };
     $('vpXamanStart').hidden = true;
     $('vpXamanOut').hidden = false;
@@ -1091,6 +1431,10 @@ textarea{min-height:74px;resize:vertical}
     if (state.sessionToken) { try { await api('POST', '/auth/logout', {}); } catch (e) { /* ignore */ } }
     state.sessionToken = '';
     state.member = null;
+    $('confidentialityProfile').hidden = true;
+    $('jobList').innerHTML = '';
+    updateBatchBtn();
+    if ($('tab-jobs') && !$('tab-jobs').hidden && state.gateOpen) void loadJobs();
     $('vpXamanStart').hidden = false;
     $('vpXamanOut').hidden = true;
     $('sideSessionInfo').textContent = 'Not signed in';

@@ -985,6 +985,19 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     <label class="f">Invoice total in US dollars (optional)<input name="amountUsd" inputmode="decimal" autocomplete="off" placeholder="250.00"></label>
     <p class="note">The dollar total on the vendor's invoice. Your rows and donors see this amount, with the XRP total on hover. Donors lock the XRP total above; VeriChar never converts between the two or sets a rate.</p>
     <p class="note" id="rlusdNote">RLUSD is unavailable: escrowing a trust line token requires the issuer to enable Allow Trust Line Locking, and the RLUSD issuer has not.</p>
+    <label class="f">Trade<select name="tradeCategory">
+      <option value="electrical">Electrical</option>
+      <option value="plumbing">Plumbing</option>
+      <option value="hvac">HVAC</option>
+      <option value="roofing_structural">Roofing &amp; Structural</option>
+      <option value="general_contracting" selected>General Contracting</option>
+      <option value="medical_supplies">Medical Supplies</option>
+      <option value="logistics_freight">Logistics &amp; Freight</option>
+      <option value="emergency_equipment">Emergency Equipment</option>
+      <option value="civil_infrastructure">Civil Infrastructure</option>
+      <option value="specialized_services">Specialized Services</option>
+    </select></label>
+    <label class="f">ZIP code<input name="postalCode" maxlength="12" autocomplete="postal-code"></label>
     <label class="f">Description<textarea name="description" maxlength="1000" required placeholder="Who it helps and why, in your own words."></textarea></label>
    </div>
   </fieldset>
@@ -1978,6 +1991,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     editingStatus = status;
     const min = new Date(Date.now() + DAY), max = new Date(Date.now() + 364 * DAY);
     form.listingExpiresAt.min = dateInput(min); form.listingExpiresAt.max = dateInput(max);
+    const charityZip = charity && charity.bio
+      ? (charity.bio.areaOnly ? '' : charity.bio.postalCode || '')
+      : (charity && charity.postalCode) || '';
+    form.tradeCategory.value = need ? (need.tradeCategory || 'general_contracting') : 'general_contracting';
+    form.postalCode.value = need ? (need.postalCode || charityZip) : charityZip;
     if (need) {
       form.item.value = need.item; form.quantity.value = need.quantity; form.unitPriceXrp.value = need.unitPriceXrp; form.amountUsd.value = need.amountUsd || '';
       form.description.value = need.description;
@@ -2024,6 +2042,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const body = {
       item: form.item.value, quantity: Number(form.quantity.value), unitPriceXrp: form.unitPriceXrp.value.trim(), amountUsd: form.amountUsd.value.trim(), currency: form.currency.value,
       description: form.description.value,
+      ...(form.tradeCategory ? { tradeCategory: form.tradeCategory.value } : {}),
+      ...(form.postalCode ? { postalCode: form.postalCode.value.trim() } : {}),
       listingExpiresAt: dateValue ? new Date(dateValue + 'T23:59:59').toISOString() : '', cancelAfterDays: Number(form.cancelAfterDays.value),
     };
     if (body.amountUsd && !(/^\d{1,9}(\.\d{1,2})?$/.test(body.amountUsd) && Number(body.amountUsd) > 0)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_amount_usd);

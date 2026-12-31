@@ -154,7 +154,7 @@ function maskCharity(charity, bio) {
 
 function publicNeedView(view, protectedCharity) {
   if (!protectedCharity) return view;
-  const { charityId, ...rest } = view;
+  const { charityId, postalCode, ...rest } = view;
   return rest;
 }
 

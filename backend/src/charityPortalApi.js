@@ -32,7 +32,7 @@
 const { NETWORK } = require('./config');
 const { isTestnetSandboxEin, TESTNET_SANDBOX_NOTE } = require('./testnetSandboxEin');
 const { xamanReturnUrl } = require('./mobileReturn');
-const { CharityBioError, normalizeBio, publicBioView, isProtectedCharity, maskCharity, publicNeedView } = require('./charityBio');
+const { CharityBioError, normalizeBio, publicBioView, presentBio, isProtectedCharity, maskCharity, publicNeedView } = require('./charityBio');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const {
   CharityPortalError,
@@ -223,6 +223,7 @@ function createCharityPortalRoutes({
       xrplAccount: session.address,
       website: privateData.website || '',
       publicSummary: privateData.publicSummary || '',
+      postalCode: (presentBio(application.public_bio || application.bio || null) || { postalCode: '' }).postalCode || '',
       publicListingRequested: application.public_listing === true,
       publicDirectory: status === 'verified' && application.public_listing === true && !application.flagged_at,
       canListNeeds,
@@ -797,6 +798,11 @@ function createCharityPortalRoutes({
     } catch (error) {
       if (error instanceof CharityPortalError) return sendPortalError(response, error);
       throw error;
+    }
+    if (!needId) {
+      const bio = presentBio(ctx.application.public_bio || ctx.application.bio || null);
+      if (fields.tradeCategory === undefined) fields.tradeCategory = 'general_contracting';
+      if (fields.postalCode === undefined) fields.postalCode = bio && !bio.areaOnly && bio.postalCode ? bio.postalCode : null;
     }
     if (needId) {
       // Email sessions may edit drafts only; a public need changes only with a wallet session.

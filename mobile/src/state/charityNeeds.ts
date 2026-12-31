@@ -18,9 +18,13 @@ export interface CharityNeed {
   listingExpiresAt: string;
   cancelAfterDays: number;
   shippingTier?: string;
+  tradeCategory?: string;
+  postalCode?: string | null;
 }
 
 export interface NeedInput {
+  tradeCategory?: string;
+  postalCode?: string | null;
   item: string;
   quantity: number;
   unitPriceXrp: string;
@@ -35,6 +39,8 @@ export interface NeedInput {
 }
 
 export interface NeedForm {
+  tradeCategory?: string;
+  postalCode?: string;
   item: string;
   quantity: string;
   amountUsd: string;
@@ -68,6 +74,7 @@ export function formFromNeed(n: CharityNeed, nowMs = Date.now()): NeedForm {
     description: n.description,
     listingDays: String(Number.isFinite(remaining) && remaining >= 1 ? Math.min(remaining, 364) : 30),
     cancelAfterDays: String(n.cancelAfterDays), shippingTier: n.shippingTier ?? 'domestic_express',
+    tradeCategory: n.tradeCategory ?? 'general_contracting', postalCode: n.postalCode ?? '',
   };
 }
 
@@ -118,6 +125,8 @@ export function validateNeedForm(f: NeedForm, nowMs = Date.now(), existing?: Cha
     item, quantity, unitPriceXrp: f.unitPriceXrp.trim(), amountUsd: Number(usd).toFixed(2), currency: 'XRP',
     description, listingExpiresAt, cancelAfterDays: refund,
   };
+  if (f.tradeCategory !== undefined) body.tradeCategory = f.tradeCategory;
+  if (f.postalCode !== undefined && (!existing || f.postalCode !== (existing.postalCode ?? ''))) body.postalCode = f.postalCode.trim() || null;
   // An edit that keeps the same delivery option preserves the server's stored shipping snapshot.
   if (!existing || f.shippingTier !== (existing.shippingTier ?? 'domestic_express')) body.shippingTier = f.shippingTier;
   return { ok: true, body };

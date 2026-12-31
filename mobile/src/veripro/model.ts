@@ -171,6 +171,7 @@ export interface PostJobForm {
 }
 
 export interface JobBody {
+  postalCode?: string;
   posterMemberId: string;
   tradeCategory: string;
   jobTitle: string;
@@ -228,6 +229,10 @@ export function buildJobBody(f: PostJobForm, nowMs = Date.now()): { ok: true; bo
 
 export interface VeriProJob {
   needId: string;
+  item?: string;
+  postalCode?: string | null;
+  preview?: boolean;
+  confidentialityRequired?: boolean;
   posterMemberId: string;
   posterOrganization: string | null;
   acceptedProId: string | null;

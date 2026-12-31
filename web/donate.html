@@ -737,17 +737,47 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   async function loadNeeds() {
-    const r = await api('/v1/donor/needs');
-    if (!r.ok) { $('#needList').innerHTML = ''; return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status)); }
-    needs = r.body.needs || [];
-    const savedGift = store.get(PENDING_KEY);
-    if (savedGift && savedGift.lock) {
-      const n = needs.find((x) => x.id === savedGift.needId);
-      if (n && n.charity && n.charity.name) {
-        const refreshed = withCharityName(savedGift, n.charity.name);
-        if (JSON.stringify(refreshed) !== JSON.stringify(savedGift)) store.set(PENDING_KEY, refreshed);
+    const hiddenName = 'Protected charity (details after accept)';
+    const initial = store.get(PENDING_KEY);
+    const hasLock = (p) => Boolean(p && typeof p === 'object' && p.lock && Array.isArray(p.lock.parties));
+    const saveName = (p, name) => {
+      const refreshed = withCharityName(p, name);
+      if (JSON.stringify(refreshed) !== JSON.stringify(p)) store.set(PENDING_KEY, refreshed);
+      const area = $('#signArea');
+      if (!area || !area.savedGift || area.savedGift.giftId !== p.giftId) return;
+      const rendered = area.savedGift;
+      const next = withCharityName(rendered, name);
+      if (rendered.lock && next.lock) rendered.lock.parties = next.lock.parties;
+      if (typeof area.querySelectorAll === 'function') {
+        area.querySelectorAll('.lockbox ul.nums > li > b').forEach((el, i) => {
+          const party = next.lock && next.lock.parties && next.lock.parties[i];
+          if (party && (i === 1 || (typeof party.name === 'string' && party.name.startsWith('Charity: ')))) el.textContent = party.name;
+        });
       }
+    };
+    const sameGift = (a, b) => hasLock(a) && hasLock(b) && a.giftId === b.giftId && a.needId === b.needId;
+    if (hasLock(initial)) saveName(initial, hiddenName);
+    const r = await api('/v1/donor/needs');
+    const currentNeeds = r.ok && r.body && Array.isArray(r.body.needs) ? r.body.needs : [];
+    if (r.ok) needs = currentNeeds;
+    const savedGift = store.get(PENDING_KEY);
+    if (hasLock(savedGift)) {
+      let name = hiddenName;
+      const n = currentNeeds.find((x) => x.id === savedGift.needId);
+      try {
+        if (n && n.charity && typeof n.charity.name === 'string' && n.charity.name) {
+          name = n.charity.name;
+        } else if (typeof savedGift.needId === 'string' && savedGift.needId) {
+          const detail = await api('/v1/deliveries/needs/' + encodeURIComponent(savedGift.needId));
+          const body = detail && detail.ok && detail.body;
+          if (body && body.need && body.need.id === savedGift.needId && body.charity
+            && typeof body.charity.name === 'string' && body.charity.name) name = body.charity.name;
+        }
+      } catch (e) { /* The entry stays saved and the next load retries. */ }
+      const latest = store.get(PENDING_KEY);
+      if (sameGift(latest, savedGift)) saveName(latest, name);
     }
+    if (!r.ok) { $('#needList').innerHTML = ''; return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status)); }
     giving = r.body.giving || giving;
     applyNetwork(r.body.network);
     showMsg($('#needsMsg'), '', '');
@@ -869,6 +899,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   function renderSign(p) {
+    $('#signArea').savedGift = p;
     const held = `<p class="note">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {
       $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
@@ -1009,7 +1040,17 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (p.method === 'manual') {
       const h = ($('#txHash') && $('#txHash').value.trim()) || p.txHash || '';
       if (!HASH_RE.test(h)) return showMsg(el, 'err', h ? ERRORS.invalid_tx_hash : ERRORS.tx_hash_required);
-      p.txHash = h.toUpperCase(); store.set(PENDING_KEY, p);
+      p.txHash = h.toUpperCase();
+      const latestSaved = store.get(PENDING_KEY);
+      let toSave = p;
+      if (latestSaved && latestSaved.giftId === p.giftId && latestSaved.lock && Array.isArray(latestSaved.lock.parties)) {
+        const party = latestSaved.lock.parties[1];
+        if (party && typeof party.name === 'string') {
+          toSave = withCharityName(p, party.name.replace(/^Charity: /, ''));
+          p = toSave;
+        }
+      }
+      store.set(PENDING_KEY, toSave);
       body = { txHash: p.txHash };
     }
     finishingGift = true;

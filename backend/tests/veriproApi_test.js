@@ -345,7 +345,9 @@ describe('VeriPro member verification, Xaman sign-in, job posting, acceptance, a
       assert.equal(dupAccept.body.error, 'job_already_accepted');
 
       // Escrow summary endpoint reflects accepted pro & shared routes
-      const escRes = await req(srv.base, 'GET', '/v1/veripro/jobs/' + job.needId + '/escrow');
+      const anonymousEsc = await req(srv.base, 'GET', '/v1/veripro/jobs/' + job.needId + '/escrow');
+      assert.equal(anonymousEsc.status, 404);
+      const escRes = await req(srv.base, 'GET', '/v1/veripro/jobs/' + job.needId + '/escrow', { sessionToken: proToken });
       assert.equal(escRes.status, 200);
       assert.equal(escRes.body.escrowEligible, true);
       assert.equal(escRes.body.acceptedProId, pro.member.id);

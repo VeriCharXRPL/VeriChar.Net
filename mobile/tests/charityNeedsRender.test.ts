@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as needsState from '../src/state/charityNeeds.ts';
 import * as copy from '../src/ui/copy.ts';
+import * as veriproModel from '../src/veripro/model.ts';
 import type { CharityNeed } from '../src/state/charityNeeds.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -97,6 +98,7 @@ function mount(initial: CharityNeed[] = [], actualCopy = false) {
     '../../ui/money.ts': { toggleReveal: () => null },
     '../../ui/theme.ts': { theme: { font: {} } },
     '../../state/charityNeeds.ts': needsState,
+    '../../veripro/model.ts': veriproModel,
   };
   const module = { exports: {} as Any };
   const source = readFileSync(new URL('../src/screens/charity/CharityNeeds.tsx', import.meta.url).pathname, 'utf8');

@@ -72,7 +72,7 @@ async function createVerifiedCharity({ applicationStore, portalStore, charityWal
   return { appId, token, address: charityWallet.classicAddress };
 }
 
-async function createVerifiedPro({ veriproStore, portalStore, wallet, name, role = 'supplier', trade = 'emergency_equipment', nowMs = Date.now() }) {
+async function createVerifiedPro({ veriproStore, portalStore, wallet, name, role = 'supplier', trade = 'general_contracting', nowMs = Date.now() }) {
   const member = await veriproStore.createMember({
     id: randomUUID(),
     memberRole: role,
@@ -96,6 +96,13 @@ async function createVerifiedPro({ veriproStore, portalStore, wallet, name, role
     address: wallet.classicAddress,
     expiresAt: nowMs + 3600_000,
     authMethod: 'wallet',
+  });
+  // Existing lifecycle tests use a professional who has already accepted the current agreement.
+  const { CURRENT_AGREEMENT } = require('../src/proConfidentiality');
+  await veriproStore.recordConfidentialityAcceptance({
+    memberId: member.id, account: wallet.classicAddress, version: CURRENT_AGREEMENT.version,
+    textSha256: CURRENT_AGREEMENT.textSha256, text: CURRENT_AGREEMENT.text,
+    acceptedAt: new Date(nowMs).toISOString(), platform: 'web',
   });
   return { member, token, address: wallet.classicAddress };
 }
@@ -299,9 +306,11 @@ describe('Open charity needs review regressions', () => {
       return [list.body.jobs.find((j) => j.needId === n.id), one.body.job];
     };
     const masked = (j) => {
-      assert.equal(j.sensitiveMasked, true);
-      assert.equal(j.posterOrganization, 'Protected charity (details after accept)');
-      assert.equal(j.jurisdiction, 'Austin, TX');
+      assert.equal(j.preview, true);
+      assert.equal(j.posterOrganization, undefined);
+      assert.equal(j.jurisdiction, undefined);
+      assert.equal(j.postalCode, undefined);
+      assert.equal(JSON.stringify(j).includes('Austin'), false);
       assert.equal(JSON.stringify(j).includes('River Relief Charity'), false);
     };
     (await views(null)).forEach(masked);
@@ -322,7 +331,13 @@ describe('Open charity needs review regressions', () => {
     const normal = await fixture();
     const m = await normal.create();
     normal.applicationStore.rows.get(normal.charity.appId).public_bio = { areaOnly: false, city: 'Austin', region: 'TX', postalCode: '78701' };
-    const visible = ok(await normal.call('GET', '/v1/veripro/jobs/' + m.id)).body.job;
+    const before = ok(await normal.call('GET', '/v1/veripro/jobs/' + m.id)).body.job;
+    assert.equal(before.preview, true);
+    assert.equal(before.jurisdiction, undefined);
+    assert.equal(before.posterOrganization, undefined);
+    assert.equal(before.postalCode, '78701');
+    ok(await normal.accept(m.id));
+    const visible = ok(await normal.call('GET', '/v1/veripro/jobs/' + m.id, normal.pro1)).body.job;
     assert.equal(visible.jurisdiction, 'Austin, TX, 78701');
     assert.equal(visible.posterOrganization, 'River Relief Charity');
   });
@@ -360,7 +375,7 @@ describe('Open charity needs review regressions', () => {
     assert.equal(batch.body.failed[0].error, 'claim_limit_reached');
 
     const native = await c.call('POST', '/v1/veripro/jobs', c.pro2, {
-      posterMemberId: c.pro2.member.id, tradeCategory: 'electrical', sourceWing: 'veripro',
+      posterMemberId: c.pro2.member.id, tradeCategory: 'general_contracting', sourceWing: 'veripro',
       jobTitle: 'Panel replacement', jurisdiction: 'TX', scopeSummary: 'Replace an electrical panel.',
       amountUsd: 100, unitPriceXrp: 5, quantity: 1, listingExpiresAt: futureDateIso(14, c.nowMs), cancelAfterDays: 14,
     });
@@ -894,5 +909,283 @@ describe('Donor endpoints called by the mobile app', () => {
     await c.applicationStore.setPublicBio(c.charity.appId, { ...bio, areaOnly: false });
     const visible = ok(await c.call('GET', '/v1/donor/gifts?account=' + donor));
     assert.equal(visible.body.gifts[0].need.charity.name, 'River Relief Charity');
+  });
+});
+
+
+describe('Saved donor gift charity refresh', () => {
+  const LABEL = 'Protected charity (details after accept)';
+  const KEY = 'verichar.donorGift.v2';
+
+  it('renders the current charity name for migrated gifts and retries unresolved lookups on the next load', async () => {
+    const c = await fixture();
+    const n = await c.create();
+    ok(await c.accept(n.id));
+    const withdrawn = await c.portalStore.withdrawNeed(n.id, c.charity.appId, { account: c.charity.address, method: 'wallet' }, c.nowMs);
+    assert.ok(withdrawn);
+    assert.equal(ok(await c.call('GET', '/v1/donor/needs')).body.needs.some((x) => x.id === n.id), false);
+
+    const html = fs.readFileSync(path.join(ROOT, 'web/donate.html'), 'utf8');
+    const source = html.slice(html.indexOf('<script id="vc-donate">'), html.indexOf('<\/script>', html.indexOf('<script id="vc-donate">')));
+    const section = (start, end) => {
+      const a = source.indexOf(start);
+      const b = source.indexOf(end, a + start.length);
+      assert.ok(a >= 0 && b > a, start);
+      return source.slice(a, b);
+    };
+    const line = (start) => {
+      const found = source.split('\n').find((l) => l.startsWith(start));
+      assert.ok(found, start);
+      return found;
+    };
+    const memory = (initial = {}) => {
+      const data = new Map(Object.entries(initial));
+      return {
+        data,
+        getItem: (k) => (data.has(k) ? data.get(k) : null),
+        setItem: (k, v) => { data.set(k, String(v)); },
+        removeItem: (k) => { data.delete(k); },
+      };
+    };
+    const giftId = randomUUID();
+    const legacy = () => ({
+      giftId, needId: n.id, method: 'manual', heldUntil: new Date(Date.now() + 600000).toISOString(),
+      unsignedTx: { TransactionType: 'EscrowCreate' }, title: '2 × Winter coats',
+      lock: {
+        condition: 'A025', kitBackup: { format: 'backup' },
+        parties: [{ name: 'Vendor: First Supply Pro', keyId: 'vendor' }, { name: 'Charity: Old cached charity name', keyId: 'charity' }],
+      },
+    });
+
+    async function open(local, session, options = {}) {
+      const elements = new Map();
+      const decode = (v) => v.replace(/&(amp|lt|gt|quot|#39);/g, (_, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[k]);
+      const $ = (selector) => {
+        if (!elements.has(selector)) {
+          elements.set(selector, {
+            html: '', labels: [], hidden: false,
+            get innerHTML() {
+              let i = 0;
+              return this.html.replace(/(<li><b>)([\s\S]*?)(<\/b>)/g, (all, a, b, z) => a + (this.labels[i++] ? this.labels[i - 1].textContent : b) + z);
+            },
+            set innerHTML(value) {
+              this.html = String(value);
+              this.labels = [...this.html.matchAll(/<li><b>([\s\S]*?)<\/b>/g)].map((m) => ({ textContent: decode(m[1]) }));
+            },
+            get textContent() { return this.innerHTML.replace(/<[^>]*>/g, ' '); },
+            set textContent(value) { this.html = String(value); this.labels = []; },
+            querySelectorAll(q) { return q === '.lockbox ul.nums > li > b' ? this.labels : []; },
+            addEventListener() {},
+          });
+        }
+        return elements.get(selector);
+      };
+      const requests = [];
+      const sandbox = {
+        $, window: { localStorage: local, sessionStorage: session }, localStorage: local, sessionStorage: session,
+        API: c.baseUrl, AbortController, setTimeout, clearTimeout,
+        fetch: async (url, init) => {
+          const p = url.slice(c.baseUrl.length);
+          requests.push(p);
+          const fail = options.fail && (options.fail === 'all' || p.startsWith('/v1/deliveries/needs/'))
+            || options.failFeed && p === '/v1/donor/needs';
+          if (fail) {
+            if (options.status) return new Response(JSON.stringify({ error: 'unavailable' }), { status: options.status });
+            throw new Error('offline');
+          }
+          const response = await fetch(url, init);
+          if (options.duringDetail && p.startsWith('/v1/deliveries/needs/')) options.duringDetail(local);
+          return response;
+        },
+        applyNetwork() {}, needCard() { return ''; }, openBio() {},
+        fmtTime() { return ''; }, selectTab() {}, loadMine() {}, openGive() {}, setMethod() {},
+        wireKitBackup() {}, finish() {}, copy() {}, download() {},
+        history: { replaceState() {} }, location: { pathname: '/donate', search: '' },
+        back: giftId, charityParam: null, acctParam: null,
+      };
+      vm.createContext(sandbox);
+      const startup = section('  loadNeeds().then(() => {', '})();').replace('  loadNeeds().then(() => {', '  globalThis.loaded = loadNeeds().then(() => {');
+      vm.runInContext([
+        section('  const PENDING_KEY', '  const UUID_RE'),
+        section('  const store = {', '  let healthOk'),
+        line('  const esc ='), line('  function showMsg'), line('  const errorText'), line('  const UUID_RE ='),
+        'const ERRORS = {}; let needs = [], giving = null, current = null;',
+        section('  async function loadNeeds()', "  $('#needList').addEventListener("),
+        section('  function lockHtml(p)', '  // Xaman'),
+        startup,
+        'globalThis.page = { loadNeeds };',
+      ].join('\n'), sandbox);
+      await sandbox.loaded;
+      return {
+        $, requests, page: sandbox.page,
+        saved: () => JSON.parse(local.getItem(KEY) || 'null'),
+        sign: () => $('#signArea').textContent,
+        dump: () => JSON.stringify([[...local.data], [...session.data]]),
+      };
+    }
+
+    for (const kind of ['local', 'session']) {
+      const saved = legacy();
+      const local = memory(kind === 'local' ? { 'verichar.donorGift.v1': JSON.stringify(saved) } : {});
+      const session = memory(kind === 'session' ? { 'verichar.donorGift.v1': JSON.stringify(saved) } : {});
+
+      for (const failure of [{ fail: 'all' }, { fail: 'detail', status: 503 }, { fail: 'detail', status: 404 }]) {
+        const p = await open(local, session, failure);
+        assert.ok(p.saved(), 'failed fetch must keep the saved gift');
+        assert.equal(p.saved().giftId, giftId);
+        assert.deepEqual(p.saved().unsignedTx, saved.unsignedTx);
+        assert.deepEqual(p.saved().lock.kitBackup, saved.lock.kitBackup);
+        assert.equal(p.saved().lock.parties[1].name, 'Charity: ' + LABEL);
+        assert.ok(p.sign().includes('Charity: ' + LABEL), p.sign());
+        assert.equal(p.dump().includes('Old cached charity name'), false);
+        assert.equal(p.sign().includes('Old cached charity name'), false);
+        assert.equal(local.getItem('verichar.donorGift.v1'), null);
+        assert.equal(session.getItem('verichar.donorGift.v1'), null);
+        if (failure.fail === 'detail') assert.equal(p.$('#needsMsg').innerHTML, '');
+      }
+
+      const restored = await open(local, session, { failFeed: true });
+      assert.equal(restored.saved().lock.parties[1].name, 'Charity: River Relief Charity');
+      assert.ok(restored.sign().includes('Charity: River Relief Charity'), restored.sign());
+      assert.equal(restored.sign().includes(LABEL), false);
+      assert.ok(restored.requests.includes('/v1/deliveries/needs/' + n.id));
+
+      const publicPage = await open(local, session);
+      assert.ok(publicPage.sign().includes('Charity: River Relief Charity'));
+
+      await c.applicationStore.setPublicBio(c.charity.appId, { city: 'Austin', region: 'TX', country: 'US', areaOnly: true });
+      await publicPage.page.loadNeeds();
+      assert.equal(publicPage.saved().lock.parties[1].name, 'Charity: ' + LABEL);
+      assert.equal(publicPage.dump().includes('River Relief Charity'), false);
+      assert.equal(publicPage.sign().includes('River Relief Charity'), false, publicPage.sign());
+      assert.ok(publicPage.sign().includes('Charity: ' + LABEL));
+
+      const fresh = memory({ 'verichar.donorGift.v1': JSON.stringify({ ...legacy(), lock: {
+        ...legacy().lock, parties: [legacy().lock.parties[0], { name: 'Charity: River Relief Charity', keyId: 'charity' }],
+      } }) });
+      const protectedPage = await open(fresh, memory());
+      assert.equal(protectedPage.saved().lock.parties[1].name, 'Charity: ' + LABEL);
+      assert.ok(protectedPage.sign().includes('Charity: ' + LABEL));
+      assert.equal(protectedPage.dump().includes('River Relief Charity'), false);
+
+      await c.applicationStore.setPublicBio(c.charity.appId, { city: 'Austin', region: 'TX', country: 'US', areaOnly: false });
+
+      const txHash = 'A'.repeat(64);
+      const changed = await open(local, session, {
+        duringDetail(storage) {
+          const current = JSON.parse(storage.getItem(KEY));
+          storage.setItem(KEY, JSON.stringify({ ...current, txHash }));
+        },
+      });
+      assert.equal(changed.saved().txHash, txHash);
+      assert.equal(changed.saved().lock.parties[1].name, 'Charity: River Relief Charity');
+
+      await open(local, session, { duringDetail(storage) { storage.removeItem(KEY); } });
+      assert.equal(local.getItem(KEY), null);
+
+      const active = await c.create();
+      ok(await c.accept(active.id));
+      const activeStore = memory({ 'verichar.donorGift.v1': JSON.stringify({ ...legacy(), needId: active.id }) });
+      const feedPage = await open(activeStore, memory());
+      assert.equal(feedPage.requests.some((p) => p.startsWith('/v1/deliveries/needs/')), false);
+      assert.ok(feedPage.sign().includes('Charity: River Relief Charity'));
+    }
+  });
+});
+
+
+describe('Relief listings linked to protected charity wallets', () => {
+  const LABEL = 'Protected charity (details after accept)';
+  const area = { city: 'Austin', region: 'TX', country: 'US', areaOnly: true };
+
+  async function relief(c, name, address) {
+    const applicant = await c.verinowStore.createApplicant({
+      id: randomUUID(), applicantType: 'relief_charity', applicantKind: 'charity',
+      organizationName: name, jurisdiction: 'Texas, US', xrplAddress: address, applicationId: null,
+      status: 'verified', publicRecord: {}, officialEmail: { address: 'ops@example.org', verified: true },
+    });
+    const anchor = await c.verinowStore.ensureAnchorApplication(applicant);
+    const need = await c.portalStore.createNeed({
+      ...validateNeedInput(c.body(), { nowMs: c.nowMs, charityAddress: address }),
+      id: randomUUID(), applicationId: anchor,
+    }, { account: address, method: 'wallet' }, { nowMs: c.nowMs });
+    await c.verinowStore.createReliefNeed({
+      needId: need.id, applicantId: applicant.id, reliefCategory: 'temporary_housing_shelter',
+      incidentName: 'Storm', jurisdiction: 'Texas, US',
+    });
+    return { need, anchor };
+  }
+
+  it('masks public delivery details for a relief listing that reuses a protected charity wallet', async () => {
+    const c = await fixture();
+    const hidden = await relief(c, 'River Relief Charity', c.charity.address);
+    const visible = await relief(c, 'Visible Relief', xrpl.Wallet.generate().classicAddress);
+    const before = ok(await c.call('GET', '/v1/deliveries/needs/' + hidden.need.id)).body;
+    assert.equal(before.charity.name, 'River Relief Charity');
+
+    await c.applicationStore.setPublicBio(c.charity.appId, area);
+    c.applicationStore.rows.get(c.charity.appId).public_listing = false;
+    const detail = ok(await c.call('GET', '/v1/deliveries/needs/' + hidden.need.id));
+    assert.deepEqual(detail.body.charity, { name: LABEL });
+    assert.equal(Object.hasOwn(detail.body.need, 'charityId'), false);
+    assert.equal(detail.text.includes('River Relief Charity'), false);
+    assert.equal(detail.text.includes(hidden.anchor), false);
+
+    const shown = ok(await c.call('GET', '/v1/deliveries/needs/' + visible.need.id)).body;
+    assert.equal(shown.charity.name, 'Visible Relief');
+    assert.equal(shown.need.charityId, visible.anchor);
+
+    await c.applicationStore.setPublicBio(c.charity.appId, { ...area, areaOnly: false });
+    const restored = ok(await c.call('GET', '/v1/deliveries/needs/' + hidden.need.id)).body;
+    assert.equal(restored.charity.name, 'River Relief Charity');
+  });
+
+  it('masks relief listings when only the protected charity wallet proof matches', async () => {
+    const c = await fixture();
+    const proofWallet = xrpl.Wallet.generate().classicAddress;
+    const matched = await relief(c, 'River Relief Charity', proofWallet);
+    const unrelated = await relief(c, 'Visible Relief', xrpl.Wallet.generate().classicAddress);
+    const row = c.applicationStore.rows.get(c.charity.appId);
+    await c.applicationStore.setPublicBio(c.charity.appId, area);
+    row.wallet_proof_account = proofWallet;
+
+    let cleanup = async () => {};
+    try {
+      const url = process.env.CHARITY_PORTAL_TEST_DATABASE_URL;
+      if (url) {
+        const { Pool } = require('pg');
+        const schema = 'vc_wallet_test_' + randomUUID().replace(/-/g, '');
+        const admin = new Pool({ connectionString: url, max: 1 });
+        await admin.query('CREATE SCHEMA ' + schema);
+        const pool = new Pool({ connectionString: url, max: 2, options: '-c search_path=' + schema });
+        cleanup = async () => {
+          await pool.end();
+          await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+          await admin.end();
+        };
+        await require('../src/migrate').runMigrations({ pool, log() {} });
+        await pool.query(
+          "INSERT INTO applications (id, kind, public_name, private_data, private_nonce, private_auth_tag, status, xrpl_account, wallet_proof_account, public_bio) VALUES ($1, 'charity', 'River Relief Charity', decode('00','hex'), decode('00','hex'), decode('00','hex'), 'verified', $2, $3, $4::jsonb)",
+          [c.charity.appId, c.charity.address, proofWallet, JSON.stringify(area)]
+        );
+        const pg = require('../src/applicationStore').createApplicationStore({ pool });
+        c.applicationStore.listCharityBiosForAccount = (account) => pg.listCharityBiosForAccount(account);
+        assert.deepEqual(await pg.listCharityBiosForAccount(c.charity.address), [area]);
+      }
+
+      const list = ok(await c.call('GET', '/v1/verinow/needs'));
+      const listed = list.body.needs.find((n) => n.id === matched.need.id);
+      const detail = ok(await c.call('GET', '/v1/verinow/needs/' + matched.need.id));
+      for (const view of [listed, detail.body.need]) {
+        assert.equal(view.applicant.organizationName, LABEL);
+        assert.equal(Object.hasOwn(view, 'charityId'), false);
+      }
+      assert.equal(list.text.includes('River Relief Charity'), false);
+      assert.equal(detail.text.includes('River Relief Charity'), false);
+      const other = ok(await c.call('GET', '/v1/verinow/needs/' + unrelated.need.id)).body.need;
+      assert.equal(other.applicant.organizationName, 'Visible Relief');
+    } finally {
+      await cleanup();
+    }
   });
 });

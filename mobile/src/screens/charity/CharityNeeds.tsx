@@ -6,6 +6,7 @@ import { Body, Button, Field, Note, Row, Title, Workspace, FOOTER_LINE } from '.
 import { codeOf, plain, say } from '../../ui/copy.ts';
 import { toggleReveal } from '../../ui/money.ts';
 import { theme } from '../../ui/theme.ts';
+import { TRADE_CATEGORIES, TRADE_LABEL } from '../../veripro/model.ts';
 import {
   canManageNeed, DEFAULT_SHIPPING_TIERS, emptyNeedForm, filterNeeds, formFromNeed, needPreview,
   needStatusLabel, SETTLEMENT_FIELD_LABEL, validateNeedForm, type CharityNeed, type NeedFilter, type NeedForm,
@@ -39,7 +40,8 @@ const date = (v: string) => {
 
 export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => void }) {
   const [needs, setNeeds] = useState<CharityNeed[] | null>(null);
-  const [charity, setCharity] = useState<{ organizationName: string; einMasked: string; canPublish: boolean } | null>(null);
+  const [charity, setCharity] = useState<{ organizationName: string; einMasked: string; canPublish: boolean; postalCode?: string } | null>(null);
+  const [chooseTrade, setChooseTrade] = useState(false);
   const [tiers, setTiers] = useState(DEFAULT_SHIPPING_TIERS);
   const [filter, setFilter] = useState<NeedFilter>('open');
   const [form, setForm] = useState<NeedForm | null>(null);
@@ -79,7 +81,9 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
   const set = (k: keyof NeedForm, v: string) => setForm((f) => (f ? { ...f, [k]: v } : f));
   const start = (n: CharityNeed | null) => {
     setEditing(n);
-    setForm(n ? formFromNeed(n) : emptyNeedForm());
+    setChooseTrade(false);
+    const initial = n ? formFromNeed(n) : { ...emptyNeedForm(), tradeCategory: 'general_contracting' };
+    setForm({ ...initial, postalCode: initial.postalCode || charity?.postalCode || '' });
 
     setSettlementOpen(false);
     setRevealed(null);
@@ -186,6 +190,18 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
             <Body muted>Use the exact amount on the vendor’s invoice. VeriChar does not convert currencies.</Body>
           </>
         ) : null}
+        <Body muted>Trade</Body>
+        <Button kind="ghost" label={TRADE_LABEL[form.tradeCategory ?? 'general_contracting'] ?? form.tradeCategory ?? ''} onPress={() => setChooseTrade((v) => !v)} />
+        {chooseTrade ? (
+          <Row>
+            {TRADE_CATEGORIES.map((t) => (
+              <Button key={t} kind={(form.tradeCategory ?? 'general_contracting') === t ? 'primary' : 'ghost'} label={TRADE_LABEL[t] ?? t}
+                onPress={() => { set('tradeCategory', t); setChooseTrade(false); }} />
+            ))}
+          </Row>
+        ) : null}
+        <Field label="ZIP code" value={form.postalCode ?? ''} onChangeText={(v) => set('postalCode', v)} maxLength={12} />
+
         <Field label="Description" value={form.description} onChangeText={(v) => set('description', v)} maxLength={1000} multiline />
 
         <Body muted>Published needs open on VeriPro so any verified pro can accept and fulfill them.</Body>
