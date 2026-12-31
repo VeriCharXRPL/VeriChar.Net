@@ -244,6 +244,7 @@ function createVeriProRoutes({
   deliveryStore,
   donorStore,
   vendorStore,
+  resolveCharity = null,
   authenticateReviewer,
   screeningGate,
   emailSender = null,
@@ -533,6 +534,105 @@ function createVeriProRoutes({
       confirmDelivery: '/v1/charity/deliveries/:proofId/decision',
       charityHalf: condition ? '/v1/custody/release-kits/' + condition + '/charity-half' : '/v1/custody/release-kits/:condition/charity-half',
     };
+  }
+
+  async function charityNeedJobView(need, charityInfo, acceptedPro, nowMs) {
+    const base = presentNeed(need, { nowMs });
+    const summary = await escrowSummaryForJob(need.id, nowMs, need);
+    const isClaimed = Boolean(need.vendorAddress);
+    let derivedStatus = isClaimed ? 'accepted' : 'open';
+    if (need.status === 'withdrawn') derivedStatus = 'cancelled';
+    else if (summary.escrow) {
+      if (summary.escrow.status === 'released') derivedStatus = 'completed';
+      else if (summary.escrow.status === 'funded' && derivedStatus !== 'completed') derivedStatus = 'funded';
+    }
+    const charityName = charityInfo && charityInfo.name ? charityInfo.name : 'Verified charity';
+    const bio = charityInfo && charityInfo.bio ? charityInfo.bio : null;
+    const areaOnly = Boolean(bio && bio.areaOnly);
+    let jurisdiction = 'Verified charity need';
+    if (bio) {
+      const parts = [bio.city, bio.state, areaOnly ? null : bio.postalCode].filter(Boolean);
+      if (parts.length) jurisdiction = parts.join(', ');
+    }
+    const amountUsd = base.amountUsd ? Number(base.amountUsd) : null;
+    return {
+      needId: need.id,
+      posterMemberId: null,
+      posterOrganization: areaOnly && !isClaimed ? 'Protected charity (details after accept)' : charityName,
+      acceptedProId: need.claimedByMemberId || null,
+      acceptedPro: acceptedPro ? presentProSummary(acceptedPro) : (isClaimed ? {
+        id: need.claimedByMemberId || null,
+        organizationName: need.vendorName,
+        xrplAddress: need.vendorAddress,
+        status: 'verified',
+      } : null),
+      sourceWing: 'verichar',
+      tradeCategory: 'general_contracting',
+      jobTitle: String(need.quantity) + ' × ' + String(need.item),
+      jurisdiction,
+      scopeSummary: need.description,
+      amountUsd,
+      amountUsdCents: base.amountUsdCents,
+      unitPriceXrp: base.unitPriceXrp,
+      totalXrp: base.totalXrp,
+      totalDrops: base.totalDrops,
+      quantity: base.quantity,
+      currency: base.currency,
+      vendorName: need.vendorName || null,
+      vendorAddress: need.vendorAddress || null,
+      vendorDestinationTag: base.vendor ? base.vendor.destinationTag : null,
+      destinationTag: base.destinationTag,
+      cancelAfterDays: base.cancelAfterDays,
+      listingExpiresAt: base.listingExpiresAt,
+      shippingTier: summary.shipping ? summary.shipping.shippingTier : base.shippingTier,
+      status: derivedStatus,
+      needStatus: base.status,
+      claimed: isClaimed,
+      sensitiveMasked: areaOnly && !isClaimed,
+      escrowEligible: isClaimed,
+      escrow: summary.escrow,
+      latestProof: summary.latestProof,
+      shipment: summary.shipment,
+      releaseKeys: summary.releaseKeys,
+      releaseKeysReady: summary.releaseKeysReady,
+      rollover: summary.rollover,
+      acceptedAt: need.claimedAt || null,
+      completedAt: summary.escrow && summary.escrow.status === 'released' ? (summary.escrow.releasedAt || null) : null,
+      createdAt: base.createdAt,
+      updatedAt: base.updatedAt,
+      platformFeePercent: 0,
+      sharedRoutes: sharedRoutesFor(
+        need.id,
+        summary.escrow ? summary.escrow.id : null,
+        summary.escrow ? summary.escrow.condition : null,
+      ),
+    };
+  }
+
+  async function charityClassicAddressFor(need) {
+    if (!need || !need.applicationId) return null;
+    if (typeof resolveCharity === 'function') {
+      try {
+        const app = await resolveCharity(need.applicationId);
+        const raw = app && (app.xrpl_account || app.xrplAccount || app.walletAddress);
+        if (typeof raw === 'string' && raw.trim()) {
+          if (xrpl.isValidClassicAddress(raw.trim())) return raw.trim();
+          if (xrpl.isValidXAddress(raw.trim())) return xrpl.xAddressToClassicAddress(raw.trim()).classicAddress;
+        }
+      } catch {
+        // fall through to public listing lookup
+      }
+    }
+    if (portalStore && typeof portalStore.listPublicNeeds === 'function') {
+      try {
+        const rows = await portalStore.listPublicNeeds({ nowMs: now(), charityId: need.applicationId });
+        const row = rows.find((r) => r.id === need.id) || rows[0];
+        if (row && row.charity && row.charity.walletAddress) return row.charity.walletAddress;
+      } catch {
+        // ignore
+      }
+    }
+    return null;
   }
 
   async function jobView(job, need, poster, acceptedPro, nowMs) {
@@ -1127,8 +1227,10 @@ function createVeriProRoutes({
       acceptedProId,
     });
 
+    const seenIds = new Set();
     const out = [];
     for (const job of jobs) {
+      seenIds.add(job.needId);
       const [need, poster, pro] = await Promise.all([
         portalStore.getNeed(job.needId),
         veriproStore.getMember(job.posterMemberId),
@@ -1136,126 +1238,230 @@ function createVeriProRoutes({
       ]);
       out.push(await jobView(job, need, poster, pro, nowMs));
     }
+
+    // Include open (and claimed) verified charity needs on the VeriPro board so every
+    // charity need is claimable first come, first served without a named vendor.
+    if ((!sourceWing || sourceWing === 'verichar') && !posterMemberId && portalStore && typeof portalStore.listPublicNeeds === 'function') {
+      const publicNeeds = await portalStore.listPublicNeeds({ nowMs });
+      const qLower = query ? query.toLowerCase() : '';
+      const jurLower = jurisdiction ? jurisdiction.toLowerCase() : '';
+      for (const row of publicNeeds) {
+        if (seenIds.has(row.id)) continue;
+        const pro = row.claimedByMemberId ? await veriproStore.getMember(row.claimedByMemberId) : null;
+        const view = await charityNeedJobView(row, row.charity, pro, nowMs);
+        if (jobStatus && view.status !== jobStatus) continue;
+        if (tradeCategory && view.tradeCategory !== tradeCategory) continue;
+        if (acceptedProId && view.acceptedProId !== acceptedProId) continue;
+        if (jurLower && !String(view.jurisdiction || '').toLowerCase().includes(jurLower)) continue;
+        if (qLower) {
+          const hay = [view.jobTitle, view.scopeSummary, view.posterOrganization, view.jurisdiction].join(' ').toLowerCase();
+          if (!hay.includes(qLower)) continue;
+        }
+        seenIds.add(row.id);
+        out.push(view);
+      }
+    }
     return sendJson(response, 200, { network, jobs: out });
   }
 
   async function handleGetJob(response, needId) {
+    const nowMs = now();
     const job = await veriproStore.getJob(needId);
-    if (!job) return err(response, 404, 'job_not_found');
-    const [need, poster, pro] = await Promise.all([
-      portalStore.getNeed(needId),
-      veriproStore.getMember(job.posterMemberId),
-      job.acceptedProId ? veriproStore.getMember(job.acceptedProId) : null,
-    ]);
-    if (!need) return err(response, 404, 'job_not_found');
+    if (job) {
+      const [need, poster, pro] = await Promise.all([
+        portalStore.getNeed(needId),
+        veriproStore.getMember(job.posterMemberId),
+        job.acceptedProId ? veriproStore.getMember(job.acceptedProId) : null,
+      ]);
+      if (!need) return err(response, 404, 'job_not_found');
+      return sendJson(response, 200, {
+        network,
+        job: await jobView(job, need, poster, pro, nowMs),
+      });
+    }
+    const need = portalStore ? await portalStore.getNeed(needId) : null;
+    if (!need || need.status === 'draft') return err(response, 404, 'job_not_found');
+    const pro = need.claimedByMemberId ? await veriproStore.getMember(need.claimedByMemberId) : null;
+    let charityInfo = null;
+    if (portalStore && typeof portalStore.listPublicNeeds === 'function') {
+      const pub = (await portalStore.listPublicNeeds({ nowMs, charityId: need.applicationId })).find((r) => r.id === need.id);
+      if (pub) charityInfo = pub.charity;
+    }
     return sendJson(response, 200, {
       network,
-      job: await jobView(job, need, poster, pro, now()),
+      job: await charityNeedJobView(need, charityInfo, pro, nowMs),
     });
   }
 
-  async function handleAcceptJob(request, response, needId) {
-    const caller = await authenticateCallerFirst(request, response);
-    if (!caller) return undefined;
-
-    const job = await veriproStore.getJob(needId);
-    if (!job) return err(response, 404, 'job_not_found');
-    const need = await portalStore.getNeed(needId);
-    if (!need || need.status !== 'open') return err(response, 409, 'job_not_open');
-
-    const body = await readJson(request, response);
-    if (!body) return undefined;
-    exactFields(body, [], ['proMemberId']);
-
+  async function resolveAcceptingPro(caller, body, response) {
     let pro = null;
     let actor = null;
     if (caller.kind === 'reviewer') {
       const proId = body.proMemberId ? safeText(body.proMemberId, 'proMemberId', 80).toLowerCase() : '';
-      if (!UUID_RE.test(proId)) return err(response, 400, 'missing_field', { field: 'proMemberId' });
+      if (!UUID_RE.test(proId)) { err(response, 400, 'missing_field', { field: 'proMemberId' }); return null; }
       pro = await veriproStore.getMember(proId);
-      if (!pro) return err(response, 404, 'member_not_found');
-      actor = { account: pro.xrplAddress, method: 'reviewer' };
+      if (!pro) { err(response, 404, 'member_not_found'); return null; }
+      actor = { account: pro.xrplAddress, method: 'wallet' };
     } else {
       pro = caller.member;
       if (body.proMemberId && body.proMemberId.toLowerCase() !== pro.id) {
-        return err(response, 403, 'wrong_wallet', { expected: pro.xrplAddress });
+        err(response, 403, 'wrong_wallet', { expected: pro.xrplAddress });
+        return null;
       }
       actor = { account: caller.ctx.session.address, method: caller.ctx.session.authMethod || 'wallet' };
     }
-
-    if (pro.status !== 'verified') return err(response, 403, 'member_not_verified');
-    if (!PRO_ACCEPT_ROLES.includes(pro.memberRole)) {
-      return err(response, 403, 'pro_role_required');
-    }
-    if (pro.id === job.posterMemberId) {
-      return err(response, 409, 'cannot_accept_own_job');
-    }
-
+    if (pro.status !== 'verified') { err(response, 403, 'member_not_verified'); return null; }
+    if (!PRO_ACCEPT_ROLES.includes(pro.memberRole)) { err(response, 403, 'pro_role_required'); return null; }
+    if (!xrpl.isValidClassicAddress(pro.xrplAddress)) { err(response, 400, 'invalid_vendor_address'); return null; }
+    if (controlledAddresses.has(pro.xrplAddress)) { err(response, 400, 'custodial_address_rejected'); return null; }
     const screeningOk = await runScreening(response, {
       address: pro.xrplAddress,
       name: pro.organizationName,
       hitError: 'pro_sanctions_hit',
     });
-    if (!screeningOk) return undefined;
+    if (!screeningOk) return null;
+    return { pro, actor };
+  }
+
+  /**
+   * Atomically claim one need (either a native VeriPro job or an open charity need).
+   * Returns { ok: true, job } or { ok: false, status, code, extra }.
+   */
+  async function claimOneNeed(needId, pro, actor, nowMs) {
+    const job = await veriproStore.getJob(needId);
+    const need = await portalStore.getNeed(needId);
+    if (!job && (!need || need.status === 'draft')) {
+      return { ok: false, status: 404, code: 'job_not_found', extra: { needId } };
+    }
+    if (!need || need.status !== 'open') {
+      return { ok: false, status: 409, code: 'job_not_open', extra: { needId } };
+    }
+
+    if (job) {
+      if (pro.id === job.posterMemberId) {
+        return { ok: false, status: 409, code: 'cannot_accept_own_job', extra: { needId } };
+      }
+      const accepted = await veriproStore.acceptJob(needId, pro.id, nowMs);
+      if (!accepted) return { ok: false, status: 404, code: 'job_not_found', extra: { needId } };
+      if (accepted.conflict) {
+        return {
+          ok: false, status: 409, code: accepted.conflict,
+          extra: { needId, jobStatus: accepted.jobStatus, acceptedProId: accepted.acceptedProId },
+        };
+      }
+      let updatedNeed = null;
+      let bindFailed = false;
+      try {
+        updatedNeed = await portalStore.updateNeed(
+          needId,
+          need.applicationId,
+          {
+            item: need.item,
+            quantity: need.quantity,
+            unitPriceDrops: need.unitPriceDrops,
+            totalDrops: need.totalDrops,
+            amountUsdCents: need.amountUsdCents,
+            currency: need.currency,
+            vendorName: pro.organizationName,
+            vendorAddress: pro.xrplAddress,
+            description: need.description,
+            listingExpiresAt: need.listingExpiresAt,
+            cancelAfterDays: need.cancelAfterDays,
+            shippingTier: need.shippingTier,
+            shippingCutoffSeconds: need.shippingCutoffSeconds,
+          },
+          actor,
+          nowMs,
+          { statuses: ['open'] },
+        );
+        bindFailed = !updatedNeed || updatedNeed.conflict || updatedNeed.vendorAddress !== pro.xrplAddress;
+      } catch {
+        bindFailed = true;
+      }
+      if (bindFailed) {
+        if (typeof veriproStore.releaseAcceptance === 'function') {
+          await veriproStore.releaseAcceptance(needId, pro.id, nowMs);
+        }
+        return {
+          ok: false, status: 409, code: 'vendor_bind_failed',
+          extra: { needId, reason: 'The XRPL wallet of the accepted professional could not be bound to this job. Acceptance was rolled back.' },
+        };
+      }
+      const poster = await veriproStore.getMember(job.posterMemberId);
+      return { ok: true, job: await jobView(accepted, updatedNeed, poster, pro, nowMs) };
+    }
+
+    // Open charity need (no veripro_jobs row): zero-custody guard ensures the charity
+    // can never claim its own need, then claimNeed binds the pro's wallet atomically.
+    const charityClassic = await charityClassicAddressFor(need);
+    if (charityClassic && pro.xrplAddress === charityClassic) {
+      return { ok: false, status: 409, code: 'vendor_is_charity', extra: { needId } };
+    }
+    const claimed = await portalStore.claimNeed(
+      needId,
+      { vendorName: pro.organizationName, vendorAddress: pro.xrplAddress, claimedByMemberId: pro.id },
+      actor,
+      nowMs,
+    );
+    if (!claimed) return { ok: false, status: 404, code: 'job_not_found', extra: { needId } };
+    if (claimed.conflict) {
+      const code = claimed.conflict === 'need_already_claimed' ? 'job_already_accepted' : claimed.conflict;
+      return { ok: false, status: 409, code, extra: { needId, ...(claimed.status ? { status: claimed.status } : {}) } };
+    }
+    let charityInfo = null;
+    if (typeof portalStore.listPublicNeeds === 'function') {
+      const pub = (await portalStore.listPublicNeeds({ nowMs, charityId: need.applicationId })).find((r) => r.id === need.id);
+      if (pub) charityInfo = pub.charity;
+    }
+    return { ok: true, job: await charityNeedJobView(claimed, charityInfo, pro, nowMs) };
+  }
+
+  async function handleAcceptJob(request, response, needId) {
+    const caller = await authenticateCallerFirst(request, response);
+    if (!caller) return undefined;
+    const body = await readJson(request, response);
+    if (!body) return undefined;
+    exactFields(body, [], ['proMemberId']);
+
+    const resolved = await resolveAcceptingPro(caller, body, response);
+    if (!resolved) return undefined;
+
+    const result = await claimOneNeed(needId, resolved.pro, resolved.actor, now());
+    if (!result.ok) return err(response, result.status, result.code, result.extra);
+    return sendJson(response, 200, { network, job: result.job });
+  }
+
+  async function handleAcceptBatch(request, response) {
+    const caller = await authenticateCallerFirst(request, response);
+    if (!caller) return undefined;
+    const body = await readJson(request, response);
+    if (!body) return undefined;
+    exactFields(body, ['needIds'], ['proMemberId']);
+    if (!Array.isArray(body.needIds) || body.needIds.length < 1 || body.needIds.length > 50) {
+      return err(response, 400, 'invalid_field', { field: 'needIds' });
+    }
+    const uniqueIds = [];
+    const seen = new Set();
+    for (const raw of body.needIds) {
+      const id = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+      if (!UUID_RE.test(id)) return err(response, 400, 'invalid_field', { field: 'needIds' });
+      if (!seen.has(id)) { seen.add(id); uniqueIds.push(id); }
+    }
+    const resolved = await resolveAcceptingPro(caller, body, response);
+    if (!resolved) return undefined;
 
     const nowMs = now();
-    const accepted = await veriproStore.acceptJob(needId, pro.id, nowMs);
-    if (!accepted) return err(response, 404, 'job_not_found');
-    if (accepted.conflict) {
-      return err(response, 409, accepted.conflict, {
-        jobStatus: accepted.jobStatus,
-        acceptedProId: accepted.acceptedProId,
-      });
+    const accepted = [];
+    const failed = [];
+    for (const id of uniqueIds) {
+      const r = await claimOneNeed(id, resolved.pro, resolved.actor, nowMs);
+      if (r.ok) accepted.push(r.job);
+      else failed.push({ needId: id, error: r.code });
     }
-
-    // Bind the verified pro's XRPL wallet directly onto the shared charity_needs row
-    // so EscrowCreate locks funds directly to the pro's wallet (zero custody).
-    // Postgres updateNeed writes every editable column, so pass the full existing need
-    // and change only the vendor name and wallet. Omitting columns would NULL them.
-    let updatedNeed = null;
-    let bindFailed = false;
-    try {
-      updatedNeed = await portalStore.updateNeed(
-        needId,
-        need.applicationId,
-        {
-          item: need.item,
-          quantity: need.quantity,
-          unitPriceDrops: need.unitPriceDrops,
-          totalDrops: need.totalDrops,
-          amountUsdCents: need.amountUsdCents,
-          currency: need.currency,
-          vendorName: pro.organizationName,
-          vendorAddress: pro.xrplAddress,
-          description: need.description,
-          listingExpiresAt: need.listingExpiresAt,
-          cancelAfterDays: need.cancelAfterDays,
-          shippingTier: need.shippingTier,
-          shippingCutoffSeconds: need.shippingCutoffSeconds,
-        },
-        actor,
-        nowMs,
-        { statuses: ['open'] },
-      );
-      bindFailed = !updatedNeed || updatedNeed.conflict || updatedNeed.vendorAddress !== pro.xrplAddress;
-    } catch {
-      bindFailed = true;
-    }
-    if (bindFailed) {
-      // Do not leave acceptedProId persisted while vendorAddress still points at the poster.
-      if (typeof veriproStore.releaseAcceptance === 'function') {
-        await veriproStore.releaseAcceptance(needId, pro.id, nowMs);
-      }
-      return err(response, 409, 'vendor_bind_failed', {
-        needId,
-        reason: 'The XRPL wallet of the accepted professional could not be bound to this job. Acceptance was rolled back.',
-      });
-    }
-
-    const poster = await veriproStore.getMember(job.posterMemberId);
-    return sendJson(response, 200, {
+    return sendJson(response, accepted.length > 0 ? 200 : 409, {
       network,
-      job: await jobView(accepted, updatedNeed, poster, pro, nowMs),
+      accepted,
+      failed,
     });
   }
 
@@ -1441,6 +1647,10 @@ function createVeriProRoutes({
         if (request.method === 'POST') return await handleCreateJob(request, response), true;
         if (request.method === 'GET') return await handleListJobs(response, url), true;
         return methodNotAllowed(response, 'GET, POST'), true;
+      }
+      if (path === '/v1/veripro/jobs/accept-batch') {
+        if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+        return await handleAcceptBatch(request, response), true;
       }
       if ((m = ROUTES.jobAccept.exec(path))) {
         if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;

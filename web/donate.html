@@ -555,6 +555,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     charity_wallet_mismatch: 'Giving to this need is paused: the charity’s release key was not signed by the charity’s current wallet. Nothing was sent. Please choose another need or try again later.',
     charity_wallet_unavailable: 'Giving to this need is paused until the charity’s wallet is confirmed. Nothing was sent.',
     need_not_found: 'That need was not found. It may have been removed.',
+    awaiting_pro_claim: 'Awaiting verified pro on VeriPro. Giving opens once a pro accepts this need.',
+    need_not_claimed: 'Awaiting verified pro on VeriPro. Giving opens once a pro accepts this need.',
     need_not_open: 'This need is no longer open for gifts.',
     need_already_funded: 'Someone already gave this item. Thank you for looking!',
     need_reserved: 'Another donor is giving this item right now. Please try again in about 15 minutes, or pick another need.',
@@ -673,11 +675,11 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   let method = 'xaman';
 
   function needCard(n) {
-    const why = n.funded ? 'Already given — thank you!' : (!giving.available || n.givingPausedReason ? (ERRORS[n.givingPausedReason] && /^charity_wallet_/.test(n.givingPausedReason) ? ERRORS[n.givingPausedReason] : 'Giving is paused until this need\'s vendor and charity have both registered their release keys.') : '');
+    const why = n.funded ? 'Already given — thank you!' : (!n.vendor || n.givingPausedReason === 'awaiting_pro_claim' ? ERRORS.awaiting_pro_claim : (!giving.available || n.givingPausedReason ? (ERRORS[n.givingPausedReason] && /^charity_wallet_/.test(n.givingPausedReason) ? ERRORS[n.givingPausedReason] : 'Giving is paused until this need\'s vendor and charity have both registered their release keys.') : ''));
     return `<article class="needcard" aria-labelledby="n-${esc(n.id)}">
       <span class="chip cy" data-net="name">${esc(explorerName())}</span> <span class="chip ch">Gift tag <span class="tag">${esc(n.destinationTag)}</span></span>
       <h4 id="n-${esc(n.id)}">${esc(n.quantity)} × ${esc(n.item)}</h4>
-      <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · delivered by ${esc(n.vendor.name)}${n.charity && n.charity.id ? ` · <a href="/donate?charity=${esc(n.charity.id)}" data-bio="${esc(n.charity.id)}">About this charity<span class="sr">: ${esc(n.charity.name || '')}</span></a>` : ''}</p>
+      <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · ${n.vendor ? `delivered by ${esc(n.vendor.name)}` : 'Awaiting verified pro'}${n.charity && n.charity.id ? ` · <a href="/donate?charity=${esc(n.charity.id)}" data-bio="${esc(n.charity.id)}">About this charity<span class="sr">: ${esc(n.charity.name || '')}</span></a>` : ''}</p>
       ${n.description ? `<p>${esc(n.description)}</p>` : ''}
       <div class="amt">${amtHtml(n.amountUsd, n.totalXrp)}</div>
       <div class="meta"><span class="chip">Refund window: ${esc(n.cancelAfterDays)} days</span><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span></div>
@@ -743,6 +745,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (donorLinked()) account = donorStatus.account.address;
     if (account && !CLASSIC_RE.test(account)) return showMsg($('#giveMsg'), 'err', ERRORS.invalid_account);
     if (method === 'manual' && !account) return showMsg($('#giveMsg'), 'err', 'Enter the address of the wallet that will sign.');
+    if (!current.vendor || !current.vendor.address) return showMsg($('#giveMsg'), 'err', ERRORS.need_not_claimed);
     const keys = current.releaseKeys || {};
     if (!giving.available || !keys.vendor || !keys.charity) return showMsg($('#giveMsg'), 'err', ERRORS.release_keys_not_registered);
     // H2 follow-up: newer APIs list the charity's linked wallet (charity.walletAddress). When it is

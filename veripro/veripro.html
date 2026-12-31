@@ -276,6 +276,7 @@ textarea{min-height:74px;resize:vertical}
             </select>
           </div>
           <button class="btn gold" type="submit">Search</button>
+          <button class="btn" type="button" id="acceptSelected" hidden>Accept selected</button>
         </form>
         <div class="msg" id="jobsMsg" aria-live="polite">Load jobs once the Testnet gate is enabled.</div>
         <div class="joblist" id="jobList" aria-live="polite"></div>
@@ -645,6 +646,21 @@ textarea{min-height:74px;resize:vertical}
         right.appendChild(makeUsdPill(j.amountUsd, j.totalXrp));
 
         if (j.status === 'open') {
+          var pickWrap = document.createElement('label');
+          pickWrap.style.display = 'inline-flex';
+          pickWrap.style.alignItems = 'center';
+          pickWrap.style.gap = '6px';
+          pickWrap.style.fontSize = '12.5px';
+          pickWrap.style.color = 'var(--soft)';
+          var cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.className = 'vp-pick';
+          cb.value = j.needId;
+          cb.addEventListener('change', updateBatchBtn);
+          pickWrap.appendChild(cb);
+          pickWrap.appendChild(document.createTextNode('Select'));
+          right.appendChild(pickWrap);
+
           var accBtn = document.createElement('button');
           accBtn.type = 'button';
           accBtn.className = 'btn gold';
@@ -656,14 +672,31 @@ textarea{min-height:74px;resize:vertical}
               return;
             }
             accBtn.disabled = true;
-            var ar = await api('POST', '/jobs/' + encodeURIComponent(j.needId) + '/accept', {});
-            accBtn.disabled = false;
-            if (!ar.ok) {
-              setMsg('jobsMsg', 'Could not accept job: ' + ((ar.data && ar.data.error) || ar.status), 'err');
-              return;
+            try {
+              var ar = await api('POST', '/jobs/' + encodeURIComponent(j.needId) + '/accept', {});
+              if (!ar.ok) {
+                var code = ar.data && ar.data.error;
+                if (code === 'job_already_accepted' || code === 'need_already_claimed') {
+                  setMsg('jobsMsg', 'Already accepted by another verified pro.', 'err');
+                  loadJobs();
+                  return;
+                }
+                if (ar.status === 401 || code === 'session_expired' || code === 'unauthorized') {
+                  state.sessionToken = '';
+                  setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+                  showTab('auth');
+                  return;
+                }
+                setMsg('jobsMsg', 'Could not accept job: ' + (code || ar.status), 'err');
+                return;
+              }
+              setMsg('jobsMsg', 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', 'ok');
+              loadJobs();
+            } catch (e) {
+              setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+            } finally {
+              accBtn.disabled = false;
             }
-            setMsg('jobsMsg', 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', 'ok');
-            loadJobs();
           });
           right.appendChild(accBtn);
         }
@@ -676,6 +709,52 @@ textarea{min-height:74px;resize:vertical}
     }
   }
 
+  function selectedNeedIds() {
+    return Array.from(document.querySelectorAll('#jobList input.vp-pick:checked')).map(function (el) { return el.value; });
+  }
+  function updateBatchBtn() {
+    var btn = $('acceptSelected');
+    if (!btn) return;
+    var n = selectedNeedIds().length;
+    btn.hidden = n === 0;
+    btn.textContent = n > 0 ? ('Accept selected (' + n + ')') : 'Accept selected';
+  }
+  if ($('acceptSelected')) {
+    $('acceptSelected').addEventListener('click', async function () {
+      var ids = selectedNeedIds();
+      if (!ids.length) { setMsg('jobsMsg', 'Select at least one open job first.', 'err'); return; }
+      if (!state.sessionToken) {
+        setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+        showTab('auth');
+        return;
+      }
+      var btn = $('acceptSelected');
+      btn.disabled = true;
+      try {
+        var r = await api('POST', '/jobs/accept-batch', { needIds: ids });
+        if (r.status === 401 || (r.data && (r.data.error === 'session_expired' || r.data.error === 'unauthorized'))) {
+          state.sessionToken = '';
+          setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+          showTab('auth');
+          return;
+        }
+        var okCount = (r.data && Array.isArray(r.data.accepted)) ? r.data.accepted.length : 0;
+        var failCount = (r.data && Array.isArray(r.data.failed)) ? r.data.failed.length : 0;
+        if (!r.ok && okCount === 0) {
+          setMsg('jobsMsg', failCount > 0 ? 'Already accepted by another verified pro.' : ('Could not accept jobs: ' + ((r.data && r.data.error) || r.status)), 'err');
+          loadJobs();
+          return;
+        }
+        setMsg('jobsMsg', 'Accepted ' + okCount + ' job' + (okCount === 1 ? '' : 's') + (failCount ? ' (' + failCount + ' already taken).' : '.'), 'ok');
+        loadJobs();
+      } catch (e) {
+        setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+      } finally {
+        btn.disabled = false;
+        updateBatchBtn();
+      }
+    });
+  }
   $('jobFilterForm').addEventListener('submit', function (ev) { ev.preventDefault(); loadJobs(); });
   $('refreshJobs').addEventListener('click', loadJobs);
 

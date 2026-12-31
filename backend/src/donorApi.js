@@ -222,7 +222,8 @@ function createDonorRoutes({
       amountUsd: view.amountUsd,
       description: view.description,
       destinationTag: view.destinationTag,
-      vendor: { name: view.vendor.name, address: view.vendor.address },
+      vendor: view.vendor ? { name: view.vendor.name, address: view.vendor.address } : null,
+      claimed: Boolean(view.vendor),
       listingExpiresAt: view.listingExpiresAt,
       cancelAfterDays: view.cancelAfterDays,
       charity,
@@ -256,7 +257,7 @@ function createDonorRoutes({
           funded: funded.has(row.id),
           releaseKeys: { vendor: publicKeyView(k && k.vendor), charity: publicKeyView(k && k.charity) },
           postQuantum: keysPostQuantum(k),
-          givingPausedReason: pausedReason(k) || charityWalletReason(k, walletAddress),
+          givingPausedReason: !row.vendorAddress ? 'awaiting_pro_claim' : (pausedReason(k) || charityWalletReason(k, walletAddress)),
         };
       }),
       labels: LABELS,
@@ -310,6 +311,7 @@ function createDonorRoutes({
     const nowMs = now();
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    if (!loaded.need.vendorAddress) return sendJson(response, 409, { error: 'need_not_claimed' });
     const keys = await donorStore.getReleaseKeys(needId);
     const paused = pausedReason(keys);
     if (paused) return sendJson(response, 409, { error: paused });
@@ -841,8 +843,9 @@ function createDonorRoutes({
     } catch {
       return sendJson(response, 409, { error: 'charity_wallet_unavailable' });
     }
+    if (body.role === 'vendor' && !loaded.need.vendorAddress) return sendJson(response, 409, { error: 'need_not_claimed' });
     // R16: the vendor and the charity are different parties.
-    if (charityAddress === loaded.need.vendorAddress) return sendJson(response, 409, { error: 'same_party' });
+    if (loaded.need.vendorAddress && charityAddress === loaded.need.vendorAddress) return sendJson(response, 409, { error: 'same_party' });
     const address = body.role === 'vendor' ? loaded.need.vendorAddress : charityAddress;
     const statement = partyKeys.keyStatement({ needId, role: body.role, address, publicKeyJwk: jwk, mlKemPublicKey: mlKem.value });
     const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
@@ -895,10 +898,11 @@ function createDonorRoutes({
     if (requirePostQuantum && !mlKem.value) return sendJson(response, 400, { error: 'release_key_not_post_quantum' });
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    if (role === 'vendor' && !loaded.need.vendorAddress) return sendJson(response, 409, { error: 'need_not_claimed' });
     let address = loaded.need.vendorAddress;
     if (role === 'charity') {
       try { address = charityWallet(loaded.charity); } catch { return sendJson(response, 409, { error: 'charity_wallet_unavailable' }); }
-      if (address === loaded.need.vendorAddress) return sendJson(response, 409, { error: 'same_party' });
+      if (loaded.need.vendorAddress && address === loaded.need.vendorAddress) return sendJson(response, 409, { error: 'same_party' });
     }
     if (!(await accountOk(request, response, role, address))) return undefined;
     const existing = (await donorStore.getReleaseKeys(needId)) || {};

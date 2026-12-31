@@ -10,7 +10,8 @@ export interface CharityNeed {
   amountUsd: string | null;
   currency: string;
   destinationTag?: number;
-  vendor: { name: string; address: string; destinationTag?: number };
+  vendor: { name: string; address: string; destinationTag?: number } | null;
+  claimed?: boolean;
   description: string;
   listingExpiresAt: string;
   cancelAfterDays: number;
@@ -23,8 +24,8 @@ export interface NeedInput {
   unitPriceXrp: string;
   amountUsd: string;
   currency: 'XRP';
-  vendorName: string;
-  vendorAddress: string;
+  vendorName?: string;
+  vendorAddress?: string;
   description: string;
   listingExpiresAt: string;
   cancelAfterDays: number;
@@ -36,8 +37,6 @@ export interface NeedForm {
   quantity: string;
   amountUsd: string;
   unitPriceXrp: string;
-  vendorName: string;
-  vendorAddress: string;
   description: string;
   listingDays: string;
   cancelAfterDays: string;
@@ -57,14 +56,14 @@ const DAY = 86_400_000;
 const CLASSIC = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 
 export function emptyNeedForm(): NeedForm {
-  return { item: '', quantity: '1', amountUsd: '', unitPriceXrp: '', vendorName: '', vendorAddress: '', description: '', listingDays: '30', cancelAfterDays: '30', shippingTier: 'domestic_express' };
+  return { item: '', quantity: '1', amountUsd: '', unitPriceXrp: '', description: '', listingDays: '30', cancelAfterDays: '30', shippingTier: 'domestic_express' };
 }
 
 export function formFromNeed(n: CharityNeed, nowMs = Date.now()): NeedForm {
   const remaining = Math.ceil((Date.parse(n.listingExpiresAt) - nowMs) / DAY);
   return {
     item: n.item, quantity: String(n.quantity), amountUsd: n.amountUsd ?? '', unitPriceXrp: n.unitPriceXrp,
-    vendorName: n.vendor.name, vendorAddress: n.vendor.address, description: n.description,
+    description: n.description,
     listingDays: String(Number.isFinite(remaining) && remaining >= 1 ? Math.min(remaining, 364) : 30),
     cancelAfterDays: String(n.cancelAfterDays), shippingTier: n.shippingTier ?? 'domestic_express',
   };
@@ -95,7 +94,7 @@ export type NeedValidation = { ok: true; body: NeedInput } | { ok: false; error:
 
 export function validateNeedForm(f: NeedForm, nowMs = Date.now(), existing?: CharityNeed | null): NeedValidation {
   const bad = (error: string): NeedValidation => ({ ok: false, error });
-  const item = f.item.trim(), description = f.description.trim(), vendorName = f.vendorName.trim();
+  const item = f.item.trim(), description = f.description.trim();
   if (!item || item.length > 120) return bad('Enter an item name (up to 120 characters).');
   if (!description || description.length > 1000) return bad('Enter a description (up to 1,000 characters).');
   const quantity = Number(f.quantity.trim());
@@ -104,9 +103,7 @@ export function validateNeedForm(f: NeedForm, nowMs = Date.now(), existing?: Cha
   if (!/^\d{1,9}(\.\d{1,2})?$/.test(usd) || Number(usd) <= 0 || Number(usd) > 100_000_000) return bad('Enter the total dollar amount, for example 250.00.');
   const unit = drops(f.unitPriceXrp.trim());
   if (unit === null || unit <= 0n || unit * BigInt(quantity) > 100_000_000_000_000_000n) return bad('Enter the settlement amount per item from the vendor invoice (up to 6 decimal places).');
-  if (!vendorName || vendorName.length > 120) return bad('Choose or enter a vendor.');
-  const vendorAddress = f.vendorAddress.trim();
-  if (!CLASSIC.test(vendorAddress)) return bad('Choose a vendor, or enter the receiving details supplied by the vendor.');
+
   const days = Number(f.listingDays.trim());
   if (!/^\d+$/.test(f.listingDays.trim()) || days < 1 || days > 364) return bad('Keep the listing open for 1 to 364 days.');
   const refund = Number(f.cancelAfterDays.trim());
@@ -117,7 +114,7 @@ export function validateNeedForm(f: NeedForm, nowMs = Date.now(), existing?: Cha
   }
   const body: NeedInput = {
     item, quantity, unitPriceXrp: f.unitPriceXrp.trim(), amountUsd: Number(usd).toFixed(2), currency: 'XRP',
-    vendorName, vendorAddress, description, listingExpiresAt, cancelAfterDays: refund,
+    description, listingExpiresAt, cancelAfterDays: refund,
   };
   // An edit that keeps the same delivery option preserves the server's stored shipping snapshot.
   if (!existing || f.shippingTier !== (existing.shippingTier ?? 'domestic_express')) body.shippingTier = f.shippingTier;

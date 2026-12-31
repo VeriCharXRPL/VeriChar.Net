@@ -27,6 +27,7 @@ function message(e: unknown): string {
   if (code === 'screening_stale') return 'Giving is paused while screening is refreshed. Please try again later.';
   if (code === 'mainnet_closed' || code === 'network_not_allowed') return 'Giving is open on Testnet only right now.';
   if (code === 'step_up_required') return 'Confirm your passcode, then try again.';
+  if (code === 'awaiting_pro_claim' || code === 'need_not_claimed') return 'Awaiting verified pro on VeriPro. Giving opens once a pro accepts this need.';
   if (code === 'wallet_link_required') return 'Connect your signing account once, then give.';
   if (code === 'need_already_funded') return 'This need is already given. Thank you.';
   if (code === 'release_keys_not_registered') return 'Giving is paused until this need’s vendor and charity have both registered their release keys.';
@@ -162,6 +163,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
     if (!linked) { setNote('Connect your signing account once before you give.'); setNoteKind('warn'); return; }
     if (!hasPasskey) { setNote('Add a passkey once in Account & Security before you give.'); setNoteKind('warn'); return; }
     if (network !== 'testnet') { setNote('Giving is open on Testnet only right now.'); setNoteKind('warn'); return; }
+    if (!need.vendor || !need.vendor.address) { setNote(message(new ApiError(409, 'need_not_claimed'))); setNoteKind('warn'); return; }
     const keys = need.releaseKeys || { vendor: null, charity: null };
     if (!keys.vendor || !keys.charity || need.givingPausedReason) { setNote(message(new ApiError(409, need.givingPausedReason || 'release_keys_not_registered'))); setNoteKind('warn'); return; }
     setBusy(true); setNote('Making your gift’s release lock on this phone…'); setNoteKind('warn');
@@ -212,12 +214,12 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
           {(needs || []).map((n) => (
             <View key={n.id} style={st.card}>
               <Text style={st.item}>{n.quantity} × {n.item}</Text>
-              <Body muted>For {n.charity && n.charity.name ? n.charity.name : 'a verified charity'} · delivered by {n.vendor.name}</Body>
+              <Body muted>For {n.charity && n.charity.name ? n.charity.name : 'a verified charity'} · {n.vendor ? ('delivered by ' + n.vendor.name) : 'Awaiting verified pro'}</Body>
               <AmountText sources={[n as unknown as Record<string, unknown>]} open={revealed === n.id} onToggle={() => setRevealed(toggleReveal(revealed, n.id))} style={st.amt} />
               <AmountReveal sources={[n as unknown as Record<string, unknown>]} open={revealed === n.id} style={st.reveal} />
               {chosen && chosen.id === n.id ? (
                 <View style={st.block}>
-                  <Body>Paid only to {n.vendor.name}. VeriChar never holds your gift. 0% platform fee.</Body>
+                  <Body>Paid only to {n.vendor ? n.vendor.name : 'the accepted pro'}. VeriChar never holds your gift. 0% platform fee.</Body>
                   <Button label="Sign gift in Xaman" onPress={() => { void give(n); }} disabled={busy || !linked} />
                   <Button label="Back" kind="ghost" onPress={() => setChosen(null)} />
                 </View>

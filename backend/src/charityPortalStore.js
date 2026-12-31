@@ -35,6 +35,7 @@ const TAG_ATTEMPTS = 32;
 
 const NEED_COLUMNS = `id, application_id, status, item, quantity, unit_price_drops::text AS unit_price_drops,
   total_drops::text AS total_drops, amount_usd_cents::text AS amount_usd_cents, currency, vendor_name, vendor_address, vendor_destination_tag,
+  claimed_by_member_id, claimed_at,
   destination_tag, destination_tag_source, destination_tag_assigned_at, description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at, published_at,
   shipping_tier, shipping_cutoff_seconds`;
 
@@ -63,9 +64,11 @@ function needFromRow(row) {
     totalDrops: String(row.total_drops),
     amountUsdCents: row.amount_usd_cents == null ? null : Number(row.amount_usd_cents),
     currency: row.currency,
-    vendorName: row.vendor_name,
-    vendorAddress: row.vendor_address,
+    vendorName: row.vendor_name || null,
+    vendorAddress: row.vendor_address || null,
     vendorDestinationTag: row.vendor_destination_tag == null ? null : Number(row.vendor_destination_tag),
+    claimedByMemberId: row.claimed_by_member_id || null,
+    claimedAt: iso(row.claimed_at),
     destinationTag: Number(row.destination_tag),
     destinationTagSource: row.destination_tag_source,
     destinationTagAssignedAt: iso(row.destination_tag_assigned_at),
@@ -153,6 +156,24 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         .filter((n) => n.vendorAddress === vendorAddress && String(n.totalDrops) === String(totalDrops) && n.status !== 'draft')
         .slice(0, 50).map(clone);
     },
+    async claimNeed(id, { vendorName, vendorAddress, claimedByMemberId = null }, actor, nowMs = now()) {
+      const { account, method } = actorOf(actor);
+      const existing = needs.get(id);
+      if (!existing) return null;
+      if (existing.vendorAddress) {
+        return { conflict: 'need_already_claimed', vendorAddress: existing.vendorAddress, claimedByMemberId: existing.claimedByMemberId || null };
+      }
+      if (existing.status !== 'open') return { conflict: 'need_not_open', status: existing.status };
+      if (Date.parse(existing.listingExpiresAt) <= nowMs) return { conflict: 'need_expired', status: 'expired' };
+      const at = iso(nowMs);
+      existing.vendorName = vendorName;
+      existing.vendorAddress = vendorAddress;
+      existing.claimedByMemberId = claimedByMemberId || null;
+      existing.claimedAt = at;
+      existing.updatedAt = at;
+      events.push({ needId: id, action: 'claimed', actor: account, method, at });
+      return clone(existing);
+    },
     async listNeedsForCharity(applicationId) {
       return [...needs.values()]
         .filter((n) => n.applicationId === applicationId)
@@ -181,7 +202,11 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       const stored = {
         vendorDestinationTag: null,
         amountUsdCents: null,
+        claimedByMemberId: null,
+        claimedAt: null,
         ...record,
+        vendorName: record.vendorName || null,
+        vendorAddress: record.vendorAddress || null,
         destinationTag,
         destinationTagSource: 'assigned',
         destinationTagAssignedAt: at,
@@ -426,7 +451,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
              CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13, $16, $17, $18)
            RETURNING ${NEED_COLUMNS}`,
           [record.id, record.applicationId, record.item, record.quantity, record.unitPriceDrops,
-            record.totalDrops, record.currency, record.vendorName, record.vendorAddress,
+            record.totalDrops, record.currency, record.vendorName || null, record.vendorAddress || null,
             record.description, record.listingExpiresAt,
             record.cancelAfterDays, at, draft ? 'draft' : 'open', destinationTag, record.amountUsdCents ?? null,
             record.shippingTier ?? null, record.shippingCutoffSeconds ?? null]
@@ -461,7 +486,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
            WHERE id = $1 AND application_id = $2
            RETURNING ${NEED_COLUMNS}`,
           [id, applicationId, fields.item, fields.quantity, fields.unitPriceDrops, fields.totalDrops,
-            fields.currency, fields.vendorName, fields.vendorAddress,
+            fields.currency, fields.vendorName || null, fields.vendorAddress || null,
             fields.description, fields.listingExpiresAt, fields.cancelAfterDays, at, fields.amountUsdCents ?? null,
             fields.shippingTier ?? null, fields.shippingCutoffSeconds ?? null]
         );
@@ -471,6 +496,46 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
           [id, account, method, at]
         );
         return needFromRow(rows[0]);
+      });
+    },
+    async claimNeed(id, { vendorName, vendorAddress, claimedByMemberId = null }, actor, nowMs = Date.now()) {
+      const { account, method } = actorOf(actor);
+      return inTransaction(async (client) => {
+        const at = iso(nowMs);
+        const updated = await client.query(
+          `UPDATE charity_needs
+              SET vendor_name = $2,
+                  vendor_address = $3,
+                  claimed_by_member_id = $4,
+                  claimed_at = $5,
+                  updated_at = $5
+            WHERE id = $1
+              AND status = 'open'
+              AND vendor_address IS NULL
+              AND listing_expires_at > $5
+            RETURNING ${NEED_COLUMNS}`,
+          [id, vendorName, vendorAddress, claimedByMemberId || null, at]
+        );
+        if (updated.rows[0]) {
+          await client.query(
+            `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
+             VALUES ($1, 'claimed', $2, $3, $4)`,
+            [id, account, method, at]
+          );
+          return needFromRow(updated.rows[0]);
+        }
+        const existing = await client.query(
+          'SELECT status, vendor_address, claimed_by_member_id, listing_expires_at FROM charity_needs WHERE id = $1',
+          [id]
+        );
+        if (!existing.rows[0]) return null;
+        const row = existing.rows[0];
+        if (row.vendor_address) {
+          return { conflict: 'need_already_claimed', vendorAddress: row.vendor_address, claimedByMemberId: row.claimed_by_member_id || null };
+        }
+        if (row.status !== 'open') return { conflict: 'need_not_open', status: row.status };
+        if (new Date(row.listing_expires_at).getTime() <= nowMs) return { conflict: 'need_expired', status: 'expired' };
+        return { conflict: 'need_not_open', status: row.status };
       });
     },
     async withdrawNeed(id, applicationId, actor, nowMs = Date.now()) {

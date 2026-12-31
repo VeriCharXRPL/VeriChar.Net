@@ -8,7 +8,7 @@ import { toggleReveal } from '../../ui/money.ts';
 import { theme } from '../../ui/theme.ts';
 import {
   canManageNeed, DEFAULT_SHIPPING_TIERS, emptyNeedForm, filterNeeds, formFromNeed, needPreview,
-  needStatusLabel, SETTLEMENT_FIELD_LABEL, validateNeedForm, vendorChoices, type CharityNeed, type NeedFilter, type NeedForm,
+  needStatusLabel, SETTLEMENT_FIELD_LABEL, validateNeedForm, type CharityNeed, type NeedFilter, type NeedForm,
 } from '../../state/charityNeeds.ts';
 
 const ERRORS: Record<string, string> = {
@@ -43,8 +43,6 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
   const [editing, setEditing] = useState<CharityNeed | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const [settlementOpen, setSettlementOpen] = useState(false);
-  const [newVendor, setNewVendor] = useState(false);
-  const [showVendors, setShowVendors] = useState(false);
   const [confirmWithdraw, setConfirmWithdraw] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,8 +75,7 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
   const start = (n: CharityNeed | null) => {
     setEditing(n);
     setForm(n ? formFromNeed(n) : emptyNeedForm());
-    setNewVendor(!n && vendorChoices(needs).length === 0);
-    setShowVendors(false);
+
     setSettlementOpen(false);
     setRevealed(null);
     setConfirmWithdraw(null);
@@ -134,7 +131,6 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
   const note = msg ? <Note kind={msg.kind}>{msg.text}</Note> : null;
 
   if (form) {
-    const vendors = vendorChoices(needs);
     const preview = needPreview(form);
     const canPublish = charity?.canPublish !== false;
     return (
@@ -156,26 +152,7 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
         ) : null}
         <Field label="Description" value={form.description} onChangeText={(v) => set('description', v)} maxLength={1000} multiline />
 
-        <Text style={st.heading}>Vendor</Text>
-        {!newVendor && form.vendorAddress ? <Body>{form.vendorName}</Body> : null}
-        {!newVendor ? (
-          <>
-            {vendors.length ? <Button kind="ghost" label={showVendors ? 'Close vendor list' : form.vendorAddress ? 'Change vendor' : 'Choose a vendor'} onPress={() => setShowVendors((o) => !o)} /> : null}
-            {showVendors ? vendors.map((v, i) => (
-              <Button key={v.address} kind={form.vendorAddress === v.address ? 'primary' : 'ghost'}
-                label={vendors.filter((x) => x.name === v.name).length > 1 ? v.name + ' (' + (i + 1) + ')' : v.name}
-                onPress={() => { setForm((f) => f ? { ...f, vendorName: v.name, vendorAddress: v.address } : f); setShowVendors(false); }} />
-            )) : null}
-            <Button kind="ghost" label="Use another vendor" onPress={() => { setNewVendor(true); setShowVendors(false); setForm((f) => f ? { ...f, vendorName: '', vendorAddress: '' } : f); }} />
-          </>
-        ) : (
-          <>
-            <Field label="Vendor name" value={form.vendorName} onChangeText={(v) => set('vendorName', v)} maxLength={120} />
-            <Field label="Vendor receiving details" value={form.vendorAddress} onChangeText={(v) => set('vendorAddress', v.trim())} autoCapitalize="none" autoCorrect={false} maxLength={35} />
-            <Body muted>Copy the receiving details from the vendor’s invoice. Donors pay this vendor directly.</Body>
-            {vendors.length ? <Button kind="ghost" label="Choose a previous vendor" onPress={() => { setNewVendor(false); setShowVendors(true); setForm((f) => f ? { ...f, vendorName: '', vendorAddress: '' } : f); }} /> : null}
-          </>
-        )}
+        <Body muted>Published needs open on VeriPro so any verified pro can accept and fulfill them.</Body>
 
         <Text style={st.heading}>Delivery option</Text>
         <Row>
@@ -225,7 +202,7 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
       {shown.map((n) => (
         <View key={n.id} style={st.item}>
           <Text style={st.heading}>{n.item} × {n.quantity}</Text>
-          <Body muted>{n.vendor.name} · {needStatusLabel(n.status)}</Body>
+          <Body muted>{n.vendor ? n.vendor.name : 'Awaiting verified pro'} · {needStatusLabel(n.status)}</Body>
           <AmountText sources={[n]} open={revealed === n.id} onToggle={() => setRevealed((o) => toggleReveal(o, n.id))} style={st.amountText} />
           <AmountReveal sources={[n]} open={revealed === n.id} style={st.sub} />
           <Body muted>{n.description}</Body>

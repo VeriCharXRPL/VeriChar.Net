@@ -797,6 +797,11 @@ function createCharityPortalRoutes({
       // Shipping tier: omitted keeps the need's current snapshot; a sent tier is re-resolved.
       const existing = await portalStore.getNeed(needId);
       if (existing && existing.applicationId !== ctx.application.id) return sendJson(response, 404, { error: 'need_not_found' });
+      // Preserve an existing claimed/named payee when the charity edits other fields without naming a vendor.
+      if (existing && existing.vendorAddress && !fields.vendorAddress) {
+        fields.vendorName = existing.vendorName;
+        fields.vendorAddress = existing.vendorAddress;
+      }
       Object.assign(fields, resolveNeedShippingTier(fields, existing || null));
       const result = await portalStore.updateNeed(needId, ctx.application.id, fields, actor, ctx.nowMs, { statuses });
       if (!result) return sendJson(response, 404, { error: 'need_not_found' });

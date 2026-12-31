@@ -116,3 +116,7 @@ cp "$web/account.html" "$dest/account/index.html"
 cp "$web/review.html" "$dest/review.html"
 mkdir -p "$dest/review"
 cp "$web/review.html" "$dest/review/index.html"
+# VeriPro Job Connector (Testnet): served at /veripro.html and /veripro (directory index).
+cp "$root/veripro/veripro.html" "$dest/veripro.html"
+mkdir -p "$dest/veripro"
+cp "$root/veripro/veripro.html" "$dest/veripro/index.html"

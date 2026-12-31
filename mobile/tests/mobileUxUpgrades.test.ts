@@ -245,7 +245,7 @@ test('app lock: UI, notifications and signing returns respect the lock without c
 
 const form = () => ({
   ...emptyNeedForm(), item: 'Blankets', quantity: '4', amountUsd: '120', unitPriceXrp: '2.5',
-  vendorName: 'Supply Co', vendorAddress: ADDR, description: 'Warm blankets for winter.',
+  description: 'Warm blankets for winter.',
 });
 function need(over: Partial<CharityNeed> = {}): CharityNeed {
   const v = validateNeedForm(form());
@@ -253,7 +253,7 @@ function need(over: Partial<CharityNeed> = {}): CharityNeed {
   const b = v.body;
   return {
     id: UUID_A, status: 'open', item: b.item, quantity: b.quantity, unitPriceXrp: b.unitPriceXrp, totalXrp: '10',
-    amountUsd: b.amountUsd, currency: 'XRP', vendor: { name: b.vendorName, address: b.vendorAddress },
+    amountUsd: b.amountUsd, currency: 'XRP', vendor: { name: 'Supply Co', address: ADDR },
     description: b.description, listingExpiresAt: b.listingExpiresAt, cancelAfterDays: b.cancelAfterDays, shippingTier: b.shippingTier,
     ...over,
   };
@@ -267,7 +267,7 @@ test('charity needs: form builds a full payload accepted by the backend and reje
   assert.equal(v.body.unitPriceXrp, '2.5');
   assert.equal(v.body.currency, 'XRP');
   assert.doesNotThrow(() => backend.validateNeedInput(v.body));
-  for (const bad of [{ item: '' }, { quantity: '0' }, { quantity: '1.5' }, { amountUsd: '' }, { unitPriceXrp: '' }, { vendorAddress: 'bad' }, { cancelAfterDays: '0' }]) {
+  for (const bad of [{ item: '' }, { quantity: '0' }, { quantity: '1.5' }, { amountUsd: '' }, { unitPriceXrp: '' }, { cancelAfterDays: '0' }]) {
     assert.equal(validateNeedForm({ ...form(), ...bad }).ok, false, JSON.stringify(bad));
   }
   const n = need();

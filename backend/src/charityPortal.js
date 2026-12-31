@@ -369,7 +369,27 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
 
   const item = text(input.item, 'item', 120);
   const description = text(input.description, 'description', 1000);
-  const vendorName = text(input.vendorName, 'vendorName', 120);
+
+  const rawVendorName = input.vendorName === undefined || input.vendorName === null ? '' : (typeof input.vendorName === 'string' ? input.vendorName.trim() : input.vendorName);
+  const rawVendorAddress = input.vendorAddress === undefined || input.vendorAddress === null ? '' : (typeof input.vendorAddress === 'string' ? input.vendorAddress.trim() : input.vendorAddress);
+  const hasVendorName = rawVendorName !== '';
+  const hasVendorAddress = rawVendorAddress !== '';
+
+  let vendorName = null;
+  let vendorAddress = null;
+  if (hasVendorName || hasVendorAddress) {
+    vendorName = text(input.vendorName, 'vendorName', 120);
+    if (typeof rawVendorAddress !== 'string' || !xrpl.isValidClassicAddress(rawVendorAddress)) {
+      fail('invalid_vendor_address', 'vendorAddress');
+    }
+    vendorAddress = rawVendorAddress;
+    const charityClassic = toClassicAddress(charityAddress);
+    if (charityClassic && vendorAddress === charityClassic) {
+      // Funds go only to the vendor; a charity can never name its own account.
+      fail('vendor_is_charity', 'vendorAddress');
+    }
+    if (controlledAddresses.has(vendorAddress)) fail('custodial_address_rejected', 'vendorAddress');
+  }
 
   const quantity = input.quantity;
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) fail('invalid_quantity', 'quantity');
@@ -378,17 +398,6 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
   const amountUsdCents = usdCentsFromInput(input);
   const totalDrops = unitPriceDrops * BigInt(quantity);
   if (totalDrops > MAX_XRP_DROPS) fail('invalid_amount', 'unitPriceXrp');
-
-  const vendorAddress = input.vendorAddress;
-  if (typeof vendorAddress !== 'string' || !xrpl.isValidClassicAddress(vendorAddress)) {
-    fail('invalid_vendor_address', 'vendorAddress');
-  }
-  const charityClassic = toClassicAddress(charityAddress);
-  if (charityClassic && vendorAddress === charityClassic) {
-    // Funds go only to the vendor; a charity can never name its own account.
-    fail('vendor_is_charity', 'vendorAddress');
-  }
-  if (controlledAddresses.has(vendorAddress)) fail('custodial_address_rejected', 'vendorAddress');
 
   // VeriChar assigns the destination tag (allocateDestinationTag); a vendor-chosen tag
   // would collide with it, because one transaction carries one DestinationTag.
@@ -510,11 +519,13 @@ function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {})
     currency: record.currency,
     destinationTag: record.destinationTag,
     destinationTagSource: record.destinationTagSource || 'assigned',
-    vendor: {
+    vendor: record.vendorAddress ? {
       name: record.vendorName,
       address: record.vendorAddress,
       destinationTag: record.destinationTag,
-    },
+    } : null,
+    claimed: Boolean(record.vendorAddress),
+    claimedAt: record.claimedAt || null,
     description: record.description,
     listingExpiresAt: record.listingExpiresAt,
     cancelAfterDays: record.cancelAfterDays,
@@ -525,7 +536,7 @@ function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {})
     publishedAt: record.publishedAt || null,
     network: 'testnet',
   };
-  if (view.status === 'open') view.escrowTerms = escrowTermsForNeed(record, nowMs);
+  if (view.status === 'open' && record.vendorAddress) view.escrowTerms = escrowTermsForNeed(record, nowMs);
   if (includeEvents && record.events) view.events = record.events;
   return view;
 }

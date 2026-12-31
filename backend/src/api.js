@@ -716,6 +716,7 @@ function createApiServer({
     deliveryStore,
     donorStore,
     vendorStore,
+    resolveCharity,
     authenticateReviewer: (request) => authenticate(request, tokenRecords),
     screeningGate,
     emailSender,

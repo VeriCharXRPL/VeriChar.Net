@@ -9,9 +9,10 @@ const ROOT = path.resolve(__dirname, '../..');
 const MIGRATIONS = path.join(ROOT, 'backend/migrations');
 
 describe('VeriPro scaffold, isolation, and migration guards', () => {
-  it('keeps veripro/ off live verichar.net (publish-static-site.sh) and VERIPRO_TESTNET unset in render blueprints', () => {
+  it('publishes veripro/veripro.html in publish-static-site.sh and keeps VERIPRO_TESTNET unset in render blueprints', () => {
     const pub = fs.readFileSync(path.join(ROOT, 'scripts/publish-static-site.sh'), 'utf8');
-    assert.doesNotMatch(pub, /veripro/i, 'publish-static-site.sh must not deploy veripro/');
+    assert.match(pub, /veripro\/veripro\.html/, 'publish-static-site.sh must publish veripro/veripro.html');
+    assert.match(pub, /veripro\/index\.html/, 'publish-static-site.sh must publish /veripro/index.html');
 
     for (const yml of ['render.yaml', 'render-static.yaml']) {
       const content = fs.readFileSync(path.join(ROOT, yml), 'utf8');
