@@ -174,7 +174,7 @@ test('screens: sign-in is email / mobile + code, then passcode and 2-step; Xaman
   assert.ok(!/xamanSignIn|signer\.sign|linkAccount|signInChallenge|already sign in with Xaman|Xaman account address/.test(src), 'Xaman is not the default sign-in method on AccountSignIn');
   // Only legacy accounts with no email or phone sign-in renew an existing sign-in with their linked Xaman account.
   assert.doesNotMatch(first, /walletReverify\.start|signInChallenge/);
-  assert.match(first, /\{rememberedWallet \? <Button label="Sign in with Xaman" kind="ghost"/);
+  assert.match(first, /\(walletAvailable \?\? rememberedWallet\) \? <Button label="Sign in with Xaman" kind="ghost"/);
   assert.doesNotMatch(src, /useSigner/);
   assert.match(src, /Passcode/);
   assert.match(src, /2-step/);

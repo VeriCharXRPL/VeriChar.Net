@@ -390,6 +390,15 @@
 
   // ---------- wallet sign-in ----------
   let challenge = null;
+  const WALLET_REVERIFY_KEY = 'verichar.walletReverify';
+  function walletReverifyPending() {
+    try { return sessionStorage.getItem(WALLET_REVERIFY_KEY) === '1'; } catch (e) { return walletReverifyMemory; }
+  }
+  let walletReverifyMemory = false;
+  function setWalletReverifyPending(on) {
+    walletReverifyMemory = Boolean(on);
+    try { if (on) sessionStorage.setItem(WALLET_REVERIFY_KEY, '1'); else sessionStorage.removeItem(WALLET_REVERIFY_KEY); } catch (e) { /* memory keeps it */ }
+  }
   let mode = 'signin'; // or 'reset': wallet-signed recovery that erases vault, passcode and 2FA
   $('#signinStart').addEventListener('click', () => startChallenge('signin'));
   $('#resetStart').addEventListener('click', () => {
@@ -401,7 +410,19 @@
     const role = $('#role').value; const address = $('#address').value.trim();
     if (!CLASSIC_RE.test(address)) return say('#signinMsg', 'err', 'Enter your XRPL wallet address (starts with r).');
     const via = $('#viaXaman').checked ? 'xaman' : undefined;
-    const r = await api('/v1/account/' + which + '/challenge', { method: 'POST', body: via ? { role, address, via } : { role, address } });
+    const reverifying = which === 'signin' && walletReverifyPending();
+    let r = reverifying
+      ? await api('/v1/account/signin/challenge', { method: 'POST', body: via ? { reverify: true, via } : { reverify: true } })
+      : await api('/v1/account/' + which + '/challenge', { method: 'POST', body: via ? { role, address, via } : { role, address } });
+    if (reverifying && r.status === 401) {
+      // The previous session ended; the wallet itself can start a new sign-in.
+      setWalletReverifyPending(null);
+      r = await api('/v1/account/signin/challenge', { method: 'POST', body: via ? { role, address, via } : { role, address } });
+    } else if (reverifying && r.ok && r.body && r.body.statement) {
+      // Show the wallet the server chose: the signed-in account's linked wallet.
+      $('#address').value = r.body.statement.address;
+      $('#role').value = r.body.statement.role;
+    }
     if (!r.ok) return say('#signinMsg', 'err', errText(r.body, r.status));
     challenge = r.body;
     if (via && r.body.xaman) rememberXaman({ kind: which, challengeId: r.body.challengeId, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
@@ -472,6 +493,7 @@
     } finally { finishingSignin = false; }
     if (r.status === 202) return say('#signinMsg', 'warn', 'Not signed yet. Finish in Xaman, then try again.');
     if (!r.ok) return say('#signinMsg', 'err', errText(r.body, r.status));
+    setWalletReverifyPending(null);
     saveSession({ token: r.body.token, expiresAt: r.body.expiresAt });
     forgetXaman();
     if (mode === 'reset') { lockVault(); $('#resetConfirm').checked = false; }
@@ -504,7 +526,8 @@
     return say('#passMsg', 'ok', 'Account reset. Set a new passcode, then turn on 2-step verification again.');
   });
 
-  $('#logout').addEventListener('click', async () => { await api('/v1/account/session/logout', { method: 'POST', body: {} }); forgetXaman(); lockVault(); saveSession(null); status = null; render(); });
+  $('#logout').addEventListener('click', async () => {
+    setWalletReverifyPending(false); await api('/v1/account/session/logout', { method: 'POST', body: {} }); forgetXaman(); lockVault(); saveSession(null); status = null; render(); });
 
 
   // First-time setup on a session that is not fresh from sign-in: the server answers
@@ -526,6 +549,7 @@
       pickTab('wallet');
       mode = 'signin';
       $('#address').value = account.address;
+      setWalletReverifyPending(true);
       show('#signinManual', false); show('#signinXaman', false);
       return say('#signinMsg', 'warn', ERRORS.account_session_required);
     }

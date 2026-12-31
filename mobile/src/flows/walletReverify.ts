@@ -2,15 +2,17 @@
  * Legacy accounts that sign in only with their wallet: renew the sign-in with the wallet already linked
  * to the account. The signer saves the new session as soon as Xaman finishes, even if this screen closed.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, type ApiClient } from '../api/client.ts';
-import { isCompanionRole, type CompanionRole } from '../security/scopeGuard.ts';
+import type { PendingRequest } from '../auth/xamanSession.ts';
+import { isCompanionRole } from '../security/scopeGuard.ts';
 import { sessions } from '../state/sessions.ts';
 import { plain } from '../ui/copy.ts';
 import { useOptionalSigner, useXamanRecovered } from './signer.tsx';
 
 export type WalletAccount = { id: string; role: string; address: string };
 export type WalletReverifyScreen = 'xaman-reverify-signin' | 'xaman-reverify-settings';
+export type WalletReturnPanel = NonNullable<PendingRequest['ctx']['panel']>;
 
 export function walletFromRefusal(e: unknown, expectedId?: string): WalletAccount | null {
   if (!(e instanceof ApiError) || e.code !== 'contact_unavailable') return null;
@@ -21,10 +23,11 @@ export function walletFromRefusal(e: unknown, expectedId?: string): WalletAccoun
 }
 
 export function useWalletReverify(
-  api: Pick<ApiClient, 'signInChallenge'>,
+  api: Pick<ApiClient, 'signInChallenge' | 'walletReverifyChallenge'>,
   screen: WalletReverifyScreen,
   onDone: () => Promise<void> | void,
   onMessage: (m: { kind: 'warn' | 'err'; text: string }) => void,
+  returnPanel?: { save: () => WalletReturnPanel; restore: (panel: WalletReturnPanel) => void },
 ) {
   const signer = useOptionalSigner();
   const [wallet, setWalletState] = useState<WalletAccount | null>(null);
@@ -32,6 +35,25 @@ export function useWalletReverify(
   const running = useRef(false);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const mounted = useRef(true);
+  const attempt = useRef(0);
+  const leaving = useRef(false);
+  const panels = useRef(returnPanel);
+  panels.current = returnPanel;
+
+  useEffect(() => {
+    mounted.current = true;
+    let cancelled = false;
+    if (panels.current && signer?.savedWalletReverify) {
+      void signer.savedWalletReverify(screen).then((saved) => {
+        if (!cancelled && saved?.ctx.panel && !saved.ctx.dismissed) panels.current?.restore(saved.ctx.panel);
+      }).catch(() => undefined);
+    }
+    return () => { cancelled = true; mounted.current = false; };
+  }, [signer, screen]);
+
+  const done = useRef(onDone);
+  done.current = onDone;
 
   const complete = async () => {
     pendingRef.current = true;
@@ -44,20 +66,31 @@ export function useWalletReverify(
     pendingRef.current = false;
     setPending(false);
   };
-  const done = useRef(onDone);
-  done.current = onDone;
 
   const setWallet = (next: WalletAccount | null) => { current.current = next; setWalletState(next); };
 
   useXamanRecovered(async (event) => {
     if (event.request.kind !== 'account' || event.request.ctx?.screen !== screen) return false;
-    const expected = event.request.ctx.id;
+    const ctx = event.request.ctx;
+    const expected = ctx.id;
+    if (ctx.dismissed) {
+      // The person left this screen. Keep the saved sign-in, but do not pull them into another screen.
+      if (!event.discarded && screen === 'xaman-reverify-signin' && sessions.account()) {
+        pendingRef.current = true;
+        setPending(true);
+      }
+      return true;
+    }
     if (current.current && expected !== current.current.id) return true;
     if (event.discarded) {
       onMessage({ kind: 'warn', text: plain(event.reason ?? (event.discarded === 'rejected' ? 'signature_declined' : 'challenge_expired')) });
       return true;
     }
     if (!sessions.account()) return true;
+    if (panels.current) {
+      if (!ctx.panel) return true;
+      panels.current.restore(ctx.panel);
+    }
     // The signer already saved the verified session.
     setWallet(null);
     try { await complete(); }
@@ -66,7 +99,7 @@ export function useWalletReverify(
   });
 
   const start = async (target: WalletAccount | null = current.current) => {
-    if (running.current) return;
+    if (running.current || leaving.current) return;
     if (pendingRef.current) {
       running.current = true;
       try { await complete(); }
@@ -82,17 +115,36 @@ export function useWalletReverify(
       return;
     }
     const role = target.role;
+    const mine = ++attempt.current;
+    const ctx: PendingRequest['ctx'] = { screen, id: target.id, ...(panels.current ? { panel: panels.current.save() } : {}) };
     running.current = true;
     try {
       const t = await signer.sign({
         kind: 'account',
         purpose: 'Confirm in Xaman.',
-        ctx: { screen, id: target.id },
+        ctx,
+        isActive: () => mounted.current,
+        isCancelled: () => attempt.current !== mine,
         start: async () => {
-          const r = await api.signInChallenge(role, target.address);
+          let r;
+          if (sessions.account()) {
+            try {
+              r = await api.walletReverifyChallenge();
+              ctx.bound = true;
+            } catch (e) {
+              // The previous session already ended: sign in with the remembered wallet instead.
+              if (!(e instanceof ApiError) || e.status !== 401 || e.code !== 'account_session_required') throw e;
+              r = await api.signInChallenge(role, target.address);
+              ctx.bound = false;
+            }
+          } else {
+            r = await api.signInChallenge(role, target.address);
+          }
+          if (attempt.current !== mine) return { requestId: r.challengeId, requestSecret: r.requestSecret, signUrl: null, expiresAt: r.expiresAt };
           return { requestId: r.challengeId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt };
         },
       });
+      if (attempt.current !== mine) return;
       if (t.state === 'cancelled') return;
       if (t.state === 'deferred') return;
       if (t.state !== 'done') {
@@ -111,11 +163,50 @@ export function useWalletReverify(
       setWallet(null);
       await complete();
     } catch (e) {
-      onMessage({ kind: 'err', text: e instanceof ApiError ? plain(e.code) : plain('network') });
+      if (attempt.current === mine) onMessage({ kind: 'err', text: e instanceof ApiError ? plain(e.code) : plain('network') });
     } finally {
-      running.current = false;
+      if (attempt.current === mine) running.current = false;
     }
   };
 
-  return { wallet, setWallet, start, pending };
+  /** Leave this screen, ending or deferring its Xaman request. A signature that already completed continues setup. */
+  const leave = async (): Promise<void> => {
+    if (leaving.current) return;
+    leaving.current = true;
+    try {
+      if (signer?.leaveWalletReverify) {
+        const completed = await signer.leaveWalletReverify(screen);
+        if (completed) {
+          const r = completed.result as { token?: string; account?: { id?: string } };
+          if (r?.account?.id && completed.request.ctx.id && r.account.id !== completed.request.ctx.id) {
+            onMessage({ kind: 'err', text: plain('account_mismatch') });
+          } else if (r?.token && sessions.account()) {
+            attempt.current++;
+            running.current = false;
+            if (panels.current && completed.request.ctx.panel) panels.current.restore(completed.request.ctx.panel);
+            setWallet(null);
+            try { await complete(); }
+            catch (e) { onMessage({ kind: 'err', text: e instanceof ApiError ? plain(e.code) : plain('network') }); }
+            return;
+          }
+        }
+      }
+    } catch (e) {
+      onMessage({ kind: 'err', text: e instanceof ApiError ? plain(e.code) : plain('network') });
+    } finally {
+      leaving.current = false;
+    }
+    attempt.current++;
+    running.current = false;
+    onLeave.current();
+  };
+  const onLeave = useRef<() => void>(() => undefined);
+
+  /** The latest destination for Back; set by the screen on each render. */
+  const back = (go: () => void): void => {
+    onLeave.current = go;
+    void leave();
+  };
+
+  return { wallet, setWallet, start, pending, back };
 }

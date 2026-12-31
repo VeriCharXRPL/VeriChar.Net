@@ -324,6 +324,158 @@ function suite(name, makeStore) {
       assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
     });
 
+    const walletFixture = () => {
+      const xrpl = require('xrpl');
+      const partyKeys = require('../src/partyKeys');
+      const signature = (ch, wallet) => ({ challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, wallet) });
+      const otherSignature = (ch, wallet) => ({
+        challengeId: ch.body.challengeId,
+        ...partyKeys.signStatement({ ...ch.body.statement, address: wallet.classicAddress }, wallet),
+      });
+      const signIn = async (wallet, device = null) => {
+        const ch = await call('POST', '/v1/account/signin/challenge', { body: { role: 'charity', address: wallet.classicAddress } });
+        assert.equal(ch.status, 201, JSON.stringify(ch.body));
+        const fin = await call('POST', '/v1/account/signin/finish', { body: signature(ch, wallet), device });
+        assert.equal(fin.status, 201, JSON.stringify(fin.body));
+        return fin.body;
+      };
+      const challenge = (token, device = null) => call('POST', '/v1/account/signin/challenge', { body: { reverify: true, client: 'mobile' }, token, device });
+      return { xrpl, partyKeys, signature, otherSignature, signIn, challenge };
+    };
+
+    it('a different-account wallet signature against a session-bound wallet challenge is refused by the server', async () => {
+      const w = walletFixture();
+      const device = deviceKey();
+      const mine = w.xrpl.Wallet.generate();
+      const other = w.xrpl.Wallet.generate();
+      const first = await w.signIn(mine, device);
+      const stranger = await w.signIn(other);
+      clock += 11 * MIN;
+
+      const supplied = await call('POST', '/v1/account/signin/challenge', {
+        token: first.token, device, body: { reverify: true, role: 'charity', address: other.classicAddress },
+      });
+      assert.equal(supplied.status, 400, JSON.stringify(supplied.body));
+      assert.equal(supplied.body.challengeId, undefined);
+      assert.equal((await call('POST', '/v1/account/signin/challenge', { body: { reverify: true } })).status, 401);
+
+      const ch = await w.challenge(first.token, device);
+      assert.equal(ch.status, 201, JSON.stringify(ch.body));
+      assert.equal(ch.body.statement.address, mine.classicAddress);
+      assert.equal(ch.body.statement.role, 'charity');
+
+      const wrongWallet = await call('POST', '/v1/account/signin/finish', { token: first.token, device, body: w.otherSignature(ch, other) });
+      assert.ok(wrongWallet.status >= 400 && wrongWallet.status < 500, JSON.stringify(wrongWallet));
+      assert.equal(wrongWallet.body.token, undefined);
+
+      const wrongSession = await call('POST', '/v1/account/signin/finish', { token: stranger.token, body: w.signature(ch, mine) });
+      assert.equal(wrongSession.status, 403, JSON.stringify(wrongSession.body));
+      assert.equal(wrongSession.body.error, 'account_mismatch');
+      assert.equal(wrongSession.body.token, undefined);
+
+      const noSession = await call('POST', '/v1/account/signin/finish', { body: w.signature(ch, mine) });
+      assert.equal(noSession.status, 401, JSON.stringify(noSession.body));
+
+      assert.equal((await call('GET', '/v1/account/session', { token: first.token, device })).status, 200);
+      assert.equal((await call('GET', '/v1/account/session', { token: stranger.token })).status, 200);
+
+      const linked = await store.getAccountById(first.account.id);
+      const hash = (t) => crypto.createHash('sha256').update(resolveToken(t)).digest('hex');
+      const saved = await store.getWalletChallenge(ch.body.challengeId);
+      assert.deepEqual(saved.reverify, { accountId: linked.id, sessionHash: hash(first.token) });
+
+      const ok = await call('POST', '/v1/account/signin/finish', { token: first.token, device, body: w.signature(ch, mine) });
+      assert.equal(ok.status, 201, JSON.stringify(ok.body));
+      assert.equal(ok.body.account.id, first.account.id);
+      assert.equal((await call('POST', '/v1/account/passcode', { token: ok.body.token, device, body: await passcodeBody() })).status, 200);
+    });
+
+    it('a successful wallet re-verification revokes only the previous session of this device', async () => {
+      const w = walletFixture();
+      const device = deviceKey();
+      const wallet = w.xrpl.Wallet.generate();
+      const first = await w.signIn(wallet, device);
+      const otherPhone = await w.signIn(wallet, deviceKey());
+      const sameAccountHere = await w.signIn(wallet, device);
+      clock += 11 * MIN;
+      assert.ok(refused(await call('POST', '/v1/account/passcode', { token: first.token, device, body: await passcodeBody() })));
+
+      const ch = await w.challenge(first.token, device);
+      assert.equal(ch.status, 201, JSON.stringify(ch.body));
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+
+      // Another device's session for the same account cannot finish this challenge.
+      const cross = await call('POST', '/v1/account/signin/finish', { token: sameAccountHere.token, device, body: w.signature(ch, wallet) });
+      assert.equal(cross.status, 403, JSON.stringify(cross.body));
+
+      // Unlocking the phone refreshes the session while the person is away; the refreshed session can finish.
+      const refreshed = await call('POST', '/v1/account/session/refresh', { token: first.token, device, body: {} });
+      assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+      const previousToken = resolveToken(first.token);
+      const previous = await store.getSession(hash(previousToken));
+
+      const fin = await call('POST', '/v1/account/signin/finish', { token: first.token, device, body: w.signature(ch, wallet) });
+      assert.equal(fin.status, 201, JSON.stringify(fin.body));
+      assert.equal(fin.body.setupNeedsReverify, false);
+      const ended = await store.getSession(hash(previousToken));
+      assert.ok(ended.revokedAt);
+      assert.equal(ended.replacedByHash, hash(fin.body.token));
+
+      const next = await store.getSession(hash(fin.body.token));
+      assert.equal(Date.parse(next.expiresAt), Date.parse(previous.expiresAt));
+      assert.ok(next.deviceJkt);
+      assert.equal((await call('GET', '/v1/account/session', { token: fin.body.token, device })).status, 200);
+      assert.equal((await call('POST', '/v1/account/signin/finish', { token: fin.body.token, device, body: w.signature(ch, wallet) })).status, 410);
+
+      for (const t of [otherPhone.token, sameAccountHere.token]) {
+        assert.equal((await store.getSession(hash(resolveToken(t)))).revokedAt || null, null);
+      }
+    });
+
+    it('wallet re-verification on the web revokes the browser session, and a session that expires during signing recovers', async () => {
+      const w = walletFixture();
+      const wallet = w.xrpl.Wallet.generate();
+      const first = await w.signIn(wallet);
+      const other = await w.signIn(wallet);
+      clock += 11 * MIN;
+
+      const web = async (path, body, cookie) => {
+        const res = await fetch(base + path, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json', origin: 'https://verichar.net', 'x-verichar-csrf': '1',
+            ...(cookie ? { cookie: 'vc_account_session=' + cookie } : {}),
+          },
+          body: JSON.stringify(body),
+        });
+        let json = null; try { json = await res.json(); } catch { /* empty */ }
+        return { status: res.status, body: json };
+      };
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      const ch = await web('/v1/account/signin/challenge', { reverify: true }, first.token);
+      assert.equal(ch.status, 201, JSON.stringify(ch.body));
+      const fin = await web('/v1/account/signin/finish', w.signature(ch, wallet), first.token);
+      assert.equal(fin.status, 201, JSON.stringify(fin.body));
+      assert.ok((await store.getSession(hash(first.token))).revokedAt);
+      assert.equal((await store.getSession(hash(other.token))).revokedAt || null, null);
+
+      clock += 17 * MIN;
+      const later = await w.challenge(other.token);
+      assert.equal(later.status, 201, JSON.stringify(later.body));
+      clock += 3 * MIN;
+      const recovered = await call('POST', '/v1/account/signin/finish', { body: w.signature(later, wallet) });
+      assert.equal(recovered.status, 201, JSON.stringify(recovered.body));
+      assert.equal(recovered.body.account.id, first.account.id);
+      assert.equal((await store.getSession(hash(other.token))).replacedByHash, hash(recovered.body.token));
+
+      const signedOut = await w.challenge(recovered.body.token);
+      assert.equal(signedOut.status, 201, JSON.stringify(signedOut.body));
+      assert.equal((await call('POST', '/v1/account/session/logout', { token: recovered.body.token, body: {} })).status, 200);
+      const denied = await call('POST', '/v1/account/signin/finish', { body: w.signature(signedOut, wallet) });
+      assert.equal(denied.status, 401, JSON.stringify(denied.body));
+      assert.equal(denied.body.token, undefined);
+    });
+
     for (const ending of ['revoked', 'expired', 'absolute expiry']) {
       it('a session that ends while re-verifying (' + ending + ') leaves the code usable for sign-in', async () => {
         const name = ending.replace(' ', '-');

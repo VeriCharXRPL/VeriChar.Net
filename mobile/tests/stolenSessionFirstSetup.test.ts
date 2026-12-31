@@ -57,7 +57,10 @@ async function mount(screen: 'signin' | 'settings', opts: {
       return reply(409, { error: 'contact_unavailable', wallet: { id, role: state.role, address: WALLET_ADDRESS } });
     }
     if (path === '/v1/account/signin/challenge') {
-      assert.equal(body.address, WALLET_ADDRESS);
+      if (body.reverify === true) {
+        assert.equal(init.headers.authorization, 'Bearer ' + state.token);
+        assert.equal(body.address, undefined);
+      } else assert.equal(body.address, WALLET_ADDRESS);
       assert.equal(body.via, 'xaman');
       return reply(201, { challengeId: 'wallet-' + id, requestSecret: 'secret', expiresAt: new Date(Date.now() + 300_000).toISOString(), xaman: { signUrl: 'https://xumm.app/sign/wallet' } });
     }
@@ -139,7 +142,8 @@ async function mount(screen: 'signin' | 'settings', opts: {
   const signed: Any[] = [];
   const finishWallet = async () => {
     state.stale = false;
-    state.passcodeLocked = state.passcode;
+    // Like contact re-verification, a session-bound wallet re-verification keeps the unlock checks already passed.
+    if (!signed.at(-1)?.ctx?.bound) state.passcodeLocked = state.passcode;
     state.token = 'vcas_' + 'd'.repeat(64);
     return { ...security(), token: state.token, expiresAt: new Date(Date.now() + 1800_000).toISOString() };
   };
@@ -350,11 +354,23 @@ test('a wallet-only mobile account signs in with its linked wallet and continues
   m.state.stale = true;
   await m.click('Set up an authenticator app');
   await m.click('Sign in with Xaman');
-  assert.match(m.text(), /Your passcode/);
-  await m.fill('VeriChar passcode', 'correct horse battery 42');
-  await m.click('Continue');
+  // The passcode was already entered in this session, as with contact re-verification.
+  assert.match(m.text(), /Turn on 2-step/);
   await m.click('Set up an authenticator app');
   assert.match(m.text(), /JBSWY3DPEHPK3PXP/);
+
+  const locked = await mount('signin', { wallet: true });
+  await locked.click('Sign in with Xaman');
+  await locked.setPasscode();
+  locked.state.stale = true;
+  await locked.click('Set up an authenticator app');
+  locked.state.passcodeLocked = true;
+  await locked.click('Sign in with Xaman');
+  assert.match(locked.text(), /Your passcode/);
+  await locked.fill('VeriChar passcode', 'correct horse battery 42');
+  await locked.click('Continue');
+  await locked.click('Set up an authenticator app');
+  assert.match(locked.text(), /JBSWY3DPEHPK3PXP/);
 });
 
 test('mobile Settings lets a wallet-only account finish wallet sign-in after returning to the app', async () => {
@@ -373,5 +389,7 @@ test('mobile Settings lets a wallet-only account finish wallet sign-in after ret
   await second.click('Set up or manage 2-step verification');
   await second.click('Set up an authenticator app');
   await second.click('Sign in with Xaman');
-  assert.equal(second.state.continued, 1, 'the existing passcode is checked on the sign-in screen');
+  assert.equal(second.state.continued, 0);
+  await second.click('Set up an authenticator app');
+  assert.match(second.text(), /JBSWY3DPEHPK3PXP/);
 });

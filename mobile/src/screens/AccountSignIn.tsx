@@ -74,7 +74,9 @@ export function AccountSignIn({
   // renews the sign-in, and advance() returns to the setup step.
   const reverifying = useRef(false);
   const reverifyAccount = useRef<string | undefined>(undefined);
+  const [walletAvailable, setWalletAvailable] = useState<WalletAccount | null>(null);
   const walletReverify = useWalletReverify(api, 'xaman-reverify-signin', async () => {
+    setWalletAvailable(null);
     setEnroll(null); setCode(''); setChallengeId(undefined);
     await advance();
   }, setMsg);
@@ -227,13 +229,22 @@ export function AccountSignIn({
           ) : null}
           <Field label={role === 'donor' ? 'Email' : 'Email or mobile number'} value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
           <Button label="Send me a code" onPress={() => { void sendSignInCode(); }} busy={busy} disabled={!contact.trim()} />
-          {rememberedWallet ? <Button label="Sign in with Xaman" kind="ghost" onPress={() => { setMsg(null); setStage('xaman'); walletReverify.setWallet(rememberedWallet); }} disabled={busy} /> : null}
+          {walletAvailable && walletReverify.pending ? (
+            <Button label="Continue" kind="ghost" onPress={() => { setMsg(null); setStage('xaman'); }} disabled={busy} />
+          ) : (walletAvailable ?? rememberedWallet) ? <Button label="Sign in with Xaman" kind="ghost" onPress={() => { const w = walletAvailable ?? rememberedWallet; setMsg(null); setStage('xaman'); walletReverify.setWallet(w); }} disabled={busy} /> : null}
         </>
       ) : stage === 'xaman' ? (
         <>
           <Title>Sign in with Xaman</Title>
           <Body>{walletReverify.wallet?.address}</Body>
           <Button label={walletReverify.pending ? 'Continue' : 'Sign in with Xaman'} onPress={() => { void run(() => walletReverify.start()); }} busy={busy} disabled={!walletReverify.wallet && !walletReverify.pending} />
+          <Button label="Back" kind="ghost" onPress={() => walletReverify.back(() => {
+            const w = walletReverify.wallet ?? rememberedWallet;
+            setWalletAvailable(w);
+            reverifying.current = false;
+            setMsg(null);
+            setStage('contact');
+          })} />
         </>
       ) : stage === 'code' ? (
         <>

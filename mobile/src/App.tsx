@@ -388,7 +388,13 @@ function CompanionApp() {
     <SafeAreaView style={[st.root, (!fontsLoaded || !boot?.ok || route.at === 'signin' || locked || appLock.isBlocked()) && st.entryRoot]} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <AppLockedContext.Provider value={locked}>
-        <SignerProvider api={api} accountId={accountId} role={role} identityReady={!!boot} isAuthenticated={() => !!sessions.account()} recoverSession={{ isAuthenticated: () => !!sessions.account(), onSignInRequired: () => { void lockActions.current?.expired(); } }} hardware={bioOk ? hardware : null}>
+        <SignerProvider api={api} accountId={accountId} role={role} identityReady={!!boot} isAuthenticated={() => !!sessions.account()} recoverSession={{ isAuthenticated: () => !!sessions.account(), onSignInRequired: () => { void lockActions.current?.expired(); } }}
+          onSettingsReverify={() => {
+            if (appLock.isBlocked() || !sessions.account() || route.at === 'delete-account') return false;
+            coldRestore.current = false;
+            setRoute({ at: 'settings' });
+            return true;
+          }} hardware={bioOk ? hardware : null}>
           {/* Keep the same container while locked so an open workspace retains photos, files, and location. */}
           <View
             style={st.root}

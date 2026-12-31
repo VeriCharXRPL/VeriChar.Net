@@ -661,6 +661,7 @@ const contactCodeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, role: r.r
   contactHashes: r.contact_hashes, contactHash: r.contact_hash, contactEnc: r.contact_enc, codeHash: r.code_hash, attempts: Number(r.attempts),
   expiresAt: iso(r.expires_at), consumedAt: iso(r.consumed_at), createdAt: iso(r.created_at) } : null);
 const walletChallengeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, accountId: r.account_id ?? null, statement: r.statement, message: r.message,
+  ...(r.reverify_account_id ? { reverify: { accountId: r.reverify_account_id, sessionHash: r.reverify_session_hash } } : {}),
   payloadUuid: r.payload_uuid ?? null, secretHash: r.secret_hash ?? null, expiresAt: iso(r.expires_at), createdAt: iso(r.created_at) } : null);
 const webauthnChallengeFromRow = (r) => (r ? { id: r.id, accountId: r.account_id, tokenHash: r.session_token_hash, purpose: r.purpose, challengeHash: r.challenge_hash,
   expiresAt: iso(r.expires_at), createdAt: iso(r.created_at) } : null);
@@ -864,6 +865,13 @@ function createPgAccountSecurityStore({ pool } = {}) {
     async pruneContactCodes(beforeMs) { const { rowCount } = await q('DELETE FROM account_contact_codes WHERE expires_at < $1', [iso(beforeMs)]); return rowCount; },
     async createWalletChallenge(rec) {
       checkWalletChallenge(rec);
+      if (rec.reverify) {
+        await q('INSERT INTO account_wallet_challenges (id, purpose, account_id, statement, message, payload_uuid, secret_hash, expires_at, created_at, reverify_account_id, reverify_session_hash) '
+          + 'VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11)',
+          [rec.id, rec.purpose, rec.accountId || null, JSON.stringify(rec.statement), rec.message, rec.payloadUuid || null, rec.secretHash || null, iso(rec.expiresAt), iso(rec.createdAt),
+            rec.reverify.accountId, rec.reverify.sessionHash]);
+        return;
+      }
       await q('INSERT INTO account_wallet_challenges (id, purpose, account_id, statement, message, payload_uuid, secret_hash, expires_at, created_at) '
         + 'VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)',
         [rec.id, rec.purpose, rec.accountId || null, JSON.stringify(rec.statement), rec.message, rec.payloadUuid || null, rec.secretHash || null, iso(rec.expiresAt), iso(rec.createdAt)]);

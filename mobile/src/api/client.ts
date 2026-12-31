@@ -113,7 +113,15 @@ export function createApiClient(opts: ClientOptions) {
     const headers: Record<string, string> = { accept: 'application/json', 'x-verichar-client': 'companion/0.1' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     const auth = authFor(method, path);
-    if (optionalAccount) {
+    // Wallet re-verification names the current session so the server binds the challenge to it
+    // and revokes only that session after a successful signature.
+    const walletReverify = method === 'POST' && (
+      (path === '/v1/account/signin/challenge' && !!body && (body as { reverify?: unknown }).reverify === true)
+      || (path === '/v1/account/signin/finish' && optionalAccount));
+    if (walletReverify) {
+      const t = opts.getAccountToken();
+      if (t && ACCOUNT.test(t)) headers.authorization = 'Bearer ' + t;
+    } else if (optionalAccount) {
       const t = opts.getAccountToken();
       if (t && ACCOUNT.test(t)) headers['x-verichar-account-session'] = t;
     }
@@ -180,8 +188,8 @@ export function createApiClient(opts: ClientOptions) {
     return json as T;
   }
   /** Finish routes answer 202 while Xaman is still waiting. */
-  async function finish<T>(path: string, body: Record<string, string>): Promise<{ pending: true; payloadResolved?: boolean } | ({ pending: false } & T)> {
-    const out = await call<Record<string, unknown>>('POST', path, body);
+  async function finish<T>(path: string, body: Record<string, string>, walletReverify = false): Promise<{ pending: true; payloadResolved?: boolean } | ({ pending: false } & T)> {
+    const out = await call<Record<string, unknown>>('POST', path, body, undefined, walletReverify);
     const state = out && typeof out.state === 'string' ? out.state : '';
     if (state === 'declined') throw new ApiError(409, 'signature_declined', out);
     if (state === 'expired') throw new ApiError(410, 'signature_expired', out);
@@ -253,7 +261,9 @@ export function createApiClient(opts: ClientOptions) {
 
     // ---------- account session (wallet challenge in Xaman, then passcode + 2FA): accounts that already sign in with Xaman
     signInChallenge: async (role: CompanionRole, address: string) => { assertCompanionRole(role); return call<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }>('POST', '/v1/account/signin/challenge', { role, address, via: 'xaman', client: xc }); },
-    signInFinish: (challengeId: string, requestSecret: string) => finish<{ token: string; expiresAt: string }>('/v1/account/signin/finish', { challengeId, requestSecret }),
+    walletReverifyChallenge: async (): Promise<{ challengeId: string; requestSecret: string; xaman?: XamanLinks; expiresAt: string }> =>
+      call('POST', '/v1/account/signin/challenge', { reverify: true, via: 'xaman', client: xc }),
+    signInFinish: (challengeId: string, requestSecret: string, walletReverify = false) => finish<{ token: string; expiresAt: string }>('/v1/account/signin/finish', { challengeId, requestSecret }, walletReverify),
     logout: () => { pendingReverify = null; return call<{ signedOut: true }>('POST', '/v1/account/session/logout'); },
     getSecurity: () => call<{ session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; steppedUpAt: string | null; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/security'),
     getSession: () => call<{ signedIn: true; passkeyRegistered: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('GET', '/v1/account/session'),

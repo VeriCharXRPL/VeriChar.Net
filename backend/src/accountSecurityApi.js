@@ -244,6 +244,7 @@ function createAccountSecurityRoutes({
     await store.pruneWalletChallenges(nowMs);
     await store.createWalletChallenge({
       id, purpose: rec.purpose, accountId: rec.accountId || null, statement: rec.statement, message: rec.message,
+      ...(rec.reverify ? { reverify: rec.reverify } : {}),
       payloadUuid: rec.payloadUuid || null, secretHash: rec.secretHash ? rec.secretHash.toString('hex') : null,
       createdAt: nowMs, expiresAt: rec.expiresAtMs,
     });
@@ -621,10 +622,21 @@ function createAccountSecurityRoutes({
   // ---------- sign-in with the account's XRPL wallet ----------
   async function handleChallenge(request, response, purpose = 'signin') {
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, ['role', 'address', 'via', 'client'])) return err(response, 'unknown_field');
+    const reverifying = purpose === 'signin' && body.reverify !== undefined;
+    if (reverifying && body.reverify !== true) return err(response, 'invalid_request');
+    // A re-verification challenge is built only from the signed-in account's own linked wallet.
+    if (!onlyFields(body, reverifying ? ['reverify', 'via', 'client'] : ['role', 'address', 'via', 'client'])) return err(response, 'unknown_field');
     if (!validClientField(body) || (purpose === 'reset' && body.client !== undefined)) return err(response, 'invalid_client');
+    let bound = null;
+    if (reverifying) {
+      bound = await requireSession(request, response); if (!bound) return;
+      if (!bound.account.address) return err(response, 'wallet_link_required', 409);
+    }
     let role; let address;
-    try { role = sec.normalizeRole(body.role); address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); }
+    try {
+      role = sec.normalizeRole(bound ? bound.account.role : body.role);
+      address = sec.normalizeAddress(bound ? bound.account.address : body.address);
+    } catch (e) { return err(response, e.code); }
     if (!limiter.hit(purpose + ':' + address, purpose === 'reset' ? 5 : 10).allowed) return err(response, 'rate_limited', 429);
     const nowMs = now();
     const statement = {
@@ -633,7 +645,8 @@ function createAccountSecurityRoutes({
       ...(purpose === 'reset' ? { effect: RESET_EFFECT } : {}),
     };
     const id = randomUUID();
-    const rec = { purpose, statement, message: canonicalize(statement), expiresAtMs: nowMs + CHALLENGE_TTL_MS };
+    const rec = { purpose, statement, message: canonicalize(statement), expiresAtMs: nowMs + CHALLENGE_TTL_MS,
+      ...(bound ? { reverify: { accountId: bound.account.id, sessionHash: bound.tokenHash } } : {}) };
     const out = { network: NETWORK, challengeId: id, statement, message: rec.message, messageHex: partyKeys.messageHex(statement), expiresAt: statement.expiresAt };
     const instruction = purpose === 'reset' ? 'Erase your VeriChar account security (vault, passcode, 2-step verification). This sends nothing and costs nothing.' : 'Sign in to VeriChar Account & Privacy Settings. This sends nothing and costs nothing.';
     if (!(await attachXaman(request, response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'account', id, 'https://' + domain + '/account?xaman=' + purpose + '&challenge=' + id), resume: { purpose, id } }))) return;
@@ -718,7 +731,7 @@ function createAccountSecurityRoutes({
     if (bad) { err(response, 'signin_statement_invalid', 400, { reason: bad }); return false; }
     return true;
   }
-  async function newSession(account, nowMs, request, response) {
+  async function newSession(account, nowMs, request, response, previousTokenHash = null) {
     let deviceJkt = null;
     let devicePublicJwk = null;
     const fromBrowser = Boolean(request && request.headers && request.headers.origin);
@@ -729,7 +742,7 @@ function createAccountSecurityRoutes({
         deviceJkt = cached.proof.jkt;
         devicePublicJwk = cached.proof.jwk;
       } else {
-        const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: null, required: true });
+        const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: previousTokenHash, required: true });
         if (!dp.ok) throw new sec.AccountSecurityError(dp.error, dp.status || 401);
         deviceJkt = dp.proof.jkt;
         devicePublicJwk = dp.proof.jwk;
@@ -892,6 +905,52 @@ function createAccountSecurityRoutes({
     return true;
   }
 
+  /** Follow refreshes of the session that asked for this wallet re-verification. */
+  async function walletReverifyChain(rec) {
+    const bound = rec.reverify;
+    const chain = [];
+    const seen = new Set();
+    let s = await store.getSession(bound.sessionHash);
+    while (s && chain.length <= 64 && !seen.has(s.tokenHash) && s.accountId === bound.accountId) {
+      if (chain.length && s.familyId !== chain[0].familyId) break;
+      chain.push(s);
+      seen.add(s.tokenHash);
+      s = s.replacedByHash ? await store.getSession(s.replacedByHash) : null;
+    }
+    return chain;
+  }
+
+  async function walletReverifyContext(rec, request, response) {
+    const bound = rec.reverify;
+    const chain = await walletReverifyChain(rec);
+    const last = chain[chain.length - 1];
+    const nowMs = now();
+    const ext = extractToken(request, 'authorization');
+    const expired = Boolean(last && !last.revokedAt && !last.replacedByHash
+      && (Date.parse(last.expiresAt) <= nowMs || (last.absoluteExpiresAt && Date.parse(last.absoluteExpiresAt) <= nowMs)));
+    // The session may run out while the person is in Xaman. The same wallet can still sign in,
+    // as a new sign-in; a session that was signed out or replaced cannot.
+    if (expired && !ext.csrfFailed && (!ext.token || chain.some((s) => s.tokenHash === sha256(ext.token)))) {
+      const account = await store.getAccountById(bound.accountId);
+      if (!account || account.deletedAt) { err(response, 'account_session_required', 401); return null; }
+      return { expired: true, account, last, presentedTokenHash: ext.token ? sha256(ext.token) : null };
+    }
+    const ctx = await requireSession(request, response);
+    if (!ctx) return null;
+    if (ctx.account.id !== bound.accountId || !chain.some((s) => s.tokenHash === ctx.tokenHash)) {
+      err(response, 'account_mismatch', 403);
+      return null;
+    }
+    return ctx;
+  }
+
+  async function walletReverifyAccount(rec, boundAccount) {
+    const signed = await store.getAccount(rec.statement.role, rec.statement.address);
+    if (!signed || signed.deletedAt || signed.id !== rec.reverify.accountId || signed.id !== boundAccount.id
+        || boundAccount.role !== rec.statement.role || boundAccount.address !== rec.statement.address) return null;
+    return signed;
+  }
+
   async function handleFinish(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
@@ -901,6 +960,44 @@ function createAccountSecurityRoutes({
       return err(response, 'challenge_expired', 410);
     }
     if (!(await walletSigned(body, rec, response, request, 'signin'))) return;
+    if (rec.reverify) {
+      const ctx = await walletReverifyContext(rec, request, response); if (!ctx) return;
+      const account = await walletReverifyAccount(rec, ctx.account);
+      if (!account) return err(response, 'account_mismatch', 403);
+      if (!(await consumeChallenge(body.challengeId, 'signin'))) {
+        endUnavailableAccountCookie(request, response, 'signin', body.challengeId);
+        return err(response, 'challenge_expired', 410);
+      }
+      clearXamanResumeCookie(request, response, 'signin', body.challengeId);
+      const nowMs = now();
+      if (ctx.expired) {
+        const latest = await store.getSession(ctx.last.tokenHash);
+        if (!latest || latest.revokedAt || latest.replacedByHash) return err(response, 'account_session_required', 401);
+        const created = await newSession(account, nowMs, request, response, ctx.presentedTokenHash);
+        await store.revokeSession(ctx.last.tokenHash, nowMs, { replacedByHash: sha256(created.token) });
+        return sendJson(response, 201, { ...created, ...(await statusView(account)) });
+      }
+      const previousHash = ctx.tokenHash;
+      const previous = await store.getSession(previousHash);
+      if (!previous || previous.revokedAt || previous.replacedByHash || Date.parse(previous.expiresAt) <= nowMs
+          || (previous.absoluteExpiresAt && Date.parse(previous.absoluteExpiresAt) <= nowMs)) {
+        return err(response, 'account_session_required', 401);
+      }
+      ctx.account = account;
+      ctx.session = previous;
+      await rotateSession(ctx, {}, nowMs, request, response, { deviceProof: ctx.deviceProof || null, reverified: true });
+      const latest = await store.getSession(previousHash);
+      if (!latest || latest.replacedByHash !== ctx.tokenHash) {
+        await store.revokeSession(ctx.tokenHash, nowMs);
+        return err(response, 'account_session_required', 401);
+      }
+      return sendJson(response, 201, {
+        token: replacementTokens.get(ctx),
+        setupNeedsReverify: setupNeedsReverify(ctx),
+        expiresAt: new Date(Date.parse(ctx.session.expiresAt)).toISOString(),
+        ...(await statusView(account)),
+      });
+    }
     if (!(await consumeChallenge(body.challengeId, 'signin'))) {
       endUnavailableAccountCookie(request, response, 'signin', body.challengeId);
       return err(response, 'challenge_expired', 410); // single use, even under concurrency

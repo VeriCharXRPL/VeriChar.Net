@@ -187,7 +187,13 @@ export function SettingsScreen({
     }
     setPanel(walletFrom.current);
     await refresh();
-  }, setMsg);
+  }, setMsg, {
+    save: () => {
+      const from = walletFrom.current;
+      return from === 'reverify' || from === 'wallet' ? 'home' : from;
+    },
+    restore: (saved) => { walletFrom.current = saved; },
+  });
 
   // First-time setup refused because this session is not fresh from sign-in: send the existing
   // sign-in code to the stored sign-in contact and ask for it here; finishing signs in again fresh.
@@ -735,7 +741,7 @@ export function SettingsScreen({
       plain
       subtitle="Account & security"
       onMenu={onMenu}
-      footer={<Button label={panel === 'home' ? 'Back' : 'Back to Account & Security'} kind="ghost" onPress={() => { pendingAdd.current = null; if (panel === 'home') onBack(); else backToHome(); }} />}
+      footer={<Button label={panel === 'home' ? 'Back' : 'Back to Account & Security'} kind="ghost" onPress={() => { pendingAdd.current = null; if (panel === 'home') onBack(); else if (panel === 'wallet') walletReverify.back(backToHome); else backToHome(); }} />}
     >
       <Title>Account & Security</Title>
       {!acct ? <Body>Sign in to manage your account.</Body> : null}
