@@ -49,6 +49,12 @@ export interface ClientOptions {
   onAccountTokenRotated?: (session: { token: string; expiresAt?: string }) => void | Promise<void>;
   /** Saved wallet re-verifications, used only to recover a lost response before unlocking. */
   getPendingWalletReverifications?: () => Promise<Array<{ challengeId: string; requestSecret: string; accountId?: string }>>;
+  /** Saved contact re-verification, used only to recover a lost response after the app restarts. */
+  pendingContactReverification?: {
+    save: (rec: { challengeId: string; code: string; previous: string; at: number }) => Promise<void>;
+    load: () => Promise<{ challengeId: string; code: string; previous: string; at: number } | null>;
+    clear: (challengeId?: string) => Promise<void>;
+  };
   getAccountGeneration?: () => number;
   /** Companion only: sign a DPoP-style device proof (X-VeriChar-Device-Proof) with this phone's P-256 key. */
   signDeviceProof?: (input: { method: string; path: string; apiOrigin?: string; accessToken?: string }) => Promise<string>;
@@ -267,6 +273,7 @@ export function createApiClient(opts: ClientOptions) {
     if (path === '/v1/account/session/logout') {
       verifications.clear();
       rotations.clear();
+      await opts.pendingContactReverification?.clear().catch(() => undefined);
     }
     const isVerification = (path === WALLET_FINISH && optionalAccount) || path === CONTACT_FINISH;
     const previous = opts.getAccountToken();
@@ -291,10 +298,15 @@ export function createApiClient(opts: ClientOptions) {
     }
     const inflight = finishing.get(key);
     if (inflight) return await inflight as T;
-    return trackedFinish<T>(key, {
+    const started: Verification = {
       path, body: { ...b }, previous: opts.getAccountToken() ?? previous,
       generation: opts.getAccountGeneration?.(), at: Date.now(),
-    }, false);
+    };
+    if (path === CONTACT_FINISH && typeof b.code === 'string') {
+      // Saved before sending, so a lost response can still be recovered after the app restarts.
+      await opts.pendingContactReverification?.save({ challengeId: b.challengeId, code: b.code, previous: started.previous, at: started.at }).catch(() => undefined);
+    }
+    return trackedFinish<T>(key, started, false);
   }
 
   async function adoptVerification(previous: string, v: Verification): Promise<boolean> {
@@ -302,7 +314,9 @@ export function createApiClient(opts: ClientOptions) {
     const account = v.result.account as { id?: string } | undefined;
     if (v.accountId && account?.id !== v.accountId) return false;
     await opts.onAccountTokenRotated({ token: String(v.result.token), expiresAt: String(v.result.expiresAt) });
-    return opts.getAccountToken() === v.result.token;
+    const adopted = opts.getAccountToken() === v.result.token;
+    if (adopted && v.path === CONTACT_FINISH) await opts.pendingContactReverification?.clear(v.body.challengeId).catch(() => undefined);
+    return adopted;
   }
 
   async function recoverRefresh(previous: string): Promise<boolean> {
@@ -335,6 +349,19 @@ export function createApiClient(opts: ClientOptions) {
         });
       }
     } catch { /* Try the verification already held in memory. */ }
+    try {
+      const saved = await opts.pendingContactReverification?.load() ?? null;
+      if (saved && (saved.previous !== previous || Date.now() - saved.at >= 120_000 || saved.at > Date.now())) {
+        await opts.pendingContactReverification?.clear(saved.challengeId).catch(() => undefined);
+      } else if (saved && !candidates.some((v) => v.path === CONTACT_FINISH && v.body.challengeId === saved.challengeId)
+          && ![...verifications.values()].some((v) => v.path === CONTACT_FINISH && v.body.challengeId === saved.challengeId && v.result)) {
+        candidates.push({
+          path: CONTACT_FINISH,
+          body: { challengeId: saved.challengeId, code: saved.code },
+          previous, generation: opts.getAccountGeneration?.(), at: saved.at,
+        });
+      }
+    } catch { /* Try the verifications already held in memory. */ }
 
     for (const v of candidates) {
       if (opts.getAccountToken() !== previous) {

@@ -164,3 +164,54 @@ export function onXamanCheckLaterReset(fn: () => void): () => void {
   resetListeners.add(fn);
   return () => { resetListeners.delete(fn); };
 }
+
+/**
+ * A contact re-verification whose finish response has not been saved yet, kept so a restart can
+ * recover it the same way a saved wallet re-verification is recovered. Cleared on success, sign-out and expiry.
+ */
+export type PendingContactReverification = { challengeId: string; code: string; previous: string; at: number };
+const CONTACT_REVERIFY_KEY = 'vc.contactReverify';
+let contactWrites: Promise<unknown> = Promise.resolve();
+function serializeContact<T>(fn: () => Promise<T>): Promise<T> {
+  const p = contactWrites.catch(() => undefined).then(fn);
+  contactWrites = p.catch(() => undefined);
+  return p;
+}
+
+export function savePendingContactReverification(rec: PendingContactReverification): Promise<void> {
+  const value = JSON.stringify({ challengeId: rec.challengeId, code: rec.code, previous: rec.previous, at: rec.at });
+  return serializeContact(() => saveItem(CONTACT_REVERIFY_KEY, value));
+}
+
+export function loadPendingContactReverification(): Promise<PendingContactReverification | null> {
+  return serializeContact(async () => {
+    let raw: string | null;
+    try { raw = await loadItem(CONTACT_REVERIFY_KEY); } catch { return null; }
+    if (!raw) return null;
+    try {
+      const rec = JSON.parse(raw) as Partial<PendingContactReverification>;
+      if (typeof rec.challengeId === 'string' && typeof rec.code === 'string' && /^\d{6}$/.test(rec.code)
+          && typeof rec.previous === 'string' && typeof rec.at === 'number' && Number.isFinite(rec.at)) {
+        return { challengeId: rec.challengeId, code: rec.code, previous: rec.previous, at: rec.at };
+      }
+    } catch { /* Unreadable record: drop it below. */ }
+    await SecureStore.deleteItemAsync(CONTACT_REVERIFY_KEY, OPTIONS).catch(() => undefined);
+    return null;
+  });
+}
+
+/** Forget the saved contact re-verification, unless it belongs to a newer challenge than the one named. */
+export function clearPendingContactReverification(challengeId?: string): Promise<void> {
+  return serializeContact(async () => {
+    if (challengeId) {
+      const raw = await loadItem(CONTACT_REVERIFY_KEY).catch(() => null);
+      if (raw) {
+        try {
+          const rec = JSON.parse(raw) as { challengeId?: unknown };
+          if (rec.challengeId !== challengeId) return;
+        } catch { /* Unreadable record: remove it. */ }
+      }
+    }
+    await SecureStore.deleteItemAsync(CONTACT_REVERIFY_KEY, OPTIONS);
+  });
+}

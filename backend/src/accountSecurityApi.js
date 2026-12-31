@@ -895,11 +895,10 @@ function createAccountSecurityRoutes({
         throw new sec.AccountSecurityError('challenge_expired', 410);
       }
     } else {
-      const stored = await store.getSession(ctx.tokenHash);
-      if (ctx.session.handoff || stored?.handoff || (refresh && store.rotateSessionWithoutHandoff)) {
-        const ok = store.rotateSessionWithoutHandoff
-          ? await store.rotateSessionWithoutHandoff({ previousHash: ctx.tokenHash, nextHash: tokenHash }, nowMs)
-          : false;
+      // Every ordinary rotation (refresh, passcode or second-factor change) replaces the previous session
+      // under the same lock as the handoff, so a verification that lands in between cannot be stranded.
+      if (store.rotateSessionWithoutHandoff) {
+        const ok = await store.rotateSessionWithoutHandoff({ previousHash: ctx.tokenHash, nextHash: tokenHash }, nowMs);
         if (!ok) {
           await store.revokeSession(tokenHash, nowMs);
           throw new sec.AccountSecurityError('account_session_required', 401);

@@ -870,6 +870,64 @@ function suite(name, makeStore) {
       assert.equal(bad.status, 400);
     });
 
+    it('a passcode change on the previous session cannot strand a re-verification that lands mid-rotation', async () => {
+      const hash = (t) => crypto.createHash('sha256').update(resolveToken(t)).digest('hex');
+      for (const change of ['passcode check', 'passcode change']) {
+        const device = deviceKey();
+        const s = await contactSignIn('donor', 'email', 'mid.rotation.' + change.replace(' ', '.') + '.' + clock + '@example.org', device);
+        const body = await passcodeBody();
+        assert.equal((await call('POST', '/v1/account/passcode', { token: s.token, body, device })).status, 200);
+        assert.equal((await call('POST', '/v1/account/session/refresh', { token: s.token, body: {}, device })).status, 200);
+        const old = resolveToken(s.token);
+        const oldHash = hash(old);
+        clock += 11 * MIN;
+        const rv = await call('POST', '/v1/account/contact/reverify', { token: old, body: {}, device });
+        assert.equal(rv.status, 202, JSON.stringify(rv.body));
+        const finishBody = { challengeId: rv.body.challengeId, code: lastCode(emails) };
+
+        const originalRevoke = store.revokeSession;
+        const originalRotate = store.rotateSessionWithoutHandoff;
+        let verified = null;
+        let injecting = false;
+        const inject = async () => {
+          if (verified || injecting) return;
+          injecting = true;
+          try { verified = await call('POST', '/v1/account/contact/reverify/finish', { token: old, body: finishBody, device }); }
+          finally { injecting = false; }
+        };
+        // Old code revokes the previous session outright after reading it; the verification lands just before that revoke.
+        store.revokeSession = async function (tokenHash, ...rest) {
+          if (!injecting && tokenHash === oldHash) await inject();
+          return originalRevoke.call(this, tokenHash, ...rest);
+        };
+        // New code replaces the previous session in one locked step; the verification lands just before it.
+        if (originalRotate) {
+          store.rotateSessionWithoutHandoff = async function (args, ...rest) {
+            if (!injecting && args && args.previousHash === oldHash) await inject();
+            return originalRotate.call(this, args, ...rest);
+          };
+        }
+        let changed;
+        try {
+          changed = change === 'passcode check'
+            ? await call('POST', '/v1/account/passcode/verify', { token: old, body: { authVerifier: body.authVerifier }, device })
+            : await call('POST', '/v1/account/passcode', { token: old, body: { ...(await passcodeBody()), currentAuthVerifier: body.authVerifier }, device });
+        } finally {
+          store.revokeSession = originalRevoke;
+          if (originalRotate) store.rotateSessionWithoutHandoff = originalRotate;
+        }
+        assert.ok(verified, change + ': the re-verification ran during the rotation');
+        assert.equal(verified.status, 201, change + ': ' + JSON.stringify(verified.body));
+        const replacement = verified.body.token;
+        // The verification landed first, so the change must not replace the session being re-verified.
+        assert.equal(changed.status, 401, change + ': ' + JSON.stringify(changed.body));
+        const previous = await store.getSession(oldHash);
+        assert.equal(previous.revokedAt || null, null, change + ': previous session stays usable for recovery');
+        const first = await call('GET', '/v1/account/session', { token: replacement, device });
+        assert.equal(first.status, 200, change + ': replacement works on first use: ' + JSON.stringify(first.body));
+      }
+    });
+
     it('a remembered device session refreshed by the biometric unlock re-verifies, then sets up', async () => {
       const device = deviceKey();
       const s = await contactSignIn('charity', 'email', 'remembered.phone@example.org', device);

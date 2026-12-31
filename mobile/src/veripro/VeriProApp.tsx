@@ -25,7 +25,7 @@ import { assertSafeXamanSignUrl } from '../auth/xaman.ts';
 import { createXamanSession, isTerminalXamanOutcome, outcomeCopy, type Outcome, type PendingRequest, type RecoveredSignature } from '../auth/xamanSession.ts';
 import { useXamanReturn } from '../auth/useXamanReturn.ts';
 import { XamanSheet } from '../sheets/XamanSheet.tsx';
-import { clearAllXamanRequests, clearXamanPending, deleteItem, loadItem, loadPendingWalletReverifications, migrateXamanPending, loadOtherXamanCheckLater, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
+import { clearAllXamanRequests, clearXamanPending, deleteItem, loadItem, loadPendingWalletReverifications, loadPendingContactReverification, savePendingContactReverification, clearPendingContactReverification, migrateXamanPending, loadOtherXamanCheckLater, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
 import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
@@ -95,7 +95,7 @@ export function VeriProApp() {
   // checks a fresh vendor account session bound to the job's destination (the accepted pro's Xaman account).
   const accountApi = useMemo(() => createApiClient({
     config, fetchImpl,
-    getPendingWalletReverifications: loadPendingWalletReverifications, getAccountGeneration: sessions.accountGeneration,
+    getPendingWalletReverifications: loadPendingWalletReverifications, pendingContactReverification: { save: savePendingContactReverification, load: loadPendingContactReverification, clear: clearPendingContactReverification }, getAccountGeneration: sessions.accountGeneration,
     getAccountToken: () => sessions.account()?.token ?? null,
     onAccountTokenRotated: (s) => { const cur = sessions.account(); return sessions.set('account', { ...(cur || {}), token: s.token, expiresAt: s.expiresAt || cur?.expiresAt || new Date(Date.now() + 30 * 60_000).toISOString() }); },
     getPortalToken: () => null,

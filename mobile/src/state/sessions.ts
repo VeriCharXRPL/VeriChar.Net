@@ -4,7 +4,7 @@
  *  - account: vcas_... (30 min by default; device-bound Companion sessions stay signed in up to 30d idle / 90d absolute)
  * Cleared at sign-out and expiry. Never logged.
  */
-import { clearAllXamanRequests, deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
+import { clearAllXamanRequests, clearPendingContactReverification, deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
 
 export interface Session { token: string; expiresAt: string; address?: string }
 const mem: { portal: Session | null; account: Session | null } = { portal: null, account: null };
@@ -75,7 +75,7 @@ export const sessions = {
     accountGen += 1;
     endedByExpiry = false;
     mem.account = null;
-    await Promise.all([clearAllXamanRequests(), remove('account')]);
+    await Promise.all([clearAllXamanRequests(), clearPendingContactReverification().catch(() => undefined), remove('account')]);
   },
   async clear(options?: { keepXaman?: boolean }) {
     accountGen += 1;
@@ -83,6 +83,7 @@ export const sessions = {
     mem.portal = null; mem.account = null;
     await Promise.all([
       options?.keepXaman ? Promise.resolve() : clearAllXamanRequests(),
+      clearPendingContactReverification().catch(() => undefined),
       remove('portal'), remove('account'),
     ]);
   },
