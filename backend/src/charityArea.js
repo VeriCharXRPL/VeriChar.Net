@@ -79,7 +79,14 @@ function charityArea(value) {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
   if (b.country && String(b.country).toUpperCase() !== 'US') return null;
   const saved = normalizeArea(b.coarseArea);
-  if (saved) return saved;
+  if (saved && saved.kind !== 'state') return saved;
+  // Older records may have saved only the state before finer Census data was available.
+  const derived = deriveArea(b);
+  if (saved && (!derived || derived.kind === 'state')) return saved;
+  return derived;
+}
+
+function deriveArea(b) {
   if (typeof b.postalCode === 'string' && b.postalCode.trim()) return areaForZip(b.postalCode, b.region);
   const code = stateCode(b.region);
   if (!code) return null;

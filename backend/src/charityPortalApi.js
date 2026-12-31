@@ -33,7 +33,7 @@ const { NETWORK } = require('./config');
 const { isTestnetSandboxEin, TESTNET_SANDBOX_NOTE } = require('./testnetSandboxEin');
 const { xamanReturnUrl } = require('./mobileReturn');
 const { CharityBioError, normalizeBio, publicBioView, presentBio, isProtectedCharity, maskCharity, publicNeedView } = require('./charityBio');
-const { charityArea, areaForZip, normalizeArea, formatArea, claimedAreaFor } = require('./charityArea');
+const { charityArea, areaForZip, formatArea, claimedAreaFor } = require('./charityArea');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const {
   CharityPortalError,
@@ -975,7 +975,7 @@ function createCharityPortalRoutes({
           }
           const supplied = typeof body.bio.postalCode === 'string' ? body.bio.postalCode.trim() : '';
           const samePlace = previous && previous.city === bio.city && previous.region === bio.region;
-          const previousArea = samePlace && ((previous.areaOnly && normalizeArea(previous.coarseArea))
+          const previousArea = samePlace && ((previous.areaOnly && charityArea(previous))
             || (typeof previous.postalCode === 'string' && previous.postalCode ? charityArea(previous) : null));
           const area = supplied && (!bio.country || bio.country === 'US')
             ? areaForZip(supplied, bio.region)

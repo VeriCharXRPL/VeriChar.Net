@@ -26,9 +26,7 @@ const ALLOW: readonly (readonly [string, RegExp])[] = [
   ['GET', /^\/v1\/veripro\/jobs$/],
   ['GET', /^\/v1\/veripro\/earnings$/],
   ['GET', /^\/v1\/veripro\/payout-range$/],
-  ['GET', /^\/v1\/veripro\/trade$/],
   ['POST', /^\/v1\/veripro\/payout-range$/],
-  ['POST', /^\/v1\/veripro\/trade$/],
   ['GET', /^\/v1\/veripro\/confidentiality$/],
   ['POST', /^\/v1\/veripro\/confidentiality$/],
   ['POST', /^\/v1\/veripro\/jobs$/],
@@ -190,14 +188,12 @@ export function createVeriProClient(opts: ClientOptions) {
       const jobs: VeriProJob[] = [];
       const cursors = new Set<string>();
       let verificationRequired = false;
-      let tradeSetupRequired = false;
       let cursor = query.cursor;
       while (true) {
-        const page = (await call<{ jobs: VeriProJob[]; nextCursor?: string | null; verificationRequired?: boolean; tradeSetupRequired?: boolean }>('GET', '/v1/veripro/jobs', undefined, cursor ? { ...query, cursor } : query)).json;
+        const page = (await call<{ jobs: VeriProJob[]; nextCursor?: string | null; verificationRequired?: boolean }>('GET', '/v1/veripro/jobs', undefined, cursor ? { ...query, cursor } : query)).json;
         jobs.push(...page.jobs);
         if (page.verificationRequired) verificationRequired = true;
-        if (page.tradeSetupRequired) tradeSetupRequired = true;
-        if (!page.nextCursor) return { jobs, ...(verificationRequired ? { verificationRequired: true } : {}), ...(tradeSetupRequired ? { tradeSetupRequired: true } : {}) };
+        if (!page.nextCursor) return { jobs, ...(verificationRequired ? { verificationRequired: true } : {}) };
         cursor = page.nextCursor;
         if (cursors.has(cursor)) throw new ApiError(502, 'veripro_unavailable');
         cursors.add(cursor);
@@ -207,8 +203,6 @@ export function createVeriProClient(opts: ClientOptions) {
     getJob: async (needId: string) => (await call<{ job: VeriProJob }>('GET', '/v1/veripro/jobs/' + needId)).json,
     createJob: async (body: JobBody) => (await call<{ job: VeriProJob }>('POST', '/v1/veripro/jobs', body, undefined, true)).json,
     payoutRange: async () => (await call<PayoutRangeValues>('GET', '/v1/veripro/payout-range', undefined, undefined, true)).json,
-    getTrade: async () => (await call<{ tradeCategory: string | null }>('GET', '/v1/veripro/trade', undefined, undefined, true)).json,
-    saveTrade: async (tradeCategory: string) => (await call<{ tradeCategory: string | null }>('POST', '/v1/veripro/trade', { tradeCategory }, undefined, true)).json,
     savePayoutRange: async (body: PayoutRangeValues) => (await call<PayoutRangeValues>('POST', '/v1/veripro/payout-range', body, undefined, true)).json,
     confidentiality: async () => (await call<ConfidentialityResponse>('GET', '/v1/veripro/confidentiality', undefined, undefined, true)).json,
     acceptConfidentiality: async (body: ConfidentialityAcceptance) => (await call<{ accepted: boolean }>('POST', '/v1/veripro/confidentiality', body, undefined, true)).json,

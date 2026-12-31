@@ -131,6 +131,8 @@ Automated retention jobs are **not implemented yet**. Proposed windows:
 | Rate-limiter IP entries | 60 seconds, in memory only |
 | Render platform logs and Postgres backups | Per Render's plan retention; deleted rows can persist in managed backups until they age out |
 
+If a VeriPro member is deleted, we still keep their confidentiality acceptance, including their member ID, account, the agreement version and text, the time they accepted, and the platform they used.
+
 ## 6. Data subject requests (access, export, deletion)
 
 **Self-service account deletion (Mobile Companion M4).** Any donor, charity, vendor or enterprise account can delete itself in the VeriChar app (Settings, then Delete account) or at `https://verichar.net/account` (the web deletion URL for Google Play). `POST /v1/account/delete` needs a full session (passcode + 2-step), `confirm: "DELETE"` and a fresh passcode check (its one-way verifier only), and then in one database transaction revokes every session and push device, deletes the vault, OTP and contact-code rows, erases the linked address and every contact / 2-step / passcode / recovery value, and marks the row deleted (`deleted_at`). Organization records (`applications`, needs, gift and delivery audit trails) are not part of the account and still follow the manual steps below.

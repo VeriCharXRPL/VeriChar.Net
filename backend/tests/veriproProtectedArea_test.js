@@ -168,6 +168,114 @@ for (const [mode, pgUrl] of modes) {
       for (const { route, view } of await readAll(claimed.id)) assert.deepEqual(view.area, HOUSTON, route);
     });
 
+    it('recomputes a saved state-level area unless an active claim froze it', async () => {
+      const TEXAS = { kind: 'state', name: 'Texas', state: 'TX' };
+      const charity = await c.charity({ protectedCharity: true });
+      const claimed = await c.need(charity, { postalCode: '78758' });
+      const open = await c.need(charity, { postalCode: '78758' });
+      const legacy = await c.need(charity, { postalCode: '78758' });
+      const pro = await c.pro();
+      const legacyPro = await c.pro();
+      const old = { about: '', city: 'Austin', region: 'TX', country: 'US', areaOnly: true, postalCode: '', coarseArea: TEXAS };
+      const put = async (bio) => {
+        c.applicationStore.rows.get(charity.appId).public_bio = structuredClone(bio);
+        if (c.pool) await c.pool.query('UPDATE applications SET public_bio = $2::jsonb WHERE id = $1',
+          [charity.appId, JSON.stringify(bio)]);
+      };
+
+      // Record a claim frozen at state level, then remove the frozen marker from another claim
+      // to represent a claim made before snapshots existed.
+      await put({ ...old, city: 'Unknown place' });
+      for (const [n, p] of [[claimed, pro], [legacy, legacyPro]]) {
+        const current = ok(await c.call('GET', '/v1/veripro/confidentiality', p)).current;
+        ok(await c.call('POST', '/v1/veripro/confidentiality', p, {
+          agreed: true, version: current.version, textSha256: current.textSha256, platform: 'web',
+        }));
+        ok(await c.accept(n, p));
+        assert.deepEqual((await c.portalStore.getNeed(n.id)).claimedArea, TEXAS);
+      }
+      await put(old);
+
+      for (const who of [null, await c.pro()]) {
+        for (const { route, view } of await readAll(open.id, who)) assert.deepEqual(view.area, AUSTIN, route);
+        for (const { route, view } of await readAll(claimed.id, who)) assert.deepEqual(view.area, TEXAS, route);
+      }
+      assert.deepEqual((await c.portalStore.getNeed(claimed.id)).claimedArea, TEXAS);
+
+      if (c.pool) {
+        await c.pool.query('UPDATE charity_needs SET claimed_area = NULL WHERE id = $1', [legacy.id]);
+        const { runMigrations } = require('../src/migrate');
+        await runMigrations({ pool: c.pool, log() {} });
+        assert.deepEqual((await c.portalStore.getNeed(legacy.id)).claimedArea, TEXAS);
+        for (const { route, view } of await readAll(legacy.id)) assert.deepEqual(view.area, TEXAS, route);
+      }
+
+      const saved = await saveBio(charity, { about: 'Updated page' });
+      assert.deepEqual(saved.bio.coarseArea, AUSTIN);
+      for (const { route, view } of await readAll(claimed.id)) assert.deepEqual(view.area, TEXAS, route);
+
+      ok(await c.call('POST', '/v1/veripro/jobs/' + claimed.id + '/release-claim', pro, {}));
+      assert.equal((await c.portalStore.getNeed(claimed.id)).claimedArea || null, null);
+      for (const { route, view } of await readAll(claimed.id)) assert.deepEqual(view.area, AUSTIN, route);
+
+      // An unknown city still falls back to the state.
+      await put({ ...old, city: 'Unknown place' });
+      for (const { route, view } of await readAll(open.id)) assert.deepEqual(view.area, TEXAS, route);
+    });
+
+    it('freezes the area immediately for preassigned vendors and native job bindings', async () => {
+      const charity = await c.charity({ protectedCharity: true });
+      await saveBio(charity, { postalCode: '78701' });
+      const pro = await c.pro();
+      const poster = await c.pro({ role: 'client', name: 'Native Poster' });
+      const vendor = { vendorName: 'Assigned Plumbing', vendorAddress: pro.address };
+
+      const preassigned = await c.need(charity, { ...vendor, postalCode: '78758' });
+      assert.deepEqual((await c.portalStore.getNeed(preassigned.id)).claimedArea, AUSTIN);
+
+      const edited = await c.need(charity, { postalCode: '78758' });
+      assert.equal((await c.portalStore.getNeed(edited.id)).claimedArea || null, null);
+      ok(await c.call('POST', '/v1/charity/needs/' + edited.id, charity, c.body({ ...vendor, postalCode: '78758' })));
+      assert.deepEqual((await c.portalStore.getNeed(edited.id)).claimedArea, AUSTIN);
+
+      const protectedBio = structuredClone(c.applicationStore.rows.get(charity.appId).public_bio);
+      const put = async (bio) => {
+        c.applicationStore.rows.get(charity.appId).public_bio = structuredClone(bio);
+        if (c.pool) await c.pool.query('UPDATE applications SET public_bio = $2::jsonb WHERE id = $1',
+          [charity.appId, JSON.stringify(bio)]);
+      };
+      // A native job posted before the charity became protected has no snapshot until acceptance.
+      await put({ ...protectedBio, areaOnly: false });
+      const native = await c.need(charity, { vendorName: 'Open', vendorAddress: poster.address, postalCode: '78758' });
+      await c.veriproStore.createJob({
+        needId: native.id, posterMemberId: poster.id, acceptedProId: null,
+        sourceWing: 'veripro', tradeCategory: 'plumbing', jobTitle: 'Repair pipe',
+        jurisdiction: 'TX', scopeSummary: 'Repair the pipe', amountUsd: 100, jobStatus: 'open',
+      });
+      await put(protectedBio);
+      assert.equal((await c.portalStore.getNeed(native.id)).claimedArea || null, null);
+
+      const current = ok(await c.call('GET', '/v1/veripro/confidentiality', pro)).current;
+      ok(await c.call('POST', '/v1/veripro/confidentiality', pro, {
+        agreed: true, version: current.version, textSha256: current.textSha256, platform: 'web',
+      }));
+      ok(await c.accept(native, pro));
+      const bound = await c.portalStore.getNeed(native.id);
+      assert.equal(bound.vendorAddress, pro.address);
+      assert.deepEqual(bound.claimedArea, AUSTIN);
+
+      // Change the stored bio directly so only the snapshots taken at binding can preserve the area.
+      await put({ ...protectedBio, city: 'Houston', coarseArea: { kind: 'place', name: 'Houston', state: 'TX' } });
+      for (const n of [preassigned, edited, native]) {
+        assert.deepEqual((await c.portalStore.getNeed(n.id)).claimedArea, AUSTIN);
+        for (const route of ['/v1/public/needs', '/v1/donor/needs']) {
+          const row = ok(await c.call('GET', route)).needs.find((item) => item.id === n.id);
+          assert.ok(row, route);
+          assert.deepEqual(row.area, AUSTIN, route);
+        }
+      }
+    });
+
     it('derives the same coarse area for existing protected charities that saved only city and state', async () => {
       const charity = await c.charity({ protectedCharity: true });
       await saveBio(charity, { city: 'Austin', region: 'Texas' });

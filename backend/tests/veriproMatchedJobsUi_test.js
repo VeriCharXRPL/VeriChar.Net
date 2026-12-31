@@ -50,7 +50,6 @@ function domPage(c, pro) {
     if (!els.has(id)) els.set(id, new El('div', id));
     return els.get(id);
   };
-  for (const id of ['tradeForm', 'openTradeSetup', 'payoutForm']) get(id).hidden = true;
   const calls = [];
   const recoveryTimers = new Map();
   const sandbox = {
@@ -186,7 +185,7 @@ function mobileScreen(c, pro) {
       if (name === 'react-native') return native;
       if (!name.startsWith('.')) return generic;
       const resolved = path.resolve(path.dirname(file), name);
-      if (/\/(veripro\/(model|client|ConfidentialityScreen|PayoutRange|TradePicker)|ui\/(money|theme)|api\/client)\.tsx?$/.test(resolved)) return load(resolved);
+      if (/\/(veripro\/(model|client|ConfidentialityScreen|PayoutRange)|ui\/(money|theme)|api\/client)\.tsx?$/.test(resolved)) return load(resolved);
       if (resolved.endsWith('/config/runtimeConfig.ts')) return { assertTestnetRuntimeConfig() {}, getRuntimeConfig: () => ({}) };
       if (/\/security\/(scopeGuard|proofHash)\.ts$/.test(resolved)) {
         return { normalizePath: (p) => p, ScopeError: class extends Error {}, assertSafeOutbound() {}, setSha256Provider() {} };
@@ -288,33 +287,6 @@ function mobileScreen(c, pro) {
       rootType = app.JobsTab;
       rootProps = { api, session, onProof: (id) => proof.push(id) };
       render();
-    },
-    showTrade() {
-      rootType = app.JobsTab;
-      rootProps = { api, session, onProof() {}, onTradeSetup: () => this.showAccount() };
-      render();
-    },
-    showAccount() {
-      const { TradePicker, tradeLabel } = load(path.join(ROOT, 'mobile/src/veripro/TradePicker.tsx'));
-      rootType = TradePicker;
-      rootProps = {
-        api, active: true, onSaved: () => this.showJobs(),
-        choices: ({ value, onChange }) => createElement('View', null, Object.keys(TRADE).map((key) => createElement('Pressable', {
-          key, accessibilityLabel: TRADE[key], selected: value === key, onPress: () => onChange(key),
-        }))),
-      };
-      render();
-    },
-    chooseTrade(label) {
-      render();
-      const options = all().filter((n) => n.props && n.props.accessibilityLabel === label);
-      assert.ok(options.length, 'trade option ' + label);
-      options[0].props.onPress();
-      render();
-    },
-    chips(label) {
-      render();
-      return all().filter((n) => n.props && n.props.accessibilityLabel === label);
     },
     showPayout() {
       const PayoutRange = load(path.join(ROOT, 'mobile/src/veripro/PayoutRange.tsx')).PayoutRange;
@@ -733,67 +705,7 @@ describe('VeriPro web and mobile preferences and acceptance recovery', () => {
 
 });
 
-describe('VeriPro trade setup and claimed-need recovery screens', () => {
-  it('web and mobile let a professional with no trade choose one and see matching jobs', async () => {
-    for (const platform of ['web', 'mobile']) {
-      const c = await matchedJobsFixture();
-      let s;
-      try {
-        const charity = await c.charity();
-        await c.need(charity, { item: 'Plumbing job for new trade', tradeCategory: 'plumbing' });
-        await c.need(charity, { item: 'Electrical job for another trade', tradeCategory: 'electrical' });
-        const pro = await c.pro({ trade: null });
-        let saves = 0;
-        c.intercept = async (u, opts) => {
-          if (u.pathname === '/v1/veripro/trade' && opts.method === 'POST') {
-            saves++;
-            if (saves === 1) {
-              // The server stores the trade, but the client loses the response.
-              await fetch(c.baseUrl + u.pathname, opts);
-              return Response.json({ error: 'veripro_unavailable' }, { status: 503 });
-            }
-          }
-        };
-        if (platform === 'web') {
-          const page = domPage(c, pro);
-          await page.signIn();
-          await until(() => !page.get('openTradeSetup').hidden, 'web trade action');
-          assert.equal(page.get('jobsMsg').textContent, 'Add your verified trade to see matching jobs.');
-          assert.equal(page.get('tradeSave').disabled, true);
-          await page.get('openTradeSetup').dispatch('click');
-          assert.equal(page.get('tab-auth').hidden, false);
-          assert.equal(page.get('tradeForm').hidden, false);
-          assert.ok(page.get('tradeSelect').textContent.includes('HVAC'));
-          page.get('tradeSelect').value = 'plumbing';
-          await page.get('tradeSelect').dispatch('change');
-          await page.get('tradeForm').dispatch('submit');
-          await until(() => page.get('jobList').textContent.includes('Plumbing job for new trade'), 'web jobs after choosing trade');
-          assert.equal(page.get('jobList').textContent.includes('Electrical job for another trade'), false);
-          assert.equal(page.get('tradeForm').hidden, true);
-          assert.equal(page.get('openTradeSetup').hidden, true);
-        } else {
-          s = mobileScreen(c, pro);
-          s.showTrade();
-          await until(() => s.text().includes('Choose your trade'), 'mobile trade action');
-          await s.press('Choose your trade');
-          await until(() => s.text().includes('Save changes') && s.chips('Plumbing').length > 0, 'mobile trade picker');
-          // Select by the displayed trade label.
-          s.chooseTrade('Plumbing');
-          await s.press('Save changes');
-          await until(() => s.text().includes('Plumbing job for new trade'), 'mobile jobs after choosing trade');
-          assert.equal(s.text().includes('Electrical job for another trade'), false);
-          s.showAccount();
-          await s.settle();
-          assert.equal(s.chips('Plumbing').length, 0);
-        }
-        assert.equal((await c.veriproStore.getMember(pro.id)).tradeCategory, 'plumbing');
-      } finally {
-        if (s) s.close();
-        await c.close();
-      }
-    }
-  });
-
+describe('VeriPro claimed-need recovery screens', () => {
   it('web charity editor shows the existing message and refreshes a need claimed during editing', async () => {
     const c = await matchedJobsFixture();
     try {

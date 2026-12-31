@@ -304,6 +304,8 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     },
     async createNeed(record, actor, { maxOpen, maxDrafts, draft = false, nowMs = now() } = {}) {
       const { account, method } = actorOf(actor);
+      const claimedArea = record.vendorAddress
+        ? claimedAreaFor(await resolveCharity(record.applicationId)) : null;
       const mine = [...needs.values()].filter((n) => n.applicationId === record.applicationId);
       if (draft) {
         if (Number.isInteger(maxDrafts) && mine.filter((n) => n.status === 'draft').length >= maxDrafts) return { limit: true };
@@ -331,6 +333,8 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         destinationTagAssignedAt: at,
         status: draft ? 'draft' : 'open', createdAt: at, updatedAt: at, withdrawnAt: null, publishedAt: draft ? null : at,
       };
+      if (claimedArea) stored.claimedArea = claimedArea;
+      else delete stored.claimedArea;
       needs.set(record.id, stored);
       events.push({ needId: record.id, action: 'created', actor: account, method, at });
       return clone(stored);
@@ -351,6 +355,9 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     },
     async updateNeed(id, applicationId, fields, actor, nowMs = now(), { statuses = ['open', 'draft'], bindVeriProMember = null } = {}) {
       const { account, method } = actorOf(actor);
+      const bindingArea = needs.has(id) && fields.vendorAddress
+        && (bindVeriProMember || payeeChange(needs.get(id), fields))
+        ? claimedAreaFor(await resolveCharity(applicationId)) : null;
       const n = needs.get(id);
       if (!n || n.applicationId !== applicationId) return null;
       if (!statuses.includes(n.status)) return { conflict: true, status: n.status };
@@ -379,6 +386,9 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
           n.vendorName = fields.vendorName || null;
           n.vendorAddress = fields.vendorAddress || null;
         }
+      }
+      if ((bindVeriProMember || changing) && n.vendorAddress && !n.claimedArea && bindingArea) {
+        n.claimedArea = bindingArea;
       }
       n.updatedAt = iso(nowMs);
       events.push({ needId: id, action: 'updated', actor: account, method, at: n.updatedAt });
@@ -604,20 +614,26 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
           if (!taken.rows[0]) destinationTag = candidate;
         }
         if (destinationTag === null) throw new Error('could not allocate a destination tag');
+        let claimedArea = null;
+        if (record.vendorAddress) {
+          const charity = await client.query('SELECT public_bio FROM applications WHERE id = $1 FOR SHARE', [record.applicationId]);
+          claimedArea = claimedAreaFor(charity.rows[0]);
+        }
         const { rows } = await client.query(
           `INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops,
              currency, vendor_name, vendor_address, description,
              listing_expires_at, cancel_after_days, created_at, updated_at, status, published_at,
              destination_tag, destination_tag_source, destination_tag_assigned_at, amount_usd_cents,
-             shipping_tier, shipping_cutoff_seconds, trade_category, postal_code)
+             shipping_tier, shipping_cutoff_seconds, trade_category, postal_code, claimed_area)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14,
-             CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13, $16, $17, $18, $19, $20)
+             CASE WHEN $14 = 'open' THEN $13::timestamptz END, $15, 'assigned', $13, $16, $17, $18, $19, $20, $21::jsonb)
            RETURNING ${NEED_COLUMNS}`,
           [record.id, record.applicationId, record.item, record.quantity, record.unitPriceDrops,
             record.totalDrops, record.currency, record.vendorName || null, record.vendorAddress || null,
             record.description, record.listingExpiresAt,
             record.cancelAfterDays, at, draft ? 'draft' : 'open', destinationTag, record.amountUsdCents ?? null,
-            record.shippingTier ?? null, record.shippingCutoffSeconds ?? null, record.tradeCategory ?? null, record.postalCode || null]
+            record.shippingTier ?? null, record.shippingCutoffSeconds ?? null, record.tradeCategory ?? null, record.postalCode || null,
+            claimedArea ? JSON.stringify(claimedArea) : null]
         );
         await client.query(
           `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
@@ -696,12 +712,24 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
             !bindVeriProMember && fields.postalCode !== undefined, fields.postalCode || null]
         );
         if (!rows[0]) return conflict;
+        let updated = rows[0];
+        if ((bindVeriProMember || changing) && updated.vendor_address && !updated.claimed_area) {
+          const charity = await client.query('SELECT public_bio FROM applications WHERE id = $1 FOR SHARE', [applicationId]);
+          const claimedArea = claimedAreaFor(charity.rows[0]);
+          if (claimedArea) {
+            const frozen = await client.query(
+              `UPDATE charity_needs SET claimed_area = $2::jsonb WHERE id = $1 RETURNING ${NEED_COLUMNS}`,
+              [id, JSON.stringify(claimedArea)]
+            );
+            updated = frozen.rows[0];
+          }
+        }
         await client.query(
           `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at)
            VALUES ($1, 'updated', $2, $3, $4)`,
           [id, account, method, at]
         );
-        return needFromRow(rows[0]);
+        return needFromRow(updated);
       });
     },
     async claimNeed(id, { vendorName, vendorAddress, claimedByMemberId = null, tradeCategory = null }, actor, nowMs = Date.now()) {

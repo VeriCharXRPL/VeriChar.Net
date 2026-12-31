@@ -5,6 +5,22 @@ ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS trade_category TEXT;
 ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS postal_code TEXT;
 -- The coarse area shown to the public stays the same while a claim is active.
 ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS claimed_area JSONB;
+-- Preserve the previously saved area of claims made before snapshots existed.
+UPDATE charity_needs AS n
+   SET claimed_area = jsonb_build_object(
+         'kind', a.public_bio -> 'coarseArea' -> 'kind',
+         'name', a.public_bio -> 'coarseArea' -> 'name',
+         'state', a.public_bio -> 'coarseArea' -> 'state')
+  FROM applications AS a
+ WHERE a.id = n.application_id
+   AND n.claimed_area IS NULL
+   AND (n.vendor_address IS NOT NULL OR n.claimed_by_member_id IS NOT NULL)
+   AND a.public_bio -> 'areaOnly' = 'true'::jsonb
+   AND a.public_bio -> 'coarseArea' ->> 'kind' = 'state'
+   AND jsonb_typeof(a.public_bio -> 'coarseArea' -> 'name') = 'string'
+   AND a.public_bio -> 'coarseArea' ->> 'name' <> ''
+   AND jsonb_typeof(a.public_bio -> 'coarseArea' -> 'state') = 'string'
+   AND a.public_bio -> 'coarseArea' ->> 'state' <> '';
 
 DO $$
 BEGIN

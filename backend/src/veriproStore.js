@@ -136,6 +136,13 @@ function createMemoryVeriProStore() {
       return clone(rows[0] || null);
     },
     async createMember(record, nowMs = Date.now()) {
+      const { NEED_TRADE_CATEGORIES } = require('./charityPortal');
+      if (!NEED_TRADE_CATEGORIES.includes(record.tradeCategory)) {
+        const error = Object.assign(new Error('invalid_trade_category'), {
+          code: record.tradeCategory == null ? '23502' : '23514',
+        });
+        throw error;
+      }
       for (const existing of members.values()) {
         if (existing.xrplAddress === record.xrplAddress) {
           return { conflict: 'member_address_taken' };
@@ -195,16 +202,6 @@ function createMemoryVeriProStore() {
       const next = { ...clone(m), payoutMinUsd, payoutMaxUsd, updatedAt: iso(nowMs) };
       members.set(id, next);
       return clone(next);
-    },
-
-    async setInitialTrade(id, tradeCategory, nowMs = Date.now()) {
-      const m = members.get(id);
-      if (!m) return { missing: true };
-      if (m.status !== 'verified' || (m.publicRecord && m.publicRecord.matchResult === 'revoked')) return { forbidden: true };
-      if (m.tradeCategory != null) return { conflict: true };
-      const next = { ...clone(m), tradeCategory, updatedAt: iso(nowMs) };
-      members.set(id, next);
-      return { member: clone(next) };
     },
 
     async updateMember(id, patch, nowMs = Date.now()) {
@@ -493,20 +490,6 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
         [id, payoutMinUsd, payoutMaxUsd, new Date(nowMs)]
       );
       return res.rows[0] ? memberFromRow(res.rows[0]) : null;
-    },
-
-    async setInitialTrade(id, tradeCategory, nowMs = Date.now()) {
-      const res = await db().query(
-        `UPDATE veripro_members SET trade_category = $2, updated_at = $3
-          WHERE id = $1 AND status = 'verified' AND public_record_match <> 'revoked'
-            AND trade_category IS NULL RETURNING *`,
-        [id, tradeCategory, new Date(nowMs)]
-      );
-      if (res.rows[0]) return { member: memberFromRow(res.rows[0]) };
-      const current = await this.getMember(id);
-      if (!current) return { missing: true };
-      if (current.status !== 'verified' || (current.publicRecord && current.publicRecord.matchResult === 'revoked')) return { forbidden: true };
-      return { conflict: true };
     },
 
     async updateMember(id, patch, nowMs = Date.now()) {

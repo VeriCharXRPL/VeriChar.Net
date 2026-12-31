@@ -16,53 +16,50 @@ for (const [mode, pgUrl] of modes) {
     before(async () => { c = await matchedJobsFixture({ pgUrl }); });
     after(async () => { if (c) await c.close(); });
 
-    const withoutTrade = async () => {
-      // Current registration requires a trade; represent an older stored member with none.
-      if (c.pool) await c.pool.query('ALTER TABLE veripro_members ALTER COLUMN trade_category DROP NOT NULL');
-      const pro = await c.pro({ trade: null });
-      assert.equal((await c.veriproStore.getMember(pro.id)).tradeCategory, null);
-      return pro;
-    };
+    it('rejects members without a valid trade and has no later trade selection route', async () => {
+      const existing = await c.pro({ trade: 'plumbing' });
+      const member = await c.veriproStore.getMember(existing.id);
+      const { randomUUID } = require('node:crypto');
+      const xrpl = require('xrpl');
+      for (const trade of [undefined, null, '', 'unknown']) {
+        const id = randomUUID();
+        await assert.rejects(c.veriproStore.createMember({
+          ...member, id, xrplAddress: xrpl.Wallet.generate().classicAddress, tradeCategory: trade,
+        }), (error) => error.code === '23502' || error.code === '23514');
+        assert.equal(await c.veriproStore.getMember(id), null);
+      }
+      assert.equal(typeof c.veriproStore.setInitialTrade, 'undefined');
+      assert.equal((await c.call('GET', '/v1/veripro/trade', existing)).status, 404);
+      assert.equal((await c.call('POST', '/v1/veripro/trade', existing, { tradeCategory: 'electrical' })).status, 404);
+      assert.equal((await c.veriproStore.getMember(existing.id)).tradeCategory, 'plumbing');
+      const feed = ok(await c.call('GET', '/v1/veripro/jobs', existing));
+      assert.equal(Object.hasOwn(feed, 'tradeSetupRequired'), false);
+      if (c.pool) {
+        const column = await c.pool.query(
+          "SELECT is_nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'veripro_members' AND column_name = 'trade_category'"
+        );
+        assert.equal(column.rows[0].is_nullable, 'NO');
+      }
 
-    it('lets a verified professional with no trade choose one trade once', async () => {
-      const charity = await c.charity();
-      const job = await c.need(charity, { tradeCategory: 'plumbing' });
-      const other = await c.need(charity, { tradeCategory: 'electrical' });
-      const pro = await withoutTrade();
-
-      assert.equal((await c.call('GET', '/v1/veripro/trade')).status, 401);
-      assert.equal((await c.call('POST', '/v1/veripro/trade', null, { tradeCategory: 'plumbing' })).status, 401);
-      const empty = ok(await c.call('GET', '/v1/veripro/jobs', pro));
-      assert.deepEqual(empty.jobs, []);
-      assert.equal(empty.tradeSetupRequired, true);
-      assert.equal(ok(await c.call('GET', '/v1/veripro/trade', pro)).tradeCategory, null);
-
-      assert.equal((await c.call('POST', '/v1/veripro/trade', pro, { tradeCategory: 'unknown' })).status, 400);
-      assert.equal((await c.call('POST', '/v1/veripro/trade', pro, { tradeCategory: 'plumbing', memberId: pro.id })).status, 400);
-      const revoked = await withoutTrade();
-      await c.veriproStore.updateMember(revoked.id, { publicRecord: { matchResult: 'revoked' } });
-      assert.equal((await c.call('POST', '/v1/veripro/trade', revoked, { tradeCategory: 'plumbing' })).status, 403);
-      assert.equal(ok(await c.call('GET', '/v1/veripro/jobs', revoked)).tradeSetupRequired, undefined);
-      assert.equal((await c.veriproStore.getMember(revoked.id)).tradeCategory, null);
-
-      const results = await Promise.all([
-        c.call('POST', '/v1/veripro/trade', pro, { tradeCategory: 'plumbing' }),
-        c.call('POST', '/v1/veripro/trade', pro, { tradeCategory: 'plumbing' }),
-      ]);
-      assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
-      const change = await c.call('POST', '/v1/veripro/trade', pro, { tradeCategory: 'electrical' });
-      assert.equal(change.status, 409, change.text);
-      assert.equal(change.body.error, 'trade_already_set');
-      assert.equal((await c.veriproStore.getMember(pro.id)).tradeCategory, 'plumbing');
-      const feed = ok(await c.call('GET', '/v1/veripro/jobs', pro));
-      assert.ok(feed.jobs.some((j) => j.needId === job.id));
-      assert.equal(feed.jobs.some((j) => j.needId === other.id), false);
-
-      const limited = await withoutTrade();
-      let last;
-      for (let i = 0; i < 31; i++) last = await c.call('POST', '/v1/veripro/trade', limited, { tradeCategory: 'unknown' });
-      assert.equal(last.status, 429, last.text);
-      assert.equal((await c.veriproStore.getMember(limited.id)).tradeCategory, null);
+      const base = await c.start({
+        emailSender: { async send() {} },
+        verifyVeriProChallenge: async () => true,
+      });
+      const body = {
+        memberRole: 'professional', organizationName: 'Registration Plumbing',
+        jurisdiction: 'TX', xrplAddress: xrpl.Wallet.generate().classicAddress,
+        publicRecord: { source: 'state_business_registry', recordId: 'TX-registration' },
+        contactEmail: randomUUID() + '@example.org',
+      };
+      for (const trade of [undefined, null, '', 'unknown']) {
+        const input = trade === undefined ? body : { ...body, tradeCategory: trade };
+        const rejected = await c.call('POST', '/v1/veripro/members', null, input, base);
+        assert.equal(rejected.status, 400, rejected.text);
+        assert.equal(await c.veriproStore.getMemberByAddress(body.xrplAddress), null);
+      }
+      const registered = ok(await c.call('POST', '/v1/veripro/members', null, { ...body, tradeCategory: 'plumbing' }, base), 201);
+      assert.equal(registered.member.tradeCategory, 'plumbing');
+      assert.equal(registered.member.status, 'pending');
     });
 
     it('shows non-protected descriptions to every viewer on public, donor and delivery routes', async () => {

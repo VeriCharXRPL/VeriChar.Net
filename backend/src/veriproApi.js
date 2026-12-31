@@ -1453,7 +1453,6 @@ function createVeriProRoutes({
         && (!canViewDetails(feedMember) || !TRADE_CATEGORIES.includes(feedMember.tradeCategory))) {
       return sendJson(response, 200, {
         network, jobs: [], nextCursor: null, verificationRequired: true,
-        ...(canViewDetails(feedMember) && feedMember.tradeCategory == null ? { tradeSetupRequired: true } : {}),
         message: 'Add your verified trade to see matching jobs.',
       });
     }
@@ -1734,31 +1733,6 @@ function createVeriProRoutes({
       return err(response, 409, 'confidentiality_required');
     }
     return sendJson(response, 200, { network, accepted: true, acceptance: acceptanceView(saved) });
-  }
-
-  const tradeRequests = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
-
-  async function handleInitialTrade(request, response) {
-    const ctx = await resolveMemberWalletSession(request, response);
-    if (!ctx) return undefined;
-    const { member } = ctx;
-    if (!PRO_ACCEPT_ROLES.includes(member.memberRole)) return err(response, 403, 'pro_role_required');
-    const hit = tradeRequests.hit(String(member.id), 30);
-    if (!hit.allowed) return claimRateLimited(response, hit);
-    if (!canViewDetails(member)) return err(response, 403, 'member_not_verified');
-    if (request.method === 'GET') {
-      return sendJson(response, 200, { network, tradeCategory: member.tradeCategory ?? null });
-    }
-    const body = await readJson(request, response);
-    if (!body) return undefined;
-    exactFields(body, ['tradeCategory'], []);
-    const tradeCategory = typeof body.tradeCategory === 'string' ? body.tradeCategory.trim().toLowerCase() : '';
-    if (!TRADE_CATEGORIES.includes(tradeCategory)) return err(response, 400, 'invalid_trade_category', { field: 'tradeCategory' });
-    if (typeof veriproStore.setInitialTrade !== 'function') return err(response, 503, 'veripro_unavailable');
-    const saved = await veriproStore.setInitialTrade(member.id, tradeCategory, now());
-    if (saved.conflict) return err(response, 409, 'trade_already_set');
-    if (!saved.member) return err(response, 403, 'member_not_verified');
-    return sendJson(response, 200, { network, tradeCategory: saved.member.tradeCategory });
   }
 
   const payoutReads = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
@@ -2205,10 +2179,6 @@ function createVeriProRoutes({
       if (path === '/v1/veripro/confidentiality') {
         if (request.method !== 'GET' && request.method !== 'POST') return methodNotAllowed(response, 'GET, POST'), true;
         return await handleConfidentiality(request, response), true;
-      }
-      if (path === '/v1/veripro/trade') {
-        if (request.method !== 'GET' && request.method !== 'POST') return methodNotAllowed(response, 'GET, POST'), true;
-        return await handleInitialTrade(request, response), true;
       }
       if (path === '/v1/veripro/payout-range') {
         if (request.method !== 'GET' && request.method !== 'POST') return methodNotAllowed(response, 'GET, POST'), true;
