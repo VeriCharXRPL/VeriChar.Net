@@ -591,10 +591,33 @@ textarea{min-height:74px;resize:vertical}
   }
 
   var jobsLoadId = 0;
+  var releaseRecoveryTimer = null;
+  var releaseRecovery = false;
+  var releaseSavedRows = null;
+
+  function markReleaseRecovery(delay) {
+    releaseRecovery = true;
+    if (releaseRecoveryTimer) clearTimeout(releaseRecoveryTimer);
+    releaseRecoveryTimer = delay ? setTimeout(function () {
+      releaseRecoveryTimer = null;
+      if (releaseRecovery) void loadJobs('release');
+    }, delay) : null;
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', function () {
+      if (releaseRecovery) {
+        markReleaseRecovery(0);
+        void loadJobs('release');
+      }
+    });
+  }
+
   async function loadJobs(preserveMessage) {
     var loadId = ++jobsLoadId;
     var jobsMsg = $('jobsMsg');
-    var preserved = preserveMessage === true && jobsMsg
+    var quiet = preserveMessage === 'release';
+    var preserved = (preserveMessage === true || quiet) && jobsMsg
       ? { text: jobsMsg.textContent, className: jobsMsg.className } : null;
     var params = new URLSearchParams();
     var q = ($('qSearch').value || '').trim();
@@ -607,6 +630,17 @@ textarea{min-height:74px;resize:vertical}
     if (wg) params.set('sourceWing', wg);
     var qs = params.toString() ? '?' + params.toString() : '';
     var list = $('jobList');
+    var previous = quiet
+      ? (list.children.length === 0 && releaseSavedRows ? releaseSavedRows : [...list.children])
+      : null;
+    releaseSavedRows = previous;
+    function restoreReleaseList() {
+      if (loadId !== jobsLoadId) return;
+      list.innerHTML = '';
+      previous.forEach(function (row) { list.appendChild(row); });
+      releaseRecovery = true;
+      setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+    }
     list.innerHTML = '';
     try {
       var r = await api('GET', '/jobs' + qs);
@@ -615,6 +649,7 @@ textarea{min-height:74px;resize:vertical}
       while (true) {
         if (loadId !== jobsLoadId) return;
         if (!r.ok) {
+          if (quiet) { restoreReleaseList(); return; }
           setMsg('jobsMsg', 'Could not load jobs (' + ((r.data && r.data.error) || r.status) + ').', 'err');
           return;
         }
@@ -627,7 +662,10 @@ textarea{min-height:74px;resize:vertical}
         nextParams.set('cursor', next);
         r = await api('GET', '/jobs?' + nextParams.toString());
       }
-      if (preserved) {
+      releaseRecovery = false;
+      if (releaseRecoveryTimer) { clearTimeout(releaseRecoveryTimer); releaseRecoveryTimer = null; }
+      releaseSavedRows = null;
+      if (preserved && !quiet) {
         jobsMsg.textContent = preserved.text;
         jobsMsg.className = preserved.className;
       } else {
@@ -737,12 +775,25 @@ textarea{min-height:74px;resize:vertical}
             try {
               var rr = await api('POST', '/jobs/' + encodeURIComponent(j.needId) + '/release-claim', {});
               if (!rr.ok) {
-                setMsg('jobsMsg', 'Could not release claim: ' + ((rr.data && rr.data.error) || rr.status), 'err');
+                if (rr.status === 401) {
+                  state.sessionToken = '';
+                  setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+                  showTab('auth');
+                  return;
+                }
+                if (rr.status >= 500 || rr.status === 0 || rr.status === 408 || rr.status === 429) {
+                  setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+                  markReleaseRecovery(4000);
+                  return;
+                }
+                // Another tab released it, or funding began: show the current state.
+                await loadJobs('release');
                 return;
               }
-              await loadJobs();
+              await loadJobs('release');
             } catch (e) {
               setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+              markReleaseRecovery(0);
             } finally {
               button.disabled = false;
             }
@@ -755,6 +806,7 @@ textarea{min-height:74px;resize:vertical}
         list.appendChild(row);
       });
     } catch (e) {
+      if (quiet) { restoreReleaseList(); return; }
       if (loadId === jobsLoadId) setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
     }
   }
@@ -945,7 +997,7 @@ textarea{min-height:74px;resize:vertical}
   function keepXamanWaiting(current) {
     if (current.expiresAt && Date.now() > Date.parse(current.expiresAt) + 30000) {
       finishXaman();
-      setMsg('vpXamanMsg', 'Xaman sign-in did not complete: xaman_expired', 'err');
+      setMsg('vpXamanMsg', 'Not signed in.', '');
     }
   }
 

@@ -106,6 +106,11 @@ async function loadVeriPro() {
   };
   sandbox.window = sandbox;
   sandbox.VeriCharXamanWatch = () => ({ close() {} });
+  const windowListeners = new Map();
+  sandbox.addEventListener = (type, fn) => {
+    if (!windowListeners.has(type)) windowListeners.set(type, []);
+    windowListeners.get(type).push(fn);
+  };
 
 
   vm.runInNewContext(scriptMatch[1], sandbox);
@@ -113,6 +118,10 @@ async function loadVeriPro() {
   return {
     getEl, calls, jsonRes,
     setFetch(fn) { fetchHandler = fn; },
+    async dispatchWindow(type) {
+      for (const fn of (windowListeners.get(type) || [])) fn({ type });
+      await tick();
+    },
     async signIn() {
       const previous = fetchHandler;
       fetchHandler = async (url, opts) => {
@@ -246,6 +255,92 @@ describe('VeriPro web review regressions', () => {
   });
 });
 
+
+
+describe('VeriPro web release recovery', () => {
+  it('refreshes silently when a claim was already released or funded', async () => {
+    for (const scenario of [
+      { status: 409, error: 'need_not_claimed', after: { status: 'open', acceptedProId: null, escrow: null } },
+      { status: 403, error: 'wrong_wallet', after: { status: 'accepted', acceptedProId: 'm2', escrow: null } },
+      { status: 409, error: 'need_reserved', after: { status: 'funded', acceptedProId: 'm1', escrow: { id: 'e1', status: 'funded' } } },
+      { status: 404, error: 'job_not_found', after: null },
+    ]) {
+      const page = await loadVeriPro();
+      const mine = { ...openJob('Mine'), status: 'accepted', acceptedProId: 'm1', escrow: null };
+      let current = [mine];
+      page.setFetch(async (url) => {
+        if (url.endsWith('/release-claim')) {
+          current = scenario.after ? [{ ...mine, ...scenario.after }] : [];
+          return page.jsonRes(scenario.status, { error: scenario.error });
+        }
+        if (url.includes('/jobs')) return page.jsonRes(200, { jobs: current });
+        return page.jsonRes(200, {});
+      });
+      await page.signIn();
+      await page.getEl('refreshJobs').dispatch('click');
+      const release = button(page, 'Release claim')[0];
+      assert.ok(release);
+      page.calls.length = 0;
+      await release.dispatch('click');
+      assert.ok(page.calls.some((c) => c.method === 'GET' && c.url.includes('/jobs')), scenario.error);
+      assert.equal(button(page, 'Release claim').length, 0, scenario.error);
+      assert.equal(page.getEl('jobList').children.length, current.length);
+      assert.equal(page.getEl('jobsMsg').textContent, current.length ? 'Showing 1 VeriPro job.' : 'No matching jobs yet.', scenario.error);
+      assert.notEqual(page.getEl('jobsMsg').className, 'msg err');
+    }
+  });
+
+  it('keeps Release claim enabled after offline and server errors and refreshes when back online', async () => {
+    const page = await loadVeriPro();
+    const mine = { ...openJob('Mine'), status: 'accepted', acceptedProId: 'm1', escrow: null };
+    let mode = 'offline';
+    let current = [mine];
+    page.setFetch(async (url) => {
+      if (url.endsWith('/release-claim')) {
+        if (mode === 'offline') throw new Error('offline');
+        return page.jsonRes(503, { error: 'veripro_unavailable' });
+      }
+      if (url.includes('/jobs')) return page.jsonRes(200, { jobs: current });
+      return page.jsonRes(200, {});
+    });
+    await page.signIn();
+    await page.getEl('refreshJobs').dispatch('click');
+    for (mode of ['offline', 'server']) {
+      const release = button(page, 'Release claim')[0];
+      await release.dispatch('click');
+      assert.equal(release.disabled, false, mode);
+      assert.equal(page.getEl('jobsMsg').textContent, 'Could not reach the VeriPro API.', mode);
+      assert.equal(page.getEl('jobsMsg').className, 'msg err');
+    }
+    // The server may have completed a release whose response was lost.
+    current = [{ ...mine, status: 'open', acceptedProId: null }];
+    await page.dispatchWindow('online');
+    assert.equal(button(page, 'Release claim').length, 0);
+    assert.equal(button(page, 'Accept job').length, 1);
+    assert.equal(page.getEl('jobsMsg').textContent, 'Showing 1 VeriPro job.');
+  });
+
+  it('keeps the job and its Release claim button if refreshing after a conflict fails', async () => {
+    const page = await loadVeriPro();
+    const mine = { ...openJob('Mine'), status: 'accepted', acceptedProId: 'm1', escrow: null };
+    let failed = false;
+    page.setFetch(async (url) => {
+      if (url.endsWith('/release-claim')) {
+        failed = true;
+        return page.jsonRes(409, { error: 'need_reserved' });
+      }
+      if (url.includes('/jobs')) return failed ? page.jsonRes(503, { error: 'veripro_unavailable' }) : page.jsonRes(200, { jobs: [mine] });
+      return page.jsonRes(200, {});
+    });
+    await page.signIn();
+    await page.getEl('refreshJobs').dispatch('click');
+    const release = button(page, 'Release claim')[0];
+    await release.dispatch('click');
+    assert.equal(page.getEl('jobList').children.length, 1);
+    assert.equal(release.disabled, false);
+    assert.equal(page.getEl('jobsMsg').textContent, 'Could not reach the VeriPro API.');
+  });
+});
 
 function loadCharity() {
   const html = fs.readFileSync(path.join(ROOT, 'web/charity.html'), 'utf8');
