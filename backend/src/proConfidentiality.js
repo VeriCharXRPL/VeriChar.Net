@@ -1,6 +1,7 @@
 'use strict';
 
-const { createHash } = require('node:crypto');
+const { createHash, createHmac, hkdfSync, timingSafeEqual } = require('node:crypto');
+const { getApplicationDataKey, getApplicationDataKeys } = require('./applicationData');
 
 const CONFIDENTIALITY_TEXT = "Keep protected charities safe\n\nSome charities on VeriChar protect people whose safety depends on staying hidden. When you accept a protected need, you'll see who the charity is and where to deliver.\n\nBy tapping I agree, you promise:\n• I will never share a protected charity's name, location, or address, or anything I learn about the people it serves. That covers posts, photos, reviews, maps, check-ins, and conversations.\n• I will use these details only to fulfill the need I accepted.\n• This promise never expires, even after I stop using VeriPro.\n\nIf you break this promise, VeriChar may remove you from VeriPro and revoke your verification.\n\nNothing here stops you from reporting a crime, or from answering a court order or law enforcement when the law requires it.\n\nConfidentiality acknowledgment v1 · December 31, 2026";
 
@@ -22,4 +23,23 @@ function isCurrentAcceptance(record, memberId, agreement = CURRENT_AGREEMENT) {
     && sha256(record.text) === record.textSha256);
 }
 
-module.exports = { CURRENT_AGREEMENT, isCurrentAcceptance, sha256 };
+// Domain-separated key derived from the existing server-side application data key.
+function confidentialityFingerprint(account, applicationKey) {
+  const master = applicationKey === undefined ? getApplicationDataKey()
+    : Buffer.isBuffer(applicationKey) && applicationKey.length === 32 ? applicationKey
+      : getApplicationDataKey(applicationKey);
+  const key = Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), 'verichar deleted pro confidentiality v1', 64));
+  return createHmac('sha512', key).update(String(account), 'utf8').digest('hex');
+}
+
+function confidentialityFingerprints(account) {
+  const { current, previous } = getApplicationDataKeys();
+  return [current, previous].filter(Boolean).map((key) => confidentialityFingerprint(account, key));
+}
+
+function sameFingerprint(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
+
+module.exports = { CURRENT_AGREEMENT, isCurrentAcceptance, sha256, confidentialityFingerprint, confidentialityFingerprints, sameFingerprint };

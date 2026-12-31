@@ -284,7 +284,7 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
     };
   }, []);
 
-  const [verificationRequired, setVerificationRequired] = useState(false);
+  const [memberStatusMessage, setMemberStatusMessage] = useState('');
   const load = async (retained: Msg = null) => {
     const sequence = ++loadSequence.current;
     setMsg(retained);
@@ -295,7 +295,7 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
       const r = await api.listJobs(query);
       if (mounted.current && sequence === loadSequence.current) {
         setJobs(r.jobs.filter((j) => j.status === 'open'));
-        setVerificationRequired(Boolean(r.verificationRequired));
+        setMemberStatusMessage(r.memberStatusMessage ?? '');
       }
     } catch (e) {
       if (mounted.current && sequence === loadSequence.current) setMsg(retained ?? { kind: 'err', text: sayPro(e) });
@@ -365,7 +365,7 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
       <Chips options={['', ...TRADE_CATEGORIES]} value={trade} onChange={setTrade} labelOf={(v) => (v ? TRADE_LABEL[v] ?? v : 'All trades')} />
       <Button label="Refresh" kind="ghost" onPress={() => { void load(); }} />
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
-      {verificationRequired ? <Body muted>Add your verified trade to see matching jobs.</Body>
+      {memberStatusMessage ? <Body muted>{memberStatusMessage}</Body>
         : jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
       {jobs.map((job) => {
         const ownPoster = Boolean(session?.memberId && job.posterMemberId === session.memberId);
@@ -453,6 +453,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
 
 function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest = 0 }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void; signInRequest?: number }) {
   const [jobs, setJobs] = useState<VeriProJob[]>([]);
+  const [memberStatusMessage, setMemberStatusMessage] = useState('');
   const [selected, setSelected] = useState<string | null>(focusId);
   const [live, setLive] = useState<EscrowView | null>(null);
   const [consentAt, setConsentAt] = useState<string | null>(null);
@@ -513,6 +514,12 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
       if (session?.memberId) query.acceptedProId = session.memberId;
       const r = await api.listJobs(session?.memberId ? query : {});
       setJobs(r.jobs);
+      setMemberStatusMessage(r.memberStatusMessage ?? '');
+      if (r.memberStatusMessage) {
+        setSelected(null);
+        setDetail(null);
+        setLive(null);
+      }
       if (!selected && r.jobs[0]) setSelected(r.jobs[0].needId);
     } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
   };
@@ -656,6 +663,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
       <Title>Drop-off proof</Title>
+      {memberStatusMessage ? <Body muted>{memberStatusMessage}</Body> : null}
       <Body muted>One tap takes the drop-off photo and checks your location once, while the app is open.</Body>
       {jobs.map((j) => (
         <Pressable key={j.needId} onPress={() => setSelected(j.needId)} accessibilityRole="button" accessibilityState={{ selected: selected === j.needId }} style={[st.card, selected === j.needId && st.cardOn]}>

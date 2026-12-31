@@ -13,6 +13,7 @@
 const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
+const { confidentialityFingerprint, confidentialityFingerprints, sameFingerprint } = require('./proConfidentiality');
 
 const iso = (v) => (v == null ? null : new Date(v).toISOString());
 const clone = (v) => (v == null ? v : structuredClone(v));
@@ -82,6 +83,7 @@ function confidentialityFromRow(r) {
     text: r.accepted_text,
     acceptedAt: iso(r.accepted_at),
     platform: r.platform,
+    ...(r.account_fingerprint ? { accountFingerprint: r.account_fingerprint } : {}),
   };
 }
 
@@ -120,6 +122,7 @@ function createMemoryVeriProStore() {
   const jobs = new Map();
   const anchors = new Map();
   const confidentiality = new Map();
+  const deletedConfidentiality = [];
 
   return {
     async recordConfidentialityAcceptance(record) {
@@ -134,6 +137,42 @@ function createMemoryVeriProStore() {
         && (version === null || (r.version === version && r.textSha256 === textSha256)));
       rows.sort((a, b) => Date.parse(b.acceptedAt) - Date.parse(a.acceptedAt));
       return clone(rows[0] || null);
+    },
+    async deleteMember(id) {
+      if (!members.has(id)) return false;
+      for (const job of jobs.values()) {
+        if (job.posterMemberId === id) {
+          throw Object.assign(new Error('member has posted jobs'), { code: '23503' });
+        }
+      }
+      // Compute every fingerprint before changing anything, so a missing key leaves the member intact.
+      const keys = [...confidentiality.keys()].filter((key) => confidentiality.get(key).memberId === id);
+      const scrubbed = keys.map((key) => {
+        const r = confidentiality.get(key);
+        return Object.freeze({
+          memberId: null,
+          account: null,
+          accountFingerprint: confidentialityFingerprint(r.account),
+          version: r.version,
+          textSha256: r.textSha256,
+          text: null,
+          acceptedAt: r.acceptedAt,
+          platform: r.platform,
+        });
+      });
+      for (const key of keys) confidentiality.delete(key);
+      deletedConfidentiality.push(...scrubbed);
+      for (const [needId, job] of jobs) {
+        if (job.acceptedProId === id) jobs.set(needId, { ...job, acceptedProId: null });
+      }
+      members.delete(id);
+      return true;
+    },
+    async findDeletedConfidentialityAcceptances(account) {
+      const fingerprints = confidentialityFingerprints(account);
+      return deletedConfidentiality
+        .filter((r) => fingerprints.some((f) => sameFingerprint(f, r.accountFingerprint)))
+        .map(clone);
     },
     async createMember(record, nowMs = Date.now()) {
       const { NEED_TRADE_CATEGORIES } = require('./charityPortal');
@@ -441,6 +480,40 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
         [record.memberId, record.version, record.textSha256]
       );
       return existing.rows[0] ? confidentialityFromRow(existing.rows[0]) : null;
+    },
+    async deleteMember(id) {
+      const client = await db().connect();
+      try {
+        await client.query('BEGIN');
+        const member = await client.query('SELECT id FROM veripro_members WHERE id = $1 FOR UPDATE', [id]);
+        if (!member.rows[0]) {
+          await client.query('ROLLBACK');
+          return false;
+        }
+        const records = await client.query(
+          'SELECT member_id, account, version, text_sha256 FROM pro_confidentiality_acceptances WHERE member_id = $1 FOR UPDATE', [id]);
+        for (const record of records.rows) {
+          const updated = await client.query(
+            'UPDATE pro_confidentiality_acceptances SET member_id = NULL, account = NULL, accepted_text = NULL, account_fingerprint = $4 '
+            + 'WHERE member_id = $1 AND version = $2 AND text_sha256 = $3',
+            [id, record.version, record.text_sha256, confidentialityFingerprint(record.account)]);
+          if (updated.rowCount !== 1) throw new Error('confidentiality acceptance could not be scrubbed');
+        }
+        await client.query('DELETE FROM veripro_members WHERE id = $1', [id]);
+        await client.query('COMMIT');
+        return true;
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+    async findDeletedConfidentialityAcceptances(account) {
+      const res = await db().query(
+        'SELECT * FROM pro_confidentiality_acceptances WHERE account_fingerprint = ANY($1::text[]) ORDER BY accepted_at',
+        [confidentialityFingerprints(account)]);
+      return res.rows.map(confidentialityFromRow);
     },
     async getConfidentialityAcceptance(memberId, version = null, textSha256 = null) {
       const res = version === null

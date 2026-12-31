@@ -187,13 +187,13 @@ export function createVeriProClient(opts: ClientOptions) {
     listJobs: async (query: Record<string, string> = {}) => {
       const jobs: VeriProJob[] = [];
       const cursors = new Set<string>();
-      let verificationRequired = false;
+      let memberStatusMessage = '';
       let cursor = query.cursor;
       while (true) {
-        const page = (await call<{ jobs: VeriProJob[]; nextCursor?: string | null; verificationRequired?: boolean }>('GET', '/v1/veripro/jobs', undefined, cursor ? { ...query, cursor } : query)).json;
+        const page = (await call<{ jobs: VeriProJob[]; nextCursor?: string | null; memberStatus?: string; message?: string }>('GET', '/v1/veripro/jobs', undefined, cursor ? { ...query, cursor } : query)).json;
         jobs.push(...page.jobs);
-        if (page.verificationRequired) verificationRequired = true;
-        if (!page.nextCursor) return { jobs, ...(verificationRequired ? { verificationRequired: true } : {}) };
+        if (page.memberStatus && page.message) memberStatusMessage = page.message;
+        if (!page.nextCursor) return { jobs, ...(memberStatusMessage ? { memberStatusMessage } : {}) };
         cursor = page.nextCursor;
         if (cursors.has(cursor)) throw new ApiError(502, 'veripro_unavailable');
         cursors.add(cursor);

@@ -705,7 +705,7 @@ function createVeriProRoutes({
       needId: need.id,
       posterMemberId: null,
       posterOrganization: masked ? 'Protected charity (details after accept)' : charityName,
-      acceptedProId: need.claimedByMemberId || null,
+      acceptedProId: need.claimedByMemberId || (claimant ? viewerMemberId : null),
       acceptedPro: acceptedPro ? presentProSummary(acceptedPro) : (isClaimed ? {
         id: need.claimedByMemberId || null,
         organizationName: need.vendorName,
@@ -761,7 +761,7 @@ function createVeriProRoutes({
       return {
         ...previewJob(view, need),
         posterMemberId: null,
-        acceptedProId: need.claimedByMemberId || null,
+        acceptedProId: need.claimedByMemberId || (claimant ? viewerMemberId : null),
         posterOrganization: 'Protected charity (details after accept)',
         sensitiveMasked: true,
         confidentialityRequired: true,
@@ -1441,7 +1441,7 @@ function createVeriProRoutes({
     const includeCharity = (!sourceWing || sourceWing === 'verichar') && !posterMemberId
       && portalStore && typeof portalStore.listPublicNeeds === 'function';
 
-    const [allJobs, publicNeeds, viewer] = await Promise.all([
+    let [allJobs, publicNeeds, viewer] = await Promise.all([
       veriproStore.listJobs({ tradeCategory, jobStatus, sourceWing, posterMemberId, acceptedProId }),
       includeCharity ? portalStore.listPublicNeeds({ nowMs }) : [],
       viewingMember(request),
@@ -1449,12 +1449,28 @@ function createVeriProRoutes({
     const viewerMemberId = viewer ? viewer.id : null;
     const matchingViewer = viewer && PRO_ACCEPT_ROLES.includes(viewer.memberRole) ? viewer : null;
     const feedMember = viewer || await sessionViewingMember(request);
-    if (feedMember && PRO_ACCEPT_ROLES.includes(feedMember.memberRole)
-        && (!canViewDetails(feedMember) || !TRADE_CATEGORIES.includes(feedMember.tradeCategory))) {
+    if (feedMember && PRO_ACCEPT_ROLES.includes(feedMember.memberRole) && !canViewDetails(feedMember)) {
+      const memberStatus = feedMember.publicRecord && feedMember.publicRecord.matchResult === 'revoked'
+        ? 'revoked' : feedMember.status;
       return sendJson(response, 200, {
-        network, jobs: [], nextCursor: null, verificationRequired: true,
-        message: 'Add your verified trade to see matching jobs.',
+        network, jobs: [], nextCursor: null,
+        memberStatus, message: 'Status: ' + memberStatus,
       });
+    }
+
+    // A member keeps access to their own accepted jobs regardless of discovery filters.
+    const acceptedByViewer = (job) => Boolean(viewer && job && sameMember(job.acceptedProId, viewer.id));
+    if (viewer) {
+      if (tradeCategory || jobStatus || sourceWing || posterMemberId || acceptedProId) {
+        const mine = await veriproStore.listJobs({ acceptedProId: viewer.id });
+        const ids = new Set(allJobs.map((job) => job.needId));
+        allJobs = allJobs.concat(mine.filter((job) => acceptedByViewer(job) && !ids.has(job.needId)));
+      }
+      if (portalStore && typeof portalStore.listClaimedNeedsByMember === 'function') {
+        const mine = await portalStore.listClaimedNeedsByMember({ memberId: viewer.id, address: viewer.xrplAddress });
+        const ids = new Set(publicNeeds.map((row) => row.id));
+        publicNeeds = publicNeeds.concat(mine.filter((row) => charityClaimedBy(row, viewer) && !ids.has(row.id)));
+      }
     }
 
     const stamp = (v) => {
@@ -1465,6 +1481,10 @@ function createVeriProRoutes({
     const nativeSearchNeeds = new Map();
     for (const job of allJobs) {
       const own = nativeDetailsVisible(job, viewer);
+      if (acceptedByViewer(job)) {
+        jobs.push(job);
+        continue;
+      }
       if (matchingViewer && !own && !matchesProfile(matchingViewer, job.tradeCategory)) continue;
       if (matchingViewer && !own && !matchesPayout(matchingViewer, job.amountUsd)) continue;
       if (!own && (posterMemberId || acceptedProId)) continue;
@@ -1515,6 +1535,12 @@ function createVeriProRoutes({
     for (const row of charityRows) {
       const category = needTrade(row);
       const own = charityClaimedBy(row, viewer);
+      if (own && row.vendorAddress) {
+        const native = viewer && (tradeCategory || jobStatus || sourceWing || posterMemberId || acceptedProId)
+          && typeof veriproStore.getJob === 'function' ? await veriproStore.getJob(row.id) : null;
+        if (!native) candidates.push({ group: 1, created: stamp(row.createdAt), id: row.id, row });
+        continue;
+      }
       if (matchingViewer && !own && !matchesProfile(matchingViewer, category)) continue;
       if (matchingViewer && !own && !matchesPayout(matchingViewer, row.amountUsdCents == null ? null : Number(row.amountUsdCents) / 100)) continue;
       if (tradeCategory && tradeCategory !== category) continue;

@@ -215,39 +215,31 @@ for (const [mode, pgUrl] of modes) {
       assert.equal((await c.accept(another, pro)).status, 403);
     });
 
-    it('explains an empty feed when the professional has no verified trade', async () => {
+    it('shows suspended and revoked members their actual status and no jobs', async () => {
       const charity = await c.charity();
       await c.need(charity);
       const pro = await c.pro();
-      assert.equal(ok(await c.call('GET', '/v1/veripro/jobs', pro)).verificationRequired, undefined);
-      const original = c.veriproStore.getMemberByAddress;
-      const member = await c.veriproStore.getMember(pro.id);
-      // Older stored registrations may have no trade.
-      if (c.pool) {
-        await c.veriproStore.updateMember(pro.id, { publicRecord: { matchResult: 'revoked' } });
-      } else {
-        c.veriproStore.getMemberByAddress = async function (address) {
-          const found = await original.call(this, address);
-          return found && found.id === pro.id ? { ...found, tradeCategory: null } : found;
-        };
-      }
-      const getMember = c.veriproStore.getMember;
-      if (!c.pool) {
-        c.veriproStore.getMember = async function (id) {
-          const found = await getMember.call(this, id);
-          return found && id === member.id ? { ...found, tradeCategory: null } : found;
-        };
-      }
-      try {
-        const feed = ok(await c.call('GET', '/v1/veripro/jobs', pro));
-        assert.deepEqual(feed.jobs, []);
-        assert.equal(feed.verificationRequired, true);
-        assert.equal(feed.message, 'Add your verified trade to see matching jobs.');
-      } finally {
-        c.veriproStore.getMemberByAddress = original;
-        c.veriproStore.getMember = getMember;
-      }
-      assert.equal(ok(await c.call('GET', '/v1/veripro/jobs', null)).verificationRequired, undefined);
+      assert.equal(ok(await c.call('GET', '/v1/veripro/jobs', pro)).memberStatus, undefined);
+
+      await c.veriproStore.updateMember(pro.id, { status: 'suspended' });
+      const suspended = ok(await c.call('GET', '/v1/veripro/jobs', pro));
+      assert.deepEqual(suspended.jobs, []);
+      assert.equal(suspended.memberStatus, 'suspended');
+      assert.equal(suspended.message, 'Status: suspended');
+
+      await c.veriproStore.updateMember(pro.id, { status: 'verified' });
+      await revoke(pro);
+      const revoked = ok(await c.call('GET', '/v1/veripro/jobs', pro));
+      assert.deepEqual(revoked.jobs, []);
+      assert.equal(revoked.memberStatus, 'revoked');
+      assert.equal(revoked.message, 'Status: revoked');
+      assert.equal(Object.hasOwn(revoked, 'verificationRequired'), false);
+
+      await c.veriproStore.updateMember(pro.id, { publicRecord: { matchResult: 'matched' } });
+      const restored = ok(await c.call('GET', '/v1/veripro/jobs', pro));
+      assert.equal(restored.memberStatus, undefined);
+      assert.ok(restored.jobs.length > 0);
+      assert.equal(ok(await c.call('GET', '/v1/veripro/jobs', null)).memberStatus, undefined);
     });
 
     it('retains immutable proof of confidentiality acceptance after the member is deleted', async () => {
@@ -260,7 +252,14 @@ for (const [mode, pgUrl] of modes) {
       saved.acceptedText = 'changed';
       await agree(pro);
       assert.deepEqual(await c.veriproStore.getConfidentialityAcceptance(pro.id), returned);
-      if (!c.pool) return;
+      if (!c.pool) {
+        assert.equal(await c.veriproStore.deleteMember(pro.id), true);
+        const retained = await c.veriproStore.findDeletedConfidentialityAcceptances(pro.address);
+        assert.equal(retained.length, 1);
+        assert.equal(retained[0].account, null);
+        assert.equal(retained[0].text, null);
+        return;
+      }
 
       const rows = async () => (await c.pool.query('SELECT * FROM pro_confidentiality_acceptances WHERE member_id = $1', [pro.id])).rows;
       const initial = await rows();
@@ -268,22 +267,27 @@ for (const [mode, pgUrl] of modes) {
       await assert.rejects(c.pool.query("UPDATE pro_confidentiality_acceptances SET account = 'changed' WHERE member_id = $1", [pro.id]));
       await assert.rejects(c.pool.query('DELETE FROM pro_confidentiality_acceptances WHERE member_id = $1', [pro.id]));
       await assert.rejects(c.pool.query('TRUNCATE pro_confidentiality_acceptances'));
-      await c.pool.query('DELETE FROM veripro_members WHERE id = $1', [pro.id]);
+      await assert.rejects(c.pool.query('DELETE FROM veripro_members WHERE id = $1', [pro.id]));
       assert.deepEqual(await rows(), initial);
+      assert.equal(await c.veriproStore.deleteMember(pro.id), true);
+      assert.deepEqual(await rows(), []);
+      assert.equal((await c.veriproStore.findDeletedConfidentialityAcceptances(pro.address)).length, 1);
+      const snapshot = async () => (await c.pool.query('SELECT * FROM pro_confidentiality_acceptances ORDER BY accepted_at, account_fingerprint')).rows;
+      const afterDelete = await snapshot();
       const sql = fs.readFileSync(path.join(__dirname, '../migrations/043_pro_confidentiality_acceptances.sql'), 'utf8');
       const triggers = async () => (await c.pool.query(
         `SELECT oid, tgname FROM pg_trigger WHERE tgrelid = 'pro_confidentiality_acceptances'::regclass AND NOT tgisinternal ORDER BY tgname`
       )).rows;
       const beforeRerun = await triggers();
-      assert.equal(beforeRerun.length, 2);
+      assert.equal(beforeRerun.length, 4);
       await c.pool.query(sql);
       await c.pool.query(sql);
       assert.deepEqual(await triggers(), beforeRerun);
-      assert.deepEqual(await rows(), initial);
+      assert.deepEqual(await snapshot(), afterDelete);
       await c.pool.query('DROP TRIGGER pro_confidentiality_acceptances_no_truncate ON pro_confidentiality_acceptances');
       await c.pool.query(sql);
       const restored = await triggers();
-      assert.equal(restored.length, 2);
+      assert.equal(restored.length, 4);
       assert.deepEqual(restored.find((t) => t.tgname === 'pro_confidentiality_acceptances_write_once'),
         beforeRerun.find((t) => t.tgname === 'pro_confidentiality_acceptances_write_once'));
     });
@@ -299,9 +303,13 @@ for (const [mode, pgUrl] of modes) {
           const sql = fs.readFileSync(path.join(__dirname, '../migrations/043_pro_confidentiality_acceptances.sql'), 'utf8');
           await client.query(sql);
           await client.query(sql);
+          const fingerprint = require('../src/proConfidentiality').confidentialityFingerprint(pro.address);
+          await client.query(
+            'UPDATE pro_confidentiality_acceptances SET member_id = NULL, account = NULL, accepted_text = NULL, account_fingerprint = $2 WHERE member_id = $1',
+            [pro.id, fingerprint]);
           await client.query('DELETE FROM veripro_members WHERE id = $1', [pro.id]);
-          const r = await client.query('SELECT member_id FROM pro_confidentiality_acceptances WHERE member_id = $1', [pro.id]);
-          assert.equal(r.rows.length, 1);
+          const r = await client.query('SELECT member_id, account, accepted_text FROM pro_confidentiality_acceptances WHERE account_fingerprint = $1', [fingerprint]);
+          assert.deepEqual(r.rows, [{ member_id: null, account: null, accepted_text: null }]);
           await client.query('COMMIT');
         } catch (e) {
           await client.query('ROLLBACK');

@@ -609,7 +609,7 @@ describe('VeriPro web and mobile preferences and acceptance recovery', () => {
     });
   });
 
-  it('web and mobile explain how to get a verified trade when the feed is empty', async () => {
+  it('web and mobile show revoked and suspended members their actual status', async () => {
     await setup(async ({ c, pro, mobile, charity }) => {
       await c.pro();
       const s = await mobile();
@@ -617,9 +617,18 @@ describe('VeriPro web and mobile preferences and acceptance recovery', () => {
       await page.start();
       await c.veriproStore.updateMember(pro.id, { publicRecord: { matchResult: 'revoked' } });
       await page.get('refreshJobs').dispatch('click', { type: 'click', preventDefault() {} });
-      await until(() => page.get('jobsMsg').textContent === 'Add your verified trade to see matching jobs.', 'web verification message');
+      await until(() => page.get('jobsMsg').textContent === 'Status: revoked', 'web revoked status');
       await s.press('Refresh');
-      await until(() => s.text().includes('Add your verified trade to see matching jobs.'), 'mobile verification message');
+      await until(() => s.text().includes('Status: revoked'), 'mobile revoked status');
+      await c.veriproStore.updateMember(pro.id, { status: 'suspended', publicRecord: { matchResult: 'matched' } });
+      await page.get('refreshJobs').dispatch('click', { type: 'click', preventDefault() {} });
+      await until(() => page.get('jobsMsg').textContent === 'Status: suspended', 'web suspended status');
+      await s.press('Refresh');
+      await until(() => s.text().includes('Status: suspended'), 'mobile suspended status');
+      assert.equal(s.text().includes('Add your verified trade to see matching jobs.'), false);
+      await c.veriproStore.updateMember(pro.id, { status: 'verified' });
+      await s.press('Refresh');
+      await until(() => !s.text().includes('Status: suspended'), 'mobile restored status');
       assert.ok(charity);
     });
   });

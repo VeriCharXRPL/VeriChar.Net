@@ -1163,7 +1163,7 @@ textarea{min-height:74px;resize:vertical}
     list.innerHTML = '';
     try {
       var r = await api('GET', '/jobs' + qs);
-      var verificationRequired = Boolean(r.data && r.data.verificationRequired);
+      var memberStatusMessage = r.data && r.data.memberStatus ? String(r.data.message || '') : '';
       var jobs = [];
       var cursors = {};
       while (true) {
@@ -1193,8 +1193,8 @@ textarea{min-height:74px;resize:vertical}
       } else if (preserved && (!quiet || preserveMessage === 'accept-race')) {
         setMsg('jobsMsg', preserved.text, '');
         if (!pendingAcceptError) jobsMsg.className = preserved.className;
-      } else if (verificationRequired) {
-        setMsg('jobsMsg', 'Add your verified trade to see matching jobs.', 'warn');
+      } else if (memberStatusMessage) {
+        setMsg('jobsMsg', memberStatusMessage, 'warn');
       } else {
         setMsg('jobsMsg', jobs.length ? ('Showing ' + jobs.length + ' VeriPro job' + (jobs.length === 1 ? '' : 's') + '.') : 'No matching jobs yet.', jobs.length ? 'ok' : '');
       }

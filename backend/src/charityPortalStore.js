@@ -460,6 +460,20 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       c.consumedAt = iso(nowMs);
       return true;
     },
+    async listClaimedNeedsByMember({ memberId, address }) {
+      const out = [];
+      for (const n of needs.values()) {
+        if (n.status === 'draft' || !n.vendorAddress) continue;
+        const own = n.claimedByMemberId
+          ? String(n.claimedByMemberId) === String(memberId)
+          : Boolean(address && n.vendorAddress === address);
+        if (!own) continue;
+        const charity = await resolveCharity(n.applicationId);
+        if (!charity || charity.kind !== 'charity' || charity.status !== 'verified' || charity.public_listing !== true || charity.flagged_at) continue;
+        out.push({ ...clone(n), charity: publicCharity(n.applicationId, charity.public_name, charity.xrpl_account, charity.public_bio || charity.bio || null) });
+      }
+      return out;
+    },
     async listPublicNeeds({ nowMs = now(), charityId = null } = {}) {
       const out = [];
       for (const n of needs.values()) {
@@ -963,6 +977,24 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
             AND (vendor_address IS NOT NULL OR claimed_by_member_id IS NOT NULL)`,
         [applicationId, JSON.stringify(frozen)]
       );
+    },
+    async listClaimedNeedsByMember({ memberId, address }) {
+      const { rows } = await getPool().query(
+        `SELECT ${NEED_COLUMNS_N}, a.public_name AS charity_name, a.xrpl_account AS charity_account, a.public_bio AS charity_bio
+         FROM charity_needs AS n
+         JOIN applications AS a ON a.id = n.application_id
+         WHERE n.status <> 'draft' AND n.vendor_address IS NOT NULL
+           AND (n.claimed_by_member_id = $1 OR (n.claimed_by_member_id IS NULL AND n.vendor_address = $2))
+           AND a.kind = 'charity' AND a.status = 'verified' AND a.public_listing = TRUE
+           AND a.flagged_at IS NULL
+         ORDER BY n.created_at DESC
+         LIMIT 500`,
+        [String(memberId), address || null]
+      );
+      return rows.map((row) => ({
+        ...needFromRow(row),
+        charity: publicCharity(row.application_id, row.charity_name, row.charity_account, row.charity_bio),
+      }));
     },
     async listPublicNeeds({ nowMs = Date.now(), charityId = null } = {}) {
       const { rows } = await getPool().query(
