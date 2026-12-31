@@ -360,7 +360,11 @@
     const code = $('#contactCode').value.trim();
     if (!/^\d{6}$/.test(code)) return say('#signinMsg', 'err', 'Enter the 6-digit code.');
     const wasReverify = Boolean(reverifyChallenge && reverifyChallenge === contactChallenge);
-    const r = await api(wasReverify ? '/v1/account/contact/reverify/finish' : '/v1/account/contact/finish', { method: 'POST', body: { challengeId: contactChallenge, code } });
+    let r = await api(wasReverify ? '/v1/account/contact/reverify/finish' : '/v1/account/contact/finish', { method: 'POST', body: { challengeId: contactChallenge, code } });
+    for (let attempt = 1; wasReverify && attempt <= 2 && (r.status === 0 || r.status >= 500); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, attempt * 300));
+      r = await api('/v1/account/contact/reverify/finish', { method: 'POST', body: { challengeId: contactChallenge, code } });
+    }
     if (!r.ok) {
       if (r.status === 410 || (r.body && r.body.error === 'too_many_attempts')) {
         contactChallenge = null; reverifyChallenge = null;
@@ -489,7 +493,12 @@
     const extra = mode === 'reset' ? { confirm: 'ERASE' } : {};
     let r;
     try {
-      r = await api('/v1/account/' + mode + '/finish', { method: 'POST', body: Object.assign({ challengeId: challenge && challenge.challengeId }, extra, body) });
+      const finishBody = Object.assign({ challengeId: challenge && challenge.challengeId }, extra, body);
+      r = await api('/v1/account/' + mode + '/finish', { method: 'POST', body: finishBody });
+      for (let attempt = 1; mode === 'signin' && walletReverifyPending() && attempt <= 2 && (r.status === 0 || r.status >= 500); attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 300));
+        r = await api('/v1/account/signin/finish', { method: 'POST', body: finishBody });
+      }
     } finally { finishingSignin = false; }
     if (r.status === 202) return say('#signinMsg', 'warn', 'Not signed yet. Finish in Xaman, then try again.');
     if (!r.ok) return say('#signinMsg', 'err', errText(r.body, r.status));

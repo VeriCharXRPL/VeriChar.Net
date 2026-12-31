@@ -124,9 +124,26 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
           const screen = rec.ctx?.screen;
           if (screen !== 'xaman-reverify-signin' && screen !== 'xaman-reverify-settings') return api.signInFinish(rec.requestId, rec.requestSecret);
           const generation = sessions.accountGeneration();
-          const out = rec.ctx.bound
-            ? await api.signInFinish(rec.requestId, rec.requestSecret, true)
-            : await api.signInFinish(rec.requestId, rec.requestSecret);
+          let attempt = 0;
+          let out: Awaited<ReturnType<ApiClient['signInFinish']>>;
+          for (;;) {
+            try {
+              out = rec.ctx.bound
+                ? await api.signInFinish(rec.requestId, rec.requestSecret, true)
+                : await api.signInFinish(rec.requestId, rec.requestSecret);
+              break;
+            } catch (e) {
+              // The response may have been lost after the server accepted the signature.
+              // Retry the same bound finish; the server issues a different session token.
+              const failure = e as { status?: unknown; name?: unknown; body?: unknown } | null;
+              const status = failure && typeof failure === 'object' && typeof failure.status === 'number' ? failure.status : null;
+              const transient = status !== null ? status >= 500 : !(failure && typeof failure === 'object' && failure.name === 'NetworkRefusedError');
+              if (!rec.ctx.bound || !transient || attempt >= 2 || sessions.accountGeneration() !== generation) throw e;
+              attempt += 1;
+              await new Promise((resolve) => setTimeout(resolve, attempt * 300));
+              if (sessions.accountGeneration() !== generation) throw e;
+            }
+          }
           if (out.pending) return out;
           const r = out as typeof out & { token?: string; expiresAt?: string; account?: { id?: string } };
           if (!r.token || !r.expiresAt) return out;
@@ -335,7 +352,7 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
               if (!handled && !interrupted && epoch === deliveryEpoch.current && !lockedRef.current
                   && e.request.kind === 'account' && e.request.ctx.screen === 'xaman-reverify-settings'
                   && (!identityRef.current.recoverSession || verified)) {
-                if (e.discarded || e.request.ctx.dismissed || !e.request.ctx.panel) {
+                if ((e.discarded && !(e.gone && !e.request.ctx.restarted)) || e.request.ctx.dismissed || !e.request.ctx.panel) {
                   // An expired, declined, or abandoned return must not reopen Settings later.
                   handled = true;
                 } else if (settingsReturn.current && !redirected.current.has(e.request.requestId)) {

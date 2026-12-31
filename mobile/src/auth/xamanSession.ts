@@ -12,16 +12,16 @@ import { assertSafeXamanSignUrl, parseXamanReturn, toNativeXamanSignUrl, type Xa
 import { createdAtOf, minimalActive, minimalDeferred, ownerKey, ownerOfRecord, storedOutcome, withoutSecret } from './xamanRecords.ts';
 
 export interface XamanOwner { accountId: string | null; role: string | null }
-export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string; panel?: 'home' | 'passcode' | 'twostep' | 'link' | 'vault'; dismissed?: boolean; bound?: boolean }; signUrl?: string; owner?: XamanOwner; savedAt?: number; createdAt?: number }
+export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string; panel?: 'home' | 'passcode' | 'twostep' | 'link' | 'vault'; dismissed?: boolean; bound?: boolean; restarted?: boolean }; signUrl?: string; owner?: XamanOwner; savedAt?: number; createdAt?: number }
 export interface DeferredRequest { request: PendingRequest; attempts: number; accountId?: string | null; role?: string | null; savedAt?: number; recovered?: Omit<RecoveredSignature, 'request'> }
-export interface RecoveredSignature { request: PendingRequest; result: unknown; discarded?: 'rejected' | 'expired' | 'error'; reason?: string }
+export interface RecoveredSignature { request: PendingRequest; result: unknown; discarded?: 'rejected' | 'expired' | 'error'; reason?: string; gone?: boolean }
 
 export type CancelOutcome = Outcome | { state: 'cancelled' } | { state: 'deferred'; requestId?: string };
 
 export type Outcome =
   | { state: 'done'; result: unknown }
   | { state: 'pending'; payloadResolved?: boolean }
-  | { state: 'rejected' | 'expired' | 'busy'; code: string }
+  | { state: 'rejected' | 'expired' | 'busy'; code: string; gone?: boolean }
   | { state: 'error'; code: string; cleared?: boolean }
   | { state: 'step_up' }
   | { state: 'none' }
@@ -321,7 +321,7 @@ export function createXamanSession(deps: XamanDeps) {
     const safe = withoutSecret(request);
     if (o.state === 'done') return { request: safe, result: o.result };
     if (o.state === 'rejected' || o.state === 'expired') {
-      return { request: safe, result: o, discarded: o.state, reason: o.code };
+      return { request: safe, result: o, discarded: o.state, reason: o.code, ...(o.gone ? { gone: true } : {}) };
     }
     return { request: safe, result: o, discarded: 'error', reason: o.state === 'error' ? o.code : o.state };
   }
@@ -525,7 +525,7 @@ export function createXamanSession(deps: XamanDeps) {
               if (retryErr.status === 202) return { state: 'pending' };
               if (retryErr.isStepUpRequired) return { state: 'step_up' };
               if (REJECTED.has(retryErr.code)) continue;
-              if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await clearResolved(rec); return { state: 'expired', code: retryErr.code }; }
+              if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await clearResolved(rec); return { state: 'expired', code: retryErr.code, ...(retryErr.status === 410 && rec.kind === 'account' && (rec.ctx?.screen === 'xaman-reverify-signin' || rec.ctx?.screen === 'xaman-reverify-settings') ? { gone: true } : {}) }; }
               if (retryErr.status === 401) return { state: 'error', code: retryErr.code };
               if (permanentRejection(retryErr)) { await clearResolved(rec); return { state: 'error', code: retryErr.code, cleared: true }; }
               return { state: 'error', code: retryErr.code };
@@ -535,7 +535,7 @@ export function createXamanSession(deps: XamanDeps) {
         await clearResolved(rec);
         return { state: 'rejected', code: e.code };
       }
-      if (EXPIRED.has(e.code) || e.status === 410) { await clearResolved(rec); return { state: 'expired', code: e.code }; }
+      if (EXPIRED.has(e.code) || e.status === 410) { await clearResolved(rec); return { state: 'expired', code: e.code, ...(e.status === 410 && rec.kind === 'account' && (rec.ctx?.screen === 'xaman-reverify-signin' || rec.ctx?.screen === 'xaman-reverify-settings') ? { gone: true } : {}) }; }
       if (e.status === 429 || e.code === 'xaman_unavailable') return { state: 'busy', code: e.code };
       if (permanentRejection(e)) { await clearResolved(rec); return { state: 'error', code: e.code, cleared: true }; }
       // Unresolved or unknown results keep the saved request.

@@ -52,6 +52,7 @@ async function app(initial: 'settings' | 'signin') {
     result: 'pending' as 'pending' | 'signed' | 'expired' | 'declined',
     stale: true, passcode: false, token: TOKEN as string | null,
     holdChallenge: false, releaseChallenge: null as null | (() => void),
+    goneFinishes: 0, loseFinish: false,
   };
   let route: 'settings' | 'signin' | 'away' = initial;
   const security = () => ({
@@ -84,6 +85,14 @@ async function app(initial: 'settings' | 'signin') {
         expiresAt: new Date(Date.now() + 300_000).toISOString(), xaman: { signUrl: 'https://xumm.app/sign/' + id } });
     }
     if (p === '/v1/account/signin/finish') {
+      if (server.goneFinishes > 0) {
+        server.goneFinishes -= 1;
+        return reply(410, { error: 'challenge_expired' });
+      }
+      if (server.loseFinish) {
+        server.loseFinish = false;
+        throw new TypeError('Network request failed');
+      }
       if (server.result === 'pending') return reply(202, { state: 'waiting_for_signature' });
       if (server.result === 'expired') return reply(410, { error: 'challenge_expired' });
       if (server.result === 'declined') return reply(409, { error: 'signature_declined' });
@@ -387,6 +396,14 @@ test('cancelling or expiring a Settings wallet sign-in clears its saved panel', 
       m.server.result = ending === 'cancel' ? 'signed' : ending;
       await m.check();
       await m.settle();
+      if (ending === 'expired') {
+        // A 410 restarts wallet sign-in once. If that replacement also expires, nothing is kept.
+        assert.equal(m.route(), 'settings');
+        m.server.result = 'expired';
+        await m.check();
+        await m.settle();
+        await m.go('away');
+      }
       assert.equal(m.route(), 'away', ending + ' must not reopen Settings');
       assert.equal(m.stored(), '', ending + ' clears the saved request');
       await m.go('settings');
@@ -441,4 +458,95 @@ test('Back while the wallet challenge is loading does not open Xaman afterwards'
     await m.check();
     assert.match(m.text(), /Create your passcode/);
   } finally { m.stop(); }
+});
+
+test('a lost wallet finish response retries automatically and continues setup', async () => {
+  const m = await app('settings');
+  try {
+    await m.beginSettings();
+    m.server.result = 'signed';
+    m.server.loseFinish = true;
+    await m.check();
+    await new Promise((r) => setTimeout(r, 400));
+    await m.settle();
+    const finishes = m.sent.filter((s) => s.path === '/v1/account/signin/finish');
+    assert.equal(finishes.length, 2);
+    assert.equal(finishes[0]!.body.challengeId, finishes[1]!.body.challengeId);
+    assert.equal(finishes[1]!.auth, 'Bearer ' + TOKEN);
+    assert.equal(m.server.token, 'vcas_' + 'd'.repeat(64));
+    assert.match(m.text(), /Set your passcode/);
+    assert.equal(m.sent.filter((s) => s.path === '/v1/account/signin/challenge').length, 1);
+    assert.equal(m.opened.length, 1);
+    assert.equal(m.stored(), '');
+  } finally { m.stop(); }
+});
+
+for (const screen of ['signin', 'settings'] as const) {
+  test('a 410 automatically restarts wallet sign-in once on the ' + screen + ' screen', async () => {
+    const m = await app(screen);
+    try {
+      if (screen === 'settings') await m.beginSettings();
+      else await m.click('Sign in with Xaman');
+      assert.equal(m.opened.length, 1);
+      m.server.goneFinishes = 1;
+      m.server.result = 'signed';
+      await m.check();
+      await m.settle();
+      const challenges = m.sent.filter((s) => s.path === '/v1/account/signin/challenge');
+      assert.equal(challenges.length, 2, m.text());
+      assert.equal(challenges[1]!.body.reverify, true);
+      assert.equal(m.opened.length, 2);
+      assert.equal(m.sheet().visible, true);
+      const pending = JSON.parse(m.storage.get('vc.xamanPending')!);
+      assert.equal(pending.ctx.restarted, true);
+      if (screen === 'settings') assert.equal(pending.ctx.panel, 'passcode');
+      await m.check();
+      await m.settle();
+      assert.match(m.text(), screen === 'settings' ? /Set your passcode/ : /Create your passcode/);
+      assert.equal(m.stored(), '');
+    } finally { m.stop(); }
+  });
+}
+
+test('a cold start that finds a 410 restarts once and stops if the new request is also gone', async () => {
+  const m = await app('settings');
+  try {
+    await m.beginSettings();
+    m.server.result = 'signed';
+    m.server.goneFinishes = 2;
+    await m.coldStart();
+    await m.settle();
+    assert.equal(m.route(), 'settings');
+    assert.equal(m.sent.filter((s) => s.path === '/v1/account/signin/challenge').length, 2, m.text());
+    assert.equal(m.opened.length, 2);
+    await m.check();
+    await m.settle();
+    assert.equal(m.sent.filter((s) => s.path === '/v1/account/signin/challenge').length, 2);
+    assert.equal(m.stored(), '');
+    assert.equal(m.sheet().visible, false);
+    // The user can still start again manually.
+    await m.click('Sign in with Xaman');
+    assert.equal(m.opened.length, 3);
+    await m.check();
+    await m.settle();
+    assert.match(m.text(), /Set your passcode/);
+  } finally { m.stop(); }
+});
+
+test('a lost contact re-verification response retries the same code automatically', async () => {
+  const sent: Any[] = [];
+  const fetchImpl: FetchLike = async (url, init) => {
+    sent.push({ path: new URL(url).pathname, body: JSON.parse(String(init.body)) });
+    if (sent.length === 1) throw new TypeError('Network request failed');
+    return { status: 201, text: async () => JSON.stringify({ token: 'vcas_' + 'e'.repeat(64), expiresAt: new Date(Date.now() + 600_000).toISOString() }) };
+  };
+  const api = createApiClient({
+    config: loadRuntimeConfig(GOOD_ENV), fetchImpl,
+    getAccountToken: () => TOKEN, getPortalToken: () => null, getRole: () => 'charity',
+  });
+  const result = await api.contactReverifyFinish('contact-challenge', '123456');
+  assert.equal(result.token, 'vcas_' + 'e'.repeat(64));
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.equal(sent[1].path, '/v1/account/contact/reverify/finish');
 });

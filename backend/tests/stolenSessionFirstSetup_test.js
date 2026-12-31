@@ -417,6 +417,10 @@ function suite(name, makeStore) {
       const fin = await call('POST', '/v1/account/signin/finish', { token: first.token, device, body: w.signature(ch, wallet) });
       assert.equal(fin.status, 201, JSON.stringify(fin.body));
       assert.equal(fin.body.setupNeedsReverify, false);
+      const pendingHandoff = await store.getSession(hash(previousToken));
+      assert.equal(pendingHandoff.revokedAt || null, null, 'the previous session remains until the new session is used');
+      assert.equal(pendingHandoff.replacedByHash, hash(fin.body.token));
+      assert.equal((await call('GET', '/v1/account/session', { token: fin.body.token, device })).status, 200);
       const ended = await store.getSession(hash(previousToken));
       assert.ok(ended.revokedAt);
       assert.equal(ended.replacedByHash, hash(fin.body.token));
@@ -456,6 +460,8 @@ function suite(name, makeStore) {
       assert.equal(ch.status, 201, JSON.stringify(ch.body));
       const fin = await web('/v1/account/signin/finish', w.signature(ch, wallet), first.token);
       assert.equal(fin.status, 201, JSON.stringify(fin.body));
+      assert.equal((await store.getSession(hash(first.token))).revokedAt || null, null);
+      assert.equal((await call('GET', '/v1/account/session', { token: fin.body.token })).status, 200);
       assert.ok((await store.getSession(hash(first.token))).revokedAt);
       assert.equal((await store.getSession(hash(other.token))).revokedAt || null, null);
 
@@ -474,6 +480,160 @@ function suite(name, makeStore) {
       const denied = await call('POST', '/v1/account/signin/finish', { body: w.signature(signedOut, wallet) });
       assert.equal(denied.status, 401, JSON.stringify(denied.body));
       assert.equal(denied.body.token, undefined);
+    });
+
+    it('wallet and contact re-verification near expiry leave a full setup window, capped by the absolute limit', async () => {
+      const w = walletFixture();
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      for (const method of ['wallet', 'contact']) {
+        const wallet = w.xrpl.Wallet.generate();
+        const first = method === 'wallet'
+          ? await w.signIn(wallet)
+          : await contactSignIn('vendor', 'email', 'near.expiry.' + clock + '@example.org');
+        clock += 28 * MIN;
+
+        let begin;
+        if (method === 'wallet') {
+          const ch = await w.challenge(first.token);
+          assert.equal(ch.status, 201, JSON.stringify(ch.body));
+          begin = () => call('POST', '/v1/account/signin/finish', { token: first.token, body: w.signature(ch, wallet) });
+        } else {
+          const rv = await call('POST', '/v1/account/contact/reverify', { token: first.token, body: {} });
+          assert.equal(rv.status, 202, JSON.stringify(rv.body));
+          const code = lastCode(emails);
+          begin = () => call('POST', '/v1/account/contact/reverify/finish', { token: first.token, body: { challengeId: rv.body.challengeId, code } });
+        }
+        const fin = await begin();
+        assert.equal(fin.status, 201, JSON.stringify(fin.body));
+        assert.equal(Date.parse(fin.body.expiresAt), clock + 10 * MIN, method);
+        assert.equal(Date.parse((await store.getSession(hash(fin.body.token))).expiresAt), clock + 10 * MIN);
+        clock += 9 * MIN + 30_000;
+        const setup = await call('POST', '/v1/account/passcode', { token: fin.body.token, body: await passcodeBody() });
+        assert.equal(setup.status, 200, method + ': ' + JSON.stringify(setup.body));
+
+        const device = deviceKey();
+        const cappedWallet = w.xrpl.Wallet.generate();
+        const capped = method === 'wallet'
+          ? await w.signIn(cappedWallet)
+          : await contactSignIn('vendor', 'email', 'capped.' + clock + '@example.org', device);
+        const cap = clock + 4 * MIN;
+        await store.updateSession(hash(capped.token), { expiresAt: clock + 2 * MIN, absoluteExpiresAt: cap });
+        let cappedFinish;
+        if (method === 'wallet') {
+          const ch = await w.challenge(capped.token);
+          assert.equal(ch.status, 201, JSON.stringify(ch.body));
+          cappedFinish = await call('POST', '/v1/account/signin/finish', { token: capped.token, body: w.signature(ch, cappedWallet) });
+        } else {
+          const rv = await call('POST', '/v1/account/contact/reverify', { token: capped.token, body: {}, device });
+          assert.equal(rv.status, 202, JSON.stringify(rv.body));
+          cappedFinish = await call('POST', '/v1/account/contact/reverify/finish', {
+            token: capped.token, device, body: { challengeId: rv.body.challengeId, code: lastCode(emails) },
+          });
+        }
+        assert.equal(cappedFinish.status, 201, JSON.stringify(cappedFinish.body));
+        assert.equal(Date.parse(cappedFinish.body.expiresAt), cap, method + ' respects the absolute limit');
+        clock = cap;
+        assert.equal((await call('GET', '/v1/account/session', { token: cappedFinish.body.token, device: method === 'contact' ? device : null })).status, 401);
+      }
+    });
+
+    it('a lost wallet or contact re-verification response recovers with a different token until the replacement is used', async () => {
+      const w = walletFixture();
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      for (const method of ['wallet', 'contact']) {
+        const wallet = w.xrpl.Wallet.generate();
+        const device = deviceKey();
+        const first = method === 'wallet'
+          ? await w.signIn(wallet, device)
+          : await contactSignIn('vendor', 'email', 'lost.' + clock + '@example.org', device);
+        const strangerWallet = w.xrpl.Wallet.generate();
+        const stranger = await w.signIn(strangerWallet);
+        clock += 11 * MIN;
+
+        let path; let body;
+        if (method === 'wallet') {
+          const ch = await w.challenge(first.token, device);
+          assert.equal(ch.status, 201, JSON.stringify(ch.body));
+          path = '/v1/account/signin/finish';
+          body = w.signature(ch, wallet);
+        } else {
+          const rv = await call('POST', '/v1/account/contact/reverify', { token: first.token, body: {}, device });
+          assert.equal(rv.status, 202, JSON.stringify(rv.body));
+          path = '/v1/account/contact/reverify/finish';
+          body = { challengeId: rv.body.challengeId, code: lastCode(emails) };
+        }
+
+        // The server completes, but this response never reaches the client.
+        const lost = await call('POST', path, { token: first.token, device, body });
+        assert.equal(lost.status, 201, JSON.stringify(lost.body));
+        assert.equal((await store.getSession(hash(first.token))).revokedAt || null, null, method);
+
+        const foreign = await call('POST', path, { token: stranger.token, body });
+        assert.ok(foreign.status >= 400, JSON.stringify(foreign.body));
+        assert.equal(foreign.body?.token, undefined);
+        const missingDevice = await call('POST', path, { token: first.token, body });
+        assert.ok(missingDevice.status >= 400, JSON.stringify(missingDevice.body));
+        assert.equal(missingDevice.body?.token, undefined);
+        const wrongBody = method === 'wallet'
+          ? w.otherSignature({ body: { challengeId: body.challengeId, statement: { address: wallet.classicAddress } } }, strangerWallet)
+          : { ...body, code: body.code === '000000' ? '111111' : '000000' };
+        const wrong = await call('POST', path, { token: first.token, device, body: wrongBody });
+        assert.ok(wrong.status >= 400, JSON.stringify(wrong.body));
+        assert.equal(wrong.body?.token, undefined);
+
+        const recovered = await call('POST', path, { token: first.token, device, body });
+        assert.equal(recovered.status, 201, method + ': ' + JSON.stringify(recovered.body));
+        assert.ok(recovered.body.token);
+        assert.notEqual(recovered.body.token, lost.body.token);
+        assert.notEqual(recovered.body.token, first.token);
+        assert.equal(recovered.body.account.id, first.account.id);
+        assert.equal(recovered.body.setupNeedsReverify, false);
+        assert.ok((await store.getSession(hash(lost.body.token))).revokedAt, 'the lost token is revoked');
+
+        assert.equal((await call('GET', '/v1/account/session', { token: recovered.body.token, device })).status, 200);
+        assert.ok((await store.getSession(hash(first.token))).revokedAt, 'first use revokes the previous session');
+        const replay = await call('POST', path, { token: first.token, device, body });
+        assert.ok(replay.status >= 400, JSON.stringify(replay.body));
+        assert.equal(replay.body?.token, undefined);
+        assert.equal((await call('GET', '/v1/account/session', { token: stranger.token })).status, 200);
+        assert.equal((await call('GET', '/v1/account/session', { token: recovered.body.token, device })).status, 200);
+      }
+    });
+
+    it('an unused re-verification ends the previous session after two minutes, and signing out ends both sessions', async () => {
+      const w = walletFixture();
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      const wallet = w.xrpl.Wallet.generate();
+      const first = await w.signIn(wallet);
+      clock += 11 * MIN;
+      const ch = await w.challenge(first.token);
+      const body = w.signature(ch, wallet);
+      const lost = await call('POST', '/v1/account/signin/finish', { token: first.token, body });
+      assert.equal(lost.status, 201, JSON.stringify(lost.body));
+      clock += 2 * MIN - 1;
+      assert.equal((await call('GET', '/v1/account/session', { token: first.token })).status, 200);
+      clock += 1;
+      const late = await call('POST', '/v1/account/signin/finish', { token: first.token, body });
+      assert.equal(late.status, 410, JSON.stringify(late.body));
+      assert.equal(late.body.token, undefined);
+      assert.ok((await store.getSession(hash(first.token))).revokedAt);
+
+      // Unlocking the phone can refresh the previous session while the lost response is still recoverable.
+      const second = await w.signIn(wallet);
+      const ch2 = await w.challenge(second.token);
+      const lost2 = await call('POST', '/v1/account/signin/finish', { token: second.token, body: w.signature(ch2, wallet) });
+      assert.equal(lost2.status, 201, JSON.stringify(lost2.body));
+      const refreshed = await call('POST', '/v1/account/session/refresh', { token: second.token, body: {} });
+      assert.equal(refreshed.status, 200, JSON.stringify(refreshed.body));
+      const refreshedToken = refreshed.body.sessionToken;
+      assert.ok(refreshedToken);
+      const recovered = await call('POST', '/v1/account/signin/finish', { token: refreshedToken, body: w.signature(ch2, wallet) });
+      assert.equal(recovered.status, 201, JSON.stringify(recovered.body));
+      assert.notEqual(recovered.body.token, lost2.body.token);
+      assert.equal((await call('POST', '/v1/account/session/logout', { token: refreshedToken, body: {} })).status, 200);
+      for (const t of [refreshedToken, recovered.body.token]) {
+        assert.equal((await call('GET', '/v1/account/session', { token: t })).status, 401);
+      }
     });
 
     for (const ending of ['revoked', 'expired', 'absolute expiry']) {

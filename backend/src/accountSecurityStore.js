@@ -187,6 +187,106 @@ function webauthnChallengeSessions(c, tokenHash, accountId, issued, current, now
   return { related: true, valid: Boolean(currentValid && issuedValid) };
 }
 
+// Shared handoff transitions. Each store runs one transition atomically.
+function handoffOperations(run) {
+  const revoke = async (db, s, at, replacement = null) => {
+    if (!s) return;
+    if (!s.revokedAt) s.revokedAt = iso(at);
+    if (replacement) s.replacedByHash = replacement;
+    await db.saveSession(s);
+  };
+  return {
+    async beginSessionHandoff({ previousHash, nextHash, expiresAt, proof, allowExpired = false }, at) {
+      return run([previousHash, nextHash], async (db) => {
+        const p = await db.session(previousHash);
+        const n = await db.session(nextHash);
+        if (!p || !n || p.revokedAt || n.revokedAt || p.accountId !== n.accountId) return false;
+        if (!allowExpired && (Date.parse(p.expiresAt) <= at || (p.absoluteExpiresAt && Date.parse(p.absoluteExpiresAt) <= at))) return false;
+        const current = await db.handoff(previousHash);
+        if (current) {
+          // A new verification supersedes only a replacement that has never been used.
+          if (Date.parse(current.expiresAt) <= at) return false;
+          await revoke(db, await db.session(current.nextHash), at, nextHash);
+          await db.deleteHandoff(previousHash);
+        } else if (p.replacedByHash) return false;
+        p.replacedByHash = nextHash;
+        await db.saveSession(p);
+        await db.saveHandoff({ previousHash, nextHash, expiresAt: iso(expiresAt), proof, attempts: 0 });
+        return true;
+      });
+    },
+    async confirmSessionHandoff(nextHash, at) {
+      return run([nextHash], async (db) => {
+        const h = await db.handoffForNext(nextHash);
+        const n = await db.session(nextHash);
+        if (!n || n.revokedAt) return false;
+        if (!h) return true;
+        const p = await db.session(h.previousHash);
+        await db.deleteHandoff(h.previousHash);
+        if (!p || p.revokedAt) {
+          // The previous session was explicitly revoked before this replacement was used.
+          await revoke(db, n, at);
+          return false;
+        }
+        await revoke(db, p, at);
+        return true;
+      });
+    },
+    async retrySessionHandoff({ previousHash, expectedHash, nextHash, maxAttempts = 3 }, at) {
+      return run([previousHash, expectedHash, nextHash], async (db) => {
+        const h = await db.handoff(previousHash);
+        const p = await db.session(previousHash);
+        const old = await db.session(expectedHash);
+        const n = await db.session(nextHash);
+        if (!h || !p || !old || !n || p.revokedAt || old.revokedAt || n.revokedAt
+            || h.nextHash !== expectedHash || p.replacedByHash !== expectedHash
+            || Date.parse(h.expiresAt) <= at || h.attempts >= maxAttempts) return false;
+        await revoke(db, old, at, nextHash);
+        p.replacedByHash = nextHash;
+        await db.saveSession(p);
+        await db.saveHandoff({ ...h, nextHash, attempts: h.attempts + 1 });
+        return true;
+      });
+    },
+    async transferSessionHandoff({ previousHash, nextPreviousHash }, at) {
+      return run([previousHash, nextPreviousHash], async (db) => {
+        const h = await db.handoff(previousHash);
+        const p = await db.session(previousHash);
+        const n = await db.session(nextPreviousHash);
+        if (!h || !p || !n || p.revokedAt || n.revokedAt || Date.parse(h.expiresAt) <= at) return false;
+        await revoke(db, p, at);
+        p.replacedByHash = nextPreviousHash;
+        await db.saveSession(p);
+        n.replacedByHash = h.nextHash;
+        await db.saveSession(n);
+        await db.deleteHandoff(previousHash);
+        await db.saveHandoff({ ...h, previousHash: nextPreviousHash });
+        return true;
+      });
+    },
+    async endSessionHandoff(tokenHash, at) {
+      return run([tokenHash], async (db) => {
+        const h = (await db.handoff(tokenHash)) || (await db.handoffForNext(tokenHash));
+        await revoke(db, await db.session(tokenHash), at);
+        if (h) {
+          await revoke(db, await db.session(h.previousHash), at);
+          await revoke(db, await db.session(h.nextHash), at);
+          await db.deleteHandoff(h.previousHash);
+        }
+      });
+    },
+    async expireSessionHandoff(previousHash, at) {
+      return run([previousHash], async (db) => {
+        const h = await db.handoff(previousHash);
+        if (!h || Date.parse(h.expiresAt) > at) return false;
+        await revoke(db, await db.session(previousHash), at);
+        await db.deleteHandoff(previousHash);
+        return true;
+      });
+    },
+  };
+}
+
 function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
   const accounts = new Map();
   const byRoleAddress = new Map();
@@ -199,6 +299,8 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
   const webauthnChallenges = new Map();
   const webauthnCredentials = new Map();
   const dpopNonces = new Map();
+  const sessionHandoffs = new Map();
+  let memoryHandoffTail = Promise.resolve();
   return {
     kind: 'memory',
     async createWebauthnChallenge(rec) {
@@ -392,7 +494,35 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
         expiresAt: iso(rec.expiresAt),
       });
     },
-    async getSession(tokenHash) { return clone(sessions.get(tokenHash) || null); },
+    ...handoffOperations(async (_hashes, fn) => {
+      const db = {
+        session: async (h) => sessions.get(h) || null,
+        saveSession: async (s) => { sessions.set(s.tokenHash, s); },
+        handoff: async (h) => clone(sessionHandoffs.get(h) || null),
+        handoffForNext: async (h) => {
+          for (const v of sessionHandoffs.values()) if (v.nextHash === h) return clone(v);
+          return null;
+        },
+        saveHandoff: async (h) => { sessionHandoffs.set(h.previousHash, clone(h)); },
+        deleteHandoff: async (h) => { sessionHandoffs.delete(h); },
+      };
+      const previousRun = memoryHandoffTail;
+      let release;
+      memoryHandoffTail = new Promise((resolve) => { release = resolve; });
+      await previousRun;
+      try { return await fn(db); } finally { release(); }
+    }),
+    async getExpiredSessionHandoffs(at) {
+      return [...sessionHandoffs.values()].filter((h) => Date.parse(h.expiresAt) <= at).map((h) => h.previousHash);
+    },
+    async getSession(tokenHash) {
+      const s = clone(sessions.get(tokenHash) || null);
+      if (!s) return null;
+      const outgoing = sessionHandoffs.get(tokenHash);
+      if (outgoing) s.handoff = clone(outgoing);
+      for (const h of sessionHandoffs.values()) if (h.nextHash === tokenHash) { s.handoffFrom = h.previousHash; break; }
+      return s;
+    },
     async updateSession(tokenHash, patch) {
       const s = sessions.get(tokenHash);
       if (s) Object.assign(s, clone({
@@ -952,7 +1082,69 @@ function createPgAccountSecurityStore({ pool } = {}) {
         ]
       );
     },
-    async getSession(tokenHash) { const { rows } = await q('SELECT * FROM account_sessions WHERE token_hash = $1', [tokenHash]); return sessionFromRow(rows[0]); },
+    ...(() => {
+      const handoffFromRow = (r) => (r ? { previousHash: r.previous_hash, nextHash: r.next_hash, expiresAt: iso(r.expires_at), proof: r.proof, attempts: Number(r.attempts) } : null);
+      return handoffOperations(async (initial, fn) => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const client = await getPool().connect();
+          try {
+            await client.query('BEGIN');
+            const related = async () => (await client.query(
+              'SELECT * FROM account_session_handoffs WHERE previous_hash = ANY($1::text[]) OR next_hash = ANY($1::text[])', [initial])).rows;
+            const before = await related();
+            const keys = new Set(initial);
+            for (const h of before) { keys.add(h.previous_hash); keys.add(h.next_hash); }
+            const ids = [...keys].sort();
+            const rows = (await client.query('SELECT * FROM account_sessions WHERE token_hash = ANY($1::text[]) ORDER BY token_hash FOR UPDATE', [ids])).rows;
+            const map = new Map(rows.map((r) => [r.token_hash, sessionFromRow(r)]));
+            const after = await related();
+            const stable = after.every((h) => map.has(h.previous_hash) && map.has(h.next_hash));
+            if (!stable) { await client.query('ROLLBACK'); continue; }
+            const db = {
+              session: async (h) => map.get(h) || null,
+              saveSession: async (s) => {
+                await client.query('UPDATE account_sessions SET revoked_at = $2, replaced_by_hash = $3 WHERE token_hash = $1',
+                  [s.tokenHash, s.revokedAt, s.replacedByHash || null]);
+              },
+              handoff: async (h) => handoffFromRow((await client.query('SELECT * FROM account_session_handoffs WHERE previous_hash = $1', [h])).rows[0]),
+              handoffForNext: async (h) => handoffFromRow((await client.query('SELECT * FROM account_session_handoffs WHERE next_hash = $1', [h])).rows[0]),
+              saveHandoff: async (h) => {
+                await client.query(
+                  'INSERT INTO account_session_handoffs (previous_hash, next_hash, expires_at, proof, attempts) VALUES ($1, $2, $3, $4::jsonb, $5) '
+                  + 'ON CONFLICT (previous_hash) DO UPDATE SET next_hash = EXCLUDED.next_hash, expires_at = EXCLUDED.expires_at, proof = EXCLUDED.proof, attempts = EXCLUDED.attempts',
+                  [h.previousHash, h.nextHash, iso(h.expiresAt), JSON.stringify(h.proof), h.attempts]);
+              },
+              deleteHandoff: async (h) => { await client.query('DELETE FROM account_session_handoffs WHERE previous_hash = $1', [h]); },
+            };
+            const result = await fn(db);
+            await client.query('COMMIT');
+            return result;
+          } catch (e) {
+            await client.query('ROLLBACK').catch(() => {});
+            if (e && (e.code === '40P01' || e.code === '40001') && attempt < 3) continue;
+            throw e;
+          } finally {
+            client.release();
+          }
+        }
+        throw new Error('session_handoff_conflict');
+      });
+    })(),
+    async getExpiredSessionHandoffs(at) {
+      const { rows } = await q('SELECT previous_hash FROM account_session_handoffs WHERE expires_at <= $1 LIMIT 1000', [iso(at)]);
+      return rows.map((r) => r.previous_hash);
+    },
+    async getSession(tokenHash) {
+      const { rows } = await q(
+        'SELECT s.*, ho.expires_at AS handoff_expires_at, ho.proof AS handoff_proof, ho.attempts AS handoff_attempts, ho.next_hash AS handoff_next_hash, hi.previous_hash AS handoff_from '
+        + 'FROM account_sessions s LEFT JOIN account_session_handoffs ho ON ho.previous_hash = s.token_hash '
+        + 'LEFT JOIN account_session_handoffs hi ON hi.next_hash = s.token_hash WHERE s.token_hash = $1', [tokenHash]);
+      const r = rows[0];
+      const s = sessionFromRow(r);
+      if (s && r.handoff_next_hash) s.handoff = { previousHash: tokenHash, nextHash: r.handoff_next_hash, expiresAt: iso(r.handoff_expires_at), proof: r.handoff_proof, attempts: Number(r.handoff_attempts) };
+      if (s && r.handoff_from) s.handoffFrom = r.handoff_from;
+      return s;
+    },
     async updateSession(tokenHash, patch) {
       const { rows } = await q(
         'UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at), passkey_stepped_up_at = COALESCE($5, passkey_stepped_up_at), settings_passcode_at = COALESCE($6, settings_passcode_at), settings_second_at = COALESCE($7, settings_second_at), last_seen_at = COALESCE($8, last_seen_at), expires_at = COALESCE($9, expires_at), absolute_expires_at = COALESCE($10, absolute_expires_at) WHERE token_hash = $1 RETURNING *',

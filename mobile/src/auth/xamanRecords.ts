@@ -43,6 +43,7 @@ function contextOf(ctx: PendingRequest['ctx'] | undefined): PendingRequest['ctx'
         && (panel === 'home' || panel === 'passcode' || panel === 'twostep' || panel === 'link' || panel === 'vault') ? { panel } : {}),
     ...(reverifying && ctx?.dismissed === true ? { dismissed: true } : {}),
     ...(reverifying && ctx?.bound === true ? { bound: true } : {}),
+    ...(reverifying && ctx?.restarted === true ? { restarted: true } : {}),
   };
 }
 
@@ -87,6 +88,7 @@ export function storedOutcome(event: Omit<RecoveredSignature, 'request'>): Omit<
   const code = firstString(r.code);
   if (code !== undefined) out.code = code;
   const saved: Omit<RecoveredSignature, 'request'> = { result: out };
+  if (event.gone) saved.gone = true;
   if (event.discarded) {
     saved.discarded = event.discarded;
     const reason = firstString(event.reason, code);

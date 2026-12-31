@@ -23,11 +23,11 @@ export function walletFromRefusal(e: unknown, expectedId?: string): WalletAccoun
 }
 
 export function useWalletReverify(
-  api: Pick<ApiClient, 'signInChallenge' | 'walletReverifyChallenge'>,
+  api: Pick<ApiClient, 'signInChallenge' | 'walletReverifyChallenge'> & Partial<Pick<ApiClient, 'getSession'>>,
   screen: WalletReverifyScreen,
   onDone: () => Promise<void> | void,
   onMessage: (m: { kind: 'warn' | 'err'; text: string }) => void,
-  returnPanel?: { save: () => WalletReturnPanel; restore: (panel: WalletReturnPanel) => void },
+  returnPanel?: { save: () => WalletReturnPanel; restore: (panel: WalletReturnPanel) => void; showRestart?: () => void },
 ) {
   const signer = useOptionalSigner();
   const [wallet, setWalletState] = useState<WalletAccount | null>(null);
@@ -83,6 +83,36 @@ export function useWalletReverify(
     }
     if (current.current && expected !== current.current.id) return true;
     if (event.discarded) {
+      if (event.gone && !ctx.restarted && expected && !running.current && !leaving.current) {
+        const mine = attempt.current;
+        // Let the saved expired result clear before starting its single replacement.
+        setTimeout(() => {
+          void (async () => {
+            if (!mounted.current || leaving.current || attempt.current !== mine || running.current) return;
+            let target = current.current;
+            if (!target && api.getSession) {
+              try {
+                const sec = await api.getSession();
+                const a = sec.account as typeof sec.account & { role?: string; address?: string | null };
+                if (a.id === expected && isCompanionRole(a.role)) {
+                  target = { id: a.id, role: a.role, address: a.address ?? '' };
+                }
+              } catch { /* The screen still offers its existing sign-in action. */ }
+            }
+            if (!mounted.current || leaving.current || attempt.current !== mine || running.current) return;
+            if (!target) {
+              onMessage({ kind: 'warn', text: plain(event.reason ?? 'challenge_expired') });
+              return;
+            }
+            if (panels.current && ctx.panel) {
+              panels.current.restore(ctx.panel);
+              panels.current.showRestart?.();
+            }
+            await latestStart.current(target, ctx.panel, true);
+          })();
+        }, 0);
+        return true;
+      }
       onMessage({ kind: 'warn', text: plain(event.reason ?? (event.discarded === 'rejected' ? 'signature_declined' : 'challenge_expired')) });
       return true;
     }
@@ -98,7 +128,8 @@ export function useWalletReverify(
     return true;
   });
 
-  const start = async (target: WalletAccount | null = current.current) => {
+  const latestStart = useRef<(target: WalletAccount, panel?: WalletReturnPanel, restarted?: boolean) => Promise<void>>(async () => undefined);
+  const begin = async (target: WalletAccount | null = current.current, savedPanel?: WalletReturnPanel, restarted = false): Promise<void> => {
     if (running.current || leaving.current) return;
     if (pendingRef.current) {
       running.current = true;
@@ -116,7 +147,12 @@ export function useWalletReverify(
     }
     const role = target.role;
     const mine = ++attempt.current;
-    const ctx: PendingRequest['ctx'] = { screen, id: target.id, ...(panels.current ? { panel: panels.current.save() } : {}) };
+    const ctx: PendingRequest['ctx'] = {
+      screen, id: target.id,
+      ...(panels.current ? { panel: savedPanel ?? panels.current.save() } : {}),
+      ...(restarted ? { restarted: true } : {}),
+    };
+    let restart = false;
     running.current = true;
     try {
       const t = await signer.sign({
@@ -131,6 +167,12 @@ export function useWalletReverify(
             try {
               r = await api.walletReverifyChallenge();
               ctx.bound = true;
+              const chosen = r as typeof r & { statement?: { address?: string } };
+              if (!target.address && chosen.statement?.address && attempt.current === mine) {
+                const updated = { ...target, address: chosen.statement.address };
+                current.current = updated;
+                setWalletState(updated);
+              }
             } catch (e) {
               // The previous session already ended: sign in with the remembered wallet instead.
               if (!(e instanceof ApiError) || e.status !== 401 || e.code !== 'account_session_required') throw e;
@@ -148,6 +190,10 @@ export function useWalletReverify(
       if (t.state === 'cancelled') return;
       if (t.state === 'deferred') return;
       if (t.state !== 'done') {
+        if (t.state === 'expired' && t.gone && !restarted && mounted.current && !leaving.current) {
+          restart = true;
+          return;
+        }
         onMessage({ kind: 'warn', text: plain((t as { code?: string }).code ?? 'network') });
         return;
       }
@@ -165,9 +211,20 @@ export function useWalletReverify(
     } catch (e) {
       if (attempt.current === mine) onMessage({ kind: 'err', text: e instanceof ApiError ? plain(e.code) : plain('network') });
     } finally {
-      if (attempt.current === mine) running.current = false;
+      if (attempt.current === mine) {
+        running.current = false;
+        if (restart) {
+          setTimeout(() => {
+            if (mounted.current && !leaving.current && attempt.current === mine && !running.current) {
+              void latestStart.current(current.current ?? target, ctx.panel, true);
+            }
+          }, 0);
+        }
+      }
     }
   };
+  latestStart.current = begin;
+  const start = async (target: WalletAccount | null = current.current): Promise<void> => begin(target);
 
   /** Leave this screen, ending or deferring its Xaman request. A signature that already completed continues setup. */
   const leave = async (): Promise<void> => {

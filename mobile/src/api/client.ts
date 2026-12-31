@@ -228,7 +228,16 @@ export function createApiClient(opts: ClientOptions) {
       try {
         let r: { token: string; expiresAt: string } & SecurityStatus;
         try {
-          r = await call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/reverify/finish', { challengeId, code });
+          for (let attempt = 0; ; attempt++) {
+            try {
+              r = await call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/reverify/finish', { challengeId, code });
+              break;
+            } catch (e) {
+              const transient = e instanceof ApiError ? e.status >= 500 : !(e instanceof NetworkRefusedError);
+              if (!transient || attempt >= 2) throw e;
+              await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 300));
+            }
+          }
         } catch (e) {
           // The previous session ended while the code was being read. The unused code still signs in.
           if (!(e instanceof ApiError) || e.status !== 401) throw e;
