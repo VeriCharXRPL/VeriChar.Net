@@ -46,6 +46,7 @@ const { careVouchersDoor } = require('./compliance');
 const { evaluateCareCategoryGate } = require('./vericareGates');
 const delivery = require('./deliveryConfirmation');
 const { presentNeed, validateNeedInput, CharityPortalError, toClassicAddress } = require('./charityPortal');
+const { protectedApplication, publicNeedView } = require('./charityBio');
 const {
   evaluateNppes, evaluateLicense, deriveClinicianDataKey, NPPES_MAX_AGE_MS,
 } = require('./careScreening');
@@ -266,8 +267,17 @@ function createCareRoutes({
     } : null;
     let needView = need ? presentNeed(need, { nowMs: now() }) : null;
     if (needView && !forCharity) {
-      const { postalCode, ...rest } = needView;
-      needView = rest;
+      let charity = null;
+      try {
+        if (typeof resolveCharity === 'function') charity = await resolveCharity(need.applicationId);
+      } catch { charity = null; }
+      const hidden = !charity || protectedApplication(charity);
+      if (hidden) {
+        needView = publicNeedView(needView, true, charity && (charity.public_bio || charity.bio));
+      } else {
+        const { postalCode, ...rest } = needView;
+        needView = rest;
+      }
     }
     return {
       needId: block.needId,

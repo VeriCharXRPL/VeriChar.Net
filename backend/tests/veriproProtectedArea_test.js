@@ -1,0 +1,127 @@
+'use strict';
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { matchedJobsFixture } = require('./helpers/matchedJobsFixture');
+
+const ok = (r, status = 200) => { assert.equal(r.status, status, r.text); return r.body; };
+const modes = [['memory', null]];
+if (process.env.CHARITY_PORTAL_TEST_DATABASE_URL) modes.push(['postgres', process.env.CHARITY_PORTAL_TEST_DATABASE_URL]);
+
+const AUSTIN = { kind: 'place', name: 'Austin', state: 'TX' };
+
+for (const [mode, pgUrl] of modes) {
+  describe('Protected charity areas (' + mode + ')', () => {
+    let c;
+    before(async () => { c = await matchedJobsFixture({ pgUrl }); });
+    after(async () => { if (c) await c.close(); });
+
+    const saveBio = async (charity, bio) => {
+      const saved = ok(await c.call('POST', '/v1/charity/bio', charity, {
+        bio: { city: 'Austin', region: 'TX', areaOnly: true, ...bio },
+      }));
+      // The fixture keeps application storage separate from the Postgres portal store.
+      if (c.pool) await c.pool.query('UPDATE applications SET public_bio = $2::jsonb WHERE id = $1',
+        [charity.appId, JSON.stringify(saved.bio)]);
+      return saved;
+    };
+
+    const readAll = async (id, who = null) => {
+      const out = [];
+      for (const p of ['/v1/public/needs', '/v1/donor/needs']) {
+        const r = await c.call('GET', p, who);
+        const row = ok(r).needs.find((n) => n.id === id);
+        assert.ok(row, p);
+        out.push({ route: p, view: row });
+      }
+      const delivery = await c.call('GET', '/v1/deliveries/needs/' + id, who);
+      out.push({ route: 'delivery', view: ok(delivery).need });
+      const feed = await c.call('GET', '/v1/veripro/jobs?limit=100', who);
+      const listed = ok(feed).jobs.find((j) => j.needId === id);
+      if (listed) out.push({ route: 'VeriPro feed', view: listed });
+      const detail = await c.call('GET', '/v1/veripro/jobs/' + id, who);
+      out.push({ route: 'VeriPro detail', view: ok(detail).job });
+      return out;
+    };
+
+    const assertPrivate = (rows, secrets) => {
+      for (const { route, view } of rows) {
+        const text = JSON.stringify(view);
+        for (const key of ['description', 'scopeSummary', 'postalCode', 'latitude', 'longitude', 'lat', 'lng', 'coordinates']) {
+          assert.equal(Object.hasOwn(view, key), false, route + ' returned ' + key + ': ' + text);
+        }
+        for (const secret of secrets) assert.equal(text.includes(secret), false, route + ' returned ' + secret + ': ' + text);
+      }
+    };
+
+    it('hides description and exact location on every route and gives one charity a stable area', async () => {
+      const charity = await c.charity({ name: 'Private Area Charity', protectedCharity: true });
+      const saved = await saveBio(charity, { postalCode: '78701' });
+      assert.equal(saved.bio.postalCode, '');
+      const pro = await c.pro();
+      const one = await c.need(charity, { postalCode: '78758', description: 'Private shelter description one' });
+      const two = await c.need(charity, { postalCode: '75201', description: 'Private shelter description two' });
+
+      for (const who of [null, pro, null]) {
+        for (const n of [one, two]) {
+          const rows = await readAll(n.id, who);
+          assert.equal(rows.length, 5);
+          assertPrivate(rows, ['78701', '78758', '75201', 'Private shelter description', 'Private Area Charity']);
+          for (const { route, view } of rows) assert.deepEqual(view.area, AUSTIN, route);
+        }
+      }
+
+      // Saving the charity page again without a ZIP keeps the same coarse area.
+      await saveBio(charity, { about: 'Updated about text' });
+      for (const { route, view } of await readAll(one.id, pro)) assert.deepEqual(view.area, AUSTIN, route);
+
+      const current = ok(await c.call('GET', '/v1/veripro/confidentiality', pro)).current;
+      ok(await c.call('POST', '/v1/veripro/confidentiality', pro, {
+        agreed: true, version: current.version, textSha256: current.textSha256, platform: 'web',
+      }));
+      // Consent alone does not reveal a need the professional has not accepted.
+      assertPrivate(await readAll(one.id, pro), ['Private shelter description one', '78758']);
+      ok(await c.accept(one, pro));
+      const revealed = ok(await c.call('GET', '/v1/veripro/jobs/' + one.id, pro)).job;
+      assert.equal(revealed.posterOrganization, 'Private Area Charity');
+      assert.equal(revealed.postalCode, '78758');
+      assert.equal(revealed.scopeSummary, 'Private shelter description one');
+
+      await c.veriproStore.updateMember(pro.id, { publicRecord: { matchResult: 'revoked' } });
+      const revoked = ok(await c.call('GET', '/v1/veripro/jobs/' + one.id, pro)).job;
+      assert.equal(revoked.preview, true);
+      assert.equal(revoked.postalCode, undefined);
+      assert.equal(revoked.scopeSummary, undefined);
+      assert.deepEqual(revoked.area, AUSTIN);
+    });
+
+    it('uses a nearby larger place for a small town, then county or state when needed', async () => {
+      const cases = [
+        { postalCode: '00601', region: 'PR', city: 'Adjuntas', area: { kind: 'place', name: 'Yauco', state: 'PR' } },
+        { postalCode: '59003', region: 'MT', city: 'Broadus', area: { kind: 'county', name: 'Powder River', state: 'MT' } },
+        { postalCode: '00000', region: 'TX', city: 'Unknown place', area: { kind: 'state', name: 'Texas', state: 'TX' } },
+      ];
+      for (const item of cases) {
+        const charity = await c.charity({ protectedCharity: true });
+        await saveBio(charity, { postalCode: item.postalCode, city: item.city, region: item.region });
+        const n = await c.need(charity, { postalCode: '78704' });
+        for (const { route, view } of await readAll(n.id)) {
+          assert.deepEqual(view.area, item.area, route + ' ' + item.postalCode);
+          const details = [view.description, view.scopeSummary, view.postalCode, view.jurisdiction, view.area]
+            .filter(Boolean).map((v) => JSON.stringify(v)).join(' ');
+          assert.equal(details.includes(item.postalCode), false, route);
+        }
+      }
+    });
+
+    it('derives the same coarse area for existing protected charities that saved only city and state', async () => {
+      const charity = await c.charity({ protectedCharity: true });
+      await saveBio(charity, { city: 'Austin', region: 'Texas' });
+      const a = await c.need(charity, { postalCode: '78702' });
+      const b = await c.need(charity, { postalCode: '77002' });
+      for (const n of [a, b]) {
+        for (const { route, view } of await readAll(n.id)) assert.deepEqual(view.area, AUSTIN, route);
+      }
+    });
+  });
+}

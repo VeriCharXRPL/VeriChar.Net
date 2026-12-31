@@ -300,3 +300,35 @@ test('CharityNeeds shows safe errors for failed releases, allows retry, and sile
       failure.code === 'some_unmapped_code' ? 2 : 1);
   }
 });
+
+test('CharityNeeds makes trade and ZIP code read-only after a need is claimed', async () => {
+  const open: CharityNeed = {
+    id: 'need-1', status: 'open', item: 'Water', quantity: 1, unitPriceXrp: '2', totalXrp: '2',
+    amountUsd: '5', currency: 'XRP', vendor: null, claimed: false, description: 'Drinking water.',
+    tradeCategory: 'plumbing', postalCode: '73301',
+    listingExpiresAt: new Date(Date.now() + 86400000).toISOString(), cancelAfterDays: 30,
+  };
+  const editable = mount([open]);
+  await editable.start();
+  await editable.press('Edit');
+  assert.ok(editable.button('Plumbing'));
+  assert.notEqual(editable.named('Field').find((f) => f.props.label === 'ZIP code')!.props.editable, false);
+
+  const claimed = mount([{
+    ...open, claimed: true, claimedByPro: true, vendor: { name: 'Claiming Pro', address: 'rAddress' },
+  }]);
+  await claimed.start();
+  await claimed.press('Edit');
+  assert.equal(claimed.button('Plumbing'), undefined);
+  assert.ok(claimed.text().includes('Plumbing'));
+  const zip = claimed.named('Field').find((f) => f.props.label === 'ZIP code')!;
+  assert.equal(zip.props.value, '73301');
+  assert.equal(zip.props.editable, false);
+  await claimed.fill('Description', 'Updated drinking water details.');
+  await claimed.press('Save changes');
+  const update = claimed.calls.find((c) => c.action === 'update');
+  assert.ok(update, claimed.text());
+  assert.equal(update.body.description, 'Updated drinking water details.');
+  assert.equal(Object.hasOwn(update.body, 'tradeCategory'), false);
+  assert.equal(Object.hasOwn(update.body, 'postalCode'), false);
+});

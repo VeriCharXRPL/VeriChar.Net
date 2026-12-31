@@ -22,6 +22,7 @@ export function ConfidentialityScreen({ api, readOnly = false, onAgree, onCancel
   const [current, setCurrent] = useState<ConfidentialityDocument | null>(null);
   const [shown, setShown] = useState<string>(CONFIDENTIALITY_AGREEMENT.text);
   const [error, setError] = useState(false);
+  const [updated, setUpdated] = useState(false);
   const [saving, setSaving] = useState(false);
   const alive = useRef(true);
   const cancelled = useRef(false);
@@ -101,6 +102,7 @@ export function ConfidentialityScreen({ api, readOnly = false, onAgree, onCancel
     } catch (e) {
       if (!active()) return;
       if (e instanceof ApiError && e.status === 409) {
+        setUpdated(true);
         setCurrent(null);
         await load();
       } else if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
@@ -149,6 +151,7 @@ export function ConfidentialityScreen({ api, readOnly = false, onAgree, onCancel
   const parts = shown.split('\n\n');
   return (
     <ScrollView contentContainerStyle={{ padding: theme.space.side, paddingBottom: 32, gap: 16 }}>
+      {updated ? <Note kind="warn">This agreement was updated. Please read it and agree again.</Note> : null}
       <Title>{parts[0]}</Title>
       {parts.slice(1, -1).map((part, i) => (
         <Text key={i} style={{ color: theme.ink, fontFamily: theme.font.body, fontSize: 16, lineHeight: 25 }}>{part}</Text>

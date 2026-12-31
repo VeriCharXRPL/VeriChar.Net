@@ -42,7 +42,7 @@ import { sha256Hex } from '../security/proofHash.ts';
 import { AccountSignIn } from '../screens/AccountSignIn.tsx';
 import {
   JOB_STATUS_LABEL, MEMBER_ROLES, PUBLIC_RECORD_SOURCES, RECORD_LABEL, ROLE_LABEL, SHIPPING_TIERS, SOURCE_WINGS,
-  TIER_LABEL, TRADE_CATEGORIES, TRADE_LABEL, VERIPRO_COPY, WING_LABEL,
+  TIER_LABEL, TRADE_CATEGORIES, TRADE_LABEL, VERIPRO_COPY, WING_LABEL, areaLabel,
   buildJobBody, buildRegisterBody, canAcceptJobs, defaultTierForTrade, escrowStatusLine, gateCopy,
   type EscrowView, type MemberRole, type VeriProJob,
 } from './model.ts';
@@ -55,6 +55,7 @@ const fetchImpl: FetchLike = (url, init) => fetch(url, init as RequestInit) as u
 import { VeriProEarnings } from './VeriProEarnings.tsx';
 import { ConfidentialityScreen, CONFIDENTIALITY_AGREEMENT } from './ConfidentialityScreen.tsx';
 import { amountView } from '../ui/money.ts';
+import { PayoutRange } from './PayoutRange.tsx';
 type Tab = 'jobs' | 'post' | 'proof' | 'earnings' | 'account';
 type Msg = { kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null;
 
@@ -228,7 +229,7 @@ export function VeriProApp() {
         {tab === 'proof' ? <ProofTab key={session?.memberId ?? 'public'} api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} signInRequest={proofSignIn} /> : null}
         {tab === 'earnings' ? <VeriProEarnings api={api} signedIn={signedIn} onSignIn={() => setTab('account')} /> : null}
         <View style={tab === 'account' ? st.body : { display: 'none' }}>
-          <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} />
+          <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} active={tab === 'account'} onPayoutSaved={() => setTab('jobs')} />
         </View>
       </View>
       <View style={st.tabs} accessibilityRole="tablist">
@@ -283,17 +284,21 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
     };
   }, []);
 
-  const load = async () => {
+  const [verificationRequired, setVerificationRequired] = useState(false);
+  const load = async (retained: Msg = null) => {
     const sequence = ++loadSequence.current;
-    setMsg(null);
+    setMsg(retained);
     try {
       const query: Record<string, string> = { status: 'open' };
       if (trade) query.tradeCategory = trade;
       if (q.trim()) query.q = q.trim();
       const r = await api.listJobs(query);
-      if (mounted.current && sequence === loadSequence.current) setJobs(r.jobs.filter((j) => j.status === 'open'));
+      if (mounted.current && sequence === loadSequence.current) {
+        setJobs(r.jobs.filter((j) => j.status === 'open'));
+        setVerificationRequired(Boolean(r.verificationRequired));
+      }
     } catch (e) {
-      if (mounted.current && sequence === loadSequence.current) setMsg({ kind: 'err', text: sayPro(e) });
+      if (mounted.current && sequence === loadSequence.current) setMsg(retained ?? { kind: 'err', text: sayPro(e) });
     }
   };
   useEffect(() => { void load(); }, [trade]);
@@ -334,8 +339,10 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
       if (mounted.current) onProof(job.needId);
     } catch (e) {
       if (!mounted.current) return;
-      if (e instanceof ApiError && (e.code === 'job_profile_mismatch' || e.code === 'job_not_found'
-          || e.code === 'job_already_accepted' || e.code === 'confidentiality_required')) {
+      if (e instanceof ApiError && (e.code === 'job_already_accepted' || e.code === 'need_already_claimed')) {
+        await load({ kind: 'err', text: 'Already accepted by another verified pro.' });
+      } else if (e instanceof ApiError && (e.code === 'job_profile_mismatch' || e.code === 'job_not_found'
+          || e.code === 'confidentiality_required')) {
         await load();
       } else {
         setMsg({ kind: 'err', text: sayPro(e) });
@@ -358,7 +365,8 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
       <Chips options={['', ...TRADE_CATEGORIES]} value={trade} onChange={setTrade} labelOf={(v) => (v ? TRADE_LABEL[v] ?? v : 'All trades')} />
       <Button label="Refresh" kind="ghost" onPress={() => { void load(); }} />
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
-      {jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
+      {verificationRequired ? <Body muted>Add your verified trade to see matching jobs.</Body>
+        : jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
       {jobs.map((job) => {
         const ownPoster = Boolean(session?.memberId && job.posterMemberId === session.memberId);
         const ownClaim = Boolean(session?.memberId && job.acceptedProId === session.memberId);
@@ -367,7 +375,7 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
           <View key={job.needId} style={st.card}>
             <Text style={st.cardTitle}>{job.item != null ? String(job.quantity) + ' × ' + job.item : job.jobTitle}</Text>
             {preview ? <>
-              <Body muted>{[TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory, job.postalCode ? 'ZIP code: ' + job.postalCode : ''].filter(Boolean).join(' · ')}</Body>
+              <Body muted>{[TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory, job.area ? areaLabel(job.area) : job.postalCode ? 'ZIP code: ' + job.postalCode : ''].filter(Boolean).join(' · ')}</Body>
               <Text style={st.amount}>{amountView(job as unknown as Record<string, unknown>).text}</Text>
             </> : <>
               <Body muted>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Body>
@@ -717,7 +725,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
   );
 }
 
-function AccountTab({ api, accountApi, session, onSession }: { api: Api; accountApi: ApiClient; session: SavedSession | null; onSession: (s: SavedSession | null) => Promise<void> }) {
+function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved }: { api: Api; accountApi: ApiClient; session: SavedSession | null; onSession: (s: SavedSession | null) => Promise<void>; active?: boolean; onPayoutSaved?: () => void }) {
   const [role, setRole] = useState<MemberRole>('professional');
   const [org, setOrg] = useState('');
   const [trade, setTrade] = useState<string>('electrical');
@@ -958,6 +966,7 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
         <Body>{session.organizationName ?? 'Signed in'}</Body>
         <Body muted>{(session.memberRole ? ROLE_LABEL[session.memberRole as MemberRole] ?? session.memberRole : 'Member') + (profile?.status ? ' · ' + profile.status : '')}</Body>
         <Body muted>Signed in with Xaman. VeriPro never holds funds.</Body>
+        {canAcceptJobs(session.memberRole) ? <PayoutRange key={session.memberId ?? session.token} api={api} active={active} onSaved={onPayoutSaved} /> : null}
         <Button label={CONFIDENTIALITY_AGREEMENT.text.slice(0, CONFIDENTIALITY_AGREEMENT.text.indexOf('\n'))} kind="ghost" onPress={() => setReadAgreement(true)} />
         {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
         <Button label="Sign out" kind="ghost" onPress={() => { void signOut(); }} />

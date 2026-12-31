@@ -471,14 +471,19 @@ function createVeriNowRoutes({
     }
     const snap = shippingSnapshotOf(need);
     const escrowState = await escrowSummaryForNeed(need.id, nowMs, need);
+    const needApplicationBio = protectedCharity && typeof resolveCharity === 'function'
+      ? await (async () => {
+        const app = await resolveCharity(need.applicationId);
+        return app && (app.public_bio || app.bio);
+      })() : null;
     return {
-      ...publicNeedView(base, protectedCharity),
+      ...publicNeedView(base, protectedCharity, needApplicationBio),
       shippingTier: snap.shippingTier,
       shippingCutoffSeconds: snap.shippingCutoffSeconds,
       reliefCategory: reliefNeed.reliefCategory,
       incidentName: reliefNeed.incidentName,
       incidentCode: reliefNeed.incidentCode,
-      jurisdiction: reliefNeed.jurisdiction,
+      ...(protectedCharity ? {} : { jurisdiction: reliefNeed.jurisdiction }),
       urgency: reliefNeed.urgency,
       applicant: publicApplicantSummary(applicant, protectedCharity),
       ...escrowState,

@@ -347,6 +347,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       } else {
         for (const key of EDITABLE) {
           if (key === 'vendorName' || key === 'vendorAddress') continue;
+          if ((key === 'tradeCategory' || key === 'postalCode') && (n.vendorAddress || n.claimedByMemberId)) continue;
           if (Object.hasOwn(fields, key)) n[key] = fields[key];
         }
         if (changing) {
@@ -647,8 +648,8 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
              vendor_address = CASE WHEN NOT $18::boolean THEN vendor_address ELSE $9::text END,
              description = $10, listing_expires_at = $11, cancel_after_days = $12, updated_at = $13, amount_usd_cents = $14,
              shipping_tier = $15, shipping_cutoff_seconds = $16,
-             trade_category = CASE WHEN $21::boolean THEN $22::text ELSE trade_category END,
-             postal_code = CASE WHEN $23::boolean THEN $24::text ELSE postal_code END
+             trade_category = CASE WHEN $21::boolean AND vendor_address IS NULL AND claimed_by_member_id IS NULL THEN $22::text ELSE trade_category END,
+             postal_code = CASE WHEN $23::boolean AND vendor_address IS NULL AND claimed_by_member_id IS NULL THEN $24::text ELSE postal_code END
            WHERE id = $1 AND application_id = $2
              AND (
                NOT $18::boolean

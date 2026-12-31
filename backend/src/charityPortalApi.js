@@ -33,6 +33,7 @@ const { NETWORK } = require('./config');
 const { isTestnetSandboxEin, TESTNET_SANDBOX_NOTE } = require('./testnetSandboxEin');
 const { xamanReturnUrl } = require('./mobileReturn');
 const { CharityBioError, normalizeBio, publicBioView, presentBio, isProtectedCharity, maskCharity, publicNeedView } = require('./charityBio');
+const { charityArea, areaForZip, normalizeArea, formatArea } = require('./charityArea');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const {
   CharityPortalError,
@@ -136,6 +137,7 @@ function portalConfig() {
  * @param {string} [deps.portalUrl] where Xaman sends the phone back after signing
  */
 function createCharityPortalRoutes({
+  descriptionFilter = async () => (view) => view,
   sendJson,
   readBody,
   applicationStore,
@@ -876,11 +878,12 @@ function createCharityPortalRoutes({
       const nowMs = now();
       try {
         const rows = await portalStore.listPublicNeeds({ nowMs, charityId: charityId ? charityId.toLowerCase() : null });
+        const filterDescription = await descriptionFilter(request);
         sendJson(response, 200, {
           network: NETWORK,
           needs: rows.map((row) => {
             const { bio, ...charity } = row.charity;
-            return { ...publicNeedView(presentNeed(row, { nowMs }), isProtectedCharity(bio)), charity: maskCharity(charity, bio) };
+            return { ...filterDescription(publicNeedView(presentNeed(row, { nowMs }), isProtectedCharity(bio), bio), row), charity: maskCharity(charity, bio) };
           }),
           labels: LABELS,
         });
@@ -966,8 +969,27 @@ function createCharityPortalRoutes({
           sendJson(response, 400, { error: error.code });
           return true;
         }
+        if (bio.areaOnly) {
+          let previous = ctx.application.public_bio || ctx.application.bio || null;
+          if (typeof previous === 'string') {
+            try { previous = JSON.parse(previous); } catch { previous = null; }
+          }
+          const supplied = typeof body.bio.postalCode === 'string' ? body.bio.postalCode.trim() : '';
+          const samePlace = previous && previous.city === bio.city && previous.region === bio.region;
+          const previousArea = samePlace && ((previous.areaOnly && normalizeArea(previous.coarseArea))
+            || (typeof previous.postalCode === 'string' && previous.postalCode ? charityArea(previous) : null));
+          const area = supplied && (!bio.country || bio.country === 'US')
+            ? areaForZip(supplied, bio.region)
+            : previousArea || charityArea(bio);
+          if (area) bio.coarseArea = area;
+        }
         await applicationStore.setPublicBio(ctx.application.id, bio);
         const view = publicBioView({ id: ctx.application.id, name: ctx.privateData.organizationName, summary: ctx.privateData.publicSummary, bio });
+        if (isProtectedCharity(bio)) {
+          const area = formatArea(charityArea(bio)) || '';
+          if (view.location) view.location = { areaOnly: true, place: area, area, country: view.location.country };
+          view.mapsUrl = null;
+        }
         sendJson(response, 200, { network: NETWORK, bio, preview: view, listed: ctx.application.status === 'verified' && ctx.application.public_listing === true && !ctx.application.flagged_at });
       } catch (error) {
         if (error && error.name === 'JsonDepthError') throw error;

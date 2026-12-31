@@ -660,6 +660,7 @@ export interface DeviceView {
 export interface DonorNeed {
   id: string; item: string; quantity: number; totalXrp: string; totalDrops: string; amountUsd: string | null;
   description?: string | null; destinationTag: number; vendor: { name: string; address: string } | null; claimed?: boolean;
+  area?: import('../veripro/model.ts').CharityArea | null;
   listingExpiresAt: string; cancelAfterDays: number; funded: boolean;
   charity: { id?: string; name: string; walletAddress?: string | null };
   releaseKeys?: { vendor: Record<string, unknown> | null; charity: Record<string, unknown> | null };

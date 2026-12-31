@@ -723,6 +723,21 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   let current = null;
   let method = 'xaman';
 
+  const AREA_LABELS = {
+    place: 'Within the {Town}, {ST} area',
+    county: 'Within the {County} County, {ST} area',
+    state: 'Within the {State} area',
+  };
+  function areaLabel(a) {
+    if (!a || !a.name) return '';
+    if (a.kind === 'state') return AREA_LABELS.state.replace('{State}', a.name);
+    if (a.kind === 'county' && (/ (Parish|Borough|Census Area|Municipality|Island)$/.test(a.name) || a.state === 'VI' || a.state === 'GU')) {
+      return AREA_LABELS.place.replace('{Town}', a.name).replace('{ST}', a.state);
+    }
+    var label = AREA_LABELS[a.kind];
+    return label ? label.replace(a.kind === 'county' ? '{County}' : '{Town}', function () { return a.name; }).replace('{ST}', a.state) : '';
+  }
+
   function needCard(n) {
     const why = n.funded ? 'Already given — thank you!' : (!n.vendor || n.givingPausedReason === 'awaiting_pro_claim' ? ERRORS.awaiting_pro_claim : (!giving.available || n.givingPausedReason ? (ERRORS[n.givingPausedReason] && /^charity_wallet_/.test(n.givingPausedReason) ? ERRORS[n.givingPausedReason] : 'Giving is paused until this need\'s vendor and charity have both registered their release keys.') : ''));
     return `<article class="needcard" aria-labelledby="n-${esc(n.id)}">
@@ -730,6 +745,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       <h4 id="n-${esc(n.id)}">${esc(n.quantity)} × ${esc(n.item)}</h4>
       <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · ${n.vendor ? `delivered by ${esc(n.vendor.name)}` : 'Awaiting verified pro'}${n.charity && n.charity.id ? ` · <a href="/donate?charity=${esc(n.charity.id)}" data-bio="${esc(n.charity.id)}">About this charity<span class="sr">: ${esc(n.charity.name || '')}</span></a>` : ''}</p>
       ${n.description ? `<p>${esc(n.description)}</p>` : ''}
+      ${n.area ? `<p>${esc(areaLabel(n.area))}</p>` : ''}
       <div class="amt">${amtHtml(n.amountUsd, n.totalXrp)}</div>
       <div class="meta"><span class="chip">Refund window: ${esc(n.cancelAfterDays)} days</span><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span></div>
       <div class="give btns">${why ? `<span class="note">${esc(why)}</span>` : `<button class="btn gold" type="button" data-give="${esc(n.id)}">Give this<span class="sr">: ${esc(n.quantity)} × ${esc(n.item)}</span></button>`}</div>

@@ -53,7 +53,8 @@ const { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } = req
 const xrpl = require('xrpl');
 const records = require('./branchRecords');
 const { presentNeed } = require('./charityPortal');
-const { maskCharity, protectedApplication, PROTECTED_CHARITY } = require('./charityBio');
+const { maskCharity, protectedApplication, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
+const { charityArea } = require('./charityArea');
 const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
 const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE, buildReleaseKitBackup, backupFilenameForCondition } = require('./releaseKit');
@@ -110,6 +111,7 @@ const LABELS = Object.freeze({
 });
 
 function createDonorRoutes({
+  descriptionFilter = async () => (view) => view,
   sendJson,
   readBody,
   portalStore,
@@ -211,9 +213,9 @@ function createDonorRoutes({
   };
 
   /** Need fields a donor sees (public listing data only). */
-  function donorNeedView(need, charity, nowMs) {
+  function donorNeedView(need, charity, nowMs, protectedCharity = false, bio = null) {
     const view = presentNeed(need, { nowMs });
-    return {
+    const result = {
       id: view.id,
       item: view.item,
       quantity: view.quantity,
@@ -229,10 +231,19 @@ function createDonorRoutes({
       cancelAfterDays: view.cancelAfterDays,
       charity,
     };
+    if (protectedCharity) {
+      delete result.description;
+      delete result.postalCode;
+      const area = bio ? charityArea(bio) : null;
+      result.tradeCategory = view.tradeCategory || 'general_contracting';
+      if (area) result.area = area;
+    }
+    return result;
   }
 
-  async function handleNeeds(response) {
+  async function handleNeeds(response, request = null) {
     const nowMs = now();
+    const filterDescription = await descriptionFilter(request);
     const rows = await portalStore.listPublicNeeds({ nowMs });
     const escrows = await deliveryStore.listEscrowsForNeeds(rows.map((r) => r.id));
     const funded = new Set(escrows.filter((e) => e.status === 'funded' || e.status === 'released').map((e) => e.needId));
@@ -254,7 +265,7 @@ function createDonorRoutes({
         const walletAddress = row.charity.walletAddress || null;
         return {
           // charity.walletAddress: the donor's browser pins the charity key's signer to it (H2).
-          ...donorNeedView(row, maskCharity({ id: row.charity.id, name: row.charity.name, walletAddress }, row.charity.bio), nowMs),
+          ...filterDescription(donorNeedView(row, maskCharity({ id: row.charity.id, name: row.charity.name, walletAddress }, row.charity.bio), nowMs, isProtectedCharity(row.charity.bio), row.charity.bio), row),
           funded: funded.has(row.id),
           releaseKeys: { vendor: publicKeyView(k && k.vendor), charity: publicKeyView(k && k.charity) },
           postQuantum: keysPostQuantum(k),
@@ -680,7 +691,7 @@ function createDonorRoutes({
         out.push({
           need: donorNeedView(need, protectedApplication(charity)
               ? { name: PROTECTED_CHARITY }
-              : { id: need.applicationId, name: (charity && charity.public_name) || '' }, nowMs),
+              : { id: need.applicationId, name: (charity && charity.public_name) || '' }, nowMs, !charity || protectedApplication(charity), charity && (charity.public_bio || charity.bio)),
           escrow: g.view.escrow,
           proofStatus: g.proof ? g.proof.status : null,
           shippingTier: g.view.shippingTier,
@@ -1353,7 +1364,7 @@ function createDonorRoutes({
       }
       if (path === '/v1/donor/needs') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
-        return await handleNeeds(response), true;
+        return await handleNeeds(response, request), true;
       }
       if (path === '/v1/donor/gifts') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;

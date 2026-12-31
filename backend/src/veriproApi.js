@@ -26,6 +26,7 @@ const { xamanReturnUrl } = require('./mobileReturn');
 const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie } = require('./xamanResumeCookie');
 const { portalCookieCsrfAllowed } = require('./charityPortal');
 const { presentBio, protectedApplication } = require('./charityBio');
+const { charityArea } = require('./charityArea');
 const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
 const { createSlidingWindow } = require('./securityHeaders');
 const {
@@ -573,13 +574,18 @@ function createVeriProRoutes({
   }
 
 
+  function canViewDetails(member) {
+    return Boolean(member && member.status === 'verified'
+      && (!member.publicRecord || member.publicRecord.matchResult !== 'revoked'));
+  }
+
   async function confidentialityFor(memberId) {
     if (!memberId || !veriproStore || typeof veriproStore.getConfidentialityAcceptance !== 'function') return false;
     const [member, record] = await Promise.all([
       veriproStore.getMember(memberId),
       veriproStore.getConfidentialityAcceptance(memberId, agreement.version, agreement.textSha256),
     ]);
-    return Boolean(member && member.status === 'verified'
+    return Boolean(canViewDetails(member)
       && isCurrentAcceptance(record, memberId, agreement)
       && record.account === member.xrplAddress);
   }
@@ -603,6 +609,15 @@ function createVeriProRoutes({
       && member.tradeCategory === category);
   }
 
+  function matchesPayout(member, amountUsd) {
+    if (!member || amountUsd == null) return true;
+    // Dollar amounts are never derived from XRP; a need without one remains visible.
+    const amount = Number(amountUsd);
+    if (member.payoutMinUsd != null && amount < member.payoutMinUsd) return false;
+    if (member.payoutMaxUsd != null && amount > member.payoutMaxUsd) return false;
+    return true;
+  }
+
   function charityClaimedBy(need, viewer) {
     if (!need || !viewer) return false;
     if (need.claimedByMemberId) return sameMember(need.claimedByMemberId, viewer.id);
@@ -610,7 +625,7 @@ function createVeriProRoutes({
   }
 
   function nativeDetailsVisible(job, viewer) {
-    return Boolean(job && viewer
+    return Boolean(job && viewer && canViewDetails(viewer)
       && (sameMember(job.acceptedProId, viewer.id) || sameMember(job.posterMemberId, viewer.id)));
   }
 
@@ -636,6 +651,7 @@ function createVeriProRoutes({
       preview: true,
     };
     if (view.postalCode) preview.postalCode = view.postalCode;
+    if (view.area) preview.area = view.area;
     return preview;
   }
 
@@ -650,7 +666,7 @@ function createVeriProRoutes({
     const id = await viewingMemberId(request);
     if (!id) return null;
     const member = await veriproStore.getMember(id);
-    return member && member.status === 'verified' ? member : null;
+    return canViewDetails(member) ? member : null;
   }
 
   async function charityNeedJobView(need, charityInfo, acceptedPro, nowMs, viewerMemberId = null, preloaded = null) {
@@ -674,6 +690,13 @@ function createVeriProRoutes({
     let claimant = Boolean(viewerMemberId && need.claimedByMemberId && String(viewerMemberId) === String(need.claimedByMemberId));
     if (!claimant && viewerMemberId && !need.claimedByMemberId && need.vendorAddress) {
       claimant = charityClaimedBy(need, await veriproStore.getMember(viewerMemberId));
+    }
+    if (claimant) {
+      try {
+        claimant = canViewDetails(await veriproStore.getMember(viewerMemberId));
+      } catch {
+        claimant = false;
+      }
     }
     const agreed = areaOnly && claimant ? await confidentialityForRead(viewerMemberId) : false;
     const masked = areaOnly && !(claimant && agreed);
@@ -725,6 +748,7 @@ function createVeriProRoutes({
       createdAt: base.createdAt,
       updatedAt: base.updatedAt,
       ...(masked ? {} : { postalCode: charityPostalCode(need, charityInfo) }),
+      ...(masked && charityArea(bio) ? { area: charityArea(bio) } : {}),
       platformFeePercent: 0,
       sharedRoutes: sharedRoutesFor(
         need.id,
@@ -1364,14 +1388,18 @@ function createVeriProRoutes({
 
   // Public reads remain public with an absent or expired session; only a valid wallet
   // session of the claiming member can reveal a protected charity.
-  async function viewingMemberId(request) {
+  async function sessionViewingMember(request) {
     if (!request) return null;
     const token = extractMemberToken(request);
     if (!token || !portalStore || typeof portalStore.getSession !== 'function') return null;
     const session = await portalStore.getSession(hashSessionToken(token), now());
     if (!session || (session.authMethod && session.authMethod !== 'wallet')) return null;
-    const member = await veriproStore.getMemberByAddress(session.address);
-    return member && member.status === 'verified' ? member.id : null;
+    return await veriproStore.getMemberByAddress(session.address) || null;
+  }
+
+  async function viewingMemberId(request) {
+    const member = await sessionViewingMember(request);
+    return canViewDetails(member) ? member.id : null;
   }
 
   function decodeJobsCursor(cursor) {
@@ -1420,6 +1448,14 @@ function createVeriProRoutes({
     ]);
     const viewerMemberId = viewer ? viewer.id : null;
     const matchingViewer = viewer && PRO_ACCEPT_ROLES.includes(viewer.memberRole) ? viewer : null;
+    const feedMember = viewer || await sessionViewingMember(request);
+    if (feedMember && PRO_ACCEPT_ROLES.includes(feedMember.memberRole)
+        && (!canViewDetails(feedMember) || !TRADE_CATEGORIES.includes(feedMember.tradeCategory))) {
+      return sendJson(response, 200, {
+        network, jobs: [], nextCursor: null, verificationRequired: true,
+        message: 'Add your verified trade to see matching jobs.',
+      });
+    }
 
     const stamp = (v) => {
       const t = new Date(v).getTime();
@@ -1430,6 +1466,7 @@ function createVeriProRoutes({
     for (const job of allJobs) {
       const own = nativeDetailsVisible(job, viewer);
       if (matchingViewer && !own && !matchesProfile(matchingViewer, job.tradeCategory)) continue;
+      if (matchingViewer && !own && !matchesPayout(matchingViewer, job.amountUsd)) continue;
       if (!own && (posterMemberId || acceptedProId)) continue;
       if (query || jurisdiction) {
         let need = null;
@@ -1479,6 +1516,7 @@ function createVeriProRoutes({
       const category = needTrade(row);
       const own = charityClaimedBy(row, viewer);
       if (matchingViewer && !own && !matchesProfile(matchingViewer, category)) continue;
+      if (matchingViewer && !own && !matchesPayout(matchingViewer, row.amountUsdCents == null ? null : Number(row.amountUsdCents) / 100)) continue;
       if (tradeCategory && tradeCategory !== category) continue;
       if (acceptedProId && (!own || row.claimedByMemberId !== acceptedProId)) continue;
       if (jobStatus) {
@@ -1697,6 +1735,58 @@ function createVeriProRoutes({
     return sendJson(response, 200, { network, accepted: true, acceptance: acceptanceView(saved) });
   }
 
+  const payoutReads = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
+  const payoutWrites = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
+
+  function payoutView(member) {
+    return {
+      payoutMinUsd: member.payoutMinUsd ?? null,
+      payoutMaxUsd: member.payoutMaxUsd ?? null,
+    };
+  }
+
+  function parsePayoutPreference(value, field) {
+    if (value === null || value === undefined) return null;
+    let n = value;
+    if (typeof value === 'string') {
+      const s = value.trim();
+      n = /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(s) ? Number(s) : NaN;
+    }
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) {
+      throw new VeriProError('invalid_payout_range', 400, { field });
+    }
+    return n === 0 ? 0 : n;
+  }
+
+  async function handlePayoutRange(request, response) {
+    const ctx = await resolveMemberWalletSession(request, response);
+    if (!ctx) return undefined;
+    const { member } = ctx;
+    if (!PRO_ACCEPT_ROLES.includes(member.memberRole)) return err(response, 403, 'pro_role_required');
+    const writing = request.method === 'POST';
+    const hit = writing
+      ? payoutWrites.hit(String(member.id), 30)
+      : payoutReads.hit(String(member.id), 60);
+    if (!hit.allowed) return claimRateLimited(response, hit);
+    if (!writing) return sendJson(response, 200, { network, ...payoutView(member) });
+    if (typeof veriproStore.setPayoutRange !== 'function') return err(response, 503, 'veripro_unavailable');
+    const body = await readJson(request, response);
+    if (!body) return undefined;
+    exactFields(body, [], ['payoutMinUsd', 'payoutMaxUsd']);
+    if (!Object.hasOwn(body, 'payoutMinUsd') && !Object.hasOwn(body, 'payoutMaxUsd')) {
+      return err(response, 400, 'invalid_payout_range');
+    }
+    // The submitted pair replaces the saved preference; null leaves that side unlimited.
+    const payoutMinUsd = parsePayoutPreference(body.payoutMinUsd, 'payoutMinUsd');
+    const payoutMaxUsd = parsePayoutPreference(body.payoutMaxUsd, 'payoutMaxUsd');
+    if (payoutMinUsd !== null && payoutMaxUsd !== null && payoutMinUsd > payoutMaxUsd) {
+      return err(response, 400, 'invalid_payout_range');
+    }
+    const saved = await veriproStore.setPayoutRange(member.id, { payoutMinUsd, payoutMaxUsd }, now());
+    if (!saved) return err(response, 403, 'member_not_verified');
+    return sendJson(response, 200, { network, ...payoutView(saved) });
+  }
+
   /**
    * Atomically claim one need (either a native VeriPro job or an open charity need).
    * Returns { ok: true, job } or { ok: false, status, code, extra }.
@@ -1716,7 +1806,7 @@ function createVeriProRoutes({
     }
 
     const currentPro = await veriproStore.getMember(pro.id);
-    if (!currentPro || currentPro.status !== 'verified') {
+    if (!canViewDetails(currentPro)) {
       return { ok: false, status: 403, code: 'member_not_verified', extra: { needId } };
     }
     pro = currentPro;
@@ -1980,10 +2070,17 @@ function createVeriProRoutes({
     }
     const cancelledJob = await veriproStore.updateJobStatus(needId, 'cancelled', nowMs);
     const pro = job.acceptedProId ? await veriproStore.getMember(job.acceptedProId) : null;
-    return sendJson(response, 200, {
-      network,
-      job: await jobView(cancelledJob || job, withdrawn, poster, pro, nowMs),
-    });
+    const view = await jobView(cancelledJob || job, withdrawn, poster, pro, nowMs);
+    if (caller.kind === 'member') {
+      let current = null;
+      try { current = await veriproStore.getMember(caller.member.id); } catch { /* Return only the preview. */ }
+      if (!canViewDetails(current)) {
+        const preview = previewJob(view, withdrawn);
+        delete preview.postalCode;
+        return sendJson(response, 200, { network, job: preview });
+      }
+    }
+    return sendJson(response, 200, { network, job: view });
   }
 
   function sendKnownError(response, error) {
@@ -2082,6 +2179,10 @@ function createVeriProRoutes({
       if (path === '/v1/veripro/confidentiality') {
         if (request.method !== 'GET' && request.method !== 'POST') return methodNotAllowed(response, 'GET, POST'), true;
         return await handleConfidentiality(request, response), true;
+      }
+      if (path === '/v1/veripro/payout-range') {
+        if (request.method !== 'GET' && request.method !== 'POST') return methodNotAllowed(response, 'GET, POST'), true;
+        return await handlePayoutRange(request, response), true;
       }
       if (path === '/v1/veripro/status') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;

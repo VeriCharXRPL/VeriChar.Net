@@ -83,7 +83,8 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
     setEditing(n);
     setChooseTrade(false);
     const initial = n ? formFromNeed(n) : { ...emptyNeedForm(), tradeCategory: 'general_contracting' };
-    setForm({ ...initial, postalCode: initial.postalCode || charity?.postalCode || '' });
+    const locked = Boolean(n && (n.claimed || n.claimedByPro || n.vendor));
+    setForm({ ...initial, postalCode: initial.postalCode || (locked ? '' : charity?.postalCode || '') });
 
     setSettlementOpen(false);
     setRevealed(null);
@@ -108,6 +109,10 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
       return;
     }
     if (editing) {
+      if (editing.claimed || editing.claimedByPro || editing.vendor) {
+        delete v.body.tradeCategory;
+        delete v.body.postalCode;
+      }
       await api.updateCharityNeed(editing.id, v.body);
       if (intent === 'publish' && editing.status === 'draft') {
         try { await api.publishCharityNeed(editing.id); }
@@ -191,20 +196,27 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
           </>
         ) : null}
         <Body muted>Trade</Body>
-        <Button kind="ghost" label={TRADE_LABEL[form.tradeCategory ?? 'general_contracting'] ?? form.tradeCategory ?? ''} onPress={() => setChooseTrade((v) => !v)} />
-        {chooseTrade ? (
-          <Row>
-            {TRADE_CATEGORIES.map((t) => (
-              <Button key={t} kind={(form.tradeCategory ?? 'general_contracting') === t ? 'primary' : 'ghost'} label={TRADE_LABEL[t] ?? t}
-                onPress={() => { set('tradeCategory', t); setChooseTrade(false); }} />
-            ))}
-          </Row>
-        ) : null}
-        <Field label="ZIP code" value={form.postalCode ?? ''} onChangeText={(v) => set('postalCode', v)} maxLength={12} />
+        {editing && (editing.claimed || editing.claimedByPro || editing.vendor) ? (
+          <Body>{TRADE_LABEL[form.tradeCategory ?? 'general_contracting'] ?? form.tradeCategory ?? ''}</Body>
+        ) : (
+          <>
+            <Button kind="ghost" label={TRADE_LABEL[form.tradeCategory ?? 'general_contracting'] ?? form.tradeCategory ?? ''} onPress={() => setChooseTrade((v) => !v)} />
+            {chooseTrade ? (
+              <Row>
+                {TRADE_CATEGORIES.map((t) => (
+                  <Button key={t} kind={(form.tradeCategory ?? 'general_contracting') === t ? 'primary' : 'ghost'} label={TRADE_LABEL[t] ?? t}
+                    onPress={() => { set('tradeCategory', t); setChooseTrade(false); }} />
+                ))}
+              </Row>
+            ) : null}
+          </>
+        )}
+        <Field label="ZIP code" value={form.postalCode ?? ''} onChangeText={(v) => set('postalCode', v)} maxLength={12}
+          editable={!editing || !(editing.claimed || editing.claimedByPro || editing.vendor)} />
 
         <Field label="Description" value={form.description} onChangeText={(v) => set('description', v)} maxLength={1000} multiline />
 
-        <Body muted>Published needs open on VeriPro so any verified pro can accept and fulfill them.</Body>
+        <Body muted>Published needs open on VeriPro so any verified pro in that trade can accept and fulfill them.</Body>
 
         <Text style={st.heading}>Delivery option</Text>
         <Row>

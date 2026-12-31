@@ -116,7 +116,7 @@ if (PG_URL) {
       const n = await create();
       const rows = await store.listPublicNeeds({ nowMs: Date.now(), charityId: appId });
       const row = rows.find((r) => r.id === n.id);
-      assert.deepEqual(row.charity.bio, { city: 'Austin', region: 'TX', postalCode: '', country: '', areaOnly: true });
+      assert.deepEqual(row.charity.bio, { city: 'Austin', region: 'TX', postalCode: '', country: '', areaOnly: true, coarseArea: { kind: 'place', name: 'Austin', state: 'TX' } });
     });
 
     it('releases unfunded claims atomically, retires the old vendor key, and blocks release after funding', async () => {

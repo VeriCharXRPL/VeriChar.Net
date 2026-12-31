@@ -49,7 +49,7 @@ describe('migration 027 file and runner', () => {
     const applied = await runMigrations({ pool, log: () => {} });
     assert.ok(applied.includes(FILE_027));
     assert.ok(applied.indexOf(FILE_027) > applied.indexOf('026_registry_sync_record_counts.sql'));
-    assert.equal(applied[applied.length - 1], '044_charity_need_trade_and_postal_code.sql');
+    assert.equal(applied[applied.length - 1], '045_veripro_payout_preferences.sql');
     assert.equal(queries.length, applied.length);
   });
 

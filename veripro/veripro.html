@@ -146,6 +146,9 @@ textarea{min-height:74px;resize:vertical}
 .confidentiality .btn{min-height:46px;padding:10px 22px;font-size:15px}
 .jobmeta .plainmeta{font-size:13.5px;color:var(--soft)}
 .preview-amount{font-size:16px;font-weight:600;color:var(--champ);white-space:nowrap}
+.payout-profile{padding:18px 4px 8px;display:flex;flex-direction:column;gap:12px}
+.payout-profile h3,.payout-profile p{margin:0}
+.payout-profile p{color:var(--soft);font-size:14px}
 .agreement-profile{padding:16px 4px 4px;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
 @media (max-width:900px){
   .shell{grid-template-columns:1fr}
@@ -380,6 +383,20 @@ textarea{min-height:74px;resize:vertical}
         <div class="msg" id="vpXamanMsg" aria-live="polite">Not signed in.</div>
       </div>
 
+      <form class="payout-profile" id="payoutForm" novalidate hidden>
+        <h3>Payout range</h3>
+        <p class="note">Leave either field blank for no limit.</p>
+        <div class="grid2">
+          <div class="fld"><label for="payoutMin">Minimum payout in USD (optional)</label><input id="payoutMin" type="text" inputmode="decimal" autocomplete="off" disabled></div>
+          <div class="fld"><label for="payoutMax">Maximum payout in USD (optional)</label><input id="payoutMax" type="text" inputmode="decimal" autocomplete="off" disabled></div>
+        </div>
+        <div class="msg" id="payoutMsg" aria-live="polite" hidden></div>
+        <div class="btns">
+          <button class="btn gold" type="submit" id="payoutSave" disabled>Save changes</button>
+          <button class="btn" type="button" id="payoutClear" disabled>Clear</button>
+        </div>
+      </form>
+
       <div class="agreement-profile" id="confidentialityProfile" hidden>
         <button class="btn" type="button" id="readConfidentiality">Keep protected charities safe</button>
       </div>
@@ -487,10 +504,10 @@ textarea{min-height:74px;resize:vertical}
     </section>
 
     <section id="tab-confidentiality" class="confidentiality" aria-labelledby="confidentialityTitle" hidden>
+      <div class="msg" id="confidentialityMsg" aria-live="polite"></div>
       <h2 id="confidentialityTitle" tabindex="-1"></h2>
       <div id="confidentialityBody"></div>
       <p class="agreement-footer" id="confidentialityFooter"></p>
-      <div class="msg" id="confidentialityMsg" aria-live="polite"></div>
       <div class="btns">
         <button class="btn gold" type="button" id="confidentialityAgree">I agree</button>
         <button class="btn" type="button" id="confidentialityDecline">Not now</button>
@@ -514,6 +531,7 @@ textarea{min-height:74px;resize:vertical}
   'use strict';
   var API = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') ? '' : 'https://api.verichar.net';
   var TABS = ['overview', 'jobs', 'post', 'earnings', 'auth', 'proof', 'confidentiality'];
+  var currentTab = 'overview';
   var state = { gateOpen: false, sessionToken: '', member: null, xaman: null, xamanSocket: null, dropPhoto: null, dropGps: null, dropConsentAt: null };
 
   function $(id) { return document.getElementById(id); }
@@ -524,8 +542,9 @@ textarea{min-height:74px;resize:vertical}
     el.className = 'msg' + (kind ? ' ' + kind : '');
   }
 
-  function showTab(name) {
+  function showTab(name, options) {
     if (TABS.indexOf(name) < 0) name = 'overview';
+    currentTab = name;
     if (name !== 'confidentiality' && pendingAgreement) {
       var cancelled = pendingAgreement;
       pendingAgreement = null;
@@ -541,8 +560,17 @@ textarea{min-height:74px;resize:vertical}
         if (b) { b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
       });
     });
-    if (name === 'jobs' && state.gateOpen) loadJobs();
+    if (name === 'jobs' && state.gateOpen) {
+      // A successful agreement returns to the acceptance already in progress.
+      if (options !== 'after-agreement') loadJobs();
+    }
     if (name === 'earnings') loadEarnings();
+    syncPayoutProfile();
+    if (name !== 'auth' && payoutSession.timer) {
+      clearTimeout(payoutSession.timer);
+      payoutSession.timer = null;
+    }
+    if (name === 'auth') openPayoutProfile();
   }
 
   TABS.forEach(function (t) {
@@ -621,6 +649,21 @@ textarea{min-height:74px;resize:vertical}
     btn.appendChild(hint);
     btn.addEventListener('click', function () { btn.classList.toggle('revealed'); });
     return btn;
+  }
+
+  var AREA_LABELS = {
+    place: 'Within the {Town}, {ST} area',
+    county: 'Within the {County} County, {ST} area',
+    state: 'Within the {State} area'
+  };
+  function areaLabel(a) {
+    if (!a || !a.name) return '';
+    if (a.kind === 'state') return AREA_LABELS.state.replace('{State}', a.name);
+    if (a.kind === 'county' && (/ (Parish|Borough|Census Area|Municipality|Island)$/.test(a.name) || a.state === 'VI' || a.state === 'GU')) {
+      return AREA_LABELS.place.replace('{Town}', a.name).replace('{ST}', a.state);
+    }
+    var label = AREA_LABELS[a.kind];
+    return label ? label.replace(a.kind === 'county' ? '{County}' : '{Town}', function () { return a.name; }).replace('{ST}', a.state) : '';
   }
 
   var TRADE_LABELS = {
@@ -748,7 +791,7 @@ textarea{min-height:74px;resize:vertical}
         return;
       }
       pending.recover = false;
-      setMsg('confidentialityMsg', '', '');
+      setMsg('confidentialityMsg', pending.updated ? 'This agreement was updated. Please read it and agree again.' : '', pending.updated ? 'warn' : '');
       var data = r.data || {};
       if (!data.current || !data.current.version || !data.current.textSha256 || typeof data.current.text !== 'string') {
         setMsg('confidentialityMsg', 'Could not reach the VeriPro API.', 'err');
@@ -778,7 +821,7 @@ textarea{min-height:74px;resize:vertical}
     var pending = pendingAgreement;
     if (!pending) return;
     pendingAgreement = null;
-    if (navigate) showTab(pending.readOnly ? 'auth' : 'jobs');
+    if (navigate) showTab(pending.readOnly ? 'auth' : 'jobs', agreed && !pending.readOnly ? 'after-agreement' : undefined);
     pending.resolve(Boolean(agreed));
   }
 
@@ -813,6 +856,7 @@ textarea{min-height:74px;resize:vertical}
       }
       if (r.status === 409) {
         // Show the updated agreement and wait for a new explicit agreement.
+        pending.updated = true;
         pending.current = null;
         await pending.load();
         return;
@@ -888,10 +932,172 @@ textarea{min-height:74px;resize:vertical}
       || (Array.isArray(r.data.failed) && r.data.failed.some(function (f) { return f.error === 'confidentiality_required'; }));
   }
 
+  var payoutSession = { token: '', loaded: false, busy: false, timer: null, pendingSave: null };
+  var PAYOUT_INVALID = 'Enter dollar amounts of 0 or more, with the minimum no higher than the maximum.';
+  function payoutMessage(text, kind) {
+    setMsg('payoutMsg', text, kind || '');
+    if ($('payoutMsg')) $('payoutMsg').hidden = !text;
+  }
+  function payoutControls() {
+    var enabled = payoutSession.loaded && !payoutSession.busy;
+    ['payoutMin', 'payoutMax', 'payoutSave', 'payoutClear'].forEach(function (id) {
+      if ($(id)) $(id).disabled = !enabled;
+    });
+  }
+  function isPayoutPro() {
+    return Boolean(state.sessionToken && state.member && ['professional', 'tradesperson', 'supplier'].indexOf(state.member.memberRole) >= 0);
+  }
+  function syncPayoutProfile() {
+    var form = $('payoutForm');
+    if (!form || !form.addEventListener) return;
+    var token = isPayoutPro() ? state.sessionToken : '';
+    form.hidden = !token;
+    if (payoutSession.token === token) return;
+    if (payoutSession.timer) clearTimeout(payoutSession.timer);
+    payoutSession = { token: token, loaded: false, busy: false, timer: null, pendingSave: null };
+    $('payoutMin').value = '';
+    $('payoutMax').value = '';
+    payoutMessage('');
+    payoutControls();
+  }
+  function payoutValue(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return null;
+    if (s.charAt(0) === '$') s = s.slice(1).trim();
+    if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) s = s.replace(/,/g, '');
+    if (!/^(\d+(\.\d*)?|\.\d+)$/.test(s)) return NaN;
+    return Number(s);
+  }
+  async function payoutRequest(method, body, current) {
+    var last = { ok: false, status: 0, data: null };
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (payoutSession !== current || state.sessionToken !== current.token) return last;
+      var timeout;
+      try {
+        last = await Promise.race([
+          api(method, '/payout-range', body),
+          new Promise(function (resolve) { timeout = setTimeout(function () { resolve({ ok: false, status: 0, data: null }); }, 15000); })
+        ]);
+      } catch (e) {
+        last = { ok: false, status: 0, data: null };
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+      if (last.ok || !(last.status === 0 || last.status === 408 || last.status === 429 || last.status >= 500)) return last;
+      if (attempt < 2) await agreementDelay(400 * (attempt + 1));
+    }
+    return last;
+  }
+  async function runPayout(body) {
+    var current = payoutSession;
+    if (!current.token || current.busy) return;
+    if (current.timer) { clearTimeout(current.timer); current.timer = null; }
+    current.busy = true;
+    current.waiting = false;
+    var writing = body !== undefined;
+    if (writing) current.pendingSave = body;
+    payoutControls();
+    payoutMessage('');
+    var r = await payoutRequest(writing ? 'POST' : 'GET', writing ? body : undefined, current);
+    if (payoutSession !== current) return;
+    current.busy = false;
+    if (state.sessionToken !== current.token) { syncPayoutProfile(); return; }
+    if (r.ok && r.data && Object.hasOwn(r.data, 'payoutMinUsd')
+        && Object.hasOwn(r.data, 'payoutMaxUsd')) {
+      current.loaded = true;
+      current.pendingSave = null;
+      $('payoutMin').value = r.data.payoutMinUsd == null ? '' : String(r.data.payoutMinUsd);
+      $('payoutMax').value = r.data.payoutMaxUsd == null ? '' : String(r.data.payoutMaxUsd);
+      payoutControls();
+      if (writing) {
+        $('jobList').innerHTML = '';
+        updateBatchBtn();
+        var auth = $('tab-auth');
+        if (auth && !auth.hidden) showTab('jobs');
+        else if (state.gateOpen) void loadJobs();
+      }
+      return;
+    }
+    if (r.status === 401 || r.status === 403) {
+      state.sessionToken = '';
+      state.member = null;
+      syncPayoutProfile();
+      $('confidentialityProfile').hidden = true;
+      $('jobList').innerHTML = '';
+      updateBatchBtn();
+      $('vpXamanStart').hidden = false;
+      $('vpXamanOut').hidden = true;
+      setMsg('vpXamanMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+      return;
+    }
+    if (!r.ok && r.status !== 0 && r.status !== 408 && r.status !== 429 && r.status < 500) {
+      current.pendingSave = null;
+      payoutMessage(PAYOUT_INVALID, 'err');
+      payoutControls();
+      return;
+    }
+    payoutMessage('Could not reach the VeriPro API.', 'err');
+    payoutControls();
+    current.waiting = true;
+    if (currentTab !== 'auth') return;
+    current.timer = setTimeout(function () {
+      current.timer = null;
+      if (payoutSession === current) void runPayout(current.pendingSave || undefined);
+    }, 5000);
+  }
+  function openPayoutProfile() {
+    syncPayoutProfile();
+    var current = payoutSession;
+    if (current.token && !current.busy && current.waiting && !current.timer) {
+      void runPayout(current.pendingSave || undefined);
+    } else if (current.token && !current.busy && !current.pendingSave && !current.timer) void runPayout();
+  }
+  if ($('payoutForm') && $('payoutForm').addEventListener) {
+    $('payoutForm').addEventListener('submit', function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      var min = payoutValue($('payoutMin').value);
+      var max = payoutValue($('payoutMax').value);
+      if ((min !== null && !Number.isFinite(min)) || (max !== null && !Number.isFinite(max))
+          || (min !== null && max !== null && min > max)) {
+        payoutMessage(PAYOUT_INVALID, 'err');
+        return;
+      }
+      void runPayout({ payoutMinUsd: min, payoutMaxUsd: max });
+    });
+    $('payoutForm').addEventListener('input', function () {
+      var current = payoutSession;
+      if (current.busy || !current.loaded) return;
+      if (current.timer) { clearTimeout(current.timer); current.timer = null; }
+      current.pendingSave = null;
+      current.waiting = false;
+      payoutMessage('');
+      payoutControls();
+    });
+    $('payoutClear').addEventListener('click', function () {
+      void runPayout({ payoutMinUsd: null, payoutMaxUsd: null });
+    });
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('online', function () {
+        var current = payoutSession;
+        if ((current.timer || current.waiting) && !current.busy) {
+          if (current.timer) clearTimeout(current.timer);
+          current.timer = null;
+          void runPayout(current.pendingSave || undefined);
+        }
+      });
+    }
+  }
+
   var jobsLoadId = 0;
   var releaseRecoveryTimer = null;
   var releaseRecovery = false;
   var releaseSavedRows = null;
+  var acceptMessageVersion = 0;
+
+  function showAcceptMessage(text, kind) {
+    acceptMessageVersion++;
+    setMsg('jobsMsg', text, kind);
+  }
 
   function markReleaseRecovery(delay) {
     releaseRecovery = true;
@@ -913,6 +1119,8 @@ textarea{min-height:74px;resize:vertical}
 
   async function loadJobs(preserveMessage) {
     var loadId = ++jobsLoadId;
+    var messageVersion = acceptMessageVersion;
+    var staleMessage = function () { return messageVersion !== acceptMessageVersion; };
     var jobsMsg = $('jobsMsg');
     var quiet = preserveMessage === 'release' || preserveMessage === 'accept-race';
     var preserved = (preserveMessage === true || quiet) && jobsMsg
@@ -942,12 +1150,14 @@ textarea{min-height:74px;resize:vertical}
     list.innerHTML = '';
     try {
       var r = await api('GET', '/jobs' + qs);
+      var verificationRequired = Boolean(r.data && r.data.verificationRequired);
       var jobs = [];
       var cursors = {};
       while (true) {
         if (loadId !== jobsLoadId) return;
         if (!r.ok) {
           if (quiet) { restoreReleaseList(); return; }
+          if (staleMessage()) return;
           setMsg('jobsMsg', 'Could not load jobs (' + ((r.data && r.data.error) || r.status) + ').', 'err');
           return;
         }
@@ -960,12 +1170,18 @@ textarea{min-height:74px;resize:vertical}
         nextParams.set('cursor', next);
         r = await api('GET', '/jobs?' + nextParams.toString());
       }
-      releaseRecovery = false;
-      if (releaseRecoveryTimer) { clearTimeout(releaseRecoveryTimer); releaseRecoveryTimer = null; }
+      if (!staleMessage()) {
+        releaseRecovery = false;
+        if (releaseRecoveryTimer) { clearTimeout(releaseRecoveryTimer); releaseRecoveryTimer = null; }
+      }
       releaseSavedRows = null;
-      if (preserved && (!quiet || preserveMessage === 'accept-race')) {
+      if (staleMessage()) {
+        // Keep the result of an acceptance that finished after this load began.
+      } else if (preserved && (!quiet || preserveMessage === 'accept-race')) {
         jobsMsg.textContent = preserved.text;
         jobsMsg.className = preserved.className;
+      } else if (verificationRequired) {
+        setMsg('jobsMsg', 'Add your verified trade to see matching jobs.', 'warn');
       } else {
         setMsg('jobsMsg', jobs.length ? ('Showing ' + jobs.length + ' VeriPro job' + (jobs.length === 1 ? '' : 's') + '.') : 'No matching jobs yet.', jobs.length ? 'ok' : '');
       }
@@ -980,7 +1196,7 @@ textarea{min-height:74px;resize:vertical}
         left.appendChild(title);
         if (j.preview || j.status === 'open' && !(j.posterMemberId && state.member && String(j.posterMemberId) === String(state.member.id))) {
           var tradeLabel = TRADE_LABELS[j.tradeCategory] || j.tradeCategory;
-          [tradeLabel, j.postalCode ? ('ZIP code: ' + j.postalCode) : ''].filter(Boolean).forEach(function (t) {
+          [tradeLabel, j.area ? areaLabel(j.area) : j.postalCode ? ('ZIP code: ' + j.postalCode) : ''].filter(Boolean).forEach(function (t) {
             var s = document.createElement('span');
             s.className = 'plainmeta';
             s.textContent = t;
@@ -998,7 +1214,7 @@ textarea{min-height:74px;resize:vertical}
             j.posterOrganization,
             j.tradeCategory,
             j.jurisdiction,
-            j.postalCode && String(j.jurisdiction || '').indexOf(j.postalCode) < 0 ? ('ZIP code: ' + j.postalCode) : '',
+            j.area ? areaLabel(j.area) : j.postalCode && String(j.jurisdiction || '').indexOf(j.postalCode) < 0 ? ('ZIP code: ' + j.postalCode) : '',
             'Wing: ' + j.sourceWing,
             'Status: ' + j.status,
             j.acceptedPro ? ('Pro: ' + j.acceptedPro.organizationName) : 'Awaiting verified pro',
@@ -1077,7 +1293,7 @@ textarea{min-height:74px;resize:vertical}
               setMsg('jobsMsg', 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', 'ok');
               loadJobs(true);
             } catch (e) {
-              setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+              showAcceptMessage('Could not reach the VeriPro API.', 'err');
               markReleaseRecovery(0);
             } finally {
               accBtn.disabled = false;
@@ -1130,7 +1346,7 @@ textarea{min-height:74px;resize:vertical}
       });
     } catch (e) {
       if (quiet) { restoreReleaseList(); return; }
-      if (loadId === jobsLoadId) setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+      if (loadId === jobsLoadId && !staleMessage()) setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
     }
   }
 
@@ -1144,7 +1360,7 @@ textarea{min-height:74px;resize:vertical}
       return;
     }
     if (response.status >= 500 || response.status === 0 || response.status === 408 || response.status === 429) {
-      setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+      showAcceptMessage('Could not reach the VeriPro API.', 'err');
       markReleaseRecovery(4000);
       return;
     }
@@ -1199,7 +1415,7 @@ textarea{min-height:74px;resize:vertical}
         setMsg('jobsMsg', 'Accepted ' + okCount + ' job' + (okCount === 1 ? '' : 's') + (failCount ? ' (' + failCount + ' already taken).' : '.'), 'ok');
         loadJobs(true);
       } catch (e) {
-        setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+        showAcceptMessage('Could not reach the VeriPro API.', 'err');
         markReleaseRecovery(0);
       } finally {
         btn.disabled = false;
@@ -1296,6 +1512,8 @@ textarea{min-height:74px;resize:vertical}
     state.sessionToken = data.session.token;
     state.member = data.member;
     $('confidentialityProfile').hidden = false;
+    syncPayoutProfile();
+    if ($('tab-auth') && !$('tab-auth').hidden) openPayoutProfile();
     $('jobList').innerHTML = '';
     updateBatchBtn();
     if ($('tab-jobs') && !$('tab-jobs').hidden && state.gateOpen) void loadJobs();
@@ -1432,6 +1650,7 @@ textarea{min-height:74px;resize:vertical}
     state.sessionToken = '';
     state.member = null;
     $('confidentialityProfile').hidden = true;
+    syncPayoutProfile();
     $('jobList').innerHTML = '';
     updateBatchBtn();
     if ($('tab-jobs') && !$('tab-jobs').hidden && state.gateOpen) void loadJobs();

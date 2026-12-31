@@ -53,7 +53,11 @@ function domPage(c, pro) {
   const calls = [];
   const sandbox = {
     console, URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise,
-    encodeURIComponent, setTimeout, clearTimeout,
+    encodeURIComponent, setTimeout: (fn, ms, ...args) => {
+      const t = setTimeout(fn, c.fastTimers && (ms === 4000 || ms === 5000) ? (c.recoveryDelay || 100) : ms, ...args);
+      if (c.fastTimers) t.unref();
+      return t;
+    }, clearTimeout,
     location: { hostname: '127.0.0.1', origin: 'http://127.0.0.1' },
     navigator: {}, addEventListener() {}, VeriCharXamanWatch: () => ({ close() {} }),
     document: {
@@ -73,7 +77,11 @@ function domPage(c, pro) {
       if (u.pathname.includes('/auth/xaman/r1')) {
         return Response.json({ session: { token: pro.token }, member: await c.veriproStore.getMember(pro.id) });
       }
-      return fetch(c.baseUrl + u.pathname + u.search, opts);
+      if (c.intercept) {
+        const result = await c.intercept(u, opts);
+        if (result !== undefined) return result;
+      }
+      return fetch((c.routeBase || c.baseUrl) + u.pathname + u.search, opts);
     },
   };
   sandbox.window = sandbox;
@@ -159,7 +167,7 @@ function mobileScreen(c, pro) {
       if (name === 'react-native') return native;
       if (!name.startsWith('.')) return generic;
       const resolved = path.resolve(path.dirname(file), name);
-      if (/\/(veripro\/(model|client|ConfidentialityScreen)|ui\/(money|theme)|api\/client)\.tsx?$/.test(resolved)) return load(resolved);
+      if (/\/(veripro\/(model|client|ConfidentialityScreen|PayoutRange)|ui\/(money|theme)|api\/client)\.tsx?$/.test(resolved)) return load(resolved);
       if (resolved.endsWith('/config/runtimeConfig.ts')) return { assertTestnetRuntimeConfig() {}, getRuntimeConfig: () => ({}) };
       if (/\/security\/(scopeGuard|proofHash)\.ts$/.test(resolved)) {
         return { normalizePath: (p) => p, ScopeError: class extends Error {}, assertSafeOutbound() {}, setSha256Provider() {} };
@@ -187,7 +195,9 @@ function mobileScreen(c, pro) {
     config: { network: 'testnet', apiBaseUrl: c.baseUrl },
     getSessionToken: () => pro.token,
     fetchImpl: async (url, init) => {
-      const r = await fetch(url, init);
+      const u = new URL(url);
+      let r = c.intercept ? await c.intercept(u, init || {}) : undefined;
+      if (r === undefined) r = await fetch((c.routeBase || c.baseUrl) + u.pathname + u.search, init);
       return { status: r.status, text: () => r.text() };
     },
   });
@@ -253,6 +263,27 @@ function mobileScreen(c, pro) {
       }, 'mobile button ' + label).catch((e) => { throw new Error(e.message + '\n' + text()); });
       b.props.onPress();
       await this.settle();
+    },
+    showJobs() {
+      rootType = app.JobsTab;
+      rootProps = { api, session, onProof: (id) => proof.push(id) };
+      render();
+    },
+    showPayout() {
+      const PayoutRange = load(path.join(ROOT, 'mobile/src/veripro/PayoutRange.tsx')).PayoutRange;
+      rootType = PayoutRange;
+      rootProps = { api, active: true };
+      render();
+    },
+    field(label, value) {
+      render();
+      const f = all().find((n) => n.type === 'Field' && n.props.label === label);
+      assert.ok(f, 'field ' + label);
+      if (value !== undefined) {
+        f.props.onChangeText(value);
+        render();
+      }
+      return all().find((n) => n.type === 'Field' && n.props.label === label).props;
     },
     showProof(id) {
       rootType = app.ProofTab;
@@ -336,4 +367,301 @@ describe('VeriPro web and mobile job privacy rendering', () => {
       await c.close();
     }
   });
+});
+
+describe('VeriPro web and mobile preferences and acceptance recovery', () => {
+  async function setup(fn, { protectedCharity = false } = {}) {
+    const c = await matchedJobsFixture();
+    c.fastTimers = true;
+    const screens = [];
+    try {
+      const charity = await c.charity({ name: 'UI Recovery Charity', protectedCharity });
+      const pro = await c.pro();
+      const need = await c.need(charity, { item: 'Medium payout filters', amountUsd: '150.00', postalCode: '73301' });
+      await fn({ c, charity, pro, need, mobile: async () => {
+        const s = mobileScreen(c, pro);
+        screens.push(s);
+        s.render();
+        await s.settle();
+        return s;
+      } });
+    } finally {
+      for (const s of screens) s.close();
+      await c.close();
+    }
+  }
+  const v2 = () => {
+    const a = require('../src/proConfidentiality');
+    const text = a.CURRENT_AGREEMENT.text.replace('Some charities on VeriChar', 'Updated terms: some charities on VeriChar');
+    return { ...a.CURRENT_AGREEMENT, version: '2', text };
+  };
+  const NOTICE = 'This agreement was updated. Please read it and agree again.';
+
+  it('web saves a payout range after a transient failure, filters jobs and clears the range', async () => {
+    await setup(async ({ c, charity, pro }) => {
+      await c.need(charity, { item: 'High payout filters', amountUsd: '900.00' });
+      const page = domPage(c, pro);
+      await page.start();
+      await page.get('t-auth').dispatch('click');
+      await until(() => !page.get('payoutSave').disabled && page.calls.some((x) => x.path.endsWith('/payout-range')), 'web payout loaded');
+
+      page.get('payoutMin').value = '500';
+      page.get('payoutMax').value = '100';
+      await page.get('payoutForm').dispatch('submit');
+      assert.equal(page.calls.filter((x) => x.method === 'POST' && x.path.endsWith('/payout-range')).length, 0);
+
+      let failed = false;
+      c.intercept = async (u, opts) => {
+        if (u.pathname.endsWith('/payout-range') && opts.method === 'POST' && !failed) {
+          failed = true;
+          return Response.json({ error: 'veripro_unavailable' }, { status: 503 });
+        }
+      };
+      page.get('payoutMin').value = '100';
+      page.get('payoutMax').value = '200';
+      await page.get('payoutForm').dispatch('submit');
+      await until(() => !page.get('tab-jobs').hidden && page.get('jobList').textContent.includes('Medium payout filters'), 'web filtered jobs');
+      assert.equal(failed, true);
+      assert.equal(page.get('jobList').textContent.includes('High payout filters'), false);
+
+      await page.get('t-auth').dispatch('click');
+      await until(() => !page.get('payoutClear').disabled, 'web clear ready');
+      assert.equal(page.get('payoutMin').value, '100');
+      await page.get('payoutClear').dispatch('click');
+      await until(() => page.get('jobList').textContent.includes('High payout filters'), 'web cleared range');
+    });
+  });
+
+  it('mobile saves a payout range after a transient failure, filters jobs and clears the range', async () => {
+    await setup(async ({ c, charity, pro, mobile }) => {
+      await c.need(charity, { item: 'High payout filters', amountUsd: '900.00' });
+      const s = await mobile();
+      await until(() => s.text().includes('High payout filters'), 'mobile initial jobs');
+      s.showPayout();
+      await until(() => s.field('Minimum payout in USD (optional)').editable, 'mobile payout loaded');
+      s.field('Minimum payout in USD (optional)', '100');
+      s.field('Maximum payout in USD (optional)', '200');
+      let failed = false;
+      c.intercept = async (u, opts) => {
+        if (u.pathname.endsWith('/payout-range') && opts.method === 'POST' && !failed) {
+          failed = true;
+          throw new TypeError('Failed to fetch');
+        }
+      };
+      await s.press('Save changes');
+      await until(async () => (await c.veriproStore.getMember(pro.id)).payoutMinUsd === 100, 'mobile saved');
+      assert.equal(failed, true);
+      s.showJobs();
+      await until(() => s.text().includes('Medium payout filters'), 'mobile filtered');
+      await s.settle();
+      assert.equal(s.text().includes('High payout filters'), false);
+
+      s.showPayout();
+      await until(() => s.field('Minimum payout in USD (optional)').editable
+        && s.field('Minimum payout in USD (optional)').value === '100', 'mobile payout restored');
+      await s.press('Clear');
+      await until(async () => (await c.veriproStore.getMember(pro.id)).payoutMinUsd === null, 'mobile cleared');
+      s.showJobs();
+      await until(() => s.text().includes('High payout filters'), 'mobile cleared jobs');
+    });
+  });
+
+  for (const failure of ['server', 'offline']) {
+    it('web keeps an acceptance ' + failure + ' failure visible after agreeing and allows retry', async () => {
+      await setup(async ({ c, pro, need }) => {
+        c.recoveryDelay = 1000;
+        const page = domPage(c, pro);
+        await page.start();
+        let attempts = 0;
+        let returning = false;
+        c.intercept = async (u, opts) => {
+          if (returning && u.pathname === '/v1/veripro/jobs') {
+            returning = false;
+            await sleep(180);
+          }
+          if (u.pathname.endsWith('/accept') && opts.method === 'POST') {
+            attempts++;
+            if (attempts === 2) {
+              await sleep(80);
+              if (failure === 'offline') throw new TypeError('Failed to fetch');
+              return Response.json({ error: 'veripro_unavailable' }, { status: 503 });
+            }
+          }
+        };
+        const accepting = page.button('Accept job').dispatch('click');
+        await until(() => !page.get('tab-confidentiality').hidden && !page.get('confidentialityAgree').disabled, 'agreement');
+        returning = true;
+        await page.get('confidentialityAgree').dispatch('click');
+        await accepting;
+        await sleep(240);
+        assert.equal(page.get('jobsMsg').textContent, 'Could not reach the VeriPro API.');
+        assert.equal((await c.portalStore.getNeed(need.id)).vendorAddress, null);
+        await until(() => page.button('Accept job') && !page.button('Accept job').disabled, 'retry available');
+        await page.button('Accept job').dispatch('click');
+        assert.equal((await c.portalStore.getNeed(need.id)).claimedByMemberId, pro.id);
+      }, { protectedCharity: true });
+    });
+  }
+
+  it('web shows that the agreement changed above the new text', async () => {
+    await setup(async ({ c, pro, need }) => {
+      const page = domPage(c, pro);
+      await page.start();
+      const accepting = page.button('Accept job').dispatch('click');
+      await until(() => !page.get('tab-confidentiality').hidden && !page.get('confidentialityAgree').disabled, 'agreement');
+      assert.equal(page.get('confidentialityMsg').textContent, '');
+      c.routeBase = await c.start({ confidentialityAgreement: v2() });
+      await page.get('confidentialityAgree').dispatch('click');
+      await until(() => page.get('confidentialityBody').textContent.includes('Updated terms'), 'updated agreement');
+      assert.equal(page.get('confidentialityMsg').textContent, NOTICE);
+      await page.get('confidentialityAgree').dispatch('click');
+      await accepting;
+      assert.equal((await c.portalStore.getNeed(need.id)).claimedByMemberId, pro.id);
+    }, { protectedCharity: true });
+  });
+
+  it('mobile shows that the agreement changed above the new text', async () => {
+    await setup(async ({ c, pro, need, mobile }) => {
+      const s = await mobile();
+      await s.press('Accept');
+      await until(() => s.text().includes('I agree'), 'agreement');
+      await s.settle();
+      assert.equal(s.text().includes(NOTICE), false);
+      c.routeBase = await c.start({ confidentialityAgreement: v2() });
+      await s.press('I agree');
+      await until(() => s.text().includes('Updated terms'), 'updated agreement');
+      const shown = s.text();
+      assert.ok(shown.includes(NOTICE), shown);
+      assert.ok(shown.indexOf(NOTICE) < shown.indexOf('Updated terms'));
+      await s.press('I agree');
+      await until(() => s.proof.length === 1, 'mobile acceptance');
+      assert.equal((await c.portalStore.getNeed(need.id)).claimedByMemberId, pro.id);
+    }, { protectedCharity: true });
+  });
+
+  it('mobile reports when another professional accepted the job first', async () => {
+    await setup(async ({ c, need, mobile }) => {
+      const s = await mobile();
+      await until(() => s.text().includes('Medium payout filters'), 'mobile job');
+      const other = await c.pro({ name: 'Winning Pro' });
+      assert.equal((await c.accept(need, other)).status, 200);
+      await s.press('Accept');
+      await until(() => s.text().includes('Already accepted by another verified pro.'), 'mobile conflict message');
+      assert.equal(s.text().includes('Medium payout filters'), false);
+    });
+  });
+
+  it('web and mobile use the same trade labels', async () => {
+    await setup(async ({ charity, c, mobile }) => {
+      // The fixture defaults to plumbing; render a heating and cooling job.
+      const pro = await c.pro({ trade: 'hvac' });
+      await c.need(charity, { item: 'Heating unit', tradeCategory: 'hvac' });
+      const page = domPage(c, pro);
+      await page.start();
+      assert.match(page.get('jobList').textContent, /HVAC/);
+      const s = mobileScreen(c, pro);
+      try {
+        s.render();
+        await until(() => s.text().includes('Heating unit'), 'mobile hvac job');
+        assert.match(s.text(), /HVAC/);
+        assert.equal(s.text().includes('Heating and cooling'), false);
+      } finally { s.close(); }
+      await mobile();
+    });
+  });
+
+  it('web and mobile explain how to get a verified trade when the feed is empty', async () => {
+    await setup(async ({ c, pro, mobile, charity }) => {
+      await c.pro();
+      const s = await mobile();
+      const page = domPage(c, pro);
+      await page.start();
+      await c.veriproStore.updateMember(pro.id, { publicRecord: { matchResult: 'revoked' } });
+      await page.get('refreshJobs').dispatch('click', { type: 'click', preventDefault() {} });
+      await until(() => page.get('jobsMsg').textContent === 'Add your verified trade to see matching jobs.', 'web verification message');
+      await s.press('Refresh');
+      await until(() => s.text().includes('Add your verified trade to see matching jobs.'), 'mobile verification message');
+      assert.ok(charity);
+    });
+  });
+
+  it('web charity editor makes trade and ZIP code read-only for a claimed need', async () => {
+    await setup(async ({ c, pro, need, charity }) => {
+      const html = fs.readFileSync(path.join(ROOT, 'web/charity.html'), 'utf8');
+      const start = html.indexOf('  function openDrawer(need) {');
+      const end = html.indexOf('  function closeDrawer()', start);
+      const submitStart = html.indexOf("  form.addEventListener('submit', async (ev) => {");
+      const elements = new Map();
+      const element = () => ({
+        value: '', checked: false, hidden: false, disabled: false, readOnly: false, textContent: '',
+        style: {}, classList: { add() {}, remove() {}, toggle() {} }, focus() {}, setAttribute() {},
+      });
+      const form = new Proxy({ reset() {}, submit: null, addEventListener(k, f) { this.submit = f; } }, {
+        get(t, k) {
+          if (!(k in t)) t[k] = element();
+          return t[k];
+        },
+      });
+      const context = {
+        form, charity: null, editingId: null, editingStatus: 'new', DAY: 86400000, Date, Number, String,
+        dateInput: (iso) => new Date(iso).toISOString().slice(0, 10),
+        isEmailSession: () => false,
+        $: (sel) => { if (!elements.has(sel)) elements.set(sel, element()); return elements.get(sel); },
+        updateTerms() {}, setTimeout() {}, ERRORS: {}, showMsg() {},
+      };
+      vm.createContext(context);
+      const drawer = html.slice(start, end);
+      vm.runInContext(drawer + '\nglobalThis.openEditor = openDrawer;', context);
+      context.openEditor(need);
+      assert.equal(form.tradeCategory.disabled, false);
+      assert.equal(form.postalCode.readOnly, false);
+      assert.equal((await c.accept(need, pro)).status, 200);
+      const list = await c.call('GET', '/v1/charity/needs', charity);
+      context.openEditor(list.body.needs.find((n) => n.id === need.id));
+      assert.equal(form.tradeCategory.disabled, true);
+      assert.equal(form.postalCode.readOnly, true);
+      assert.equal(form.tradeCategory.value, 'plumbing');
+      assert.equal(form.postalCode.value, '73301');
+
+      // Run the beginning of the actual save handler and capture the outgoing body.
+      const handler = html.slice(submitStart);
+      const bodyEnd = handler.indexOf('    if (body.amountUsd');
+      assert.ok(bodyEnd > 0);
+      const capture = handler.slice(0, bodyEnd) + "    captured = body;\n  });";
+      vm.runInContext(capture, context);
+      await form.submit({ preventDefault() {} });
+      assert.equal(Object.hasOwn(context.captured, 'tradeCategory'), false);
+      assert.equal(Object.hasOwn(context.captured, 'postalCode'), false);
+
+      context.openEditor(null);
+      assert.equal(form.tradeCategory.disabled, false);
+      assert.equal(form.postalCode.readOnly, false);
+    });
+  });
+  it('web and mobile render the coarse area of a protected need before acceptance', async () => {
+    const c = await matchedJobsFixture();
+    let s;
+    try {
+      const charity = await c.charity({ name: 'Area Rendering Charity', protectedCharity: true });
+      const saved = await c.call('POST', '/v1/charity/bio', charity, { bio: { city: 'Austin', region: 'TX', areaOnly: true, postalCode: '78701' } });
+      assert.equal(saved.status, 200, saved.text);
+      const pro = await c.pro();
+      await c.need(charity, { item: 'Area rendering filters', postalCode: '78758' });
+      const page = domPage(c, pro);
+      await page.start();
+      s = mobileScreen(c, pro);
+      s.render();
+      await until(() => s.text().includes('Area rendering filters'), 'mobile area job');
+      for (const shown of [page.get('jobList').textContent, s.text()]) {
+        assert.ok(shown.includes('Within the Austin, TX area'), shown);
+        for (const secret of ['78701', '78758', 'Area Rendering Charity', 'private rear entrance']) {
+          assert.equal(shown.includes(secret), false, secret);
+        }
+      }
+    } finally {
+      if (s) s.close();
+      await c.close();
+    }
+  });
+
 });

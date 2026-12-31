@@ -1001,7 +1001,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     <label class="f">Description<textarea name="description" maxlength="1000" required placeholder="Who it helps and why, in your own words."></textarea></label>
    </div>
   </fieldset>
-  <p class="note" style="margin:12px 0">Every published need opens on VeriPro for any verified pro to accept, first come, first served. VeriChar assigns a unique gift tag (XRPL destination tag) when you save.</p>
+  <p class="note" style="margin:12px 0">Every published need opens on VeriPro for any verified pro in that trade to accept, first come, first served. VeriChar assigns a unique gift tag (XRPL destination tag) when you save.</p>
   <fieldset>
    <legend>Timing</legend>
    <div class="fg">
@@ -1994,8 +1994,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const charityZip = charity && charity.bio
       ? (charity.bio.areaOnly ? '' : charity.bio.postalCode || '')
       : (charity && charity.postalCode) || '';
+    const deliveryLocked = Boolean(need && (need.claimed || need.claimedByPro || need.vendor));
     form.tradeCategory.value = need ? (need.tradeCategory || 'general_contracting') : 'general_contracting';
-    form.postalCode.value = need ? (need.postalCode || charityZip) : charityZip;
+    form.postalCode.value = deliveryLocked ? (need.postalCode || '') : need ? (need.postalCode || charityZip) : charityZip;
+    form.tradeCategory.disabled = deliveryLocked;
+    form.postalCode.readOnly = deliveryLocked;
     if (need) {
       form.item.value = need.item; form.quantity.value = need.quantity; form.unitPriceXrp.value = need.unitPriceXrp; form.amountUsd.value = need.amountUsd || '';
       form.description.value = need.description;
@@ -2042,8 +2045,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const body = {
       item: form.item.value, quantity: Number(form.quantity.value), unitPriceXrp: form.unitPriceXrp.value.trim(), amountUsd: form.amountUsd.value.trim(), currency: form.currency.value,
       description: form.description.value,
-      ...(form.tradeCategory ? { tradeCategory: form.tradeCategory.value } : {}),
-      ...(form.postalCode ? { postalCode: form.postalCode.value.trim() } : {}),
+      ...(form.tradeCategory && !form.tradeCategory.disabled ? { tradeCategory: form.tradeCategory.value } : {}),
+      ...(form.postalCode && !form.postalCode.readOnly ? { postalCode: form.postalCode.value.trim() } : {}),
       listingExpiresAt: dateValue ? new Date(dateValue + 'T23:59:59').toISOString() : '', cancelAfterDays: Number(form.cancelAfterDays.value),
     };
     if (body.amountUsd && !(/^\d{1,9}(\.\d{1,2})?$/.test(body.amountUsd) && Number(body.amountUsd) > 0)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_amount_usd);

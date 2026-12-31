@@ -23,6 +23,8 @@ function memberFromRow(r) {
     memberRole: r.member_role,
     organizationName: r.organization_name,
     tradeCategory: r.trade_category,
+    payoutMinUsd: r.payout_min_usd == null ? null : Number(r.payout_min_usd),
+    payoutMaxUsd: r.payout_max_usd == null ? null : Number(r.payout_max_usd),
     jurisdiction: r.jurisdiction,
     xrplAddress: r.xrpl_address,
     applicationId: r.application_id || null,
@@ -124,7 +126,7 @@ function createMemoryVeriProStore() {
       const member = members.get(record.memberId);
       if (!member || member.status !== 'verified') return null;
       const key = JSON.stringify([record.memberId, record.version, record.textSha256]);
-      if (!confidentiality.has(key)) confidentiality.set(key, clone(record));
+      if (!confidentiality.has(key)) confidentiality.set(key, Object.freeze(clone(record)));
       return clone(confidentiality.get(key));
     },
     async getConfidentialityAcceptance(memberId, version = null, textSha256 = null) {
@@ -185,6 +187,14 @@ function createMemoryVeriProStore() {
       if (memberRole) rows = rows.filter((m) => m.memberRole === memberRole);
       rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       return rows.map(clone);
+    },
+
+    async setPayoutRange(id, { payoutMinUsd, payoutMaxUsd }, nowMs = Date.now()) {
+      const m = members.get(id);
+      if (!m || m.status !== 'verified') return null;
+      const next = { ...clone(m), payoutMinUsd, payoutMaxUsd, updatedAt: iso(nowMs) };
+      members.set(id, next);
+      return clone(next);
     },
 
     async updateMember(id, patch, nowMs = Date.now()) {
@@ -464,6 +474,15 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
       const res = await db().query('SELECT * FROM veripro_members' + where + ' ORDER BY created_at DESC', params);
       return res.rows.map(memberFromRow);
+    },
+
+    async setPayoutRange(id, { payoutMinUsd, payoutMaxUsd }, nowMs = Date.now()) {
+      const res = await db().query(
+        `UPDATE veripro_members SET payout_min_usd = $2, payout_max_usd = $3, updated_at = $4
+         WHERE id = $1 AND status = 'verified' RETURNING *`,
+        [id, payoutMinUsd, payoutMaxUsd, new Date(nowMs)]
+      );
+      return res.rows[0] ? memberFromRow(res.rows[0]) : null;
     },
 
     async updateMember(id, patch, nowMs = Date.now()) {

@@ -68,6 +68,8 @@ const {
   readVendorTrustConfig,
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
+const { createDescriptionFilter } = require('./publicDescription');
+const { charityArea, formatArea } = require('./charityArea');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
 const { publicBioView, presentBio, protectedApplication, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
 const { createDeliveryRoutes } = require('./deliveryApi');
@@ -587,7 +589,9 @@ function createApiServer({
   if (charityPortalStore && charityPortalStore.kind === 'memory' && donorStore && typeof donorStore.bindCharityPortal === 'function') {
     donorStore.bindCharityPortal(charityPortalStore);
   }
+  const descriptionFilter = createDescriptionFilter({ portalStore: charityPortalStore, veriproStore, now, corsOrigins });
   const handleCharityPortal = createCharityPortalRoutes({
+    descriptionFilter,
     sendJson,
     readBody,
     applicationStore,
@@ -607,6 +611,7 @@ function createApiServer({
     revokeAccountSession: handleAccount.revokeAccountSession,
   });
   const handleDeliveries = createDeliveryRoutes({
+    descriptionFilter,
     sendJson,
     readBody,
     portalStore: charityPortalStore,
@@ -627,6 +632,7 @@ function createApiServer({
     pushNotifier,
   });
   const handleDonor = createDonorRoutes({
+    descriptionFilter,
     sendJson,
     readBody,
     portalStore: charityPortalStore,
@@ -868,7 +874,12 @@ function createApiServer({
         const charity = publicBioView(row);
         if (isProtectedCharity(row.bio)) {
           delete charity.id;
-          Object.assign(charity, { name: PROTECTED_CHARITY, summary: '', about: '', website: '' });
+          const area = formatArea(charityArea(row.bio)) || '';
+          Object.assign(charity, {
+            name: PROTECTED_CHARITY, summary: '', about: '', website: '',
+            location: charity.location ? { areaOnly: true, place: area, area, country: charity.location.country } : null,
+            mapsUrl: null,
+          });
         }
         return sendJson(response, 200, { network: NETWORK, charity });
       } catch {

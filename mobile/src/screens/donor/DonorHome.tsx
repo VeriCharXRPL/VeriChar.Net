@@ -8,6 +8,7 @@ import { Share, StyleSheet, Text, View } from 'react-native';
 import type { ApiClient, DonorGiftRow, DonorNeed } from '../../api/client.ts';
 import { ApiError } from '../../api/client.ts';
 import Kit from '../../crypto/shared/releaseKit.js';
+import { areaLabel } from '../../veripro/model.ts';
 
 type ReleaseKitMaker = { createVerifiedReleaseKit(input: { need: Record<string, unknown>; keys: Record<string, unknown>; network: string; requirePostQuantum?: boolean }): Promise<{ condition: string; sealedEnvelope: unknown; oracleShares: unknown }> };
 const ReleaseKit = Kit as unknown as ReleaseKitMaker;
@@ -215,6 +216,7 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
             <View key={n.id} style={st.card}>
               <Text style={st.item}>{n.quantity} × {n.item}</Text>
               <Body muted>For {n.charity && n.charity.name ? n.charity.name : 'a verified charity'} · {n.vendor ? ('delivered by ' + n.vendor.name) : 'Awaiting verified pro'}</Body>
+              {n.area ? <Body muted>{areaLabel(n.area)}</Body> : null}
               <AmountText sources={[n as unknown as Record<string, unknown>]} open={revealed === n.id} onToggle={() => setRevealed(toggleReveal(revealed, n.id))} style={st.amt} />
               <AmountReveal sources={[n as unknown as Record<string, unknown>]} open={revealed === n.id} style={st.reveal} />
               {chosen && chosen.id === n.id ? (

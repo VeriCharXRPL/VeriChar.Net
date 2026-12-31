@@ -16,6 +16,8 @@
  * A bio holds no keys, no wallet details, and no blockchain terms: it is plain public text.
  */
 
+const { charityArea, formatArea } = require('./charityArea');
+
 const MAX = Object.freeze({ about: 1000, street: 160, city: 80, region: 40, postalCode: 12, country: 2, website: 200 });
 const BIO_FIELDS = Object.freeze(['about', 'website', 'street', 'city', 'region', 'postalCode', 'country', 'areaOnly']);
 const MAPS_SEARCH = 'https://www.google.com/maps/search/?api=1&query=';
@@ -130,6 +132,7 @@ function presentBio(value) {
     postalCode: areaOnly ? '' : field('postalCode'),
     country: field('country'),
     areaOnly,
+    ...(areaOnly && charityArea(b) ? { coarseArea: charityArea(b) } : {}),
   };
 }
 
@@ -152,13 +155,22 @@ function maskCharity(charity, bio) {
   return masked;
 }
 
-function publicNeedView(view, protectedCharity) {
+function publicNeedView(view, protectedCharity, bio = null) {
   if (!protectedCharity) return view;
-  const { charityId, postalCode, ...rest } = view;
+  const {
+    charityId, postalCode, description, scopeSummary, jurisdiction, city, address, street,
+    latitude, longitude, lat, lng, lon, coordinates, location, ...rest
+  } = view;
+  const area = bio ? charityArea(bio) : null;
+  return { ...rest, tradeCategory: view.tradeCategory || 'general_contracting', ...(area ? { area } : {}) };
+}
+
+function withoutDescription(view) {
+  const { description, ...rest } = view;
   return rest;
 }
 
 module.exports = {
   presentBio, BIO_FIELDS, MAX, CharityBioError, normalizeBio, placeOf, mapsUrl, publicBioView,
-  PROTECTED_CHARITY, isProtectedCharity, protectedApplication, maskCharity, publicNeedView,
+  PROTECTED_CHARITY, isProtectedCharity, protectedApplication, maskCharity, publicNeedView, withoutDescription,
 };

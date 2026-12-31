@@ -298,7 +298,7 @@ describe('Open charity needs review regressions', () => {
     };
     const publicRows = await c.portalStore.listPublicNeeds({ nowMs: c.nowMs });
     assert.deepEqual(publicRows.find((r) => r.id === n.id).charity.bio,
-      { city: 'Austin', region: 'TX', postalCode: '', country: '', areaOnly: true });
+      { city: 'Austin', region: 'TX', postalCode: '', country: '', areaOnly: true, coarseArea: { kind: 'place', name: 'Austin', state: 'TX' } });
 
     const views = async (who) => {
       const list = ok(await c.call('GET', '/v1/veripro/jobs', who));
@@ -310,7 +310,11 @@ describe('Open charity needs review regressions', () => {
       assert.equal(j.posterOrganization, undefined);
       assert.equal(j.jurisdiction, undefined);
       assert.equal(j.postalCode, undefined);
-      assert.equal(JSON.stringify(j).includes('Austin'), false);
+      // Brianne approved showing only the charity's fixed coarse area before acceptance.
+      assert.deepEqual(j.area, { kind: 'place', name: 'Austin', state: 'TX' });
+      const { area, ...privateRest } = j;
+      assert.equal(JSON.stringify(privateRest).includes('Austin'), false);
+      assert.equal(j.city, undefined);
       assert.equal(JSON.stringify(j).includes('River Relief Charity'), false);
     };
     (await views(null)).forEach(masked);
