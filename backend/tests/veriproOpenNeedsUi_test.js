@@ -590,28 +590,55 @@ describe('Charity portal runtime form', () => {
     assert.ok(c.$('#needsTable').innerHTML.includes('Updated winter coats.'));
   });
 
-  it('shows a funded-claim refusal and releases an unfunded claim from the charity list', async () => {
+  it('silently removes the release button when a claim became funded and releases an unfunded claim', async () => {
     const c = loadCharity();
     const id = randomUUID();
+    const other = randomUUID();
     const address = 'r' + '1'.repeat(33);
-    c.state.needs = [{
-      id, item: 'Water', quantity: 1, unitPriceXrp: '2', amountUsd: '5', description: 'Water',
+    const need = (needId, item) => ({
+      id: needId, item, quantity: 1, unitPriceXrp: '2', amountUsd: '5', description: item,
       status: 'open', vendor: { name: 'Claiming Pro', address }, claimed: true, claimedByPro: true,
       destinationTag: 2, listingExpiresAt: new Date(Date.now() + 86400000).toISOString(), cancelAfterDays: 30,
-    }];
+    });
+    c.state.needs = [need(id, 'Water'), need(other, 'Blankets')];
     await c.page.refreshAll();
     const release = () => c.actions.get('[data-release-claim]') || [];
-    assert.equal(release().length, 1);
+    assert.equal(release().length, 2);
+    c.$('#needsMsg').textContent = 'Previous message';
     c.state.releaseError = 'need_reserved';
+    c.state.needs[0] = { ...c.state.needs[0], funded: true };
     await release()[0].dispatch('click');
-    assert.equal(c.$('#needsMsg').textContent, 'need_reserved');
-    assert.equal(release().length, 1);
-    assert.equal(release()[0].disabled, false);
+    const message = c.$('#needsMsg').textContent;
+    assert.equal(message, '');
+    assert.equal(/need_reserved|Request failed/.test(c.$('#needsTable').innerHTML + message), false);
+    assert.deepEqual(release().map((b) => b.dataset['releaseClaim']), [other]);
+    assert.ok(c.$('#needsTable').innerHTML.includes('Claiming Pro'));
+
+    await c.page.refreshAll();
+    assert.deepEqual(release().map((b) => b.dataset['releaseClaim']), [other]);
+    c.state.needs[0] = { ...c.state.needs[0], status: 'expired' };
+    await c.page.refreshAll();
+    assert.deepEqual(release().map((b) => b.dataset['releaseClaim']), [other]);
 
     c.state.releaseError = null;
     await release()[0].dispatch('click');
-    assert.equal(c.state.calls.at(-1).path, '/v1/charity/needs/' + id + '/release-claim');
+    assert.equal(c.state.calls.at(-1).path, '/v1/charity/needs/' + other + '/release-claim');
     assert.equal(release().length, 0);
     assert.ok(c.$('#needsTable').innerHTML.includes('Awaiting verified pro'));
+
+    // Another need: the refusal itself hides the button even if the refreshed list is stale.
+    const third = randomUUID();
+    c.state.needs.push(need(third, 'Coats'));
+    await c.page.refreshAll();
+    c.state.releaseError = 'need_reserved';
+    await release()[0].dispatch('click');
+    assert.equal(release().length, 0);
+    assert.equal(c.$('#needsMsg').textContent, '');
+
+    c.state.needs.push(need(randomUUID(), 'Shoes'));
+    await c.page.refreshAll();
+    c.state.releaseError = 'some_unmapped_code';
+    await release()[0].dispatch('click');
+    assert.equal(c.$('#needsMsg').textContent, '');
   });
 });

@@ -36,7 +36,7 @@ function mount(initial: CharityNeed[] = []) {
   };
   let needs = initial;
   const calls: Array<{ action: string; id?: string; body?: Any }> = [];
-  const control = { releaseError: false };
+  const control = { releaseError: false, reserved: false };
   const api = {
     listCharityNeeds: async () => ({ needs }),
     getCharityProfile: async () => ({ charity: { organizationName: 'River Relief', canPublish: true } }),
@@ -54,6 +54,10 @@ function mount(initial: CharityNeed[] = []) {
     },
     releaseCharityClaim: async (id: string) => {
       calls.push({ action: 'release', id });
+      if (control.reserved) {
+        needs = needs.map((n) => n.id === id ? { ...n, funded: true } : n);
+        throw Object.assign(new Error('need_reserved'), { code: 'need_reserved' });
+      }
       if (control.releaseError) throw Object.assign(new Error('reserved'), { code: 'need_not_open' });
       needs = needs.map((n) => n.id === id ? { ...n, vendor: null, claimed: false, claimedByPro: false } : n);
       return { need: needs.find((n) => n.id === id) };
@@ -187,4 +191,28 @@ test('CharityNeeds renders release control only for professional claims and rest
   assert.deepEqual(s.calls.at(-1), { action: 'release', id: 'claimed-1' });
   assert.ok(s.text().includes('Awaiting verified pro'));
   assert.equal(s.button('Release claim'), undefined);
+});
+
+test('CharityNeeds hides release for funded needs and silently refreshes after need_reserved', async () => {
+  const base: CharityNeed = {
+    id: 'funded-1', status: 'open', item: 'Water', quantity: 1, unitPriceXrp: '2', totalXrp: '2',
+    amountUsd: '5', currency: 'XRP', vendor: { name: 'Claiming Pro', address: 'rAddress' },
+    claimed: true, claimedByPro: true, funded: true, description: 'Drinking water.',
+    listingExpiresAt: new Date(Date.now() + 86400000).toISOString(), cancelAfterDays: 30,
+  };
+  const s = mount([base, { ...base, id: 'racing-1', item: 'Blankets', funded: false }]);
+  await s.start();
+  assert.equal(s.named('Button').filter((b) => b.props.label === 'Release claim').length, 1);
+
+  s.control.reserved = true;
+  await s.press('Release claim');
+  assert.deepEqual(s.calls.at(-1), { action: 'release', id: 'racing-1' });
+  assert.equal(s.named('Button').filter((b) => b.props.label === 'Release claim').length, 0);
+  assert.equal(s.named('Note').length, 0);
+  assert.equal(s.text().includes('need_reserved'), false);
+  assert.ok(s.text().includes('Blankets'));
+
+  const fundedOnly = mount([base]);
+  await fundedOnly.start();
+  assert.equal(fundedOnly.button('Release claim'), undefined);
 });

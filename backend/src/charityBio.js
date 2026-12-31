@@ -133,4 +133,32 @@ function presentBio(value) {
   };
 }
 
-module.exports = { presentBio, BIO_FIELDS, MAX, CharityBioError, normalizeBio, placeOf, mapsUrl, publicBioView };
+const PROTECTED_CHARITY = 'Protected charity (details after accept)';
+
+function isProtectedCharity(value) {
+  const bio = presentBio(value);
+  return Boolean(bio && bio.areaOnly);
+}
+
+function protectedApplication(app) {
+  return Boolean(app && isProtectedCharity(app.public_bio || app.bio || null));
+}
+
+/** Public charity identity for donors and anonymous readers. Keep only the wallet needed for key verification. */
+function maskCharity(charity, bio) {
+  if (!isProtectedCharity(bio)) return charity;
+  const masked = { name: PROTECTED_CHARITY };
+  if (Object.prototype.hasOwnProperty.call(charity, 'walletAddress')) masked.walletAddress = charity.walletAddress;
+  return masked;
+}
+
+function publicNeedView(view, protectedCharity) {
+  if (!protectedCharity) return view;
+  const { charityId, ...rest } = view;
+  return rest;
+}
+
+module.exports = {
+  presentBio, BIO_FIELDS, MAX, CharityBioError, normalizeBio, placeOf, mapsUrl, publicBioView,
+  PROTECTED_CHARITY, isProtectedCharity, protectedApplication, maskCharity, publicNeedView,
+};

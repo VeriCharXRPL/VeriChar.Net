@@ -253,10 +253,12 @@ describe('Open charity needs review regressions', () => {
     conflict(await c.edit(n.id, swap), 'need_already_claimed');
 
     const funded = await c.create();
-    await c.deliveryStore.linkEscrow({ id: randomUUID(), needId: funded.id, owner: xrpl.Wallet.generate().classicAddress, sequence: 1, createdOnLedgerAt: c.nowMs });
-    conflict(await c.edit(funded.id, swap), 'need_reserved');
+    await c.claim(funded.id, c.pro2);
+    await c.deliveryStore.linkEscrow({ id: randomUUID(), needId: funded.id, destination: c.pro2.address, owner: xrpl.Wallet.generate().classicAddress, sequence: 1, createdOnLedgerAt: c.nowMs });
+    const otherVendor = { ...swap, vendorAddress: c.pro1.address };
+    conflict(await c.edit(funded.id, otherVendor), 'need_already_claimed');
     current = await c.portalStore.getNeed(funded.id);
-    assert.equal(current.vendorAddress, null);
+    assert.equal(current.vendorAddress, c.pro2.address);
   });
 
   it('an edit racing a claim preserves the claiming professional as payee', async () => {
@@ -361,7 +363,7 @@ describe('Open charity needs review regressions', () => {
     ok(native, 201);
     conflict(await c.accept(native.body.job.needId), 'claim_limit_reached');
 
-    await c.deliveryStore.linkEscrow({ id: randomUUID(), needId: ids[0], owner: xrpl.Wallet.generate().classicAddress, sequence: 7, createdOnLedgerAt: c.nowMs });
+    await c.deliveryStore.linkEscrow({ id: randomUUID(), needId: ids[0], destination: (await c.portalStore.getNeed(ids[0])).vendorAddress, owner: xrpl.Wallet.generate().classicAddress, sequence: 7, createdOnLedgerAt: c.nowMs });
     ok(await c.accept(extra.id));
     const another = await c.create();
     conflict(await c.accept(another.id), 'claim_limit_reached');
@@ -427,7 +429,7 @@ describe('Open charity needs review regressions', () => {
 
     const funded = await c.create();
     ok(await c.accept(funded.id));
-    await c.deliveryStore.linkEscrow({ id: randomUUID(), needId: funded.id, owner: xrpl.Wallet.generate().classicAddress, sequence: 9, createdOnLedgerAt: c.nowMs });
+    await c.deliveryStore.linkEscrow({ id: randomUUID(), needId: funded.id, destination: c.pro1.address, owner: xrpl.Wallet.generate().classicAddress, sequence: 9, createdOnLedgerAt: c.nowMs });
     conflict(await c.call('POST', '/v1/veripro/jobs/' + funded.id + '/release-claim', c.pro1, {}), 'need_reserved');
     assert.equal((await c.portalStore.getNeed(funded.id)).vendorAddress, c.pro1.address);
   });
@@ -499,3 +501,190 @@ function conflictless429(r) {
   ok(r, 429);
   assert.equal(r.body.error, 'rate_limited');
 }
+
+describe('Area-only charity masking in public and donor views', () => {
+  const LABEL = 'Protected charity (details after accept)';
+
+  async function protectedFixture() {
+    const c = await fixture();
+    await c.applicationStore.setPublicBio(c.charity.appId, {
+      about: 'River Relief Charity shelter', website: 'https://river-relief.example',
+      street: '', postalCode: '', city: 'Austin', region: 'TX', country: 'US', areaOnly: true,
+    });
+    c.need = await c.create();
+    c.noLeak = (value, where) => {
+      const text = JSON.stringify(value);
+      for (const secret of [c.charity.appId, 'River Relief Charity', 'river-relief.example']) {
+        assert.equal(text.includes(secret), false, where + ' exposed ' + secret + ': ' + text);
+      }
+    };
+    return c;
+  }
+
+  it('masks an area-only charity on public and donor feeds before and after a pro claims', async () => {
+    const c = await protectedFixture();
+    const normalWallet = xrpl.Wallet.generate();
+    const normal = await createVerifiedCharity({
+      applicationStore: c.applicationStore, portalStore: c.portalStore, charityWallet: normalWallet,
+      name: 'Visible Charity', ein: '98-7654321', nowMs: c.nowMs,
+    });
+    const normalNeed = await c.portalStore.createNeed({
+      ...validateNeedInput(c.body(), { nowMs: c.nowMs, charityAddress: normal.address }),
+      id: randomUUID(), applicationId: normal.appId,
+    }, { account: normal.address, method: 'wallet' }, { nowMs: c.nowMs });
+
+    for (const claimed of [false, true]) {
+      if (claimed) ok(await c.accept(c.need.id));
+      for (const feed of ['/v1/public/needs', '/v1/donor/needs', '/v1/public/needs?charity=' + c.charity.appId]) {
+        const body = ok(await c.call('GET', feed)).body;
+        const row = body.needs.find((n) => n.id === c.need.id);
+        assert.ok(row, feed);
+        c.noLeak(row, feed);
+        assert.equal(Object.hasOwn(row, 'charityId'), false, feed);
+        assert.deepEqual(row.charity, { name: LABEL, walletAddress: c.charity.address }, feed);
+        assert.equal(row.claimed, claimed);
+        if (!feed.includes('?')) {
+          const visible = body.needs.find((n) => n.id === normalNeed.id);
+          assert.equal(visible.charity.id, normal.appId);
+          assert.equal(visible.charity.name, 'Visible Charity');
+          if (feed === '/v1/public/needs') {
+            assert.equal(visible.charityId, normal.appId);
+            assert.equal(visible.charity.account, normal.address);
+          }
+        }
+      }
+    }
+    const own = ok(await c.call('GET', '/v1/charity/needs', c.charity)).body;
+    assert.equal(own.needs.find((n) => n.id === c.need.id).charityId, c.charity.appId);
+  });
+
+  it('masks the same charity in need details, the directory, its public page, and donor history', async () => {
+    const c = await protectedFixture();
+    const detail = ok(await c.call('GET', '/v1/deliveries/needs/' + c.need.id)).body;
+    c.noLeak(detail, 'detail');
+    assert.equal(Object.hasOwn(detail.need, 'charityId'), false);
+    assert.deepEqual(detail.charity, { name: LABEL });
+
+    const directory = ok(await c.call('GET', '/v1/public/charities')).body;
+    c.noLeak(directory, 'directory');
+    assert.equal(directory.charities[0].account, undefined);
+
+    const bio = ok(await c.call('GET', '/v1/public/charities/' + c.charity.appId)).body.charity;
+    assert.equal(bio.name, LABEL);
+    assert.equal(Object.hasOwn(bio, 'id'), false);
+    assert.equal(bio.about, '');
+    assert.equal(bio.website, '');
+
+    ok(await c.accept(c.need.id));
+    const jobs = ok(await c.call('GET', '/v1/veripro/jobs')).body;
+    c.noLeak(jobs, 'VeriPro search');
+    const beforeFunding = ok(await c.call('GET', '/v1/charity/needs', c.charity)).body;
+    assert.equal(beforeFunding.needs.find((n) => n.id === c.need.id).funded, false);
+    const donor = xrpl.Wallet.generate().classicAddress;
+    await c.deliveryStore.linkEscrow({
+      id: randomUUID(), needId: c.need.id, owner: donor, sequence: 1, destination: c.pro1.address,
+      destinationTag: c.need.destinationTag, amountDrops: c.need.totalDrops,
+      condition: 'A0258020' + '55'.repeat(32) + '810120',
+      cancelAfter: toXrplTime(c.nowMs) + 86400 * 2, createTxHash: 'E'.repeat(64), createdOnLedgerAt: c.nowMs,
+    }, c.nowMs);
+    const afterFunding = ok(await c.call('GET', '/v1/charity/needs', c.charity)).body;
+    assert.equal(afterFunding.needs.find((n) => n.id === c.need.id).funded, true);
+    const history = ok(await c.call('GET', '/v1/donor/gifts?account=' + donor)).body;
+    assert.equal(history.gifts.length, 1);
+    c.noLeak(history, 'donor history');
+    assert.deepEqual(history.gifts[0].need.charity, { name: LABEL });
+
+    const records = await require('../src/branchRecords').donorGiftRecords({
+      portalStore: c.portalStore, deliveryStore: c.deliveryStore,
+      resolveCharity: (id) => c.applicationStore.getForReview(id), account: donor, query: {},
+    });
+    c.noLeak(records, 'donor records');
+    assert.equal(JSON.stringify(records).includes(LABEL), true);
+
+  });
+
+  it('renders the masked donor feed on the web page and starts a gift after a pro claims', async () => {
+    const c = await protectedFixture();
+    const html = fs.readFileSync(path.join(ROOT, 'web/donate.html'), 'utf8');
+    const section = (start, end) => {
+      const a = html.indexOf(start);
+      const b = html.indexOf(end, a + start.length);
+      assert.ok(a >= 0 && b > a, start);
+      return html.slice(a, b);
+    };
+    const line = (start) => {
+      const found = html.split('\n').find((l) => l.startsWith(start));
+      assert.ok(found, start);
+      return found;
+    };
+    const elements = new Map();
+    const listeners = new Map();
+    const $ = (selector) => {
+      if (!elements.has(selector)) elements.set(selector, {
+        innerHTML: '', textContent: '', value: '', hidden: false, disabled: false,
+        focus() {}, setAttribute() {},
+        addEventListener(type, fn) { listeners.set(selector + ':' + type, fn); },
+      });
+      return elements.get(selector);
+    };
+    const messages = [];
+    let prepared = null;
+    const sandbox = {
+      $, console, Set, Date, URLSearchParams, encodeURIComponent,
+      window: { VeriCharReleaseKit: releaseKit },
+      document: { title: '', querySelector: (selector) => $(selector) }, location: { origin: c.baseUrl },
+      showMsg(el, kind, text) { if (text) messages.push({ kind, text }); },
+      explorerName: () => 'Testnet',
+      applyNetwork() {}, setMethod(m) { vm.runInContext(m === 'manual' ? 'method = "manual"' : 'method = "xaman"', sandbox); }, selectTab() {}, donationQr() { return ''; }, toast() {},
+      donorSignedIn: () => true, donorHasPasskey: () => true, donorLinked: () => false,
+      errorText: (body) => JSON.stringify(body),
+      async api(p, opts = {}) {
+        const r = await req(c.baseUrl, opts.method || 'GET', p, { body: opts.body });
+        if (opts.method === 'POST') prepared = r;
+        return { ok: r.status >= 200 && r.status < 300, status: r.status, body: r.body };
+      },
+    };
+    vm.createContext(sandbox);
+    const fmt = ['  const CLASSIC_RE =', '  const esc =', '  const fmtDate =', '  const short =', '  const xrpFmt =', '  const usdLabel ='].map(line).join('\n');
+    vm.runInContext([
+      fmt,
+      section('  const amtHtml =', '  // A gift shows'),
+      'const ERRORS = {};',
+      section('  let needs = [];', '  function setMethod(m) {'),
+      section('  function openGive(id)', "  $('#backToNeeds').addEventListener"),
+      section("  $('#prepare').addEventListener('click'", '    // Check what came back before showing it') + '});',
+      section('  function qrSvg(text)', "  $('#bioBack').addEventListener"),
+      'var network = "testnet";',
+      'globalThis.page = { loadNeeds, openGive, openBio };',
+    ].join('\n'), sandbox);
+
+    await sandbox.page.loadNeeds();
+    assert.ok($('#needList').innerHTML.includes(LABEL));
+    assert.equal($('#needList').innerHTML.includes('About this charity'), false);
+
+    ok(await c.accept(c.need.id));
+    const registered = await registerPqKey(c.baseUrl, c.need.id, 'charity', c.charityWallet);
+    ok(registered.res, registered.res.status === 200 ? 200 : 201);
+    const vendor = await registerPqKey(c.baseUrl, c.need.id, 'vendor', c.wallets[0]);
+    ok(vendor.res, vendor.res.status === 200 ? 200 : 201);
+
+    await sandbox.page.loadNeeds();
+    const card = $('#needList').innerHTML;
+    c.noLeak(card, 'web donor card');
+    assert.ok(card.includes(LABEL));
+    assert.ok(card.includes('data-give="' + c.need.id + '"'));
+
+    await sandbox.page.openBio(c.charity.appId);
+    assert.equal($('#bioName').textContent, LABEL);
+    assert.ok($('#bioNeeds').innerHTML.includes('data-give="' + c.need.id + '"'));
+
+    sandbox.page.openGive(c.need.id);
+    assert.ok($('#giveNeed').innerHTML.includes(LABEL));
+    $('#acct').value = xrpl.Wallet.generate().classicAddress;
+    await listeners.get('#prepare:click')();
+    assert.equal(messages.some((m) => m.kind === 'err'), false, JSON.stringify(messages));
+    assert.ok(prepared, JSON.stringify(messages));
+    assert.equal(prepared.status, 201, JSON.stringify(prepared.body));
+    assert.equal(prepared.body.unsignedTx.Destination, c.pro1.address);
+  });
+});

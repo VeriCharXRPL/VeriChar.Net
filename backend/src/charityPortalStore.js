@@ -252,6 +252,10 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       events.push({ needId: id, action: 'claim_released', actor: account, method, at });
       return clone(n);
     },
+    currentPayee(id) {
+      const n = needs.get(id);
+      return n ? n.vendorAddress || null : null;
+    },
     claimDestinationConflict(id, destination) {
       const n = needs.get(id);
       if (!n) return null;
@@ -264,7 +268,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       return [...needs.values()]
         .filter((n) => n.applicationId === applicationId)
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-        .map(clone);
+        .map((n) => ({ ...clone(n), hasFunding: memoryFunding(n.id) }));
     },
     async listAllNeedsForCharity(applicationId) {
       return this.listNeedsForCharity(applicationId);
@@ -524,10 +528,11 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
     },
     async listNeedsForCharity(applicationId) {
       const { rows } = await getPool().query(
-        `SELECT ${NEED_COLUMNS} FROM charity_needs WHERE application_id = $1 ORDER BY created_at DESC LIMIT 200`,
+        `SELECT ${NEED_COLUMNS}, ${FUNDED_SQL('charity_needs')} AS has_funding
+         FROM charity_needs WHERE application_id = $1 ORDER BY created_at DESC LIMIT 200`,
         [applicationId]
       );
-      return rows.map(needFromRow);
+      return rows.map((row) => ({ ...needFromRow(row), hasFunding: row.has_funding === true }));
     },
     /** Every need of this charity, without the 200-row listing cap. */
     async listAllNeedsForCharity(applicationId) {

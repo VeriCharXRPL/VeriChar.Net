@@ -13,6 +13,7 @@ export interface CharityNeed {
   vendor: { name: string; address: string; destinationTag?: number } | null;
   claimed?: boolean;
   claimedByPro?: boolean;
+  funded?: boolean;
   description: string;
   listingExpiresAt: string;
   cancelAfterDays: number;

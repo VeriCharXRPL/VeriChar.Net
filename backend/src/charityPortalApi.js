@@ -32,7 +32,7 @@
 const { NETWORK } = require('./config');
 const { isTestnetSandboxEin, TESTNET_SANDBOX_NOTE } = require('./testnetSandboxEin');
 const { xamanReturnUrl } = require('./mobileReturn');
-const { CharityBioError, normalizeBio, publicBioView } = require('./charityBio');
+const { CharityBioError, normalizeBio, publicBioView, isProtectedCharity, maskCharity, publicNeedView } = require('./charityBio');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const {
   CharityPortalError,
@@ -874,7 +874,7 @@ function createCharityPortalRoutes({
           network: NETWORK,
           needs: rows.map((row) => {
             const { bio, ...charity } = row.charity;
-            return { ...presentNeed(row, { nowMs }), charity };
+            return { ...publicNeedView(presentNeed(row, { nowMs }), isProtectedCharity(bio)), charity: maskCharity(charity, bio) };
           }),
           labels: LABELS,
         });
@@ -987,7 +987,7 @@ function createCharityPortalRoutes({
           const rows = await portalStore.listNeedsForCharity(ctx.application.id);
           sendJson(response, 200, {
             network: NETWORK,
-            needs: rows.map((row) => presentNeed(row, { nowMs: ctx.nowMs })),
+            needs: rows.map((row) => ({ ...presentNeed(row, { nowMs: ctx.nowMs }), funded: row.hasFunding === true })),
             publicDirectory: ctx.application.public_listing === true,
             labels: LABELS,
           });

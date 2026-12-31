@@ -867,7 +867,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    </div>
    <div class="card">
    <div class="rowh">
-    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item. Drafts are private until you publish them. Gifts pay the vendor directly.</p></div>
+    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item. Drafts are private until you publish them. Gifts lock in escrow in seconds and go straight to the pro who fulfills the need. 0% platform fee.</p></div>
     <div class="btns"><button class="btn gold" type="button" id="newNeed">New need</button></div>
    </div>
    <div id="deviceKeyMsg" aria-live="polite"></div>
@@ -1839,7 +1839,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
           + `<button class="btn sm danger" type="button" data-withdraw="${id}">Discard</button></div>`;
       }
       if (n.status === 'open' || (n.status === 'expired' && n.claimedByPro)) {
-        const release = wallet && n.claimedByPro ? `<button class="btn sm" type="button" data-release-claim="${id}">Release claim</button>` : '';
+        const release = wallet && n.claimedByPro && !n.funded ? `<button class="btn sm" type="button" data-release-claim="${id}">Release claim</button>` : '';
         if (n.status === 'expired') return `<div class="btns">${release}</div>`;
         return `<div class="btns">${wallet ? `<button class="btn sm" type="button" data-edit="${id}">Edit</button>` : ''}`
           + release + `<button class="btn sm danger" type="button" data-withdraw="${id}">Withdraw</button></div>`;
@@ -1876,8 +1876,19 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     try {
       const r = await api('/v1/charity/needs/' + encodeURIComponent(button.dataset.releaseClaim) + '/release-claim', { method: 'POST', auth: true });
       if (!r.ok) {
+        showMsg($('#needsMsg'), '', '');
+        const code = r.body && r.body.error;
+        const reserved = r.status === 409 && code === 'need_reserved';
         await refreshAll();
-        showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
+        if (reserved) {
+          needs = needs.map((n) => n.id === button.dataset.releaseClaim ? { ...n, funded: true } : n);
+          renderNeeds();
+          showMsg($('#needsMsg'), '', '');
+        } else if (code && Object.prototype.hasOwnProperty.call(ERRORS, code) && code !== 'invalid_field') {
+          showMsg($('#needsMsg'), 'err', ERRORS[code]);
+        } else if (r.status === 0 || r.status >= 500 || r.status === 408 || r.status === 429) {
+          showMsg($('#needsMsg'), 'err', 'Could not reach the VeriChar API.');
+        }
         return;
       }
       await refreshAll();

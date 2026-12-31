@@ -75,7 +75,8 @@ function createFakeApplicationStore() {
     },
     async listPublicCharities() {
       return [...rows.values()].filter((r) => r.kind === 'charity' && r.status === 'verified' && r.public_listing && !r.flagged_at)
-        .map((r) => ({ id: r.id, name: r.public_name, summary: r.public_summary, account: r.xrpl_account }));
+        .map((r) => ({ id: r.id, name: r.public_name, summary: r.public_summary, account: r.xrpl_account,
+           ...((r.public_bio || r.bio) ? { bio: r.public_bio || r.bio } : {}) }));
     },
     async getPublicCharity(id) {
       const r = rows.get(id);

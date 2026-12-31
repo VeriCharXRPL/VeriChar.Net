@@ -53,6 +53,7 @@ const { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } = req
 const xrpl = require('xrpl');
 const records = require('./branchRecords');
 const { presentNeed } = require('./charityPortal');
+const { maskCharity, protectedApplication, PROTECTED_CHARITY } = require('./charityBio');
 const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
 const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE, buildReleaseKitBackup, backupFilenameForCondition } = require('./releaseKit');
@@ -253,7 +254,7 @@ function createDonorRoutes({
         const walletAddress = row.charity.walletAddress || null;
         return {
           // charity.walletAddress: the donor's browser pins the charity key's signer to it (H2).
-          ...donorNeedView(row, { id: row.charity.id, name: row.charity.name, walletAddress }, nowMs),
+          ...donorNeedView(row, maskCharity({ id: row.charity.id, name: row.charity.name, walletAddress }, row.charity.bio), nowMs),
           funded: funded.has(row.id),
           releaseKeys: { vendor: publicKeyView(k && k.vendor), charity: publicKeyView(k && k.charity) },
           postQuantum: keysPostQuantum(k),
@@ -677,7 +678,9 @@ function createDonorRoutes({
       for (const g of byNeed.get(need.id) || []) {
         if (g.escrow.owner !== account) continue;
         out.push({
-          need: donorNeedView(need, { id: need.applicationId, name: (charity && charity.public_name) || '' }, nowMs),
+          need: donorNeedView(need, protectedApplication(charity)
+              ? { name: PROTECTED_CHARITY }
+              : { id: need.applicationId, name: (charity && charity.public_name) || '' }, nowMs),
           escrow: g.view.escrow,
           proofStatus: g.proof ? g.proof.status : null,
           shippingTier: g.view.shippingTier,

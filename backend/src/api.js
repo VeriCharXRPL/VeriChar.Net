@@ -69,7 +69,7 @@ const {
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
-const { publicBioView } = require('./charityBio');
+const { publicBioView, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
 const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
 const { createDonorRoutes } = require('./donorApi');
@@ -808,7 +808,12 @@ function createApiServer({
 
     if (request.method === 'GET' && url.pathname === '/v1/public/charities') {
       try {
-        const charities = await applicationStore.listPublicCharities();
+        const rows = await applicationStore.listPublicCharities();
+        const charities = rows.map((row) => {
+          if (!Object.prototype.hasOwnProperty.call(row, 'bio')) return row;
+          const { bio, ...charity } = row;
+          return isProtectedCharity(bio) ? { name: PROTECTED_CHARITY, summary: '' } : charity;
+        });
         return sendJson(response, 200, { charities });
       } catch {
         console.error('Public charity directory request failed.');
@@ -825,7 +830,12 @@ function createApiServer({
         const row = typeof applicationStore.getPublicCharity === 'function'
           ? await applicationStore.getPublicCharity(bioMatch[1].toLowerCase()) : null;
         if (!row) return sendJson(response, 404, { error: 'charity_not_found' });
-        return sendJson(response, 200, { network: NETWORK, charity: publicBioView(row) });
+        const charity = publicBioView(row);
+        if (isProtectedCharity(row.bio)) {
+          delete charity.id;
+          Object.assign(charity, { name: PROTECTED_CHARITY, summary: '', about: '', website: '' });
+        }
+        return sendJson(response, 200, { network: NETWORK, charity });
       } catch {
         console.error('Public charity bio request failed.');
         return sendJson(response, 503, { error: 'application_service_unavailable' });

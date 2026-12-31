@@ -902,7 +902,14 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       ${svg ? `<figure style="margin:16px 0 0"><div class="qrbox">${svg}</div><figcaption class="note">Scan to open this page. Print it or share it.</figcaption></figure>` : ''}`;
     $('#bioCopy').addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(pageUrl).then(() => toast('Link copied'), () => toast('Copy failed: ' + pageUrl)); });
     if (!needs.length) await loadNeeds();
-    const mineNeeds = needs.filter((n) => n.charity && n.charity.id === c.id);
+    let mineNeeds = needs.filter((n) => n.charity && n.charity.id === id);
+    if (loc && loc.areaOnly) {
+      const scoped = await api('/v1/public/needs?charity=' + encodeURIComponent(id));
+      const scopedIds = new Set(scoped.ok && Array.isArray(scoped.body.needs) ? scoped.body.needs.map((n) => n.id) : []);
+      mineNeeds = needs.filter((n) => scopedIds.has(n.id));
+    } else if (c.id) {
+      mineNeeds = needs.filter((n) => n.charity && n.charity.id === c.id);
+    }
     $('#bioNeeds').innerHTML = mineNeeds.length ? mineNeeds.map(needCard).join('') : '<div class="empty"><b>No open needs right now</b>Please check back soon.</div>';
     $('#bioName').focus();
     return undefined;

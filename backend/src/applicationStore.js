@@ -199,7 +199,7 @@ function createApplicationStore({ pool } = {}) {
 
     async listPublicCharities() {
       const { rows } = await getPool().query(
-        `SELECT id, public_name AS name, public_summary AS summary, xrpl_account AS account
+        `SELECT id, public_name AS name, public_summary AS summary, xrpl_account AS account, public_bio AS bio
          FROM applications
          WHERE kind = 'charity' AND status = 'verified' AND public_listing = TRUE
            AND flagged_at IS NULL
