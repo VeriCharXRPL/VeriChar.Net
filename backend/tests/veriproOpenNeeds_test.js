@@ -134,7 +134,7 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
   });
 
   async function boot({ controlledAddresses = new Set() } = {}) {
-    const nowMs = Date.now();
+    const nowMs = Math.floor(Date.now() / 1000) * 1000;
     const applicationStore = createFakeApplicationStore();
     const reviewStore = createMemoryReviewStore();
     const resolveCharity = (id) => applicationStore.getForReview(id);
@@ -589,13 +589,14 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
 });
 
 // Postgres atomic claim test (runs whenever DATABASE_URL is set, e.g., PG serial suite)
-if (process.env.DATABASE_URL) {
+const PG_TEST_URL = process.env.CHARITY_PORTAL_TEST_DATABASE_URL || process.env.DATABASE_URL;
+if (PG_TEST_URL) {
   describe('Postgres atomic claimNeed (039_open_charity_needs.sql)', () => {
     it('allows nullable vendor on createNeed and enforces atomic first-come-first-served claimNeed', async () => {
       const { Pool } = require('pg');
       const { runMigrations } = require('../src/migrate');
-      await runMigrations({ connectionString: process.env.DATABASE_URL });
-      const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+      await runMigrations({ connectionString: PG_TEST_URL });
+      const pool = new Pool({ connectionString: PG_TEST_URL });
       const portalStore = createPgCharityPortalStore({ pool });
       try {
         const appId = randomUUID();
