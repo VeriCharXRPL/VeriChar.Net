@@ -222,14 +222,16 @@ export function loadPendingContactReverification(): Promise<PendingContactReveri
   });
 }
 
-/** At startup, remove expired records. After a session is saved, also remove records for any other session. */
-export function prunePendingContactReverification(session?: { token: string }): Promise<void> {
+/** Remove expired records and records that do not belong to the durably saved session. Null means no session. */
+export function prunePendingContactReverification(session?: { token: string } | null): Promise<void> {
   return serializeContact(async () => {
     const rec = await readContact();
     if (!rec) return;
     const now = Date.now();
     let drop = now - rec.at >= CONTACT_REVERIFY_MS || rec.at > now;
-    if (!drop && session) {
+    if (!drop && session === null) {
+      drop = true;
+    } else if (!drop && session) {
       try { drop = rec.previousHash !== await hashSession(session.token); }
       catch { drop = true; }
     }

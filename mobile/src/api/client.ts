@@ -270,10 +270,7 @@ export function createApiClient(opts: ClientOptions) {
             v.result = r;
             v.deliver = recover && v.path === WALLET_FINISH;
             v.at = Date.now();
-            // Recovery waits for this tracked finish; the result stays in memory if the caller has not saved it.
-            if (!recover && v.path === CONTACT_FINISH && v.body.challengeId) {
-              await opts.pendingContactReverification?.clear(v.body.challengeId).catch(() => undefined);
-            }
+            // The saved contact record remains until sessions.set has durably saved the replacement.
           }
         } else if (!recover) {
           verifications.delete(key);

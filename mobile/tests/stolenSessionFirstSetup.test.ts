@@ -31,7 +31,7 @@ const compile = (file: string) => ts.transpileModule(readFileSync(root + file, '
 }).outputText;
 
 async function mount(screen: 'signin' | 'settings', opts: {
-  stale?: boolean; passcode?: boolean; wallet?: boolean; passcodeError?: Record<string, unknown>; cancelWalletOnce?: boolean; deferWalletOnce?: boolean; persistent?: boolean;
+  stale?: boolean; passcode?: boolean; wallet?: boolean; passcodeError?: Record<string, unknown>; cancelWalletOnce?: boolean; deferWalletOnce?: boolean; persistent?: boolean; killBeforeSave?: boolean;
 } = {}) {
   const id = 'account-' + (++sequence);
   const state = {
@@ -134,6 +134,7 @@ async function mount(screen: 'signin' | 'settings', opts: {
     ...realSessions,
     set: async (kind: 'account' | 'portal', value: Any) => {
       savedWhenSessionSet.push(disk.get('vc.contactReverify') ?? null);
+      if (opts.killBeforeSave) await new Promise<void>(() => {});
       await realSessions.set(kind, value);
       if (kind === 'account') state.token = value.token;
     },
@@ -315,7 +316,35 @@ async function mount(screen: 'signin' | 'settings', opts: {
     for (const handler of [...recoveryHandlers].reverse()) if (await handler(event)) break;
     await settle();
   };
-  return { state, sent, signed, click, fill, setPasscode, remount, verify, recoverWallet, disk, savedAtResponse, savedWhenSessionSet, text: () => text() };
+  const restart = async () => {
+    storageModules.clear();
+    const store = loadStorage('src/storage/sessionStore.ts');
+    const restarted = loadStorage('src/state/sessions.ts').sessions;
+    await restarted.restore();
+    const recovered = createApiClient({
+      config: loadRuntimeConfig(GOOD_ENV),
+      fetchImpl: async (url, init) => {
+        const path = new URL(url).pathname;
+        if (path === '/v1/account/session/refresh') {
+          return restarted.account()?.token === TOKEN ? reply(401, { error: 'account_session_required' }) : reply(200, security());
+        }
+        return fetchImpl(url, init);
+      },
+      getAccountToken: () => restarted.account()?.token ?? null,
+      getAccountGeneration: restarted.accountGeneration,
+      onAccountTokenRotated: (value) => restarted.set('account', { token: value.token, expiresAt: value.expiresAt! }),
+      getPendingWalletReverifications: async () => [],
+      pendingContactReverification: {
+        save: store.savePendingContactReverification,
+        load: store.loadPendingContactReverification,
+        clear: store.clearPendingContactReverification,
+      },
+      getPortalToken: () => null,
+      getRole: () => state.role as 'charity' | 'donor',
+    });
+    return { sessions: restarted, api: recovered };
+  };
+  return { state, sent, signed, click, fill, setPasscode, remount, verify, recoverWallet, disk, savedAtResponse, savedWhenSessionSet, restart, text: () => text() };
 }
 
 test('a new mobile sign-in sets the first passcode and starts 2-step without another code', async () => {
@@ -470,7 +499,27 @@ for (const screen of ['signin', 'settings'] as const) {
     await m.verify();
     assert.ok(m.savedAtResponse[1], 'the successful request also saved a recovery record');
     assert.equal(m.state.token, 'vcas_' + 'c'.repeat(64));
-    assert.deepEqual(m.savedWhenSessionSet, [null], 'the client cleared the record before the screen saved the session');
+    assert.deepEqual(m.savedWhenSessionSet, [m.savedAtResponse[1]], 'the record remains until the screen saves the session');
+    assert.equal(JSON.parse(m.disk.get('vc.session')!).token, m.state.token);
+    assert.equal(m.disk.has('vc.contactReverify'), false);
+  });
+
+  test('mobile ' + screen + ' recovers silently after the app stops between a successful finish and saving the session', async () => {
+    const m = await mount(screen, { persistent: true, passcode: screen === 'settings', killBeforeSave: true });
+    if (screen === 'settings') {
+      await m.click('Set up or manage 2-step verification');
+      await m.click('Set up an authenticator app');
+    }
+    assert.match(m.text(), /Enter your code/);
+    await m.verify();
+    assert.equal(m.savedWhenSessionSet.length, 1, 'the finish succeeded and the app stopped before saving');
+    assert.equal(JSON.parse(m.disk.get('vc.session')!).token, TOKEN);
+
+    const restarted = await m.restart();
+    const unlocked = await restarted.api.refreshSession();
+    assert.equal(unlocked.signedIn, true);
+    assert.equal(restarted.sessions.account()?.token, 'vcas_' + 'c'.repeat(64));
+    assert.equal(JSON.parse(m.disk.get('vc.session')!).token, 'vcas_' + 'c'.repeat(64));
     assert.equal(m.disk.has('vc.contactReverify'), false);
   });
 }

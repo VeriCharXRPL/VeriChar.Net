@@ -128,13 +128,16 @@ test('a contact re-verification whose result was adopted in the same run leaves 
   assert.equal(state.token, NEW);
   assert.equal(disk.saved, null);
 });
-test('a successful contact re-verification clears its saved record before returning', async () => {
+test('a successful contact re-verification keeps its saved record until the new session is saved', async () => {
   const { disk, state, api } = setup();
   let savedDuringFinish: Saved | null = null;
   state.beforeReply = async () => { savedDuringFinish = disk.saved ? { ...disk.saved } : null; };
   const result = await api.contactReverifyFinish(ID, '123456');
   assert.equal((savedDuringFinish as Saved | null)?.challengeId, ID);
   assert.equal(result.token, NEW);
+  assert.deepEqual(disk.saved, savedDuringFinish);
+  assert.equal((await api.refreshSession()).signedIn, true);
+  assert.equal(state.token, NEW);
   assert.equal(disk.saved, null);
 });
 
@@ -151,13 +154,13 @@ test('a successful contact re-verification keeps a newer challenge saved while i
   assert.ok(state.sent.some((s) => s.path === '/v1/account/contact/reverify/finish' && s.code === '654321'));
 });
 
-test('a refresh during successful contact re-verification waits for cleanup and adopts the result', async () => {
+test('a refresh during a successful contact re-verification waits for the finish and adopts the result', async () => {
   const { disk, state, api } = setup();
   let release!: () => void;
   let entered!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
   const started = new Promise<void>((resolve) => { entered = resolve; });
-  state.beforeClear = async () => { entered(); await held; };
+  state.beforeReply = async () => { entered(); await held; };
   let finished = false;
   const finish = api.contactReverifyFinish(ID, '123456').then((r) => { finished = true; return r; });
   await Promise.race([started, finish]);
@@ -165,9 +168,9 @@ test('a refresh during successful contact re-verification waits for cleanup and 
   await new Promise((resolve) => setTimeout(resolve, 20));
   try {
     assert.equal(finished, false);
-    assert.equal(state.sent.length, 1, 'refresh waits for the pending cleanup');
+    assert.equal(state.sent.length, 1, 'refresh waits for the pending finish');
   } finally {
-    state.beforeClear = null;
+    state.beforeReply = null;
     release();
   }
   assert.equal((await finish).token, NEW);

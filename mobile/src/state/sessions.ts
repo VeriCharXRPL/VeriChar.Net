@@ -23,6 +23,14 @@ function serializeAccount<T>(fn: () => Promise<T>): Promise<T> {
 const remove = (kind: 'portal' | 'account'): Promise<void> =>
   kind === 'account' ? serializeAccount(() => deleteItem(KEY.account)) : deleteItem(KEY[kind]);
 
+async function cleanupContactAfterSave(cleanup: () => Promise<void>): Promise<void> {
+  try { await cleanup(); }
+  catch {
+    // The next startup also removes records for replaced sessions.
+    await cleanup().catch(() => undefined);
+  }
+}
+
 export const sessions = {
   portal: () => live(mem.portal),
   account: () => live(mem.account),
@@ -36,8 +44,13 @@ export const sessions = {
     const value = JSON.stringify(s);
     if (kind === 'account') {
       await serializeAccount(async () => {
-        await saveItem(KEY.account, value);
-        await prunePendingContactReverification({ token: s.token }).catch(() => undefined);
+        try {
+          await saveItem(KEY.account, value);
+        } catch {
+          // Retry a transient storage failure before returning or deleting the recovery record.
+          await saveItem(KEY.account, value);
+        }
+        await cleanupContactAfterSave(() => prunePendingContactReverification({ token: s.token }));
       });
     } else await saveItem(KEY[kind], value);
   },
@@ -48,14 +61,19 @@ export const sessions = {
     if (Date.parse(expiresAt) <= Date.parse(cur.expiresAt)) return;
     const next = { ...cur, expiresAt };
     mem.account = next;
-    await serializeAccount(() => saveItem(KEY.account, JSON.stringify(next)));
+    await serializeAccount(async () => {
+      await saveItem(KEY.account, JSON.stringify(next));
+      await cleanupContactAfterSave(() => prunePendingContactReverification({ token: next.token }));
+    });
   },
   async restore() {
     for (const kind of ['portal', 'account'] as const) {
+      let readOk = false;
       const restoreOne = async () => {
         let v: string | null;
         try {
           v = await loadItem(KEY[kind]);
+          readOk = true;
         } catch { mem[kind] = null; return; }
         let s: Session | null = null;
         try {
@@ -72,8 +90,15 @@ export const sessions = {
       };
       if (kind === 'account') {
         await serializeAccount(async () => {
-          try { await restoreOne(); }
-          finally { await prunePendingContactReverification().catch(() => undefined); }
+          try {
+            await restoreOne();
+          } finally {
+            // If the saved session could not be read, keep a current recovery record for the next start.
+            const current = mem.account;
+            await cleanupContactAfterSave(() => !readOk
+              ? prunePendingContactReverification()
+              : prunePendingContactReverification(current ? { token: current.token } : null));
+          }
         });
       } else await restoreOne();
     }
