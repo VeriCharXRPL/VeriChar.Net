@@ -1062,6 +1062,130 @@ function suite(name, makeStore) {
       });
     }
 
+    it('a failed first-passcode write keeps the short session, and a successful one extends it', async () => {
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      const device = deviceKey();
+      const s = await contactSignIn('donor', 'email', 'deferred.lifetime.' + clock + '@example.org', device);
+      const body = await passcodeBody();
+      clock += 5 * MIN;
+      const original = await store.getSession(hash(s.token));
+      assert.equal(original.remembered, false);
+      assert.equal(original.absoluteExpiresAt, null);
+
+      const familySession = async () => {
+        const previous = await store.getSession(hash(resolveToken(s.token)));
+        return previous && previous.replacedByHash ? store.getSession(previous.replacedByHash) : null;
+      };
+      const originalUpdate = store.updateAccount;
+      let duringWrite = null;
+      let fail = true;
+      store.updateAccount = async function (id, patch, ...rest) {
+        if (id === s.account.id && patch && patch.passcodeVerifier) {
+          duringWrite = await familySession();
+          if (fail) throw new Error('injected passcode write failure');
+        }
+        return originalUpdate.call(this, id, patch, ...rest);
+      };
+      let failed; let succeeded;
+      try {
+        failed = await call('POST', '/v1/account/passcode', { token: s.token, body, device });
+        assert.ok(failed.status >= 500, JSON.stringify(failed));
+        assert.ok(duringWrite, 'the replacement existed before the credential write');
+        assert.equal(duringWrite.remembered, false);
+        assert.equal(duringWrite.expiresAt, original.expiresAt);
+        assert.equal(typeof failed.body.sessionToken, 'string', JSON.stringify(failed.body));
+        const afterFailure = await store.getSession(hash(failed.body.sessionToken));
+        assert.equal(afterFailure.revokedAt || null, null);
+        assert.equal(afterFailure.passcodeOk, false);
+        assert.equal(afterFailure.remembered, false);
+        assert.equal(afterFailure.expiresAt, original.expiresAt);
+        assert.equal(afterFailure.absoluteExpiresAt, null);
+        assert.equal(failed.body.sessionExpiresAt, original.expiresAt);
+        assert.equal(Boolean((await store.getAccountById(s.account.id)).passcodeVerifier), false);
+
+        fail = false;
+        duringWrite = null;
+        succeeded = await call('POST', '/v1/account/passcode', { token: s.token, body, device });
+      } finally {
+        store.updateAccount = originalUpdate;
+      }
+      assert.equal(succeeded.status, 200, JSON.stringify(succeeded.body));
+      assert.ok(duringWrite);
+      assert.equal(duringWrite.remembered, false, 'the lifetime is not extended before the write succeeds');
+      assert.equal(duringWrite.expiresAt, original.expiresAt);
+      assert.equal(duringWrite.passcodeOk, false);
+      const saved = await store.getSession(hash(succeeded.body.sessionToken));
+      assert.equal(saved.passcodeOk, true);
+      assert.equal(saved.remembered, true);
+      assert.equal(Date.parse(saved.expiresAt), clock + 30 * 24 * 60 * MIN);
+      assert.ok(saved.absoluteExpiresAt);
+      assert.equal(succeeded.body.sessionExpiresAt, saved.expiresAt);
+    });
+
+    it('a failed first-passcode write leaves a session that expires after its original short lifetime', async () => {
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      const device = deviceKey();
+      const s = await contactSignIn('donor', 'email', 'deferred.expiry.' + clock + '@example.org', device);
+      const original = await store.getSession(hash(s.token));
+      const originalUpdate = store.updateAccount;
+      store.updateAccount = async function (id, patch, ...rest) {
+        if (id === s.account.id && patch && patch.passcodeVerifier) throw new Error('injected passcode write failure');
+        return originalUpdate.call(this, id, patch, ...rest);
+      };
+      let failed;
+      try {
+        failed = await call('POST', '/v1/account/passcode', { token: s.token, body: await passcodeBody(), device });
+      } finally {
+        store.updateAccount = originalUpdate;
+      }
+      assert.ok(failed.status >= 500, JSON.stringify(failed));
+      assert.ok(failed.body.sessionToken, JSON.stringify(failed.body));
+      clock = Date.parse(original.expiresAt);
+      const checked = await call('GET', '/v1/account/session', { token: failed.body.sessionToken, device });
+      assert.equal(checked.status, 401, JSON.stringify(checked.body));
+    });
+
+    it('a remembered session keeps its lifetime when a passcode change fails and renews it on success', async () => {
+      const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      const device = deviceKey();
+      const s = await contactSignIn('donor', 'email', 'deferred.remembered.' + clock + '@example.org', device);
+      const first = await passcodeBody();
+      const set = await call('POST', '/v1/account/passcode', { token: s.token, body: first, device });
+      assert.equal(set.status, 200, JSON.stringify(set.body));
+      const original = await store.getSession(hash(set.body.sessionToken));
+      assert.equal(original.remembered, true);
+      clock += 2 * MIN;
+      const change = { ...(await passcodeBody()), currentAuthVerifier: first.authVerifier };
+      const originalUpdate = store.updateAccount;
+      store.updateAccount = async function (id, patch, ...rest) {
+        if (id === s.account.id && patch && patch.passcodeVerifier) throw new Error('injected passcode write failure');
+        return originalUpdate.call(this, id, patch, ...rest);
+      };
+      let failed;
+      try {
+        failed = await call('POST', '/v1/account/passcode', { token: s.token, body: change, device });
+      } finally {
+        store.updateAccount = originalUpdate;
+      }
+      assert.ok(failed.status >= 500, JSON.stringify(failed));
+      assert.ok(failed.body.sessionToken, JSON.stringify(failed.body));
+      const afterFailure = await store.getSession(hash(failed.body.sessionToken));
+      // Authenticated use renews the idle lifetime of an already remembered session.
+      const previous = await store.getSession(hash(set.body.sessionToken));
+      assert.equal(afterFailure.remembered, true);
+      assert.equal(afterFailure.expiresAt, previous.expiresAt);
+      assert.equal(afterFailure.absoluteExpiresAt, original.absoluteExpiresAt);
+      assert.equal(failed.body.sessionExpiresAt, previous.expiresAt);
+
+      const succeeded = await call('POST', '/v1/account/passcode', { token: s.token, body: change, device });
+      assert.equal(succeeded.status, 200, JSON.stringify(succeeded.body));
+      const saved = await store.getSession(hash(succeeded.body.sessionToken));
+      assert.equal(saved.remembered, true);
+      assert.equal(Date.parse(saved.expiresAt), clock + 30 * 24 * 60 * MIN);
+      assert.equal(saved.absoluteExpiresAt, original.absoluteExpiresAt);
+      assert.equal(succeeded.body.sessionExpiresAt, saved.expiresAt);
+    });
+
     it('a remembered device session refreshed by the biometric unlock re-verifies, then sets up', async () => {
       const device = deviceKey();
       const s = await contactSignIn('charity', 'email', 'remembered.phone@example.org', device);

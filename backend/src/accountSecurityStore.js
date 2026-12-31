@@ -523,8 +523,10 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       for (const h of sessionHandoffs.values()) if (h.nextHash === tokenHash) { s.handoffFrom = h.previousHash; break; }
       return s;
     },
-    async updateSession(tokenHash, patch) {
+    async updateSession(tokenHash, patch, { onlyLiveAt = null } = {}) {
       const s = sessions.get(tokenHash);
+      if (s && onlyLiveAt != null && (s.revokedAt || s.replacedByHash || Date.parse(s.expiresAt) <= onlyLiveAt
+          || (s.absoluteExpiresAt && Date.parse(s.absoluteExpiresAt) <= onlyLiveAt))) return null;
       if (s) Object.assign(s, clone({
         ...patch,
         ...(patch.steppedUpAt !== undefined ? { steppedUpAt: iso(patch.steppedUpAt) } : {}),
@@ -1145,9 +1147,9 @@ function createPgAccountSecurityStore({ pool } = {}) {
       if (s && r.handoff_from) s.handoffFrom = r.handoff_from;
       return s;
     },
-    async updateSession(tokenHash, patch) {
+    async updateSession(tokenHash, patch, { onlyLiveAt = null } = {}) {
       const { rows } = await q(
-        'UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at), passkey_stepped_up_at = COALESCE($5, passkey_stepped_up_at), settings_passcode_at = COALESCE($6, settings_passcode_at), settings_second_at = COALESCE($7, settings_second_at), last_seen_at = COALESCE($8, last_seen_at), expires_at = COALESCE($9, expires_at), absolute_expires_at = COALESCE($10, absolute_expires_at) WHERE token_hash = $1 RETURNING *',
+        'UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at), passkey_stepped_up_at = COALESCE($5, passkey_stepped_up_at), settings_passcode_at = COALESCE($6, settings_passcode_at), settings_second_at = COALESCE($7, settings_second_at), last_seen_at = COALESCE($8, last_seen_at), expires_at = COALESCE($9, expires_at), absolute_expires_at = CASE WHEN $11::boolean IS NOT NULL THEN $10::timestamptz ELSE COALESCE($10, absolute_expires_at) END, remembered = COALESCE($11::boolean, remembered) WHERE token_hash = $1 AND ($12::timestamptz IS NULL OR (revoked_at IS NULL AND replaced_by_hash IS NULL AND expires_at > $12 AND (absolute_expires_at IS NULL OR absolute_expires_at > $12))) RETURNING *',
         [
           tokenHash,
           patch.passcodeOk ?? null,
@@ -1159,6 +1161,8 @@ function createPgAccountSecurityStore({ pool } = {}) {
           patch.lastSeenAt != null ? iso(patch.lastSeenAt) : null,
           patch.expiresAt != null ? iso(patch.expiresAt) : null,
           patch.absoluteExpiresAt != null ? iso(patch.absoluteExpiresAt) : null,
+          patch.remembered != null ? Boolean(patch.remembered) : null,
+          onlyLiveAt != null ? iso(onlyLiveAt) : null,
         ]
       );
       return sessionFromRow(rows[0]);

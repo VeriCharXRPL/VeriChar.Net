@@ -802,6 +802,7 @@ function createAccountSecurityRoutes({
   }
 
   const replacementTokens = new WeakMap();
+  const deferredCredentialLifetimes = new WeakMap();
   const HANDOFF_MS = 2 * 60_000;
   async function expireSessionHandoffs() {
     if (!store.getExpiredSessionHandoffs) return;
@@ -861,6 +862,12 @@ function createAccountSecurityRoutes({
       expMs = Math.max(expMs, nowMs + 10 * 60_000);
       if (ctx.session.absoluteExpiresAt) expMs = Math.min(expMs, Date.parse(ctx.session.absoluteExpiresAt));
     }
+    // Until the credential write succeeds, retain the previous session's remembered state and lifetime.
+    const initialRemembered = deferPrivileges ? Boolean(ctx.session.remembered) : remembered;
+    const initialAbsMs = deferPrivileges
+      ? (ctx.session.absoluteExpiresAt ? Date.parse(ctx.session.absoluteExpiresAt) : null)
+      : absMs;
+    const initialExpMs = deferPrivileges ? Date.parse(ctx.session.expiresAt) : expMs;
     const signedInAt = reverified ? nowMs : (ctx.session.signedInAt || ctx.session.createdAt || nowMs);
     const refreshRotated = !reverified && (Boolean(ctx.session.refreshRotated) || refresh);
     const familyId = ctx.session.familyId || randomUUID();
@@ -878,15 +885,15 @@ function createAccountSecurityRoutes({
       secondFactorOk: initial.secondFactorOk,
       deviceJkt: boundJkt,
       devicePublicJwk: boundJwk,
-      remembered,
+      remembered: initialRemembered,
       webOrigin: Boolean(ctx.session.webOrigin || ctx.viaCookie),
       createdAt: nowMs,
       // The sign-in event stays the one that started this session family; a refresh is remembered.
       signedInAt,
       refreshRotated,
       lastSeenAt: nowMs,
-      absoluteExpiresAt: absMs,
-      expiresAt: expMs,
+      absoluteExpiresAt: initialAbsMs,
+      expiresAt: initialExpMs,
     });
     await store.updateSession(tokenHash, initial);
     if (handoff) {
@@ -916,8 +923,18 @@ function createAccountSecurityRoutes({
       }
     }
     if (response && !boundJkt) setSessionCookie(request, response, token);
-    const expiresAt = new Date(expMs).toISOString();
-    const absoluteExpiresAt = absMs != null ? new Date(absMs).toISOString() : null;
+    const expiresAt = new Date(initialExpMs).toISOString();
+    const absoluteExpiresAt = initialAbsMs != null ? new Date(initialAbsMs).toISOString() : null;
+    if (deferPrivileges) {
+      deferredCredentialLifetimes.set(ctx, {
+        tokenHash,
+        lifetime: {
+          remembered,
+          expiresAt: new Date(expMs).toISOString(),
+          absoluteExpiresAt: absMs != null ? new Date(absMs).toISOString() : null,
+        },
+      });
+    }
     replacementTokens.set(ctx, token);
     ctx.tokenHash = tokenHash;
     ctx.deviceProof = proof;
@@ -927,7 +944,7 @@ function createAccountSecurityRoutes({
       familyId: reverifiedFamily || familyId,
       deviceJkt: boundJkt,
       devicePublicJwk: boundJwk,
-      remembered,
+      remembered: initialRemembered,
       signedInAt: new Date(typeof signedInAt === 'number' ? signedInAt : Date.parse(signedInAt)).toISOString(),
       refreshRotated,
       expiresAt,
@@ -941,16 +958,23 @@ function createAccountSecurityRoutes({
   // re-verification won, it throws before anything is written.
   async function beginCredentialChange(ctx, patch, nowMs, request, response) {
     const rotated = await rotateSession(ctx, patch, nowMs, request, response, { deferPrivileges: true });
+    deferredCredentialLifetimes.get(ctx).rotated = rotated;
     if (response && typeof response === 'object') credentialErrorSessions.set(response, rotated);
     return rotated;
   }
   async function finishCredentialChange(ctx, patch) {
-    const updated = await store.updateSession(ctx.tokenHash, patch);
+    const deferred = deferredCredentialLifetimes.get(ctx);
+    deferredCredentialLifetimes.delete(ctx);
+    if (!deferred || deferred.tokenHash !== ctx.tokenHash) throw new sec.AccountSecurityError('account_session_required', 401);
+    const grant = { ...patch, ...deferred.lifetime };
+    // One write grants the privileges and applies the lifetime together, only to a live session.
+    const updated = await store.updateSession(ctx.tokenHash, grant, { onlyLiveAt: now() });
     const current = await store.getSession(ctx.tokenHash);
     if (!updated || !current || current.revokedAt || current.replacedByHash) {
       throw new sec.AccountSecurityError('account_session_required', 401);
     }
-    ctx.session = { ...ctx.session, ...patch };
+    ctx.session = { ...ctx.session, ...grant };
+    if (deferred.rotated && deferred.rotated.sessionToken) deferred.rotated.sessionExpiresAt = grant.expiresAt;
   }
   async function checkPasscodeWithLockout(response, account, candidateVerifier, nowMs, limitKey) {
     if (limitKey && !limiter.hit(limitKey, 10).allowed) {
