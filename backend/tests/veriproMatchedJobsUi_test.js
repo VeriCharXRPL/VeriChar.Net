@@ -50,14 +50,21 @@ function domPage(c, pro) {
     if (!els.has(id)) els.set(id, new El('div', id));
     return els.get(id);
   };
+  for (const id of ['tradeForm', 'openTradeSetup', 'payoutForm']) get(id).hidden = true;
   const calls = [];
+  const recoveryTimers = new Map();
   const sandbox = {
     console, URLSearchParams, Date, Math, JSON, Array, Object, String, Number, Boolean, Set, Map, Promise,
     encodeURIComponent, setTimeout: (fn, ms, ...args) => {
+      if (c.manualRecovery && ms === 4000) {
+        const token = {};
+        recoveryTimers.set(token, fn);
+        return token;
+      }
       const t = setTimeout(fn, c.fastTimers && (ms === 4000 || ms === 5000) ? (c.recoveryDelay || 100) : ms, ...args);
       if (c.fastTimers) t.unref();
       return t;
-    }, clearTimeout,
+    }, clearTimeout: (t) => { if (!recoveryTimers.delete(t)) clearTimeout(t); },
     location: { hostname: '127.0.0.1', origin: 'http://127.0.0.1' },
     navigator: {}, addEventListener() {}, VeriCharXamanWatch: () => ({ close() {} }),
     document: {
@@ -89,11 +96,23 @@ function domPage(c, pro) {
   const button = (label) => get('jobList').find((e) => e.tagName === 'BUTTON' && e.textContent === label)[0];
   return {
     get, calls, button,
-    async start() {
-      await sleep();
+    async advanceRecovery() {
+      assert.equal(recoveryTimers.size, 1, 'one recovery reload scheduled for 4000 ms');
+      const [token, fn] = [...recoveryTimers][0];
+      recoveryTimers.delete(token);
+      fn();
+    },
+    async signIn() {
+      // The initial status request must finish before opening the jobs tab.
+      await until(() => get('overviewStatus').textContent !== '', 'web status');
       await get('vpXamanStart').dispatch('click');
+      await until(() => get('vpXamanMsg').textContent.startsWith('Scan or tap'), 'web sign-in started');
       await get('vpXamanCheck').dispatch('click');
+      await until(() => get('vpXamanMsg').textContent.startsWith('Signed in with Xaman'), 'web signed in');
       await get('t-jobs').dispatch('click');
+    },
+    async start() {
+      await this.signIn();
       await until(() => get('jobList').children.length > 0, 'web jobs');
     },
   };
@@ -158,7 +177,7 @@ function mobileScreen(c, pro) {
   const load = (file) => {
     if (cache.has(file)) return cache.get(file);
     let source = fs.readFileSync(file, 'utf8');
-    if (file.endsWith('VeriProApp.tsx')) source += '\nexport { JobsTab, ProofTab };\n';
+    if (file.endsWith('VeriProApp.tsx')) source += '\nexport { JobsTab, ProofTab, AccountTab };\n';
     const code = esbuild.transformSync(source, { loader: file.endsWith('.tsx') ? 'tsx' : 'ts', format: 'cjs', jsx: 'transform', target: 'es2022' }).code;
     const module = { exports: {} };
     cache.set(file, module.exports);
@@ -167,7 +186,7 @@ function mobileScreen(c, pro) {
       if (name === 'react-native') return native;
       if (!name.startsWith('.')) return generic;
       const resolved = path.resolve(path.dirname(file), name);
-      if (/\/(veripro\/(model|client|ConfidentialityScreen|PayoutRange)|ui\/(money|theme)|api\/client)\.tsx?$/.test(resolved)) return load(resolved);
+      if (/\/(veripro\/(model|client|ConfidentialityScreen|PayoutRange|TradePicker)|ui\/(money|theme)|api\/client)\.tsx?$/.test(resolved)) return load(resolved);
       if (resolved.endsWith('/config/runtimeConfig.ts')) return { assertTestnetRuntimeConfig() {}, getRuntimeConfig: () => ({}) };
       if (/\/security\/(scopeGuard|proofHash)\.ts$/.test(resolved)) {
         return { normalizePath: (p) => p, ScopeError: class extends Error {}, assertSafeOutbound() {}, setSha256Provider() {} };
@@ -202,6 +221,7 @@ function mobileScreen(c, pro) {
     },
   });
 
+  const TRADE = load(path.join(ROOT, 'mobile/src/veripro/model.ts')).TRADE_LABEL;
   let rootType = app.JobsTab;
   let rootProps;
   let tree;
@@ -268,6 +288,33 @@ function mobileScreen(c, pro) {
       rootType = app.JobsTab;
       rootProps = { api, session, onProof: (id) => proof.push(id) };
       render();
+    },
+    showTrade() {
+      rootType = app.JobsTab;
+      rootProps = { api, session, onProof() {}, onTradeSetup: () => this.showAccount() };
+      render();
+    },
+    showAccount() {
+      const { TradePicker, tradeLabel } = load(path.join(ROOT, 'mobile/src/veripro/TradePicker.tsx'));
+      rootType = TradePicker;
+      rootProps = {
+        api, active: true, onSaved: () => this.showJobs(),
+        choices: ({ value, onChange }) => createElement('View', null, Object.keys(TRADE).map((key) => createElement('Pressable', {
+          key, accessibilityLabel: TRADE[key], selected: value === key, onPress: () => onChange(key),
+        }))),
+      };
+      render();
+    },
+    chooseTrade(label) {
+      render();
+      const options = all().filter((n) => n.props && n.props.accessibilityLabel === label);
+      assert.ok(options.length, 'trade option ' + label);
+      options[0].props.onPress();
+      render();
+    },
+    chips(label) {
+      render();
+      return all().filter((n) => n.props && n.props.accessibilityLabel === label);
     },
     showPayout() {
       const PayoutRange = load(path.join(ROOT, 'mobile/src/veripro/PayoutRange.tsx')).PayoutRange;
@@ -469,22 +516,30 @@ describe('VeriPro web and mobile preferences and acceptance recovery', () => {
   for (const failure of ['server', 'offline']) {
     it('web keeps an acceptance ' + failure + ' failure visible after agreeing and allows retry', async () => {
       await setup(async ({ c, pro, need }) => {
-        c.recoveryDelay = 1000;
+        c.manualRecovery = true;
         const page = domPage(c, pro);
         await page.start();
         let attempts = 0;
         let returning = false;
+        let reloads = 0;
+        let finished = 0;
         c.intercept = async (u, opts) => {
           if (returning && u.pathname === '/v1/veripro/jobs') {
             returning = false;
             await sleep(180);
+          }
+          if (attempts >= 2 && u.pathname === '/v1/veripro/jobs') {
+            reloads++;
+            const response = await fetch(c.baseUrl + u.pathname + u.search, opts);
+            finished++;
+            return response;
           }
           if (u.pathname.endsWith('/accept') && opts.method === 'POST') {
             attempts++;
             if (attempts === 2) {
               await sleep(80);
               if (failure === 'offline') throw new TypeError('Failed to fetch');
-              return Response.json({ error: 'veripro_unavailable' }, { status: 503 });
+              return Response.json({ error: 'veripro_unavailable' }, { status: 500 });
             }
           }
         };
@@ -493,12 +548,24 @@ describe('VeriPro web and mobile preferences and acceptance recovery', () => {
         returning = true;
         await page.get('confidentialityAgree').dispatch('click');
         await accepting;
-        await sleep(240);
         assert.equal(page.get('jobsMsg').textContent, 'Could not reach the VeriPro API.');
+        const before = finished;
+        if (failure === 'server') await page.advanceRecovery();
+        else await page.get('t-jobs').dispatch('click');
+        await until(() => finished > before && page.button('Accept job') && !page.button('Accept job').disabled, 'automatic reload');
+        await sleep(30);
+        assert.ok(reloads > 0);
+        assert.equal(page.get('jobsMsg').textContent, 'Could not reach the VeriPro API.');
+        await page.get('refreshJobs').dispatch('click');
+        await page.get('t-jobs').dispatch('click');
+        await sleep(60);
+        assert.equal(page.get('jobsMsg').textContent, 'Could not reach the VeriPro API.');
+        assert.equal(page.get('jobsMsg').className, 'msg err');
         assert.equal((await c.portalStore.getNeed(need.id)).vendorAddress, null);
         await until(() => page.button('Accept job') && !page.button('Accept job').disabled, 'retry available');
         await page.button('Accept job').dispatch('click');
         assert.equal((await c.portalStore.getNeed(need.id)).claimedByMemberId, pro.id);
+        await until(() => !page.get('jobsMsg').textContent.includes('Could not reach'), 'retry clears acceptance error');
       }, { protectedCharity: true });
     });
   }
@@ -664,4 +731,125 @@ describe('VeriPro web and mobile preferences and acceptance recovery', () => {
     }
   });
 
+});
+
+describe('VeriPro trade setup and claimed-need recovery screens', () => {
+  it('web and mobile let a professional with no trade choose one and see matching jobs', async () => {
+    for (const platform of ['web', 'mobile']) {
+      const c = await matchedJobsFixture();
+      let s;
+      try {
+        const charity = await c.charity();
+        await c.need(charity, { item: 'Plumbing job for new trade', tradeCategory: 'plumbing' });
+        await c.need(charity, { item: 'Electrical job for another trade', tradeCategory: 'electrical' });
+        const pro = await c.pro({ trade: null });
+        let saves = 0;
+        c.intercept = async (u, opts) => {
+          if (u.pathname === '/v1/veripro/trade' && opts.method === 'POST') {
+            saves++;
+            if (saves === 1) {
+              // The server stores the trade, but the client loses the response.
+              await fetch(c.baseUrl + u.pathname, opts);
+              return Response.json({ error: 'veripro_unavailable' }, { status: 503 });
+            }
+          }
+        };
+        if (platform === 'web') {
+          const page = domPage(c, pro);
+          await page.signIn();
+          await until(() => !page.get('openTradeSetup').hidden, 'web trade action');
+          assert.equal(page.get('jobsMsg').textContent, 'Add your verified trade to see matching jobs.');
+          assert.equal(page.get('tradeSave').disabled, true);
+          await page.get('openTradeSetup').dispatch('click');
+          assert.equal(page.get('tab-auth').hidden, false);
+          assert.equal(page.get('tradeForm').hidden, false);
+          assert.ok(page.get('tradeSelect').textContent.includes('HVAC'));
+          page.get('tradeSelect').value = 'plumbing';
+          await page.get('tradeSelect').dispatch('change');
+          await page.get('tradeForm').dispatch('submit');
+          await until(() => page.get('jobList').textContent.includes('Plumbing job for new trade'), 'web jobs after choosing trade');
+          assert.equal(page.get('jobList').textContent.includes('Electrical job for another trade'), false);
+          assert.equal(page.get('tradeForm').hidden, true);
+          assert.equal(page.get('openTradeSetup').hidden, true);
+        } else {
+          s = mobileScreen(c, pro);
+          s.showTrade();
+          await until(() => s.text().includes('Choose your trade'), 'mobile trade action');
+          await s.press('Choose your trade');
+          await until(() => s.text().includes('Save changes') && s.chips('Plumbing').length > 0, 'mobile trade picker');
+          // Select by the displayed trade label.
+          s.chooseTrade('Plumbing');
+          await s.press('Save changes');
+          await until(() => s.text().includes('Plumbing job for new trade'), 'mobile jobs after choosing trade');
+          assert.equal(s.text().includes('Electrical job for another trade'), false);
+          s.showAccount();
+          await s.settle();
+          assert.equal(s.chips('Plumbing').length, 0);
+        }
+        assert.equal((await c.veriproStore.getMember(pro.id)).tradeCategory, 'plumbing');
+      } finally {
+        if (s) s.close();
+        await c.close();
+      }
+    }
+  });
+
+  it('web charity editor shows the existing message and refreshes a need claimed during editing', async () => {
+    const c = await matchedJobsFixture();
+    try {
+      const charity = await c.charity();
+      const pro = await c.pro();
+      const need = await c.need(charity, { tradeCategory: 'plumbing', postalCode: '73301' });
+      const html = fs.readFileSync(path.join(ROOT, 'web/charity.html'), 'utf8');
+      const elements = new Map();
+      const element = () => ({
+        value: '', checked: false, hidden: false, disabled: false, readOnly: false, textContent: '',
+        style: {}, classList: { add() {}, remove() {}, toggle() {} }, focus() {}, setAttribute() {},
+      });
+      const form = new Proxy({ reset() {}, submit: null, addEventListener(k, f) { this.submit = f; } }, {
+        get(t, k) {
+          if (!(k in t)) t[k] = element();
+          return t[k];
+        },
+      });
+      const messages = [];
+      let renders = 0;
+      const context = {
+        form, charity: null, editingId: null, editingStatus: 'new', DAY: 86400000, Date, Number, String, needs: [],
+        dateInput: (iso) => new Date(iso).toISOString().slice(0, 10),
+        isEmailSession: () => false,
+        $: (sel) => { if (!elements.has(sel)) elements.set(sel, element()); return elements.get(sel); },
+        updateTerms() {}, setTimeout() {}, ERRORS: {},
+        showMsg(el, kind, text) { el.textContent = text; messages.push(text); },
+        renderNeeds() { renders++; },
+        api: async (p, opts = {}) => {
+          const r = await c.call(opts.method || 'GET', p, charity, opts.body);
+          return { ok: r.status >= 200 && r.status < 300, status: r.status, body: r.body };
+        },
+        closeDrawer() { throw new Error('editor closed'); },
+        toast() {}, refreshAll() {},
+        errorText: (body) => 'Request failed (' + (body && body.error) + ').',
+      };
+      vm.createContext(context);
+      const start = html.indexOf('  function openDrawer(need) {');
+      const end = html.indexOf('  function closeDrawer()', start);
+      const submitStart = html.indexOf("  form.addEventListener('submit', async (ev) => {");
+      const submitEnd = html.indexOf('  // ---------- tabs & preview ----------', submitStart);
+      assert.ok(submitEnd > submitStart);
+      vm.runInContext(html.slice(start, end) + html.slice(submitStart, submitEnd) + '\nglobalThis.openEditor = openDrawer;', context);
+      context.openEditor(need);
+      form.currency.value = 'XRP';
+      form.tradeCategory.value = 'electrical';
+      form.description.value = 'This edit must not be saved';
+      assert.equal((await c.accept(need, pro)).status, 200);
+      await form.submit({ preventDefault() {}, submitter: { dataset: { intent: 'draft' } } });
+      assert.equal(context.$('#needFormMsg').textContent, 'Someone already accepted this job.', messages.join(' | '));
+      assert.equal(form.tradeCategory.disabled, true);
+      assert.equal(form.postalCode.readOnly, true);
+      assert.equal(form.tradeCategory.value, 'plumbing');
+      assert.equal(form.description.value, need.description);
+      assert.equal(renders, 1);
+      assert.equal((await c.portalStore.getNeed(need.id)).description, need.description);
+    } finally { await c.close(); }
+  });
 });

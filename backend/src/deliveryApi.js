@@ -114,7 +114,6 @@ function readProofResumeCookie(request, requestId, secretHash) {
 }
 
 function createDeliveryRoutes({
-  descriptionFilter = async () => (view) => view,
   sendJson,
   readBody,
   portalStore,
@@ -322,15 +321,14 @@ function createDeliveryRoutes({
 
   // ------------------------------------------------------------- public reads
 
-  async function handleNeedRead(response, needId, request = null) {
+  async function handleNeedRead(response, needId) {
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const nowMs = now();
     const gifts = (await giftsFor([loaded.need], nowMs)).get(needId);
-    const filterDescription = await descriptionFilter(request);
     return sendJson(response, 200, {
       network: NETWORK,
-      need: filterDescription(publicNeedView(presentNeed(loaded.need, { nowMs }), protectedApplication(loaded.charity), loaded.charity.public_bio || loaded.charity.bio || null), loaded.need),
+      need: publicNeedView(presentNeed(loaded.need, { nowMs }), protectedApplication(loaded.charity), loaded.charity.public_bio || loaded.charity.bio || null, loaded.need),
       charity: maskCharity({ id: loaded.charity.id, name: loaded.charity.public_name || '' }, loaded.charity.public_bio || loaded.charity.bio || null),
       stage: delivery.needDeliveryStage(loaded.need, gifts, nowMs),
       gifts: gifts.map((g) => g.view),
@@ -1047,7 +1045,7 @@ function createDeliveryRoutes({
       let m = ROUTES.need.exec(path);
       if (m) {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
-        await handleNeedRead(response, m[1].toLowerCase(), request);
+        await handleNeedRead(response, m[1].toLowerCase());
         return true;
       }
       m = ROUTES.candidates.exec(path);

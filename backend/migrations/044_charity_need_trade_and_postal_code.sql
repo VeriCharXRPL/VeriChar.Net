@@ -3,6 +3,8 @@
 -- Needs created before this migration remain general contracting, as they were listed.
 ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS trade_category TEXT;
 ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS postal_code TEXT;
+-- The coarse area shown to the public stays the same while a claim is active.
+ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS claimed_area JSONB;
 
 DO $$
 BEGIN

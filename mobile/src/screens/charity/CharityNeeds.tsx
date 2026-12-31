@@ -113,7 +113,18 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
         delete v.body.tradeCategory;
         delete v.body.postalCode;
       }
-      await api.updateCharityNeed(editing.id, v.body);
+      try {
+        await api.updateCharityNeed(editing.id, v.body);
+      } catch (e) {
+        if (codeOf(e) !== 'need_claimed_fields_locked') throw e;
+        const list = await load();
+        if (!mounted.current) return;
+        const current = list && list.find((n) => n.id === editing.id);
+        if (current) start(current);
+        else start({ ...editing, claimed: true });
+        setMsg({ kind: 'err', text: 'Someone already accepted this job.' });
+        return;
+      }
       if (intent === 'publish' && editing.status === 'draft') {
         try { await api.publishCharityNeed(editing.id); }
         catch (e) {

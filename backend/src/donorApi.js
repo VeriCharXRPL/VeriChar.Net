@@ -54,7 +54,7 @@ const xrpl = require('xrpl');
 const records = require('./branchRecords');
 const { presentNeed } = require('./charityPortal');
 const { maskCharity, protectedApplication, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
-const { charityArea } = require('./charityArea');
+const { needArea } = require('./charityArea');
 const { createSlidingWindow } = require('./securityHeaders');
 const gifts = require('./donorGifts');
 const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE, buildReleaseKitBackup, backupFilenameForCondition } = require('./releaseKit');
@@ -111,7 +111,6 @@ const LABELS = Object.freeze({
 });
 
 function createDonorRoutes({
-  descriptionFilter = async () => (view) => view,
   sendJson,
   readBody,
   portalStore,
@@ -234,16 +233,15 @@ function createDonorRoutes({
     if (protectedCharity) {
       delete result.description;
       delete result.postalCode;
-      const area = bio ? charityArea(bio) : null;
+      const area = needArea(need, bio);
       result.tradeCategory = view.tradeCategory || 'general_contracting';
       if (area) result.area = area;
     }
     return result;
   }
 
-  async function handleNeeds(response, request = null) {
+  async function handleNeeds(response) {
     const nowMs = now();
-    const filterDescription = await descriptionFilter(request);
     const rows = await portalStore.listPublicNeeds({ nowMs });
     const escrows = await deliveryStore.listEscrowsForNeeds(rows.map((r) => r.id));
     const funded = new Set(escrows.filter((e) => e.status === 'funded' || e.status === 'released').map((e) => e.needId));
@@ -265,7 +263,7 @@ function createDonorRoutes({
         const walletAddress = row.charity.walletAddress || null;
         return {
           // charity.walletAddress: the donor's browser pins the charity key's signer to it (H2).
-          ...filterDescription(donorNeedView(row, maskCharity({ id: row.charity.id, name: row.charity.name, walletAddress }, row.charity.bio), nowMs, isProtectedCharity(row.charity.bio), row.charity.bio), row),
+          ...donorNeedView(row, maskCharity({ id: row.charity.id, name: row.charity.name, walletAddress }, row.charity.bio), nowMs, isProtectedCharity(row.charity.bio), row.charity.bio),
           funded: funded.has(row.id),
           releaseKeys: { vendor: publicKeyView(k && k.vendor), charity: publicKeyView(k && k.charity) },
           postQuantum: keysPostQuantum(k),
@@ -1364,7 +1362,7 @@ function createDonorRoutes({
       }
       if (path === '/v1/donor/needs') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
-        return await handleNeeds(response, request), true;
+        return await handleNeeds(response), true;
       }
       if (path === '/v1/donor/gifts') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;

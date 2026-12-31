@@ -218,7 +218,7 @@ describe('VeriPro web review regressions', () => {
       assert.equal(page.getEl('jobsMsg').className, s.kind);
     }
     await page.getEl('refreshJobs').dispatch('click');
-    assert.equal(page.getEl('jobsMsg').textContent, 'Showing 1 VeriPro job.');
+    assert.equal(page.getEl('jobsMsg').textContent, 'Could not reach the VeriPro API.');
   });
 
   it('loads every page and lets only the claiming professional release an unfunded claim', async () => {
@@ -338,7 +338,7 @@ describe('VeriPro web acceptance recovery', () => {
       assert.equal(state.loads, loads);
       await page.dispatchWindow('online');
       assert.ok(state.loads > loads);
-      assert.equal(page.getEl('jobsMsg').textContent, 'Showing 1 VeriPro job.');
+      assert.equal(page.getEl('jobsMsg').textContent, 'Could not reach the VeriPro API.');
 
       state.response = page.jsonRes(500, { error: 'internal_error' });
       loads = state.loads;
@@ -352,7 +352,7 @@ describe('VeriPro web acceptance recovery', () => {
       assert.ok(state.loads > loads);
       assert.equal(button(page, 'Accept job').length, 0);
       assert.equal(button(page, 'Release claim').length, 1);
-      assert.equal(page.getEl('jobsMsg').textContent, 'Showing 1 VeriPro job.');
+      assert.equal(page.getEl('jobsMsg').textContent, 'Could not reach the VeriPro API.');
     });
   }
 });

@@ -94,12 +94,22 @@ for (const [mode, pgUrl] of modes) {
       ok(await c.accept(need, pro));
       const edit = await c.call('POST', '/v1/charity/needs/' + need.id, charity,
         { ...c.body({ tradeCategory: 'hvac', postalCode: '10001', description: 'Updated description' }), listingExpiresAt: need.listingExpiresAt });
-      assert.ok([200, 409].includes(edit.status), edit.text);
+      assert.equal(edit.status, 409, edit.text);
+      assert.equal(edit.body.error, 'need_claimed_fields_locked');
+      for (const change of [{ tradeCategory: 'hvac' }, { postalCode: '10001' }, { postalCode: '' }]) {
+        const single = await c.call('POST', '/v1/charity/needs/' + need.id, charity,
+          { ...c.body({ tradeCategory: undefined, postalCode: undefined, description: 'Should not be saved', ...change }), listingExpiresAt: need.listingExpiresAt });
+        assert.equal(single.status, 409, single.text);
+        assert.equal(single.body.error, 'need_claimed_fields_locked');
+      }
       const stored = await c.portalStore.getNeed(need.id);
       assert.equal(stored.tradeCategory, 'plumbing');
       assert.equal(stored.postalCode, '73302');
       assert.equal(stored.claimedByMemberId, pro.id);
-      if (edit.status === 200) assert.equal(stored.description, 'Updated description');
+      assert.equal(stored.description, need.description);
+      const unchanged = ok(await c.call('POST', '/v1/charity/needs/' + need.id, charity,
+        { ...c.body({ tradeCategory: 'plumbing', postalCode: '73302', description: 'Updated description' }), listingExpiresAt: need.listingExpiresAt }));
+      assert.equal(unchanged.need.description, 'Updated description');
     });
 
     it('locks the original trade when a claim and an edit happen together', async () => {
@@ -115,9 +125,10 @@ for (const [mode, pgUrl] of modes) {
         const stored = await c.portalStore.getNeed(need.id);
         if (stored.claimedByMemberId) {
           assert.equal(stored.tradeCategory, 'plumbing', claim.text);
-          await c.portalStore.updateNeed(need.id, charity.appId,
+          const rejected = await c.portalStore.updateNeed(need.id, charity.appId,
             { ...stored, tradeCategory: 'electrical', postalCode: '10003' },
             { account: charity.address, method: 'wallet' }, Date.now(), { statuses: ['open'] });
+          assert.equal(rejected.conflict, 'need_claimed_fields_locked');
           const again = await c.portalStore.getNeed(need.id);
           assert.equal(again.tradeCategory, 'plumbing');
           assert.equal(again.postalCode, stored.postalCode);
@@ -147,7 +158,7 @@ for (const [mode, pgUrl] of modes) {
       };
       for (const who of [null, pro]) await check(who, secret.id, null);
       await check(null, visible.id, 'Public description that donors can read');
-      await check(pro, visible.id, null);
+      await check(pro, visible.id, 'Public description that donors can read');
       for (const n of [secret, visible]) {
         const detail = ok(await c.call('GET', '/v1/veripro/jobs/' + n.id, pro)).job;
         assert.equal(detail.scopeSummary, undefined);
@@ -260,9 +271,21 @@ for (const [mode, pgUrl] of modes) {
       await c.pool.query('DELETE FROM veripro_members WHERE id = $1', [pro.id]);
       assert.deepEqual(await rows(), initial);
       const sql = fs.readFileSync(path.join(__dirname, '../migrations/043_pro_confidentiality_acceptances.sql'), 'utf8');
+      const triggers = async () => (await c.pool.query(
+        `SELECT oid, tgname FROM pg_trigger WHERE tgrelid = 'pro_confidentiality_acceptances'::regclass AND NOT tgisinternal ORDER BY tgname`
+      )).rows;
+      const beforeRerun = await triggers();
+      assert.equal(beforeRerun.length, 2);
       await c.pool.query(sql);
       await c.pool.query(sql);
+      assert.deepEqual(await triggers(), beforeRerun);
       assert.deepEqual(await rows(), initial);
+      await c.pool.query('DROP TRIGGER pro_confidentiality_acceptances_no_truncate ON pro_confidentiality_acceptances');
+      await c.pool.query(sql);
+      const restored = await triggers();
+      assert.equal(restored.length, 2);
+      assert.deepEqual(restored.find((t) => t.tgname === 'pro_confidentiality_acceptances_write_once'),
+        beforeRerun.find((t) => t.tgname === 'pro_confidentiality_acceptances_write_once'));
     });
 
     if (pgUrl) {

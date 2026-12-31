@@ -30,9 +30,23 @@ CREATE OR REPLACE FUNCTION pro_confidentiality_acceptances_write_once() RETURNS 
 BEGIN
   RAISE EXCEPTION 'a confidentiality acceptance cannot be changed or removed' USING ERRCODE = 'check_violation';
 END $$ LANGUAGE plpgsql;
-DROP TRIGGER IF EXISTS pro_confidentiality_acceptances_write_once ON pro_confidentiality_acceptances;
-CREATE TRIGGER pro_confidentiality_acceptances_write_once BEFORE UPDATE OR DELETE ON pro_confidentiality_acceptances
-  FOR EACH ROW EXECUTE FUNCTION pro_confidentiality_acceptances_write_once();
-DROP TRIGGER IF EXISTS pro_confidentiality_acceptances_no_truncate ON pro_confidentiality_acceptances;
-CREATE TRIGGER pro_confidentiality_acceptances_no_truncate BEFORE TRUNCATE ON pro_confidentiality_acceptances
-  FOR EACH STATEMENT EXECUTE FUNCTION pro_confidentiality_acceptances_write_once();
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+     WHERE tgrelid = 'pro_confidentiality_acceptances'::regclass
+       AND tgname = 'pro_confidentiality_acceptances_write_once'
+  ) THEN
+    CREATE TRIGGER pro_confidentiality_acceptances_write_once BEFORE UPDATE OR DELETE ON pro_confidentiality_acceptances
+      FOR EACH ROW EXECUTE FUNCTION pro_confidentiality_acceptances_write_once();
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+     WHERE tgrelid = 'pro_confidentiality_acceptances'::regclass
+       AND tgname = 'pro_confidentiality_acceptances_no_truncate'
+  ) THEN
+    CREATE TRIGGER pro_confidentiality_acceptances_no_truncate BEFORE TRUNCATE ON pro_confidentiality_acceptances
+      FOR EACH STATEMENT EXECUTE FUNCTION pro_confidentiality_acceptances_write_once();
+  END IF;
+END
+$$;

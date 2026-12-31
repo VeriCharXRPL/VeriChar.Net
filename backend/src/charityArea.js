@@ -61,6 +61,10 @@ function areaForZip(postalCode, region = '') {
   if (m) {
     const zip = m[1];
     if (Object.hasOwn(d.zcta, zip)) return normalizeArea(d.areas[d.zcta[zip]]);
+    const prefix = zip.slice(0, 3);
+    if (d.zipPrefixAreas && Object.hasOwn(d.zipPrefixAreas, prefix)) {
+      return normalizeArea(d.areas[d.zipPrefixAreas[prefix]]);
+    }
   }
   return stateArea(region) || (m && Object.hasOwn(d.zipPrefixStates, m[1].slice(0, 3))
     ? stateArea(d.zipPrefixStates[m[1].slice(0, 3)]) : null);
@@ -87,4 +91,22 @@ function charityArea(value) {
   return stateArea(code);
 }
 
-module.exports = { charityArea, areaForZip, normalizeArea, formatArea };
+function claimedAreaFor(app) {
+  if (!app) return null;
+  let bio = app.public_bio || app.bio || null;
+  if (typeof bio === 'string') {
+    try { bio = JSON.parse(bio); } catch { return null; }
+  }
+  if (!bio || !bio.areaOnly) return null;
+  return charityArea(bio);
+}
+
+function needArea(need, bio) {
+  if (need && (need.claimed || need.vendorAddress || need.claimedByMemberId)) {
+    const frozen = normalizeArea(need.claimedArea);
+    if (frozen) return frozen;
+  }
+  return bio ? charityArea(bio) : null;
+}
+
+module.exports = { charityArea, areaForZip, normalizeArea, formatArea, claimedAreaFor, needArea };

@@ -40,7 +40,7 @@ function mount(initial: CharityNeed[] = [], actualCopy = false) {
   const calls: Array<{ action: string; id?: string; body?: Any }> = [];
   const control: {
   releaseError: boolean; reserved: boolean; failure?: { code?: string; remove?: boolean; listFails?: boolean; released?: boolean; success?: boolean };
-  listFails?: boolean; lists: number;
+  listFails?: boolean; lists: number; claimDuringEdit?: boolean;
 } = { releaseError: false, reserved: false, lists: 0 };
   const api = {
     listCharityNeeds: async () => {
@@ -58,6 +58,10 @@ function mount(initial: CharityNeed[] = [], actualCopy = false) {
     },
     updateCharityNeed: async (id: string, body: Any) => {
       calls.push({ action: 'update', id, body });
+      if (control.claimDuringEdit) {
+        needs = needs.map((n) => n.id === id ? { ...n, claimed: true, claimedByPro: true, vendor: { name: 'Claiming Pro', address: 'rAddress' } } : n);
+        throw Object.assign(new Error('need_claimed_fields_locked'), { code: 'need_claimed_fields_locked', status: 409 });
+      }
       needs = needs.map((n) => n.id === id ? { ...n, ...body } : n);
       return { need: needs.find((n) => n.id === id) };
     },
@@ -331,4 +335,26 @@ test('CharityNeeds makes trade and ZIP code read-only after a need is claimed', 
   assert.equal(update.body.description, 'Updated drinking water details.');
   assert.equal(Object.hasOwn(update.body, 'tradeCategory'), false);
   assert.equal(Object.hasOwn(update.body, 'postalCode'), false);
+});
+
+test('CharityNeeds refreshes the editor when the need was claimed during editing', async () => {
+  const open: CharityNeed = {
+    id: 'need-1', status: 'open', item: 'Water', quantity: 1, unitPriceXrp: '2', totalXrp: '2',
+    amountUsd: '5', currency: 'XRP', vendor: null, claimed: false, description: 'Drinking water.',
+    tradeCategory: 'plumbing', postalCode: '73301',
+    listingExpiresAt: new Date(Date.now() + 86400000).toISOString(), cancelAfterDays: 30,
+  };
+  const s = mount([open]);
+  await s.start();
+  await s.press('Edit');
+  await s.fill('ZIP code', '73302');
+  s.control.claimDuringEdit = true;
+  const lists = s.control.lists;
+  await s.press('Save changes');
+  assert.ok(s.control.lists > lists);
+  assert.deepEqual(s.named('Note').map((n) => n.props.children.flat().join('')), ['Someone already accepted this job.']);
+  const zip = s.named('Field').find((f) => f.props.label === 'ZIP code')!;
+  assert.equal(zip.props.value, '73301');
+  assert.equal(zip.props.editable, false);
+  assert.equal(s.button('Plumbing'), undefined);
 });

@@ -477,7 +477,7 @@ function createVeriNowRoutes({
         return app && (app.public_bio || app.bio);
       })() : null;
     return {
-      ...publicNeedView(base, protectedCharity, needApplicationBio),
+      ...publicNeedView(base, protectedCharity, needApplicationBio, need),
       shippingTier: snap.shippingTier,
       shippingCutoffSeconds: snap.shippingCutoffSeconds,
       reliefCategory: reliefNeed.reliefCategory,

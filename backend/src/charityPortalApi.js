@@ -33,7 +33,7 @@ const { NETWORK } = require('./config');
 const { isTestnetSandboxEin, TESTNET_SANDBOX_NOTE } = require('./testnetSandboxEin');
 const { xamanReturnUrl } = require('./mobileReturn');
 const { CharityBioError, normalizeBio, publicBioView, presentBio, isProtectedCharity, maskCharity, publicNeedView } = require('./charityBio');
-const { charityArea, areaForZip, normalizeArea, formatArea } = require('./charityArea');
+const { charityArea, areaForZip, normalizeArea, formatArea, claimedAreaFor } = require('./charityArea');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const {
   CharityPortalError,
@@ -137,7 +137,6 @@ function portalConfig() {
  * @param {string} [deps.portalUrl] where Xaman sends the phone back after signing
  */
 function createCharityPortalRoutes({
-  descriptionFilter = async () => (view) => view,
   sendJson,
   readBody,
   applicationStore,
@@ -816,7 +815,8 @@ function createCharityPortalRoutes({
       Object.assign(fields, resolveNeedShippingTier(fields, existing || null));
       const result = await portalStore.updateNeed(needId, ctx.application.id, fields, actor, ctx.nowMs, { statuses });
       if (!result) return sendJson(response, 404, { error: 'need_not_found' });
-      if (result.conflict === 'need_already_claimed' || result.conflict === 'need_reserved') {
+      if (result.conflict === 'need_already_claimed' || result.conflict === 'need_reserved'
+          || result.conflict === 'need_claimed_fields_locked') {
         return sendJson(response, 409, { error: result.conflict });
       }
       if (result.conflict && result.status === 'open' && !isWalletSession(ctx)) return walletRequired(response);
@@ -878,12 +878,11 @@ function createCharityPortalRoutes({
       const nowMs = now();
       try {
         const rows = await portalStore.listPublicNeeds({ nowMs, charityId: charityId ? charityId.toLowerCase() : null });
-        const filterDescription = await descriptionFilter(request);
         sendJson(response, 200, {
           network: NETWORK,
           needs: rows.map((row) => {
             const { bio, ...charity } = row.charity;
-            return { ...filterDescription(publicNeedView(presentNeed(row, { nowMs }), isProtectedCharity(bio), bio), row), charity: maskCharity(charity, bio) };
+            return { ...publicNeedView(presentNeed(row, { nowMs }), isProtectedCharity(bio), bio, row), charity: maskCharity(charity, bio) };
           }),
           labels: LABELS,
         });
@@ -982,6 +981,10 @@ function createCharityPortalRoutes({
             ? areaForZip(supplied, bio.region)
             : previousArea || charityArea(bio);
           if (area) bio.coarseArea = area;
+        }
+        const previousClaimedArea = claimedAreaFor(ctx.application);
+        if (previousClaimedArea && portalStore && typeof portalStore.freezeUnsavedClaimAreas === 'function') {
+          await portalStore.freezeUnsavedClaimAreas(ctx.application.id, previousClaimedArea);
         }
         await applicationStore.setPublicBio(ctx.application.id, bio);
         const view = publicBioView({ id: ctx.application.id, name: ctx.privateData.organizationName, summary: ctx.privateData.publicSummary, bio });

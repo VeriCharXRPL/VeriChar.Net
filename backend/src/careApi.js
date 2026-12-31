@@ -273,7 +273,7 @@ function createCareRoutes({
       } catch { charity = null; }
       const hidden = !charity || protectedApplication(charity);
       if (hidden) {
-        needView = publicNeedView(needView, true, charity && (charity.public_bio || charity.bio));
+        needView = publicNeedView(needView, true, charity && (charity.public_bio || charity.bio), need);
       } else {
         const { postalCode, ...rest } = needView;
         needView = rest;

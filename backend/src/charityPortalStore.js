@@ -30,6 +30,7 @@
 
 const { Pool } = require('pg');
 const { presentBio } = require('./charityBio');
+const { claimedAreaFor, normalizeArea } = require('./charityArea');
 const { allocateDestinationTag, isDestinationTag, toClassicAddress } = require('./charityPortal');
 
 const TAG_ATTEMPTS = 32;
@@ -37,7 +38,7 @@ const MAX_ACTIVE_CLAIMS = 25;
 
 const NEED_COLUMNS = `id, application_id, status, item, quantity, unit_price_drops::text AS unit_price_drops,
   total_drops::text AS total_drops, amount_usd_cents::text AS amount_usd_cents, currency, vendor_name, vendor_address, vendor_destination_tag,
-  claimed_by_member_id, claimed_at, trade_category, postal_code,
+  claimed_by_member_id, claimed_at, trade_category, postal_code, claimed_area,
   destination_tag, destination_tag_source, destination_tag_assigned_at, description, listing_expires_at, cancel_after_days, created_at, updated_at, withdrawn_at, published_at,
   shipping_tier, shipping_cutoff_seconds`;
 
@@ -71,6 +72,7 @@ function needFromRow(row) {
     vendorAddress: row.vendor_address || null,
     vendorDestinationTag: row.vendor_destination_tag == null ? null : Number(row.vendor_destination_tag),
     claimedByMemberId: row.claimed_by_member_id || null,
+    ...(row.claimed_area ? { claimedArea: normalizeArea(row.claimed_area) } : {}),
     ...(row.trade_category ? { tradeCategory: row.trade_category } : {}),
     ...(row.postal_code ? { postalCode: row.postal_code } : {}),
     claimedAt: iso(row.claimed_at),
@@ -111,6 +113,15 @@ function xamanRequestFromRow(row) {
 }
 
 // The destination tag is never editable: it is the need's stable identity on the ledger.
+function lockedDeliveryFields(n, fields, bindVeriProMember) {
+  if (bindVeriProMember || !(n.vendorAddress || n.claimedByMemberId)) return false;
+  const tradeChanged = Object.hasOwn(fields, 'tradeCategory') && fields.tradeCategory !== undefined
+    && (fields.tradeCategory || 'general_contracting') !== (n.tradeCategory || 'general_contracting');
+  const postalChanged = Object.hasOwn(fields, 'postalCode') && fields.postalCode !== undefined
+    && String(fields.postalCode || '') !== String(n.postalCode || '');
+  return tradeChanged || postalChanged;
+}
+
 const EDITABLE = ['item', 'quantity', 'unitPriceDrops', 'totalDrops', 'amountUsdCents', 'currency', 'vendorName',
   'vendorAddress', 'description', 'listingExpiresAt', 'cancelAfterDays',
   'shippingTier', 'shippingCutoffSeconds', 'tradeCategory', 'postalCode'];
@@ -209,6 +220,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       const { account, method } = actorOf(actor);
       const existing = needs.get(id);
       if (!existing) return null;
+      const claimedArea = claimedAreaFor(await resolveCharity(existing.applicationId));
       if (existing.vendorAddress) {
         return { conflict: 'need_already_claimed', vendorAddress: existing.vendorAddress, claimedByMemberId: existing.claimedByMemberId || null };
       }
@@ -239,6 +251,8 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       existing.claimedByMemberId = claimedByMemberId || null;
       existing.claimedAt = at;
       existing.updatedAt = at;
+      if (claimedArea) existing.claimedArea = claimedArea;
+      else delete existing.claimedArea;
       events.push({ needId: id, action: 'claimed', actor: account, method, at });
       return clone(existing);
     },
@@ -254,8 +268,18 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       if (fundingSources.donorStore) fundingSources.donorStore.removeUnfundedVendorReleaseKey(id);
       const at = iso(nowMs);
       Object.assign(n, { vendorName: null, vendorAddress: null, claimedByMemberId: null, claimedAt: null, updatedAt: at });
+      delete n.claimedArea;
       events.push({ needId: id, action: 'claim_released', actor: account, method, at });
       return clone(n);
+    },
+    async freezeUnsavedClaimAreas(applicationId, area) {
+      const frozen = normalizeArea(area);
+      if (!frozen) return;
+      for (const n of needs.values()) {
+        if (n.applicationId === applicationId && (n.vendorAddress || n.claimedByMemberId) && !n.claimedArea) {
+          n.claimedArea = { ...frozen };
+        }
+      }
     },
     currentPayee(id) {
       const n = needs.get(id);
@@ -331,6 +355,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       if (!n || n.applicationId !== applicationId) return null;
       if (!statuses.includes(n.status)) return { conflict: true, status: n.status };
       if (n.status === 'open' && !isOpen(n, nowMs)) return { conflict: true, status: 'expired' };
+      if (lockedDeliveryFields(n, fields, bindVeriProMember)) return { conflict: 'need_claimed_fields_locked', status: n.status };
       const changing = payeeChange(n, fields);
       if (changing) {
         const funded = memoryFunding(id);
@@ -616,6 +641,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         if (current.status === 'open' && new Date(current.listingExpiresAt).getTime() <= nowMs) {
           return { conflict: true, status: 'expired' };
         }
+        if (lockedDeliveryFields(current, fields, bindVeriProMember)) return { conflict: 'need_claimed_fields_locked', status: current.status };
         const changing = payeeChange(current, fields);
         let native = false;
         if (changing && bindVeriProMember) {
@@ -686,7 +712,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
           await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + claimedByMemberId]);
         }
         const locked = await client.query(
-          `SELECT status, vendor_address, listing_expires_at, trade_category, ${FUNDED_SQL('charity_needs')} AS has_funding
+          `SELECT status, vendor_address, listing_expires_at, trade_category, application_id, ${FUNDED_SQL('charity_needs')} AS has_funding
              FROM charity_needs WHERE id = $1 FOR UPDATE`, [id]);
         const before = locked.rows[0];
         if (before && !before.vendor_address && before.status === 'open' && new Date(before.listing_expires_at).getTime() > nowMs) {
@@ -699,19 +725,26 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
             if (active.rows[0].count >= MAX_ACTIVE_CLAIMS) return { conflict: 'claim_limit_reached' };
           }
         }
+        let claimedArea = null;
+        if (before && !before.vendor_address && before.status === 'open') {
+          // Read the charity while holding the need lock; share lock keeps the bio stable until commit.
+          const charity = await client.query('SELECT public_bio FROM applications WHERE id = $1 FOR SHARE', [before.application_id]);
+          claimedArea = claimedAreaFor(charity.rows[0]);
+        }
         const updated = await client.query(
           `UPDATE charity_needs
               SET vendor_name = $2,
                   vendor_address = $3,
                   claimed_by_member_id = $4,
                   claimed_at = $5,
-                  updated_at = $5
+                  updated_at = $5,
+                  claimed_area = $6::jsonb
             WHERE id = $1
               AND status = 'open'
               AND vendor_address IS NULL
               AND listing_expires_at > $5
             RETURNING ${NEED_COLUMNS}`,
-          [id, vendorName, vendorAddress, claimedByMemberId || null, at]
+          [id, vendorName, vendorAddress, claimedByMemberId || null, at, claimedArea ? JSON.stringify(claimedArea) : null]
         );
         if (updated.rows[0]) {
           await client.query(
@@ -751,7 +784,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         const updated = await client.query(
           `UPDATE charity_needs
               SET vendor_name = NULL, vendor_address = NULL, claimed_by_member_id = NULL,
-                  claimed_at = NULL, updated_at = $2
+                  claimed_at = NULL, claimed_area = NULL, updated_at = $2
             WHERE id = $1 AND claimed_by_member_id = $3 AND NOT ${FUNDED_SQL('charity_needs')}
             RETURNING ${NEED_COLUMNS}`, [id, at, current.claimedByMemberId]);
         if (!updated.rows[0]) return { conflict: 'need_reserved', status: current.status };
@@ -892,6 +925,16 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         [id, iso(nowMs)]
       );
       return rowCount === 1;
+    },
+    async freezeUnsavedClaimAreas(applicationId, area) {
+      const frozen = normalizeArea(area);
+      if (!frozen) return;
+      await getPool().query(
+        `UPDATE charity_needs SET claimed_area = $2::jsonb
+          WHERE application_id = $1 AND claimed_area IS NULL
+            AND (vendor_address IS NOT NULL OR claimed_by_member_id IS NOT NULL)`,
+        [applicationId, JSON.stringify(frozen)]
+      );
     },
     async listPublicNeeds({ nowMs = Date.now(), charityId = null } = {}) {
       const { rows } = await getPool().query(

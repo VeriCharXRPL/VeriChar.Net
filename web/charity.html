@@ -2062,6 +2062,30 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       r = await api(`/v1/charity/needs/${encodeURIComponent(editingId)}/publish`, { method: 'POST', auth: true });
       message = 'Need published on Testnet';
     }
+    if (!r.ok && r.status === 409 && r.body && r.body.error === 'need_claimed_fields_locked' && editingId) {
+      const id = editingId;
+      let current = null;
+      try {
+        const fresh = await api('/v1/charity/needs', { method: 'GET', auth: true });
+        if (fresh.ok && fresh.body && Array.isArray(fresh.body.needs)) {
+          needs = fresh.body.needs;
+          current = needs.find((n) => n.id === id) || null;
+          renderNeeds();
+        }
+      } catch (e) { /* The server already confirmed that this need was claimed. */ }
+      $('#saveNeed').disabled = false; $('#saveDraft').disabled = false;
+      if (editingId === id) {
+        if (current) {
+          openDrawer(current);
+        } else {
+          // The claimed need could not be fetched again. Lock the fields using the server's answer.
+          form.tradeCategory.disabled = true;
+          form.postalCode.readOnly = true;
+        }
+        showMsg($('#needFormMsg'), 'err', 'Someone already accepted this job.');
+      }
+      return;
+    }
     $('#saveNeed').disabled = false; $('#saveDraft').disabled = false;
     if (!r.ok) return showMsg($('#needFormMsg'), 'err', errorText(r.body, r.status));
     closeDrawer();

@@ -68,7 +68,6 @@ const {
   readVendorTrustConfig,
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
-const { createDescriptionFilter } = require('./publicDescription');
 const { charityArea, formatArea } = require('./charityArea');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
 const { publicBioView, presentBio, protectedApplication, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
@@ -589,9 +588,7 @@ function createApiServer({
   if (charityPortalStore && charityPortalStore.kind === 'memory' && donorStore && typeof donorStore.bindCharityPortal === 'function') {
     donorStore.bindCharityPortal(charityPortalStore);
   }
-  const descriptionFilter = createDescriptionFilter({ portalStore: charityPortalStore, veriproStore, now, corsOrigins });
   const handleCharityPortal = createCharityPortalRoutes({
-    descriptionFilter,
     sendJson,
     readBody,
     applicationStore,
@@ -611,7 +608,6 @@ function createApiServer({
     revokeAccountSession: handleAccount.revokeAccountSession,
   });
   const handleDeliveries = createDeliveryRoutes({
-    descriptionFilter,
     sendJson,
     readBody,
     portalStore: charityPortalStore,
@@ -632,7 +628,6 @@ function createApiServer({
     pushNotifier,
   });
   const handleDonor = createDonorRoutes({
-    descriptionFilter,
     sendJson,
     readBody,
     portalStore: charityPortalStore,

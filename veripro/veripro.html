@@ -293,6 +293,7 @@ textarea{min-height:74px;resize:vertical}
           <button class="btn" type="button" id="acceptSelected" hidden>Accept selected</button>
         </form>
         <div class="msg" id="jobsMsg" aria-live="polite">Load jobs once the Testnet gate is enabled.</div>
+        <div class="btns"><button class="btn gold" type="button" id="openTradeSetup" hidden>Choose your trade</button></div>
         <div class="joblist" id="jobList" aria-live="polite"></div>
       </div>
     </section>
@@ -382,6 +383,12 @@ textarea{min-height:74px;resize:vertical}
         </div>
         <div class="msg" id="vpXamanMsg" aria-live="polite">Not signed in.</div>
       </div>
+
+      <form class="payout-profile" id="tradeForm" novalidate hidden>
+        <div class="fld"><label for="tradeSelect">Trade</label><select id="tradeSelect" required></select></div>
+        <div class="msg" id="tradeMsg" aria-live="polite"></div>
+        <div class="btns"><button class="btn gold" type="submit" id="tradeSave" disabled>Save changes</button></div>
+      </form>
 
       <form class="payout-profile" id="payoutForm" novalidate hidden>
         <h3>Payout range</h3>
@@ -532,14 +539,23 @@ textarea{min-height:74px;resize:vertical}
   var API = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') ? '' : 'https://api.verichar.net';
   var TABS = ['overview', 'jobs', 'post', 'earnings', 'auth', 'proof', 'confidentiality'];
   var currentTab = 'overview';
+  var pendingAcceptError = null;
   var state = { gateOpen: false, sessionToken: '', member: null, xaman: null, xamanSocket: null, dropPhoto: null, dropGps: null, dropConsentAt: null };
 
   function $(id) { return document.getElementById(id); }
   function setMsg(id, text, kind) {
     var el = $(id);
     if (!el) return;
+    // Automatic and periodic reloads must not hide a pending acceptance error.
+    if (id === 'jobsMsg' && pendingAcceptError) {
+      text = pendingAcceptError.text;
+      kind = pendingAcceptError.kind;
+    }
     el.textContent = text;
     el.className = 'msg' + (kind ? ' ' + kind : '');
+    if (id === 'jobsMsg' && typeof syncTradeProfile === 'function' && $('openTradeSetup')) {
+      $('openTradeSetup').hidden = !needsTrade() || text !== 'Add your verified trade to see matching jobs.';
+    }
   }
 
   function showTab(name, options) {
@@ -948,6 +964,7 @@ textarea{min-height:74px;resize:vertical}
     return Boolean(state.sessionToken && state.member && ['professional', 'tradesperson', 'supplier'].indexOf(state.member.memberRole) >= 0);
   }
   function syncPayoutProfile() {
+    syncTradeProfile();
     var form = $('payoutForm');
     if (!form || !form.addEventListener) return;
     var token = isPayoutPro() ? state.sessionToken : '';
@@ -1088,6 +1105,136 @@ textarea{min-height:74px;resize:vertical}
     }
   }
 
+  var tradeSession = { token: '', busy: false, timer: null };
+  function needsTrade() {
+    return Boolean(isPayoutPro() && state.member.status === 'verified'
+      && !(state.member.publicRecord && state.member.publicRecord.matchResult === 'revoked')
+      && state.member.tradeCategory == null);
+  }
+  function syncTradeProfile() {
+    var form = $('tradeForm');
+    if (!form) return;
+    var token = state.sessionToken || '';
+    if (tradeSession.token !== token) {
+      if (tradeSession.timer) clearTimeout(tradeSession.timer);
+      tradeSession = { token: token, busy: false, timer: null };
+      $('tradeSelect').value = '';
+      setMsg('tradeMsg', '', '');
+      $('tradeSelect').disabled = false;
+      $('tradeSave').disabled = true;
+    }
+    form.hidden = !needsTrade();
+    var open = $('openTradeSetup');
+    if (open) open.hidden = !needsTrade() || !$('jobsMsg')
+      || $('jobsMsg').textContent !== 'Add your verified trade to see matching jobs.';
+  }
+  function finishTrade(tradeCategory) {
+    state.member = Object.assign({}, state.member, { tradeCategory: tradeCategory });
+    syncTradeProfile();
+    $('jobList').innerHTML = '';
+    updateBatchBtn();
+    if (currentTab === 'auth') showTab('jobs');
+    else if (state.gateOpen) void loadJobs();
+  }
+  async function saveInitialTrade() {
+    var current = tradeSession;
+    if (!current.token || current.busy || !needsTrade()) return;
+    var selected = $('tradeSelect').value;
+    if (!Object.hasOwn(TRADE_LABELS, selected)) return;
+    if (current.timer) { clearTimeout(current.timer); current.timer = null; }
+    current.busy = true;
+    current.pending = selected;
+    $('tradeSave').disabled = true;
+    $('tradeSelect').disabled = true;
+    setMsg('tradeMsg', '', '');
+    var r = { ok: false, status: 0, data: null };
+    try {
+      var timeout;
+      try {
+        r = await Promise.race([
+          api('POST', '/trade', { tradeCategory: selected }),
+          new Promise(function (resolve) { timeout = setTimeout(function () { resolve({ ok: false, status: 0, data: null }); }, 15000); })
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+      if (tradeSession !== current) return;
+      if (!r.ok && (r.status === 409 || r.status === 0 || r.status >= 500 || r.status === 408)) {
+        var latest = await api('GET', '/trade');
+        if (latest.ok && latest.data && latest.data.tradeCategory) r = latest;
+      }
+    } catch (e) {
+      r = { ok: false, status: 0, data: null };
+    }
+    if (tradeSession !== current) return;
+    current.busy = false;
+    $('tradeSelect').disabled = false;
+    $('tradeSave').disabled = false;
+    if (r.ok && r.data && Object.hasOwn(TRADE_LABELS, r.data.tradeCategory)) {
+      finishTrade(r.data.tradeCategory);
+      return;
+    }
+    if (r.status === 401) {
+      state.sessionToken = '';
+      state.member = null;
+      syncPayoutProfile();
+      $('confidentialityProfile').hidden = true;
+      $('jobList').innerHTML = '';
+      $('vpXamanStart').hidden = false;
+      $('vpXamanOut').hidden = true;
+      setMsg('vpXamanMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+      showTab('auth');
+      return;
+    }
+    if (r.status === 403) {
+      $('tradeForm').hidden = true;
+      $('openTradeSetup').hidden = true;
+      setMsg('vpXamanMsg', 'Add your verified trade to see matching jobs.', 'warn');
+      return;
+    }
+    setMsg('tradeMsg', 'Could not reach the VeriPro API.', 'warn');
+    if (r.status === 0 || r.status === 408 || r.status === 429 || r.status >= 500) {
+      current.timer = setTimeout(function () {
+        current.timer = null;
+        if (tradeSession === current && currentTab === 'auth') void saveInitialTrade();
+      }, 5000);
+    }
+  }
+  if ($('tradeForm') && $('tradeSelect')) {
+    var emptyTrade = document.createElement('option');
+    emptyTrade.value = '';
+    emptyTrade.textContent = 'Choose a trade.';
+    emptyTrade.disabled = true;
+    $('tradeSelect').appendChild(emptyTrade);
+    Object.keys(TRADE_LABELS).forEach(function (key) {
+      var option = document.createElement('option');
+      option.value = key;
+      option.textContent = TRADE_LABELS[key];
+      $('tradeSelect').appendChild(option);
+    });
+    $('tradeSelect').value = '';
+    $('tradeSelect').addEventListener('change', function () {
+      if (tradeSession.timer) { clearTimeout(tradeSession.timer); tradeSession.timer = null; }
+      $('tradeSave').disabled = tradeSession.busy || !$('tradeSelect').value;
+      setMsg('tradeMsg', '', '');
+    });
+    $('tradeForm').addEventListener('submit', function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      void saveInitialTrade();
+    });
+    $('openTradeSetup').addEventListener('click', function () {
+      if (!needsTrade()) { syncTradeProfile(); return; }
+      showTab('auth');
+      if (typeof $('tradeSelect').focus === 'function') $('tradeSelect').focus();
+    });
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('online', function () {
+        if (currentTab === 'auth' && needsTrade() && !tradeSession.busy
+            && tradeSession.pending && $('tradeMsg').textContent) void saveInitialTrade();
+      });
+    }
+  }
+
   var jobsLoadId = 0;
   var releaseRecoveryTimer = null;
   var releaseRecovery = false;
@@ -1096,7 +1243,14 @@ textarea{min-height:74px;resize:vertical}
 
   function showAcceptMessage(text, kind) {
     acceptMessageVersion++;
+    pendingAcceptError = { text: text, kind: kind };
     setMsg('jobsMsg', text, kind);
+  }
+  function clearAcceptError() {
+    if (!pendingAcceptError) return;
+    pendingAcceptError = null;
+    acceptMessageVersion++;
+    setMsg('jobsMsg', '', '');
   }
 
   function markReleaseRecovery(delay) {
@@ -1175,11 +1329,15 @@ textarea{min-height:74px;resize:vertical}
         if (releaseRecoveryTimer) { clearTimeout(releaseRecoveryTimer); releaseRecoveryTimer = null; }
       }
       releaseSavedRows = null;
+      if (loadId === jobsLoadId && state.member && r.data) {
+        if (r.data.tradeSetupRequired) state.member.tradeCategory = null;
+        syncTradeProfile();
+      }
       if (staleMessage()) {
         // Keep the result of an acceptance that finished after this load began.
       } else if (preserved && (!quiet || preserveMessage === 'accept-race')) {
-        jobsMsg.textContent = preserved.text;
-        jobsMsg.className = preserved.className;
+        setMsg('jobsMsg', preserved.text, '');
+        if (!pendingAcceptError) jobsMsg.className = preserved.className;
       } else if (verificationRequired) {
         setMsg('jobsMsg', 'Add your verified trade to see matching jobs.', 'warn');
       } else {
@@ -1283,6 +1441,7 @@ textarea{min-height:74px;resize:vertical}
               return;
             }
             accBtn.disabled = true;
+            clearAcceptError();
             try {
               var ar = await acceptWithConfidentiality('/jobs/' + encodeURIComponent(j.needId) + '/accept', {});
               if (!ar) return;
@@ -1290,6 +1449,8 @@ textarea{min-height:74px;resize:vertical}
                 handleAcceptFailure(ar);
                 return;
               }
+              pendingAcceptError = null;
+              acceptMessageVersion++;
               setMsg('jobsMsg', 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', 'ok');
               loadJobs(true);
             } catch (e) {
@@ -1397,6 +1558,7 @@ textarea{min-height:74px;resize:vertical}
       }
       var btn = $('acceptSelected');
       btn.disabled = true;
+      clearAcceptError();
       try {
         var r = await acceptWithConfidentiality('/jobs/accept-batch', { needIds: ids });
         if (!r) return;
@@ -1412,6 +1574,8 @@ textarea{min-height:74px;resize:vertical}
           handleAcceptFailure(r);
           return;
         }
+        pendingAcceptError = null;
+        acceptMessageVersion++;
         setMsg('jobsMsg', 'Accepted ' + okCount + ' job' + (okCount === 1 ? '' : 's') + (failCount ? ' (' + failCount + ' already taken).' : '.'), 'ok');
         loadJobs(true);
       } catch (e) {
@@ -1649,6 +1813,7 @@ textarea{min-height:74px;resize:vertical}
     if (state.sessionToken) { try { await api('POST', '/auth/logout', {}); } catch (e) { /* ignore */ } }
     state.sessionToken = '';
     state.member = null;
+    pendingAcceptError = null;
     $('confidentialityProfile').hidden = true;
     syncPayoutProfile();
     $('jobList').innerHTML = '';
