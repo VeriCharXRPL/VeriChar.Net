@@ -1679,17 +1679,25 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   // ---------- data ----------
   let registry = null;
-  async function refreshAll() {
+  async function refreshAll(forRelease = false) {
     const me = await api('/v1/charity/session', { auth: true });
-    if (!me.ok) { render(); return; }
+    if (!me.ok) { render(); return false; }
     charity = me.body.charity; registry = me.body.registryCheck;
+    let refreshed = true;
     if (charity.canListNeeds) {
       const r = await api('/v1/charity/needs', { auth: true });
-      needs = r.ok ? r.body.needs : [];
-      if (!r.ok) showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
+      if (r.ok) needs = r.body.needs;
+      else {
+        refreshed = false;
+        if (forRelease !== true) {
+          needs = [];
+          showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
+        }
+      }
     } else needs = [];
     render();
     if (charity.canListNeeds) { loadDeliveries(); loadNotices(); resumeDecision(); if (hubTab === 'security') renderSecurity(); }
+    return refreshed;
   }
 
   function render() {
@@ -1873,25 +1881,68 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   async function releaseClaim(button) {
     if (button.disabled) return;
     button.disabled = true;
+    const id = button.dataset.releaseClaim;
+    const offline = 'Could not reach the VeriChar API.';
+    const generic = 'Something went wrong. Please try again.';
+    const showError = (text) => {
+      showMsg($('#needsMsg'), 'err', text);
+      if (!session) {
+        const panels = [['xamanPanel', 'xamanMsg'], ['emailPanel', 'emailMsg'], ['manualPanel', 'challengeMsg']];
+        for (const [panel, target] of panels) {
+          if (!$('#' + panel).hidden) showMsg($('#' + target), 'err', text);
+        }
+      } else if ($('#dashView').hidden) {
+        toast(text);
+      }
+    };
     try {
-      const r = await api('/v1/charity/needs/' + encodeURIComponent(button.dataset.releaseClaim) + '/release-claim', { method: 'POST', auth: true });
-      if (!r.ok) {
-        showMsg($('#needsMsg'), '', '');
-        const code = r.body && r.body.error;
-        const reserved = r.status === 409 && code === 'need_reserved';
-        await refreshAll();
-        if (reserved) {
-          needs = needs.map((n) => n.id === button.dataset.releaseClaim ? { ...n, funded: true } : n);
-          renderNeeds();
-          showMsg($('#needsMsg'), '', '');
-        } else if (code && Object.prototype.hasOwnProperty.call(ERRORS, code) && code !== 'invalid_field') {
-          showMsg($('#needsMsg'), 'err', ERRORS[code]);
-        } else if (r.status === 0 || r.status >= 500 || r.status === 408 || r.status === 429) {
-          showMsg($('#needsMsg'), 'err', 'Could not reach the VeriChar API.');
+      const r = await api('/v1/charity/needs/' + encodeURIComponent(id) + '/release-claim', { method: 'POST', auth: true });
+      const code = r.body && typeof r.body.error === 'string' ? r.body.error : '';
+      if (r.ok) {
+        const refreshed = await refreshAll(true);
+        if (refreshed === false) {
+          needs = needs.map((n) => n.id === id ? { ...n, vendor: null, claimed: false, claimedByPro: false } : n);
+          if (session && charity && charity.canListNeeds) renderNeeds();
+          showError(session ? offline : ERRORS.session_expired_or_invalid);
         }
         return;
       }
-      await refreshAll();
+      const refreshed = await refreshAll(true);
+      const current = needs.find((n) => n.id === id);
+      if (!session) {
+        const mapped = code && Object.prototype.hasOwnProperty.call(ERRORS, code) && typeof ERRORS[code] === 'string'
+          && code !== 'invalid_field' ? ERRORS[code] : '';
+        showError(mapped || ERRORS.session_expired_or_invalid);
+        return;
+      }
+      if (r.status === 409 && code === 'need_reserved') {
+        needs = needs.map((n) => n.id === id ? { ...n, funded: true } : n);
+        renderNeeds();
+        if (refreshed === false) showError(offline);
+        else showMsg($('#needsMsg'), '', '');
+        return;
+      }
+      if (r.status === 404 && code === 'need_not_found') {
+        needs = needs.filter((n) => n.id !== id);
+        renderNeeds();
+        if (refreshed === false) showError(offline);
+        else showMsg($('#needsMsg'), '', '');
+        return;
+      }
+      if (r.status === 409 && code === 'need_not_claimed' && refreshed !== false && (!current || !current.claimedByPro)) {
+        showMsg($('#needsMsg'), '', '');
+        return;
+      }
+      if (refreshed === false && r.status === 0) { showError(offline); return; }
+      const mapped = code && code !== 'invalid_field' && Object.prototype.hasOwnProperty.call(ERRORS, code)
+        && typeof ERRORS[code] === 'string' ? ERRORS[code] : '';
+      if (mapped) showError(mapped);
+      else if (r.status === 401) showError(ERRORS.unauthorized);
+      else if (r.status === 429) showError(ERRORS.rate_limited);
+      else if (r.status === 0 || r.status >= 500 || r.status === 408) showError(offline);
+      else showError(generic);
+    } catch (e) {
+      showError(generic);
     } finally {
       button.disabled = false;
     }

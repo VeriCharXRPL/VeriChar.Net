@@ -180,6 +180,35 @@ describe('memory escrow linking versus claim release', () => {
   });
 });
 
+describe('memory escrow linking requires a payee lookup', () => {
+  it('rejects links while unbound and accepts the current payee after createDeliveryRoutes binds it', async () => {
+    const p = people();
+    const charity = { id: p.appId, kind: 'charity', status: 'verified', public_name: 'Relief Charity' };
+    const portalStore = createMemoryCharityPortalStore({ resolveCharity: async () => charity });
+    const unbound = createMemoryDeliveryStore();
+    const bound = createMemoryDeliveryStore();
+    const h = harness(p, portalStore, bound);
+    const n = await h.create();
+    await h.claim(n.id);
+
+    const entry = h.record(n.id, h.facts(n));
+    assert.deepEqual(await unbound.linkEscrow(entry), { conflict: 'escrow_wrong_vendor' });
+    assert.deepEqual(await unbound.listEscrowsForNeeds([n.id]), []);
+    assert.deepEqual(await unbound.listEvents([n.id]), []);
+
+    const stale = h.record(n.id, h.facts(n, p.two));
+    assert.deepEqual(await bound.linkEscrow(stale), { conflict: 'escrow_wrong_vendor' });
+    const linked = await bound.linkEscrow(entry);
+    assert.equal(linked.conflict, undefined, JSON.stringify(linked));
+    assert.equal(linked.destination, p.one.address);
+
+    unbound.bindCurrentPayee((id) => portalStore.currentPayee(id));
+    unbound.bindCurrentPayee(null);
+    assert.deepEqual(await unbound.linkEscrow(entry), { conflict: 'escrow_wrong_vendor' });
+    assert.deepEqual(await unbound.listEscrowsForNeeds([n.id]), []);
+  });
+});
+
 if (PG_URL) {
   describe('Postgres concurrent escrow linking and claim release', () => {
     const { Pool } = require('pg');

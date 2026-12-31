@@ -702,6 +702,9 @@ function createApiServer({
 
   const handleVeriNow = createVeriNowRoutes({
     sendJson,
+    resolveCharity,
+    listCharityBiosForAccount: typeof applicationStore.listCharityBiosForAccount === 'function'
+      ? (account) => applicationStore.listCharityBiosForAccount(account) : null,
     readBody,
     verinowStore,
     portalStore: charityPortalStore,
@@ -809,11 +812,17 @@ function createApiServer({
     if (request.method === 'GET' && url.pathname === '/v1/public/charities') {
       try {
         const rows = await applicationStore.listPublicCharities();
+        const compare = (a, b) => {
+          const x = String(a == null ? '' : a), y = String(b == null ? '' : b);
+          return x < y ? -1 : x > y ? 1 : 0;
+        };
         const charities = rows.map((row) => {
-          if (!Object.prototype.hasOwnProperty.call(row, 'bio')) return row;
           const { bio, ...charity } = row;
-          return isProtectedCharity(bio) ? { name: PROTECTED_CHARITY, summary: '' } : charity;
-        });
+          const hasBio = Object.prototype.hasOwnProperty.call(row, 'bio') && bio !== undefined;
+          const view = !hasBio || isProtectedCharity(bio) ? { name: PROTECTED_CHARITY, summary: '' } : charity;
+          return { id: row.id, view };
+        }).sort((a, b) => compare(a.view.name, b.view.name) || compare(a.id, b.id))
+          .map((entry) => entry.view);
         return sendJson(response, 200, { charities });
       } catch {
         console.error('Public charity directory request failed.');

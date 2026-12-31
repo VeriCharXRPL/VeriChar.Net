@@ -126,14 +126,12 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
   return {
     kind: 'memory',
     bindCurrentPayee(readPayee) {
-      currentPayee = readPayee;
+      currentPayee = typeof readPayee === 'function' ? readPayee : null;
     },
     async linkEscrow(record, nowMs = now()) {
       // Synchronous from this check through the write, so a claim cannot be released in between.
-      if (currentPayee) {
-        const payee = currentPayee(record.needId);
-        if (!payee || payee !== record.destination) return { conflict: 'escrow_wrong_vendor' };
-      }
+      const payee = currentPayee ? currentPayee(record.needId) : null;
+      if (!payee || payee !== record.destination) return { conflict: 'escrow_wrong_vendor' };
       for (const e of escrows.values()) {
         if (e.owner === record.owner && e.sequence === record.sequence) return { conflict: 'escrow_already_linked' };
       }

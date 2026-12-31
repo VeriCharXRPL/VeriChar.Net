@@ -44,7 +44,7 @@ describe('Xaman return across portals', () => {
 
   it('donate keeps the pending gift in localStorage and resumes a signed return', () => {
     const donate = read('web/donate.html');
-    assert.match(donate, /verichar\.donorGift\.v1/);
+    assert.match(donate, /verichar\.donorGift\.v2/);
     assert.match(donate, /store\.set\(PENDING_KEY/);
     assert.match(donate, /finish\(p, \{ attempts: 4 \}\)/);
   });

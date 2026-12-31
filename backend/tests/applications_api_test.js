@@ -63,7 +63,7 @@ describe('organization application API', () => {
             created_at: storedApplication.created_at,
           };
         },
-        listPublicCharities: async () => publicCharities,
+        listPublicCharities: async () => publicCharities.map((charity) => ({ ...charity, bio: null })),
         listForReview: async () => storedApplication ? [storedApplication] : [],
         getForReview: async (id) => id === storedApplication?.id ? storedApplication : null,
         getIrsEoBmfRecordByEin: async (ein) => {

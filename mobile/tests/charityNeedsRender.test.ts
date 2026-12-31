@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as needsState from '../src/state/charityNeeds.ts';
+import * as copy from '../src/ui/copy.ts';
 import type { CharityNeed } from '../src/state/charityNeeds.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 
-function mount(initial: CharityNeed[] = []) {
+function mount(initial: CharityNeed[] = [], actualCopy = false) {
   const slots: Any[] = [];
   const effects: Array<() => void> = [];
   let index = 0;
@@ -36,9 +37,16 @@ function mount(initial: CharityNeed[] = []) {
   };
   let needs = initial;
   const calls: Array<{ action: string; id?: string; body?: Any }> = [];
-  const control = { releaseError: false, reserved: false };
+  const control: {
+  releaseError: boolean; reserved: boolean; failure?: { code?: string; remove?: boolean; listFails?: boolean; released?: boolean; success?: boolean };
+  listFails?: boolean; lists: number;
+} = { releaseError: false, reserved: false, lists: 0 };
   const api = {
-    listCharityNeeds: async () => ({ needs }),
+    listCharityNeeds: async () => {
+      control.lists += 1;
+      if (control.listFails) throw Object.assign(new Error('list_unavailable_code'), { code: 'list_unavailable_code' });
+      return { needs };
+    },
     getCharityProfile: async () => ({ charity: { organizationName: 'River Relief', canPublish: true } }),
     getCharityPortalConfig: async () => ({ shippingTiers: [] }),
     createCharityNeed: async (body: Any, draft: boolean) => {
@@ -54,6 +62,17 @@ function mount(initial: CharityNeed[] = []) {
     },
     releaseCharityClaim: async (id: string) => {
       calls.push({ action: 'release', id });
+      if (control.failure) {
+        const f = control.failure;
+        if (f.remove) needs = needs.filter((n) => n.id !== id);
+        if (f.released || f.success) {
+          needs = needs.map((n) => n.id === id ? { ...n, vendor: null, claimed: false, claimedByPro: false } : n);
+        }
+        control.listFails = Boolean(f.listFails);
+        if (f.success) return { need: needs.find((n) => n.id === id) };
+        if (f.code === undefined) throw new Error('unexpected_internal_error');
+        throw Object.assign(new Error(f.code), { code: f.code });
+      }
       if (control.reserved) {
         needs = needs.map((n) => n.id === id ? { ...n, funded: true } : n);
         throw Object.assign(new Error('need_reserved'), { code: 'need_reserved' });
@@ -74,7 +93,7 @@ function mount(initial: CharityNeed[] = []) {
     'react-native': { StyleSheet: { create: (s: Any) => s }, Text: 'Text', View: 'View' },
     '../../ui/Amount.tsx': stubs,
     '../../ui/kit.tsx': { ...stubs, FOOTER_LINE: '' },
-    '../../ui/copy.ts': { codeOf: (e: Any) => e?.code, say: (e: Any) => String(e?.message || e) },
+    '../../ui/copy.ts': actualCopy ? copy : { codeOf: (e: Any) => e?.code, say: (e: Any) => String(e?.message || e) },
     '../../ui/money.ts': { toggleReveal: () => null },
     '../../ui/theme.ts': { theme: { font: {} } },
     '../../state/charityNeeds.ts': needsState,
@@ -215,4 +234,67 @@ test('CharityNeeds hides release for funded needs and silently refreshes after n
   const fundedOnly = mount([base]);
   await fundedOnly.start();
   assert.equal(fundedOnly.button('Release claim'), undefined);
+});
+
+test('CharityNeeds shows safe errors for failed releases, allows retry, and silently drops a missing need', async () => {
+  const base: CharityNeed = {
+    id: 'need-1', status: 'open', item: 'Water', quantity: 1, unitPriceXrp: '2', totalXrp: '2',
+    amountUsd: '5', currency: 'XRP', vendor: { name: 'Claiming Pro', address: 'rAddress' },
+    claimed: true, claimedByPro: true, description: 'Drinking water.',
+    listingExpiresAt: new Date(Date.now() + 86400000).toISOString(), cancelAfterDays: 30,
+  };
+  const other = { ...base, id: 'need-2', item: 'Blankets' };
+  const generic = 'Something went wrong. Nothing was sent. Try again.';
+  const cases: Array<[string | undefined, string]> = [
+    ['some_unmapped_code', generic],
+    ['invalid_field', generic],
+    ['claim_not_releasable', generic],
+    ['__proto__', generic],
+    ['constructor', generic],
+    [undefined, generic],
+    ['network', "You're offline. Nothing was sent."],
+    ['need_not_open', 'This need is no longer open. Refresh the list to see its latest status.'],
+    ['wallet_signature_required', 'Sign in with Xaman first.'],
+  ];
+  for (const [code, expected] of cases) {
+    const s = mount([base, other], true);
+    await s.start();
+    s.control.failure = { code };
+    await s.press('Release claim');
+    assert.deepEqual(s.named('Note').map((n) => n.props.children.flat().join('')), [expected], String(code));
+    assert.equal(s.named('Button').filter((b) => b.props.label === 'Release claim').length, 2);
+    s.control.failure = undefined;
+    await s.press('Release claim');
+    assert.equal(s.named('Button').filter((b) => b.props.label === 'Release claim').length, 1);
+    assert.equal(s.named('Note').length, 0);
+  }
+
+  const missing = mount([base, other], true);
+  await missing.start();
+  missing.control.failure = { code: 'need_not_found', remove: true };
+  await missing.press('Release claim');
+  assert.equal(missing.named('Note').length, 0);
+  assert.equal(missing.text().includes('Water'), false);
+  assert.ok(missing.text().includes('Blankets'));
+
+  const already = mount([base, other], true);
+  await already.start();
+  already.control.failure = { code: 'need_not_claimed', released: true };
+  await already.press('Release claim');
+  assert.equal(already.named('Note').length, 0);
+  assert.equal(already.named('Button').filter((b) => b.props.label === 'Release claim').length, 1);
+
+  for (const failure of [
+    { code: 'some_unmapped_code', listFails: true },
+    { code: 'need_not_found', remove: true, listFails: true },
+    { success: true, listFails: true },
+  ]) {
+    const s = mount([base, other], true);
+    await s.start();
+    s.control.failure = failure;
+    await s.press('Release claim');
+    assert.deepEqual(s.named('Note').map((n) => n.props.children.flat().join('')), [generic]);
+    assert.equal(s.named('Button').filter((b) => b.props.label === 'Release claim').length,
+      failure.code === 'some_unmapped_code' ? 2 : 1);
+  }
 });

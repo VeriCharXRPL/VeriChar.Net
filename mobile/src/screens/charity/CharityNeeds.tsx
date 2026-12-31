@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { ApiClient } from '../../api/client.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { Body, Button, Field, Note, Row, Title, Workspace, FOOTER_LINE } from '../../ui/kit.tsx';
-import { codeOf, say } from '../../ui/copy.ts';
+import { codeOf, plain, say } from '../../ui/copy.ts';
 import { toggleReveal } from '../../ui/money.ts';
 import { theme } from '../../ui/theme.ts';
 import {
@@ -28,7 +28,10 @@ const ERRORS: Record<string, string> = {
   need_not_found: 'This need could not be found. Refresh the list.',
   wallet_link_required: 'Connect your signing account in Account & Security, then try again.',
 };
-const message = (e: unknown) => ERRORS[codeOf(e)] ?? say(e);
+const message = (e: unknown) => {
+  const code = codeOf(e);
+  return Object.prototype.hasOwnProperty.call(ERRORS, code) ? ERRORS[code]! : say(e);
+};
 const date = (v: string) => {
   const d = new Date(v);
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
@@ -49,14 +52,16 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
   const working = useRef(false);
   const mounted = useRef(true);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<CharityNeed[] | null> => {
     try {
       const [list, profile] = await Promise.all([api.listCharityNeeds(), api.getCharityProfile()]);
-      if (!mounted.current) return;
+      if (!mounted.current) return list.needs;
       setNeeds(list.needs);
       setCharity(profile.charity);
+      return list.needs;
     } catch (e) {
       if (mounted.current) setMsg({ kind: 'err', text: message(e) });
+      return null;
     }
   }, [api]);
 
@@ -126,14 +131,32 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
     try {
       await api.releaseCharityClaim(n.id);
     } catch (e) {
-      await load();
-      if (codeOf(e) === 'need_reserved') {
-        if (mounted.current) setNeeds((list) => list && list.map((item) => item.id === n.id ? { ...item, funded: true } : item));
+      const list = await load();
+      if (!mounted.current) return;
+      const code = codeOf(e);
+      if (code === 'need_reserved') {
+        setNeeds((items) => items && items.map((item) => item.id === n.id ? { ...item, funded: true } : item));
         return;
       }
-      throw e;
+      if (code === 'need_not_found') {
+        setNeeds((items) => items && items.filter((item) => item.id !== n.id));
+        return;
+      }
+      if (code === 'need_not_claimed' && list) {
+        const current = list.find((item) => item.id === n.id);
+        if (!current || !current.claimedByPro) return;
+      }
+      const coded = code !== 'network' || Boolean(e && typeof e === 'object' && 'code' in e && e.code === 'network');
+      const text = code === 'wallet_signature_required' ? 'Sign in with Xaman first.'
+        : code === 'invalid_field' || !coded ? plain(null) : message(e);
+      setMsg({ kind: 'err', text: text || plain(null) });
+      return;
     }
-    await load();
+    const list = await load();
+    if (!list && mounted.current) {
+      setNeeds((items) => items && items.map((item) => item.id === n.id
+        ? { ...item, vendor: null, claimed: false, claimedByPro: false } : item));
+    }
   });
   const withdraw = (n: CharityNeed) => run(async () => {
     await api.withdrawCharityNeed(n.id);

@@ -491,7 +491,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (override && /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(override)) API = override;
   }
   let DEFAULT_TITLE = document.title;
-  const PENDING_KEY = 'verichar.donorGift.v1';
+  const PENDING_KEY = 'verichar.donorGift.v2';
+  const LEGACY_PENDING_KEY = 'verichar.donorGift.v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const CLASSIC_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
   const HASH_RE = /^[0-9A-Fa-f]{64}$/;
@@ -612,6 +613,54 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* private mode */ } },
   };
+  function withCharityName(p, name) {
+    if (!p || typeof p !== 'object' || !p.lock || !Array.isArray(p.lock.parties)) return p;
+    const { charity, charityId, ...rest } = p;
+    return {
+      ...rest,
+      lock: {
+        ...p.lock,
+        parties: p.lock.parties.map((party, index) => {
+          if (!party || typeof party !== 'object') return party;
+          const legacyCharity = typeof party.name === 'string' && party.name.startsWith('Charity: ');
+          return index === 1 || legacyCharity ? { ...party, name: 'Charity: ' + name } : party;
+        }),
+      },
+    };
+  }
+  (function migratePendingGift() {
+    try {
+      let migrated = store.get(PENDING_KEY);
+      for (const kind of ['localStorage', 'sessionStorage']) {
+        let storage = null;
+        try { storage = window[kind]; } catch (e) { continue; }
+        if (!storage) continue;
+        const raw = storage.getItem(LEGACY_PENDING_KEY);
+        if (raw == null) continue;
+        let old = null;
+        try { old = JSON.parse(raw); } catch (e) { old = null; }
+        if (!migrated && old && typeof old === 'object' && !Array.isArray(old)) {
+          migrated = withCharityName(old, 'Protected charity (details after accept)');
+          if (migrated.charity !== undefined || migrated.charityId !== undefined) {
+            const { charity, charityId, ...rest } = migrated;
+            migrated = rest;
+          }
+          const value = JSON.stringify(migrated);
+          try {
+            localStorage.setItem(PENDING_KEY, value);
+          } catch (e) {
+            storage.removeItem(LEGACY_PENDING_KEY);
+            try { localStorage.setItem(PENDING_KEY, value); }
+            catch (retry) {
+              try { localStorage.setItem(LEGACY_PENDING_KEY, value); } catch (unavailable) { /* private mode */ }
+              throw retry;
+            }
+          }
+        }
+        storage.removeItem(LEGACY_PENDING_KEY);
+      }
+    } catch (e) { /* private mode */ }
+  })();
 
   async function api(path, { method = 'GET', body } = {}) {
     const ctl = new AbortController();
@@ -691,6 +740,14 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     const r = await api('/v1/donor/needs');
     if (!r.ok) { $('#needList').innerHTML = ''; return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status)); }
     needs = r.body.needs || [];
+    const savedGift = store.get(PENDING_KEY);
+    if (savedGift && savedGift.lock) {
+      const n = needs.find((x) => x.id === savedGift.needId);
+      if (n && n.charity && n.charity.name) {
+        const refreshed = withCharityName(savedGift, n.charity.name);
+        if (JSON.stringify(refreshed) !== JSON.stringify(savedGift)) store.set(PENDING_KEY, refreshed);
+      }
+    }
     giving = r.body.giving || giving;
     applyNetwork(r.body.network);
     showMsg($('#needsMsg'), '', '');

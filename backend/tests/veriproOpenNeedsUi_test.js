@@ -442,7 +442,7 @@ describe('VeriPro web release recovery', () => {
   });
 });
 
-function loadCharity() {
+function loadCharity({ actualRefresh = false } = {}) {
   const html = fs.readFileSync(path.join(ROOT, 'web/charity.html'), 'utf8');
   const source = /<script id="vc-charity">([\s\S]*?)<\/script>/.exec(html)[1];
   const start = source.indexOf('  function renderNeeds()');
@@ -522,10 +522,27 @@ function loadCharity() {
       actions.set(sel, out);
       return out;
     },
+    loadDeliveries() {}, loadNotices() {}, resumeDecision() {}, renderSecurity() {}, hubTab: '',
     api: async (p, opts = {}) => {
-      if (!opts.method || opts.method === 'GET') return { ok: true, status: 200, body: { needs: state.needs } };
+      if (!opts.method || opts.method === 'GET') {
+        state.gets = (state.gets || 0) + 1;
+        if (actualRefresh) {
+          if (state.expireSession) {
+            sandbox.session = null;
+            return { ok: false, status: 401, body: { error: 'session_expired_or_invalid' } };
+          }
+          if (p === '/v1/charity/session') return { ok: true, status: 200, body: { charity: sandbox.charity, registryCheck: null } };
+          if (state.listFailure) return state.listFailure;
+        }
+        return { ok: true, status: 200, body: { needs: state.needs } };
+      }
       state.calls.push({ path: p, body: opts.body ? JSON.parse(JSON.stringify(opts.body)) : null });
       if (p.endsWith('/release-claim')) {
+        if (state.releaseThrow) throw new Error('unexpected_internal_error');
+        if (state.releaseResponse) {
+          if (state.afterRelease) state.afterRelease();
+          return state.releaseResponse;
+        }
         if (state.releaseError) return { ok: false, status: 409, body: { error: state.releaseError } };
         state.needs = state.needs.map((n) => p.includes(n.id) ? { ...n, vendor: null, claimed: false, claimedByPro: false } : n);
         return { ok: true, status: 200, body: {} };
@@ -542,10 +559,27 @@ function loadCharity() {
       return { ok: true, status: 201, body: {} };
     },
   };
+  let actualSource = '';
+  if (actualRefresh) {
+    const from = (text) => {
+      const at = source.indexOf(text);
+      assert.ok(at >= 0, text);
+      return at;
+    };
+    sandbox.charity.canListNeeds = true;
+    sandbox.renderOverview = () => {};
+    sandbox.renderPending = () => {};
+    sandbox.hubState = () => {};
+    sandbox.registry = null;
+    sandbox.toast = (text) => { state.toast = text; };
+    sandbox.ERRORS = vm.runInNewContext(source.slice(from('  const ERRORS = {'), from('  const FIELD_LABEL =')) + '\nERRORS');
+    actualSource = source.slice(from('  async function refreshAll('), from('  function profileRows()'));
+    actualSource += '\n' + source.slice(from('  function errorText('), from('  function showMsg(')) + '\n';
+  }
   const context = vm.createContext(sandbox);
   vm.runInContext(
     'let needs = []; let editingId = null;\n' +
-    'async function refreshAll() { needs = await api("/v1/charity/needs").then((r) => r.body.needs); renderNeeds(); }\n' +
+    (actualRefresh ? actualSource : 'async function refreshAll() { needs = await api("/v1/charity/needs").then((r) => r.body.needs); renderNeeds(); }\n') +
     source.slice(start, end) + '\n' +
     'globalThis.page = { refreshAll, renderNeeds, loadPreview };',
     context);
@@ -639,6 +673,119 @@ describe('Charity portal runtime form', () => {
     await c.page.refreshAll();
     c.state.releaseError = 'some_unmapped_code';
     await release()[0].dispatch('click');
-    assert.equal(c.$('#needsMsg').textContent, '');
+    assert.equal(c.$('#needsMsg').textContent, 'Something went wrong. Please try again.');
+  });
+
+  it('shows a safe recoverable error for every failed charity release and silently drops a missing need', async () => {
+    const generic = 'Something went wrong. Please try again.';
+    const offline = 'Could not reach the VeriChar API.';
+    async function open() {
+      const c = loadCharity({ actualRefresh: true });
+      const id = randomUUID();
+      const other = randomUUID();
+      const need = (key, item) => ({
+        id: key, item, quantity: 1, unitPriceXrp: '2', amountUsd: '5', description: item,
+        status: 'open', vendor: { name: 'Claiming Pro', address: 'r' + '1'.repeat(33) },
+        claimed: true, claimedByPro: true, destinationTag: 2,
+        listingExpiresAt: new Date(Date.now() + 86400000).toISOString(), cancelAfterDays: 30,
+      });
+      c.state.needs = [need(id, 'Missing water'), need(other, 'Remaining blankets')];
+      await c.page.refreshAll();
+      const buttons = () => c.actions.get('[data-release-claim]') || [];
+      return { c, id, other, buttons };
+    }
+
+    const cases = [
+      [400, { error: 'some_unmapped_code' }, generic],
+      [400, { error: 'invalid_field', field: 'draft' }, generic],
+      [409, { error: 'claim_not_releasable' }, generic],
+      [400, { error: '__proto__' }, generic],
+      [400, { error: 'constructor' }, generic],
+      [403, null, generic],
+      [404, { error: 'not_found' }, generic],
+      [409, { error: 'need_not_open' }, 'Only open needs can be changed.'],
+      [403, { error: 'wallet_signature_required' }, 'Publishing or changing a public need needs your wallet. Sign in with your wallet to continue. Your drafts are saved.'],
+      [429, null, 'Too many requests. Please wait a minute and try again.'],
+      [0, null, offline],
+      [408, null, offline],
+      [500, { error: 'internal_error' }, offline],
+    ];
+    for (const [status, body, expected] of cases) {
+      const { c, id, buttons } = await open();
+      c.state.releaseResponse = { ok: false, status, body };
+      const before = c.state.gets;
+      await buttons()[0].dispatch('click');
+      const label = status + ' ' + JSON.stringify(body);
+      const text = c.$('#needsMsg').textContent;
+      assert.equal(text, expected, label);
+      assert.equal(text.includes('Request failed'), false, label);
+      assert.ok(c.state.gets > before, label);
+      assert.equal(buttons().length, 2, label);
+      assert.equal(buttons()[0].disabled, false, label);
+
+      c.state.releaseResponse = null;
+      await buttons()[0].dispatch('click');
+      assert.equal(c.state.calls.at(-1).path, '/v1/charity/needs/' + id + '/release-claim');
+      assert.equal(buttons().length, 1, label);
+    }
+
+    {
+      const { c, id, other, buttons } = await open();
+      c.$('#needsMsg').textContent = 'Previous message';
+      c.state.releaseResponse = { ok: false, status: 404, body: { error: 'need_not_found' } };
+      c.state.afterRelease = () => { c.state.needs = c.state.needs.filter((n) => n.id !== id); };
+      await buttons()[0].dispatch('click');
+      assert.equal(c.$('#needsMsg').textContent, '');
+      assert.equal(c.$('#needsTable').innerHTML.includes('Missing water'), false);
+      assert.deepEqual(buttons().map((b) => b.dataset.releaseClaim), [other]);
+    }
+
+    {
+      const { c, id, other, buttons } = await open();
+      c.state.releaseResponse = { ok: false, status: 409, body: { error: 'need_not_claimed' } };
+      c.state.afterRelease = () => {
+        c.state.needs = c.state.needs.map((n) => n.id === id ? { ...n, vendor: null, claimed: false, claimedByPro: false } : n);
+      };
+      await buttons()[0].dispatch('click');
+      assert.equal(c.$('#needsMsg').textContent, '');
+      assert.deepEqual(buttons().map((b) => b.dataset.releaseClaim), [other]);
+      assert.ok(c.$('#needsTable').innerHTML.includes('Awaiting verified pro'));
+    }
+
+    for (const response of [
+      { ok: false, status: 0, body: null },
+      { ok: false, status: 404, body: { error: 'need_not_found' } },
+      { ok: true, status: 200, body: {} },
+    ]) {
+      const { c, id, buttons } = await open();
+      c.state.releaseResponse = response;
+      c.state.listFailure = { ok: false, status: 503, body: { error: 'list_unavailable_code' } };
+      await buttons()[0].dispatch('click');
+      assert.equal(c.$('#needsMsg').textContent, offline);
+      assert.ok(c.$('#needsTable').innerHTML.includes('Remaining blankets'));
+      const ids = buttons().map((b) => b.dataset.releaseClaim);
+      assert.equal(ids.includes(id), response.status === 0);
+      assert.ok(buttons().every((b) => !b.disabled));
+    }
+
+    {
+      const { c, buttons } = await open();
+      c.state.releaseThrow = true;
+      await buttons()[0].dispatch('click');
+      assert.equal(c.$('#needsMsg').textContent, generic);
+      assert.equal(buttons()[0].disabled, false);
+    }
+
+    {
+      const { c, buttons } = await open();
+      c.$('#emailPanel').hidden = false;
+      c.$('#xamanPanel').hidden = true;
+      c.$('#manualPanel').hidden = true;
+      c.state.releaseResponse = { ok: false, status: 401, body: { error: 'session_expired_or_invalid' } };
+      c.state.afterRelease = () => { c.state.expireSession = true; };
+      await buttons()[0].dispatch('click');
+      assert.equal(c.$('#signinView').hidden, false);
+      assert.equal(c.$('#emailMsg').textContent, 'Your session has ended. Please sign in again.');
+    }
   });
 });

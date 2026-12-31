@@ -96,7 +96,7 @@ const COPY: Record<string, string> = {
   delete_failed: 'Your account was not deleted. Try again.',
 };
 export function plain(code: string | undefined | null): string {
-  return (code && COPY[code]) || 'Something went wrong. Nothing was sent. Try again.';
+  return (code && Object.prototype.hasOwnProperty.call(COPY, code) && COPY[code]) || 'Something went wrong. Nothing was sent. Try again.';
 }
 export function codeOf(e: unknown): string {
   if (e && typeof e === 'object' && 'code' in e && typeof (e as { code: unknown }).code === 'string') return (e as { code: string }).code;
