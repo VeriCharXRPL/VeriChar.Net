@@ -1,3 +1,4 @@
+import { sha256Hex as testSha256Hex } from '../src/security/proofHash.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -25,8 +26,8 @@ const EMAIL = 'person@example.test';
 function loadModule(file: string, mocks: Record<string, Any>): Any {
   const js = ts.transpileModule(source(file), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText;
   const module = { exports: {} as Any };
-  vm.runInNewContext(js, { module, exports: module.exports, console, Date, Promise, Error, JSON, setTimeout, clearTimeout,
-    require: (name: string) => { if (name in mocks) return mocks[name]; throw new Error('Unexpected import: ' + name); } });
+  vm.runInNewContext(js, { module, exports: module.exports, console, Date, Promise, Error, JSON, setTimeout, clearTimeout, TextEncoder,
+    require: (name: string) => { if (name in mocks) return mocks[name]; if (name === '../security/proofHash.ts') return { sha256Hex: testSha256Hex }; throw new Error('Unexpected import: ' + name); } });
   return module.exports;
 }
 function extract(file: string, name: string, occurrence = 0): string {

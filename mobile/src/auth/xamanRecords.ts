@@ -34,7 +34,17 @@ export function ownerOfRecord(item: DeferredRequest): XamanOwner {
 export const ownerKey = (owner: XamanOwner): string => JSON.stringify([owner.accountId ?? null, owner.role ?? null]);
 
 function contextOf(ctx: PendingRequest['ctx'] | undefined): PendingRequest['ctx'] {
-  return { screen: ctx?.screen ?? '', ...(ctx?.id !== undefined ? { id: ctx.id } : {}) };
+  const reverifying = ctx?.screen === 'xaman-reverify-settings' || ctx?.screen === 'xaman-reverify-signin';
+  const panel = ctx?.panel;
+  return {
+    screen: ctx?.screen ?? '',
+    ...(ctx?.id !== undefined ? { id: ctx.id } : {}),
+    ...(ctx?.screen === 'xaman-reverify-settings' && !ctx.dismissed
+        && (panel === 'home' || panel === 'passcode' || panel === 'twostep' || panel === 'link' || panel === 'vault') ? { panel } : {}),
+    ...(reverifying && ctx?.dismissed === true ? { dismissed: true } : {}),
+    ...(reverifying && ctx?.bound === true ? { bound: true } : {}),
+    ...(reverifying && ctx?.restarted === true ? { restarted: true } : {}),
+  };
 }
 
 /** An unresolved request needs its secret only until the server returns a terminal result. */
@@ -78,6 +88,7 @@ export function storedOutcome(event: Omit<RecoveredSignature, 'request'>): Omit<
   const code = firstString(r.code);
   if (code !== undefined) out.code = code;
   const saved: Omit<RecoveredSignature, 'request'> = { result: out };
+  if (event.gone) saved.gone = true;
   if (event.discarded) {
     saved.discarded = event.discarded;
     const reason = firstString(event.reason, code);

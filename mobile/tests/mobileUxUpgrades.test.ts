@@ -520,6 +520,8 @@ test('regression: cold-start restored full session stays locked after a cancelle
       setCode: () => undefined,
       setChallengeId: () => undefined,
       setStage: () => undefined,
+      reverifyAccount: { current: undefined },
+      reverifying: { current: false },
     };
     const readyCode = between(app, 'onReady={(sec) => {', '\n            }}');
     const ready = compile('(' + readyCode.slice('onReady={'.length, -1) + ')', context) as (s: unknown) => void;

@@ -5,6 +5,7 @@
  */
 import * as SecureStore from 'expo-secure-store';
 import { assertStorable, type AllowedStorageKey } from '../security/seedGuard.ts';
+import { sha256Hex } from '../security/proofHash.ts';
 import { minimalActive, minimalDeferred, ownerKey, ownerOfRecord } from '../auth/xamanRecords.ts';
 
 const OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -140,7 +141,116 @@ export async function saveXamanCheckLater(items: DeferredRequest[], owner: Quiet
     else await saveItem('vc.xamanCheckLater', JSON.stringify(all));
   });
 }
+/** Read saved wallet re-verifications without changing the signer's pending requests. */
+export async function loadPendingWalletReverifications(): Promise<Array<{ challengeId: string; requestSecret: string; accountId?: string }>> {
+  const [active, later] = await Promise.all([
+    loadItem('vc.xamanPending').then((v) => v ? JSON.parse(v) as import('../auth/xamanSession.ts').PendingRequest : null).catch(() => null),
+    serializeLater(readAllLater).catch(() => [] as DeferredRequest[]),
+  ]);
+  const requests = [
+    ...(active ? [active] : []),
+    ...later.filter((item) => item && !item.recovered && item.request).reverse().map((item) => item.request),
+  ];
+  const out: Array<{ challengeId: string; requestSecret: string; accountId?: string }> = [];
+  for (const r of requests) {
+    if (r.kind !== 'account' || r.ctx?.bound !== true
+        || (r.ctx.screen !== 'xaman-reverify-signin' && r.ctx.screen !== 'xaman-reverify-settings')
+        || !r.requestId || !r.requestSecret || out.some((o) => o.challengeId === r.requestId)) continue;
+    out.push({ challengeId: r.requestId, requestSecret: r.requestSecret, ...(r.ctx.id ? { accountId: r.ctx.id } : {}) });
+  }
+  return out;
+}
+
 export function onXamanCheckLaterReset(fn: () => void): () => void {
   resetListeners.add(fn);
   return () => { resetListeners.delete(fn); };
+}
+
+/**
+ * A contact re-verification that may need recovery after a lost response. Only a SHA-256 hash of the
+ * previous session token is stored; recovery uses the current session to match it.
+ */
+export type PendingContactReverification = { challengeId: string; code: string; previousHash: string; at: number };
+const CONTACT_REVERIFY_KEY = 'vc.contactReverify';
+const CONTACT_REVERIFY_MS = 120_000;
+let contactWrites: Promise<unknown> = Promise.resolve();
+function serializeContact<T>(fn: () => Promise<T>): Promise<T> {
+  const p = contactWrites.catch(() => undefined).then(fn);
+  contactWrites = p.catch(() => undefined);
+  return p;
+}
+
+const hashSession = (token: string) => sha256Hex(new TextEncoder().encode(token));
+
+async function readContact(): Promise<PendingContactReverification | null> {
+  const raw = await loadItem(CONTACT_REVERIFY_KEY);
+  if (!raw) return null;
+  let rec: Partial<PendingContactReverification> & { previous?: unknown };
+  try { rec = JSON.parse(raw); } catch {
+    await SecureStore.deleteItemAsync(CONTACT_REVERIFY_KEY, OPTIONS).catch(() => undefined);
+    return null;
+  }
+  const legacy = rec && typeof rec.previous === 'string' && rec.previousHash === undefined;
+  if (rec && typeof rec.challengeId === 'string' && typeof rec.code === 'string' && /^\d{6}$/.test(rec.code)
+      && (legacy || (typeof rec.previousHash === 'string' && /^[0-9a-f]{64}$/.test(rec.previousHash) && rec.previous === undefined))
+      && typeof rec.at === 'number' && Number.isFinite(rec.at)) {
+    if (legacy) {
+      // Earlier builds saved the previous token itself. Replace that record with its hash.
+      try {
+        const migrated = { challengeId: rec.challengeId, code: rec.code, previousHash: await hashSession(rec.previous as string), at: rec.at };
+        await saveItem(CONTACT_REVERIFY_KEY, JSON.stringify(migrated));
+        return migrated;
+      } catch {
+        await SecureStore.deleteItemAsync(CONTACT_REVERIFY_KEY, OPTIONS);
+        return null;
+      }
+    }
+    return { challengeId: rec.challengeId, code: rec.code, previousHash: rec.previousHash as string, at: rec.at };
+  }
+  await SecureStore.deleteItemAsync(CONTACT_REVERIFY_KEY, OPTIONS).catch(() => undefined);
+  return null;
+}
+
+export function savePendingContactReverification(rec: PendingContactReverification): Promise<void> {
+  const value = JSON.stringify({ challengeId: rec.challengeId, code: rec.code, previousHash: rec.previousHash, at: rec.at });
+  return serializeContact(() => saveItem(CONTACT_REVERIFY_KEY, value));
+}
+
+export function loadPendingContactReverification(): Promise<PendingContactReverification | null> {
+  return serializeContact(async () => {
+    try { return await readContact(); } catch { return null; }
+  });
+}
+
+/** Remove expired records and records that do not belong to the durably saved session. Null means no session. */
+export function prunePendingContactReverification(session?: { token: string } | null): Promise<void> {
+  return serializeContact(async () => {
+    const rec = await readContact();
+    if (!rec) return;
+    const now = Date.now();
+    let drop = now - rec.at >= CONTACT_REVERIFY_MS || rec.at > now;
+    if (!drop && session === null) {
+      drop = true;
+    } else if (!drop && session) {
+      try { drop = rec.previousHash !== await hashSession(session.token); }
+      catch { drop = true; }
+    }
+    if (drop) await SecureStore.deleteItemAsync(CONTACT_REVERIFY_KEY, OPTIONS);
+  });
+}
+
+/** Forget the saved contact re-verification, unless it belongs to a newer challenge than the one named. */
+export function clearPendingContactReverification(challengeId?: string): Promise<void> {
+  return serializeContact(async () => {
+    if (challengeId) {
+      const raw = await loadItem(CONTACT_REVERIFY_KEY).catch(() => null);
+      if (raw) {
+        try {
+          const rec = JSON.parse(raw) as { challengeId?: unknown };
+          if (rec.challengeId !== challengeId) return;
+        } catch { /* Unreadable record: remove it. */ }
+      }
+    }
+    await SecureStore.deleteItemAsync(CONTACT_REVERIFY_KEY, OPTIONS);
+  });
 }

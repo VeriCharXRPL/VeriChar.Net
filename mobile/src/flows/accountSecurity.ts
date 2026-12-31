@@ -12,6 +12,7 @@ import Vault, { type VaultRecord } from '../crypto/shared/keyVault.js';
 import { deriveAuthVerifier, MIN_PASSCODE_LENGTH, newPasscodeVerifier } from '../crypto/vault.ts';
 import { linkedAddress, newPasscodeProblem } from '../auth/signInSteps.ts';
 import { codeOf } from '../ui/copy.ts';
+import { ApiError } from '../api/client.ts';
 
 export type SecuritySnapshot = SecurityStatus & {
   session?: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string };
@@ -61,7 +62,7 @@ export function securitySummary(sec: SecuritySnapshot, role: 'charity' | 'vendor
 
 export type PasscodeSave =
   | { ok: true }
-  | { ok: false; code: string; message?: string };
+  | { ok: false; code: string; message?: string; reverifySignIn?: boolean };
 
 type PasscodeApi = Pick<ApiClient, 'getSecurity' | 'getKdf' | 'setPasscode' | 'getVault' | 'rotatePasscode'>;
 
@@ -117,6 +118,10 @@ export async function saveAccountPasscode(
       return await rotateWithVault(api, sec.account.id, input.current, input.next);
     }
   } catch (e) {
+    const body = e instanceof ApiError ? e.body as { error?: string; reverifySignIn?: unknown } | null : null;
+    if (body && body.error === 'step_up_required' && body.reverifySignIn === true) {
+      return { ok: false, code: codeOf(e), reverifySignIn: true };
+    }
     return { ok: false, code: codeOf(e) };
   }
 }

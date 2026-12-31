@@ -236,7 +236,12 @@ function createAccountSecurityRoutes({
   };
   const openKeys = () => { const k = secretKey(); const p = previousSecretKey(); return p ? [k, p] : k; };
   const hashKeys = () => { const k = secretKey(); const p = previousSecretKey(); return p ? [k, p] : [k]; };
-  const err = (response, code, status = 400, extra = {}) => sendJson(response, status, { error: code, ...extra });
+  const credentialErrorSessions = new WeakMap();
+  const err = (response, code, status = 400, extra = {}) => sendJson(response, status, {
+    error: code,
+    ...((response && typeof response === 'object' && credentialErrorSessions.get(response)) || {}),
+    ...extra,
+  });
 
   // Wallet-signed challenges (sign-in, reset, link) live in the store (migration 022), never in process memory,
   // so a restart or a second instance cannot lose one. Only the SHA-256 of the Xaman request secret is kept.
@@ -244,6 +249,7 @@ function createAccountSecurityRoutes({
     await store.pruneWalletChallenges(nowMs);
     await store.createWalletChallenge({
       id, purpose: rec.purpose, accountId: rec.accountId || null, statement: rec.statement, message: rec.message,
+      ...(rec.reverify ? { reverify: rec.reverify } : {}),
       payloadUuid: rec.payloadUuid || null, secretHash: rec.secretHash ? rec.secretHash.toString('hex') : null,
       createdAt: nowMs, expiresAt: rec.expiresAtMs,
     });
@@ -418,6 +424,10 @@ function createAccountSecurityRoutes({
     const tokenHash = sha256(token);
     const s = await store.getSession(tokenHash);
     if (!s) return null;
+    if (s.handoff && Date.parse(s.handoff.expiresAt) <= nowMs) {
+      await store.expireSessionHandoff(tokenHash, nowMs);
+      return null;
+    }
     // Reuse detection: presenting an already-rotated remembered/device-bound token revokes the entire session family.
     if (s.revokedAt && s.replacedByHash && (s.remembered || s.deviceJkt)) {
       await store.revokeSessionFamily(s.familyId, nowMs);
@@ -436,6 +446,11 @@ function createAccountSecurityRoutes({
     const account = await store.getAccountById(s.accountId);
     // A deleted account (POST /v1/account/delete) can never use a session again, even one not yet revoked.
     if (!account || account.deletedAt) return null;
+    if (s.handoffFrom) {
+      // The replacement has reached the client: end the previous session now.
+      if (!(await store.confirmSessionHandoff(tokenHash, nowMs))) return null;
+      delete s.handoffFrom;
+    }
     if (viaCookie && !s.webOrigin) {
       await store.touchSession(tokenHash, { lastSeenAt: nowMs, webOrigin: true }, nowMs);
       s.webOrigin = true;
@@ -621,10 +636,21 @@ function createAccountSecurityRoutes({
   // ---------- sign-in with the account's XRPL wallet ----------
   async function handleChallenge(request, response, purpose = 'signin') {
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, ['role', 'address', 'via', 'client'])) return err(response, 'unknown_field');
+    const reverifying = purpose === 'signin' && body.reverify !== undefined;
+    if (reverifying && body.reverify !== true) return err(response, 'invalid_request');
+    // A re-verification challenge is built only from the signed-in account's own linked wallet.
+    if (!onlyFields(body, reverifying ? ['reverify', 'via', 'client'] : ['role', 'address', 'via', 'client'])) return err(response, 'unknown_field');
     if (!validClientField(body) || (purpose === 'reset' && body.client !== undefined)) return err(response, 'invalid_client');
+    let bound = null;
+    if (reverifying) {
+      bound = await requireSession(request, response); if (!bound) return;
+      if (!bound.account.address) return err(response, 'wallet_link_required', 409);
+    }
     let role; let address;
-    try { role = sec.normalizeRole(body.role); address = sec.normalizeAddress(body.address); } catch (e) { return err(response, e.code); }
+    try {
+      role = sec.normalizeRole(bound ? bound.account.role : body.role);
+      address = sec.normalizeAddress(bound ? bound.account.address : body.address);
+    } catch (e) { return err(response, e.code); }
     if (!limiter.hit(purpose + ':' + address, purpose === 'reset' ? 5 : 10).allowed) return err(response, 'rate_limited', 429);
     const nowMs = now();
     const statement = {
@@ -633,7 +659,8 @@ function createAccountSecurityRoutes({
       ...(purpose === 'reset' ? { effect: RESET_EFFECT } : {}),
     };
     const id = randomUUID();
-    const rec = { purpose, statement, message: canonicalize(statement), expiresAtMs: nowMs + CHALLENGE_TTL_MS };
+    const rec = { purpose, statement, message: canonicalize(statement), expiresAtMs: nowMs + CHALLENGE_TTL_MS,
+      ...(bound ? { reverify: { accountId: bound.account.id, sessionHash: bound.tokenHash } } : {}) };
     const out = { network: NETWORK, challengeId: id, statement, message: rec.message, messageHex: partyKeys.messageHex(statement), expiresAt: statement.expiresAt };
     const instruction = purpose === 'reset' ? 'Erase your VeriChar account security (vault, passcode, 2-step verification). This sends nothing and costs nothing.' : 'Sign in to VeriChar Account & Privacy Settings. This sends nothing and costs nothing.';
     if (!(await attachXaman(request, response, body, rec, out, { instruction, returnUrl: xamanReturnUrl(body, 'account', id, 'https://' + domain + '/account?xaman=' + purpose + '&challenge=' + id), resume: { purpose, id } }))) return;
@@ -718,7 +745,7 @@ function createAccountSecurityRoutes({
     if (bad) { err(response, 'signin_statement_invalid', 400, { reason: bad }); return false; }
     return true;
   }
-  async function newSession(account, nowMs, request, response) {
+  async function newSession(account, nowMs, request, response, previousTokenHash = null) {
     let deviceJkt = null;
     let devicePublicJwk = null;
     const fromBrowser = Boolean(request && request.headers && request.headers.origin);
@@ -729,7 +756,7 @@ function createAccountSecurityRoutes({
         deviceJkt = cached.proof.jkt;
         devicePublicJwk = cached.proof.jwk;
       } else {
-        const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: null, required: true });
+        const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: previousTokenHash, required: true });
         if (!dp.ok) throw new sec.AccountSecurityError(dp.error, dp.status || 401);
         deviceJkt = dp.proof.jkt;
         devicePublicJwk = dp.proof.jwk;
@@ -754,6 +781,8 @@ function createAccountSecurityRoutes({
       remembered: false,
       webOrigin,
       createdAt: nowMs,
+      signedInAt: nowMs,
+      refreshRotated: false,
       lastSeenAt: nowMs,
       absoluteExpiresAt: null,
       expiresAt: expiresAtMs,
@@ -772,7 +801,22 @@ function createAccountSecurityRoutes({
     return Boolean(session.secondFactorOk || (ctx.account.role === 'donor' && !secondFactorEnabled(ctx.account)));
   }
 
-  async function rotateSession(ctx, patch, nowMs, request, response, { deviceProof = null } = {}) {
+  const replacementTokens = new WeakMap();
+  const deferredCredentialLifetimes = new WeakMap();
+  const HANDOFF_MS = 2 * 60_000;
+  async function expireSessionHandoffs() {
+    if (!store.getExpiredSessionHandoffs) return;
+    const at = now();
+    for (const previousHash of await store.getExpiredSessionHandoffs(at)) await store.expireSessionHandoff(previousHash, at);
+  }
+  function scheduleHandoffExpiry() {
+    // Reading an expired handoff also revokes the previous session.
+    const timer = setTimeout(() => { void expireSessionHandoffs().catch(() => undefined); }, HANDOFF_MS);
+    if (timer.unref) timer.unref();
+  }
+
+  async function rotateSession(ctx, patch, nowMs, request, response, { deviceProof = null, refresh = false, reverified = false, handoff = null, handoffRetry = null, deferPrivileges = false } = {}) {
+    if (refresh && ctx.session.handoff) throw new sec.AccountSecurityError('account_session_required', 401);
     let proof = deviceProof || ctx.deviceProof || null;
     if (!proof && request && request.headers && request.headers[DPOP_HEADER] && !ctx.viaCookie) {
       const dp = await verifyRequestDeviceProof(request, {
@@ -793,11 +837,16 @@ function createAccountSecurityRoutes({
       settingsPasscodeAt: patch.settingsPasscodeAt !== undefined ? patch.settingsPasscodeAt : ctx.session.settingsPasscodeAt,
       settingsSecondAt: patch.settingsSecondAt !== undefined ? patch.settingsSecondAt : ctx.session.settingsSecondAt,
     };
+    // Claim the session under the rotation lock before writing credentials, but grant the new
+    // privileges only after those writes succeed.
+    const initial = deferPrivileges ? Object.fromEntries(Object.keys(merged).map((k) => [k, ctx.session[k]])) : merged;
     const boundAtCreation = Boolean(ctx.session.deviceJkt);
     const stillLive = Date.parse(ctx.session.expiresAt) > nowMs
       && (!ctx.session.absoluteExpiresAt || Date.parse(ctx.session.absoluteExpiresAt) > nowMs);
     // Only a session already bound to this device at creation can be (or stay) remembered.
-    const remembered = stillLive && Boolean(boundAtCreation) && canRememberDeviceBound(ctx, merged, proof);
+    // Re-verification gives the person at least the full first-time-setup window, within the absolute limit.
+    const remembered = stillLive && Boolean(boundAtCreation) && canRememberDeviceBound(ctx, merged, proof)
+      && (!reverified || Boolean(ctx.session.absoluteExpiresAt));
     let absMs = null;
     let expMs;
     if (remembered) {
@@ -809,47 +858,123 @@ function createAccountSecurityRoutes({
     } else {
       expMs = Math.min(Date.parse(ctx.session.expiresAt), nowMs + SESSION_TTL_MS);
     }
+    if (reverified) {
+      expMs = Math.max(expMs, nowMs + 10 * 60_000);
+      if (ctx.session.absoluteExpiresAt) expMs = Math.min(expMs, Date.parse(ctx.session.absoluteExpiresAt));
+    }
+    // Until the credential write succeeds, retain the previous session's remembered state and lifetime.
+    const initialRemembered = deferPrivileges ? Boolean(ctx.session.remembered) : remembered;
+    const initialAbsMs = deferPrivileges
+      ? (ctx.session.absoluteExpiresAt ? Date.parse(ctx.session.absoluteExpiresAt) : null)
+      : absMs;
+    const initialExpMs = deferPrivileges ? Date.parse(ctx.session.expiresAt) : expMs;
+    const signedInAt = reverified ? nowMs : (ctx.session.signedInAt || ctx.session.createdAt || nowMs);
+    const refreshRotated = !reverified && (Boolean(ctx.session.refreshRotated) || refresh);
     const familyId = ctx.session.familyId || randomUUID();
     // Device binding happens only when the session is created (newSession, from the proof on the
     // sign-in finishing request). A rotation never attaches a key to a session created without one,
     // so a bearer token for an unbound session cannot be turned into a device-bound one later.
     const boundJkt = ctx.session.deviceJkt || null;
     const boundJwk = boundJkt ? (ctx.session.devicePublicJwk || null) : null;
+    const reverifiedFamily = reverified ? randomUUID() : null;
     await store.createSession({
       tokenHash,
-      familyId,
+      familyId: reverifiedFamily || familyId,
       accountId: ctx.account.id,
-      passcodeOk: merged.passcodeOk,
-      secondFactorOk: merged.secondFactorOk,
+      passcodeOk: initial.passcodeOk,
+      secondFactorOk: initial.secondFactorOk,
       deviceJkt: boundJkt,
       devicePublicJwk: boundJwk,
-      remembered,
+      remembered: initialRemembered,
       webOrigin: Boolean(ctx.session.webOrigin || ctx.viaCookie),
       createdAt: nowMs,
+      // The sign-in event stays the one that started this session family; a refresh is remembered.
+      signedInAt,
+      refreshRotated,
       lastSeenAt: nowMs,
-      absoluteExpiresAt: absMs,
-      expiresAt: expMs,
+      absoluteExpiresAt: initialAbsMs,
+      expiresAt: initialExpMs,
     });
-    await store.updateSession(tokenHash, merged);
-    await store.revokeSession(ctx.tokenHash, nowMs, { replacedByHash: tokenHash });
+    await store.updateSession(tokenHash, initial);
+    if (handoff) {
+      const ok = await store.beginSessionHandoff({ previousHash: ctx.tokenHash, nextHash: tokenHash, expiresAt: nowMs + HANDOFF_MS, proof: handoff }, nowMs);
+      if (!ok) {
+        await store.revokeSession(tokenHash, nowMs);
+        throw new sec.AccountSecurityError('account_session_required', 401);
+      }
+      scheduleHandoffExpiry();
+    } else if (handoffRetry) {
+      const ok = await store.retrySessionHandoff({ previousHash: handoffRetry.previousHash, expectedHash: ctx.tokenHash, nextHash: tokenHash }, nowMs);
+      if (!ok) {
+        await store.revokeSession(tokenHash, nowMs);
+        throw new sec.AccountSecurityError('challenge_expired', 410);
+      }
+    } else {
+      // Every ordinary rotation (refresh, passcode or second-factor change) replaces the previous session
+      // under the same lock as the handoff, so a verification that lands in between cannot be stranded.
+      if (store.rotateSessionWithoutHandoff) {
+        const ok = await store.rotateSessionWithoutHandoff({ previousHash: ctx.tokenHash, nextHash: tokenHash }, nowMs);
+        if (!ok) {
+          await store.revokeSession(tokenHash, nowMs);
+          throw new sec.AccountSecurityError('account_session_required', 401);
+        }
+      } else {
+        await store.revokeSession(ctx.tokenHash, nowMs, { replacedByHash: tokenHash });
+      }
+    }
     if (response && !boundJkt) setSessionCookie(request, response, token);
-    const expiresAt = new Date(expMs).toISOString();
-    const absoluteExpiresAt = absMs != null ? new Date(absMs).toISOString() : null;
+    const expiresAt = new Date(initialExpMs).toISOString();
+    const absoluteExpiresAt = initialAbsMs != null ? new Date(initialAbsMs).toISOString() : null;
+    if (deferPrivileges) {
+      deferredCredentialLifetimes.set(ctx, {
+        tokenHash,
+        lifetime: {
+          remembered,
+          expiresAt: new Date(expMs).toISOString(),
+          absoluteExpiresAt: absMs != null ? new Date(absMs).toISOString() : null,
+        },
+      });
+    }
+    replacementTokens.set(ctx, token);
     ctx.tokenHash = tokenHash;
     ctx.deviceProof = proof;
     ctx.session = {
       ...ctx.session,
-      ...merged,
-      familyId,
+      ...initial,
+      familyId: reverifiedFamily || familyId,
       deviceJkt: boundJkt,
       devicePublicJwk: boundJwk,
-      remembered,
+      remembered: initialRemembered,
+      signedInAt: new Date(typeof signedInAt === 'number' ? signedInAt : Date.parse(signedInAt)).toISOString(),
+      refreshRotated,
       expiresAt,
       absoluteExpiresAt,
       lastSeenAt: new Date(nowMs).toISOString(),
       tokenHash,
     };
     return ctx.viaCookie ? {} : { sessionToken: token, sessionExpiresAt: ctx.session.expiresAt };
+  }
+  // The locked rotation decides whether this session may still change credentials. If a
+  // re-verification won, it throws before anything is written.
+  async function beginCredentialChange(ctx, patch, nowMs, request, response) {
+    const rotated = await rotateSession(ctx, patch, nowMs, request, response, { deferPrivileges: true });
+    deferredCredentialLifetimes.get(ctx).rotated = rotated;
+    if (response && typeof response === 'object') credentialErrorSessions.set(response, rotated);
+    return rotated;
+  }
+  async function finishCredentialChange(ctx, patch) {
+    const deferred = deferredCredentialLifetimes.get(ctx);
+    deferredCredentialLifetimes.delete(ctx);
+    if (!deferred || deferred.tokenHash !== ctx.tokenHash) throw new sec.AccountSecurityError('account_session_required', 401);
+    const grant = { ...patch, ...deferred.lifetime };
+    // One write grants the privileges and applies the lifetime together, only to a live session.
+    const updated = await store.updateSession(ctx.tokenHash, grant, { onlyLiveAt: now() });
+    const current = await store.getSession(ctx.tokenHash);
+    if (!updated || !current || current.revokedAt || current.replacedByHash) {
+      throw new sec.AccountSecurityError('account_session_required', 401);
+    }
+    ctx.session = { ...ctx.session, ...grant };
+    if (deferred.rotated && deferred.rotated.sessionToken) deferred.rotated.sessionExpiresAt = grant.expiresAt;
   }
   async function checkPasscodeWithLockout(response, account, candidateVerifier, nowMs, limitKey) {
     if (limitKey && !limiter.hit(limitKey, 10).allowed) {
@@ -877,15 +1002,205 @@ function createAccountSecurityRoutes({
     return true;
   }
 
+  /** Follow refreshes of the session that asked for this wallet re-verification. */
+  async function walletReverifyChain(rec) {
+    const bound = rec.reverify;
+    const chain = [];
+    const seen = new Set();
+    let s = await store.getSession(bound.sessionHash);
+    while (s && chain.length <= 64 && !seen.has(s.tokenHash) && s.accountId === bound.accountId) {
+      if (chain.length && s.familyId !== chain[0].familyId) break;
+      chain.push(s);
+      seen.add(s.tokenHash);
+      s = s.replacedByHash ? await store.getSession(s.replacedByHash) : null;
+    }
+    return chain;
+  }
+
+  async function walletReverifyContext(rec, request, response) {
+    const bound = rec.reverify;
+    const chain = await walletReverifyChain(rec);
+    const last = chain[chain.length - 1];
+    const nowMs = now();
+    const ext = extractToken(request, 'authorization');
+    const expired = Boolean(last && !last.revokedAt && !last.replacedByHash
+      && (Date.parse(last.expiresAt) <= nowMs || (last.absoluteExpiresAt && Date.parse(last.absoluteExpiresAt) <= nowMs)));
+    // The session may run out while the person is in Xaman. The same wallet can still sign in,
+    // as a new sign-in; a session that was signed out or replaced cannot.
+    if (expired && !ext.csrfFailed && (!ext.token || chain.some((s) => s.tokenHash === sha256(ext.token)))) {
+      const account = await store.getAccountById(bound.accountId);
+      if (!account || account.deletedAt) { err(response, 'account_session_required', 401); return null; }
+      return { expired: true, account, last, presentedTokenHash: ext.token ? sha256(ext.token) : null };
+    }
+    const ctx = await requireSession(request, response);
+    if (!ctx) return null;
+    if (ctx.account.id !== bound.accountId || !chain.some((s) => s.tokenHash === ctx.tokenHash)) {
+      err(response, 'account_mismatch', 403);
+      return null;
+    }
+    return ctx;
+  }
+
+  async function walletReverifyAccount(rec, boundAccount) {
+    const signed = await store.getAccount(rec.statement.role, rec.statement.address);
+    if (!signed || signed.deletedAt || signed.id !== rec.reverify.accountId || signed.id !== boundAccount.id
+        || boundAccount.role !== rec.statement.role || boundAccount.address !== rec.statement.address) return null;
+    return signed;
+  }
+
+  function walletHandoffProof(rec) {
+    return {
+      kind: 'wallet',
+      challenge: {
+        id: rec.id, purpose: 'signin', statement: rec.statement, message: rec.message,
+        payloadUuid: rec.payloadUuid || null,
+        secretHash: rec.secretHash ? Buffer.from(rec.secretHash).toString('hex') : null,
+        reverify: rec.reverify,
+      },
+    };
+  }
+
+  // The successful response may have been lost. Only the original session, within the short
+  // handover window, can replace a session that has never been used. The old token is never returned.
+  async function recoverReverification(kind, body, request, response) {
+    const ext = extractToken(request, 'authorization');
+    if (!ext.token || typeof body.challengeId !== 'string' || !UUID_RE.test(body.challengeId)) return false;
+    const previousHash = sha256(ext.token);
+    const previous = await store.getSession(previousHash);
+    const h = previous && previous.handoff;
+    if (!h || !h.proof || h.proof.kind !== kind || previous.revokedAt) return false;
+    const id = body.challengeId.toLowerCase();
+    const expectedId = kind === 'wallet' ? h.proof.challenge.id : h.proof.challengeId;
+    if (expectedId !== id) return false;
+    if (Date.parse(h.expiresAt) <= now()) {
+      await store.expireSessionHandoff(previousHash, now());
+      return false;
+    }
+    if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return true; }
+
+    let account;
+    let deviceProof = null;
+    if (Date.parse(previous.expiresAt) > now()
+        && (!previous.absoluteExpiresAt || Date.parse(previous.absoluteExpiresAt) > now())) {
+      const loaded = await loadSession(ext.token, request, { viaCookie: ext.viaCookie });
+      if (!loaded) { err(response, 'account_session_required', 401); return true; }
+      if (loaded.authError) { err(response, loaded.authError.error, loaded.authError.status || 401); return true; }
+      account = loaded.account;
+      deviceProof = loaded.deviceProof;
+    } else {
+      // Natural expiry of the previous session does not cancel recovery during this short window.
+      // This authentication is available only to this retry, never to ordinary account requests.
+      if (previous.deviceJkt) {
+        if (ext.viaCookie) { err(response, 'device_proof_required', 401); return true; }
+        const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: previousHash, expectedJkt: previous.deviceJkt, required: true });
+        if (!dp.ok) { err(response, dp.error, dp.status || 401); return true; }
+        deviceProof = dp.proof;
+      } else if (!ext.viaCookie && request.headers[DPOP_HEADER]) {
+        const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: previousHash, required: true });
+        if (!dp.ok) { err(response, dp.error, dp.status || 401); return true; }
+        deviceProof = dp.proof;
+      }
+      account = await store.getAccountById(previous.accountId);
+      if (!account || account.deletedAt) { err(response, 'account_session_required', 401); return true; }
+    }
+
+    if (kind === 'wallet') {
+      const c = h.proof.challenge;
+      const rec = { ...c, secretHash: c.secretHash ? Buffer.from(c.secretHash, 'hex') : null };
+      if (!(await walletSigned(body, rec, response, request, 'signin'))) return true;
+      account = await walletReverifyAccount(rec, account);
+      if (!account) { err(response, 'account_mismatch', 403); return true; }
+    } else {
+      if (!limiter.hit('handoff-contact:' + previousHash, 5).allowed) { err(response, 'too_many_attempts', 429); return true; }
+      let keys; try { keys = hashKeys(); } catch (e) { err(response, e.code, e.status); return true; }
+      const ok = typeof body.code === 'string' && /^\d{6}$/.test(body.code)
+        && keys.some((k) => sec.safeEqualHex(sec.keyedHash(k, contactCodeLabel('signin', id), body.code), h.proof.codeHash));
+      if (!ok) { err(response, 'invalid_code', 403); return true; }
+    }
+
+    const next = await store.getSession(h.nextHash);
+    const at = now();
+    if (!next || next.revokedAt || next.accountId !== account.id || Date.parse(next.expiresAt) <= at
+        || (next.absoluteExpiresAt && Date.parse(next.absoluteExpiresAt) <= at)) {
+      err(response, kind === 'wallet' ? 'challenge_expired' : 'code_expired', 410);
+      return true;
+    }
+    const ctx = { session: next, account, tokenHash: next.tokenHash, viaCookie: ext.viaCookie, deviceProof };
+    try {
+      await rotateSession(ctx, {}, at, request, response, {
+        deviceProof, reverified: true, handoffRetry: { previousHash },
+      });
+    } catch (e) {
+      if (e instanceof sec.AccountSecurityError) {
+        err(response, e.status === 410 && kind === 'contact' ? 'code_expired' : e.code, e.status);
+        return true;
+      }
+      throw e;
+    }
+    if (kind === 'wallet') clearXamanResumeCookie(request, response, 'signin', body.challengeId);
+    sendJson(response, 201, {
+      token: replacementTokens.get(ctx),
+      setupNeedsReverify: setupNeedsReverify(ctx),
+      expiresAt: new Date(Date.parse(ctx.session.expiresAt)).toISOString(),
+      ...(await statusView(account)),
+    });
+    return true;
+  }
+
   async function handleFinish(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'publicKey', 'signature', 'requestSecret'])) return err(response, 'unknown_field');
     const rec = await loadChallenge(body.challengeId, 'signin');
     if (!rec) {
+      if (await recoverReverification('wallet', body, request, response)) return;
       endUnavailableAccountCookie(request, response, 'signin', body.challengeId);
       return err(response, 'challenge_expired', 410);
     }
     if (!(await walletSigned(body, rec, response, request, 'signin'))) return;
+    if (rec.reverify) {
+      const ctx = await walletReverifyContext(rec, request, response); if (!ctx) return;
+      const account = await walletReverifyAccount(rec, ctx.account);
+      if (!account) return err(response, 'account_mismatch', 403);
+      if (!(await consumeChallenge(body.challengeId, 'signin'))) {
+        if (await recoverReverification('wallet', body, request, response)) return;
+        endUnavailableAccountCookie(request, response, 'signin', body.challengeId);
+        return err(response, 'challenge_expired', 410);
+      }
+      clearXamanResumeCookie(request, response, 'signin', body.challengeId);
+      const nowMs = now();
+      if (ctx.expired) {
+        const latest = await store.getSession(ctx.last.tokenHash);
+        if (!latest || latest.revokedAt || latest.replacedByHash) return err(response, 'account_session_required', 401);
+        const created = await newSession(account, nowMs, request, null, ctx.presentedTokenHash);
+        const ok = await store.beginSessionHandoff({
+          previousHash: ctx.last.tokenHash, nextHash: sha256(created.token), expiresAt: nowMs + HANDOFF_MS,
+          proof: walletHandoffProof(rec), allowExpired: true,
+        }, nowMs);
+        if (!ok) {
+          await store.revokeSession(sha256(created.token), nowMs);
+          return err(response, 'account_session_required', 401);
+        }
+        scheduleHandoffExpiry();
+        const stored = await store.getSession(sha256(created.token));
+        if (stored && !stored.deviceJkt) setSessionCookie(request, response, created.token);
+        return sendJson(response, 201, { ...created, ...(await statusView(account)) });
+      }
+      const previousHash = ctx.tokenHash;
+      const previous = await store.getSession(previousHash);
+      if (!previous || previous.revokedAt || (previous.replacedByHash && !previous.handoff) || Date.parse(previous.expiresAt) <= nowMs
+          || (previous.absoluteExpiresAt && Date.parse(previous.absoluteExpiresAt) <= nowMs)) {
+        return err(response, 'account_session_required', 401);
+      }
+      ctx.account = account;
+      ctx.session = previous;
+      await rotateSession(ctx, {}, nowMs, request, response, { deviceProof: ctx.deviceProof || null, reverified: true, handoff: walletHandoffProof(rec) });
+      return sendJson(response, 201, {
+        token: replacementTokens.get(ctx),
+        setupNeedsReverify: setupNeedsReverify(ctx),
+        expiresAt: new Date(Date.parse(ctx.session.expiresAt)).toISOString(),
+        ...(await statusView(account)),
+      });
+    }
     if (!(await consumeChallenge(body.challengeId, 'signin'))) {
       endUnavailableAccountCookie(request, response, 'signin', body.challengeId);
       return err(response, 'challenge_expired', 410); // single use, even under concurrency
@@ -1014,6 +1329,70 @@ function createAccountSecurityRoutes({
       console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: account.id, method: 'email_otp' }));
     }
     return sendJson(response, 201, { ...(await newSession(account, nowMs, request, response)), ...(await statusView(account)) });
+  }
+
+  /**
+   * Re-verify the sign-in contact of the signed-in account before first-time setup on a session
+   * that is not fresh. Sends the existing sign-in code to the stored contact (the caller never
+   * supplies or sees it). The client finishes with POST /v1/account/contact/finish, which issues a
+   * new session from that sign-in, so the setup that follows is fresh.
+   */
+  async function handleContactReverify(request, response) {
+    const ctx = await requireSession(request, response); if (!ctx) return;
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['client'])) return err(response, 'unknown_field');
+    const a = ctx.account;
+    if (!a.contactEnc || !a.contactMethod) return err(response, 'contact_unavailable', 409,
+      a.address ? { wallet: { id: a.id, role: a.role, address: a.address } } : {});
+    if (!limiter.hit('reverify:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
+    if (!limiter.hit('contact:all', 600).allowed) return err(response, 'rate_limited', 429);
+    let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
+    let destination;
+    try { destination = sec.openSecret(openKeys(), a.contactEnc, a.id + ':contact'); } catch (e) { return err(response, 'account_security_key_missing', 503); }
+    const method = a.contactMethod;
+    if (!(method === 'email' ? emailSender : smsSender)) return err(response, method + '_unavailable', 503, { note: unavailableNote(method) });
+    const hashes = keys.map((k) => sec.keyedHash(k, contactLabel(method), destination));
+    const out = await issueContactCode(response, { purpose: 'signin', role: a.role, method, destination, keys, hashes }); if (!out) return;
+    return sendJson(response, 202, out);
+  }
+
+  // Finish re-verifying the sign-in contact. The replacement session is a new sign-in, and keeps
+  // only the unlock checks this same session already passed, so setup can continue where it stopped.
+  async function handleContactReverifyFinish(request, response) {
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, ['challengeId', 'code'])) return err(response, 'unknown_field');
+    if (await recoverReverification('contact', body, request, response)) return;
+    const ctx = await requireSession(request, response); if (!ctx) return;
+    // An ended session must not use up the code; the client can still sign in with that code.
+    const live = (session, at) => Boolean(session && !session.revokedAt && Date.parse(session.expiresAt) > at
+      && (!session.absoluteExpiresAt || Date.parse(session.absoluteExpiresAt) > at));
+    if (!live(await store.getSession(ctx.tokenHash), now())) return err(response, 'account_session_required', 401);
+    const rec = await checkContactCode(response, body, { purpose: 'signin' }); if (!rec) return;
+    let account = null;
+    for (const h of rec.contactHashes) { account = await store.getAccountByContact(rec.role, rec.method, h); if (account) break; }
+    if (!account || account.id !== ctx.account.id || account.deletedAt) return err(response, 'invalid_code', 403);
+    const previous = await store.getSession(ctx.tokenHash);
+    const nowMs = now();
+    if (!live(previous, nowMs)) return err(response, 'account_session_required', 401);
+    ctx.account = account;
+    ctx.session = previous;
+    if (rec.method === 'email' && account.failedPasscodeAttempts > 0) {
+      await store.clearPasscodeFailures(account.id, nowMs);
+      console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: account.id, method: 'email_otp' }));
+      account = await store.getAccountById(account.id);
+      ctx.account = account;
+    }
+    const previousHash = ctx.tokenHash;
+    await rotateSession(ctx, {}, nowMs, request, response, {
+      deviceProof: ctx.deviceProof || null, reverified: true,
+      handoff: { kind: 'contact', challengeId: body.challengeId.toLowerCase(), codeHash: rec.codeHash },
+    });
+    return sendJson(response, 201, {
+      token: replacementTokens.get(ctx),
+      setupNeedsReverify: setupNeedsReverify(ctx),
+      expiresAt: new Date(Date.parse(ctx.session.expiresAt)).toISOString(),
+      ...(await statusView(account)),
+    });
   }
 
   // ---------- add an email / phone sign-in to an existing (wallet-first) account ----------
@@ -1206,6 +1585,28 @@ function createAccountSecurityRoutes({
   }
 
   // ---------- passcode (only the HKDF authVerifier ever arrives) ----------
+  const SIGN_IN_FRESH_MS = 10 * 60_000;
+  /**
+   * First-time setup (the first passcode, the first 2-step factor) is allowed only from a session
+   * freshly issued by the original sign-in: within 10 minutes of it, and never rotated by a refresh.
+   * A remembered / stolen session that is older, or was refreshed, must re-verify the sign-in
+   * contact first (POST /v1/account/contact/start + /finish issues a new, fresh session).
+   * An account with no email / phone sign-in signs in again with its wallet.
+   */
+  function signInFresh(session) {
+    if (!session || session.refreshRotated) return false;
+    const at = session.signedInAt ? Date.parse(session.signedInAt) : NaN;
+    const nowMs = now();
+    return Number.isFinite(at) && at <= nowMs + 1000 && nowMs - at <= SIGN_IN_FRESH_MS;
+  }
+  function firstSetupAllowed(ctx) {
+    return signInFresh(ctx.session);
+  }
+  function setupNeedsReverify(ctx) {
+    const a = ctx.account;
+    if (a.passcodeVerifier && secondFactorEnabled(a)) return false;
+    return !firstSetupAllowed(ctx);
+  }
   async function handlePasscodeSet(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
@@ -1214,6 +1615,7 @@ function createAccountSecurityRoutes({
     try { sec.validateAuthVerifier(body.authVerifier); kdf = sec.validateKdf(body.kdf); } catch (e) { return err(response, e.code); }
     const a = ctx.account;
     const changing = Boolean(a.passcodeVerifier);
+    if (!changing && !firstSetupAllowed(ctx)) return err(response, 'step_up_required', 403, { reverifySignIn: true });
     if (changing) {
       // Changing it: a full session (or donor without 2-step), settings step-up for passkey accounts, AND the current passcode.
       if (!donorLinkSessionOk(ctx)) return err(response, 'second_factor_required', 403);
@@ -1226,13 +1628,29 @@ function createAccountSecurityRoutes({
       if (a.passcodeKdf && a.passcodeKdf.alg === 'Argon2id' && kdf.alg !== 'Argon2id') return err(response, 'kdf_downgrade_refused', 400);
       if (!(await checkPasscodeWithLockout(response, a, body.currentAuthVerifier, now(), 'passcode-change:' + a.id))) return;
     } else if (body.currentAuthVerifier !== undefined) return err(response, 'unknown_field');
+    const passcodeVerifier = await sec.hashVerifier(body.authVerifier);
+    if (!changing) {
+      const latest = await store.getSession(ctx.tokenHash);
+      const current = await store.getAccountById(a.id);
+      if (!latest || latest.revokedAt || !current || current.deletedAt) return err(response, 'account_session_required', 401);
+      if (current.passcodeVerifier) return err(response, 'passcode_confirmation_required', 409);
+      if (!firstSetupAllowed({ ...ctx, session: latest, account: current })) return err(response, 'step_up_required', 403, { reverifySignIn: true });
+    }
     const nowMs = now();
-    await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier), passcodeKdf: kdf, passcodeSetAt: nowMs, failedPasscodeAttempts: 0, lockedUntil: null }, nowMs);
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
-    const rotated = await rotateSession(ctx, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) }, nowMs, request, response);
-    // A changed passcode signs out every other session of this account.
-    const revokedSessions = changing ? await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs) : 0;
-    if (changing) await stopPush('account', a.id, 'passcode_rotated');
+    const patch = { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) };
+    const rotated = await beginCredentialChange(ctx, patch, nowMs, request, response);
+    let revokedSessions = 0;
+    try {
+      await store.updateAccount(a.id, { passcodeVerifier, passcodeKdf: kdf, passcodeSetAt: nowMs, failedPasscodeAttempts: 0, lockedUntil: null }, nowMs);
+    } finally {
+      // A changed passcode signs out every other session of this account.
+      if (changing) {
+        revokedSessions = await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs);
+        await stopPush('account', a.id, 'passcode_rotated');
+      }
+    }
+    await finishCredentialChange(ctx, patch);
     return sendJson(response, 200, { ...(await statusView(await store.getAccountById(a.id))), revokedSessions, ...rotated });
   }
   /**
@@ -1294,12 +1712,18 @@ function createAccountSecurityRoutes({
     if (!a.passcodeVerifier) return err(response, 'passcode_not_set', 409);
     const nowMs = now();
     if (!(await checkPasscodeWithLockout(response, a, body.authVerifier, nowMs, null))) return;
-    if (sec.verifierNeedsPepperUpgrade(a.passcodeVerifier)) {
-      await store.updateAccount(a.id, { passcodeVerifier: await sec.hashVerifier(body.authVerifier) }, nowMs);
-    }
+    const upgradedVerifier = sec.verifierNeedsPepperUpgrade(a.passcodeVerifier) ? await sec.hashVerifier(body.authVerifier) : null;
     // On a full session, re-checking the passcode is a step-up.
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
-    const rotated = await rotateSession(ctx, { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) }, nowMs, request, response);
+    const patch = { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) };
+    let rotated;
+    if (upgradedVerifier) {
+      rotated = await beginCredentialChange(ctx, patch, nowMs, request, response);
+      await store.updateAccount(a.id, { passcodeVerifier: upgradedVerifier }, nowMs);
+      await finishCredentialChange(ctx, patch);
+    } else {
+      rotated = await rotateSession(ctx, patch, nowMs, request, response);
+    }
     return sendJson(response, 200, { passcodeOk: true, secondFactorRequired: true, secondFactorEnabled: secondFactorEnabled(a), steppedUp: Boolean(ctx.session.secondFactorOk || donorPasscodeStepUp), ...rotated });
   }
 
@@ -1316,6 +1740,7 @@ function createAccountSecurityRoutes({
     if (secondFactorEnabled(ctx.account) && !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return false; }
     // Passkey accounts must pass the settings gate before enrolling or replacing a 2-step factor.
     if (!(await requirePasskeySettingsStepUp(ctx, response))) return false;
+    if (!secondFactorEnabled(ctx.account) && !firstSetupAllowed(ctx)) { err(response, 'step_up_required', 403, { reverifySignIn: true }); return false; }
     return true;
   }
   async function handleTotpEnroll(request, response) {
@@ -1334,15 +1759,21 @@ function createAccountSecurityRoutes({
     if (!onlyFields(body, ['code'])) return err(response, 'unknown_field');
     if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
     const a = ctx.account;
+    if (!secondFactorEnabled(a) && !firstSetupAllowed(ctx)) return err(response, 'step_up_required', 403, { reverifySignIn: true });
     if (!a.totpPendingEnc) return err(response, 'totp_not_started', 409);
     if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
     const secret = sec.openSecret(openKeys(), a.totpPendingEnc, a.id + ':totp');
     const check = sec.verifyTotp(secret, body.code, { nowMs: now(), lastStep: null });
     if (!check.ok) return err(response, check.reason, 403);
     const nowMs = now();
+    const patch = { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs };
+    if (!secondFactorEnabled(a)) {
+      try { secretKey(); } catch (e) { return err(response, e.code, e.status); }
+    }
+    const rotated = await beginCredentialChange(ctx, patch, nowMs, request, response);
     const recoveryCodes = await issueRecoveryCodesIfFirst(a, nowMs);
     await store.updateAccount(a.id, { totpSecretEnc: a.totpPendingEnc, totpPendingEnc: null, totpLastStep: check.step, totpEnabledAt: nowMs }, nowMs);
-    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
+    await finishCredentialChange(ctx, patch);
     return sendJson(response, 200, { enabled: 'totp', ...(recoveryCodes ? { recoveryCodes } : {}), ...rotated });
   }
 
@@ -1362,7 +1793,7 @@ function createAccountSecurityRoutes({
     });
     return sendJson(response, 201, { challengeId: id, method, sentTo: method === 'email' ? sec.maskEmail(destination) : sec.maskPhone(destination), expiresAt: new Date(nowMs + sec.OTP_TTL_MS).toISOString() });
   }
-  async function checkOtp(response, account, challengeId, code, purpose) {
+  async function checkOtp(response, account, challengeId, code, purpose, beforeConsume = null) {
     if (typeof challengeId !== 'string' || !UUID_RE.test(challengeId)) { err(response, 'code_not_found', 404); return null; }
     // Atomic: the attempt is counted only while unconsumed, unexpired and under the cap.
     const otp = await store.reserveOtpAttempt(challengeId, { accountId: account.id, purpose, maxAttempts: sec.OTP_MAX_ATTEMPTS }, now());
@@ -1377,6 +1808,7 @@ function createAccountSecurityRoutes({
     const ok = typeof code === 'string' && /^\d{6}$/.test(code)
       && hashKeys().some((k) => sec.safeEqualHex(sec.keyedHash(k, 'otp:' + otp.id, code), otp.codeHash));
     if (!ok) { err(response, 'invalid_code', 403); return null; }
+    if (beforeConsume && !(await beforeConsume(otp))) return null;
     const used = await store.consumeOtp(otp.id, now()); // only the first of two parallel correct submissions wins
     if (!used) { err(response, 'code_already_used', 409); return null; }
     return used;
@@ -1401,14 +1833,24 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['challengeId', 'code'])) return err(response, 'unknown_field');
     if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
-    const otp = await checkOtp(response, ctx.account, body.challengeId, body.code, 'enroll'); if (!otp) return;
+    if (!secondFactorEnabled(ctx.account) && !firstSetupAllowed(ctx)) return err(response, 'step_up_required', 403, { reverifySignIn: true });
     const nowMs = now();
+    const sessionPatch = { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs };
+    let rotated;
+    const otp = await checkOtp(response, ctx.account, body.challengeId, body.code, 'enroll', async () => {
+      if (!secondFactorEnabled(ctx.account)) {
+        try { secretKey(); } catch (e) { err(response, e.code, e.status); return false; }
+      }
+      rotated = await beginCredentialChange(ctx, sessionPatch, nowMs, request, response);
+      return true;
+    });
+    if (!otp) return;
     const recoveryCodes = await issueRecoveryCodesIfFirst(ctx.account, nowMs);
     const patch = otp.method === 'email'
       ? { emailEnc: otp.destinationEnc, emailHash: otp.destinationHash, emailVerifiedAt: nowMs }
       : { phoneEnc: otp.destinationEnc, phoneHash: otp.destinationHash, phoneVerifiedAt: nowMs };
     await store.updateAccount(ctx.account.id, patch, nowMs);
-    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
+    await finishCredentialChange(ctx, sessionPatch);
     return sendJson(response, 200, { enabled: otp.method, ...(recoveryCodes ? { recoveryCodes } : {}), ...rotated });
   }
   async function handleSend(request, response) {
@@ -1433,25 +1875,43 @@ function createAccountSecurityRoutes({
     if (!secondFactorEnabled(a)) return err(response, 'second_factor_not_enrolled', 409);
     if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
     const nowMs = now();
+    const sessionPatch = { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs };
+    let rotated;
     if (body.method === 'totp') {
       if (!a.totpSecretEnc) return err(response, 'method_not_enrolled', 409);
       const check = sec.verifyTotp(sec.openSecret(openKeys(), a.totpSecretEnc, a.id + ':totp'), body.code, { nowMs, lastStep: a.totpLastStep });
       if (!check.ok) return err(response, check.reason, 403);
+      rotated = await beginCredentialChange(ctx, sessionPatch, nowMs, request, response);
       // Atomic replay guard: only one request can claim this 30-second step.
       if (!(await store.advanceTotpStep(a.id, check.step, nowMs))) return err(response, 'code_already_used', 403);
     } else if (body.method === 'email' || body.method === 'sms') {
-      const otp = await checkOtp(response, a, body.challengeId, body.code, 'signin'); if (!otp) return;
+      const otp = await checkOtp(response, a, body.challengeId, body.code, 'signin', async (candidate) => {
+        if (candidate.method !== body.method) { err(response, 'code_not_found', 404); return false; }
+        rotated = await beginCredentialChange(ctx, sessionPatch, nowMs, request, response);
+        return true;
+      });
+      if (!otp) return;
       if (otp.method !== body.method) return err(response, 'code_not_found', 404);
     } else if (body.method === 'recovery') {
       let hashes;
       let normalized;
       try { hashes = hashKeys(); normalized = sec.normalizeRecoveryCode(body.code); } catch (e) { return e && e.status === 503 ? err(response, e.code, 503) : err(response, 'invalid_code', 403); }
+      const codes = hashes.map((k) => sec.keyedHash(k, 'recovery:' + a.id, normalized));
+      if (!codes.some((code) => (a.recoveryCodeHashes || []).some((stored) => sec.safeEqualHex(code, stored)))) {
+        return err(response, 'invalid_code', 403);
+      }
+      rotated = await beginCredentialChange(ctx, sessionPatch, nowMs, request, response);
       // Atomic single use: the hash is removed only if still present (HMAC, so no timing oracle).
       // During a key rotation, codes issued under the previous key are accepted once as well.
       let consumed = null;
-      for (const k of hashes) {
-        consumed = await store.consumeRecoveryCode(a.id, sec.keyedHash(k, 'recovery:' + a.id, normalized), nowMs);
-        if (consumed) break;
+      try {
+        for (const code of codes) {
+          consumed = await store.consumeRecoveryCode(a.id, code, nowMs);
+          if (consumed) break;
+        }
+      } catch (e) {
+        await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs);
+        throw e;
       }
       if (!consumed) return err(response, 'invalid_code', 403);
     } else return err(response, 'invalid_method');
@@ -1459,10 +1919,10 @@ function createAccountSecurityRoutes({
       await store.clearPasscodeFailures(a.id, nowMs);
       console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: a.id, method: 'email_otp' }));
     }
-    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs }, nowMs, request, response);
     if (body.method === 'recovery') {
       await store.revokeAccountSessions(a.id, { exceptTokenHash: ctx.tokenHash }, nowMs);
     }
+    await finishCredentialChange(ctx, sessionPatch);
     return sendJson(response, 200, { verified: true, method: body.method, ...rotated });
   }
 
@@ -1607,10 +2067,14 @@ function createAccountSecurityRoutes({
       throw e;
     }
     const nowMs = now();
+    if (await store.getWebauthnCredential(rec.credentialId)) return err(response, 'credential_exists', 409);
+    if ((await store.listWebauthnCredentials(ctx.account.id)).length >= MAX_PASSKEYS) return err(response, 'too_many_passkeys', 409);
+    // UV passkey registration proves user verification and satisfies the strong factor + settings step-up.
+    const patch = { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs };
+    const rotated = await beginCredentialChange(ctx, patch, nowMs, request, response);
     const out = await store.addWebauthnCredential({ ...rec, accountId: ctx.account.id, label }, { maxPerAccount: MAX_PASSKEYS }, nowMs);
     if (out.conflict) return err(response, out.conflict, 409);
-    // UV passkey registration proves user verification and satisfies the strong factor + settings step-up.
-    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs }, nowMs, request, response);
+    await finishCredentialChange(ctx, patch);
     return sendJson(response, 201, { credential: presentPasskey(out.credential), ...rotated });
   }
   async function handlePasskeyList(request, response) {
@@ -1663,20 +2127,22 @@ function createAccountSecurityRoutes({
     }
     // Compare-and-set: two parallel assertions with the same counter cannot both pass.
     const nowMs = now();
+    const patch = { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs };
+    const rotated = await beginCredentialChange(ctx, patch, nowMs, request, response);
     if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: ctx.account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) return failed('counter_conflict');
     // A server-verified UV passkey assertion counts as the strong factor for all roles and unlocks any passcode lockout.
     if (ctx.account.failedPasscodeAttempts > 0) {
       await store.clearPasscodeFailures(ctx.account.id, nowMs);
       console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: ctx.account.id, method: 'passkey' }));
     }
-    const rotated = await rotateSession(ctx, { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs }, nowMs, request, response);
+    await finishCredentialChange(ctx, patch);
     return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000, ...rotated });
   }
 
   async function handleLogout(request, response) {
     const ext = extractToken(request, 'authorization');
     if (ext.csrfFailed) return err(response, 'csrf_check_failed', 403);
-    if (ext.token) { await store.revokeSession(sha256(ext.token), now()); await stopPush('session', sha256(ext.token), 'logout'); }
+    if (ext.token) { await store.endSessionHandoff(sha256(ext.token), now()); await stopPush('session', sha256(ext.token), 'logout'); }
     clearSessionCookie(request, response);
     clearSiteData(response);
     return sendJson(response, 200, { signedOut: true });
@@ -1707,6 +2173,7 @@ function createAccountSecurityRoutes({
         secondFactor: { enabled: secondFactorEnabled(ctx.account), totp: Boolean(ctx.account.totpEnabledAt), email: Boolean(ctx.account.emailVerifiedAt), sms: Boolean(ctx.account.phoneVerifiedAt) },
         vault: vault ? { present: true, passkeys: vault.record.slots.filter((slot) => slot.kind === 'webauthn_prf').length } : { present: false, passkeys: 0 },
         passkeyRegistered: creds.length > 0,
+        setupNeedsReverify: setupNeedsReverify(ctx),
       });
     },
     'POST /v1/account/session/refresh': async (q, r) => {
@@ -1716,7 +2183,7 @@ function createAccountSecurityRoutes({
       const nowMs = now();
       // Refresh never binds a key: a bound session already proved its key in requireSession, and an
       // unbound session stays unbound and keeps its 30-minute life.
-      const rotated = await rotateSession(ctx, {}, nowMs, q, r, { deviceProof: ctx.deviceProof || null });
+      const rotated = await rotateSession(ctx, {}, nowMs, q, r, { deviceProof: ctx.deviceProof || null, refresh: true });
       const creds = await store.listWebauthnCredentials(ctx.account.id);
       const vault = await store.getVault(ctx.account.id);
       return sendJson(r, 200, {
@@ -1736,6 +2203,7 @@ function createAccountSecurityRoutes({
         secondFactor: { enabled: secondFactorEnabled(ctx.account), totp: Boolean(ctx.account.totpEnabledAt), email: Boolean(ctx.account.emailVerifiedAt), sms: Boolean(ctx.account.phoneVerifiedAt) },
         vault: vault ? { present: true, passkeys: vault.record.slots.filter((slot) => slot.kind === 'webauthn_prf').length } : { present: false, passkeys: 0 },
         passkeyRegistered: creds.length > 0,
+        setupNeedsReverify: setupNeedsReverify(ctx),
         ...rotated,
       });
     },
@@ -1799,6 +2267,8 @@ function createAccountSecurityRoutes({
     'POST /v1/account/security/webauthn/step-up/options': handlePasskeyStepUpOptions,
     'POST /v1/account/security/webauthn/step-up/verify': handlePasskeyStepUpVerify,
     'POST /v1/account/contact/start': handleContactStart,
+    'POST /v1/account/contact/reverify': handleContactReverify,
+    'POST /v1/account/contact/reverify/finish': handleContactReverifyFinish,
     'POST /v1/account/contact/finish': handleContactFinish,
     'POST /v1/account/contact/attach/start': handleAttachStart,
     'POST /v1/account/contact/attach/finish': handleAttachFinish,

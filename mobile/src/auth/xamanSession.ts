@@ -12,16 +12,16 @@ import { assertSafeXamanSignUrl, parseXamanReturn, toNativeXamanSignUrl, type Xa
 import { createdAtOf, minimalActive, minimalDeferred, ownerKey, ownerOfRecord, storedOutcome, withoutSecret } from './xamanRecords.ts';
 
 export interface XamanOwner { accountId: string | null; role: string | null }
-export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string }; signUrl?: string; owner?: XamanOwner; savedAt?: number; createdAt?: number }
+export interface PendingRequest { kind: XamanKind; requestId: string; requestSecret: string; expiresAt: string; ctx: { screen: string; id?: string; panel?: 'home' | 'passcode' | 'twostep' | 'link' | 'vault'; dismissed?: boolean; bound?: boolean; restarted?: boolean }; signUrl?: string; owner?: XamanOwner; savedAt?: number; createdAt?: number }
 export interface DeferredRequest { request: PendingRequest; attempts: number; accountId?: string | null; role?: string | null; savedAt?: number; recovered?: Omit<RecoveredSignature, 'request'> }
-export interface RecoveredSignature { request: PendingRequest; result: unknown; discarded?: 'rejected' | 'expired' | 'error'; reason?: string }
+export interface RecoveredSignature { request: PendingRequest; result: unknown; discarded?: 'rejected' | 'expired' | 'error'; reason?: string; gone?: boolean }
 
 export type CancelOutcome = Outcome | { state: 'cancelled' } | { state: 'deferred'; requestId?: string };
 
 export type Outcome =
   | { state: 'done'; result: unknown }
   | { state: 'pending'; payloadResolved?: boolean }
-  | { state: 'rejected' | 'expired' | 'busy'; code: string }
+  | { state: 'rejected' | 'expired' | 'busy'; code: string; gone?: boolean }
   | { state: 'error'; code: string; cleared?: boolean }
   | { state: 'step_up' }
   | { state: 'none' }
@@ -321,7 +321,7 @@ export function createXamanSession(deps: XamanDeps) {
     const safe = withoutSecret(request);
     if (o.state === 'done') return { request: safe, result: o.result };
     if (o.state === 'rejected' || o.state === 'expired') {
-      return { request: safe, result: o, discarded: o.state, reason: o.code };
+      return { request: safe, result: o, discarded: o.state, reason: o.code, ...(o.gone ? { gone: true } : {}) };
     }
     return { request: safe, result: o, discarded: 'error', reason: o.state === 'error' ? o.code : o.state };
   }
@@ -388,6 +388,24 @@ export function createXamanSession(deps: XamanDeps) {
     }
     const capacityOwner = deps.identity ? await refreshOwner() : undefined;
     if (g !== generation) throw new ApiError(503, 'xaman_busy');
+    // A new wallet verification replaces any earlier expired notice for the same screen.
+    if (rec.kind === 'account' && (rec.ctx.screen === 'xaman-reverify-signin' || rec.ctx.screen === 'xaman-reverify-settings')) {
+      let cleared = false;
+      for (const [id, item] of [...inbox.entries()]) {
+        if (id !== rec.requestId && item.request.kind === 'account' && item.request.ctx.screen === rec.ctx.screen
+            && item.recovered?.discarded && item.recovered.gone
+            && (!deps.identity || matchesOwner(item, capacityOwner))) {
+          inbox.delete(id);
+          offered.delete(id);
+          liveSignIns.delete(id);
+          cleared = true;
+        }
+      }
+      if (cleared) {
+        try { await persistLater(); } catch { /* The new request still proceeds. */ }
+        if (g !== generation) throw new ApiError(503, 'xaman_busy');
+      }
+    }
     const capacity = async (owner: XamanOwner | undefined): Promise<number> => {
       let other: DeferredRequest[] = [];
       try {
@@ -500,7 +518,15 @@ export function createXamanSession(deps: XamanDeps) {
       if (e.code === 'signature_request_used' || e.code === 'xaman_request_used') { await clearResolved(rec); return { state: 'done', result: { alreadyUsed: true } }; }
       // Other 401 responses mean a missing or ended VeriChar session. Keep the request.
       // Xaman itself reports a declined or invalid signature with specific 401 codes.
-      if (e.status === 401 && e.code !== 'xaman_rejected' && e.code !== 'wallet_proof_failed') return { state: 'error', code: e.code };
+      if (e.status === 401 && e.code !== 'xaman_rejected' && e.code !== 'wallet_proof_failed') {
+        // An ended session cannot finish this wallet re-verification; let the person start again.
+        if (e.code === 'account_session_required' && rec.kind === 'account'
+            && (rec.ctx?.screen === 'xaman-reverify-signin' || rec.ctx?.screen === 'xaman-reverify-settings')) {
+          await clearResolved(rec);
+          return { state: 'error', code: e.code, cleared: true };
+        }
+        return { state: 'error', code: e.code };
+      }
       if (REJECTED.has(e.code)) {
         // A phone return can land before Xaman's signed result is readable. Ask again
         // before calling it cancelled. Only a repeated decline is reported as cancelled.
@@ -517,7 +543,7 @@ export function createXamanSession(deps: XamanDeps) {
               if (retryErr.status === 202) return { state: 'pending' };
               if (retryErr.isStepUpRequired) return { state: 'step_up' };
               if (REJECTED.has(retryErr.code)) continue;
-              if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await clearResolved(rec); return { state: 'expired', code: retryErr.code }; }
+              if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await clearResolved(rec); return { state: 'expired', code: retryErr.code, ...(retryErr.status === 410 && rec.kind === 'account' && (rec.ctx?.screen === 'xaman-reverify-signin' || rec.ctx?.screen === 'xaman-reverify-settings') ? { gone: true } : {}) }; }
               if (retryErr.status === 401) return { state: 'error', code: retryErr.code };
               if (permanentRejection(retryErr)) { await clearResolved(rec); return { state: 'error', code: retryErr.code, cleared: true }; }
               return { state: 'error', code: retryErr.code };
@@ -527,7 +553,7 @@ export function createXamanSession(deps: XamanDeps) {
         await clearResolved(rec);
         return { state: 'rejected', code: e.code };
       }
-      if (EXPIRED.has(e.code) || e.status === 410) { await clearResolved(rec); return { state: 'expired', code: e.code }; }
+      if (EXPIRED.has(e.code) || e.status === 410) { await clearResolved(rec); return { state: 'expired', code: e.code, ...(e.status === 410 && rec.kind === 'account' && (rec.ctx?.screen === 'xaman-reverify-signin' || rec.ctx?.screen === 'xaman-reverify-settings') ? { gone: true } : {}) }; }
       if (e.status === 429 || e.code === 'xaman_unavailable') return { state: 'busy', code: e.code };
       if (permanentRejection(e)) { await clearResolved(rec); return { state: 'error', code: e.code, cleared: true }; }
       // Unresolved or unknown results keep the saved request.
@@ -1070,6 +1096,70 @@ export function createXamanSession(deps: XamanDeps) {
     return g === generation && matchesOwner(item, owner);
   }
 
+  /** Find a Settings wallet re-verification that is still waiting or has not been delivered. */
+  async function savedWalletReverify(screen: string): Promise<PendingRequest | null> {
+    const active = await load();
+    await ensureLater();
+    const owner = deps.identity ? await refreshOwner() : undefined;
+    const candidates: PendingRequest[] = [];
+    if (active?.kind === 'account' && active.ctx.screen === screen) candidates.push(active);
+    for (const item of [...quiet.values(), ...inbox.values()]) {
+      if (item.request.kind !== 'account' || item.request.ctx.screen !== screen) continue;
+      if (deps.identity && !matchesOwner(item, owner)) continue;
+      if (item.recovered?.discarded) continue;
+      candidates.push(item.request);
+    }
+    const usable = candidates.filter((r) => !r.ctx.dismissed && !forgotten.has(r.requestId));
+    usable.sort((a, b) => (b.createdAt ?? b.savedAt ?? 0) - (a.createdAt ?? a.savedAt ?? 0));
+    const latest = usable[0];
+    return latest ? withoutSecret(latest) : null;
+  }
+
+  /**
+   * The person left the wallet re-verification screen. Check an active request once, keep any
+   * unresolved request deferred, and forget the panel so a later result cannot reopen it.
+   */
+  async function dismissWalletReverify(screen: string): Promise<{ cancelled: CancelOutcome | null; completed: RecoveredSignature | null; release: Outcome | CancelOutcome | null }> {
+    const g = generation;
+    let active = await load();
+    if (g !== generation) return { cancelled: null, completed: null, release: null };
+    let cancelled: CancelOutcome | null = null;
+    let release: Outcome | CancelOutcome | null = null;
+    if (active && active.kind === 'account' && active.ctx.screen === screen) {
+      cancelled = await tryCancel();
+      if (g !== generation) return { cancelled: null, completed: null, release: null };
+      if (cancelled.state === 'done') {
+        const id = foregroundResults.get(cancelled);
+        const item = id ? inbox.get(id) : undefined;
+        const request = item ? withoutSecret(item.request) : withoutSecret(active);
+        return { cancelled, completed: { request, result: cancelled.result }, release: cancelled };
+      }
+    }
+    await ensureLater();
+    if (g !== generation) return { cancelled, completed: null, release };
+    const owner = deps.identity ? await refreshOwner() : undefined;
+    let changed = false;
+    for (const [id, item] of [...inbox.entries(), ...quiet.entries()]) {
+      if (item.request.kind !== 'account' || item.request.ctx.screen !== screen) continue;
+      if (deps.identity && !matchesOwner(item, owner)) continue;
+      const { panel: _panel, ...ctx } = item.request.ctx;
+      item.request = { ...item.request, ctx: { ...ctx, dismissed: true } };
+      changed = true;
+      if (inbox.has(id) && item.recovered?.discarded) {
+        inbox.delete(id);
+        offered.delete(id);
+        liveSignIns.delete(id);
+      }
+    }
+    active = await deps.load();
+    if (active && active.kind === 'account' && active.ctx.screen === screen && !quiet.has(active.requestId)) {
+      const { panel: _panel, ...ctx } = active.ctx;
+      await deps.save({ ...active, ctx: { ...ctx, dismissed: true } });
+    }
+    if (changed) await persistLater();
+    return { cancelled, completed: null, release };
+  }
+
   /** Hide queued UI deliveries when the signed-in identity changes, while retaining the saved results. */
   function suspendRecovered(): void {
     offered.clear();
@@ -1085,7 +1175,7 @@ export function createXamanSession(deps: XamanDeps) {
     latestRequest = null;
   }
 
-  return { start, resolvePending, reopen, tryCancel, cancel, secondsLeft, load, checkLater, onRecovered, canRecover, isSupersededOutcome, acknowledge, acknowledgeOutcome, acknowledgeDelivered, acknowledgeDeliveredOutcome, releaseOutcome, replayRecovered, isRecoveredVisible, suspendRecovered, switchIdentity };
+  return { dismissWalletReverify, savedWalletReverify, start, resolvePending, reopen, tryCancel, cancel, secondsLeft, load, checkLater, onRecovered, canRecover, isSupersededOutcome, acknowledge, acknowledgeOutcome, acknowledgeDelivered, acknowledgeDeliveredOutcome, releaseOutcome, replayRecovered, isRecoveredVisible, suspendRecovered, switchIdentity };
 }
 export type XamanSession = ReturnType<typeof createXamanSession>;
 
