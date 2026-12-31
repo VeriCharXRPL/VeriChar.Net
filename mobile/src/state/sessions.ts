@@ -4,7 +4,7 @@
  *  - account: vcas_... (30 min by default; device-bound Companion sessions stay signed in up to 30d idle / 90d absolute)
  * Cleared at sign-out and expiry. Never logged.
  */
-import { clearAllXamanRequests, clearPendingContactReverification, deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
+import { clearAllXamanRequests, clearPendingContactReverification, prunePendingContactReverification, deleteItem, loadItem, saveItem } from '../storage/sessionStore.ts';
 
 export interface Session { token: string; expiresAt: string; address?: string }
 const mem: { portal: Session | null; account: Session | null } = { portal: null, account: null };
@@ -34,8 +34,12 @@ export const sessions = {
     if (kind === 'account') endedByExpiry = false;
     mem[kind] = s;
     const value = JSON.stringify(s);
-    if (kind === 'account') await serializeAccount(() => saveItem(KEY.account, value));
-    else await saveItem(KEY[kind], value);
+    if (kind === 'account') {
+      await serializeAccount(async () => {
+        await saveItem(KEY.account, value);
+        await prunePendingContactReverification({ token: s.token }).catch(() => undefined);
+      });
+    } else await saveItem(KEY[kind], value);
   },
   /** Save an expiry returned by the server, only for the same session that made the request. */
   async updateAccountExpiry(token: string, expiresAt: string): Promise<void> {
@@ -66,8 +70,12 @@ export const sessions = {
         // Saved Xaman requests remain bound to their account after the session expires.
         if (s && !mem[kind]) await deleteItem(KEY[kind]);
       };
-      if (kind === 'account') await serializeAccount(restoreOne);
-      else await restoreOne();
+      if (kind === 'account') {
+        await serializeAccount(async () => {
+          try { await restoreOne(); }
+          finally { await prunePendingContactReverification().catch(() => undefined); }
+        });
+      } else await restoreOne();
     }
   },
   /** Drop only the VeriChar account session (vcas_), keeping any portal / member sign-in. */

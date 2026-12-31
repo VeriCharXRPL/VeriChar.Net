@@ -13,7 +13,7 @@
  */
 import { assertTestnetRuntimeConfig, type RuntimeConfig } from '../config/runtimeConfig.ts';
 import { assertCompanionRole, assertCompanionRoute, normalizePath, type CompanionRole } from '../security/scopeGuard.ts';
-import { assertSafeOutbound, type EvidenceCommitment, type buildLocationBlock } from '../security/proofHash.ts';
+import { assertSafeOutbound, sha256Hex, type EvidenceCommitment, type buildLocationBlock } from '../security/proofHash.ts';
 
 import type { CharityNeed, NeedInput } from '../state/charityNeeds.ts';
 import type { CharityRecord, DonorRecord, RecordsPage } from '../shared/recordsCsv.ts';
@@ -51,8 +51,8 @@ export interface ClientOptions {
   getPendingWalletReverifications?: () => Promise<Array<{ challengeId: string; requestSecret: string; accountId?: string }>>;
   /** Saved contact re-verification, used only to recover a lost response after the app restarts. */
   pendingContactReverification?: {
-    save: (rec: { challengeId: string; code: string; previous: string; at: number }) => Promise<void>;
-    load: () => Promise<{ challengeId: string; code: string; previous: string; at: number } | null>;
+    save: (rec: { challengeId: string; code: string; previousHash: string; at: number }) => Promise<void>;
+    load: () => Promise<{ challengeId: string; code: string; previousHash: string; at: number } | null>;
     clear: (challengeId?: string) => Promise<void>;
   };
   getAccountGeneration?: () => number;
@@ -71,6 +71,11 @@ export interface ClientOptions {
 }
 
 const ACCOUNT = /^vcas_[0-9a-f]{64}$/;
+const CREDENTIAL_ROTATION_PATHS = new Set([
+  '/v1/account/passcode', '/v1/account/passcode/verify', '/v1/account/2fa/totp/confirm',
+  '/v1/account/2fa/confirm', '/v1/account/2fa/verify',
+  '/v1/account/security/webauthn/register/verify', '/v1/account/security/webauthn/step-up/verify',
+]);
 const PORTAL = /^vcs_[0-9a-f]{64}$/;
 type Auth = 'none' | 'account' | 'portal' | 'portal+account' | 'account-session';
 
@@ -176,6 +181,20 @@ export function createApiClient(opts: ClientOptions) {
     try { json = text ? JSON.parse(text) : null; } catch { json = null; }
     if (json && typeof json === 'object' && 'network' in json && (json as { network: unknown }).network !== 'testnet') throw new NetworkRefusedError((json as { network: unknown }).network);
     if (res.status < 200 || res.status >= 300) {
+      // A credential write can fail after the server has rotated the session. Keep the replacement
+      // only while the session that sent this request is still the current one.
+      if (method === 'POST' && CREDENTIAL_ROTATION_PATHS.has(path) && opts.onAccountTokenRotated && json && typeof json === 'object') {
+        const body = json as { sessionToken?: unknown; sessionExpiresAt?: unknown };
+        const previous = headers.authorization?.startsWith('Bearer ') ? headers.authorization.slice(7) : headers['x-verichar-account-session'];
+        if (typeof body.sessionToken === 'string' && ACCOUNT.test(body.sessionToken) && previous && opts.getAccountToken() === previous) {
+          const exp = body.sessionExpiresAt;
+          if (trackingEnabled) {
+            rotations.set(previous, { token: body.sessionToken, expiresAt: typeof exp === 'string' ? exp : undefined });
+            if (rotations.size > 20) rotations.delete(rotations.keys().next().value!);
+          }
+          await opts.onAccountTokenRotated({ token: body.sessionToken, expiresAt: typeof exp === 'string' ? exp : undefined });
+        }
+      }
       const code = json && typeof json === 'object' && typeof (json as { error?: unknown }).error === 'string' ? (json as { error: string }).error : 'http_error';
       const ra = Number(res.headers?.get('retry-after'));
       throw new ApiError(res.status, code, json, Number.isFinite(ra) && ra > 0 ? ra : null);
@@ -251,14 +270,27 @@ export function createApiClient(opts: ClientOptions) {
             v.result = r;
             v.deliver = recover && v.path === WALLET_FINISH;
             v.at = Date.now();
+            // Recovery waits for this tracked finish; the result stays in memory if the caller has not saved it.
+            if (!recover && v.path === CONTACT_FINISH && v.body.challengeId) {
+              await opts.pendingContactReverification?.clear(v.body.challengeId).catch(() => undefined);
+            }
           }
         } else if (!recover) {
           verifications.delete(key);
+          if (v.path === CONTACT_FINISH && v.body.challengeId) {
+            await opts.pendingContactReverification?.clear(v.body.challengeId).catch(() => undefined);
+          }
         }
         return out;
       } catch (e) {
         const transient = e instanceof ApiError ? e.status >= 500 : !(e instanceof NetworkRefusedError);
-        if (!transient && !recover) verifications.delete(key);
+        if (!transient) {
+          if (!recover) verifications.delete(key);
+          // Network failures and server errors keep the record, so a lost response can still be recovered.
+          if (v.path === CONTACT_FINISH && v.body.challengeId) {
+            await opts.pendingContactReverification?.clear(v.body.challengeId).catch(() => undefined);
+          }
+        }
         throw e;
       }
     })();
@@ -304,7 +336,14 @@ export function createApiClient(opts: ClientOptions) {
     };
     if (path === CONTACT_FINISH && typeof b.code === 'string') {
       // Saved before sending, so a lost response can still be recovered after the app restarts.
-      await opts.pendingContactReverification?.save({ challengeId: b.challengeId, code: b.code, previous: started.previous, at: started.at }).catch(() => undefined);
+      try {
+        const previousHash = await sha256Hex(new TextEncoder().encode(started.previous));
+        await opts.pendingContactReverification?.save({ challengeId: b.challengeId, code: b.code, previousHash, at: started.at });
+        // The account may have changed while the token was being hashed or saved.
+        if (b.challengeId && (!sameGeneration(started) || opts.getAccountToken() !== started.previous)) {
+          await opts.pendingContactReverification?.clear(b.challengeId);
+        }
+      } catch { /* The in-memory verification still allows recovery in this run. */ }
     }
     return trackedFinish<T>(key, started, false);
   }
@@ -351,7 +390,7 @@ export function createApiClient(opts: ClientOptions) {
     } catch { /* Try the verification already held in memory. */ }
     try {
       const saved = await opts.pendingContactReverification?.load() ?? null;
-      if (saved && (saved.previous !== previous || Date.now() - saved.at >= 120_000 || saved.at > Date.now())) {
+      if (saved && (saved.previousHash !== await sha256Hex(new TextEncoder().encode(previous)) || Date.now() - saved.at >= 120_000 || saved.at > Date.now())) {
         await opts.pendingContactReverification?.clear(saved.challengeId).catch(() => undefined);
       } else if (saved && !candidates.some((v) => v.path === CONTACT_FINISH && v.body.challengeId === saved.challengeId)
           && ![...verifications.values()].some((v) => v.path === CONTACT_FINISH && v.body.challengeId === saved.challengeId && v.result)) {
@@ -434,6 +473,9 @@ export function createApiClient(opts: ClientOptions) {
           // The previous session ended while the code was being read. The unused code still signs in.
           if (!(e instanceof ApiError) || e.status !== 401) throw e;
           r = await call<{ token: string; expiresAt: string } & SecurityStatus>('POST', '/v1/account/contact/finish', { challengeId, code });
+          if (challengeId && r && typeof r.token === 'string' && ACCOUNT.test(r.token) && typeof r.expiresAt === 'string') {
+            await opts.pendingContactReverification?.clear(challengeId).catch(() => undefined);
+          }
         }
         pendingReverify = null;
         return r;

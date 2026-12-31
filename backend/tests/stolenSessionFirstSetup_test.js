@@ -928,6 +928,140 @@ function suite(name, makeStore) {
       }
     });
 
+    for (const scenario of ['first passcode', 'change passcode', 'enroll totp', 'enroll sms', 'verify totp', 'verify sms', 'verify recovery', 'register passkey', 'passkey step-up']) {
+      it('credential change loses cleanly to a re-verification: ' + scenario, async () => {
+        const { createSoftAuthenticator } = require('./helpers/softAuthenticator');
+        const ok = (r, status = 200) => { assert.equal(r.status, status, scenario + ': ' + JSON.stringify(r.body)); return r.body; };
+        let cached;
+        const password = async (label) => {
+          cached ||= {};
+          if (!cached[label]) {
+            const kdf = Vault.newKdf();
+            const { authVerifier } = await Vault.deriveSecrets('password for ' + label + ' 2026', kdf);
+            cached[label] = { authVerifier, kdf };
+          }
+          return cached[label];
+        };
+        for (const race of [true, false]) {
+          clock += 30_000;
+          const email = 'credential.' + scenario.replace(/ /g, '.') + '.' + race + '.' + clock + '@example.org';
+          const s = await contactSignIn('donor', 'email', email);
+          const t = s.token;
+          const first = await password('first');
+          const id = s.account.id;
+          let path; let body; let success = 200; let revokesOthers = false;
+          const setPasscode = async () => ok(await call('POST', '/v1/account/passcode', { token: t, body: first }));
+          const enrollTotp = async () => {
+            const en = ok(await call('POST', '/v1/account/2fa/totp/enroll', { token: t, body: {} }), 201);
+            return en.secret;
+          };
+          const enrollSms = async () => {
+            const en = ok(await call('POST', '/v1/account/2fa/sms/enroll', { token: t, body: { phone: '+1312' + String(2000000 + Math.floor(Math.random() * 7000000)) } }), 201);
+            return { challengeId: en.challengeId, code: lastCode(texts) };
+          };
+          const authenticator = createSoftAuthenticator();
+          const registerBody = async () => {
+            const o = ok(await call('POST', '/v1/account/security/webauthn/register/options', { token: t, body: {} }));
+            return { challengeId: o.challengeId, credential: authenticator.register({ challenge: o.publicKey.challenge, publicKey: authenticator.publicKeySpki, publicKeyAlgorithm: authenticator.alg }) };
+          };
+
+          if (scenario === 'first passcode') {
+            path = '/v1/account/passcode'; body = first;
+          } else {
+            await setPasscode();
+            if (scenario === 'change passcode') {
+              path = '/v1/account/passcode';
+              body = { ...(await password('second')), currentAuthVerifier: first.authVerifier };
+              revokesOthers = true;
+            } else if (scenario === 'enroll totp') {
+              const secret = await enrollTotp();
+              path = '/v1/account/2fa/totp/confirm'; body = { code: sec.totpCode(secret, clock) };
+            } else if (scenario === 'enroll sms') {
+              path = '/v1/account/2fa/confirm'; body = await enrollSms();
+            } else if (scenario === 'verify totp' || scenario === 'verify recovery') {
+              const secret = await enrollTotp();
+              const confirmed = ok(await call('POST', '/v1/account/2fa/totp/confirm', { token: t, body: { code: sec.totpCode(secret, clock) } }));
+              clock += 30_000;
+              path = '/v1/account/2fa/verify';
+              body = scenario === 'verify totp'
+                ? { method: 'totp', code: sec.totpCode(secret, clock) }
+                : { method: 'recovery', code: confirmed.recoveryCodes[0] };
+              revokesOthers = scenario === 'verify recovery';
+            } else if (scenario === 'verify sms') {
+              ok(await call('POST', '/v1/account/2fa/confirm', { token: t, body: await enrollSms() }));
+              const sent = ok(await call('POST', '/v1/account/2fa/send', { token: t, body: { method: 'sms' } }), 201);
+              path = '/v1/account/2fa/verify';
+              body = { method: 'sms', challengeId: sent.challengeId, code: lastCode(texts) };
+            } else if (scenario === 'register passkey') {
+              path = '/v1/account/security/webauthn/register/verify'; body = await registerBody(); success = 201;
+            } else if (scenario === 'passkey step-up') {
+              ok(await call('POST', '/v1/account/security/webauthn/register/verify', { token: t, body: await registerBody() }), 201);
+              const o = ok(await call('POST', '/v1/account/security/webauthn/step-up/options', { token: t, body: {} }));
+              path = '/v1/account/security/webauthn/step-up/verify';
+              body = { challengeId: o.challengeId, credential: authenticator.assert({ challenge: o.publicKey.challenge }) };
+            }
+          }
+
+          const other = await contactSignIn('donor', 'email', email);
+          const snapshot = async () => {
+            const a = await store.getAccountById(id);
+            return {
+              passcodeVerifier: a.passcodeVerifier || null,
+              totpSecretEnc: a.totpSecretEnc || null,
+              totpPendingEnc: a.totpPendingEnc || null,
+              totpLastStep: a.totpLastStep ?? null,
+              phoneHash: a.phoneHash || null,
+              recoveryCodeHashes: a.recoveryCodeHashes || [],
+              passkeys: (await store.listWebauthnCredentials(id)).map((c) => ({ id: c.credentialId, signCount: c.signCount })),
+              otpConsumed: scenario === 'verify sms' || scenario === 'enroll sms'
+                ? Boolean((await store.getOtp(body.challengeId))?.consumedAt) : null,
+            };
+          };
+          const before = await snapshot();
+          const hash = (token) => crypto.createHash('sha256').update(token).digest('hex');
+          const active = async (token) => {
+            const session = await store.getSession(hash(resolveToken(token)));
+            return Boolean(session && !session.revokedAt);
+          };
+
+          if (!race) {
+            const result = ok(await call('POST', path, { token: t, body }), success);
+            assert.equal(typeof result.sessionToken, 'string');
+            const current = await store.getSession(hash(result.sessionToken));
+            assert.equal(current.revokedAt || null, null);
+            if (scenario === 'first passcode' || scenario === 'change passcode') assert.equal(current.passcodeOk, true);
+            else assert.equal(current.secondFactorOk, true);
+            if (scenario !== 'passkey step-up') assert.notDeepEqual(await snapshot(), before);
+            assert.equal(await active(other.token), !revokesOthers);
+            continue;
+          }
+
+          const rv = ok(await call('POST', '/v1/account/contact/reverify', { token: t, body: {} }), 202);
+          const finishBody = { challengeId: rv.challengeId, code: lastCode(emails) };
+          const oldHash = hash(resolveToken(t));
+          const originalRotate = store.rotateSessionWithoutHandoff;
+          let verified = null;
+          let injected = false;
+          store.rotateSessionWithoutHandoff = async function (args, ...rest) {
+            if (!injected && args && args.previousHash === oldHash) {
+              injected = true;
+              verified = await call('POST', '/v1/account/contact/reverify/finish', { token: t, body: finishBody });
+            }
+            return originalRotate.call(this, args, ...rest);
+          };
+          let changed;
+          try { changed = await call('POST', path, { token: t, body }); }
+          finally { store.rotateSessionWithoutHandoff = originalRotate; }
+          assert.ok(verified, scenario + ': re-verification ran');
+          ok(verified, 201);
+          assert.equal(changed.status, 401, scenario + ': ' + JSON.stringify(changed.body));
+          assert.deepEqual(await snapshot(), before, scenario + ': a refused request writes no credential');
+          ok(await call('GET', '/v1/account/session', { token: verified.body.token }));
+          assert.equal(await active(other.token), true);
+        }
+      });
+    }
+
     it('a remembered device session refreshed by the biometric unlock re-verifies, then sets up', async () => {
       const device = deviceKey();
       const s = await contactSignIn('charity', 'email', 'remembered.phone@example.org', device);

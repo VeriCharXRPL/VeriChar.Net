@@ -1,3 +1,4 @@
+import { sha256Hex as testSha256Hex } from '../src/security/proofHash.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -35,9 +36,9 @@ function loadTsx(file: string, mocks: Record<string, Any>): Any {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText;
   const module = { exports: {} as Any };
-  const context = { module, exports: module.exports, console, setTimeout, clearTimeout, Date, crypto, btoa, atob, Uint8Array, Error, Promise,
+  const context = { module, exports: module.exports, console, TextEncoder, setTimeout, clearTimeout, Date, crypto, btoa, atob, Uint8Array, Error, Promise,
     require: (name: string) => {
-      if (name === './credentialOperation.ts') return loadCredentialOperation(); if (name in mocks) return mocks[name];
+      if (name === './credentialOperation.ts') return loadCredentialOperation(); if (name in mocks) return mocks[name]; if (name === '../security/proofHash.ts') return { sha256Hex: testSha256Hex };
       throw new Error('Unexpected import: ' + name);
     } };
   vm.runInNewContext(js, context, { filename: file });

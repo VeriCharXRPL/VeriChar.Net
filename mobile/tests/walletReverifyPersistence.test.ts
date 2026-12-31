@@ -2,6 +2,7 @@
  * Wallet re-verification through the real screens, shared signer and SecureStore wrapper:
  * returning to the Settings panel, leaving with Back, and binding the request to the current session.
  */
+import { sha256Hex as testSha256Hex } from '../src/security/proofHash.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -186,6 +187,7 @@ async function app(initial: 'settings' | 'signin') {
     'src/auth/signInSteps.ts': signInSteps,
     'src/security/scopeGuard.ts': scopeGuard,
     'src/security/seedGuard.ts': seedGuard,
+    'src/security/proofHash.ts': { sha256Hex: testSha256Hex },
     'src/auth/xamanRecords.ts': xamanRecords,
     'src/auth/xamanSession.ts': {
       ...xamanSession,

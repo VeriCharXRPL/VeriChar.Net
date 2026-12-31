@@ -13,6 +13,9 @@ import * as signInSteps from '../src/auth/signInSteps.ts';
 import { plain, say, codeOf } from '../src/ui/copy.ts';
 import { saveAccountPasscode } from '../src/flows/accountSecurity.ts';
 import * as scopeGuard from '../src/security/scopeGuard.ts';
+import * as seedGuard from '../src/security/seedGuard.ts';
+import * as xamanRecords from '../src/auth/xamanRecords.ts';
+import * as proofHash from '../src/security/proofHash.ts';
 import { securitySummary } from '../src/flows/accountSecurity.ts';
 import { GOOD_ENV, TOKEN } from './helpers.ts';
 
@@ -28,7 +31,7 @@ const compile = (file: string) => ts.transpileModule(readFileSync(root + file, '
 }).outputText;
 
 async function mount(screen: 'signin' | 'settings', opts: {
-  stale?: boolean; passcode?: boolean; wallet?: boolean; passcodeError?: Record<string, unknown>; cancelWalletOnce?: boolean; deferWalletOnce?: boolean;
+  stale?: boolean; passcode?: boolean; wallet?: boolean; passcodeError?: Record<string, unknown>; cancelWalletOnce?: boolean; deferWalletOnce?: boolean; persistent?: boolean;
 } = {}) {
   const id = 'account-' + (++sequence);
   const state = {
@@ -95,13 +98,68 @@ async function mount(screen: 'signin' | 'settings', opts: {
     return reply(404, { error: 'not_found' });
   };
   const session = () => ({ token: state.token, expiresAt: new Date(Date.now() + 3600_000).toISOString() });
-  const sessions = {
+  const disk = new Map<string, string>();
+  const storageModules = new Map<string, Any>();
+  const savedAtResponse: Array<string | null> = [];
+  let savedWhenSessionSet: Array<string | null> = [];
+  const loadStorage = (file: string): Any => {
+    if (storageModules.has(file)) return storageModules.get(file);
+    const mod = { exports: {} as Any };
+    const deps: Record<string, Any> = {
+      'expo-secure-store': {
+        WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device',
+        getItemAsync: async (k: string) => disk.get(k) ?? null,
+        setItemAsync: async (k: string, v: string) => { disk.set(k, v); },
+        deleteItemAsync: async (k: string) => { disk.delete(k); },
+      },
+      '../security/seedGuard.ts': seedGuard,
+      '../auth/xamanRecords.ts': xamanRecords,
+      '../security/proofHash.ts': proofHash,
+    };
+    vm.runInNewContext(compile(file), {
+      module: mod, exports: mod.exports, console, Date, Promise, Error, JSON, TextEncoder,
+      require: (name: string) => {
+        if (name in deps) return deps[name];
+        if (name === '../storage/sessionStore.ts') return loadStorage('src/storage/sessionStore.ts');
+        throw new Error('Unexpected import: ' + name);
+      },
+    });
+    storageModules.set(file, mod.exports);
+    return mod.exports;
+  };
+  const store = opts.persistent ? loadStorage('src/storage/sessionStore.ts') : null;
+  const realSessions = opts.persistent ? loadStorage('src/state/sessions.ts').sessions : null;
+  if (realSessions) await realSessions.set('account', session());
+  const sessions: Any = realSessions ? {
+    ...realSessions,
+    set: async (kind: 'account' | 'portal', value: Any) => {
+      savedWhenSessionSet.push(disk.get('vc.contactReverify') ?? null);
+      await realSessions.set(kind, value);
+      if (kind === 'account') state.token = value.token;
+    },
+  } : {
     account: () => state.signedIn ? session() : null,
     accountGeneration: () => 0,
     set: async (_kind: string, s: Any) => { state.token = s.token; },
   };
+  const screenFetch: FetchLike = async (url, init) => {
+    if (opts.persistent && new URL(url).pathname === '/v1/account/contact/reverify/finish') {
+      savedAtResponse.push(disk.get('vc.contactReverify') ?? null);
+    }
+    return fetchImpl(url, init);
+  };
+  savedWhenSessionSet = [];
   const api = createApiClient({
-    config: loadRuntimeConfig(GOOD_ENV), fetchImpl, getAccountToken: () => state.signedIn ? state.token : null,
+    ...(store ? {
+      pendingContactReverification: {
+        save: store.savePendingContactReverification,
+        load: store.loadPendingContactReverification,
+        clear: store.clearPendingContactReverification,
+      },
+      getPendingWalletReverifications: async () => [],
+      getAccountGeneration: sessions.accountGeneration,
+    } : {}),
+    config: loadRuntimeConfig(GOOD_ENV), fetchImpl: screenFetch, getAccountToken: () => state.signedIn ? state.token : null,
     getPortalToken: () => null, getRole: () => state.role as 'charity' | 'donor',
     onAccountTokenRotated: (s) => { state.token = s.token; },
   });
@@ -257,7 +315,7 @@ async function mount(screen: 'signin' | 'settings', opts: {
     for (const handler of [...recoveryHandlers].reverse()) if (await handler(event)) break;
     await settle();
   };
-  return { state, sent, signed, click, fill, setPasscode, remount, verify, recoverWallet, text: () => text() };
+  return { state, sent, signed, click, fill, setPasscode, remount, verify, recoverWallet, disk, savedAtResponse, savedWhenSessionSet, text: () => text() };
 }
 
 test('a new mobile sign-in sets the first passcode and starts 2-step without another code', async () => {
@@ -393,3 +451,26 @@ test('mobile Settings lets a wallet-only account finish wallet sign-in after ret
   await second.click('Set up an authenticator app');
   assert.match(second.text(), /JBSWY3DPEHPK3PXP/);
 });
+
+for (const screen of ['signin', 'settings'] as const) {
+  test('mobile ' + screen + ' clears the saved contact re-verification when its code screen finishes', async () => {
+    const m = await mount(screen, { persistent: true, passcode: screen === 'settings' });
+    if (screen === 'settings') {
+      await m.click('Set up or manage 2-step verification');
+      await m.click('Set up an authenticator app');
+    }
+    assert.match(m.text(), /Enter your code/);
+
+    m.state.expireNext = true;
+    await m.verify();
+    assert.ok(m.savedAtResponse[0], 'the request saved its recovery record before sending');
+    assert.equal(m.state.sentCodes, 2);
+    assert.equal(m.disk.has('vc.contactReverify'), false, 'expired code leaves nothing saved');
+
+    await m.verify();
+    assert.ok(m.savedAtResponse[1], 'the successful request also saved a recovery record');
+    assert.equal(m.state.token, 'vcas_' + 'c'.repeat(64));
+    assert.deepEqual(m.savedWhenSessionSet, [null], 'the client cleared the record before the screen saved the session');
+    assert.equal(m.disk.has('vc.contactReverify'), false);
+  });
+}
