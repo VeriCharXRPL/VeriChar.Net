@@ -515,10 +515,7 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
         ? <PrivateScreen name="veripro-accepted-jobs" /> : null}
       <View style={st.titleRow}>
         <View style={st.titleFlex}><Title>Open jobs</Title></View>
-        <Pressable onPress={() => { void load(); }} accessibilityRole="button" accessibilityLabel="Refresh"
-          style={({ pressed }) => [st.actionPill, pressed && st.pressed]}>
-          <Text style={st.actionPillText}>Refresh</Text>
-        </Pressable>
+        <View style={st.refreshWrap}><Button label="Refresh" kind="ghost" onPress={() => { void load(); }} /></View>
       </View>
       <Body muted>Plain dollar amounts. Tap an amount to see how it settles. Platform fee is 0%.</Body>
       <Field label="Search" value={q} onChangeText={setQ} onSubmitEditing={() => { void load(); }} placeholder="Title, area, or trade" returnKeyType="search" />
@@ -1235,8 +1232,7 @@ const st = StyleSheet.create({
   footer: { padding: theme.space.side },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   titleFlex: { flex: 1, minWidth: 0 },
-  actionPill: { minHeight: theme.minTarget, paddingHorizontal: 14, borderRadius: theme.radius.chip, borderWidth: 1, borderColor: theme.line2, backgroundColor: theme.panel, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  actionPillText: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 13.5 },
+  refreshWrap: { flexShrink: 0 },
   divider: { height: 1, backgroundColor: theme.line, marginVertical: 6 },
   tabs: { flexDirection: 'row', borderTopWidth: 1, borderColor: theme.line2, backgroundColor: theme.bg2 },
   tab: { flex: 1, minHeight: 54, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderTopWidth: 2, borderTopColor: 'transparent' },
