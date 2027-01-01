@@ -128,9 +128,13 @@ describe('key ids on server-sealed records', () => {
 
   it('application data: new records carry the key id; rotation reads current then previous; legacy records still open', () => {
     const sealed = appData.encryptPrivateData({ note: 'hello' }, B);
+    // New records are format version 2: key id of the HKDF subkey, not of the raw key.
     const header = sealedKey.readKeyHeader(sealed.data);
-    assert.ok(header, 'new record has a key id header');
-    assert.equal(hex(header.keyId), hex(sealedKey.sealedKeyId(B)));
+    assert.equal(header, null, 'version 2 is not the version 1 header');
+    assert.equal(sealed.data.subarray(0, 3).toString('ascii'), 'VCK');
+    assert.equal(sealed.data[3], 2, 'new record has a version 2 key id header');
+    const subB = Buffer.from(require('node:crypto').hkdfSync('sha256', B, Buffer.alloc(0), 'verichar application private data v1', 32));
+    assert.equal(hex(sealed.data.subarray(4, 12)), hex(sealedKey.sealedKeyId(subB)));
     const rec = { private_data: sealed.data, private_nonce: sealed.nonce, private_auth_tag: sealed.authTag };
     assert.deepEqual(appData.decryptPrivateDataWithKeyInfo(rec, B, hex(A)), { value: { note: 'hello' }, usedPrevious: false });
     assert.deepEqual(appData.decryptPrivateDataWithKeyInfo(rec, A, hex(B)), { value: { note: 'hello' }, usedPrevious: true });

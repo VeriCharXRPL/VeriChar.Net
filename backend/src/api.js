@@ -1304,11 +1304,13 @@ function createApiServer({
       }
 
       let encryptedPrivateData;
+      let applicationId;
       let walletLinkHash = null;
       let contactEmailHash = null;
       try {
         const dataKey = getApplicationDataKey(applicationDataKey);
-        encryptedPrivateData = encryptPrivateData(application.privateData, dataKey);
+        applicationId = randomUUID();
+        encryptedPrivateData = encryptPrivateData(application.privateData, dataKey, { id: applicationId, kind: application.kind });
         // Lets the Charity Portal find this application from a proven (EIN, wallet) pair.
         walletLinkHash = walletLinkHashForApplication(
           deriveWalletLinkKey(dataKey),
@@ -1326,7 +1328,7 @@ function createApiServer({
 
       try {
         const created = await applicationStore.create(
-          { ...application, id: randomUUID(), walletLinkHash, contactEmailHash },
+          { ...application, id: applicationId, walletLinkHash, contactEmailHash },
           encryptedPrivateData
         );
         return sendJson(response, 201, {

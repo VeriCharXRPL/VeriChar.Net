@@ -74,7 +74,16 @@ async function resolveOfferSequence(client, entry, owner) {
   const response = await client.request({
     command: 'tx', transaction: entry.PreviousTxnID, binary: false, api_version: 2,
   });
-  const tx = response.result?.tx_json;
+  const result = response.result || {};
+  // xrpl.org tx: validated is true only when the data comes from a validated ledger.
+  if (result.validated !== true) {
+    throw new Error('PreviousTxnID is not in a validated ledger');
+  }
+  const meta = result.meta || result.metaData;
+  if (!meta || meta.TransactionResult !== 'tesSUCCESS') {
+    throw new Error('PreviousTxnID is not a successful EscrowCreate');
+  }
+  const tx = result.tx_json;
   if (!tx || tx.TransactionType !== 'EscrowCreate' || tx.Account !== owner) {
     throw new Error('PreviousTxnID is not this owner\'s EscrowCreate');
   }
@@ -87,12 +96,12 @@ async function resolveOfferSequence(client, entry, owner) {
   // Validated close time of the EscrowCreate (an Escrow entry is never modified after it is
   // created, so PreviousTxnID is always its EscrowCreate). close_time_iso (api_version 2) or
   // the Ripple-epoch `date`; null if the server returns neither.
-  const date = Number.isInteger(tx.date) ? tx.date : response.result.date;
-  const createdAt = response.result.close_time_iso
+  const date = Number.isInteger(tx.date) ? tx.date : result.date;
+  const createdAt = result.close_time_iso
     || (Number.isInteger(date) ? new Date(fromXrplTime(date)).toISOString() : null);
   return {
     offerSequence,
-    createTxHash: String(response.result.hash || entry.PreviousTxnID).toUpperCase(),
+    createTxHash: String(result.hash || entry.PreviousTxnID).toUpperCase(),
     createdAt,
     needMemo: readNeedMemo(tx.Memos),
   };

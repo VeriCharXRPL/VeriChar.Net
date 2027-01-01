@@ -281,12 +281,12 @@ describe('deliveryLedger: ledger indexes for substantiation (read-only, xrpl.org
     };
     const client = { async request(req) {
       if (req.command === 'ledger_entry') return { result: { node } };
-      return { result: { hash: H, close_time_iso: '2026-12-10T10:00:00Z', tx_json: { TransactionType: 'EscrowCreate', Account: owner, Sequence: 5 } } };
+      return { result: { hash: H, validated: true, meta: { TransactionResult: 'tesSUCCESS' }, close_time_iso: '2026-12-10T10:00:00Z', tx_json: { TransactionType: 'EscrowCreate', Account: owner, Sequence: 5 } } };
     } };
     const facts = await readEscrow(client, { owner, sequence: 5 });
     assert.deepEqual([facts.createLedgerIndex, facts.createdAt, facts.destinationTag], [777, '2026-12-10T10:00:00Z', 9]);
     node.PreviousTxnID = 'B'.repeat(64);
-    const other = { async request(req) { return req.command === 'ledger_entry' ? { result: { node } } : { result: { hash: H, tx_json: { TransactionType: 'EscrowCreate', Account: owner, Sequence: 5 } } }; } };
+    const other = { async request(req) { return req.command === 'ledger_entry' ? { result: { node } } : { result: { hash: H, validated: true, meta: { TransactionResult: 'tesSUCCESS' }, tx_json: { TransactionType: 'EscrowCreate', Account: owner, Sequence: 5 } } }; } };
     assert.equal((await readEscrow(other, { owner, sequence: 5 })).createLedgerIndex, null, 'never guessed');
   });
   it('EscrowFinish outcome carries its validated ledger_index', async () => {

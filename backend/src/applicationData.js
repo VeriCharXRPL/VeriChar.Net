@@ -1,8 +1,8 @@
 'use strict';
 
-const { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } = require('node:crypto');
+const { createCipheriv, createDecipheriv, hkdfSync, randomBytes, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
-const { withKeyHeader, openSealedBytes } = require('./sealedRecordKey');
+const { withKeyHeader, openSealedBytes, sealedKeyId, HEADER_BYTES } = require('./sealedRecordKey');
 
 const APPLICATION_KINDS = new Set(['charity', 'vendor', 'enterprise', 'donor']);
 const VENDOR_TIERS = new Set(['oracle_integrated', 'proof_of_delivery']);
@@ -58,15 +58,65 @@ function getApplicationDataKeys(currentValue = process.env.APPLICATION_DATA_KEY,
   return { current, previous: getPreviousApplicationDataKey(previousValue, current) };
 }
 
+const AUTH_TAG_BYTES = 16;
+const NONCE_BYTES = 12;
+// Format version 2: HKDF-SHA-256 subkey, AAD bound to the row (or to a fixed unbound label).
+const BOUND_SEAL_VERSION = 2;
+const PRIVATE_DATA_INFO = 'verichar application private data v1';
+const UNBOUND_AAD = Buffer.from('verichar application private data unbound v1', 'utf8');
+const SEAL_MAGIC = Buffer.from('VCK', 'ascii');
+
+/** HKDF-SHA-256 subkey of APPLICATION_DATA_KEY used for every new private-data seal. */
+function derivePrivateDataKey(master) {
+  return Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), PRIVATE_DATA_INFO, 32));
+}
+
+function headerV2(subkey) {
+  return Buffer.concat([SEAL_MAGIC, Buffer.from([BOUND_SEAL_VERSION]), sealedKeyId(subkey)]);
+}
+
+/** Header of a version 2 record, or null. */
+function readV2Header(stored) {
+  if (!Buffer.isBuffer(stored) || stored.length < HEADER_BYTES) return null;
+  if (!stored.subarray(0, 3).equals(SEAL_MAGIC) || stored[3] !== BOUND_SEAL_VERSION) return null;
+  return { header: stored.subarray(0, HEADER_BYTES), body: stored.subarray(HEADER_BYTES), keyId: stored.subarray(4, HEADER_BYTES) };
+}
+
 /**
- * Seal private data under the current key. The stored bytes carry the key id header
- * (sealedRecordKey.js), authenticated as additional data.
+ * Row binding for an applications row: { table: 'applications', id, kind }.
+ * Accepts a binding or a row ({ id, kind }). Returns null when id or kind is missing.
  */
-function encryptPrivateData(value, key = getApplicationDataKey()) {
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, nonce);
-  const header = withKeyHeader(key, Buffer.alloc(0));
-  cipher.setAAD(header);
+function rowBinding(binding) {
+  if (!binding || typeof binding !== 'object') return null;
+  const { id, kind } = binding;
+  if (id === undefined || id === null || id === '' || typeof kind !== 'string' || kind === '') return null;
+  if (binding.table !== undefined && binding.table !== 'applications') return null;
+  return Buffer.from(JSON.stringify({ table: 'applications', id: String(id).toLowerCase(), kind }), 'utf8');
+}
+
+function assertAuthTag(tag) {
+  if (!(tag instanceof Uint8Array) || tag.length !== AUTH_TAG_BYTES) throw new Error('private_data_auth_tag_invalid');
+}
+
+/**
+ * Seal private data. New seals use the HKDF-SHA-256 subkey of the current key labeled
+ * "verichar application private data v1" and a version 2 key id header.
+ *
+ * binding: the applications row the data is stored in ({ id, kind }). When given, the AAD is the
+ * row binding { table: 'applications', id, kind } plus the header, so the sealed fields cannot be
+ * copied onto another row. Without a binding (sealed values stored outside applications, such as
+ * Xaman request scopes, reviewer notes and location evidence) the AAD is a fixed unbound label
+ * plus the header.
+ */
+function encryptPrivateData(value, key = getApplicationDataKey(), binding = null) {
+  const master = Buffer.isBuffer(key) && key.length === 32 ? key : getApplicationDataKey(key);
+  const subkey = derivePrivateDataKey(master);
+  const bound = binding === null || binding === undefined ? null : rowBinding(binding);
+  if (binding !== null && binding !== undefined && !bound) throw new Error('private_data_binding_invalid');
+  const header = headerV2(subkey);
+  const nonce = randomBytes(NONCE_BYTES);
+  const cipher = createCipheriv('aes-256-gcm', subkey, nonce, { authTagLength: AUTH_TAG_BYTES });
+  cipher.setAAD(Buffer.concat([bound || UNBOUND_AAD, header]));
   const data = Buffer.concat([
     cipher.update(JSON.stringify(value), 'utf8'),
     cipher.final(),
@@ -74,8 +124,10 @@ function encryptPrivateData(value, key = getApplicationDataKey()) {
   return { data: Buffer.concat([header, data]), nonce, authTag: cipher.getAuthTag() };
 }
 
+/** Legacy open: raw APPLICATION_DATA_KEY, AAD = key id header (or none before headers existed). */
 function openAesGcm(record, key, body = record.private_data, aad = null) {
-  const decipher = createDecipheriv('aes-256-gcm', key, record.private_nonce);
+  assertAuthTag(record.private_auth_tag);
+  const decipher = createDecipheriv('aes-256-gcm', key, record.private_nonce, { authTagLength: AUTH_TAG_BYTES });
   if (aad) decipher.setAAD(aad);
   decipher.setAuthTag(record.private_auth_tag);
   return Buffer.concat([
@@ -84,17 +136,52 @@ function openAesGcm(record, key, body = record.private_data, aad = null) {
   ]).toString('utf8');
 }
 
+function openV2(record, subkey, body, aadPrefix) {
+  const decipher = createDecipheriv('aes-256-gcm', subkey, record.private_nonce, { authTagLength: AUTH_TAG_BYTES });
+  decipher.setAAD(aadPrefix);
+  decipher.setAuthTag(record.private_auth_tag);
+  return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
+}
+
 /**
  * Decrypt with the current key; when that fails authentication, retry with the previous key (see
  * getPreviousApplicationDataKey). previousKey: undefined = env APPLICATION_DATA_KEY_PREVIOUS,
  * null = no fallback. A misconfigured previous key throws even if the current key would work.
- * @returns {{ value: any, usedPrevious: boolean }}  usedPrevious = the row still needs re-encrypting
+ *
+ * Version 2 records (new format) open only under the HKDF subkey. A record that carries the row's
+ * id and kind opens with that row binding, or with the unbound label if it was sealed without a
+ * binding. A record without id and kind opens only with the unbound label. A bound seal never
+ * authenticates under another row's binding. Records written before version 2
+ * (version 1 header, or no header) use the legacy raw key and header-only AAD.
+ * @returns {{ value: any, usedPrevious: boolean }}
  */
 function decryptPrivateDataWithKeyInfo(record, key = getApplicationDataKey(), previousKey) {
   const previous = getPreviousApplicationDataKey(previousKey, key);
+  assertAuthTag(record.private_auth_tag);
+  const stored = Buffer.from(record.private_data);
+  const v2 = readV2Header(stored);
+  if (v2) {
+    const masters = [key, previous].filter((k) => k);
+    const bound = rowBinding(record);
+    // A row accepts its own binding, then the unbound label (values sealed before they were tied to
+    // a row, e.g. fixtures). A bound seal never authenticates under the unbound label or another row.
+    const prefixes = bound
+      ? [Buffer.concat([bound, v2.header]), Buffer.concat([UNBOUND_AAD, v2.header])]
+      : [Buffer.concat([UNBOUND_AAD, v2.header])];
+    for (const master of masters) {
+      const subkey = derivePrivateDataKey(master);
+      for (const prefix of prefixes) {
+        try {
+          const plaintext = openV2(record, subkey, v2.body, prefix);
+          return { value: JSON.parse(plaintext), usedPrevious: master === previous && master !== key };
+        } catch { /* next key */ }
+      }
+    }
+    // A legacy record can start with these bytes by chance; try it as legacy below.
+  }
   // Records with a key id header and records written before it (no header) are both read;
   // the current key is tried first, then the previous key.
-  const opened = openSealedBytes(Buffer.from(record.private_data), null, [
+  const opened = openSealedBytes(stored, null, [
     { key, open: (body, aad) => openAesGcm(record, key, body, aad) },
     { key: previous, open: (body, aad) => openAesGcm(record, previous, body, aad) },
   ]);

@@ -58,8 +58,10 @@ describe('server boot and auto-migration', () => {
   it('runMigrations applies every .sql file in order on the given pool and leaves it open', async () => {
     const queries = [];
     let ended = false;
-    const pool = { query: async (sql) => { queries.push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => { ended = true; } };
+    const locks = [];
+    const pool = { query: async (sql, params) => { (/^SELECT pg_advisory_(un)?lock\(\$1\)$/.test(sql) ? locks : queries).push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => { ended = true; } };
     const applied = await runMigrations({ pool, log: quiet });
+    assert.deepEqual(locks, ['SELECT pg_advisory_lock($1)', 'SELECT pg_advisory_unlock($1)']);
     assert.deepEqual(applied, [...applied].sort());
     assert.ok(applied.includes('001_applications.sql'));
     const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;

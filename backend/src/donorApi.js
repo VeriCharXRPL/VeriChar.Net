@@ -49,7 +49,7 @@
 const { NETWORK, REQUIRE_POST_QUANTUM } = require('./config');
 const { xamanReturnUrl, validClientField, wantsMobile, wantsVeriProMobile } = require('./mobileReturn');
 const { escrowBelongsToRequest } = require('./donorGiftOwnership');
-const { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } = require('node:crypto');
+const { randomUUID, randomBytes, createHash, createHmac, hkdfSync, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const records = require('./branchRecords');
 const { presentNeed } = require('./charityPortal');
@@ -67,6 +67,11 @@ const partyKeys = require('./partyKeys');
 const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
 const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
+const { getPreviousApplicationDataKey } = require('./applicationData');
+
+const DONOR_GIFT_SECRET_INFO = 'verichar donor gift secret v1';
+// Legacy raw-key gift secrets are accepted until this time (7-day cookies plus margin after deploy).
+const DONOR_GIFT_LEGACY_UNTIL_MS = Date.parse('2027-01-31T00:00:00Z');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
@@ -456,8 +461,36 @@ function createDonorRoutes({
   // and is returned only to the caller that started the gift (web: HttpOnly resume cookie).
   const giftKey = Buffer.isBuffer(giftSecretKey) ? giftSecretKey : randomBytes(32);
   const hashGiftSecret = (v) => createHash('sha256').update(v).digest();
+  // New gift secrets use an HKDF-SHA-256 subkey labeled "verichar donor gift secret v1".
+  // Verification also accepts the previous key's subkey, and, until the transition window ends,
+  // secrets made with the raw key before this change, so live 7-day resume cookies keep working.
+  const giftMessage = (rec) => ['verichar/donor-gift', String(rec.id).toLowerCase(), rec.condition].join('/');
+  const giftSubkey = (master) => Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), DONOR_GIFT_SECRET_INFO, 32));
+  function previousGiftMaster() {
+    if (!Buffer.isBuffer(giftSecretKey)) return null;
+    return getPreviousApplicationDataKey(undefined, giftSecretKey);
+  }
   function giftSecret(rec) {
-    return createHmac('sha256', giftKey).update(['verichar/donor-gift', String(rec.id).toLowerCase(), rec.condition].join('/')).digest('hex');
+    return createHmac('sha256', giftSubkey(giftKey)).update(giftMessage(rec)).digest('hex');
+  }
+  function acceptedGiftSecrets(rec) {
+    const out = [giftSecret(rec)];
+    const previous = previousGiftMaster();
+    if (previous) out.push(createHmac('sha256', giftSubkey(previous)).update(giftMessage(rec)).digest('hex'));
+    if (now() < DONOR_GIFT_LEGACY_UNTIL_MS) {
+      out.push(createHmac('sha256', giftKey).update(giftMessage(rec)).digest('hex'));
+      if (previous) out.push(createHmac('sha256', previous).update(giftMessage(rec)).digest('hex'));
+    }
+    return out;
+  }
+  function giftSecretMatches(given, rec) {
+    if (typeof given !== 'string' || !/^[0-9a-f]{64}$/.test(given)) return false;
+    const givenHash = hashGiftSecret(given);
+    let matched = false;
+    for (const candidate of acceptedGiftSecrets(rec)) {
+      if (timingSafeEqual(givenHash, hashGiftSecret(candidate))) matched = true;
+    }
+    return matched;
   }
   function issueGiftProof(request, response, out, started, body = {}) {
     const secret = giftSecret(started);
@@ -473,12 +506,15 @@ function createDonorRoutes({
     return accountGate && typeof accountGate.signedAccount === 'function' ? accountGate.signedAccount(request) : null;
   }
   function giftCookieMatches(request, rec) {
-    return verifyXamanResumeCookie(request, 'donorGift', rec.id, hashGiftSecret(giftSecret(rec)));
+    let matched = false;
+    for (const candidate of acceptedGiftSecrets(rec)) {
+      if (verifyXamanResumeCookie(request, 'donorGift', rec.id, hashGiftSecret(candidate))) matched = true;
+    }
+    return matched;
   }
   async function ownsGift(request, rec, body) {
     if (body.requestSecret !== undefined) {
-      if (typeof body.requestSecret !== 'string' || !/^[0-9a-f]{64}$/.test(body.requestSecret)) return false;
-      return timingSafeEqual(hashGiftSecret(body.requestSecret), hashGiftSecret(giftSecret(rec)));
+      return giftSecretMatches(body.requestSecret, rec);
     }
     if (giftCookieMatches(request, rec)) return true;
     if (rec.donorAccount) {

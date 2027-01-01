@@ -98,6 +98,8 @@ describe('Testnet XRPL API wiring', () => {
                   Account: ACCOUNT,
                   Sequence: OFFER_SEQUENCE,
                 },
+                validated: true,
+                meta: { TransactionResult: 'tesSUCCESS' },
               },
             };
           }
