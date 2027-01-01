@@ -36,6 +36,8 @@ export interface AccountSignInProps {
   onIdentity?: (sec: SecurityStatus, enteredContact?: string) => void;
   onReady: (sec?: SecurityStatus) => void;
   onMenu?: () => void;
+  resetKey?: number;
+  onSessionExpired?: () => void;
 }
 
 export function AccountSignIn({
@@ -49,6 +51,8 @@ export function AccountSignIn({
   onIdentity,
   onReady,
   onMenu,
+  resetKey = 0,
+  onSessionExpired,
 }: AccountSignInProps) {
   usePrivateScreen('account-signin');
   const locked = useContext(AppLockedContext);
@@ -106,6 +110,7 @@ export function AccountSignIn({
         setEnroll(null); setStage('xaman'); setMsg(null);
         return;
       }
+      if (await returnToSignIn(e)) return;
       setStage('contact');
       setMsg({ kind: 'err', text: say(e) });
     }
@@ -116,7 +121,29 @@ export function AccountSignIn({
     await startReverify();
     return true;
   };
-  const run = async (fn: () => Promise<void>) => { setBusy(true); setMsg(null); try { await fn(); } catch (e) { if (!(await reverifyIfNeeded(e))) setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); } };
+  const resetSignIn = (message: { kind: 'err'; text: string } | null = null) => {
+    setStage('contact'); setCode(''); setChallengeId(undefined); setSentTo(null);
+    setPasscode(''); setPasscode2(''); setEnroll(null); setCodes(null); setSaved(false);
+    reverifying.current = false; reverifyAccount.current = undefined;
+    setWalletAvailable(null);
+    setBusy(false);
+    setMsg(message);
+  };
+  const lastReset = useRef(resetKey);
+  useEffect(() => {
+    if (lastReset.current === resetKey) return;
+    lastReset.current = resetKey;
+    resetSignIn();
+  }, [resetKey]);
+  const returnToSignIn = async (e: unknown): Promise<boolean> => {
+    if (!(e instanceof ApiError && e.status === 401
+      && ['account_session_required', 'session_expired_or_invalid', 'unauthorized'].includes(e.code))) return false;
+    resetSignIn({ kind: 'err', text: say(e) });
+    if (onSessionExpired) onSessionExpired();
+    else await sessions.clearAccount().catch(() => undefined);
+    return true;
+  };
+  const run = async (fn: () => Promise<void>) => { setBusy(true); setMsg(null); try { await fn(); } catch (e) { if (!(await reverifyIfNeeded(e)) && !(await returnToSignIn(e))) setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); } };
 
   useEffect(() => {
     if (initialContact && !contact) setContact(initialContact);

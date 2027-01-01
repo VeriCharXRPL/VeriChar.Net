@@ -515,6 +515,11 @@ export function createXamanSession(deps: XamanDeps) {
       if (!(e instanceof ApiError)) return { state: 'error', code: 'network' };
       if (e.isStepUpRequired) return { state: 'step_up' }; // keep the record: retry the SAME finish after step-up
       if (e.status === 202) return { state: 'pending' };
+      if (e.code === 'xaman_request_used' && rec.ctx?.screen === 'veripro-signin'
+          && (e.body as { outcome?: unknown } | null)?.outcome === 'rejected') {
+        await clearResolved(rec);
+        return { state: 'rejected', code: 'xaman_rejected' };
+      }
       if (e.code === 'signature_request_used' || e.code === 'xaman_request_used') { await clearResolved(rec); return { state: 'done', result: { alreadyUsed: true } }; }
       // Other 401 responses mean a missing or ended VeriChar session. Keep the request.
       // Xaman itself reports a declined or invalid signature with specific 401 codes.
@@ -543,6 +548,9 @@ export function createXamanSession(deps: XamanDeps) {
               if (retryErr.status === 202) return { state: 'pending' };
               if (retryErr.isStepUpRequired) return { state: 'step_up' };
               if (REJECTED.has(retryErr.code)) continue;
+              // VeriPro's server consumes a sign-in request as soon as it reports a decline.
+              if (rec.ctx?.screen === 'veripro-signin' && retryErr.code === 'xaman_request_used'
+                  && (retryErr.body as { outcome?: unknown } | null)?.outcome === 'rejected') break;
               if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await clearResolved(rec); return { state: 'expired', code: retryErr.code, ...(retryErr.status === 410 && rec.kind === 'account' && (rec.ctx?.screen === 'xaman-reverify-signin' || rec.ctx?.screen === 'xaman-reverify-settings') ? { gone: true } : {}) }; }
               if (retryErr.status === 401) return { state: 'error', code: retryErr.code };
               if (permanentRejection(retryErr)) { await clearResolved(rec); return { state: 'error', code: retryErr.code, cleared: true }; }
