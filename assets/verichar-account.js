@@ -264,7 +264,7 @@
     show('#vaultLock', !donorNoVault);
     if (s.vault.present && !vaultSession.isUnlocked()) {
       // Legacy vaults (with a passcode slot) may use the passcode one last time, to migrate only.
-      api('/v1/account/vault').then((vr) => {
+      api('/v1/account/vault?metadata=1').then((vr) => {
         const legacy = Boolean(vr.ok && vr.body && vr.body.vault && hasPasscodeSlot(vr.body.vault));
         show('#vaultLegacyPassRow', legacy); show('#vaultUnlockPass', legacy);
         if (vr.ok && vr.body && vr.body.vault && !hasRecoverySlot(vr.body.vault)) show('#recoveryUnlockBox', false);
@@ -828,10 +828,26 @@
   // ---------- zero-knowledge key vault ----------
   function lockVault() { vaultSession.lock('manual'); }
   const accountId = () => status.account.id;
-  async function fetchVault() {
-    const r = await api('/v1/account/vault');
+  async function fetchVault(decryptPasskey = false) {
+    const initial = await api('/v1/account/vault');
+    let r;
+    try {
+      r = await Vault.fetchProtectedVault(initial, (path, body) => api(path, { method: 'POST', body }), { rpId: RP_ID, accountId: accountId(), decrypt: decryptPasskey });
+    } catch (e) {
+      say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed));
+      return null;
+    }
     if (!r.ok) { say('#vaultMsg', 'err', errText(r.body, r.status)); return null; }
-    return r.body;
+    return r.opened ? { ...r.body, opened: r.opened } : r.body;
+  }
+  async function protectedVaultRead() {
+    const initial = await api('/v1/account/vault');
+    try {
+      return await Vault.fetchProtectedVault(initial, (path, body) => api(path, { method: 'POST', body }), { rpId: RP_ID, accountId: accountId(), decrypt: false });
+    } catch (e) {
+      say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed));
+      return initial;
+    }
   }
   async function putVaultResult(record, expectedVersion, rotate) {
     return api(rotate ? '/v1/account/vault/rotate' : '/v1/account/vault', { method: 'POST', body: expectedVersion === null ? { record } : { record, expectedVersion } });
@@ -1001,7 +1017,7 @@
   async function dropUnsavedKit(unlocked, savedRecord) {
     let stored = savedRecord || null;
     if (!stored) {
-      const fresh = await api('/v1/account/vault');
+      const fresh = await protectedVaultRead();
       if (fresh.ok && fresh.body && fresh.body.vault) stored = fresh.body.vault;
     }
     if (migrate) { migrate.kitKey = null; migrate.kitText = null; migrate.kitId = null; migrate.kitConfirmed = false; }
@@ -1024,7 +1040,7 @@
     let saved = await Vault.removePasscodeSlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId(), targetVersion: baseVersion + 1 });
     let res = await putVaultResult(saved, baseVersion, false);
     if (!res.ok && res.status === 409 && res.body && (res.body.error === 'vault_version_conflict' || res.body.error === 'vault_version_must_increase')) {
-      const fresh = await api('/v1/account/vault');
+      const fresh = await protectedVaultRead();
       if (fresh.ok && fresh.body && fresh.body.vault) {
         const merged = mergeMigrationSlots(fresh.body.vault, unlocked.record);
         saved = await Vault.removePasscodeSlot(merged, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId(), targetVersion: fresh.body.vaultVersion + 1 });
@@ -1076,9 +1092,9 @@
     return render();
   });
   $('#vaultUnlockPasskey').addEventListener('click', async () => {
-    const v = await fetchVault(); if (!v) return undefined;
+    const v = await fetchVault(true); if (!v) return undefined;
     try {
-      const u = await Vault.unlockWithPasskey(v.vault, { rpId: RP_ID, accountId: accountId() });
+      const u = v.opened || await Vault.unlockWithPasskey(v.vault, { rpId: RP_ID, accountId: accountId() });
       vaultSession.unlock({ payload: u.payload, dek: u.dek, record: v.vault });
     } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed)); }
     say('#vaultMsg', 'ok', 'Unlocked with your passkey.');
@@ -1229,7 +1245,7 @@
     if (!unlocked) return undefined;
     // During a legacy update, the kit is made only by the update's own Create Vault Recovery Kit button.
     if (hasPasscodeSlot(unlocked.record)) { show('#recoveryKitBtn', false); return undefined; }
-    const onServer = await api('/v1/account/vault');
+    const onServer = await protectedVaultRead();
     if (!onServer.ok || !onServer.body || !onServer.body.vault) return say('#vaultMsg', 'err', errText(onServer.body, onServer.status));
     if (hasRecoverySlot(onServer.body.vault)) { show('#recoveryKitBtn', false); return say('#vaultMsg', 'warn', ERRORS.recovery_kit_exists); }
     say('#vaultMsg', 'warn', 'Generating a 256-bit Vault Recovery Kit on this device…');
@@ -1243,7 +1259,7 @@
     }
     if (!(await putVault(out.record, unlocked.record.vaultVersion, false))) {
       try {
-        const fresh = await api('/v1/account/vault');
+        const fresh = await api('/v1/account/vault?metadata=1');
         if (fresh.ok && fresh.body && fresh.body.vault && hasRecoverySlot(fresh.body.vault)) show('#recoveryKitBtn', false);
       } catch (e) { /* the save error is already shown */ }
       return undefined;

@@ -563,7 +563,7 @@ export function createApiClient(opts: ClientOptions) {
     logoutAllSessions: (keepCurrent = false) => call<{ signedOutAll: boolean; revokedOthers: boolean; revokedCount: number }>('POST', '/v1/account/sessions/logout-all', { keepCurrent }),
     getKdf: () => call<{ kdf: { salt: string; iterations: number } }>('GET', '/v1/account/passcode/kdf'),
     passkeyStepUpOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rpId: string; timeout?: number; allowCredentials?: { type: 'public-key'; id: string; transports?: string[] }[] } }>('POST', '/v1/account/security/webauthn/step-up/options', {}),
-    passkeyStepUpVerify: (challengeId: string, credential: Record<string, unknown>) => call<{ steppedUp: boolean }>('POST', '/v1/account/security/webauthn/step-up/verify', { challengeId, credential }),
+    passkeyStepUpVerify: (challengeId: string, credential: Record<string, unknown>, includeVault = false) => call<{ steppedUp: boolean; vault?: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion?: number }>('POST', '/v1/account/security/webauthn/step-up/verify', includeVault ? { challengeId, credential, includeVault: true } : { challengeId, credential }),
     passkeySignInOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rpId: string; timeout?: number; userVerification?: string } }>('POST', '/v1/account/security/webauthn/signin/options', {}),
     passkeySignInVerify: async (challengeId: string, credential: Record<string, unknown>) => {
       const r = await call<{ signedIn: true; method: 'passkey'; token: string; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('POST', '/v1/account/security/webauthn/signin/verify', { challengeId, credential });
@@ -574,6 +574,7 @@ export function createApiClient(opts: ClientOptions) {
     passkeyRegisterVerify: (challengeId: string, credential: Record<string, unknown>) => call<{ credential: unknown }>('POST', '/v1/account/security/webauthn/register/verify', { challengeId, credential }),
     saveVault: (record: unknown, expectedVersion: number | null) => call<{ vaultVersion: number; keyVersion: number }>('POST', '/v1/account/vault', expectedVersion === null ? { record } : { record, expectedVersion }),
     getVault: () => call<{ vault: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number }>('GET', '/v1/account/vault'),
+    getVaultMetadata: () => call<{ vault: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number }>('GET', '/v1/account/vault?metadata=1'),
     verifyPasscode: (authVerifier: string) => call<{ passcodeOk: boolean; secondFactorRequired: boolean; steppedUp: boolean }>('POST', '/v1/account/passcode/verify', { authVerifier }),
     sendSecondFactor: (method: 'email' | 'sms') => call<{ challengeId: string; sentTo: string }>('POST', '/v1/account/2fa/send', { method }),
     // M4: self-service deletion. Full session + the current passcode's one-way verifier (never the passcode).

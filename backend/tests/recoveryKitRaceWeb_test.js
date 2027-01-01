@@ -42,6 +42,7 @@ function setup({ record = mine(), migrating = true, server = other(), gets = [],
     refresh: async () => { state.refreshed += 1; },
     api: async () => (gets.length ? gets.shift() : ok({ vault: structuredClone(state.server), vaultVersion: state.server.vaultVersion })),
     Vault: {
+      fetchProtectedVault: require('../src/keyVault').fetchProtectedVault,
       removePasscodeSlot: async (r, o) => ({ ...structuredClone(r), vaultVersion: o.targetVersion, slots: r.slots.filter((s) => s.kind !== 'passcode') }),
       addRecoverySlot: async (r) => {
         state.generated += 1;
@@ -68,6 +69,7 @@ function setup({ record = mine(), migrating = true, server = other(), gets = [],
     between("  const hasRecoverySlot = ", '\n'),
     "let setup = null; let migrate = null;",
     between("  const confirmedLast4 = ", '\n'),
+    between('  async function protectedVaultRead() {', '  async function putVaultResult('),
     between('  async function putVault(', "  $('#vaultLock')"),
     between('  function renderMigrate() {', "  if ($('#vaultMigratePasskeyBtn'))"),
     between('  function mergeMigrationSlots(', "  if ($('#vaultMigrateFinishBtn'))"),

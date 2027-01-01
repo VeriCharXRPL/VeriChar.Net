@@ -1031,7 +1031,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-oCnPTPiKBlFV3R/hwLmRLtlai1PrjyCOZq3ONuOgmguFuUeLrCwWXLFKJYHIPFYM"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-X7XKifLGZapNVpRwyvoOLFtWajZObO4neKE3J/sywHkUd6Ryh6zsKxf2ipR2R9zI"></script>
 <script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
 <script src="/assets/verichar-safe-url.js" integrity="sha384-prw8Cfe2h7JV3z68O5LAiDUyTy/w2yj93gqiMExPqE18cGjNn7XklWYC8R6Vvyre"></script>
 <script id="vc-charity">
@@ -2552,6 +2552,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       const sf = (vaultInfo && vaultInfo.secondFactor) || {};
       const methods = [sf.totp && ['totp', 'Authenticator app'], sf.email && ['email', 'Email code'], sf.sms && ['sms', 'Text message code'], ['recovery', 'Recovery code']].filter(Boolean);
       box.innerHTML = '<div class="msg warn"><form data-reform novalidate><b>' + esc(why || 'Confirm it’s you again.') + '</b>'
+        + (Vault.passkeySupported() ? '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-repasskey>Use Face ID or fingerprint</button></div>' : '')
         + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" data-repass autocomplete="current-password"></label>'
         + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Continue with passcode</button><button class="btn sm" type="button" data-recancel>Cancel</button></div>'
         + '<details style="margin-top:8px"><summary class="note" style="cursor:pointer;min-height:44px;display:inline-flex;align-items:center">Use a 2-step code instead</summary>'
@@ -2573,6 +2574,19 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
         return problem ? showMsg(msg, 'err', problem) : finish(true);
       });
       q('[data-recancel]').addEventListener('click', () => finish(false));
+      const passkeyButton = q('[data-repasskey]');
+      if (passkeyButton) passkeyButton.addEventListener('click', async () => {
+        if (done || passkeyButton.disabled) return;
+        passkeyButton.disabled = true;
+        try {
+          const r = await Vault.confirmWithPasskey(acctPost);
+          if (done) return;
+          if (r && r.ok && r.body && r.body.steppedUp === true) return finish(true);
+          showMsg(msg, 'err', r && r.body ? errorText(r.body, r.status) : 'Could not confirm with your passkey.');
+        } catch (e) {
+          if (!done) showMsg(msg, 'err', e && e.name === 'NotAllowedError' ? 'Face ID / fingerprint was cancelled. Try again, or use your Vault Recovery Kit.' : 'Could not confirm with your passkey.');
+        } finally { passkeyButton.disabled = false; }
+      });
       q('[data-resend]').addEventListener('click', async () => {
         const method = q('[data-remethod]').value;
         if (method !== 'email' && method !== 'sms') return showMsg(msg, 'warn', 'Open your authenticator app, or use a recovery code.');
@@ -2613,7 +2627,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
           + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-steppasskey>Use Face ID or fingerprint</button><button class="btn sm" type="button" data-stepcancel>Cancel</button></div>'
           + '<div data-stepmsg aria-live="polite"></div></form></div>';
         const pass = box.querySelector('[data-steppass]');
-        acctGet('/v1/account/vault').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault)) { const lg = box.querySelector('[data-steplegacy]'); if (lg) lg.hidden = false; } }).catch(() => undefined);
+        acctGet('/v1/account/vault?metadata=1').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault)) { const lg = box.querySelector('[data-steplegacy]'); if (lg) lg.hidden = false; } }).catch(() => undefined);
         const msg = box.querySelector('[data-stepmsg]');
         let done = false;
         const finish = (ok) => { if (done) return; done = true; pass.value = ''; box.innerHTML = ''; renderVault(); resolve(ok); };
@@ -2881,7 +2895,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       $('#vaultForm').addEventListener('submit', (ev) => { ev.preventDefault(); unlockVault('passcode'); });
       if ($('#vaultPasskey')) $('#vaultPasskey').addEventListener('click', () => unlockVault('passkey'));
       if ($('#vaultRecoveryBtn')) $('#vaultRecoveryBtn').addEventListener('click', () => unlockVault('recovery'));
-      acctGet('/v1/account/vault').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault) && $('#vaultLegacyPass')) $('#vaultLegacyPass').hidden = false; }).catch(() => undefined);
+      acctGet('/v1/account/vault?metadata=1').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault) && $('#vaultLegacyPass')) $('#vaultLegacyPass').hidden = false; }).catch(() => undefined);
       clearTimeout(vaultLockTimer);
       vaultLockTimer = setTimeout(() => { vaultNote = VAULT_ENDED; renderVault(); }, Math.max(0, Date.parse(s.expiresAt) - Date.now()));
       return st;
@@ -2921,11 +2935,12 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   async function openVault(how, passcode, { serverStepUp = false } = {}) {
     const s = accountSessionInfo();
     if (!s || !vaultInfo) return VAULT_ENDED;
-    const v = await acctGet('/v1/account/vault');
-    if (!v.ok || !v.body || !v.body.vault) return v.status === 401 ? VAULT_ENDED : errorText(v.body, v.status);
+    let v = await acctGet('/v1/account/vault');
     let opened;
     try {
-      const tap = serverStepUp && how === 'passkey' ? await passkeyOneTap(v.body.vault) : null;
+      v = await Vault.fetchProtectedVault(v, acctPost, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id, decrypt: how === 'passkey' });
+      if (!v.ok || !v.body || !v.body.vault) return v.status === 401 ? VAULT_ENDED : errorText(v.body, v.status);
+      const tap = v.opened ? { opened: v.opened } : serverStepUp && how === 'passkey' ? await passkeyOneTap(v.body.vault) : null;
       opened = tap ? tap.opened : how === 'passkey'
         ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
         : how === 'recovery'
@@ -2962,7 +2977,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   }
   /** The vault's current PUBLIC release key, to register (no unlock needed; nothing secret). */
   async function vaultPublicKey() {
-    const v = await acctGet('/v1/account/vault');
+    const v = await acctGet('/v1/account/vault?metadata=1');
     const pk = v.ok && v.body && v.body.vault && v.body.vault.publicKeys;
     return pk ? { keyId: pk.keyId, publicKeyJwk: pk.p256, mlKemPublicKey: pk.mlKem768 } : null;
   }

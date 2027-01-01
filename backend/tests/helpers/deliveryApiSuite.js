@@ -1061,6 +1061,13 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     }
   });
 
+  let freshActionSequence = 170;
+  require('./passkeyFreshActions').registerFreshActionTests({
+    charity, vendor, xaman, get backend() { return backend; }, ledger, fundedGift, provenProof, evidenceFor,
+    sequence: () => { freshActionSequence += 1; return freshActionSequence; },
+    now: () => clock, walletToken: () => walletToken, DATA_KEY, codeHash: CODE_HASH,
+  });
+
   it('the bundle and countersign hashes match the Tier 2 module (no parallel format)', async () => {
     const r = await call('GET', `/v1/deliveries/needs/${need.id}`);
     const proof = r.body.gifts[0].proof;

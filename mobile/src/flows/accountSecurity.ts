@@ -64,7 +64,7 @@ export type PasscodeSave =
   | { ok: true }
   | { ok: false; code: string; message?: string; reverifySignIn?: boolean };
 
-type PasscodeApi = Pick<ApiClient, 'getSecurity' | 'getKdf' | 'setPasscode' | 'getVault' | 'rotatePasscode'>;
+type PasscodeApi = Pick<ApiClient, 'getSecurity' | 'getKdf' | 'setPasscode' | 'getVault' | 'rotatePasscode'> & Partial<Pick<ApiClient, 'getVaultMetadata'>>;
 
 async function rotateWithVault(api: PasscodeApi, accountId: string, current: string, next: string): Promise<PasscodeSave> {
   const v = await api.getVault();
@@ -103,7 +103,7 @@ export async function saveAccountPasscode(
     }
     const sec = await api.getSecurity() as SecuritySnapshot;
     if (sec.vault?.present) {
-      const v = await api.getVault();
+      const v = await (api.getVaultMetadata ? api.getVaultMetadata() : api.getVault());
       // Only a legacy vault still wrapped by the passcode must change together with it.
       // A vault opened by a passkey or the Recovery Kit is not tied to the sign-in passcode.
       if (Vault.hasPasscodeSlot(v.vault)) return { ok: false, code: 'vault_update_required', message: 'Update your vault first in Key vault: add a passkey and your Vault Recovery Kit. Then you can change your passcode.' };

@@ -15,7 +15,7 @@ import { sessions } from '../state/sessions.ts';
 import type { ApiClient, SecurityStatus } from '../api/client.ts';
 import type { UnlockOptions } from '../auth/appLock.ts';
 import { unlockAccountSecurity } from '../auth/securityUnlock.ts';
-import { addAccountPasskey, appendPasskeyDiagnostic, confirmAlreadyRegisteredPasskey, isIosPasskeysUnavailable, passkeyPromptFailureMessage, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
+import { addAccountPasskey, appendPasskeyDiagnostic, confirmAlreadyRegisteredPasskey, fetchProtectedVault, isProtectedVault, isIosPasskeysUnavailable, passkeyPromptFailureMessage, passkeysSupported, stepUpWithPasskey, unlockVaultWithAccountPasskey } from '../auth/passkeys.ts';
 import { linkedAddress } from '../auth/signInSteps.ts';
 import { parseContact } from '../auth/signInSteps.ts';
 import { saveAccountPasscode, securitySummary, type SecuritySnapshot } from '../flows/accountSecurity.ts';
@@ -34,6 +34,8 @@ function PrivateSecretBlock({ id, children }: { id: string; children: ReactNode 
 type Panel = 'home' | 'passcode' | 'twostep' | 'link' | 'vault' | 'reverify' | 'wallet';
 type PasskeyAction = 'add' | 'setup' | 'migrate';
 type Enroll = { kind: 'totp'; uri: string; key: string } | { kind: 'code'; challengeId: string; sentTo: string } | null;
+
+class PasskeyVaultMessage extends Error {}
 
 export function SettingsScreen({
   role, api, authenticate, onBack, onSignOut, onDeleteAccount, onMenu, onIdentity, onContinueSignIn,
@@ -259,7 +261,7 @@ export function SettingsScreen({
     if (runBusy.current) return;
     runBusy.current = true;
     setBusy(true); setMsg(null);
-    try { await fn(); } catch (e) { if (isReverifyRefusal(e)) await beginReverify(); else setMsg({ kind: 'err', text: say(e) }); } finally { runBusy.current = false; setBusy(false); }
+    try { await fn(); } catch (e) { if (e instanceof PasskeyVaultMessage) setMsg({ kind: 'warn', text: e.message }); else if (isReverifyRefusal(e)) await beginReverify(); else setMsg({ kind: 'err', text: say(e) }); } finally { runBusy.current = false; setBusy(false); }
   };
 
   const savePasscode = () => run(async () => {
@@ -325,7 +327,7 @@ export function SettingsScreen({
   useEffect(() => {
     if (panel !== 'vault' || !vaultPresent) { setLegacyKnown(false); setKitOnServer('unknown'); return; }
     let cancelled = false;
-    void fetchVaultOrNone().then((v) => {
+    void (role === 'donor' ? Promise.resolve(null) : api.getVaultMetadata()).then((v) => {
       if (cancelled) return;
       setLegacyKnown(Boolean(v && Vault.hasPasscodeSlot(v.vault)));
       // The server record is the authority on whether a Vault Recovery Kit exists.
@@ -334,11 +336,16 @@ export function SettingsScreen({
     return () => { cancelled = true; };
   }, [panel, vaultPresent]);
 
-  const fetchVaultOrNone = async () => {
+  const fetchVaultOrNone = async (decryptPasskey = false) => {
     // Donors hold no secret after giving and do not need a key vault.
     if (role === 'donor') return null;
-    try { return await api.getVault(); } catch (e) {
+    try { return await api.getVault() as Awaited<ReturnType<typeof api.getVault>> & { opened?: { payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array } }; } catch (e) {
       if (e instanceof ApiError && e.status === 404 && e.code === 'vault_not_found') return null;
+      if (isProtectedVault(e) && accountId) {
+        const result = await fetchProtectedVault(api, e, accountId, decryptPasskey);
+        if (result.ok) return result.value;
+        throw new PasskeyVaultMessage(appendPasskeyDiagnostic(result.message, result));
+      }
       throw e;
     }
   };
@@ -538,9 +545,10 @@ export function SettingsScreen({
     await afterVaultUnlock(v.vault);
   });
   const unlockVaultPasskey = () => run(async () => {
-    const v = await fetchVaultOrNone();
+    const v = await fetchVaultOrNone(true);
     if (!v || !acct) return setMsg({ kind: 'err', text: 'No encrypted vault yet.' });
-    const out = await unlockVaultWithAccountPasskey(v.vault, accountId);
+    const out: { ok: true; payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array } | Exclude<Awaited<ReturnType<typeof unlockVaultWithAccountPasskey>>, { ok: true }> =
+      v.opened ? { ok: true, ...v.opened } : await unlockVaultWithAccountPasskey(v.vault, accountId);
     if (!out.ok) {
       const text = out.reason === 'no_passkey_in_vault' ? 'No passkey opens this vault yet. Use your Vault Recovery Kit, or the passcode one last time if this vault still has one, then add a passkey.'
         : out.reason === 'cancelled' ? 'The passkey prompt was cancelled.'

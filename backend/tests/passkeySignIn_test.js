@@ -234,7 +234,7 @@ describe('one-tap passkey sign-in (backend runtime)', () => {
     assert.equal(ver.body.method, 'passkey');
     assert.equal(ver.body.session.passcodeOk, true);
     assert.equal(ver.body.session.secondFactorOk, true);
-    assert.equal(ver.body.session.stepUpFresh, true);
+    assert.equal(ver.body.session.stepUpFresh, false);
     assert.equal(ver.body.deviceBound, false);
     assert.equal(ver.body.remembered, false);
 
@@ -511,7 +511,7 @@ let reviewIp = 0;
     let cookie = extractCookie(login.setCookies, 'account');
     const session = await secStore.getSession(createHash('sha256').update(login.body.token).digest('hex'));
     assert.equal(session.passkeySteppedUpAt, null);
-    assert.ok(session.steppedUpAt);
+    assert.ok(!session.steppedUpAt);
 
     const view = await req('GET', '/v1/account/security', { headers: webHeaders, cookie });
     assert.equal(view.status, 200, JSON.stringify(view.body));
