@@ -503,11 +503,24 @@ export function createXamanSession(deps: XamanDeps) {
   }
   const moved = new Set<string>();
 
+  async function finish(rec: PendingRequest): ReturnType<XamanDeps['finish']> {
+    try {
+      return await deps.finish(rec);
+    } catch (e) {
+      // A consumed, declined request keeps its recorded outcome; use the same handling as the original response.
+      if (e instanceof ApiError && e.code === 'xaman_request_used') {
+        const outcome = (e.body as { outcome?: unknown } | null)?.outcome;
+        if (outcome === 'rejected') throw new ApiError(401, 'xaman_rejected', e.body, e.retryAfter);
+      }
+      throw e;
+    }
+  }
+
   async function run(rec: PendingRequest): Promise<Outcome> {
     // Do not drop the request from the local clock alone. Xaman expiry is open/scan before,
     // not resolve before, so an opened payload can still be signed. The server decides.
     try {
-      const out = await deps.finish(rec);
+      const out = await finish(rec);
       if (out.pending) return { state: 'pending', ...(typeof out.payloadResolved === 'boolean' ? { payloadResolved: out.payloadResolved } : {}) };
       await clearResolved(rec);
       return { state: 'done', result: out };
@@ -515,11 +528,6 @@ export function createXamanSession(deps: XamanDeps) {
       if (!(e instanceof ApiError)) return { state: 'error', code: 'network' };
       if (e.isStepUpRequired) return { state: 'step_up' }; // keep the record: retry the SAME finish after step-up
       if (e.status === 202) return { state: 'pending' };
-      if (e.code === 'xaman_request_used' && rec.ctx?.screen === 'veripro-signin'
-          && (e.body as { outcome?: unknown } | null)?.outcome === 'rejected') {
-        await clearResolved(rec);
-        return { state: 'rejected', code: 'xaman_rejected' };
-      }
       if (e.code === 'signature_request_used' || e.code === 'xaman_request_used') { await clearResolved(rec); return { state: 'done', result: { alreadyUsed: true } }; }
       // Other 401 responses mean a missing or ended VeriChar session. Keep the request.
       // Xaman itself reports a declined or invalid signature with specific 401 codes.
@@ -539,7 +547,7 @@ export function createXamanSession(deps: XamanDeps) {
           for (let i = 0; i < 3; i++) {
             await new Promise((resolve) => setTimeout(resolve, 800));
             try {
-              const again = await deps.finish(rec);
+              const again = await finish(rec);
               if (again.pending) return { state: 'pending', ...(typeof again.payloadResolved === 'boolean' ? { payloadResolved: again.payloadResolved } : {}) };
               await clearResolved(rec);
               return { state: 'done', result: again };
@@ -548,9 +556,6 @@ export function createXamanSession(deps: XamanDeps) {
               if (retryErr.status === 202) return { state: 'pending' };
               if (retryErr.isStepUpRequired) return { state: 'step_up' };
               if (REJECTED.has(retryErr.code)) continue;
-              // VeriPro's server consumes a sign-in request as soon as it reports a decline.
-              if (rec.ctx?.screen === 'veripro-signin' && retryErr.code === 'xaman_request_used'
-                  && (retryErr.body as { outcome?: unknown } | null)?.outcome === 'rejected') break;
               if (EXPIRED.has(retryErr.code) || retryErr.status === 410) { await clearResolved(rec); return { state: 'expired', code: retryErr.code, ...(retryErr.status === 410 && rec.kind === 'account' && (rec.ctx?.screen === 'xaman-reverify-signin' || rec.ctx?.screen === 'xaman-reverify-settings') ? { gone: true } : {}) }; }
               if (retryErr.status === 401) return { state: 'error', code: retryErr.code };
               if (permanentRejection(retryErr)) { await clearResolved(rec); return { state: 'error', code: retryErr.code, cleared: true }; }

@@ -961,8 +961,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
       return;
     }
     setSheet(null); setSheetStatus(null);
-    const text = (o.state === 'rejected' ? VERIPRO_COPY.xaman_rejected : undefined) ?? outcomeCopy(o);
-    setMsg({ kind: o.state === 'rejected' || o.state === 'expired' ? 'warn' : 'err', text });
+    setMsg({ kind: o.state === 'rejected' || o.state === 'expired' ? 'warn' : 'err', text: outcomeCopy(o) });
   }, [onSession, xamanSession]);
 
   const deliverXamanOutcome = useCallback(async (o: Outcome) => {

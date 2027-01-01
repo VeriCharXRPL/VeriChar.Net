@@ -387,8 +387,9 @@ test('VeriPro returns directly to sign-in when Xaman declines', async () => {
     assert.match(h.text(), /I've signed, continue/);
     h.control.xaman = 'declined';
     await h.tap("I've signed, continue");
+    for (let i = 0; i < 250 && h.text().includes("Approve in Xaman"); i++) await sleep(20);
     assert.doesNotMatch(h.text(), /I've signed, continue/);
-    assert.match(h.text(), /Sign-in was cancelled\. You can start again\./);
+    assert.match(h.text(), /Signing was cancelled\. You can start again\./);
     h.control.xaman = 'pending';
     await h.tap('Sign in with Xaman');
     assert.equal(h.requests.filter((r) => r === 'POST /v1/veripro/auth/xaman/start').length, 2);
