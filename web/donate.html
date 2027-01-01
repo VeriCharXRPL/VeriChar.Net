@@ -518,6 +518,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   const amtHtml = (usd, xrp) => {
     const label = usdLabel(usd);
     if (!label) return xrpFmt(xrp);
+    // A USD-only need has no stored XRP total; it is priced when a donor checks out, so show no XRP tip.
+    if (xrp == null || xrp === '' || !(Number(xrp) > 0)) return `<span class="usd">${esc(label)}</span>`;
     const tip = 'Settles as ' + xrpFmt(xrp);
     return `<span class="usd" role="button" tabindex="0" aria-expanded="false" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
   };

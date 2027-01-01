@@ -1020,4 +1020,21 @@ describe('PR #146 Audit Hardening (Xaman Auditor + Chuck Norris)', () => {
     const facts = { amount: { currency: 'USD', value: '20.22' }, destination: need.vendorAddress, destinationTag: 5 };
     assert.equal(matchEscrow(facts, need, { expectedAmountDrops: '10110000' }).reason, 'escrow_not_xrp');
   });
+
+  it('USD-only need amounts never show "Settles as 0 XRP" on charity, donate or vendor pages', () => {
+    const vm = require('node:vm');
+    for (const page of ['web/charity.html', 'web/donate.html', 'web/vendor.html']) {
+      const html = fs.readFileSync(path.join(ROOT, page), 'utf8');
+      const a = html.indexOf('  const xrpFmt = ');
+      const b = html.indexOf('  const giftAmt = ', a);
+      assert.ok(a > 0 && b > a, page);
+      const ctx = { esc: (v) => String(v) };
+      vm.createContext(ctx);
+      vm.runInContext(html.slice(a, b) + '\nthis.amtHtml = amtHtml;', ctx);
+      const usdOnly = ctx.amtHtml('75.50', null);
+      assert.doesNotMatch(usdOnly, /Settles as/, page);
+      assert.match(usdOnly, /\$75\.50/, page);
+      assert.match(ctx.amtHtml('75.50', '10.11'), /Settles as 10\.11 XRP/, page + ' keeps the tip when an XRP total is stored');
+    }
+  });
 });
