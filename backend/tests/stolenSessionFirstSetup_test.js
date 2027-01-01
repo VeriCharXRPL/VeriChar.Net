@@ -290,7 +290,12 @@ function suite(name, makeStore) {
       assert.ok(refused(stale), JSON.stringify(stale));
       const rv = await call('POST', '/v1/account/contact/reverify', { token: first.token, body: { client: 'mobile' }, device });
       assert.equal(rv.status, 409);
-      assert.deepEqual(rv.body.wallet, { id: first.account.id, role: 'charity', address: wallet.classicAddress });
+      assert.deepEqual(rv.body, { error: 'contact_unavailable' });
+      const current = await call('GET', '/v1/account/session', { token: first.token, device });
+      assert.equal(current.status, 200, JSON.stringify(current.body));
+      assert.deepEqual(
+        { id: current.body.account.id, role: current.body.account.role, address: current.body.account.address },
+        { id: first.account.id, role: 'charity', address: wallet.classicAddress });
 
       const refreshed = await signIn();
       assert.equal((await call('POST', '/v1/account/session/refresh', { token: refreshed.token, body: {}, device })).status, 200);

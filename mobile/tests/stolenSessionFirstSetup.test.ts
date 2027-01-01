@@ -57,7 +57,7 @@ async function mount(screen: 'signin' | 'settings', opts: {
     sent.push({ path, body });
     if (path === '/v1/account/session' || path === '/v1/account/security') return reply(200, security());
     if (path === '/v1/account/contact/reverify' && opts.wallet) {
-      return reply(409, { error: 'contact_unavailable', wallet: { id, role: state.role, address: WALLET_ADDRESS } });
+      return reply(409, { error: 'contact_unavailable' });
     }
     if (path === '/v1/account/signin/challenge') {
       if (body.reverify === true) {

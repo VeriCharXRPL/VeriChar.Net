@@ -174,9 +174,9 @@ describe('charity portal API (in-memory stores)', () => {
 
   it('fails closed when the proven wallet is not linked to a charity application', async () => {
     const wrongWallet = await signIn(otherWallet);
-    assert.deepEqual([wrongWallet.status, wrongWallet.body.error], [403, 'wallet_not_linked']);
+    assert.deepEqual([wrongWallet.status, wrongWallet.body], [403, { error: 'wallet_not_linked' }]);
     const wrongEin = await signIn(charityWallet, '987654321');
-    assert.deepEqual([wrongEin.status, wrongEin.body.error], [403, 'wallet_not_linked']);
+    assert.deepEqual([wrongEin.status, wrongEin.body], [403, { error: 'wallet_not_linked' }]);
   });
 
   it('refuses bad proofs, replays, other domains, and secret fields', async () => {

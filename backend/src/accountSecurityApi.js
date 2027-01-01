@@ -1335,8 +1335,7 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['client'])) return err(response, 'unknown_field');
     const a = ctx.account;
-    if (!a.contactEnc || !a.contactMethod) return err(response, 'contact_unavailable', 409,
-      a.address ? { wallet: { id: a.id, role: a.role, address: a.address } } : {});
+    if (!a.contactEnc || !a.contactMethod) return err(response, 'contact_unavailable', 409);
     if (!limiter.hit('reverify:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
     if (!limiter.hit('contact:all', 600).allowed) return err(response, 'rate_limited', 429);
     let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }

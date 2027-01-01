@@ -601,7 +601,14 @@ if (PG_TEST_URL) {
     it('allows nullable vendor on createNeed and enforces atomic first-come-first-served claimNeed', async () => {
       const { Pool } = require('pg');
       const { runMigrations } = require('../src/migrate');
-      await runMigrations({ connectionString: PG_TEST_URL });
+      const previousSsl = process.env.DATABASE_SSL;
+      process.env.DATABASE_SSL = 'false';
+      try {
+        await runMigrations({ connectionString: PG_TEST_URL });
+      } finally {
+        if (previousSsl === undefined) delete process.env.DATABASE_SSL;
+        else process.env.DATABASE_SSL = previousSsl;
+      }
       const pool = new Pool({ connectionString: PG_TEST_URL });
       const portalStore = createPgCharityPortalStore({ pool });
       try {
