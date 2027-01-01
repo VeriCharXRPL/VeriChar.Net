@@ -1,7 +1,19 @@
 -- Idempotent: migrate.js re-runs every SQL file on each invocation.
 -- Optional dollar payout range chosen by each professional. NULL means no limit.
-ALTER TABLE veripro_members ADD COLUMN IF NOT EXISTS payout_min_usd NUMERIC;
-ALTER TABLE veripro_members ADD COLUMN IF NOT EXISTS payout_max_usd NUMERIC;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'veripro_members'::regclass AND attname = 'payout_min_usd' AND NOT attisdropped) THEN
+    ALTER TABLE veripro_members ADD COLUMN IF NOT EXISTS payout_min_usd NUMERIC;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'veripro_members'::regclass AND attname = 'payout_max_usd' AND NOT attisdropped) THEN
+    ALTER TABLE veripro_members ADD COLUMN IF NOT EXISTS payout_max_usd NUMERIC;
+  END IF;
+END
+$guard$;
 
 DO $$
 BEGIN

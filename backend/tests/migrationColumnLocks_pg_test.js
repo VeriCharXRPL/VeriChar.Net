@@ -49,18 +49,18 @@ describe('migration reruns avoid unnecessary column locks on Postgres', { skip }
   it('still adds missing columns and makes nullable columns NOT NULL', async () => {
     await pool.query(
       'ALTER TABLE charity_needs DROP COLUMN published_at, DROP COLUMN amount_usd_cents;' +
-      'ALTER TABLE charity_needs ALTER COLUMN destination_tag DROP NOT NULL;' +
+      'ALTER TABLE charity_needs ALTER COLUMN destination_tag_source DROP NOT NULL;' +
       'ALTER TABLE donor_gift_requests DROP COLUMN superseded_at;');
     await runMigrations({ pool, log: () => {} });
     const { rows } = await pool.query(
       "SELECT c.relname || '.' || a.attname AS name, a.attnotnull FROM pg_attribute a " +
       "JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace " +
       "WHERE n.nspname = $1 AND NOT a.attisdropped AND (" +
-      "(c.relname = 'charity_needs' AND a.attname IN ('published_at', 'amount_usd_cents', 'destination_tag')) OR " +
+      "(c.relname = 'charity_needs' AND a.attname IN ('published_at', 'amount_usd_cents', 'destination_tag_source')) OR " +
       "(c.relname = 'donor_gift_requests' AND a.attname = 'superseded_at')) ORDER BY 1", [schema]);
     assert.deepEqual(rows, [
       { name: 'charity_needs.amount_usd_cents', attnotnull: false },
-      { name: 'charity_needs.destination_tag', attnotnull: true },
+      { name: 'charity_needs.destination_tag_source', attnotnull: true },
       { name: 'charity_needs.published_at', attnotnull: false },
       { name: 'donor_gift_requests.superseded_at', attnotnull: false },
     ]);
