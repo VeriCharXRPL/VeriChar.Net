@@ -33,6 +33,7 @@ const { NETWORK_CONFIG } = require('./config');
 const { createHash, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const { dropsToXrpString } = require('./charityPortal');
+const { isCheckoutLedgerAmount } = require('./checkoutAsset');
 const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const EXPLORER_TX = `${NETWORK_CONFIG.explorer}transactions/`;
@@ -172,10 +173,10 @@ function legacyPreTagEligible(facts, need) {
  * @param {{ legacyAmbiguous?: boolean }} [opts] another need shares this vendor and amount
  * @returns {{ reason: string|null, method: 'destination_tag'|'legacy_pre_tag'|null }}
  */
-function matchEscrow(facts, need, { legacyAmbiguous = false, nowMs = Date.now() } = {}) {
+function matchEscrow(facts, need, { legacyAmbiguous = false, nowMs = Date.now(), expectedAmountDrops = null } = {}) {
   const no = (reason) => ({ reason, method: null });
   if (!facts) return no('escrow_not_found');
-  if (typeof facts.amount !== 'string') return no('escrow_not_xrp');
+  if (!isCheckoutLedgerAmount(facts.amount)) return no('escrow_not_xrp');
   if (facts.destination !== need.vendorAddress) return no('escrow_wrong_vendor');
   let method = null;
   if (Number.isInteger(need.destinationTag) && facts.destinationTag === need.destinationTag) {
@@ -188,7 +189,8 @@ function matchEscrow(facts, need, { legacyAmbiguous = false, nowMs = Date.now() 
   }
   if (facts.needMemo && facts.needMemo.invalid) return no('escrow_need_memo_invalid');
   if (facts.needMemo && facts.needMemo.needId !== need.id) return no('escrow_memo_names_other_need');
-  if (facts.amount !== String(need.totalDrops)) return no('escrow_amount_mismatch');
+  const expectedDrops = expectedAmountDrops != null ? String(expectedAmountDrops) : (need.totalDrops != null ? String(need.totalDrops) : null);
+  if (!expectedDrops || facts.amount !== expectedDrops) return no('escrow_amount_mismatch');
   if (!facts.condition) return no('escrow_has_no_condition');
   if (typeof facts.condition !== 'string' || !CONDITION_RE.test(facts.condition)) return no('escrow_invalid_condition');
   if (facts.finishAfter != null) return no('escrow_has_finish_after');

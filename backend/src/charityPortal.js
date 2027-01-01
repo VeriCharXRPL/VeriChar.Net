@@ -352,6 +352,7 @@ function usdCentsToString(cents) {
 }
 
 function dropsToXrpString(drops) {
+  if (drops === null || drops === undefined) return null;
   const d = BigInt(drops);
   const whole = d / 1_000_000n;
   const frac = (d % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
@@ -409,10 +410,17 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
   const quantity = input.quantity;
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) fail('invalid_quantity', 'quantity');
 
-  const unitPriceDrops = xrpToDropsBigInt(input.unitPriceXrp, 'unitPriceXrp');
   const amountUsdCents = usdCentsFromInput(input);
-  const totalDrops = unitPriceDrops * BigInt(quantity);
-  if (totalDrops > MAX_XRP_DROPS) fail('invalid_amount', 'unitPriceXrp');
+  const hasUnitXrp = input.unitPriceXrp !== undefined && input.unitPriceXrp !== null && String(input.unitPriceXrp).trim() !== '';
+  let unitPriceDrops = null;
+  let totalDrops = null;
+  if (hasUnitXrp) {
+    unitPriceDrops = xrpToDropsBigInt(input.unitPriceXrp, 'unitPriceXrp');
+    totalDrops = unitPriceDrops * BigInt(quantity);
+    if (totalDrops > MAX_XRP_DROPS) fail('invalid_amount', 'unitPriceXrp');
+  } else if (amountUsdCents == null) {
+    fail('invalid_amount_usd', 'amountUsd');
+  }
 
   // VeriChar assigns the destination tag (allocateDestinationTag); a vendor-chosen tag
   // would collide with it, because one transaction carries one DestinationTag.
@@ -438,8 +446,8 @@ function validateNeedInput(input, { nowMs = Date.now(), charityAddress = null, c
   return {
     item,
     quantity,
-    unitPriceDrops: unitPriceDrops.toString(),
-    totalDrops: totalDrops.toString(),
+    unitPriceDrops: unitPriceDrops == null ? null : unitPriceDrops.toString(),
+    totalDrops: totalDrops == null ? null : totalDrops.toString(),
     amountUsdCents,
     currency,
     vendorName,
@@ -502,7 +510,8 @@ function escrowTermsForNeed(need, nowMs = Date.now()) {
     destination: need.vendorAddress,
     destinationTag: need.destinationTag,
     destinationTagRequired: true,
-    amountDrops: need.totalDrops,
+    amountDrops: need.totalDrops ?? null,
+    quotedAtCheckout: need.totalDrops == null,
     cancelAfterSeconds: need.cancelAfterDays * 86400,
     cancelAfterIfSignedNow: cancelAfter,
     cancelAfterIfSignedNowIso: new Date(fromXrplTime(cancelAfter)).toISOString(),
@@ -527,9 +536,9 @@ function presentNeed(record, { nowMs = Date.now(), includeEvents = false } = {})
     item: record.item,
     quantity: record.quantity,
     unitPriceXrp: dropsToXrpString(record.unitPriceDrops),
-    unitPriceDrops: record.unitPriceDrops,
+    unitPriceDrops: record.unitPriceDrops ?? null,
     totalXrp: dropsToXrpString(record.totalDrops),
-    totalDrops: record.totalDrops,
+    totalDrops: record.totalDrops ?? null,
     // M6: the charity's stored dollar invoice total ("250.00"), or null: never converted from XRP.
     amountUsd: usdCentsToString(record.amountUsdCents),
     amountUsdCents: record.amountUsdCents == null ? null : Number(record.amountUsdCents),

@@ -674,7 +674,7 @@ describe('VeriPro web and mobile preferences and acceptance recovery', () => {
 
       // Run the beginning of the actual save handler and capture the outgoing body.
       const handler = html.slice(submitStart);
-      const bodyEnd = handler.indexOf('    if (body.amountUsd');
+      const bodyEnd = handler.indexOf('    if (!body.item');
       assert.ok(bodyEnd > 0);
       const capture = handler.slice(0, bodyEnd) + "    captured = body;\n  });";
       vm.runInContext(capture, context);

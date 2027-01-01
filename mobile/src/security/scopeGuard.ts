@@ -81,6 +81,7 @@ const VENDOR: readonly Rule[] = [
 // Donor: browse public verified needs, start and finish a gift from the donor's own wallet, and list that wallet's gifts.
 const DONOR: readonly Rule[] = [
   r('GET', '/v1/donor/needs'),
+  r('POST', '/v1/donor/needs/' + U + '/quote'),
   r('POST', '/v1/donor/needs/' + U + '/gifts'),
   r('POST', '/v1/donor/gifts/' + U + '/finish'),
   r('GET', '/v1/donor/gifts'),

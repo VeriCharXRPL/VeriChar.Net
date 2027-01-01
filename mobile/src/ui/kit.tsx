@@ -3,7 +3,7 @@
  * in Instrument Sans + small caps role line, as .brand in charity.html), one centered card per step (max 480 pt),
  * a sticky bottom action bar, primary button, outlined pill buttons. Every control is >= 44 x 44 pt.
  */
-import { Children, cloneElement, createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
+import { Children, cloneElement, createContext, useContext, useState, type ComponentRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
 import { entryTheme as t, theme } from './theme.ts';
 import { TestnetBanner } from './TestnetBanner.tsx';
@@ -91,13 +91,14 @@ function EntryWorkspace({ subtitle, children, footer, onMenu, prominent, brandNa
 }
 
 /** One task per card. Content fits 360 x 640 cleanly and scrolls gracefully on smaller viewports or when keyboard opens. */
-export function Workspace({ subtitle, children, footer, onMenu, entry, prominent = true, home = false, plain = false, brandName, scroll = true }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; entry?: boolean; prominent?: boolean; home?: boolean; plain?: boolean; brandName?: string; scroll?: boolean }) {
+export function Workspace({ subtitle, children, footer, onMenu, entry, prominent = true, home = false, plain = false, brandName, scroll = true, scrollRef }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; entry?: boolean; prominent?: boolean; home?: boolean; plain?: boolean; brandName?: string; scroll?: boolean; scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null> }) {
   if (entry) return <EntryWorkspace subtitle={subtitle} footer={footer} onMenu={onMenu} prominent={prominent} brandName={brandName} scroll={scroll}>{children}</EntryWorkspace>;
   return (
     <HomeContext.Provider value={home}>
       <View style={[s.root, home && h.root]}>
         <Header subtitle={subtitle} onMenu={onMenu} brandName={brandName} />
         <ScrollView
+          ref={scrollRef}
           style={s.scroll}
           contentContainerStyle={home ? [s.center, h.center] : s.center}
           keyboardShouldPersistTaps="handled"
@@ -161,15 +162,16 @@ export function Button({ label, onPress, kind = 'primary', disabled, busy, hint,
   );
 }
 
-export function Field(props: TextInputProps & { label: string; wrapPlaceholder?: boolean }) {
-  const { label, onFocus, onBlur, wrapPlaceholder = false, ...rest } = props;
+export function Field(props: TextInputProps & { label: string; wrapPlaceholder?: boolean; inputRef?: RefObject<ComponentRef<typeof TextInput> | null>; error?: string | null }) {
+  const { label, onFocus, onBlur, wrapPlaceholder = false, inputRef, error, ...rest } = props;
   const entry = useContext(EntryContext);
   const [focused, setFocused] = useState(false);
   const [placeholderHeight, setPlaceholderHeight] = useState(0);
   const input = (
-    <TextInput placeholderTextColor={entry ? t.muted : theme.muted} accessibilityLabel={label}
+    <TextInput ref={inputRef} placeholderTextColor={entry ? t.muted : theme.muted} accessibilityLabel={label}
       style={[
         s.field, entry && e.field, entry && focused && e.fieldFocused,
+        error ? { borderColor: theme.rose } : null,
         wrapPlaceholder && { paddingVertical: 12, minHeight: Math.max(entry ? 56 : theme.minTarget, placeholderHeight + 26) },
       ]}
       onFocus={(ev) => { setFocused(true); onFocus?.(ev); }}
@@ -191,6 +193,7 @@ export function Field(props: TextInputProps & { label: string; wrapPlaceholder?:
           </View>
         </View>
       ) : input}
+      {error ? <Note kind="err">{error}</Note> : null}
     </View>
   );
 }

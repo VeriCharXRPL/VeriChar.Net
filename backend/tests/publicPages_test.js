@@ -67,7 +67,7 @@ describe('donate.html: dynamic, fail-closed network labels', () => {
   it('points explorer links at testnet.xrpl.org or livenet.xrpl.org for the network shown', () => {
     assert.match(donate, /function explorerHref\(url\)/);
     assert.match(donate, /u\.hostname = isMainnet\(\) \? 'livenet\.xrpl\.org' : 'testnet\.xrpl\.org'/);
-    assert.equal((donate.match(/esc\(explorerHref\(/g) || []).length, 3);
+    assert.equal((donate.match(/esc\(explorerHref\(/g) || []).length, 4);
   });
 
   it('the network helper behaves fail-closed (evaluated in a sandbox)', () => {

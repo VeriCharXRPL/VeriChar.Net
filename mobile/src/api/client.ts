@@ -644,7 +644,9 @@ export function createApiClient(opts: ClientOptions) {
 
     // ---------- donor gifts (same public routes as web Donate; the donor signs in their own Xaman)
     donorNeeds: () => call<DonorNeeds>('GET', '/v1/donor/needs'),
-    startDonorGift: (needId: string, body: { condition: string; sealedEnvelope: unknown; oracleShares: unknown; account: string }) =>
+    quoteDonorNeed: (needId: string) =>
+      call<{ network: string; quote: DonorCheckoutQuote }>('POST', `/v1/donor/needs/${needId}/quote`, {}),
+    startDonorGift: (needId: string, body: { condition: string; sealedEnvelope: unknown; oracleShares: unknown; account: string; quote?: DonorCheckoutQuote }) =>
       call<DonorGiftStart>('POST', `/v1/donor/needs/${needId}/gifts`, { method: 'xaman', client: 'mobile', ...body }),
     finishDonorGift: async (giftId: string, requestSecret?: string) => {
       const hasSecret = typeof requestSecret === 'string' && /^[0-9a-f]{64}$/.test(requestSecret) && requestSecret !== '0'.repeat(64);
@@ -690,8 +692,13 @@ export interface DeviceView {
   role: CompanionRole; tokenStatus: 'active' | 'revoked' | 'invalid'; tokenHint: string; appVersion: string; lastSeenAt: string; createdAt: string; expiresAt: string;
 }
 
+export interface DonorCheckoutQuote {
+  quoteId: string; needId: string; amountUsdCents: number | null; amountUsd: string | null;
+  amountDrops: string; amountXrp: string; rateUsdPerXrp: string | null; rateSource: string;
+  quotedAt: string; expiresAt: string; signature: string;
+}
 export interface DonorNeed {
-  id: string; item: string; quantity: number; totalXrp: string; totalDrops: string; amountUsd: string | null;
+  id: string; item: string; quantity: number; totalXrp: string | null; totalDrops: string | null; amountUsd: string | null; currency?: string;
   description?: string | null; destinationTag: number; vendor: { name: string; address: string } | null; claimed?: boolean;
   area?: import('../veripro/model.ts').CharityArea | null;
   listingExpiresAt: string; cancelAfterDays: number; funded: boolean;
@@ -701,7 +708,7 @@ export interface DonorNeed {
 }
 export interface DonorNeeds { network: string; giving: { xaman: boolean; available: boolean; postQuantumRequired?: boolean }; needs: DonorNeed[] }
 export interface DonorGiftStart { network: string; requestSecret?: string; gift: { id: string; heldUntil: string }; unsignedTx: Record<string, unknown>; xaman?: XamanLinks }
-export interface DonorGiftRow { need: { id: string; item: string; quantity: number; totalXrp: string; amountUsd: string | null; charity?: { name?: string }; vendor: { name: string } }; escrow: { status: string; destinationTag?: number | null } }
+export interface DonorGiftRow { need: { id: string; item: string; quantity: number; totalXrp: string | null; amountUsd: string | null; charity?: { name?: string }; vendor: { name: string } }; escrow: { status: string; destinationTag?: number | null } }
 export interface DonorGifts { network: string; gifts: DonorGiftRow[]; pending?: { heldUntil: string }[] }
 
 export interface VendorAnalytics {

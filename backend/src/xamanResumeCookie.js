@@ -178,4 +178,4 @@ function clearGoneXamanResumeCookie(request, response, kind, requestId) {
   clearXamanResumeCookie(request, response, kind, requestId);
 }
 
-module.exports = { DONOR_GIFT_MAX_PROOFS, setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie };
+module.exports = { DONOR_GIFT_MAX_PROOFS, readDonorGiftEntries, setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie };

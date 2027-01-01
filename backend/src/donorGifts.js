@@ -181,7 +181,7 @@ function buildDonorEscrowRollover({
   if (
     need.vendorAddress !== escrow.destination
     || Number(need.destinationTag) !== Number(escrow.destinationTag)
-    || String(need.totalDrops) !== String(escrow.amountDrops)
+    || (need.totalDrops != null && String(need.totalDrops) !== String(escrow.amountDrops))
   ) {
     rolloverFail('rollover_terms_mismatch', 'replacement escrow must keep exact destination, destinationTag, and amountDrops');
   }

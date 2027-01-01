@@ -32,6 +32,7 @@ const NETWORKS = Object.freeze({
     networkId: 1,
     explorer: 'https://testnet.xrpl.org/',
     defaultWsUrl: 'wss://s.altnet.rippletest.net:51233',
+    defaultRpcUrl: 'https://s.altnet.rippletest.net:51234',
     hosts: Object.freeze([
       's.altnet.rippletest.net',
       'clio.altnet.rippletest.net',
@@ -46,6 +47,7 @@ const NETWORKS = Object.freeze({
     networkId: 0,
     explorer: 'https://livenet.xrpl.org/',
     defaultWsUrl: 'wss://xrplcluster.com',
+    defaultRpcUrl: 'https://xrplcluster.com',
     hosts: Object.freeze(['xrplcluster.com', 's1.ripple.com', 's2.ripple.com']),
   }),
 });
@@ -122,6 +124,41 @@ function assertNetworkUrl(urlString, network = NETWORK, dedicated = network === 
   }
 
   return urlString;
+}
+
+/**
+ * Require https:, no embedded credentials, and a hostname on the allowlist of one network
+ * for XRPL JSON-RPC requests (XRPL_RPC_URL).
+ */
+function assertNetworkRpcUrl(urlString, network = NETWORK, dedicated = network === 'mainnet' ? XRPL_MAINNET_DEDICATED : null) {
+  const spec = Object.hasOwn(NETWORKS, network) ? NETWORKS[network] : null;
+  if (!spec) throw new Error('SECURITY: unknown network. Refusing to start.');
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    throw new Error('SECURITY: XRPL_RPC_URL is not a valid URL. Refusing to start.');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('SECURITY: XRPL_RPC_URL must use https:. Refusing to start.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('SECURITY: XRPL_RPC_URL must not embed credentials. Refusing to start.');
+  }
+  const dedicatedHost = spec.name === 'mainnet' && dedicated && typeof dedicated.host === 'string' ? dedicated.host : null;
+  if (!spec.hosts.includes(parsed.hostname) && parsed.hostname !== dedicatedHost) {
+    throw new Error(
+      `SECURITY: XRPL_RPC_URL hostname is not an allowed ${spec.name === 'testnet' ? 'Testnet' : 'Mainnet'} host. Refusing to start.`
+    );
+  }
+  return urlString;
+}
+
+function resolveXrplRpcUrl(env = process.env) {
+  const spec = resolveNetwork(env);
+  const dedicated = readDedicatedMainnetEndpoint(env, spec.name);
+  const raw = typeof env.XRPL_RPC_URL === 'string' && env.XRPL_RPC_URL.trim() ? env.XRPL_RPC_URL.trim() : spec.defaultRpcUrl;
+  return assertNetworkRpcUrl(raw, spec.name, dedicated);
 }
 
 /** Testnet-only check (the allowlist of the Testnet network, whatever NETWORK says). */
@@ -273,6 +310,8 @@ module.exports = {
   resolveXrplWsUrl,
   validateDedicatedMainnetWssUrl,
   assertNetworkUrl,
+  assertNetworkRpcUrl,
+  resolveXrplRpcUrl,
   assertTestnetUrl,
   ALLOWED_TESTNET_HOSTS,
   REQUIRE_POST_QUANTUM,

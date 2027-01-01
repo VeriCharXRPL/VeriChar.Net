@@ -518,6 +518,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   const amtHtml = (usd, xrp) => {
     const label = usdLabel(usd);
     if (!label) return xrpFmt(xrp);
+    // A USD-only need has no stored XRP total; it is priced when a donor checks out, so show no XRP tip.
+    if (xrp == null || xrp === '' || !(Number(xrp) > 0)) return `<span class="usd">${esc(label)}</span>`;
     const tip = 'Settles as ' + xrpFmt(xrp);
     return `<span class="usd" role="button" tabindex="0" aria-expanded="false" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
   };
@@ -712,6 +714,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   // ---------------------------------------------------------------- tabs
   function selectTab(which) {
+    if (typeof giveNavigation !== 'undefined') giveNavigation += 1;
     const needs = which === 'needs';
     $('#tabNeeds').setAttribute('aria-selected', String(needs)); $('#tabNeeds').tabIndex = needs ? 0 : -1;
     $('#tabMine').setAttribute('aria-selected', String(!needs)); $('#tabMine').tabIndex = needs ? -1 : 0;
@@ -830,25 +833,194 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     setMethod(next.getAttribute('data-method')); next.focus();
   });
 
+  let restoringForPrepare = false;
+  let giveNavigation = 0;
+  function showLockedGift(r, owner) {
+    stopXamanWatch();
+    store.del(PENDING_KEY);
+    $('#signArea').innerHTML = `<div class="msg ok" role="status"><b>Your gift is locked.</b> It can only be paid to the vendor after delivery is confirmed, or returned to you after the refund window opens.
+          ${r.gift && r.gift.createTxUrl ? ` <a href="${esc(explorerHref(r.gift.createTxUrl))}" target="_blank" rel="noopener noreferrer">View it on the ${esc(explorerName())} explorer<span class="sr"> (opens in a new tab)</span></a>` : ''}</div>
+          <div class="btns" style="margin-top:12px"><button class="btn gold" type="button" id="goMine">Follow my gift</button></div>`;
+    $('#goMine').addEventListener('click', () => { selectTab('mine'); if (owner) { $('#mineAcct').value = owner; loadMine(owner); } });
+  }
+
+  // The server keeps the prepared gift. Restore that same gift; never create another reservation.
+  const restoringGifts = new Map();
+  function restoreGift(query, options = {}) {
+    const navigation = options.navigation === undefined ? giveNavigation : options.navigation;
+    const key = navigation + ':' + JSON.stringify(query);
+    if (restoringGifts.has(key)) return restoringGifts.get(key);
+    const work = restoreGiftNow(query, { ...options, navigation }).finally(() => restoringGifts.delete(key));
+    restoringGifts.set(key, work);
+    return work;
+  }
+  async function restoreGiftNow(query, { navigation = giveNavigation, message = null } = {}) {
+    let r;
+    for (let i = 0; i < 3; i += 1) {
+      r = await api('/v1/donor/resume', { method: 'POST', body: query });
+      if (r && (r.ok || (r.status !== 0 && r.status < 500))) break;
+      if (i < 2) await sleep(i === 0 ? 600 : 1500);
+    }
+    if (navigation !== giveNavigation) return 'stale';
+    const target = message || $('#giveMsg');
+    if (!r || !r.ok) {
+      if (r && r.status === 404 && !query.giftId) return false;
+      showMsg(target, 'err', errorText(r && r.body, r ? r.status : 0));
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.className = 'btn ghost'; retry.textContent = 'Try again';
+      retry.addEventListener('click', async () => {
+        retry.disabled = true;
+        $('#prepare').disabled = true;
+        const restored = await restoreGift(query, { navigation: giveNavigation, message });
+        $('#prepare').disabled = false;
+        if (restored === false && target === $('#giveMsg') && current) openGive(current.id);
+      });
+      target.appendChild(retry);
+      return 'error';
+    }
+    const b = r.body;
+    if (!b || !b.gift) return false;
+    const n = needs.find((x) => x.id === b.gift.needId);
+    if (!b.state || !['started', 'linked'].includes(b.state)) return false;
+    current = n || { id: b.gift.needId, quantity: '', item: b.title, charity: null, vendor: { name: b.vendorName || '', address: b.unsignedTx ? b.unsignedTx.Destination : '' }, totalXrp: '', destinationTag: b.gift.destinationTag || '', cancelAfterDays: '' };
+    giveNavigation += 1;
+    if (b.state === 'linked') {
+      $('#needsView').hidden = true; $('#mineView').hidden = true; $('#bioView').hidden = true; $('#giveView').hidden = false;
+      $('#giveNeed').innerHTML = `<h3>${esc(b.title)}</h3>`;
+      if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
+      window._vcSignPayloadOpen = true;
+      $('#signArea').savedGift = { giftId: b.gift.id };
+      showMsg($('#giveMsg'), '', '');
+      showLockedGift(b, b.escrow && b.escrow.owner);
+      return true;
+    }
+    const t = b.unsignedTx;
+    if (!b.landedTxHash && (!t || t.TransactionType !== 'EscrowCreate' || t.Condition !== b.gift.condition || t.Amount !== String(b.gift.amountDrops))) {
+      showMsg(target, 'err', ERRORS.tx_mismatch);
+      return 'error';
+    }
+    const saved = store.get(PENDING_KEY);
+    const lock = saved && saved.giftId === b.gift.id && saved.lock ? saved.lock : {
+      condition: b.gift.condition,
+      parties: [
+        { name: `Vendor: ${b.vendorName || ''}`, keyId: b.releaseKit.keys.vendor },
+        { name: `Charity: ${n && n.charity && n.charity.name ? n.charity.name : 'Protected charity (details after accept)'}`, keyId: b.releaseKit.keys.charity },
+      ],
+      kitUrl: b.releaseKit.url,
+      kitBackup: b.kitBackup || null,
+    };
+    const pending = {
+      giftId: b.gift.id, needId: b.gift.needId, method: b.gift.method, heldUntil: b.gift.heldUntil,
+      xaman: b.xaman || null, unsignedTx: t, title: b.title, lock, account: b.gift.account,
+      ...(b.landedTxHash ? { landed: true, txHash: b.landedTxHash } : {}),
+      ...(b.expired ? { expired: true } : {}),
+    };
+    $('#needsView').hidden = true; $('#mineView').hidden = true; $('#bioView').hidden = true; $('#giveView').hidden = false;
+    const usd = n ? usdLabel(n.amountUsd) : null;
+    $('#giveNeed').innerHTML = `<h3>${esc(b.title)} · ${esc([usd, xrpFmt(b.gift.amountXrp)].filter(Boolean).join(' · '))}</h3>`;
+    showMsg($('#needsMsg'), '', '');
+    showMsg($('#giveMsg'), '', '');
+    setMethod(pending.method);
+    store.set(PENDING_KEY, pending);
+    renderSign(pending);
+    const hash = $('#txHash');
+    if (hash && pending.txHash) hash.value = pending.txHash;
+    if (b.autoFinish && b.gift.method === 'manual') void finish(pending, { attempts: 3 });
+    else if (b.autoFinish && b.gift.method === 'xaman') void finish(pending, { attempts: 1 });
+    return true;
+  }
+
+  let currentQuote = null;
   function openGive(id) {
     current = needs.find((n) => n.id === id);
     if (!current) return;
+    if (typeof giveNavigation !== 'undefined') giveNavigation += 1;
+    currentQuote = null;
+    if (typeof window !== 'undefined') window._vcSignPayloadOpen = false;
     $('#needsView').hidden = true; $('#mineView').hidden = true; $('#bioView').hidden = true; $('#giveView').hidden = false;
-    $('#giveNeed').innerHTML = `<p class="note">For ${esc(current.charity && current.charity.name ? current.charity.name : 'a verified charity')}</p>
-      <h3 style="margin-top:4px">${esc(current.quantity)} × ${esc(current.item)} · ${usdLabel(current.amountUsd) ? esc(usdLabel(current.amountUsd)) + ' invoice · locks ' : ''}${xrpFmt(current.totalXrp)}</h3>
-      <div class="terms"><div><span>Paid only to</span><b>${esc(current.vendor.name)}</b><small class="note mono">${esc(short(current.vendor.address))}</small></div>
-      <div><span>Gift tag</span><b class="tag">${esc(current.destinationTag)}</b><small class="note">Matches your gift to this need</small></div>
-      <div><span>Refund window opens</span><b>${esc(current.cancelAfterDays)} days after you give</b></div></div>`;
+    const renderHeader = (n, q, failed = false) => {
+      const xrpLine = q ? xrpFmt(q.amountXrp) : (n.totalXrp ? xrpFmt(n.totalXrp) : (failed ? '' : 'Loading…'));
+      const usd = usdLabel(n.amountUsd);
+      const amtLine = [usd, xrpLine].filter(Boolean).join(' · ');
+      $('#giveNeed').innerHTML = `<p class="note">For ${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</p>
+        <h3 style="margin-top:4px">${esc(n.quantity)} × ${esc(n.item)}${amtLine ? ' · ' + esc(amtLine) : ''}</h3>
+        <div class="terms"><div><span>Paid only to</span><b>${esc(n.vendor.name)}</b><small class="note mono">${esc(short(n.vendor.address))}</small></div>
+        <div><span>Gift tag</span><b class="tag">${esc(n.destinationTag)}</b><small class="note">Matches your gift to this need</small></div>
+        <div><span>Refund window opens</span><b>${esc(n.cancelAfterDays)} days after you give</b></div></div>`;
+    };
+    renderHeader(current, null);
     if (!giving.xaman) { $('#mXaman').disabled = true; setMethod('manual'); } else setMethod('xaman');
 
-    showMsg($('#giveMsg'), '', ''); $('#signArea').innerHTML = '';
+    showMsg($('#giveMsg'), '', ''); $('#signArea').innerHTML = ''; $('#signArea').savedGift = null;
+    if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
+    async function loadCurrentQuote(target) {
+      if (!current || current.id !== target.id || (typeof window !== 'undefined' && window._vcSignPayloadOpen) || ($('#signArea') && $('#signArea').savedGift)) return;
+      if (!target.totalDrops || target.amountUsd) $('#prepare').disabled = true;
+      showMsg($('#giveMsg'), '', '');
+      try {
+        const r = await api(`/v1/donor/needs/${target.id}/quote`, { method: 'POST', body: {} });
+        if (!current || current.id !== target.id || (typeof window !== 'undefined' && window._vcSignPayloadOpen) || ($('#signArea') && $('#signArea').savedGift)) return;
+        if (r && r.ok && r.body && r.body.quote) {
+          currentQuote = r.body.quote;
+          renderHeader(target, currentQuote);
+          if (!(typeof window !== 'undefined' && window._vcSignPayloadOpen) && !($('#signArea') && $('#signArea').savedGift)) $('#signArea').innerHTML = '';
+          $('#prepare').disabled = false;
+          const ms = Math.max(5000, Date.parse(currentQuote.expiresAt) - Date.now() - 10000);
+          if (Number.isFinite(ms)) window._vcQuoteTimer = setTimeout(() => { void loadCurrentQuote(target); }, ms);
+          return;
+        }
+        if (!target.totalDrops) {
+          currentQuote = null;
+          renderHeader(target, null, true);
+          showMsg($('#giveMsg'), 'err', errorText(r && r.body, r && r.status));
+          $('#signArea').innerHTML = '';
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button'; retryBtn.className = 'btn ghost'; retryBtn.textContent = 'Try again';
+          retryBtn.addEventListener('click', () => { void loadCurrentQuote(target); });
+          $('#signArea').appendChild(retryBtn);
+        }
+      } catch {
+        if ((typeof window !== 'undefined' && window._vcSignPayloadOpen) || ($('#signArea') && $('#signArea').savedGift)) return;
+        if (!target.totalDrops && current && current.id === target.id) {
+          currentQuote = null;
+          renderHeader(target, null, true);
+          showMsg($('#giveMsg'), 'err', ERRORS.network || 'Could not reach VeriChar.');
+          $('#signArea').innerHTML = '';
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button'; retryBtn.className = 'btn ghost'; retryBtn.textContent = 'Try again';
+          retryBtn.addEventListener('click', () => { void loadCurrentQuote(target); });
+          $('#signArea').appendChild(retryBtn);
+        }
+      }
+    }
+    if (typeof api === 'function' && (!current.totalDrops || current.amountUsd)) {
+      void loadCurrentQuote(current);
+    }
+    if (typeof restoreGift === 'function') void restoreGift({ needId: current.id });
     $('#giveTitle').focus && $('#giveTitle').setAttribute('tabindex', '-1');
     $('#giveTitle').focus();
   }
-  $('#backToNeeds').addEventListener('click', () => { selectTab('needs'); loadNeeds(); });
+  $('#backToNeeds').addEventListener('click', () => { if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; } if (typeof window !== 'undefined') window._vcSignPayloadOpen = false; $('#signArea').savedGift = null; selectTab('needs'); loadNeeds(); });
 
   $('#prepare').addEventListener('click', async () => {
     if (!current) return undefined;
+    if (typeof restoreGift === 'function') {
+      if (restoringForPrepare) return undefined;
+      const preparing = current;
+      const navigation = giveNavigation;
+      restoringForPrepare = true;
+      $('#prepare').disabled = true;
+      let restored;
+      try { restored = await restoreGift({ needId: preparing.id }, { navigation }); }
+      finally { restoringForPrepare = false; }
+      if (restored === 'stale' || current !== preparing) { if (current && current !== preparing && current.totalDrops && !current.amountUsd) $('#prepare').disabled = false; return undefined; }
+      $('#prepare').disabled = false;
+      if (restored) {
+        if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
+        return undefined;
+      }
+    }
+    if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
     let account = $('#acct').value.trim();
     if (!donorSignedIn()) return showMsg($('#giveMsg'), 'err', 'Sign in with your donor email account before you give.');
     if (!donorHasPasskey()) { selectTab('mine'); return showMsg($('#giveMsg'), 'err', 'Add a passkey once in Account & Privacy Settings before you give.'); }
@@ -869,36 +1041,59 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     showMsg($('#giveMsg'), 'warn', 'Making your gift’s release lock on this device…');
     // The release lock is made HERE, on the donor's device. Only the condition, the sealed
     // envelope, and the two shares (one locked to the vendor's key, one to the charity's) are sent.
-    let kit;
-    try {
-      // H2: this device checks that the vendor's wallet and the charity's wallet really signed
-      // these release keys (XRPL signature or Xaman SignIn), so no one in the middle, including
-      // a compromised VeriChar server, can swap in a key of its own. M1: when both keys are
-      // hybrid, each share is wrapped with ML-KEM-768 + P-256 (post-quantum hybrid).
-      kit = await window.VeriCharReleaseKit.createVerifiedReleaseKit({
-        need: { id: current.id, vendorAddress: current.vendor.address, destinationTag: current.destinationTag, totalDrops: current.totalDrops },
-        keys: { vendor: keys.vendor, charity: keys.charity },
-        network,
-        requirePostQuantum: Boolean(giving.postQuantumRequired),
-      });
-    } catch (e) {
-      $('#prepare').disabled = false;
-      return showMsg($('#giveMsg'), 'err', e && /release_key_unverified/.test(String(e.message)) ? ERRORS.release_key_unverified : ERRORS.kit_failed);
+    async function fetchFreshQuote() {
+      const qr = await api(`/v1/donor/needs/${current.id}/quote`, { method: 'POST', body: {} });
+      if (qr && qr.ok && qr.body && qr.body.quote) {
+        currentQuote = qr.body.quote;
+        return currentQuote;
+      }
+      return null;
     }
-    // The verified signer of the charity key must be the listed charity wallet (when listed).
-    if (charityWallet && (!kit.verifiedKeys || !kit.verifiedKeys.charity || kit.verifiedKeys.charity.address !== charityWallet)) {
-      $('#prepare').disabled = false;
-      return showMsg($('#giveMsg'), 'err', ERRORS.charity_wallet_mismatch);
+    let activeQuote = (typeof currentQuote !== 'undefined' && currentQuote && currentQuote.needId === current.id && Date.parse(currentQuote.expiresAt) > Date.now() + 10000) ? currentQuote : null;
+    if (!activeQuote && (!current.totalDrops || current.amountUsd)) {
+      activeQuote = await fetchFreshQuote();
+      if (!activeQuote) { $('#prepare').disabled = false; return showMsg($('#giveMsg'), 'err', 'Live rate is temporarily unavailable. Try again.'); }
     }
-    const body = { method, condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares };
-    if (account) body.account = account;
-    const r = await api(`/v1/donor/needs/${current.id}/gifts`, { method: 'POST', body });
+    async function buildAndStart(q) {
+      const drops = q ? q.amountDrops : String(current.totalDrops);
+      let kit;
+      try {
+        kit = await window.VeriCharReleaseKit.createVerifiedReleaseKit({
+          need: { id: current.id, vendorAddress: current.vendor.address, destinationTag: current.destinationTag, totalDrops: drops },
+          keys: { vendor: keys.vendor, charity: keys.charity },
+          network,
+          requirePostQuantum: Boolean(giving.postQuantumRequired),
+        });
+      } catch (e) {
+        return { err: e && /release_key_unverified/.test(String(e.message)) ? ERRORS.release_key_unverified : ERRORS.kit_failed };
+      }
+      if (charityWallet && (!kit.verifiedKeys || !kit.verifiedKeys.charity || kit.verifiedKeys.charity.address !== charityWallet)) {
+        return { err: ERRORS.charity_wallet_mismatch };
+      }
+      const body = { method, condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares };
+      if (q) body.quote = q;
+      if (account) body.account = account;
+      const r = await api(`/v1/donor/needs/${current.id}/gifts`, { method: 'POST', body });
+      return { kit, r, drops };
+    }
+    let attempt = await buildAndStart(activeQuote);
+    if (!attempt.err && !attempt.r.ok && attempt.r.body && (attempt.r.body.error === 'quote_expired' || attempt.r.body.error === 'quote_already_used')) {
+      const fresh = await fetchFreshQuote();
+      if (!fresh) { $('#prepare').disabled = false; return showMsg($('#giveMsg'), 'err', 'Live rate is temporarily unavailable. Try again.'); }
+      attempt = await buildAndStart(fresh);
+    }
     $('#prepare').disabled = false;
+    if (attempt.err) return showMsg($('#giveMsg'), 'err', attempt.err);
+    const { kit, r, drops } = attempt;
+    if (!r.ok && r.body && r.body.error === 'need_reserved' && typeof restoreGift === 'function') {
+      const restored = await restoreGift({ needId: current.id });
+      if (restored) return undefined;
+    }
     if (!r.ok) return showMsg($('#giveMsg'), 'err', errorText(r.body, r.status));
     // Check what came back before showing it: it must lock exactly this need, with this device's condition.
     const t = r.body.unsignedTx || {};
     if (t.TransactionType !== 'EscrowCreate' || t.Condition !== kit.condition || t.Destination !== current.vendor.address
-      || t.DestinationTag !== current.destinationTag || t.Amount !== String(current.totalDrops)) return showMsg($('#giveMsg'), 'err', ERRORS.tx_mismatch);
+      || t.DestinationTag !== current.destinationTag || t.Amount !== String(drops)) return showMsg($('#giveMsg'), 'err', ERRORS.tx_mismatch);
     if (r.body.reserveCheck && r.body.reserveCheck.sufficient === false && r.body.reserveCheck.warning) {
       const rn = $('#reserveNote');
       if (rn) rn.insertAdjacentHTML('beforeend', `<p class="note" style="margin-top:6px"><b>Balance notice:</b> ${esc(r.body.reserveCheck.warning)}</p>`);
@@ -923,6 +1118,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   function renderSign(p) {
+    if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
+    if (typeof window !== 'undefined') window._vcSignPayloadOpen = true;
     $('#signArea').savedGift = p;
     const held = `<p class="note" id="heldUntil">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {
@@ -936,16 +1133,16 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       watchXaman(p);
     } else {
       const json = JSON.stringify(p.unsignedTx, null, 2);
-      $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in your wallet</div>
-        <p class="note">Load these details into your wallet, check them, then sign and submit. Your wallet fills in the fee and sequence. Please submit before ledger ${esc(p.unsignedTx.LastLedgerSequence)} (about 15 minutes). Keep the Condition exactly as shown: it is the lock this device made, and the gift only counts with it.</p>
+      const signingStep = `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in your wallet</div>
+        <p class="note">Load these details into your wallet, check them, then sign and submit. Your wallet fills in the fee and sequence. Please submit before ledger ${esc(p.unsignedTx ? p.unsignedTx.LastLedgerSequence : '')} (about 15 minutes). Keep the Condition exactly as shown: it is the lock this device made, and the gift only counts with it.</p>
         <pre class="hash" id="txJson" tabindex="0" aria-label="Unsigned gift transaction">${esc(json)}</pre>
-        <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="copyTx">Copy</button><button class="btn sm" type="button" id="dlTx">Download file</button></div>${held}</div>
-        <div class="step"><div class="h4"><i>2</i>Paste the transaction ID</div>
+        <div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="copyTx">Copy</button><button class="btn sm" type="button" id="dlTx">Download file</button></div>${held}</div>`;
+      $('#signArea').innerHTML = lockHtml(p) + (p.landed || p.expired ? '' : signingStep) + `<div class="step"><div class="h4"><i>2</i>Paste the transaction ID</div>
         <label class="f">Transaction ID (hash) <small>Your wallet shows it after you submit.</small><input id="txHash" autocomplete="off" spellcheck="false" placeholder="64 letters and numbers"></label>
         <div class="btns" style="margin-top:10px"><button class="btn gold" type="button" id="finishBtn">Check my gift</button></div></div>
         <div id="finishMsg" aria-live="polite"></div>`;
-      $('#copyTx').addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(json).then(() => toast('Copied'), () => toast('Copy failed: select the text instead')); });
-      $('#dlTx').addEventListener('click', () => download(`verichar-gift-${p.needId.slice(0, 8)}.json`, json));
+      if ($('#copyTx')) $('#copyTx').addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(json).then(() => toast('Copied'), () => toast('Copy failed: select the text instead')); });
+      if ($('#dlTx')) $('#dlTx').addEventListener('click', () => download(`verichar-gift-${p.needId.slice(0, 8)}.json`, json));
       wireKitBackup(p);
     }
     $('#finishBtn').addEventListener('click', () => finish(p, {}));
@@ -996,6 +1193,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     } catch (e) { return ''; }
   }
   async function openBio(id) {
+    if (typeof giveNavigation !== 'undefined') giveNavigation += 1;
     $('#needsView').hidden = true; $('#mineView').hidden = true; $('#giveView').hidden = true; $('#bioView').hidden = false;
     $('#bioBody').innerHTML = '<div class="empty"><b>Loading…</b></div>'; $('#bioNeeds').innerHTML = ''; showMsg($('#bioMsg'), '', '');
     const r = await api('/v1/public/charities/' + encodeURIComponent(id));
@@ -1186,12 +1384,19 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     $('#mineCsvNote').hidden = !mine.length;
     const pending = r.body.pending || [];
     showMsg($('#mineMsg'), '', '');
-    $('#mineList').innerHTML = (pending.length ? `<div class="msg warn" role="status">${pending.length === 1 ? 'One gift is' : pending.length + ' gifts are'} prepared but not on the ledger yet (held until ${esc(fmtTime(pending[0].heldUntil))}).</div>` : '')
+    $('#mineList').innerHTML = (pending.length ? `<div class="msg warn" role="status">${pending.length === 1 ? 'One gift is' : pending.length + ' gifts are'} prepared but not on the ledger yet (held until ${esc(fmtTime(pending[0].heldUntil))}).${pending.filter((x) => x.id).map((x) => { const n = needs.find((y) => y.id === x.needId); return `<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" data-resume-gift="${esc(x.id)}">${x.method === 'xaman' ? 'I’ve signed, continue' : 'Check my gift'}${pending.length > 1 && n ? ': ' + esc(n.item) : ''}</button></div>`; }).join('')}</div>` : '')
       + (mine.length ? mine.map(giftCard).join('') : '<div class="empty"><b>No gifts from this address yet</b>Gifts appear here once they are locked on the ledger.</div>');
     return undefined;
   }
   $('#mineForm').addEventListener('submit', (e) => { e.preventDefault(); loadMine($('#mineAcct').value.trim()); });
   $('#mineList').addEventListener('click', async (e) => {
+    const resume = e.target.closest('[data-resume-gift]');
+    if (resume) {
+      resume.disabled = true;
+      await restoreGift({ giftId: resume.getAttribute('data-resume-gift') }, { message: $('#mineMsg') });
+      resume.disabled = false;
+      return undefined;
+    }
     const dl = e.target.closest('[data-refund-dl]');
     if (dl) { const g = mine[Number(dl.getAttribute('data-refund-dl'))]; download(`verichar-refund-${g.escrow.sequence}.json`, JSON.stringify(g.refund.unsigned_escrow_cancel, null, 2)); return; }
     const x = e.target.closest('[data-refund-x]');
@@ -1388,6 +1593,11 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
         $('#giveNeed').innerHTML = `<h3>${esc(p.title)}</h3>`;
         renderSign(p);
         finish(p, { attempts: 4 });
+      } else if (typeof restoreGift === 'function') {
+        const giftId = back.toLowerCase();
+        restoreGift({ giftId }, { message: $('#needsMsg') }).then((restored) => {
+          if (restored === false) showMsg($('#needsMsg'), 'warn', 'Please open this page in the same browser where you started your gift, or check “My gifts”.');
+        });
       } else showMsg($('#needsMsg'), 'warn', 'Please open this page in the same browser where you started your gift, or check “My gifts”.');
     } else if (acctParam && CLASSIC_RE.test(acctParam)) {
       selectTab('mine'); $('#mineAcct').value = acctParam; loadMine(acctParam);
@@ -1395,6 +1605,11 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       showMsg($('#needsMsg'), 'warn', `You have a gift in progress (${p.title}). Open “My gifts” to follow it, or finish signing it below.`);
       const n = needs.find((x) => x.id === p.needId);
       if (n) { openGive(n.id); setMethod(p.method); renderSign(p); }
+      else if (typeof restoreGift === 'function' && p.giftId) {
+        void restoreGift({ giftId: p.giftId }, { message: $('#needsMsg') });
+      }
+    } else if (typeof restoreGift === 'function' && !$('#needsView').hidden && giveNavigation === 0) {
+      void restoreGift({}, { message: $('#needsMsg') });
     }
   });
 })();

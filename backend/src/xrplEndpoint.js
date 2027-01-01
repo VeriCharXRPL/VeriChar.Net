@@ -110,4 +110,44 @@ function assertDedicatedMainnetWssUrl(value) {
   return result;
 }
 
-module.exports = { validateDedicatedMainnetWssUrl, assertDedicatedMainnetWssUrl };
+/**
+ * Validate an outbound HTTPS URL against SSRF (blocks non-HTTPS, credentials,
+ * localhost, private/link-local/metadata IPv4/IPv6, and internal DNS suffixes).
+ * Localhost HTTP/HTTPS is allowed ONLY when allowLocalhost === true (explicit test flag).
+ * @param {unknown} value
+ * @param {{ allowLocalhost?: boolean }} [opts]
+ * @returns {{ ok: true, url: string, host: string } | { ok: false, reason: string }}
+ */
+function validateHttpsPublicUrl(value, { allowLocalhost = false } = {}) {
+  if (typeof value !== 'string' || value.trim() === '') return { ok: false, reason: 'is empty' };
+  const raw = value.trim();
+  let parsed;
+  try { parsed = new URL(raw); } catch { return { ok: false, reason: 'is not a valid URL' }; }
+  if (parsed.username || parsed.password) return { ok: false, reason: 'must not embed credentials' };
+  const bracketed = parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']');
+  const host = (bracketed ? parsed.hostname.slice(1, -1) : parsed.hostname).toLowerCase().replace(/\.$/, '');
+  if (host === '') return { ok: false, reason: 'has no host' };
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (allowLocalhost && isLoopback) {
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, reason: 'must use http: or https:' };
+    }
+    return { ok: true, url: raw, host };
+  }
+  if (parsed.protocol !== 'https:') return { ok: false, reason: 'must use https:' };
+  if (host === 'localhost' || host === '0.0.0.0' || PRIVATE_SUFFIXES.some((s) => host.endsWith(s))) {
+    return { ok: false, reason: 'must not be localhost or a private / internal name' };
+  }
+  if (bracketed) {
+    const groups = ipv6Groups(host);
+    if (!groups || ipv6NonPublic(groups)) return { ok: false, reason: 'must not be a loopback, private, link-local, or unspecified IP address' };
+  } else if (/^[0-9.]+$/.test(host)) {
+    const octets = ipv4Octets(host);
+    if (!octets || ipv4NonPublic(octets)) return { ok: false, reason: 'must not be a loopback, private, link-local, or unspecified IP address' };
+  } else if (!host.includes('.')) {
+    return { ok: false, reason: 'must be a fully qualified public DNS name' };
+  }
+  return { ok: true, url: raw, host };
+}
+
+module.exports = { validateDedicatedMainnetWssUrl, assertDedicatedMainnetWssUrl, validateHttpsPublicUrl };

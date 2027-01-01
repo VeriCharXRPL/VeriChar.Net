@@ -4297,10 +4297,11 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   var usdText = function (v) { var n = Number(v); return v != null && v !== '' && Number.isFinite(n) && n > 0 ? '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null; };
   var xrpText = function (v) { var n = Number(v); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : ''; };
   // Plain USD; the XRP amount shows on hover or focus (web) and on tap (touch), via the page's .usd tooltip.
-  var amountHtml = function (n) {
+  var amountHtml = function (n, q) {
     var label = usdText(n.amountUsd);
-    var tip = xrpText(n.totalXrp);
+    var tip = q && q.amountXrp ? xrpText(q.amountXrp) : (n.totalXrp != null ? xrpText(n.totalXrp) : '');
     if (!label) return esc(tip || '—');
+    if (!tip) return esc(label);
     return '<span class="usd" role="button" tabindex="0" aria-expanded="false" data-xrp="' + esc(tip) + '">' + esc(label) + '<span class="sr">, ' + esc(tip) + '</span></span>';
   };
   function msg(sel, kind, text) { var el = $(sel); if (el) el.innerHTML = text ? '<div class="msg ' + kind + '" role="' + (kind === 'err' ? 'alert' : 'status') + '" style="margin-top:10px">' + esc(text) + '</div>' : ''; }
@@ -4336,6 +4337,11 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     signin_statement_invalid: 'That signature could not be verified. Please start again.',
     xaman_not_configured: 'Xaman is not available right now.',
     xaman_unavailable: 'Xaman did not answer. Please try again shortly.',
+    rate_unavailable: 'Live rate is temporarily unavailable. Try again.',
+    quote_signing_unavailable: 'Live rate is temporarily unavailable. Try again.',
+    quote_expired: 'Live rate is temporarily unavailable. Try again.',
+    quote_already_used: 'Live rate is temporarily unavailable. Try again.',
+    quote_required: 'Live rate is temporarily unavailable. Try again.',
     screening_stale: 'Giving is paused while the OFAC, IRS, and SAM screening data is refreshed. Please try again later.',
     screening_unavailable: 'Giving is paused because screening could not be checked. Please try again later.',
     vendor_screening_hit: 'This need’s vendor needs a compliance review before it can be funded.',
@@ -4574,23 +4580,49 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (charityWallet && keys.charity.signerAddress !== charityWallet) return msg('#fundMsg', 'err', ERRORS.charity_wallet_mismatch);
     var policy = readPolicy();
     if (!policy) return msg('#fundMsg', 'err', ERRORS.invalid_policy);
-    msg('#fundMsg', 'warn', 'Making this grant’s release lock on this device…');
-    var kit;
-    try {
-      kit = await window.VeriCharReleaseKit.createVerifiedReleaseKit({
-        need: { id: n.id, vendorAddress: n.vendor.address, destinationTag: n.destinationTag, totalDrops: n.totalDrops },
-        keys: { vendor: keys.vendor, charity: keys.charity },
-        network: needsInfo.network || 'testnet',
-        requirePostQuantum: Boolean(needsInfo.giving.postQuantumRequired)
-      });
-    } catch (e) { return msg('#fundMsg', 'err', 'The release lock could not be made on this device. Please try again.'); }
-    if (charityWallet && (!kit.verifiedKeys || !kit.verifiedKeys.charity || kit.verifiedKeys.charity.address !== charityWallet)) return msg('#fundMsg', 'err', ERRORS.charity_wallet_mismatch);
-    var r = await api('/v1/enterprise/needs/' + encodeURIComponent(n.id) + '/grants', { method: 'POST', body: { condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, policy: policy } });
+    var needsQuote = Boolean(n.amountUsd) || n.totalDrops == null;
+    async function fetchEnterpriseQuote() {
+      var qr = await api('/v1/donor/needs/' + encodeURIComponent(n.id) + '/quote', { method: 'POST', body: {} });
+      if (!qr.ok || !qr.body || !qr.body.quote) return { err: errorText(qr) };
+      return { quote: qr.body.quote };
+    }
+    async function buildAndPostGrant(q) {
+      var drops = q ? String(q.amountDrops) : String(n.totalDrops);
+      msg('#fundMsg', 'warn', 'Making this grant’s release lock on this device…');
+      var kit;
+      try {
+        kit = await window.VeriCharReleaseKit.createVerifiedReleaseKit({
+          need: { id: n.id, vendorAddress: n.vendor.address, destinationTag: n.destinationTag, totalDrops: drops },
+          keys: { vendor: keys.vendor, charity: keys.charity },
+          network: needsInfo.network || 'testnet',
+          requirePostQuantum: Boolean(needsInfo.giving.postQuantumRequired)
+        });
+      } catch (e) { return { err: 'The release lock could not be made on this device. Please try again.' }; }
+      if (charityWallet && (!kit.verifiedKeys || !kit.verifiedKeys.charity || kit.verifiedKeys.charity.address !== charityWallet)) return { err: ERRORS.charity_wallet_mismatch };
+      var body = { condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, policy: policy };
+      if (q) body.quote = q;
+      var r = await api('/v1/enterprise/needs/' + encodeURIComponent(n.id) + '/grants', { method: 'POST', body: body });
+      return { kit: kit, r: r, drops: drops, quote: q };
+    }
+    var activeQuote = null;
+    if (needsQuote) {
+      var qRes = await fetchEnterpriseQuote();
+      if (qRes.err) return msg('#fundMsg', 'err', qRes.err);
+      activeQuote = qRes.quote;
+    }
+    var attempt = await buildAndPostGrant(activeQuote);
+    if (!attempt.err && !attempt.r.ok && attempt.r.body && (attempt.r.body.error === 'quote_expired' || attempt.r.body.error === 'quote_already_used')) {
+      var retryQ = await fetchEnterpriseQuote();
+      if (retryQ.err) return msg('#fundMsg', 'err', retryQ.err);
+      attempt = await buildAndPostGrant(retryQ.quote);
+    }
+    if (attempt.err) return msg('#fundMsg', 'err', attempt.err);
+    var kit = attempt.kit; var r = attempt.r; var drops = attempt.drops; var usedQuote = attempt.quote;
     if (!r.ok) return msg('#fundMsg', 'err', errorText(r));
     var t = r.body.unsignedTx || {};
     if (t.TransactionType !== 'EscrowCreate' || t.Condition !== kit.condition || t.Destination !== n.vendor.address || t.DestinationTag !== n.destinationTag
-      || t.Amount !== String(n.totalDrops) || t.Account !== status.account.address) return msg('#fundMsg', 'err', 'The prepared grant did not match this need. Nothing was signed.');
-    grant = { id: r.body.grant.id, needId: n.id, xaman: r.body.xaman || null, heldUntil: r.body.grant.heldUntil, title: n.quantity + ' × ' + n.item, need: n, cancelAfterDays: r.body.grant.cancelAfterDays };
+      || t.Amount !== String(drops) || t.Account !== status.account.address) return msg('#fundMsg', 'err', 'The prepared grant did not match this need. Nothing was signed.');
+    grant = { id: r.body.grant.id, needId: n.id, xaman: r.body.xaman || null, heldUntil: r.body.grant.heldUntil, title: n.quantity + ' × ' + n.item, need: n, quote: usedQuote, cancelAfterDays: r.body.grant.cancelAfterDays };
     rememberPending({ kind: 'grant', challengeId: grant.id, needId: n.id, title: grant.title, expiresAt: grant.heldUntil, signUrl: grant.xaman && grant.xaman.signUrl, qrUrl: grant.xaman && grant.xaman.qrUrl });
     msg('#fundMsg', '', '');
     renderGrantSign(grant);
@@ -4604,7 +4636,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     $('#fundNeeds').hidden = true;
     var box = $('#fundSign');
     box.hidden = false;
-    box.innerHTML = '<h3 style="margin-top:0">' + esc(g.title) + (n ? ' · ' + amountHtml(n) : '') + '</h3>'
+    box.innerHTML = '<h3 style="margin-top:0">' + esc(g.title) + (n ? ' · ' + amountHtml(n, g.quote) : '') + '</h3>'
       + (n ? '<p class="note">For ' + esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity') + ' · paid only to ' + esc(n.vendor.name) + ' · gift tag <span class="tag">' + esc(n.destinationTag) + '</span>' + (g.cancelAfterDays ? ' · refund window opens ' + esc(g.cancelAfterDays) + ' days after funding' : '') + '</p>' : '')
       + '<p class="note" style="margin-top:8px">Scan with Xaman on your phone, or tap “Open Xaman”. Check the amount, the vendor, and the gift tag, then slide to sign. It is signed from your linked company wallet.</p>'
       + (qr ? '<div style="display:grid;place-items:center;padding:12px;background:#fff;border-radius:14px;width:max-content;margin:8px 0"><img src="' + esc(qr) + '" alt="QR code: scan with Xaman to sign this grant" width="180" height="180"></div>' : '')

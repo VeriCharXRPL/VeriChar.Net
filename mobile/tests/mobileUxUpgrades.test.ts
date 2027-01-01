@@ -243,7 +243,7 @@ test('app lock: UI, notifications and signing returns respect the lock without c
 });
 
 const form = () => ({
-  ...emptyNeedForm(), item: 'Blankets', quantity: '4', amountUsd: '120', unitPriceXrp: '2.5',
+  ...emptyNeedForm(), item: 'Blankets', quantity: '4', amountUsd: '120',
   description: 'Warm blankets for winter.',
 });
 function need(over: Partial<CharityNeed> = {}): CharityNeed {
@@ -251,22 +251,22 @@ function need(over: Partial<CharityNeed> = {}): CharityNeed {
   assert.ok(v.ok);
   const b = v.body;
   return {
-    id: UUID_A, status: 'open', item: b.item, quantity: b.quantity, unitPriceXrp: b.unitPriceXrp, totalXrp: '10',
+    id: UUID_A, status: 'open', item: b.item, quantity: b.quantity, unitPriceXrp: null, totalXrp: null,
     amountUsd: b.amountUsd, currency: 'XRP', vendor: { name: 'Supply Co', address: ADDR },
     description: b.description, listingExpiresAt: b.listingExpiresAt, cancelAfterDays: b.cancelAfterDays, shippingTier: b.shippingTier,
     ...over,
   };
 }
 
-test('charity needs: form builds a full payload accepted by the backend and rejects invalid input', () => {
+test('charity needs: form builds a USD-only payload accepted by the backend and rejects invalid input', () => {
   const backend = require('../../backend/src/charityPortal.js');
   const v = validateNeedForm(form());
   assert.ok(v.ok);
   assert.equal(v.body.amountUsd, '120.00');
-  assert.equal(v.body.unitPriceXrp, '2.5');
+  assert.equal(v.body.unitPriceXrp, undefined);
   assert.equal(v.body.currency, 'XRP');
   assert.doesNotThrow(() => backend.validateNeedInput(v.body));
-  for (const bad of [{ item: '' }, { quantity: '0' }, { quantity: '1.5' }, { amountUsd: '' }, { unitPriceXrp: '' }, { cancelAfterDays: '0' }]) {
+  for (const bad of [{ item: '' }, { quantity: '0' }, { quantity: '1.5' }, { amountUsd: '' }, { cancelAfterDays: '0' }]) {
     assert.equal(validateNeedForm({ ...form(), ...bad }).ok, false, JSON.stringify(bad));
   }
   const n = need();
@@ -277,7 +277,7 @@ test('charity needs: form builds a full payload accepted by the backend and reje
   assert.equal(edited.body.listingExpiresAt, n.listingExpiresAt);
   assert.equal('shippingTier' in edited.body, false);
   assert.doesNotThrow(() => backend.validateNeedInput(edited.body));
-  assert.deepEqual(needPreview(form()), { amountUsd: '120', totalXrp: '10', currency: 'XRP' });
+  assert.deepEqual(needPreview(form()), { amountUsd: '120', totalXrp: null, currency: 'XRP' });
   assert.deepEqual(filterNeeds([n, need({ id: 'd', status: 'draft' }), need({ id: 'w', status: 'withdrawn' })], 'closed').map((x) => x.id), ['w']);
   assert.deepEqual(vendorChoices([n, n]), [{ name: 'Supply Co', address: ADDR }]);
 });
