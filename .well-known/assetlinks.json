@@ -11,5 +11,31 @@
         "1B:2C:98:8D:F0:E6:16:D1:D4:F1:91:FC:09:74:27:BB:E0:C0:03:9C:72:26:72:A8:2D:73:CD:E4:75:EC:B2:FC"
       ]
     }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "net.veripro.app.preview",
+      "sha256_cert_fingerprints": [
+        "9F:E7:27:C4:93:D1:8F:52:1D:28:B2:63:49:48:2E:81:73:2E:F8:C4:79:50:C1:C6:B9:FF:28:A3:E4:44:11:F7"
+      ]
+    }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "net.veripro.app",
+      "sha256_cert_fingerprints": [
+        "9F:E7:27:C4:93:D1:8F:52:1D:28:B2:63:49:48:2E:81:73:2E:F8:C4:79:50:C1:C6:B9:FF:28:A3:E4:44:11:F7"
+      ]
+    }
   }
 ]

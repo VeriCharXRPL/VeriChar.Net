@@ -21,9 +21,28 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
   const storage = new Map<string, string>(Object.entries(initialStorage));
   const appListeners = new Set<(s: string) => void>();
   const linkListeners = new Set<(e: { url: string }) => void>();
-  const control: { xamanOutcome: 'pending' | 'not_linked' | 'rejected' | 'expired' | 'signed'; reqId: string } = {
+  const control: {
+    xamanOutcome: 'pending' | 'not_linked' | 'not_linked_proof' | 'rejected' | 'expired' | 'signed';
+    reqId: string;
+    provenAddress: string;
+    provenToken: string;
+    registerBodies: Any[];
+    verifyEmailBodies: Any[];
+    accountSessionExpired: boolean;
+    accountCalls: string[];
+    accountStage: 'passcode' | 'done';
+    jobs: Any[];
+  } = {
     xamanOutcome: 'pending',
     reqId: '11111111-1111-4111-8111-111111111111',
+    provenAddress: 'rProvenProWallet11111111111111111',
+    provenToken: 'vpwp_test_server_proven_token_1234567890',
+    registerBodies: [],
+    verifyEmailBodies: [],
+    accountSessionExpired: false,
+    accountCalls: [],
+    accountStage: 'passcode',
+    jobs: [],
   };
   const slot = (init: () => Any) => {
     const s = current, k = s.index++;
@@ -77,12 +96,23 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
   const jsx = (type: Any, props: Any) => ({ type, props: props || {} });
   const json = (status: number, body: unknown) => ({ status, ok: status >= 200 && status < 300, text: async () => JSON.stringify(body) });
 
-  const fetchImpl = async (url: string) => {
+  const fetchImpl = async (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
     const u = new URL(url);
+    const method = (init?.method || 'GET').toUpperCase();
+    const body = init?.body ? JSON.parse(init.body) : null;
     if (u.pathname === '/healthz') return json(200, { status: 'ok' });
     if (u.pathname === '/v1/mainnet/readiness') return json(200, { active_network: 'testnet', network: 'testnet' });
     if (u.pathname === '/v1/veripro/status') return json(200, { network: 'testnet', gate: { allowed: true, reason: 'ok' }, tradeCategories: [], memberRoles: [], shippingTiers: {} });
-    if (u.pathname === '/v1/veripro/jobs') return json(200, { network: 'testnet', jobs: [] });
+    if (u.pathname === '/v1/veripro/jobs') {
+      if (control.jobs.length) return json(200, { network: 'testnet', jobs: control.jobs });
+      return json(200, { network: 'testnet', jobs: [] });
+    }
+    if (u.pathname === '/v1/veripro/jobs/77777777-7777-4777-8777-777777777777') {
+      return json(200, { network: 'testnet', job: { id: '77777777-7777-4777-8777-777777777777', posterMemberId: '88888888-8888-4888-8888-888888888888', jobTitle: 'Panel fix', tradeCategory: 'electrical', status: 'funded', acceptedProId: '22222222-2222-4222-8222-222222222222' } });
+    }
+    if (u.pathname === '/v1/veripro/jobs/77777777-7777-4777-8777-777777777777/escrow') {
+      return json(200, { network: 'testnet', escrow: { id: '99999999-9999-4999-8999-999999999999', status: 'funded', amountXrp: '50' } });
+    }
     if (u.pathname === '/v1/veripro/auth/xaman/start') {
       return json(201, {
         network: 'testnet',
@@ -92,7 +122,88 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
         expiresAt: new Date(Date.now() + 300_000).toISOString(),
       });
     }
+    if (u.pathname === '/v1/veripro/members' && method === 'POST') {
+      control.registerBodies.push(body);
+      return json(201, {
+        network: 'testnet',
+        member: {
+          id: '44444444-4444-4444-8444-444444444444',
+          memberRole: body.memberRole,
+          organizationName: body.organizationName,
+          tradeCategory: body.tradeCategory,
+          jurisdiction: body.jurisdiction,
+          xrplAddress: body.walletProofToken ? control.provenAddress : body.xrplAddress,
+          status: 'pending',
+          contactEmail: { address: body.contactEmail, verified: false },
+        },
+        emailVerification: { delivery: 'sent', expiresAt: new Date(Date.now() + 900_000).toISOString() },
+      });
+    }
+    if (u.pathname === '/v1/veripro/members/44444444-4444-4444-8444-444444444444/verify-email' && method === 'POST') {
+      control.verifyEmailBodies.push(body);
+      return json(200, {
+        network: 'testnet',
+        member: {
+          id: '44444444-4444-4444-8444-444444444444',
+          memberRole: 'professional',
+          organizationName: 'Breezy Pro',
+          tradeCategory: 'electrical',
+          jurisdiction: 'IL',
+          xrplAddress: control.provenAddress,
+          status: 'pending',
+          contactEmail: { address: 'pro@example.com', verified: true },
+        },
+      });
+    }
+    if (u.pathname === '/v1/veripro/members/22222222-2222-4222-8222-222222222222' && method === 'GET') {
+      return json(200, { network: 'testnet', member: { id: '22222222-2222-4222-8222-222222222222', memberRole: 'pro', status: 'verified', organizationName: 'Apex Electric', tradeCategory: 'electrical', xrplAddress: 'rTestPro1111111111111111111111111' } });
+    }
+    if (u.pathname === '/v1/veripro/earnings') return json(200, { network: 'testnet', scope: 'member', taxYear: 2026, orders: [], totals: { count: 0, amountUsdCents: 0, amountXrp: '0' }, nextCursor: null, hasMore: false });
+    if (u.pathname === '/v1/veripro/payout-range') return json(200, { network: 'testnet', payoutMinUsd: null, payoutMaxUsd: null });
+    if (u.pathname === '/v1/account/session') {
+      control.accountCalls.push('getSession');
+      if (control.accountSessionExpired) return json(401, { error: 'session_expired_or_invalid' });
+      return json(200, {
+        network: 'testnet',
+        account: { id: '55555555-5555-4555-8555-555555555555', role: 'vendor', contact: 'pro@example.com' },
+        session: { passcodeOk: control.accountStage === 'done', secondFactorOk: control.accountStage === 'done' },
+        passcode: { set: control.accountStage === 'done' },
+        secondFactor: { enabled: control.accountStage === 'done' },
+        wallet: { linked: true, address: 'rTestPro1111111111111111111111111' },
+      });
+    }
+    if (u.pathname === '/v1/account/contact/start' && method === 'POST') {
+      control.accountCalls.push('signinStart');
+      return json(201, { network: 'testnet', challengeId: '66666666-6666-4666-8666-666666666666', expiresAt: new Date(Date.now() + 300_000).toISOString() });
+    }
+    if (u.pathname === '/v1/account/contact/finish' && method === 'POST') {
+      control.accountCalls.push('signinVerify');
+      control.accountSessionExpired = false;
+      control.accountStage = 'done';
+      return json(200, {
+        network: 'testnet',
+        token: 'vcas_' + 'c'.repeat(64),
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        session: { token: 'vcas_' + 'c'.repeat(64), expiresAt: new Date(Date.now() + 3_600_000).toISOString() },
+        account: { id: '55555555-5555-4555-8555-555555555555', role: 'vendor' },
+      });
+    }
+    if ((u.pathname === '/v1/account/passcode/set' || u.pathname === '/v1/account/passcode' || u.pathname === '/v1/account/passcode/setup' || u.pathname === '/v1/account/passcode/verify') && method === 'POST') {
+      control.accountCalls.push('passcodeSet');
+      if (control.accountSessionExpired) return json(401, { error: 'session_expired_or_invalid' });
+      return json(200, { network: 'testnet', ok: true });
+    }
     if (u.pathname.startsWith('/v1/veripro/auth/xaman/')) {
+      if (control.xamanOutcome === 'not_linked_proof') {
+        return json(403, {
+          error: 'wallet_not_linked',
+          registration: {
+            xrplAddress: control.provenAddress,
+            walletProofToken: control.provenToken,
+            expiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+          },
+        });
+      }
       if (control.xamanOutcome === 'not_linked') return json(403, { error: 'wallet_not_linked' });
       if (control.xamanOutcome === 'rejected') return json(401, { error: 'xaman_rejected' });
       if (control.xamanOutcome === 'expired') return json(410, { error: 'xaman_expired' });
@@ -144,10 +255,10 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
     },
     'expo-crypto': { CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, digest: async (_: string, b: Uint8Array) => webcrypto.subtle.digest('SHA-256', b) },
     'expo-screen-capture': { preventScreenCaptureAsync: async () => undefined, allowScreenCaptureAsync: async () => undefined, enableAppSwitcherProtectionAsync: async () => undefined, disableAppSwitcherProtectionAsync: async () => undefined },
-    'expo-image-picker': { requestCameraPermissionsAsync: async () => ({ granted: false }), launchCameraAsync: async () => ({ canceled: true }) },
-    'expo-document-picker': { getDocumentAsync: async () => ({ canceled: true }) },
-    'expo-file-system': { File: class { uri: string; constructor(u: string) { this.uri = u; } async bytes() { return new Uint8Array(); } delete() {} } },
-    'expo-location': { Accuracy: { High: 4 }, requestForegroundPermissionsAsync: async () => ({ granted: false }), getCurrentPositionAsync: async () => { throw new Error('denied'); } },
+    'expo-image-picker': { requestCameraPermissionsAsync: async () => ({ granted: true }), launchCameraAsync: async () => ({ canceled: false, assets: [{ uri: 'file:///tmp/p.jpg', width: 100, height: 100 }] }) },
+    'expo-document-picker': { getDocumentAsync: async () => ({ canceled: false, assets: [{ uri: 'file:///tmp/inv.pdf' }] }) },
+    'expo-file-system': { File: class { uri: string; constructor(u: string) { this.uri = u; } async bytes() { return new Uint8Array([1, 2, 3, 4]); } delete() {} } },
+    'expo-location': { Accuracy: { High: 4 }, requestForegroundPermissionsAsync: async () => ({ granted: true }), getCurrentPositionAsync: async () => ({ coords: { latitude: 41.88, longitude: -87.63, accuracy: 12 }, timestamp: Date.now() }) },
     'expo-print': { printAsync: async () => undefined },
     'expo-constants': { default: { expoConfig: { extra: {} } } },
     'react-native-passkeys': { isSupported: () => false },
@@ -178,7 +289,7 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
       cache.set(file, m); return m.exports;
     }
     if (file.endsWith('src/crypto/vault.ts')) {
-      const m = { exports: { MIN_PASSCODE_LENGTH: 8, lockVault() {}, isVaultOpen: () => false, openVaultWithPasscode: async () => true, setOpen() {}, wipe() {} } };
+      const m = { exports: { MIN_PASSCODE_LENGTH: 8, lockVault() {}, isVaultOpen: () => false, openVaultWithPasscode: async () => true, setOpen() {}, wipe() {}, newPasscodeVerifier: async () => ({ authVerifier: 'a'.repeat(64), kdf: { algorithm: 'argon2id', salt: 'b'.repeat(32), m: 65536, t: 3, p: 1 } }), deriveAuthVerifier: async () => 'a'.repeat(64) } };
       cache.set(file, m); return m.exports;
     }
     if (file.endsWith('.png')) { const m = { exports: 'img.png' }; cache.set(file, m); return m.exports; }
@@ -254,7 +365,7 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
     for (const t of timers) { clearTimeout(t); clearInterval(t); }
     for (const inst of instances.values()) for (const s of inst.slots) if (s?.cleanup) s.cleanup();
   }
-  return { flush, findAll, textOf, control, appListeners, linkListeners, cleanup };
+  return { flush, findAll, textOf, control, storage, appListeners, linkListeners, cleanup };
 }
 
 test('VeriPro Xaman return with wallet_not_linked does not trigger SignerProvider sheet and shows VeriPro message above Register', async () => {
@@ -290,8 +401,9 @@ test('VeriPro Xaman return with wallet_not_linked does not trigger SignerProvide
     assert.ok(!fullText.includes('not linked to this charity'), 'Must not show Companion charity copy');
 
     // 3. The message appears ABOVE Register (immediately below Sign in with Xaman)
-    const msgIdx = fullText.indexOf(expected);
-    const regIdx = fullText.indexOf('Register I am a');
+    const normText = fullText.replace(/\s+/g, ' ');
+    const msgIdx = normText.indexOf(expected);
+    const regIdx = normText.indexOf('Register I am a');
     assert.ok(msgIdx > -1 && regIdx > -1 && msgIdx < regIdx, 'Sign-in message must appear above the Register section');
   } finally {
     m.cleanup();
@@ -353,6 +465,177 @@ test('VeriPro Open jobs renders trade filters in a single horizontal ScrollView 
     const style = Array.isArray(testnetNodes[0].props?.style) ? Object.assign({}, ...testnetNodes[0].props.style) : (testnetNodes[0].props?.style || {});
     assert.equal(style.flexShrink, 0, 'Testnet only text must have flexShrink: 0');
     assert.ok(typeof style.fontSize === 'number' && style.fontSize <= 13, 'Testnet only fontSize should be <= 13 so it fits cleanly on narrow Android screens');
+  } finally {
+    m.cleanup();
+  }
+});
+
+test('VeriPro Xaman wallet_not_linked with server proof flows straight into prefilled Register without an error banner', async () => {
+  const m = mountVeriPro();
+  try {
+    let tree = await m.flush(10);
+    const signInTab = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Sign in')[0];
+    signInTab.props.onPress();
+    tree = await m.flush(6);
+
+    const startBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Sign in with Xaman')[0];
+    startBtn.props.onPress();
+    tree = await m.flush(6);
+
+    // Xaman returns 403 wallet_not_linked with server-proven registration payload
+    m.control.xamanOutcome = 'not_linked_proof';
+    for (const fn of m.linkListeners) fn({ url: 'veripro://xaman/return?k=portal&r=' + m.control.reqId });
+    for (const fn of m.appListeners) fn('active');
+    tree = await m.flush(12);
+
+    // No modal open, no error banner, Register is moved to top with prefilled read-only Xaman address
+    const visibleModals = m.findAll(tree, (n) => n.type === 'Modal' && n.props?.visible === true);
+    assert.equal(visibleModals.length, 0);
+    const fullText = m.textOf(tree);
+    assert.ok(!fullText.includes('not registered with VeriPro yet'), 'Should flow straight into Register without an error message');
+    assert.ok(fullText.indexOf('Register') < fullText.indexOf('Sign in with Xaman'), 'Register section should move to the top');
+
+    const addressInput = m.findAll(tree, (n) => n.type === 'TextInput' && n.props?.accessibilityLabel === 'Your Xaman address')[0];
+    assert.ok(addressInput, 'Your Xaman address field should exist');
+    assert.equal(addressInput.props.value, m.control.provenAddress, 'Address should be prefilled with server-proven wallet');
+    assert.equal(addressInput.props.editable, false, 'Proven address should be read-only');
+
+    // Fill remaining registration fields and submit
+    const setField = (label: string, val: string) => {
+      const inp = m.findAll(tree, (n) => n.type === 'TextInput' && n.props?.accessibilityLabel === label)[0];
+      assert.ok(inp, 'Field should exist: ' + label);
+      inp.props.onChangeText(val);
+    };
+    setField('Name', 'Breezy Pro');
+    setField('State or area', 'Cook County, IL');
+    setField('Public record number', 'IL-EL-1234');
+    setField('Email', 'pro@example.com');
+    tree = await m.flush(4);
+
+    const regBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Register')[0];
+    regBtn.props.onPress();
+    tree = await m.flush(8);
+
+    // Server received walletProofToken (not a client-supplied xrplAddress)
+    assert.equal(m.control.registerBodies.length, 1);
+    assert.equal(m.control.registerBodies[0].walletProofToken, m.control.provenToken);
+    assert.equal(m.control.registerBodies[0].xrplAddress, undefined, 'Should rely on server-proven walletProofToken, not client xrplAddress');
+    assert.ok(m.textOf(tree).includes('Registration received. Confirm your email, then wait for review.'));
+
+    // Confirm email shows pending reviewer state
+    const codeInput = m.findAll(tree, (n) => n.type === 'TextInput' && n.props?.accessibilityLabel === 'Email code')[0];
+    assert.ok(codeInput, 'Email code field should appear');
+    codeInput.props.onChangeText('a'.repeat(48));
+    tree = await m.flush(4);
+    const confirmBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Confirm email')[0];
+    confirmBtn.props.onPress();
+    tree = await m.flush(8);
+    assert.equal(m.control.verifyEmailBodies.length, 1);
+    assert.ok(m.textOf(tree).includes('Email confirmed. A reviewer checks your public record before you can sign in.'));
+  } finally {
+    m.cleanup();
+  }
+});
+
+test('VeriPro embedded AccountSignIn setup recovers cleanly from 401 session expiry without looping', async () => {
+  const m = mountVeriPro({
+    'vc.portalSession': JSON.stringify({
+      token: 'vcs_' + 'b'.repeat(64),
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      address: 'rTestPro1111111111111111111111111',
+      memberId: '22222222-2222-4222-8222-222222222222',
+      memberRole: 'pro',
+      organizationName: 'Apex Electric',
+    }),
+    'vc.session': JSON.stringify({
+      token: 'vcas_' + 'd'.repeat(64),
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    }),
+  });
+  m.control.jobs = [{
+    id: '77777777-7777-4777-8777-777777777777',
+    needId: '77777777-7777-4777-8777-777777777777',
+    posterMemberId: '88888888-8888-4888-8888-888888888888',
+    jobTitle: 'Panel fix',
+    tradeCategory: 'electrical',
+    status: 'funded',
+    acceptedProId: '22222222-2222-4222-8222-222222222222',
+  }];
+  try {
+    let tree = await m.flush(10);
+    // Open Proof tab
+    const proofTab = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Proof')[0];
+    assert.ok(proofTab, 'Proof tab should exist');
+    proofTab.props.onPress();
+    tree = await m.flush(10);
+
+    // Select the funded job so ProofTab loads its escrow
+    const jobBtn = m.findAll(tree, (n) => n.type === 'Pressable' && m.textOf(n).includes('Panel fix'))[0];
+    assert.ok(jobBtn, 'Funded job card should exist');
+    jobBtn.props.onPress();
+    tree = await m.flush(8);
+
+    // Tick consent, take photo, add invoice, tap Send proof -> opens embedded AccountSignIn gate
+    const agreeCheck = m.findAll(tree, (n) => n.type === 'Pressable' && typeof n.props?.accessibilityLabel === 'string' && n.props.accessibilityLabel.includes('agree'))[0];
+    assert.ok(agreeCheck, 'Consent checkbox should exist');
+    agreeCheck.props.onPress();
+    tree = await m.flush(4);
+
+    const photoBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Take drop-off photo')[0];
+    assert.ok(photoBtn, 'Take drop-off photo button should exist');
+    photoBtn.props.onPress();
+    tree = await m.flush(6);
+
+    const invBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Add invoice')[0];
+    assert.ok(invBtn, 'Add invoice button should exist');
+    invBtn.props.onPress();
+    tree = await m.flush(6);
+
+    const sendBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Send proof')[0];
+    assert.ok(sendBtn, 'Send proof button should exist');
+    sendBtn.props.onPress();
+    tree = await m.flush(10);
+
+    // Embedded AccountSignIn should now be on the passcode setup stage
+    const passInput = m.findAll(tree, (n) => n.type === 'TextInput' && typeof n.props?.accessibilityLabel === 'string' && n.props.accessibilityLabel.startsWith('New passcode'))[0];
+    assert.ok(passInput, 'Embedded AccountSignIn should advance to passcode setup; text: ' + m.textOf(tree).slice(0, 500));
+
+    // Expire the account session while user is in setup, then submit passcode
+    m.control.accountSessionExpired = true;
+    const passInputs = m.findAll(tree, (n) => n.type === 'TextInput' && typeof n.props?.accessibilityLabel === 'string' && (n.props.accessibilityLabel.startsWith('New passcode') || n.props.accessibilityLabel === 'Type it again'));
+    assert.equal(passInputs.length, 2, 'Both new passcode fields should exist');
+    for (const inp of passInputs) inp.props.onChangeText('VeriCharPass9284!');
+    tree = await m.flush(4);
+    const savePassBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Save passcode')[0];
+    assert.ok(savePassBtn, 'Save passcode button should exist');
+    savePassBtn.props.onPress();
+    tree = await m.flush(10);
+
+    // Account session must be cleared and embedded AccountSignIn must return to sign-in contact stage with no loop
+    assert.equal(m.storage.get('vc.session'), undefined, 'Expired account session must be cleared from storage');
+    const sendCodeBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Send me a code')[0];
+    assert.ok(sendCodeBtn, 'Embedded AccountSignIn should return to sign-in contact stage; text: ' + m.textOf(tree).slice(0, 500));
+
+    // Signing in again works cleanly and closes the embedded gate (onReady)
+    const contactInput = m.findAll(tree, (n) => n.type === 'TextInput' && typeof n.props?.accessibilityLabel === 'string' && (n.props.accessibilityLabel.toLowerCase().includes('email') || n.props.accessibilityLabel.toLowerCase().includes('mobile')))[0];
+    assert.ok(contactInput, 'Contact input should exist');
+    contactInput.props.onChangeText('pro@example.com');
+    tree = await m.flush(4);
+    const sendCodeBtnEnabled = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Send me a code')[0];
+    assert.ok(sendCodeBtnEnabled && typeof sendCodeBtnEnabled.props.onPress === 'function', 'Send me a code button should be enabled');
+    sendCodeBtnEnabled.props.onPress();
+    tree = await m.flush(6);
+
+    const codeInput = m.findAll(tree, (n) => n.type === 'TextInput' && typeof n.props?.accessibilityLabel === 'string' && n.props.accessibilityLabel.toLowerCase().includes('code'))[0];
+    assert.ok(codeInput, 'Code input should exist');
+    codeInput.props.onChangeText('123456');
+    tree = await m.flush(4);
+    const verifyBtn = m.findAll(tree, (n) => n.type === 'Pressable' && (n.props?.accessibilityLabel === 'Sign in' || n.props?.accessibilityLabel === 'Continue' || n.props?.accessibilityLabel === 'Verify'))[0];
+    assert.ok(verifyBtn, 'Verify sign-in button should exist');
+    verifyBtn.props.onPress();
+    tree = await m.flush(10);
+
+    assert.ok(m.textOf(tree).includes('Signed in. Tap Send proof again.'), 'Fresh sign-in should close embedded gate cleanly; got: ' + m.textOf(tree).slice(0, 500));
   } finally {
     m.cleanup();
   }

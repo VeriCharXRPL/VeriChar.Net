@@ -108,6 +108,7 @@ export interface OnboardingForm {
   tradeCategory: string;
   jurisdiction: string;
   xrplAddress: string;
+  walletProofToken?: string;
   recordSource: string;
   recordId: string;
   sourceUrl: string;
@@ -119,7 +120,8 @@ export interface RegisterBody {
   organizationName: string;
   tradeCategory: string;
   jurisdiction: string;
-  xrplAddress: string;
+  xrplAddress?: string;
+  walletProofToken?: string;
   publicRecord: { source: string; recordId: string; sourceUrl?: string };
   contactEmail: string;
 }
@@ -131,8 +133,9 @@ export function buildRegisterBody(f: OnboardingForm): { ok: true; body: Register
     const p = textProblem(v, label, max);
     if (p) return { ok: false, problem: p };
   }
+  const walletProofToken = f.walletProofToken?.trim() || undefined;
   const address = f.xrplAddress.trim();
-  if (!ADDRESS_RE.test(address)) return { ok: false, problem: 'Enter your Xaman address. It starts with r.' };
+  if (!walletProofToken && !ADDRESS_RE.test(address)) return { ok: false, problem: 'Enter your Xaman address. It starts with r.' };
   if (!(PUBLIC_RECORD_SOURCES as readonly string[]).includes(f.recordSource)) return { ok: false, problem: 'Choose the public record that lists you.' };
   const email = f.contactEmail.trim().toLowerCase();
   if (!EMAIL_RE.test(email) || email.length > 200) return { ok: false, problem: 'Enter a full email address.' };
@@ -148,7 +151,7 @@ export function buildRegisterBody(f: OnboardingForm): { ok: true; body: Register
       organizationName: f.organizationName.trim(),
       tradeCategory: f.tradeCategory,
       jurisdiction: f.jurisdiction.trim(),
-      xrplAddress: address,
+      ...(walletProofToken ? { walletProofToken } : { xrplAddress: address }),
       publicRecord: { source: f.recordSource, recordId: f.recordId.trim(), ...(url ? { sourceUrl: url } : {}) },
       contactEmail: email,
     },

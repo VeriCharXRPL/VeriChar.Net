@@ -612,7 +612,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
   );
 }
 
-function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest = 0 }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void; signInRequest?: number }) {
+function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest = 0 }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string | null) => void; signInRequest?: number }) {
   usePrivateScreen('veripro-proof');
   const [jobs, setJobs] = useState<VeriProJob[]>([]);
   const [memberStatusMessage, setMemberStatusMessage] = useState('');
@@ -875,7 +875,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
       {gate === 'signin' ? (
         <View style={st.card}>
           <Body>Sending a proof needs your VeriChar sign-in with a passcode and 2-step check. Your photo stays on this phone only as its fingerprint.</Body>
-          <AccountSignIn api={accountApi} role="vendor" onAccount={onAccount} onReady={() => { setGate('none'); setMsg({ kind: 'ok', text: 'Signed in. Tap Send proof again.' }); }} />
+          <AccountSignIn api={accountApi} role="vendor" onAccount={onAccount} onReady={() => { setGate('none'); setMsg({ kind: 'ok', text: 'Signed in. Tap Send proof again.' }); }} onSessionExpired={() => { void sessions.clearAccount().catch(() => undefined); onAccount(null); }} />
           <Button label="Not now" kind="ghost" onPress={() => setGate('none')} />
         </View>
       ) : null}
@@ -902,6 +902,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
   const [trade, setTrade] = useState<string>('electrical');
   const [area, setArea] = useState('');
   const [address, setAddress] = useState('');
+  const [provenWallet, setProvenWallet] = useState<{ address: string; walletProofToken: string; expiresAt: string } | null>(null);
   const [source, setSource] = useState<string>('state_contractor_license');
   const [recordId, setRecordId] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
@@ -985,9 +986,22 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
       return;
     }
     if (o.state === 'done') {
-      const r = o.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
+      const r = o.result as {
+        session?: { token: string; expiresAt: string; address: string };
+        member?: VeriProMember;
+        needsRegistration?: boolean;
+        registration?: { xrplAddress: string; walletProofToken: string; expiresAt: string };
+      };
       setSheet(null); setSheetStatus(null);
+      if (r?.needsRegistration && r.registration?.xrplAddress && r.registration?.walletProofToken) {
+        setProvenWallet({ address: r.registration.xrplAddress, walletProofToken: r.registration.walletProofToken, expiresAt: r.registration.expiresAt });
+        setAddress(r.registration.xrplAddress);
+        setMsg(null);
+        setRegMsg(null);
+        return;
+      }
       if (!r?.session || !r?.member) { setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' }); return; }
+      setProvenWallet(null);
       await onSession({ token: r.session.token, expiresAt: r.session.expiresAt, address: r.session.address, memberId: r.member.id, memberRole: r.member.memberRole, organizationName: r.member.organizationName });
       setProfile(r.member);
       setMsg({ kind: 'ok', text: 'Signed in.' });
@@ -1049,8 +1063,14 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
         if (!reset) await xamanSession.acknowledgeDelivered(event.request.requestId);
         return;
       }
-      const r = event.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
-      if (!r?.session || !r?.member) {
+      const r = event.result as {
+        session?: { token: string; expiresAt: string; address: string };
+        member?: VeriProMember;
+        needsRegistration?: boolean;
+        registration?: { xrplAddress: string; walletProofToken: string; expiresAt: string };
+      };
+      const hasRegistration = Boolean(r?.needsRegistration && r.registration?.xrplAddress && r.registration?.walletProofToken);
+      if (!hasRegistration && (!r?.session || !r?.member)) {
         // The server issues a VeriPro session only once. After a relaunch without a session, return to sign-in.
         setSheet(null); setSheetStatus(null);
         setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' });
@@ -1072,7 +1092,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
   }, [xamanSession]);
 
   const register = async () => {
-    const built = buildRegisterBody({ memberRole: role, organizationName: org, tradeCategory: trade, jurisdiction: area, xrplAddress: address, recordSource: source, recordId, sourceUrl, contactEmail: email });
+    const built = buildRegisterBody({ memberRole: role, organizationName: org, tradeCategory: trade, jurisdiction: area, xrplAddress: address, walletProofToken: provenWallet?.walletProofToken, recordSource: source, recordId, sourceUrl, contactEmail: email });
     if (!built.ok) return setRegMsg({ kind: 'err', text: built.problem });
     setBusy(true); setRegMsg(null);
     try {
@@ -1080,7 +1100,12 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
       setMemberId(r.member.id);
       setShownCode(r.emailVerification.testChallengeToken ?? null);
       setRegMsg({ kind: 'ok', text: 'Registration received. Confirm your email, then wait for review. You can sign in with Xaman after you are verified.' });
-    } catch (e) { setRegMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+    } catch (e) {
+      if (e instanceof ApiError && (e.code === 'xaman_expired' || e.code === 'wallet_proof_failed')) {
+        setProvenWallet(null);
+      }
+      setRegMsg({ kind: 'err', text: sayPro(e) });
+    } finally { setBusy(false); }
   };
 
   const confirmEmail = async () => {
@@ -1151,13 +1176,47 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
     );
   }
 
-  return (
-    <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
-      {active !== false ? <PrivateScreen name="veripro-signin" /> : null}
+  const registerSection = (
+    <>
+      <Title>Register</Title>
+      {provenWallet ? <Body muted>New members register with a public record and an email first.</Body> : null}
+      <Text style={st.label}>I am a</Text>
+      <Chips options={MEMBER_ROLES} value={role} onChange={(v) => setRole(v as MemberRole)} labelOf={(v) => ROLE_LABEL[v as MemberRole] ?? v} />
+      <Field label="Name" value={org} onChangeText={setOrg} />
+      <Text style={st.label}>Trade</Text>
+      <Chips options={TRADE_CATEGORIES} value={trade} onChange={setTrade} labelOf={(v) => TRADE_LABEL[v] ?? v} />
+      <Field label="State or area" value={area} onChangeText={setArea} />
+      <Field label="Your Xaman address" value={provenWallet ? provenWallet.address : address} onChangeText={provenWallet ? undefined : setAddress} editable={!provenWallet} autoCapitalize="none" autoCorrect={false} placeholder="Starts with r" />
+      <Text style={st.label}>Public record</Text>
+      <Chips options={PUBLIC_RECORD_SOURCES} value={source} onChange={setSource} labelOf={(v) => RECORD_LABEL[v] ?? v} />
+      <Field label="Public record number" value={recordId} onChangeText={setRecordId} />
+      <Field label="Public record link (https, optional)" value={sourceUrl} onChangeText={setSourceUrl} autoCapitalize="none" />
+      <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
+      <Button label="Register" onPress={() => { void register(); }} busy={busy} />
+      {memberId ? (
+        <>
+          {shownCode ? <Body muted>{'Email code for this Testnet pilot: ' + shownCode}</Body> : <Body muted>Enter the code sent to your email.</Body>}
+          <Field label="Email code" value={emailCode} onChangeText={setEmailCode} autoCapitalize="none" />
+          <Button label="Confirm email" kind="ghost" onPress={() => { void confirmEmail(); }} />
+        </>
+      ) : null}
+      {regMsg ? <Note kind={regMsg.kind}>{regMsg.text}</Note> : null}
+    </>
+  );
+
+  const signInSection = (
+    <>
       <Title>Sign in with Xaman</Title>
       <Body muted>Verified members sign in with Xaman. New members register with a public record and an email first.</Body>
       <Button label="Sign in with Xaman" onPress={() => { void signIn(); }} busy={busy} />
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+    </>
+  );
+
+  return (
+    <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      {active !== false ? <PrivateScreen name="veripro-signin" /> : null}
+      {provenWallet ? registerSection : signInSection}
       <XamanSheet
         visible={!!sheet}
         purpose="Approve the sign-in in Xaman, then come back here."
@@ -1191,28 +1250,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
       />
 
       <View style={st.divider} />
-      <Title>Register</Title>
-      <Text style={st.label}>I am a</Text>
-      <Chips options={MEMBER_ROLES} value={role} onChange={(v) => setRole(v as MemberRole)} labelOf={(v) => ROLE_LABEL[v as MemberRole] ?? v} />
-      <Field label="Name" value={org} onChangeText={setOrg} />
-      <Text style={st.label}>Trade</Text>
-      <Chips options={TRADE_CATEGORIES} value={trade} onChange={setTrade} labelOf={(v) => TRADE_LABEL[v] ?? v} />
-      <Field label="State or area" value={area} onChangeText={setArea} />
-      <Field label="Your Xaman address" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} placeholder="Starts with r" />
-      <Text style={st.label}>Public record</Text>
-      <Chips options={PUBLIC_RECORD_SOURCES} value={source} onChange={setSource} labelOf={(v) => RECORD_LABEL[v] ?? v} />
-      <Field label="Public record number" value={recordId} onChangeText={setRecordId} />
-      <Field label="Public record link (https, optional)" value={sourceUrl} onChangeText={setSourceUrl} autoCapitalize="none" />
-      <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
-      <Button label="Register" onPress={() => { void register(); }} busy={busy} />
-      {memberId ? (
-        <>
-          {shownCode ? <Body muted>{'Email code for this Testnet pilot: ' + shownCode}</Body> : <Body muted>Enter the code sent to your email.</Body>}
-          <Field label="Email code" value={emailCode} onChangeText={setEmailCode} autoCapitalize="none" />
-          <Button label="Confirm email" kind="ghost" onPress={() => { void confirmEmail(); }} />
-        </>
-      ) : null}
-      {regMsg ? <Note kind={regMsg.kind}>{regMsg.text}</Note> : null}
+      {provenWallet ? signInSection : registerSection}
     </ScrollView>
   );
 }

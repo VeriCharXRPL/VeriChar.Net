@@ -176,9 +176,27 @@ export function createVeriProClient(opts: ClientOptions) {
     status: async () => (await call<{ network: string; gate: { allowed: boolean; reason: string }; tradeCategories: string[]; memberRoles: string[]; shippingTiers: unknown }>('GET', '/v1/veripro/status')).json,
     xamanStart: async () => (await call<XamanStart>('POST', '/v1/veripro/auth/xaman/start', { client: 'veripro-mobile' })).json,
     xamanPoll: async (requestId: string, requestSecret: string) => {
-      const r = await call<{ status?: string; session?: VeriProSession; member?: VeriProMember }>('POST', '/v1/veripro/auth/xaman/' + requestId, { requestSecret });
-      if (r.status === 202 || r.json?.status === 'pending') return { pending: true as const };
-      return { pending: false as const, session: r.json.session, member: r.json.member };
+      try {
+        const r = await call<{ status?: string; session?: VeriProSession; member?: VeriProMember }>('POST', '/v1/veripro/auth/xaman/' + requestId, { requestSecret });
+        if (r.status === 202 || r.json?.status === 'pending') return { pending: true as const };
+        return { pending: false as const, session: r.json.session, member: r.json.member };
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 403 && e.code === 'wallet_not_linked') {
+          const body = e.body as { registration?: { xrplAddress?: string; walletProofToken?: string; expiresAt?: string } } | null;
+          if (body?.registration?.xrplAddress && body?.registration?.walletProofToken) {
+            return {
+              pending: false as const,
+              needsRegistration: true as const,
+              registration: {
+                xrplAddress: body.registration.xrplAddress,
+                walletProofToken: body.registration.walletProofToken,
+                expiresAt: body.registration.expiresAt ?? '',
+              },
+            };
+          }
+        }
+        throw e;
+      }
     },
     logout: async () => (await call<{ signedOut: true }>('POST', '/v1/veripro/auth/logout', {}, undefined, true)).json,
     register: async (body: RegisterBody) => (await call<{ member: VeriProMember; emailVerification: { delivery: string; expiresAt: string; testChallengeToken?: string } }>('POST', '/v1/veripro/members', body)).json,
