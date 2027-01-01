@@ -579,6 +579,7 @@ function createApiServer({
     charityPortalStore.bindFundingStores({
       donorStore: typeof donorStore.hasGiftRequestsForNeed === 'function' ? donorStore : null,
       deliveryStore: typeof deliveryStore.hasEscrowsForNeed === 'function' ? deliveryStore : null,
+      careStore: careStore && typeof careStore.hasCareVouchersForNeed === 'function' ? careStore : null,
       veriproStore,
     });
     if (typeof veriproStore.bindClaimLimit === 'function') {

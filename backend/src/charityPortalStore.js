@@ -177,10 +177,11 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     return Boolean(vp && typeof vp.memoryMemberExists === 'function' && !vp.memoryMemberExists(id));
   }
   const clone = (r) => ({ ...r });
-  function memoryFunding(id) {
+  function memoryFunding(id, includeCare = false) {
     return Boolean(
       (fundingSources.donorStore && fundingSources.donorStore.hasGiftRequestsForNeed(id))
       || (fundingSources.deliveryStore && fundingSources.deliveryStore.hasEscrowsForNeed(id))
+      || (includeCare && fundingSources.careStore && fundingSources.careStore.hasCareVouchersForNeed(id))
     );
   }
 
@@ -291,7 +292,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         const claimed = String(n.claimedByMemberId || '') === String(id)
           || (job && job.acceptedProId === id)
           || (!n.claimedByMemberId && matches(n.vendorAddress) && !(job && job.posterMemberId === id));
-        if (claimed && !memoryFunding(n.id)) {
+        if (claimed && !memoryFunding(n.id, true)) {
           releaseMemoryClaim(n.id, { deletedMember: true }, 'Deleted', now());
           released.push(n.id);
         }
@@ -308,7 +309,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
           n.updatedAt = at;
         }
         if (job && job.posterMemberId === id
-            && ['open', 'accepted', 'cancelled'].includes(job.jobStatus) && !memoryFunding(n.id)) {
+            && ['open', 'accepted', 'cancelled'].includes(job.jobStatus) && !memoryFunding(n.id, true)) {
           Object.assign(n, {
             status: 'withdrawn', withdrawnAt: n.withdrawnAt || at,
             item: 'Deleted', description: 'Deleted', postalCode: null,
@@ -324,7 +325,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         }
       }
       for (const n of needs.values()) {
-        if (applicationId && n.applicationId === applicationId && !jobs.has(n.id) && !memoryFunding(n.id)) {
+        if (applicationId && n.applicationId === applicationId && !jobs.has(n.id) && !memoryFunding(n.id, true)) {
           Object.assign(n, {
             status: 'withdrawn', withdrawnAt: n.withdrawnAt || at,
             item: 'Deleted', description: 'Deleted', postalCode: null,

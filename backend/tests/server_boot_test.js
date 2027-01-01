@@ -58,15 +58,17 @@ describe('server boot and auto-migration', () => {
   it('runMigrations applies every .sql file in order on the given pool and leaves it open', async () => {
     const queries = [];
     let ended = false;
-    const pool = { query: async (sql) => { queries.push(sql); }, end: async () => { ended = true; } };
+    const pool = { query: async (sql) => { queries.push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => { ended = true; } };
     const applied = await runMigrations({ pool, log: quiet });
     assert.deepEqual(applied, [...applied].sort());
     assert.ok(applied.includes('001_applications.sql'));
     const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;
-    assert.equal(queries.length, applied.length + 2);
-    assert.match(queries[cleanup + 1], /^DELETE FROM pro_confidentiality_acceptances[\s\S]*account_fingerprint IS NOT NULL AND scrubbed_at[\s\S]*LIMIT \$1/);
+    assert.equal(queries.length, applied.length + 4);
+    assert.match(queries[cleanup + 1], /^SELECT pg_try_advisory_lock/);
+    assert.match(queries[cleanup + 3], /^SELECT pg_advisory_unlock/);
+    assert.match(queries[cleanup + 2], /^DELETE FROM pro_confidentiality_acceptances[\s\S]*account_fingerprint IS NOT NULL AND scrubbed_at[\s\S]*LIMIT \$1/);
     assert.match(queries[cleanup], /^SELECT 1 FROM pro_confidentiality_acceptances WHERE account_fingerprint IS NULL/);
-    const migrations = queries.filter((_, i) => i !== cleanup && i !== cleanup + 1);
+    const migrations = queries.filter((_, i) => i < cleanup || i > cleanup + 3);
     assert.equal(ended, false);
     for (const sql of migrations) assert.match(sql, /IF (NOT )?EXISTS/);
   });

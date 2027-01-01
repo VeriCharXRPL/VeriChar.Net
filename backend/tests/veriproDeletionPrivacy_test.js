@@ -578,14 +578,17 @@ for (const [mode, url] of modes) {
           await client.query('COMMIT');
         } finally { client.release(); }
         const deleted = [];
+        const purgeClient = await c.pool.connect();
         const tracking = {
           query: async (...args) => {
-            const r = await c.pool.query(...args);
-            deleted.push(r.rowCount);
+            const r = await purgeClient.query(...args);
+            if (args[0].startsWith('DELETE FROM pro_confidentiality_acceptances')) deleted.push(r.rowCount);
             return r;
           },
         };
-        assert.equal(await require('../src/veriproDeletion').purgeExpiredConfidentiality(tracking), 1001);
+        try {
+          assert.equal(await require('../src/veriproDeletion').purgeExpiredConfidentiality(tracking), 1001);
+        } finally { purgeClient.release(); }
         assert.deepEqual(deleted, [1000, 1]);
         assert.equal((await c.pool.query('SELECT count(*)::int AS n FROM pro_confidentiality_acceptances')).rows[0].n, 0);
       }));

@@ -248,6 +248,39 @@ async function scrubOrphanedAcceptances(pool) {
 }
 
 async function purgeExpiredConfidentiality(pool) {
+  // Session locks must stay on one connection; the migration pool has only one.
+  const borrowed = typeof pool.connect === 'function' && typeof pool.totalCount === 'number';
+  const client = borrowed ? await pool.connect() : pool;
+  const lock = "hashtextextended('veripro_confidentiality_purge:' || COALESCE(current_schema(), ''), 0)";
+  let locked = false;
+  let broken = false;
+  try {
+    try {
+      const result = await client.query('SELECT pg_try_advisory_lock(' + lock + ') AS locked');
+      locked = Boolean(result && result.rows && result.rows[0] && result.rows[0].locked);
+    } catch (error) {
+      broken = true;
+      throw error;
+    }
+    if (!locked) return 0;
+    return await purgeConfidentialityBatches(client);
+  } finally {
+    try {
+      if (locked) {
+        try {
+          await client.query('SELECT pg_advisory_unlock(' + lock + ')');
+        } catch (error) {
+          broken = true;
+          throw error;
+        }
+      }
+    } finally {
+      if (borrowed) client.release(broken || undefined);
+    }
+  }
+}
+
+async function purgeConfidentialityBatches(pool) {
   const batchSize = 1000;
   let total = 0;
   for (;;) {
@@ -272,7 +305,10 @@ function scheduleConfidentialityPurge(purge, { log = console.error, intervalMs =
     try {
       await purge();
     } catch (error) {
-      log('Confidentiality fingerprint purge failed: ' + error.message);
+      const kind = error && error.code != null ? error.code
+        : error && error.name ? error.name : 'Error';
+      const safe = /^[A-Za-z0-9_]{1,64}$/.test(String(kind)) ? String(kind) : 'Error';
+      log('Confidentiality fingerprint purge failed: ' + safe);
     } finally {
       running = false;
     }

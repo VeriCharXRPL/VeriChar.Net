@@ -24,6 +24,8 @@ it('purges confidentiality fingerprints daily without overlapping runs and stops
   const batches = [];
   const pool = {
     async query(sql, params) {
+      if (sql.includes('pg_try_advisory_lock')) return { rows: [{ locked: true }] };
+      if (sql.includes('pg_advisory_unlock')) return { rows: [] };
       batches.push({ sql, params });
       return { rowCount: batches.length === 1 ? 1000 : 0 };
     },
@@ -42,7 +44,7 @@ it('purges confidentiality fingerprints daily without overlapping runs and stops
       purgeConfidentiality: async () => {
         calls += 1;
         if (calls === 1) await new Promise((done) => { release = done; });
-        if (calls === 2) throw new Error('database unavailable');
+        if (calls === 2) throw Object.assign(new Error('database unavailable: private details'), { code: 'ECONNREFUSED' });
         if (calls === 3) return purgeExpiredConfidentiality(pool);
       },
     });
@@ -66,7 +68,7 @@ it('purges confidentiality fingerprints daily without overlapping runs and stops
     await daily[0].callback();
     assert.equal(calls, 2);
     assert.equal(errors.length, 1);
-    assert.match(errors[0], /database unavailable/);
+    assert.equal(errors[0], 'Confidentiality fingerprint purge failed: ECONNREFUSED');
 
     await daily[0].callback();
     assert.equal(calls, 3);
