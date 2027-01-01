@@ -254,7 +254,7 @@ test('charity QR code is drawn only for a page on this site', () => {
     const html = render(bad);
     assert.deepEqual(drawn, [], String(bad));
     assert.equal(html.includes('<svg>'), false, String(bad));
-    assert.ok(html.includes('https://www.google.com/maps/search/'), String(bad));
+    assert.deepEqual(anchors(html), ['https://www.google.com/maps/search/?api=1&amp;query=Austin'], String(bad));
   }
   assert.ok(render('/donate?charity=abc').includes('<svg>'));
 });
