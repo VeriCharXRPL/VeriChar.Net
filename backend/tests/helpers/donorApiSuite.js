@@ -835,9 +835,9 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual([r.body.bio.street, r.body.bio.postalCode, r.body.bio.areaOnly], ['', '', true]);
     pub = await call('GET', `/v1/public/charities/${id}`);
-    assert.equal(pub.body.charity.location.place, 'Waukegan, IL');
+    assert.equal(pub.body.charity.location.place, 'Within the Waukegan, IL area');
     assert.equal(pub.body.charity.location.areaOnly, true);
-    assert.equal(pub.body.charity.mapsUrl, 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('Waukegan, IL'));
+    assert.equal(pub.body.charity.mapsUrl, null);
     assert.doesNotMatch(JSON.stringify(pub.body), /Harbor Rd|60085/, 'no street address or ZIP anywhere in the public answer');
     const again = await call('GET', '/v1/charity/session', { token: walletToken });
     assert.doesNotMatch(JSON.stringify(again.body.charity.bio), /Harbor Rd|60085/, 'and none stored');

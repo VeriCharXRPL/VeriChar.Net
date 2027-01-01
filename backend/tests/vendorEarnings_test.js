@@ -1,4 +1,5 @@
 'use strict';
+const { seedPgMembers, seedMemoryMember } = require('./helpers/seedVeriproMembers');
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -304,6 +305,7 @@ describe('vendor earnings API and stores (' + label + ')', { skip }, () => {
         "INSERT INTO veripro_jobs (need_id, poster_member_id, trade_category, job_title, jurisdiction, scope_summary, amount_usd) VALUES ($1, 'pro-client', 'electrical', 'Repair', 'IL', 'Repair wiring', 90)",
         [pro.need.id]);
     } else {
+      await seedMemoryMember(f.veripro, { id: 'pro-client', name: 'Pro Client', address: f.donor.classicAddress });
       await f.veripro.createJob({ needId: pro.need.id, posterMemberId: 'pro-client', amountUsd: 90 });
     }
     const r = await f.call('GET', '/v1/vendor/earnings?year=2026', { account: f.v.token });

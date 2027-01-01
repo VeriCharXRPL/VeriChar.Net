@@ -1,3 +1,4 @@
+import { usePrivateScreen } from '../platform/privacyScreen.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { AmountReveal, AmountText } from '../ui/Amount.tsx';
@@ -54,6 +55,7 @@ export async function loadVeriProEarningsYear(api: VeriProClient, year: number):
 }
 
 export function VeriProEarnings({ api, signedIn, onSignIn }: { api: VeriProClient; signedIn: boolean; onSignIn: () => void }) {
+  usePrivateScreen('veripro-earnings');
   const [records, setRecords] = useState<EarningsRecord[] | null>(null);
   const [latestYear] = useState(() => currentTaxYear());
   const [year, setYear] = useState<number>(() => currentTaxYear());

@@ -62,6 +62,7 @@ async function start({
   createServer = createApiServer,
   log = console.log,
   evaluateReadiness = evaluateMainnetReadiness,
+  purgeConfidentiality = null,
 } = {}) {
   // M2: fail closed before anything else (no migration, no listener) on an unready Mainnet.
   const { network } = assertMainnetStartAllowed({ env, evaluate: evaluateReadiness });
@@ -86,6 +87,24 @@ async function start({
   const server = createServer({ rateLimiter: limiter });
   await new Promise((resolve) => server.listen(port, resolve));
   log(`VeriChar ${network === 'mainnet' ? 'Mainnet' : 'Testnet'} API listening on port ${port}.`);
+  if (databaseUrl) {
+    const { scheduleConfidentialityPurge, purgeExpiredConfidentiality } = require('./veriproDeletion');
+    const purge = purgeConfidentiality || (async () => {
+      const { Pool } = require('pg');
+      const pool = new Pool({
+        connectionString: databaseUrl,
+        ssl: env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: true },
+        max: 1,
+      });
+      try {
+        return await purgeExpiredConfidentiality(pool);
+      } finally {
+        await pool.end();
+      }
+    });
+    const timer = scheduleConfidentialityPurge(purge);
+    server.once('close', () => clearInterval(timer));
+  }
   return server;
 }
 

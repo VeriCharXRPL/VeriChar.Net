@@ -34,6 +34,7 @@ const { hashCanonical } = require('./auditMemo');
 const { decryptPrivateData, getApplicationDataKey } = require('./applicationData');
 const { presentShipmentSummary } = require('./shippingTracking');
 const { XRPL_EPOCH_OFFSET_SECONDS } = require('./xrplEpoch');
+const { protectedApplication, PROTECTED_CHARITY } = require('./charityBio');
 
 const VERSION = 1;
 const POLICY = 'verichar/enterprise-audit-trail/v1';
@@ -257,6 +258,13 @@ function createTrailLoader({
     async function charityFor(applicationId) {
       if (!charities.has(applicationId)) {
         const app = applicationId ? await resolveCharity(applicationId) : null;
+        if (protectedApplication(app)) {
+          charities.set(applicationId, {
+            name: PROTECTED_CHARITY, legalName: null, ein: null,
+            verificationStatus: app.status || null, flaggedAt: app.flagged_at || null, protectedCharity: true,
+          });
+          return charities.get(applicationId);
+        }
         let legalName = null;
         let ein = null;
         if (app && dataKey) {
@@ -325,7 +333,7 @@ function createTrailLoader({
         completedAt: escrow.status === 'funded' ? null : escrow.closedAt,
         uploadedAt: uploadTimes[uploadTimes.length - 1] || escrow.linkedAt,
         uploads,
-        charity: charity ? { id: charity.id, name: charity.name, legalName: charity.legalName, ein: charity.ein, verificationStatus: charity.verificationStatus, flaggedAt: charity.flaggedAt } : null,
+        charity: charity ? { ...(charity.protectedCharity ? {} : { id: charity.id }), name: charity.name, legalName: charity.legalName, ein: charity.ein, verificationStatus: charity.verificationStatus, flaggedAt: charity.flaggedAt } : null,
         need: need ? { id: need.id, item: need.item, quantity: need.quantity, destinationTag: need.destinationTag } : { id: escrow.needId, item: null, quantity: null, destinationTag: null },
         vendor: { name: vendorName, address: escrow.destination },
         amount: { currency: 'XRP', drops: String(escrow.amountDrops), xrp: dropsToXrp(escrow.amountDrops) },

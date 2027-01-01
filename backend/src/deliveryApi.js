@@ -45,6 +45,7 @@ const { xamanReturnUrl } = require('./mobileReturn');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const { presentNeed, toClassicAddress } = require('./charityPortal');
+const { maskCharity, protectedApplication, publicNeedView } = require('./charityBio');
 const { assertNoSecretKeys } = require('./auditMemo');
 const { decryptPrivateData, getApplicationDataKey } = require('./applicationData');
 const { createSlidingWindow } = require('./securityHeaders');
@@ -135,6 +136,9 @@ function createDeliveryRoutes({
   // Optional donor store for rollover supersede lock checks.
   donorStore = null,
 }) {
+  if (portalStore && portalStore.kind === 'memory' && deliveryStore && typeof deliveryStore.bindCurrentPayee === 'function') {
+    deliveryStore.bindCurrentPayee((id) => portalStore.currentPayee(id));
+  }
   const ledgerReads = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
 
@@ -324,8 +328,8 @@ function createDeliveryRoutes({
     const gifts = (await giftsFor([loaded.need], nowMs)).get(needId);
     return sendJson(response, 200, {
       network: NETWORK,
-      need: presentNeed(loaded.need, { nowMs }),
-      charity: { id: loaded.charity.id, name: loaded.charity.public_name || '' },
+      need: publicNeedView(presentNeed(loaded.need, { nowMs }), protectedApplication(loaded.charity), loaded.charity.public_bio || loaded.charity.bio || null, loaded.need),
+      charity: maskCharity({ id: loaded.charity.id, name: loaded.charity.public_name || '' }, loaded.charity.public_bio || loaded.charity.bio || null),
       stage: delivery.needDeliveryStage(loaded.need, gifts, nowMs),
       gifts: gifts.map((g) => g.view),
       timeline: gifts.length ? null : delivery.giftTimeline({ need: loaded.need, escrow: null, proof: null, nowMs }),

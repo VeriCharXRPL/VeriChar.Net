@@ -1448,7 +1448,13 @@ function createAccountSecurityRoutes({
     if (!limiter.hit('delete:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
     const nowMs = now();
     if (!(await checkPasscodeWithLockout(response, a, body.authVerifier, nowMs, null))) return;
-    const out = await store.deleteAccount(a.id, { reason: 'user_request' }, nowMs);
+    let out;
+    try {
+      out = await store.deleteAccount(a.id, { reason: 'user_request' }, nowMs);
+    } catch (error) {
+      if (error && error.code === 'active_escrow_pending') return err(response, 'active_escrow_pending', 409);
+      throw error;
+    }
     if (!out) return err(response, 'account_session_required', 401);
     // Postgres revokes the push devices in the same transaction; this also covers a separate push store.
     await stopPush('account', a.id, 'account_deleted');

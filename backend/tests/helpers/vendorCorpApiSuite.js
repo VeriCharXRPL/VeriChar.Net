@@ -271,6 +271,49 @@ describe(`vendor portal v2 + enterprise audit trail API (${label})`, { skip }, (
     assert.ok(!JSON.stringify(b.body).includes(entA.classicAddress));
   });
 
+  it('masks area-only charities in enterprise search and every export format', async () => {
+    const apps = backend.applicationStore;
+    const before = structuredClone(await apps.getForReview(applicationId));
+    const visible = await search(s.entA);
+    assert.equal(visible.body.results[0].charity.id, applicationId);
+    assert.ok(visible.body.results[0].charity.legalName);
+    assert.ok(visible.body.results[0].charity.ein);
+    try {
+      await apps.setPublicBio(applicationId, { city: 'Austin', region: 'TX', country: 'US', areaOnly: true });
+      const found = await search(s.entA);
+      assert.equal(found.status, 200);
+      assert.equal(found.body.results.length, 3);
+      const label = 'Protected charity (details after accept)';
+      for (const row of found.body.results) {
+        assert.equal(Object.hasOwn(row.charity, 'id'), false);
+        assert.equal(row.charity.name, label);
+        assert.equal(row.charity.legalName, null);
+        assert.equal(row.charity.ein, null);
+      }
+      const responses = [found];
+      for (const format of ['json', 'csv', 'irs_csv']) {
+        const exported = await exportAs(s.entA, 'format=' + format);
+        assert.equal(exported.status, 200, exported.text);
+        assert.ok(exported.text.includes(label), format);
+        if (format === 'json') assert.equal(exported.body.records.length, 3);
+        responses.push(exported);
+      }
+      for (const response of responses) {
+        for (const secret of [applicationId, 'Lakeside Community Health', '12-3456789', '123456789']) {
+          assert.equal(response.text.includes(secret), false, 'exposed ' + secret);
+        }
+      }
+      for (const q of ['Lakeside Community Health', '12-3456789', '123456789']) {
+        assert.equal((await search(s.entA, 'q=' + encodeURIComponent(q))).body.total, 0, q);
+        const exported = await exportAs(s.entA, 'format=json&q=' + encodeURIComponent(q));
+        assert.equal(exported.status, 200);
+        assert.equal(exported.body.records.length, 0, q);
+      }
+    } finally {
+      await apps.setPublicBio(applicationId, before.public_bio || before.bio || { city: 'Austin', region: 'TX', country: 'US', areaOnly: false });
+    }
+  });
+
   it('universal q matches charity name, EIN, vendor, need, tx hashes, sequence, status, and amount', async () => {
     const q = async (text) => ids(await search(s.entA, `q=${encodeURIComponent(text)}`)).sort();
     assert.deepEqual(await q('lakeside community'), [101, 102, 103]);

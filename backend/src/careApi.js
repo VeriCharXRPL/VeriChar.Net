@@ -46,6 +46,7 @@ const { careVouchersDoor } = require('./compliance');
 const { evaluateCareCategoryGate } = require('./vericareGates');
 const delivery = require('./deliveryConfirmation');
 const { presentNeed, validateNeedInput, CharityPortalError, toClassicAddress } = require('./charityPortal');
+const { protectedApplication, publicNeedView } = require('./charityBio');
 const {
   evaluateNppes, evaluateLicense, deriveClinicianDataKey, NPPES_MAX_AGE_MS,
 } = require('./careScreening');
@@ -264,6 +265,20 @@ function createCareRoutes({
       ...(forCharity && att.status === 'pending' && proof && proof.vendorSignature
         ? { countersignMessage: vv.podCountersignMessage(proof.bundle, proof.vendorSignature), signer: proof.receiverAddress } : {}),
     } : null;
+    let needView = need ? presentNeed(need, { nowMs: now() }) : null;
+    if (needView && !forCharity) {
+      let charity = null;
+      try {
+        if (typeof resolveCharity === 'function') charity = await resolveCharity(need.applicationId);
+      } catch { charity = null; }
+      const hidden = !charity || protectedApplication(charity);
+      if (hidden) {
+        needView = publicNeedView(needView, true, charity && (charity.public_bio || charity.bio), need);
+      } else {
+        const { postalCode, ...rest } = needView;
+        needView = rest;
+      }
+    }
     return {
       needId: block.needId,
       category: care.categoryView(block.serviceCategory),
@@ -272,7 +287,7 @@ function createCareRoutes({
       redeemed: block.counts ? block.counts.redeemed : 0,
       capUsdCentsPerVoucher: block.capUsdCentsPerVoucher,
       clinician: clinician ? { id: clinician.id, displayName: clinician.displayName, payeeAddress: clinician.payeeAddress } : null,
-      need: need ? presentNeed(need, { nowMs: now() }) : null,
+      need: needView,
       gift: escrow ? { escrowId: escrow.id, status: escrow.status, destinationTag: escrow.destinationTag, cancelAfter: escrow.cancelAfter } : null,
       completion,
     };

@@ -10,6 +10,7 @@ import { assertVeriProRoute, createVeriProClient } from '../src/veripro/client.t
 import { buildJobBody, buildRegisterBody, canAcceptJobs, defaultTierForTrade, escrowStatusLine, gateCopy } from '../src/veripro/model.ts';
 import { ApiError, type FetchLike } from '../src/api/client.ts';
 import { loadRuntimeConfig } from '../src/config/runtimeConfig.ts';
+import { parseXamanReturn } from '../src/auth/xaman.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const NET = { EXPO_PUBLIC_NETWORK: 'testnet', EXPO_PUBLIC_API_BASE_URL: 'https://api.verichar.net' };
@@ -188,4 +189,26 @@ test('proof sign-in errors map to plain guidance, and veripro:// returns parse l
   assert.deepEqual(parseXamanReturn('verichar://xaman/return?k=proof&r=' + id), { kind: 'proof', requestId: id });
   assert.equal(parseXamanReturn('veripro://xaman/return?k=link&r=' + id + '&x=1'), null);
   assert.equal(parseXamanReturn('evil://xaman/return?k=link&r=' + id), null);
+});
+
+test('VeriPro sign-in asks Xaman to return directly to the VeriPro app', async () => {
+  const calls: { url: string; body?: string }[] = [];
+  const fetchImpl: FetchLike = async (url, init) => {
+    calls.push({ url, body: init.body });
+    return { status: 201, text: async () => JSON.stringify({
+      network: 'testnet', requestId: '3f1c2a9e-8b7d-4c6a-9e51-2d4f6a8b0c1d',
+      requestSecret: 'ab'.repeat(32), signUrl: 'https://xumm.app/sign/test', expiresAt: new Date(Date.now() + 60000).toISOString(),
+    }) };
+  };
+  const config = loadRuntimeConfig({ EXPO_PUBLIC_NETWORK: 'testnet', EXPO_PUBLIC_API_BASE_URL: 'https://api.verichar.net', APP_VARIANT: 'preview' });
+  const started = await createVeriProClient({ config, fetchImpl, getSessionToken: () => null }).xamanStart();
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0]!.url).pathname, '/v1/veripro/auth/xaman/start');
+  assert.deepEqual(JSON.parse(calls[0]!.body!), { client: 'veripro-mobile' });
+  assert.deepEqual(parseXamanReturn('veripro://xaman/return?k=portal&r=' + started.requestId), { kind: 'portal', requestId: started.requestId });
+});
+
+test('mobile escrow status matches the web status format', () => {
+  const view = { needId: 'need', jobStatus: 'funded', escrowEligible: true, escrow: { status: 'pending' } } as unknown as Parameters<typeof escrowStatusLine>[0];
+  assert.equal(escrowStatusLine(view), 'Status: pending');
 });

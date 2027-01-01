@@ -12,6 +12,7 @@
 
 const { createHash } = require('node:crypto');
 const earnings = require('./earningsExport');
+const { protectedApplication, PROTECTED_CHARITY } = require('./charityBio');
 
 const { EarningsError, csvCell, dropsToXrp, centsToUsd, yearBounds } = earnings;
 
@@ -440,7 +441,7 @@ async function donorGiftRecords({ portalStore, deliveryStore, resolveCharity, ac
     if (need && typeof resolveCharity === 'function') {
       if (!charities.has(need.applicationId)) charities.set(need.applicationId, await resolveCharity(need.applicationId));
       const c = charities.get(need.applicationId);
-      charityName = c && typeof c.public_name === 'string' ? c.public_name : '';
+      charityName = protectedApplication(c) ? PROTECTED_CHARITY : (c && typeof c.public_name === 'string' ? c.public_name : '');
     }
     const usd = need ? usdCents(need.amountUsdCents) : null;
     records.push({

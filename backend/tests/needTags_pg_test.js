@@ -90,7 +90,7 @@ describe('migration 008: one destination tag per need', { skip }, () => {
          description, listing_expires_at, cancel_after_days, destination_tag, destination_tag_source, destination_tag_assigned_at)
        VALUES ($1, $2, 'x', 1, 1, 1, 'v', $3, 'd', now() + interval '1 day', 7, $4, 'assigned', now())`, [randomUUID(), app, VENDOR, tag]);
     await assert.rejects(insert(77), /duplicate key/);
-    await assert.rejects(insert(null), /not-null/);
+    await assert.rejects(insert(null), /check constraint "charity_needs_destination_tag_required"/);
     await assert.rejects(insert(0), /check constraint/);
     await assert.rejects(insert(4294967296), /check constraint/);
     await insert(4294967295);

@@ -136,6 +136,20 @@ textarea{min-height:74px;resize:vertical}
 .foot{margin-top:auto;padding-top:14px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted)}
 .foot nav{display:flex;flex-wrap:wrap;gap:12px}
 
+.confidentiality{width:100%;max-width:720px;padding:12px 4px 24px;font-size:16px;line-height:1.65;color:var(--ink)}
+.confidentiality h2{font-size:30px;line-height:1.18;margin-bottom:20px;outline:none}
+.confidentiality p{margin:0 0 16px}
+.confidentiality ul{margin:0 0 18px;padding-left:22px}
+.confidentiality li{margin:0 0 10px}
+.confidentiality .agreement-footer{color:var(--soft);font-size:13px;margin-top:18px}
+.confidentiality .btns{margin-top:24px}
+.confidentiality .btn{min-height:46px;padding:10px 22px;font-size:15px}
+.jobmeta .plainmeta{font-size:13.5px;color:var(--soft)}
+.preview-amount{font-size:16px;font-weight:600;color:var(--champ);white-space:nowrap}
+.payout-profile{padding:18px 4px 8px;display:flex;flex-direction:column;gap:12px}
+.payout-profile h3,.payout-profile p{margin:0}
+.payout-profile p{color:var(--soft);font-size:14px}
+.agreement-profile{padding:16px 4px 4px;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
 @media (max-width:900px){
   .shell{grid-template-columns:1fr}
   .side{display:none}
@@ -276,6 +290,7 @@ textarea{min-height:74px;resize:vertical}
             </select>
           </div>
           <button class="btn gold" type="submit">Search</button>
+          <button class="btn" type="button" id="acceptSelected" hidden>Accept selected</button>
         </form>
         <div class="msg" id="jobsMsg" aria-live="polite">Load jobs once the Testnet gate is enabled.</div>
         <div class="joblist" id="jobList" aria-live="polite"></div>
@@ -318,6 +333,7 @@ textarea{min-height:74px;resize:vertical}
             </select>
           </div>
           <div class="fld"><label for="jobJurisdiction">Jurisdiction</label><input id="jobJurisdiction" required maxlength="120" placeholder="e.g. Cook County, IL"></div>
+          <div class="fld"><label for="jobPostalCode">ZIP code</label><input id="jobPostalCode" maxlength="12" autocomplete="postal-code"></div>
           <div class="fld"><label for="jobShippingTier">Shipping / dispatch tier</label>
             <select id="jobShippingTier">
               <option value="crew_dispatch">Crew dispatch (on-site service)</option>
@@ -365,6 +381,24 @@ textarea{min-height:74px;resize:vertical}
           </div>
         </div>
         <div class="msg" id="vpXamanMsg" aria-live="polite">Not signed in.</div>
+      </div>
+
+      <form class="payout-profile" id="payoutForm" novalidate hidden>
+        <h3>Payout range</h3>
+        <p class="note">Leave either field blank for no limit.</p>
+        <div class="grid2">
+          <div class="fld"><label for="payoutMin">Minimum payout in USD (optional)</label><input id="payoutMin" type="text" inputmode="decimal" autocomplete="off" disabled></div>
+          <div class="fld"><label for="payoutMax">Maximum payout in USD (optional)</label><input id="payoutMax" type="text" inputmode="decimal" autocomplete="off" disabled></div>
+        </div>
+        <div class="msg" id="payoutMsg" aria-live="polite" hidden></div>
+        <div class="btns">
+          <button class="btn gold" type="submit" id="payoutSave" disabled>Save changes</button>
+          <button class="btn" type="button" id="payoutClear" disabled>Clear</button>
+        </div>
+      </form>
+
+      <div class="agreement-profile" id="confidentialityProfile" hidden>
+        <button class="btn" type="button" id="readConfidentiality">Keep protected charities safe</button>
       </div>
 
       <div class="card" style="margin-top:12px">
@@ -469,6 +503,17 @@ textarea{min-height:74px;resize:vertical}
       </div>
     </section>
 
+    <section id="tab-confidentiality" class="confidentiality" aria-labelledby="confidentialityTitle" hidden>
+      <div class="msg" id="confidentialityMsg" aria-live="polite"></div>
+      <h2 id="confidentialityTitle" tabindex="-1"></h2>
+      <div id="confidentialityBody"></div>
+      <p class="agreement-footer" id="confidentialityFooter"></p>
+      <div class="btns">
+        <button class="btn gold" type="button" id="confidentialityAgree">I agree</button>
+        <button class="btn" type="button" id="confidentialityDecline">Not now</button>
+      </div>
+    </section>
+
     <footer class="foot">
       <div>VeriPro Job Connector · XRPL Testnet only · 0% platform fee · Zero custody</div>
       <nav aria-label="Footer">
@@ -485,19 +530,33 @@ textarea{min-height:74px;resize:vertical}
 (function () {
   'use strict';
   var API = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') ? '' : 'https://api.verichar.net';
-  var TABS = ['overview', 'jobs', 'post', 'earnings', 'auth', 'proof'];
+  var TABS = ['overview', 'jobs', 'post', 'earnings', 'auth', 'proof', 'confidentiality'];
+  var currentTab = 'overview';
+  var pendingAcceptError = null;
   var state = { gateOpen: false, sessionToken: '', member: null, xaman: null, xamanSocket: null, dropPhoto: null, dropGps: null, dropConsentAt: null };
 
   function $(id) { return document.getElementById(id); }
   function setMsg(id, text, kind) {
     var el = $(id);
     if (!el) return;
+    // Automatic and periodic reloads must not hide a pending acceptance error.
+    if (id === 'jobsMsg' && pendingAcceptError) {
+      text = pendingAcceptError.text;
+      kind = pendingAcceptError.kind;
+    }
     el.textContent = text;
     el.className = 'msg' + (kind ? ' ' + kind : '');
   }
 
-  function showTab(name) {
+  function showTab(name, options) {
     if (TABS.indexOf(name) < 0) name = 'overview';
+    currentTab = name;
+    if (name !== 'confidentiality' && pendingAgreement) {
+      var cancelled = pendingAgreement;
+      pendingAgreement = null;
+      cancelled.resolve(false);
+    }
+    if ($('confidentialityProfile')) $('confidentialityProfile').hidden = !state.sessionToken;
     TABS.forEach(function (t) {
       var on = t === name;
       var panel = $('tab-' + t);
@@ -507,8 +566,17 @@ textarea{min-height:74px;resize:vertical}
         if (b) { b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
       });
     });
-    if (name === 'jobs' && state.gateOpen) loadJobs();
+    if (name === 'jobs' && state.gateOpen) {
+      // A successful agreement returns to the acceptance already in progress.
+      if (options !== 'after-agreement') loadJobs();
+    }
     if (name === 'earnings') loadEarnings();
+    syncPayoutProfile();
+    if (name !== 'auth' && payoutSession.timer) {
+      clearTimeout(payoutSession.timer);
+      payoutSession.timer = null;
+    }
+    if (name === 'auth') openPayoutProfile();
   }
 
   TABS.forEach(function (t) {
@@ -521,13 +589,15 @@ textarea{min-height:74px;resize:vertical}
     b.addEventListener('click', function () { showTab(b.getAttribute('data-goto')); });
   });
 
-  async function api(method, path, body) {
+  async function api(method, path, body, resume) {
     var headers = { accept: 'application/json' };
+    if (resume) headers['x-verichar-csrf'] = '1';
     if (body !== undefined) headers['content-type'] = 'application/json';
-    if (state.sessionToken) headers['x-charity-session'] = state.sessionToken;
+    if (state.sessionToken) headers['Authorization'] = 'Bearer ' + state.sessionToken;
     var res = await fetch(API + '/v1/veripro' + path, {
       method: method,
       headers: headers,
+      ...(resume ? { credentials: 'include' } : {}),
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     var data = null;
@@ -587,7 +657,487 @@ textarea{min-height:74px;resize:vertical}
     return btn;
   }
 
-  async function loadJobs() {
+  var AREA_LABELS = {
+    place: 'Within the {Town}, {ST} area',
+    county: 'Within the {County} County, {ST} area',
+    state: 'Within the {State} area'
+  };
+  function areaLabel(a) {
+    if (!a || !a.name) return '';
+    if (a.kind === 'state') return AREA_LABELS.state.replace('{State}', a.name);
+    if (a.kind === 'county' && (/ (Parish|Borough|Census Area|Municipality|Island)$/.test(a.name) || a.state === 'VI' || a.state === 'GU')) {
+      return AREA_LABELS.place.replace('{Town}', a.name).replace('{ST}', a.state);
+    }
+    var label = AREA_LABELS[a.kind];
+    return label ? label.replace(a.kind === 'county' ? '{County}' : '{Town}', function () { return a.name; }).replace('{ST}', a.state) : '';
+  }
+
+  var TRADE_LABELS = {
+    electrical: 'Electrical',
+    plumbing: 'Plumbing',
+    hvac: 'HVAC',
+    roofing_structural: 'Roofing & Structural',
+    general_contracting: 'General Contracting',
+    medical_supplies: 'Medical Supplies',
+    logistics_freight: 'Logistics & Freight',
+    emergency_equipment: 'Emergency Equipment',
+    civil_infrastructure: 'Civil Infrastructure',
+    specialized_services: 'Specialized Services'
+  };
+
+  var AGREEMENT = "Keep protected charities safe\n\nSome charities on VeriChar protect people whose safety depends on staying hidden. When you accept a protected need, you'll see who the charity is and where to deliver.\n\nBy tapping I agree, you promise:\n• I will never share a protected charity's name, location, or address, or anything I learn about the people it serves. That covers posts, photos, reviews, maps, check-ins, and conversations.\n• I will use these details only to fulfill the need I accepted.\n• This promise never expires, even after I stop using VeriPro.\n\nIf you break this promise, VeriChar may remove you from VeriPro and revoke your verification.\n\nNothing here stops you from reporting a crime, or from answering a court order or law enforcement when the law requires it.\n\nConfidentiality acknowledgment v1 · December 31, 2026";
+  var AGREEMENT_VERSION = '1';
+  var pendingAgreement = null;
+
+  function agreementParts(text) {
+    var parts = String(text).split('\n\n');
+    return { title: parts[0] || '', footer: parts[parts.length - 1] || '', body: parts.slice(1, -1) };
+  }
+
+  function renderAgreement(text) {
+    var parts = agreementParts(text);
+    $('confidentialityTitle').textContent = parts.title;
+    var body = $('confidentialityBody');
+    body.innerHTML = '';
+    parts.body.forEach(function (part) {
+      var lines = part.split('\n');
+      var paragraph = null;
+      var list = null;
+      lines.forEach(function (line) {
+        if (line.indexOf('• ') === 0) {
+          if (!list) { list = document.createElement('ul'); body.appendChild(list); }
+          var li = document.createElement('li');
+          li.textContent = line.slice(2);
+          list.appendChild(li);
+        } else {
+          paragraph = document.createElement('p');
+          paragraph.textContent = line;
+          body.appendChild(paragraph);
+        }
+      });
+    });
+    $('confidentialityFooter').textContent = parts.footer;
+  }
+
+  function agreementDelay(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  async function agreementRequest(method, body, active) {
+    var last = null;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (active && !active()) return last || { ok: false, status: 0, data: null };
+      var timeout;
+      try {
+        last = await Promise.race([
+          api(method, '/confidentiality', body),
+          new Promise(function (resolve) {
+            timeout = setTimeout(function () { resolve({ ok: false, status: 0, data: null }); }, 15000);
+          })
+        ]);
+      } catch (e) {
+        last = { ok: false, status: 0, data: null };
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+      if (last.ok || !(last.status === 0 || last.status === 408 || last.status === 429 || last.status >= 500)) return last;
+      if (attempt < 2) await agreementDelay(400 * (attempt + 1));
+    }
+    return last;
+  }
+
+  function askConfidentiality(readOnly) {
+    if (pendingAgreement) return pendingAgreement.promise;
+    var token = state.sessionToken;
+    var pending = { current: null, saving: false, readOnly: Boolean(readOnly) };
+    pending.promise = new Promise(function (resolve) { pending.resolve = resolve; });
+    pendingAgreement = pending;
+    var active = function () { return pendingAgreement === pending && state.sessionToken === token; };
+    pending.active = active;
+
+    renderAgreement(AGREEMENT);
+    setMsg('confidentialityMsg', '', '');
+    $('confidentialityAgree').hidden = pending.readOnly;
+    $('confidentialityAgree').disabled = true;
+    $('confidentialityDecline').disabled = false;
+    $('confidentialityDecline').textContent = pending.readOnly ? 'Close' : 'Not now';
+    showTab('confidentiality');
+    if ($('confidentialityTitle').focus) $('confidentialityTitle').focus();
+    if (window.scrollTo) window.scrollTo(0, 0);
+
+    pending.recoverLater = function () {
+      if (pending.timer) clearTimeout(pending.timer);
+      pending.timer = setTimeout(function () {
+        pending.timer = null;
+        if (pendingAgreement !== pending || !pending.recover) return;
+        if (!pending.active()) { finishAgreement(false, true); return; }
+        if (pending.recover === 'save') void saveConfidentiality();
+        else void pending.load();
+      }, 5000);
+    };
+    pending.load = async function () {
+      $('confidentialityAgree').disabled = true;
+      var r = await agreementRequest('GET', undefined, active);
+      if (!active()) {
+        if (pendingAgreement === pending) finishAgreement(false, true);
+        return;
+      }
+      if (!r.ok) {
+        if (r.status === 401 || r.status === 403) {
+          state.sessionToken = '';
+          $('jobList').innerHTML = '';
+          finishAgreement(false, false);
+          setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+          showTab('auth');
+          return;
+        }
+        setMsg('confidentialityMsg', 'Could not reach the VeriPro API.', 'err');
+        pending.recover = true;
+        pending.recoverLater();
+        return;
+      }
+      pending.recover = false;
+      setMsg('confidentialityMsg', pending.updated ? 'This agreement was updated. Please read it and agree again.' : '', pending.updated ? 'warn' : '');
+      var data = r.data || {};
+      if (!data.current || !data.current.version || !data.current.textSha256 || typeof data.current.text !== 'string') {
+        setMsg('confidentialityMsg', 'Could not reach the VeriPro API.', 'err');
+        pending.recover = true;
+        pending.recoverLater();
+        return;
+      }
+      pending.current = data.current;
+      if (pending.readOnly) {
+        renderAgreement(data.acceptance ? data.acceptance.text : localAgreementText(data.current));
+      } else if (data.accepted) {
+        finishAgreement(true, true);
+      } else {
+        renderAgreement(localAgreementText(data.current));
+        $('confidentialityAgree').disabled = false;
+      }
+    };
+    void pending.load();
+    return pending.promise;
+  }
+
+  function localAgreementText(current) {
+    return current.version === AGREEMENT_VERSION && current.text === AGREEMENT ? AGREEMENT : current.text;
+  }
+
+  function finishAgreement(agreed, navigate) {
+    var pending = pendingAgreement;
+    if (!pending) return;
+    pendingAgreement = null;
+    if (navigate) showTab(pending.readOnly ? 'auth' : 'jobs', agreed && !pending.readOnly ? 'after-agreement' : undefined);
+    pending.resolve(Boolean(agreed));
+  }
+
+  $('readConfidentiality').addEventListener('click', function () {
+    if (!state.sessionToken) { showTab('auth'); return; }
+    void askConfidentiality(true);
+  });
+
+  $('confidentialityDecline').addEventListener('click', function () {
+    finishAgreement(false, true);
+  });
+
+  async function saveConfidentiality() {
+    var pending = pendingAgreement;
+    if (!pending || pending.readOnly || pending.saving) return;
+    if (!pending.current) { await pending.load(); return; }
+    pending.saving = true;
+    $('confidentialityAgree').disabled = true;
+    try {
+      var r = await agreementRequest('POST', {
+        agreed: true,
+        version: pending.current.version,
+        textSha256: pending.current.textSha256,
+        platform: 'web'
+      }, pending.active);
+      if (pendingAgreement !== pending) return;
+      if (!pending.active()) { finishAgreement(false, true); return; }
+      if (r.ok && r.data && r.data.accepted) {
+        pending.recover = false;
+        finishAgreement(true, true);
+        return;
+      }
+      if (r.status === 409) {
+        // Show the updated agreement and wait for a new explicit agreement.
+        pending.updated = true;
+        pending.current = null;
+        await pending.load();
+        return;
+      }
+      if (r.status === 401 || r.status === 403) {
+        state.sessionToken = '';
+        $('jobList').innerHTML = '';
+        finishAgreement(false, false);
+        setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+        showTab('auth');
+        return;
+      }
+      pending.recover = 'save';
+      pending.recoverLater();
+      setMsg('confidentialityMsg', 'Could not reach the VeriPro API.', 'err');
+    } finally {
+      pending.saving = false;
+      if (pendingAgreement === pending && pending.current) $('confidentialityAgree').disabled = false;
+    }
+  }
+  $('confidentialityAgree').addEventListener('click', saveConfidentiality);
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', function () {
+      var pending = pendingAgreement;
+      if (!pending || !pending.recover) return;
+      if (pending.recover === 'save') void saveConfidentiality();
+      else void pending.load();
+    });
+  }
+
+  async function acceptWithConfidentiality(path, body) {
+    var token = state.sessionToken;
+    var r = await api('POST', path, body);
+    for (var attempt = 0; attempt < 2 && requiresConfidentiality(r); attempt++) {
+      if (token !== state.sessionToken) return null;
+      // A mixed batch may already have accepted other jobs if the agreement changed mid-request.
+      var requestBody = body;
+      var requestPath = path;
+      if (r.data && Array.isArray(r.data.accepted) && r.data.accepted.length) {
+        var remaining = (r.data.failed || []).filter(function (f) { return f.error === 'confidentiality_required'; })
+          .map(function (f) { return f.needId; });
+        var agreedPartial = await askConfidentiality(false);
+        if (!agreedPartial || token !== state.sessionToken) {
+          void loadJobs();
+          return r;
+        }
+        var next = await api('POST', '/jobs/accept-batch', { needIds: remaining });
+        var nextAccepted = next.data && Array.isArray(next.data.accepted) ? next.data.accepted : [];
+        var nextFailed = next.data && Array.isArray(next.data.failed) ? next.data.failed :
+          remaining.map(function (id) { return { needId: id, error: (next.data && next.data.error) || 'veripro_unavailable' }; });
+        r = {
+          ok: true,
+          status: 200,
+          data: {
+            accepted: r.data.accepted.concat(nextAccepted),
+            failed: (r.data.failed || []).filter(function (f) { return f.error !== 'confidentiality_required'; }).concat(nextFailed)
+          }
+        };
+        continue;
+      }
+      var agreed = await askConfidentiality(false);
+      if (!agreed) return null;
+      if (token !== state.sessionToken) return null;
+      r = await api('POST', requestPath, requestBody);
+    }
+    return r;
+  }
+
+  function requiresConfidentiality(r) {
+    if (!r || !r.data) return false;
+    return r.data.error === 'confidentiality_required'
+      || (Array.isArray(r.data.failed) && r.data.failed.some(function (f) { return f.error === 'confidentiality_required'; }));
+  }
+
+  var payoutSession = { token: '', loaded: false, busy: false, timer: null, pendingSave: null };
+  var PAYOUT_INVALID = 'Enter dollar amounts of 0 or more, with the minimum no higher than the maximum.';
+  function payoutMessage(text, kind) {
+    setMsg('payoutMsg', text, kind || '');
+    if ($('payoutMsg')) $('payoutMsg').hidden = !text;
+  }
+  function payoutControls() {
+    var enabled = payoutSession.loaded && !payoutSession.busy;
+    ['payoutMin', 'payoutMax', 'payoutSave', 'payoutClear'].forEach(function (id) {
+      if ($(id)) $(id).disabled = !enabled;
+    });
+  }
+  function isPayoutPro() {
+    return Boolean(state.sessionToken && state.member && ['professional', 'tradesperson', 'supplier'].indexOf(state.member.memberRole) >= 0);
+  }
+  function syncPayoutProfile() {
+    var form = $('payoutForm');
+    if (!form || !form.addEventListener) return;
+    var token = isPayoutPro() ? state.sessionToken : '';
+    form.hidden = !token;
+    if (payoutSession.token === token) return;
+    if (payoutSession.timer) clearTimeout(payoutSession.timer);
+    payoutSession = { token: token, loaded: false, busy: false, timer: null, pendingSave: null };
+    $('payoutMin').value = '';
+    $('payoutMax').value = '';
+    payoutMessage('');
+    payoutControls();
+  }
+  function payoutValue(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return null;
+    if (s.charAt(0) === '$') s = s.slice(1).trim();
+    if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) s = s.replace(/,/g, '');
+    if (!/^(\d+(\.\d*)?|\.\d+)$/.test(s)) return NaN;
+    return Number(s);
+  }
+  async function payoutRequest(method, body, current) {
+    var last = { ok: false, status: 0, data: null };
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (payoutSession !== current || state.sessionToken !== current.token) return last;
+      var timeout;
+      try {
+        last = await Promise.race([
+          api(method, '/payout-range', body),
+          new Promise(function (resolve) { timeout = setTimeout(function () { resolve({ ok: false, status: 0, data: null }); }, 15000); })
+        ]);
+      } catch (e) {
+        last = { ok: false, status: 0, data: null };
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+      if (last.ok || !(last.status === 0 || last.status === 408 || last.status === 429 || last.status >= 500)) return last;
+      if (attempt < 2) await agreementDelay(400 * (attempt + 1));
+    }
+    return last;
+  }
+  async function runPayout(body) {
+    var current = payoutSession;
+    if (!current.token || current.busy) return;
+    if (current.timer) { clearTimeout(current.timer); current.timer = null; }
+    current.busy = true;
+    current.waiting = false;
+    var writing = body !== undefined;
+    if (writing) current.pendingSave = body;
+    payoutControls();
+    payoutMessage('');
+    var r = await payoutRequest(writing ? 'POST' : 'GET', writing ? body : undefined, current);
+    if (payoutSession !== current) return;
+    current.busy = false;
+    if (state.sessionToken !== current.token) { syncPayoutProfile(); return; }
+    if (r.ok && r.data && Object.hasOwn(r.data, 'payoutMinUsd')
+        && Object.hasOwn(r.data, 'payoutMaxUsd')) {
+      current.loaded = true;
+      current.pendingSave = null;
+      $('payoutMin').value = r.data.payoutMinUsd == null ? '' : String(r.data.payoutMinUsd);
+      $('payoutMax').value = r.data.payoutMaxUsd == null ? '' : String(r.data.payoutMaxUsd);
+      payoutControls();
+      if (writing) {
+        $('jobList').innerHTML = '';
+        updateBatchBtn();
+        var auth = $('tab-auth');
+        if (auth && !auth.hidden) showTab('jobs');
+        else if (state.gateOpen) void loadJobs();
+      }
+      return;
+    }
+    if (r.status === 401 || r.status === 403) {
+      state.sessionToken = '';
+      state.member = null;
+      syncPayoutProfile();
+      $('confidentialityProfile').hidden = true;
+      $('jobList').innerHTML = '';
+      updateBatchBtn();
+      $('vpXamanStart').hidden = false;
+      $('vpXamanOut').hidden = true;
+      setMsg('vpXamanMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+      return;
+    }
+    if (!r.ok && r.status !== 0 && r.status !== 408 && r.status !== 429 && r.status < 500) {
+      current.pendingSave = null;
+      payoutMessage(PAYOUT_INVALID, 'err');
+      payoutControls();
+      return;
+    }
+    payoutMessage('Could not reach the VeriPro API.', 'err');
+    payoutControls();
+    current.waiting = true;
+    if (currentTab !== 'auth') return;
+    current.timer = setTimeout(function () {
+      current.timer = null;
+      if (payoutSession === current) void runPayout(current.pendingSave || undefined);
+    }, 5000);
+  }
+  function openPayoutProfile() {
+    syncPayoutProfile();
+    var current = payoutSession;
+    if (current.token && !current.busy && current.waiting && !current.timer) {
+      void runPayout(current.pendingSave || undefined);
+    } else if (current.token && !current.busy && !current.pendingSave && !current.timer) void runPayout();
+  }
+  if ($('payoutForm') && $('payoutForm').addEventListener) {
+    $('payoutForm').addEventListener('submit', function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      var min = payoutValue($('payoutMin').value);
+      var max = payoutValue($('payoutMax').value);
+      if ((min !== null && !Number.isFinite(min)) || (max !== null && !Number.isFinite(max))
+          || (min !== null && max !== null && min > max)) {
+        payoutMessage(PAYOUT_INVALID, 'err');
+        return;
+      }
+      void runPayout({ payoutMinUsd: min, payoutMaxUsd: max });
+    });
+    $('payoutForm').addEventListener('input', function () {
+      var current = payoutSession;
+      if (current.busy || !current.loaded) return;
+      if (current.timer) { clearTimeout(current.timer); current.timer = null; }
+      current.pendingSave = null;
+      current.waiting = false;
+      payoutMessage('');
+      payoutControls();
+    });
+    $('payoutClear').addEventListener('click', function () {
+      void runPayout({ payoutMinUsd: null, payoutMaxUsd: null });
+    });
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('online', function () {
+        var current = payoutSession;
+        if ((current.timer || current.waiting) && !current.busy) {
+          if (current.timer) clearTimeout(current.timer);
+          current.timer = null;
+          void runPayout(current.pendingSave || undefined);
+        }
+      });
+    }
+  }
+
+  var jobsLoadId = 0;
+  var releaseRecoveryTimer = null;
+  var releaseRecovery = false;
+  var releaseSavedRows = null;
+  var acceptMessageVersion = 0;
+
+  function showAcceptMessage(text, kind) {
+    acceptMessageVersion++;
+    pendingAcceptError = { text: text, kind: kind };
+    setMsg('jobsMsg', text, kind);
+  }
+  function clearAcceptError() {
+    if (!pendingAcceptError) return;
+    pendingAcceptError = null;
+    acceptMessageVersion++;
+    setMsg('jobsMsg', '', '');
+  }
+
+  function markReleaseRecovery(delay) {
+    releaseRecovery = true;
+    if (releaseRecoveryTimer) clearTimeout(releaseRecoveryTimer);
+    releaseRecoveryTimer = delay ? setTimeout(function () {
+      releaseRecoveryTimer = null;
+      if (releaseRecovery) void loadJobs('release');
+    }, delay) : null;
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', function () {
+      if (releaseRecovery) {
+        markReleaseRecovery(0);
+        void loadJobs('release');
+      }
+    });
+  }
+
+  async function loadJobs(preserveMessage) {
+    var loadId = ++jobsLoadId;
+    var messageVersion = acceptMessageVersion;
+    var staleMessage = function () { return messageVersion !== acceptMessageVersion; };
+    var jobsMsg = $('jobsMsg');
+    var quiet = preserveMessage === 'release' || preserveMessage === 'accept-race';
+    var preserved = (preserveMessage === true || quiet) && jobsMsg
+      ? { text: jobsMsg.textContent, className: jobsMsg.className } : null;
     var params = new URLSearchParams();
     var q = ($('qSearch').value || '').trim();
     var tr = $('qTrade').value;
@@ -599,42 +1149,95 @@ textarea{min-height:74px;resize:vertical}
     if (wg) params.set('sourceWing', wg);
     var qs = params.toString() ? '?' + params.toString() : '';
     var list = $('jobList');
+    var previous = quiet
+      ? (list.children.length === 0 && releaseSavedRows ? releaseSavedRows : [...list.children])
+      : null;
+    releaseSavedRows = previous;
+    function restoreReleaseList() {
+      if (loadId !== jobsLoadId) return;
+      list.innerHTML = '';
+      previous.forEach(function (row) { list.appendChild(row); });
+      releaseRecovery = true;
+      setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+    }
     list.innerHTML = '';
     try {
       var r = await api('GET', '/jobs' + qs);
-      if (!r.ok) {
-        setMsg('jobsMsg', 'Could not load jobs (' + ((r.data && r.data.error) || r.status) + ').', 'err');
-        return;
+      var memberStatusMessage = r.data && r.data.memberStatus ? String(r.data.message || '') : '';
+      var jobs = [];
+      var cursors = {};
+      while (true) {
+        if (loadId !== jobsLoadId) return;
+        if (!r.ok) {
+          if (quiet) { restoreReleaseList(); return; }
+          if (staleMessage()) return;
+          setMsg('jobsMsg', 'Could not load jobs (' + ((r.data && r.data.error) || r.status) + ').', 'err');
+          return;
+        }
+        jobs = jobs.concat((r.data && r.data.jobs) || []);
+        var next = r.data && r.data.nextCursor;
+        if (!next) break;
+        if (cursors[next]) throw new Error('cursor');
+        cursors[next] = true;
+        var nextParams = new URLSearchParams(params.toString());
+        nextParams.set('cursor', next);
+        r = await api('GET', '/jobs?' + nextParams.toString());
       }
-      var jobs = (r.data && r.data.jobs) || [];
-      setMsg('jobsMsg', jobs.length ? ('Showing ' + jobs.length + ' VeriPro job' + (jobs.length === 1 ? '' : 's') + '.') : 'No matching jobs yet.', jobs.length ? 'ok' : '');
+      if (!staleMessage()) {
+        releaseRecovery = false;
+        if (releaseRecoveryTimer) { clearTimeout(releaseRecoveryTimer); releaseRecoveryTimer = null; }
+      }
+      releaseSavedRows = null;
+      if (staleMessage()) {
+        // Keep the result of an acceptance that finished after this load began.
+      } else if (preserved && (!quiet || preserveMessage === 'accept-race')) {
+        setMsg('jobsMsg', preserved.text, '');
+        if (!pendingAcceptError) jobsMsg.className = preserved.className;
+      } else if (memberStatusMessage) {
+        setMsg('jobsMsg', memberStatusMessage, 'warn');
+      } else {
+        setMsg('jobsMsg', jobs.length ? ('Showing ' + jobs.length + ' VeriPro job' + (jobs.length === 1 ? '' : 's') + '.') : 'No matching jobs yet.', jobs.length ? 'ok' : '');
+      }
       jobs.forEach(function (j) {
         var row = document.createElement('article');
         row.className = 'jobrow';
         var left = document.createElement('div');
         var title = document.createElement('h3');
-        title.textContent = j.jobTitle;
-        var scope = document.createElement('p');
-        scope.style.fontSize = '13.5px';
-        scope.style.color = 'var(--soft)';
-        scope.style.marginTop = '4px';
-        scope.textContent = j.scopeSummary;
+        title.textContent = j.item != null ? (String(j.quantity) + ' × ' + String(j.item)) : j.jobTitle;
         var meta = document.createElement('div');
         meta.className = 'jobmeta';
-        [
-          j.tradeCategory,
-          j.jurisdiction,
-          'Wing: ' + j.sourceWing,
-          'Status: ' + j.status,
-          j.acceptedPro ? ('Pro: ' + j.acceptedPro.organizationName) : 'Awaiting verified pro',
-        ].forEach(function (t) {
-          var s = document.createElement('span');
-          s.className = 'chip';
-          s.textContent = t;
-          meta.appendChild(s);
-        });
         left.appendChild(title);
-        left.appendChild(scope);
+        if (j.preview || j.status === 'open' && !(j.posterMemberId && state.member && String(j.posterMemberId) === String(state.member.id))) {
+          var tradeLabel = TRADE_LABELS[j.tradeCategory] || j.tradeCategory;
+          [tradeLabel, j.area ? areaLabel(j.area) : j.postalCode ? ('ZIP code: ' + j.postalCode) : ''].filter(Boolean).forEach(function (t) {
+            var s = document.createElement('span');
+            s.className = 'plainmeta';
+            s.textContent = t;
+            meta.appendChild(s);
+          });
+          meta.style.gap = '14px';
+        } else {
+          var scope = document.createElement('p');
+          scope.style.fontSize = '13.5px';
+          scope.style.color = 'var(--soft)';
+          scope.style.marginTop = '4px';
+          scope.textContent = j.scopeSummary;
+          left.appendChild(scope);
+          [
+            j.posterOrganization,
+            j.tradeCategory,
+            j.jurisdiction,
+            j.area ? areaLabel(j.area) : j.postalCode && String(j.jurisdiction || '').indexOf(j.postalCode) < 0 ? ('ZIP code: ' + j.postalCode) : '',
+            'Wing: ' + j.sourceWing,
+            'Status: ' + j.status,
+            j.acceptedPro ? ('Pro: ' + j.acceptedPro.organizationName) : 'Awaiting verified pro',
+          ].filter(Boolean).forEach(function (t) {
+            var s = document.createElement('span');
+            s.className = 'chip';
+            s.textContent = t;
+            meta.appendChild(s);
+          });
+        }
         left.appendChild(meta);
 
         var right = document.createElement('div');
@@ -642,9 +1245,46 @@ textarea{min-height:74px;resize:vertical}
         right.style.flexDirection = 'column';
         right.style.gap = '8px';
         right.style.alignItems = 'flex-end';
-        right.appendChild(makeUsdPill(j.amountUsd, j.totalXrp));
+        if (j.preview || j.status === 'open' && !(j.posterMemberId && state.member && String(j.posterMemberId) === String(state.member.id))) {
+          var payout = document.createElement('span');
+          payout.className = 'preview-amount';
+          payout.textContent = j.amountUsd != null ? formatUsd(j.amountUsd) : (j.totalXrp ? j.totalXrp + ' XRP' : '');
+          right.appendChild(payout);
+        } else {
+          right.appendChild(makeUsdPill(j.amountUsd, j.totalXrp));
+        }
+
+        if (j.confidentialityRequired) {
+          var renew = document.createElement('button');
+          renew.type = 'button';
+          renew.className = 'btn gold';
+          renew.textContent = 'Keep protected charities safe';
+          renew.addEventListener('click', async function () {
+            if (renew.disabled) return;
+            renew.disabled = true;
+            try {
+              if (await askConfidentiality(false)) await loadJobs();
+            } finally { renew.disabled = false; }
+          });
+          right.appendChild(renew);
+        }
 
         if (j.status === 'open') {
+          var pickWrap = document.createElement('label');
+          pickWrap.style.display = 'inline-flex';
+          pickWrap.style.alignItems = 'center';
+          pickWrap.style.gap = '6px';
+          pickWrap.style.fontSize = '12.5px';
+          pickWrap.style.color = 'var(--soft)';
+          var cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.className = 'vp-pick';
+          cb.value = j.needId;
+          cb.addEventListener('change', updateBatchBtn);
+          pickWrap.appendChild(cb);
+          pickWrap.appendChild(document.createTextNode('Select'));
+          right.appendChild(pickWrap);
+
           var accBtn = document.createElement('button');
           accBtn.type = 'button';
           accBtn.className = 'btn gold';
@@ -656,26 +1296,152 @@ textarea{min-height:74px;resize:vertical}
               return;
             }
             accBtn.disabled = true;
-            var ar = await api('POST', '/jobs/' + encodeURIComponent(j.needId) + '/accept', {});
-            accBtn.disabled = false;
-            if (!ar.ok) {
-              setMsg('jobsMsg', 'Could not accept job: ' + ((ar.data && ar.data.error) || ar.status), 'err');
-              return;
+            clearAcceptError();
+            try {
+              var ar = await acceptWithConfidentiality('/jobs/' + encodeURIComponent(j.needId) + '/accept', {});
+              if (!ar) return;
+              if (!ar.ok) {
+                handleAcceptFailure(ar);
+                return;
+              }
+              pendingAcceptError = null;
+              acceptMessageVersion++;
+              setMsg('jobsMsg', 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', 'ok');
+              loadJobs(true);
+            } catch (e) {
+              showAcceptMessage('Could not reach the VeriPro API.', 'err');
+              markReleaseRecovery(0);
+            } finally {
+              accBtn.disabled = false;
             }
-            setMsg('jobsMsg', 'Job accepted! Your XRPL wallet is now bound; payer may sign EscrowCreate.', 'ok');
-            loadJobs();
           });
           right.appendChild(accBtn);
+        }
+        if (j.posterMemberId === null && state.sessionToken && state.member && j.acceptedProId
+            && String(j.acceptedProId) === String(state.member.id) && j.status === 'accepted' && !j.escrow) {
+          var releaseBtn = document.createElement('button');
+          releaseBtn.type = 'button';
+          releaseBtn.className = 'btn';
+          releaseBtn.textContent = 'Release claim';
+          (function (button) {
+          button.addEventListener('click', async function () {
+            if (button.disabled) return;
+            button.disabled = true;
+            try {
+              var rr = await api('POST', '/jobs/' + encodeURIComponent(j.needId) + '/release-claim', {});
+              if (!rr.ok) {
+                if (rr.status === 401) {
+                  state.sessionToken = '';
+                  setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+                  showTab('auth');
+                  return;
+                }
+                if (rr.status >= 500 || rr.status === 0 || rr.status === 408 || rr.status === 429) {
+                  setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+                  markReleaseRecovery(4000);
+                  return;
+                }
+                // Another tab released it, or funding began: show the current state.
+                await loadJobs('release');
+                return;
+              }
+              await loadJobs('release');
+            } catch (e) {
+              setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+              markReleaseRecovery(0);
+            } finally {
+              button.disabled = false;
+            }
+          });
+          })(releaseBtn);
+          right.appendChild(releaseBtn);
         }
         row.appendChild(left);
         row.appendChild(right);
         list.appendChild(row);
       });
     } catch (e) {
-      setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
+      if (quiet) { restoreReleaseList(); return; }
+      if (loadId === jobsLoadId && !staleMessage()) setMsg('jobsMsg', 'Could not reach the VeriPro API.', 'err');
     }
   }
 
+  function handleAcceptFailure(response) {
+    var data = response.data || {};
+    var code = data.error;
+    if (response.status === 401 || code === 'session_expired' || code === 'unauthorized') {
+      state.sessionToken = '';
+      setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+      showTab('auth');
+      return;
+    }
+    if (response.status >= 500 || response.status === 0 || response.status === 408 || response.status === 429) {
+      showAcceptMessage('Could not reach the VeriPro API.', 'err');
+      markReleaseRecovery(4000);
+      return;
+    }
+    var isRace = function (c) { return c === 'job_already_accepted' || c === 'need_already_claimed'; };
+    var failed = Array.isArray(data.failed) ? data.failed : [];
+    var race = isRace(code) || failed.some(function (f) { return f && isRace(f.error); })
+      || (response.status === 409 && !code && failed.length === 0);
+    if (race) {
+      setMsg('jobsMsg', 'Already accepted by another verified pro.', 'err');
+      void loadJobs('accept-race');
+      return;
+    }
+    void loadJobs('release');
+  }
+
+  function selectedNeedIds() {
+    return Array.from(document.querySelectorAll('#jobList input.vp-pick:checked')).map(function (el) { return el.value; });
+  }
+  function updateBatchBtn() {
+    var btn = $('acceptSelected');
+    if (!btn) return;
+    var n = selectedNeedIds().length;
+    btn.hidden = n === 0;
+    btn.textContent = n > 0 ? ('Accept selected (' + n + ')') : 'Accept selected';
+  }
+  if ($('acceptSelected')) {
+    $('acceptSelected').addEventListener('click', async function () {
+      var ids = selectedNeedIds();
+      if (!ids.length) { setMsg('jobsMsg', 'Select at least one open job first.', 'err'); return; }
+      if (!state.sessionToken) {
+        setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+        showTab('auth');
+        return;
+      }
+      var btn = $('acceptSelected');
+      btn.disabled = true;
+      clearAcceptError();
+      try {
+        var r = await acceptWithConfidentiality('/jobs/accept-batch', { needIds: ids });
+        if (!r) return;
+        if (r.status === 401 || (r.data && (r.data.error === 'session_expired' || r.data.error === 'unauthorized'))) {
+          state.sessionToken = '';
+          setMsg('jobsMsg', 'Sign in with Xaman as a verified professional, tradesperson, or supplier to accept a job.', 'err');
+          showTab('auth');
+          return;
+        }
+        var okCount = (r.data && Array.isArray(r.data.accepted)) ? r.data.accepted.length : 0;
+        var failCount = (r.data && Array.isArray(r.data.failed)) ? r.data.failed.length : 0;
+        if (!r.ok && okCount === 0) {
+          handleAcceptFailure(r);
+          return;
+        }
+        pendingAcceptError = null;
+        acceptMessageVersion++;
+        setMsg('jobsMsg', 'Accepted ' + okCount + ' job' + (okCount === 1 ? '' : 's') + (failCount ? ' (' + failCount + ' already taken).' : '.'), 'ok');
+        loadJobs(true);
+      } catch (e) {
+        showAcceptMessage('Could not reach the VeriPro API.', 'err');
+        markReleaseRecovery(0);
+      } finally {
+        btn.disabled = false;
+        updateBatchBtn();
+      }
+    });
+  }
   $('jobFilterForm').addEventListener('submit', function (ev) { ev.preventDefault(); loadJobs(); });
   $('refreshJobs').addEventListener('click', loadJobs);
 
@@ -693,6 +1459,7 @@ textarea{min-height:74px;resize:vertical}
       sourceWing: $('jobWing').value,
       jobTitle: $('jobTitle').value.trim(),
       jurisdiction: $('jobJurisdiction').value.trim(),
+      ...($('jobPostalCode').value.trim() ? { postalCode: $('jobPostalCode').value.trim() } : {}),
       scopeSummary: $('jobScope').value.trim(),
       amountUsd: Number($('jobUsd').value),
       unitPriceXrp: $('jobXrp').value.trim(),
@@ -716,63 +1483,247 @@ textarea{min-height:74px;resize:vertical}
   });
 
   // --- Xaman sign-in ---
+  var XAMAN_PENDING_KEY = 'veripro.xamanPending.v1';
+  var xamanStarting = false;
+  var xamanCompleted = null;
+  var xamanChannel = null;
+  var xamanHandoff = null;
+
+  function saveXaman(x) {
+    try {
+      if (x) {
+        sessionStorage.setItem(XAMAN_PENDING_KEY, JSON.stringify({
+          requestId: x.requestId, expiresAt: x.expiresAt, signUrl: x.signUrl, qrUrl: x.qrUrl
+        }));
+      } else {
+        sessionStorage.removeItem(XAMAN_PENDING_KEY);
+      }
+    } catch (e) { /* The return URL and HttpOnly cookie still restore the request. */ }
+  }
+
   function stopXamanWait() {
     if (state.xamanSocket) { try { state.xamanSocket.close(); } catch (e) { /* ignore */ } state.xamanSocket = null; }
     $('vpXamanWait').hidden = true;
     $('vpXamanStartRow').hidden = false;
   }
 
-  async function pollXaman() {
-    if (!state.xaman) return;
-    var r = await api('POST', '/auth/xaman/' + encodeURIComponent(state.xaman.requestId), { requestSecret: state.xaman.requestSecret });
-    if (r.status === 202) { setMsg('vpXamanMsg', 'Waiting for Xaman signature…', ''); return; }
+  function finishXaman() {
     stopXamanWait();
     state.xaman = null;
-    if (!r.ok) {
-      setMsg('vpXamanMsg', 'Xaman sign-in did not complete: ' + ((r.data && r.data.error) || r.status), 'err');
-      return;
+    saveXaman(null);
+    if (xamanHandoff) {
+      var h = xamanHandoff;
+      xamanHandoff = null;
+      xamanHandoffResolve(h, null);
     }
-    state.sessionToken = r.data.session.token;
-    state.member = r.data.member;
+  }
+
+  function xamanHandoffResolve(h, data) {
+    h.retry && clearIntervalSafe(h.retry);
+    clearTimeout(h.timer);
+    h.resolve(data);
+  }
+  function clearIntervalSafe(id) {
+    if (typeof clearInterval === 'function') clearInterval(id);
+  }
+
+  function showXamanSession(requestId, data) {
+    state.sessionToken = data.session.token;
+    state.member = data.member;
+    $('confidentialityProfile').hidden = false;
+    syncPayoutProfile();
+    if ($('tab-auth') && !$('tab-auth').hidden) openPayoutProfile();
+    $('jobList').innerHTML = '';
+    updateBatchBtn();
+    if ($('tab-jobs') && !$('tab-jobs').hidden && state.gateOpen) void loadJobs();
+    xamanCompleted = { requestId: requestId, data: { session: data.session, member: data.member } };
     $('vpXamanStart').hidden = true;
     $('vpXamanOut').hidden = false;
     $('sideSessionInfo').textContent = state.member.organizationName + ' (' + state.member.memberRole + ')';
     setMsg('vpXamanMsg', 'Signed in with Xaman as ' + state.member.organizationName + '.', 'ok');
   }
 
-  $('vpXamanStart').addEventListener('click', async function () {
-    setMsg('vpXamanMsg', 'Starting Xaman sign-in…', '');
+  // Only one request can finish a sign-in. If another tab of this site finished it,
+  // that tab shares the in-memory session with this one; nothing is stored on disk.
+  try {
+    if (typeof window.BroadcastChannel === 'function') {
+      xamanChannel = new window.BroadcastChannel('veripro-xaman-signin');
+      xamanChannel.onmessage = function (ev) {
+        var d = ev && ev.data;
+        if (!d || typeof d.requestId !== 'string') return;
+        if (d.type === 'request' && xamanCompleted && state.sessionToken && xamanCompleted.requestId === d.requestId) {
+          xamanChannel.postMessage({ type: 'session', requestId: d.requestId, data: xamanCompleted.data });
+        } else if (d.type === 'session' && xamanHandoff && xamanHandoff.requestId === d.requestId
+                   && d.data && d.data.session && d.data.member) {
+          var h = xamanHandoff;
+          xamanHandoff = null;
+          xamanHandoffResolve(h, d.data);
+        }
+      };
+    }
+  } catch (e) { xamanChannel = null; }
+
+  function recoverXamanFromOtherTab(requestId) {
+    if (!xamanChannel) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      var ask = function () { xamanChannel.postMessage({ type: 'request', requestId: requestId }); };
+      var h = { requestId: requestId, resolve: resolve, retry: null, timer: null };
+      h.timer = setTimeout(function () {
+        if (xamanHandoff === h) xamanHandoff = null;
+        xamanHandoffResolve(h, null);
+      }, 2000);
+      if (typeof setInterval === 'function') h.retry = setInterval(ask, 400);
+      xamanHandoff = h;
+      ask();
+    });
+  }
+
+  function pollXaman() {
+    if (!state.xaman) return Promise.resolve();
+    var current = state.xaman;
+    if (current.polling) return current.polling;
+    current.polling = checkXaman(current).finally(function () { current.polling = null; });
+    return current.polling;
+  }
+
+  function keepXamanWaiting(current) {
+    if (current.expiresAt && Date.now() > Date.parse(current.expiresAt) + 30000) {
+      finishXaman();
+      setMsg('vpXamanMsg', 'Not signed in.', '');
+    }
+  }
+
+  async function checkXaman(current) {
+    var r;
     try {
-      var r = await api('POST', '/auth/xaman/start', {});
-      if (!r.ok) { setMsg('vpXamanMsg', 'Could not start Xaman sign-in: ' + ((r.data && r.data.error) || r.status), 'err'); return; }
-      state.xaman = { requestId: r.data.requestId, requestSecret: r.data.requestSecret };
-      $('vpXamanQr').src = r.data.qrUrl;
-      $('vpXamanOpen').href = r.data.signUrl;
-      $('vpXamanStartRow').hidden = true;
-      $('vpXamanWait').hidden = false;
-      setMsg('vpXamanMsg', 'Scan or tap Open Xaman and slide to sign in.', '');
-      if (state.xamanSocket) { try { state.xamanSocket.close(); } catch (e) { /* ignore */ } }
-      var current = state.xaman;
-      state.xamanSocket = window.VeriCharXamanWatch(r.data.websocketUrl, {
+      r = current.requestSecret
+        ? await api('POST', '/auth/xaman/' + encodeURIComponent(current.requestId), { requestSecret: current.requestSecret })
+        : await api('POST', '/auth/xaman/' + encodeURIComponent(current.requestId), { resume: true }, true);
+    } catch (e) {
+      if (state.xaman === current) keepXamanWaiting(current);
+      return;
+    }
+    if (state.xaman !== current) return;
+    if (r.status === 202) { setMsg('vpXamanMsg', 'Waiting for Xaman signature…', ''); return; }
+    if (r.status === 0 || r.status >= 500 || r.status === 408 || r.status === 429) {
+      keepXamanWaiting(current);
+      return;
+    }
+    var data = r.data;
+    if (!r.ok && r.status === 409 && r.data && r.data.error === 'xaman_request_used') {
+      data = await recoverXamanFromOtherTab(current.requestId);
+      if (state.xaman !== current) return;
+    }
+    if (data && data.session && data.member && (r.ok || r.status === 409)) {
+      finishXaman();
+      showXamanSession(current.requestId, data);
+      if (xamanChannel) xamanChannel.postMessage({ type: 'session', requestId: current.requestId, data: xamanCompleted.data });
+      return;
+    }
+    finishXaman();
+    setMsg('vpXamanMsg', 'Xaman sign-in did not complete: ' + ((r.data && r.data.error) || r.status), 'err');
+  }
+
+  function watchXaman(current, websocketUrl) {
+    if (current.qrUrl) $('vpXamanQr').src = current.qrUrl;
+    $('vpXamanQr').hidden = !current.qrUrl;
+    if (current.signUrl) $('vpXamanOpen').href = current.signUrl;
+    $('vpXamanOpen').hidden = !current.signUrl;
+    $('vpXamanStartRow').hidden = true;
+    $('vpXamanWait').hidden = false;
+    if (state.xamanSocket) { try { state.xamanSocket.close(); } catch (e) { /* ignore */ } }
+    if (typeof window.VeriCharXamanWatch === 'function') {
+      state.xamanSocket = window.VeriCharXamanWatch(websocketUrl, {
         active: function () { return state.xaman === current; },
         poll: function () { return pollXaman(); },
         message: function (d) { if (typeof d.signed === 'boolean' || d.expired === true) pollXaman(); }
       });
+    }
+  }
+
+  $('vpXamanStart').addEventListener('click', async function () {
+    if (xamanStarting || state.xaman) return;
+    xamanStarting = true;
+    setMsg('vpXamanMsg', 'Starting Xaman sign-in…', '');
+    try {
+      var r = await api('POST', '/auth/xaman/start', { client: 'web' }, true);
+      if (!r.ok) { setMsg('vpXamanMsg', 'Could not start Xaman sign-in: ' + ((r.data && r.data.error) || r.status), 'err'); return; }
+      state.xaman = {
+        requestId: r.data.requestId, requestSecret: r.data.requestSecret,
+        expiresAt: r.data.expiresAt, signUrl: r.data.signUrl, qrUrl: r.data.qrUrl
+      };
+      saveXaman(state.xaman);
+      setMsg('vpXamanMsg', 'Scan or tap Open Xaman and slide to sign in.', '');
+      watchXaman(state.xaman, r.data.websocketUrl);
     } catch (e) {
       setMsg('vpXamanMsg', 'Could not reach VeriPro API for Xaman sign-in.', 'err');
+    } finally {
+      xamanStarting = false;
     }
   });
   $('vpXamanCheck').addEventListener('click', pollXaman);
-  $('vpXamanCancel').addEventListener('click', function () { state.xaman = null; stopXamanWait(); setMsg('vpXamanMsg', 'Cancelled.', ''); });
+  $('vpXamanCancel').addEventListener('click', function () { finishXaman(); setMsg('vpXamanMsg', 'Cancelled.', ''); });
   $('vpXamanOut').addEventListener('click', async function () {
+    xamanCompleted = null;
     if (state.sessionToken) { try { await api('POST', '/auth/logout', {}); } catch (e) { /* ignore */ } }
     state.sessionToken = '';
     state.member = null;
+    pendingAcceptError = null;
+    $('confidentialityProfile').hidden = true;
+    syncPayoutProfile();
+    $('jobList').innerHTML = '';
+    updateBatchBtn();
+    if ($('tab-jobs') && !$('tab-jobs').hidden && state.gateOpen) void loadJobs();
     $('vpXamanStart').hidden = false;
     $('vpXamanOut').hidden = true;
     $('sideSessionInfo').textContent = 'Not signed in';
     setMsg('vpXamanMsg', 'Signed out.', '');
   });
+
+  function resumeXamanAfterPause() {
+    if (typeof document.visibilityState !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (!state.xaman) return;
+    var current = state.xaman;
+    if (current.expiresAt && Date.now() <= Date.parse(current.expiresAt) && !state.xamanSocket) {
+      watchXaman(current, null);
+    }
+    void pollXaman();
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('online', resumeXamanAfterPause);
+    window.addEventListener('pageshow', function (ev) { if (ev && ev.persisted) resumeXamanAfterPause(); });
+  }
+  if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', resumeXamanAfterPause);
+
+  (function resumeXaman() {
+    var params = new URLSearchParams(location.search || '');
+    var returned = params.get('xaman');
+    var saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(XAMAN_PENDING_KEY) || 'null'); } catch (e) { saved = null; }
+    if (params.has('xaman')) {
+      params.delete('xaman');
+      var rest = params.toString();
+      if (typeof history !== 'undefined' && history && history.replaceState) {
+        history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + (location.hash || ''));
+      }
+    }
+    var idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    var x = null;
+    if (saved && typeof saved.requestId === 'string' && idPattern.test(saved.requestId)) x = saved;
+    if (returned && idPattern.test(returned)) {
+      returned = returned.toLowerCase();
+      if (!x || x.requestId.toLowerCase() !== returned) {
+        x = { requestId: returned, expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString() };
+      }
+    }
+    if (!x) { saveXaman(null); return; }
+    showTab('auth');
+    state.xaman = { requestId: x.requestId, expiresAt: x.expiresAt, signUrl: x.signUrl, qrUrl: x.qrUrl };
+    saveXaman(state.xaman);
+    setMsg('vpXamanMsg', 'Waiting for Xaman signature…', '');
+    watchXaman(state.xaman, null);
+    void pollXaman();
+  })();
 
   $('registerForm').addEventListener('submit', async function (ev) {
     ev.preventDefault();
@@ -941,7 +1892,7 @@ textarea{min-height:74px;resize:vertical}
   async function downloadEarningsCsv() {
     if (!state.sessionToken) { setMsg('vpEarnMsg', 'Sign in with Xaman as a verified member to download your earnings.', 'warn'); return; }
     var headers = { accept: 'text/csv' };
-    headers['x-charity-session'] = state.sessionToken;
+    headers['Authorization'] = 'Bearer ' + state.sessionToken;
     var res = await fetch(API + '/v1/veripro/earnings.csv?taxYear=' + encodeURIComponent(String(earnYear)), { headers: headers });
     if (!res.ok) { setMsg('vpEarnMsg', 'The CSV could not be downloaded. Try again.', 'err'); return; }
     var blob = await res.blob();

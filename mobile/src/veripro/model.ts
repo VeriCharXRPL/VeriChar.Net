@@ -39,14 +39,14 @@ export const ROLE_LABEL: Record<MemberRole, string> = {
 export const TRADE_LABEL: Record<string, string> = {
   electrical: 'Electrical',
   plumbing: 'Plumbing',
-  hvac: 'Heating and cooling',
-  roofing_structural: 'Roofing and structural',
-  general_contracting: 'General contracting',
-  medical_supplies: 'Medical supplies',
-  logistics_freight: 'Logistics and freight',
-  emergency_equipment: 'Emergency equipment',
-  civil_infrastructure: 'Civil infrastructure',
-  specialized_services: 'Specialized services',
+  hvac: 'HVAC',
+  roofing_structural: 'Roofing & Structural',
+  general_contracting: 'General Contracting',
+  medical_supplies: 'Medical Supplies',
+  logistics_freight: 'Logistics & Freight',
+  emergency_equipment: 'Emergency Equipment',
+  civil_infrastructure: 'Civil Infrastructure',
+  specialized_services: 'Specialized Services',
 };
 
 export const RECORD_LABEL: Record<string, string> = {
@@ -171,6 +171,7 @@ export interface PostJobForm {
 }
 
 export interface JobBody {
+  postalCode?: string;
   posterMemberId: string;
   tradeCategory: string;
   jobTitle: string;
@@ -226,8 +227,31 @@ export function buildJobBody(f: PostJobForm, nowMs = Date.now()): { ok: true; bo
   };
 }
 
+export type CharityArea = { kind: 'place' | 'county' | 'state'; name: string; state: string };
+
+export const AREA_LABELS = {
+  place: 'Within the {Town}, {ST} area',
+  county: 'Within the {County} County, {ST} area',
+  state: 'Within the {State} area',
+} as const;
+
+export function areaLabel(area: CharityArea | null | undefined): string {
+  if (!area || !area.name) return '';
+  if (area.kind === 'state') return AREA_LABELS.state.replace('{State}', () => area.name);
+  const equivalent = area.kind === 'county' && (/ (Parish|Borough|Census Area|Municipality|Island)$/.test(area.name) || area.state === 'VI' || area.state === 'GU');
+  const kind = equivalent ? 'place' : area.kind;
+  const template = AREA_LABELS[kind];
+  if (!template) return '';
+  return template.replace(kind === 'county' ? '{County}' : '{Town}', () => area.name).replace('{ST}', () => area.state);
+}
+
 export interface VeriProJob {
   needId: string;
+  item?: string;
+  postalCode?: string | null;
+  area?: CharityArea | null;
+  preview?: boolean;
+  confidentialityRequired?: boolean;
   posterMemberId: string;
   posterOrganization: string | null;
   acceptedProId: string | null;
@@ -277,7 +301,7 @@ export function escrowStatusLine(v: EscrowView | null): string {
   if (v.latestProof?.status === 'pending') return 'Drop-off proof sent. Waiting for confirmation.';
   if (v.latestProof?.status === 'disputed') return 'A problem was reported with this delivery.';
   if (v.escrow.status === 'funded') return 'Funds are locked for this job. Send the drop-off proof when the work is done.';
-  return 'Status: ' + v.escrow.status + '.';
+  return 'Status: ' + v.escrow.status;
 }
 
 export function gateCopy(code: string): string | null {

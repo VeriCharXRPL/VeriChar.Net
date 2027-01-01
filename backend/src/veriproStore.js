@@ -13,6 +13,14 @@
 const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
+const {
+  confidentialityFingerprintRecord, confidentialityFingerprintRecords,
+  matchesConfidentialityFingerprint, normalizeConfidentialityAddress,
+} = require('./proConfidentiality');
+
+function comparableAddress(address) {
+  try { return normalizeConfidentialityAddress(address); } catch { return address; }
+}
 
 const iso = (v) => (v == null ? null : new Date(v).toISOString());
 const clone = (v) => (v == null ? v : structuredClone(v));
@@ -23,6 +31,8 @@ function memberFromRow(r) {
     memberRole: r.member_role,
     organizationName: r.organization_name,
     tradeCategory: r.trade_category,
+    payoutMinUsd: r.payout_min_usd == null ? null : Number(r.payout_min_usd),
+    payoutMaxUsd: r.payout_max_usd == null ? null : Number(r.payout_max_usd),
     jurisdiction: r.jurisdiction,
     xrplAddress: r.xrpl_address,
     applicationId: r.application_id || null,
@@ -71,6 +81,20 @@ function jobFromRow(r) {
   };
 }
 
+function confidentialityFromRow(r) {
+  return {
+    memberId: r.member_id,
+    account: r.account,
+    version: r.version,
+    textSha256: r.text_sha256,
+    text: r.accepted_text,
+    acceptedAt: iso(r.accepted_at),
+    platform: r.platform,
+    ...(r.account_fingerprint ? { accountFingerprint: r.account_fingerprint } : {}),
+    ...(r.account_fingerprint_key_id ? { accountFingerprintKeyId: r.account_fingerprint_key_id } : {}),
+  };
+}
+
 function pgConflict(err) {
   if (!err || err.code !== '23505') return null;
   const c = err.constraint || '';
@@ -101,12 +125,191 @@ function anchorWalletReadable(row, member) {
 }
 
 function createMemoryVeriProStore() {
+  let claimLimitReached = null;
+  let deletionCleanup = null;
+  let deletionClaims = null;
+  let deletionEscrows = null;
+  let deletionSnapshot = null;
   const members = new Map();
   const jobs = new Map();
   const anchors = new Map();
+  const confidentiality = new Map();
+  const deletedConfidentiality = [];
 
   return {
+    async recordConfidentialityAcceptance(record) {
+      const member = members.get(record.memberId);
+      if (!member || member.status !== 'verified') return null;
+      const key = JSON.stringify([record.memberId, record.version, record.textSha256]);
+      if (!confidentiality.has(key)) confidentiality.set(key, Object.freeze(clone(record)));
+      return clone(confidentiality.get(key));
+    },
+    async getConfidentialityAcceptance(memberId, version = null, textSha256 = null) {
+      const rows = [...confidentiality.values()].filter((r) => r.memberId === memberId
+        && (version === null || (r.version === version && r.textSha256 === textSha256)));
+      rows.sort((a, b) => Date.parse(b.acceptedAt) - Date.parse(a.acceptedAt));
+      return clone(rows[0] || null);
+    },
+    bindDeletionCleanup(cleanup) {
+      deletionCleanup = cleanup;
+    },
+    bindDeletionEscrows(read) {
+      deletionEscrows = read;
+    },
+    memoryMemberSessionAllowed(applicationId) {
+      if (!anchors.has(applicationId)) return true;
+      for (const m of members.values()) {
+        if (!m.deletedAt && m.applicationId === applicationId) return true;
+      }
+      return false;
+    },
+    bindDeletionClaims(release) {
+      deletionClaims = release;
+    },
+    deleteMemberForWallet(address) {
+      const wanted = comparableAddress(address);
+      for (const m of members.values()) {
+        if (!m.deletedAt && comparableAddress(m.xrplAddress) === wanted) return this.removeMember(m.id);
+      }
+      return false;
+    },
+    async deleteMember(id) {
+      return this.removeMember(id);
+    },
+    removeMember(id) {
+      const member = members.get(id);
+      if (!member || member.deletedAt) return false;
+      const wallet = comparableAddress(member.xrplAddress);
+      for (const { escrow, need } of deletionEscrows ? deletionEscrows() : []) {
+        const job = jobs.get(escrow.needId);
+        if ((job && (job.posterMemberId === id || job.acceptedProId === id))
+            || (need && ((member.applicationId && need.applicationId === member.applicationId)
+              || need.claimedByMemberId === id
+              || (!need.claimedByMemberId && need.vendorAddress === wallet)))
+            || escrow.owner === wallet || escrow.destination === wallet) {
+          throw require('./veriproDeletion').activeEscrowError();
+        }
+      }
+      // Compute every fingerprint before changing anything, so a missing key leaves the member intact.
+      const keys = [...confidentiality.keys()].filter((key) => confidentiality.get(key).memberId === id);
+      const scrubbed = keys.map((key) => {
+        const r = confidentiality.get(key);
+        const { fingerprint, keyId } = confidentialityFingerprintRecord(r.account);
+        return Object.freeze({
+          memberId: null,
+          account: null,
+          accountFingerprint: fingerprint,
+          accountFingerprintKeyId: keyId,
+          version: r.version,
+          textSha256: r.textSha256,
+          text: null,
+          acceptedAt: r.acceptedAt,
+          platform: null,
+          scrubbedAt: iso(Date.now()),
+        });
+      });
+      const anchor = member.applicationId ? anchors.get(member.applicationId) : null;
+      const ownAnchor = anchor && anchor.kind === 'veripro_member' ? anchor : null;
+      const restorePortal = deletionSnapshot ? deletionSnapshot() : null;
+      const savedJobs = new Map(jobs);
+      const savedConfidentiality = new Map(confidentiality);
+      const savedDeletedCount = deletedConfidentiality.length;
+      const savedAnchor = ownAnchor ? { ...ownAnchor } : null;
+      try {
+        // Revoke sessions first: if this fails, the member and its other data remain unchanged.
+        if (deletionCleanup && (ownAnchor || deletionClaims)) {
+          deletionCleanup(ownAnchor ? ownAnchor.id : null, [...new Set([member.xrplAddress, wallet])],
+            [...anchors.values()].filter((a) => a.kind === 'veripro_member').map((a) => a.id));
+        }
+        const releasedClaims = deletionClaims
+          ? deletionClaims(id, [...new Set([member.xrplAddress, wallet])], jobs, ownAnchor ? ownAnchor.id : null)
+          : [];
+        for (const key of keys) confidentiality.delete(key);
+        deletedConfidentiality.push(...scrubbed);
+        for (const [needId, job] of jobs) {
+          if (job.acceptedProId === id) {
+            jobs.set(needId, releasedClaims.includes(needId) && job.jobStatus === 'accepted'
+              ? { ...job, acceptedProId: null, jobStatus: 'open', acceptedAt: null, updatedAt: iso(Date.now()) }
+              : { ...job, acceptedProId: null });
+          }
+        }
+        if (ownAnchor) {
+          Object.assign(ownAnchor, {
+            status: 'rejected', organizationName: 'Deleted', xrplAccount: null,
+            private_data: Buffer.alloc(0), private_nonce: Buffer.alloc(0), private_auth_tag: Buffer.alloc(0),
+            updatedAt: iso(Date.now()),
+          });
+        }
+        if ([...jobs.values()].some((job) => job.posterMemberId === id)) {
+          // Posted jobs must retain a reference to their poster; the remaining row holds no personal data.
+          const ts = iso(Date.now());
+          members.set(id, {
+            id: member.id,
+            memberRole: member.memberRole,
+            organizationName: 'Deleted',
+            tradeCategory: member.tradeCategory,
+            payoutMinUsd: null,
+            payoutMaxUsd: null,
+            jurisdiction: '',
+            xrplAddress: null,
+            applicationId: null,
+            status: 'rejected',
+            publicRecord: { source: member.publicRecord.source, matchResult: 'revoked', recordId: '' },
+            contactEmail: { address: '', verified: false, verifiedAt: null },
+            emailChallengeHash: null,
+            emailChallengeExpiresAt: null,
+            sanctionsScreening: { result: 'unscreened', screenedAt: null },
+            verifiedBy: null,
+            verifiedAt: null,
+            rejectionReason: null,
+            createdAt: member.createdAt,
+            updatedAt: ts,
+            deletedAt: ts,
+          });
+        } else {
+          members.delete(id);
+        }
+        return true;
+      } catch (error) {
+        const restoreMap = (map, saved) => {
+          map.clear();
+          for (const [key, value] of saved) map.set(key, value);
+        };
+        restoreMap(jobs, savedJobs);
+        restoreMap(confidentiality, savedConfidentiality);
+        deletedConfidentiality.length = savedDeletedCount;
+        members.set(id, member);
+        if (ownAnchor) {
+          for (const key of Object.keys(ownAnchor)) delete ownAnchor[key];
+          Object.assign(ownAnchor, savedAnchor);
+        }
+        if (restorePortal) restorePortal();
+        throw error;
+      }
+    },
+    bindDeletionSnapshot(snapshot) { deletionSnapshot = snapshot; },
+    async getDeletedMember(id) {
+      const m = members.get(id);
+      return m && m.deletedAt ? clone(m) : null;
+    },
+    async findDeletedConfidentialityAcceptances(account) {
+      const candidates = confidentialityFingerprintRecords(account);
+      return deletedConfidentiality
+        .filter((r) => matchesConfidentialityFingerprint(
+          { fingerprint: r.accountFingerprint, keyId: r.accountFingerprintKeyId }, candidates))
+        .map(clone);
+    },
     async createMember(record, nowMs = Date.now()) {
+      const { NEED_TRADE_CATEGORIES } = require('./charityPortal');
+      if (!NEED_TRADE_CATEGORIES.includes(record.tradeCategory)) {
+        const error = Object.assign(new Error('invalid_trade_category'), {
+          code: record.tradeCategory == null ? '23502' : '23514',
+        });
+        throw error;
+      }
+      if (members.get(record.id)?.deletedAt) {
+        throw Object.assign(new Error('conflict'), { code: '23505' });
+      }
       for (const existing of members.values()) {
         if (existing.xrplAddress === record.xrplAddress) {
           return { conflict: 'member_address_taken' };
@@ -138,7 +341,11 @@ function createMemoryVeriProStore() {
     },
 
     async getMember(id) {
-      return clone(members.get(id) || null);
+      const m = members.get(id);
+      return m && !m.deletedAt ? clone(m) : null;
+    },
+    async getMembers(ids) {
+      return [...new Set(ids)].map((id) => members.get(id)).filter((m) => m && !m.deletedAt).map(clone);
     },
 
     async getMemberByAddress(xrplAddress) {
@@ -149,7 +356,7 @@ function createMemoryVeriProStore() {
     },
 
     async listMembers({ status, tradeCategory, memberRole } = {}) {
-      let rows = [...members.values()];
+      let rows = [...members.values()].filter((m) => !m.deletedAt);
       if (status) rows = rows.filter((m) => m.status === status);
       if (tradeCategory) rows = rows.filter((m) => m.tradeCategory === tradeCategory);
       if (memberRole) rows = rows.filter((m) => m.memberRole === memberRole);
@@ -157,9 +364,17 @@ function createMemoryVeriProStore() {
       return rows.map(clone);
     },
 
+    async setPayoutRange(id, { payoutMinUsd, payoutMaxUsd }, nowMs = Date.now()) {
+      const m = members.get(id);
+      if (!m || m.status !== 'verified') return null;
+      const next = { ...clone(m), payoutMinUsd, payoutMaxUsd, updatedAt: iso(nowMs) };
+      members.set(id, next);
+      return clone(next);
+    },
+
     async updateMember(id, patch, nowMs = Date.now()) {
       const m = members.get(id);
-      if (!m) return null;
+      if (!m || m.deletedAt) return null;
       const next = clone(m);
       if (patch.status !== undefined) next.status = patch.status;
       if (patch.applicationId !== undefined) next.applicationId = patch.applicationId;
@@ -177,7 +392,9 @@ function createMemoryVeriProStore() {
     },
 
     async ensureAnchorApplication(member, nowMs = Date.now()) {
-      const anchorId = member.applicationId || randomUUID();
+      const live = members.get(member.id);
+      if (!live || live.deletedAt) throw new Error('VeriPro member not found.');
+      const anchorId = live.applicationId || member.applicationId || randomUUID();
       const sealed = sealAnchorPrivateData(member);
       const anchor = {
         id: anchorId,
@@ -203,7 +420,15 @@ function createMemoryVeriProStore() {
       return clone(anchors.get(id) || null);
     },
 
+    memoryMemberExists(id) {
+      const m = members.get(id);
+      return Boolean(m && !m.deletedAt);
+    },
     async createJob(record, nowMs = Date.now()) {
+      if (!this.memoryMemberExists(record.posterMemberId)
+          || (record.acceptedProId && !this.memoryMemberExists(record.acceptedProId))) {
+        return { conflict: 'member_not_found' };
+      }
       if (jobs.has(record.needId)) return { conflict: 'job_exists' };
       const ts = iso(nowMs);
       const row = {
@@ -228,6 +453,19 @@ function createMemoryVeriProStore() {
 
     async getJob(needId) {
       return clone(jobs.get(needId) || null);
+    },
+    bindClaimLimit(check) {
+      claimLimitReached = check;
+    },
+    activeNativeClaims(memberId) {
+      return [...jobs.values()].filter((j) => j.acceptedProId === memberId && j.jobStatus === 'accepted').map((j) => j.needId);
+    },
+    nativeBindingMatches(need, memberId, address) {
+      const job = jobs.get(need.id);
+      if (!job || job.jobStatus !== 'accepted' || job.acceptedProId !== memberId || job.posterMemberId === memberId) return false;
+      const pro = members.get(memberId);
+      const poster = members.get(job.posterMemberId);
+      return Boolean(pro && poster && pro.xrplAddress === address && poster.xrplAddress === need.vendorAddress);
     },
 
     async listJobs({ posterMemberId, acceptedProId, tradeCategory, jobStatus, sourceWing, jurisdiction, query } = {}) {
@@ -255,11 +493,13 @@ function createMemoryVeriProStore() {
     },
 
     async acceptJob(needId, proMemberId, nowMs = Date.now()) {
+      if (!this.memoryMemberExists(proMemberId)) return { conflict: 'member_not_found' };
       const job = jobs.get(needId);
       if (!job) return null;
       if (job.jobStatus !== 'open' || job.acceptedProId) {
         return { conflict: 'job_already_accepted', jobStatus: job.jobStatus, acceptedProId: job.acceptedProId };
       }
+      if (claimLimitReached && claimLimitReached(proMemberId)) return { conflict: 'claim_limit_reached' };
       const ts = iso(nowMs);
       const next = {
         ...job,
@@ -366,14 +606,68 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       }
     },
 
+    async recordConfidentialityAcceptance(record) {
+      const saved = await db().query(
+        'INSERT INTO pro_confidentiality_acceptances (member_id, account, version, text_sha256, accepted_text, accepted_at, platform) ' +
+        "SELECT id, $2, $3, $4, $5, $6, $7 FROM veripro_members WHERE id = $1 AND status = 'verified' " +
+        'ON CONFLICT (member_id, version, text_sha256) DO NOTHING RETURNING *',
+        [record.memberId, record.account, record.version, record.textSha256, record.text, record.acceptedAt, record.platform]
+      );
+      if (saved.rows[0]) return confidentialityFromRow(saved.rows[0]);
+      const existing = await db().query(
+        'SELECT a.* FROM pro_confidentiality_acceptances a JOIN veripro_members m ON m.id = a.member_id ' +
+        "WHERE a.member_id = $1 AND a.version = $2 AND a.text_sha256 = $3 AND m.status = 'verified'",
+        [record.memberId, record.version, record.textSha256]
+      );
+      return existing.rows[0] ? confidentialityFromRow(existing.rows[0]) : null;
+    },
+    async deleteMember(id) {
+      const client = await db().connect();
+      try {
+        await client.query('BEGIN');
+        const deleted = await require('./veriproDeletion').deletePgMember(client, id);
+        await client.query('COMMIT');
+        return deleted;
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+    async previewMemberDeletion(id) {
+      return require('./veriproDeletion').memberDeletionPreview(db(), id);
+    },
+    async findDeletedConfidentialityAcceptances(account) {
+      const candidates = confidentialityFingerprintRecords(account);
+      const res = await db().query(
+        'SELECT a.* FROM pro_confidentiality_acceptances a '
+        + 'JOIN unnest($1::text[], $2::text[]) AS k(fingerprint, key_id) '
+        + 'ON a.account_fingerprint = k.fingerprint '
+        + 'AND (a.account_fingerprint_key_id = k.key_id OR a.account_fingerprint_key_id IS NULL) '
+        + 'ORDER BY a.accepted_at',
+        [candidates.map((c) => c.fingerprint), candidates.map((c) => c.keyId)]);
+      return res.rows.map(confidentialityFromRow);
+    },
+    async getConfidentialityAcceptance(memberId, version = null, textSha256 = null) {
+      const res = version === null
+        ? await db().query('SELECT * FROM pro_confidentiality_acceptances WHERE member_id = $1 ORDER BY accepted_at DESC LIMIT 1', [memberId])
+        : await db().query('SELECT * FROM pro_confidentiality_acceptances WHERE member_id = $1 AND version = $2 AND text_sha256 = $3', [memberId, version, textSha256]);
+      return res.rows[0] ? confidentialityFromRow(res.rows[0]) : null;
+    },
     async getMember(id) {
       const res = await db().query('SELECT * FROM veripro_members WHERE id = $1', [id]);
-      return res.rows[0] ? memberFromRow(res.rows[0]) : null;
+      return res.rows[0] && !res.rows[0].deleted_at ? memberFromRow(res.rows[0]) : null;
+    },
+    async getMembers(ids) {
+      if (!ids.length) return [];
+      const res = await db().query('SELECT * FROM veripro_members WHERE id = ANY($1::text[])', [[...new Set(ids)]]);
+      return res.rows.filter((r) => !r.deleted_at).map(memberFromRow);
     },
 
     async getMemberByAddress(xrplAddress) {
       const res = await db().query('SELECT * FROM veripro_members WHERE xrpl_address = $1', [xrplAddress]);
-      return res.rows[0] ? memberFromRow(res.rows[0]) : null;
+      return res.rows[0] && !res.rows[0].deleted_at ? memberFromRow(res.rows[0]) : null;
     },
 
     async listMembers({ status, tradeCategory, memberRole } = {}) {
@@ -393,7 +687,16 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       }
       const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
       const res = await db().query('SELECT * FROM veripro_members' + where + ' ORDER BY created_at DESC', params);
-      return res.rows.map(memberFromRow);
+      return res.rows.filter((r) => !r.deleted_at).map(memberFromRow);
+    },
+
+    async setPayoutRange(id, { payoutMinUsd, payoutMaxUsd }, nowMs = Date.now()) {
+      const res = await db().query(
+        `UPDATE veripro_members SET payout_min_usd = $2, payout_max_usd = $3, updated_at = $4
+         WHERE id = $1 AND status = 'verified' RETURNING *`,
+        [id, payoutMinUsd, payoutMaxUsd, new Date(nowMs)]
+      );
+      return res.rows[0] ? memberFromRow(res.rows[0]) : null;
     },
 
     async updateMember(id, patch, nowMs = Date.now()) {
@@ -469,8 +772,10 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
           await db().query(
             `UPDATE applications
                 SET private_data = $2, private_nonce = $3, private_auth_tag = $4, updated_at = $5
-              WHERE id = $1`,
-            [member.applicationId, resealed.data, resealed.nonce, resealed.authTag, ts],
+              WHERE id = $1
+                AND EXISTS (SELECT 1 FROM veripro_members m
+                             WHERE m.id = $6 AND m.application_id = applications.id AND m.deleted_at IS NULL)`,
+            [member.applicationId, resealed.data, resealed.nonce, resealed.authTag, ts, member.id],
           );
         }
         return member.applicationId;
@@ -499,7 +804,7 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       const linked = await db().query(
         `UPDATE veripro_members
             SET application_id = $2, updated_at = $3
-          WHERE id = $1 AND application_id IS NULL
+          WHERE id = $1 AND application_id IS NULL AND deleted_at IS NULL
           RETURNING application_id`,
         [member.id, anchorId, ts],
       );
@@ -511,13 +816,25 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
         await db().query("DELETE FROM applications WHERE id = $1 AND kind = 'veripro_member'", [anchorId]);
         return kept;
       }
-      return anchorId;
+      await db().query("DELETE FROM applications WHERE id = $1 AND kind = 'veripro_member'", [anchorId]);
+      throw new Error('VeriPro member not found.');
     },
 
     async createJob(record, nowMs = Date.now()) {
       const ts = new Date(nowMs);
+      const client = await db().connect();
       try {
-        const res = await db().query(
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + record.posterMemberId]);
+        const required = [record.posterMemberId, ...(record.acceptedProId ? [record.acceptedProId] : [])];
+        for (const id of required) {
+          const member = await client.query('SELECT 1 FROM veripro_members WHERE id = $1 AND deleted_at IS NULL', [id]);
+          if (!member.rows[0]) {
+            await client.query('ROLLBACK');
+            return { conflict: 'member_not_found' };
+          }
+        }
+        const res = await client.query(
           `INSERT INTO veripro_jobs (
              need_id, poster_member_id, accepted_pro_id, source_wing, trade_category,
              job_title, jurisdiction, scope_summary, amount_usd, job_status,
@@ -540,11 +857,15 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
             ts,
           ],
         );
+        await client.query('COMMIT');
         return jobFromRow(res.rows[0]);
       } catch (err) {
+        await client.query('ROLLBACK');
         const conflict = pgConflict(err);
         if (conflict) return { conflict };
         throw err;
+      } finally {
+        client.release();
       }
     },
 
@@ -592,20 +913,47 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
 
     async acceptJob(needId, proMemberId, nowMs = Date.now()) {
       const ts = new Date(nowMs);
-      const res = await db().query(
-        `UPDATE veripro_jobs
-            SET accepted_pro_id = $2,
-                job_status = 'accepted',
-                accepted_at = $3,
-                updated_at = $3
-          WHERE need_id = $1 AND job_status = 'open' AND accepted_pro_id IS NULL
-          RETURNING *`,
-        [needId, proMemberId, ts],
-      );
-      if (res.rows[0]) return jobFromRow(res.rows[0]);
-      const existing = await this.getJob(needId);
-      if (!existing) return null;
-      return { conflict: 'job_already_accepted', jobStatus: existing.jobStatus, acceptedProId: existing.acceptedProId };
+      const client = await db().connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + proMemberId]);
+        const member = await client.query('SELECT 1 FROM veripro_members WHERE id = $1 AND deleted_at IS NULL', [proMemberId]);
+        if (!member.rows[0]) {
+          await client.query('ROLLBACK');
+          return { conflict: 'member_not_found' };
+        }
+        const existing = await client.query('SELECT * FROM veripro_jobs WHERE need_id = $1 FOR UPDATE', [needId]);
+        let result;
+        if (!existing.rows[0]) result = null;
+        else if (existing.rows[0].job_status !== 'open' || existing.rows[0].accepted_pro_id) {
+          result = { conflict: 'job_already_accepted', jobStatus: existing.rows[0].job_status, acceptedProId: existing.rows[0].accepted_pro_id };
+        } else {
+          const active = await client.query(
+            `SELECT count(*)::int AS count
+                FROM charity_needs n
+                LEFT JOIN veripro_jobs j ON j.need_id = n.id
+               WHERE n.status = 'open'
+                 AND (n.claimed_by_member_id = $1 OR (j.accepted_pro_id = $1 AND j.job_status = 'accepted'))
+                 AND NOT EXISTS (SELECT 1 FROM charity_need_escrows e WHERE e.need_id = n.id)`,
+            [proMemberId]);
+          if (active.rows[0].count >= 25) result = { conflict: 'claim_limit_reached' };
+          else {
+            const res = await client.query(
+              `UPDATE veripro_jobs
+                  SET accepted_pro_id = $2, job_status = 'accepted', accepted_at = $3, updated_at = $3
+                WHERE need_id = $1 AND job_status = 'open' AND accepted_pro_id IS NULL
+                RETURNING *`, [needId, proMemberId, ts]);
+            result = res.rows[0] ? jobFromRow(res.rows[0]) : null;
+          }
+        }
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
     },
 
     async releaseAcceptance(needId, proMemberId, nowMs = Date.now()) {

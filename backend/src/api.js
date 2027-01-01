@@ -68,8 +68,9 @@ const {
   readVendorTrustConfig,
 } = require('./vendorVerification');
 const { deriveWalletLinkKey, walletLinkHashForApplication } = require('./charityPortal');
+const { charityArea, formatArea } = require('./charityArea');
 const { createCharityPortalRoutes } = require('./charityPortalApi');
-const { publicBioView } = require('./charityBio');
+const { publicBioView, presentBio, protectedApplication, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
 const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
 const { createDonorRoutes } = require('./donorApi');
@@ -411,6 +412,7 @@ function webauthnConfigFromEnv(env) {
 }
 
 function createApiServer({
+  confidentialityAgreement,
   tokenRecords = API_TOKENS,
   corsOrigins = API_CORS_ORIGINS,
   openTestnetClient = connectClient,
@@ -517,6 +519,30 @@ function createApiServer({
       return veriproStore.getAnchorApplication(id);
     };
   }
+  // Relief anchors do not carry the area-only setting of a charity using the same wallet.
+  const resolveStoredApplicationPrivacy = resolveCharity;
+  resolveCharity = async (id) => {
+    const application = await resolveStoredApplicationPrivacy(id);
+    if (!application || application.kind !== 'verinow_relief') return application;
+    let hidden = protectedApplication(application);
+    if (!hidden && verinowStore && typeof verinowStore.getApplicant === 'function') {
+      const applicant = await verinowStore.getApplicant(application.id);
+      if (applicant && applicant.applicationId && applicant.applicationId !== application.id) {
+        hidden = protectedApplication(await resolveStoredApplicationPrivacy(applicant.applicationId));
+      }
+      if (!hidden && applicant && applicant.xrplAddress && applicant.xrplAddress !== application.xrpl_account) {
+        hidden = typeof applicationStore.listCharityBiosForAccount !== 'function'
+          || (await applicationStore.listCharityBiosForAccount(applicant.xrplAddress)).some(isProtectedCharity);
+      }
+    }
+    if (!hidden && application.xrpl_account) {
+      hidden = typeof applicationStore.listCharityBiosForAccount !== 'function'
+        || (await applicationStore.listCharityBiosForAccount(application.xrpl_account)).some(isProtectedCharity);
+    }
+    if (!hidden) return application;
+    const bio = presentBio(application.public_bio || application.bio || null) || {};
+    return { ...application, public_bio: { ...bio, areaOnly: true } };
+  };
   let accountDataKey = null;
   try {
     accountDataKey = Buffer.isBuffer(applicationDataKey) ? applicationDataKey
@@ -549,6 +575,45 @@ function createApiServer({
 
   // Fail at boot, not per request, if the VeriChar-controlled address list is malformed.
   const controlledAddresses = parseControlledAddresses(railsEnv.VERICHAR_CONTROLLED_ADDRESSES_JSON || '[]');
+  if (charityPortalStore && charityPortalStore.kind === 'memory' && typeof charityPortalStore.bindFundingStores === 'function') {
+    charityPortalStore.bindFundingStores({
+      donorStore: typeof donorStore.hasGiftRequestsForNeed === 'function' ? donorStore : null,
+      deliveryStore: typeof deliveryStore.hasEscrowsForNeed === 'function' ? deliveryStore : null,
+      careStore: careStore && typeof careStore.hasCareVouchersForNeed === 'function' ? careStore : null,
+      veriproStore,
+    });
+    if (typeof veriproStore.bindClaimLimit === 'function') {
+      veriproStore.bindClaimLimit((memberId) => charityPortalStore.memoryClaimLimitReached(memberId));
+    }
+  }
+  if (charityPortalStore && charityPortalStore.kind === 'memory' && donorStore && typeof donorStore.bindCharityPortal === 'function') {
+    donorStore.bindCharityPortal(charityPortalStore);
+  }
+  if (veriproStore && typeof veriproStore.bindDeletionEscrows === 'function'
+      && charityPortalStore && typeof charityPortalStore.memoryNeed === 'function'
+      && deliveryStore && typeof deliveryStore.fundedEscrows === 'function') {
+    veriproStore.bindDeletionEscrows(() => deliveryStore.fundedEscrows().map((escrow) => ({
+      escrow, need: charityPortalStore.memoryNeed(escrow.needId),
+    })));
+  }
+  if (veriproStore && typeof veriproStore.bindDeletionClaims === 'function'
+      && charityPortalStore && typeof charityPortalStore.releaseDeletedMemberClaims === 'function') {
+    veriproStore.bindDeletionClaims((id, addresses, jobs, applicationId) =>
+      charityPortalStore.releaseDeletedMemberClaims(id, addresses, jobs, applicationId));
+    veriproStore.bindDeletionSnapshot(() => charityPortalStore.snapshotDeletion());
+  }
+  if (accountSecurityStore && typeof accountSecurityStore.bindVeriProStore === 'function'
+      && veriproStore && typeof veriproStore.deleteMemberForWallet === 'function') {
+    accountSecurityStore.bindVeriProStore(veriproStore);
+  }
+  if (charityPortalStore && typeof charityPortalStore.deleteSessionsForApplication === 'function'
+      && veriproStore && typeof veriproStore.bindDeletionCleanup === 'function') {
+    veriproStore.bindDeletionCleanup((applicationId, addresses, veriproApplications) => charityPortalStore.deleteSessionsForApplication(applicationId, addresses, veriproApplications));
+    if (typeof charityPortalStore.bindSessionGuard === 'function'
+        && typeof veriproStore.memoryMemberSessionAllowed === 'function') {
+      charityPortalStore.bindSessionGuard((applicationId) => veriproStore.memoryMemberSessionAllowed(applicationId));
+    }
+  }
   const handleCharityPortal = createCharityPortalRoutes({
     sendJson,
     readBody,
@@ -689,6 +754,9 @@ function createApiServer({
 
   const handleVeriNow = createVeriNowRoutes({
     sendJson,
+    resolveCharity,
+    listCharityBiosForAccount: typeof applicationStore.listCharityBiosForAccount === 'function'
+      ? (account) => applicationStore.listCharityBiosForAccount(account) : null,
     readBody,
     verinowStore,
     portalStore: charityPortalStore,
@@ -705,6 +773,8 @@ function createApiServer({
     network: NETWORK,
     verifyChallenge: verifyVeriNowChallenge,
     env: verinowEnv,
+    production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+    corsOrigins,
     now,
   });
 
@@ -716,6 +786,7 @@ function createApiServer({
     deliveryStore,
     donorStore,
     vendorStore,
+    resolveCharity,
     authenticateReviewer: (request) => authenticate(request, tokenRecords),
     screeningGate,
     emailSender,
@@ -725,6 +796,9 @@ function createApiServer({
     network: NETWORK,
     verifyChallenge: verifyVeriProChallenge,
     env: veriproEnv,
+    ...(confidentialityAgreement ? { confidentialityAgreement } : {}),
+    production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+    corsOrigins,
     now,
   });
 
@@ -732,6 +806,7 @@ function createApiServer({
   // headers. Rate limiting runs before any route; unexpected errors answer a generic 500.
   return http.createServer(async (request, response) => {
     applySecurityHeaders(response);
+    response.setHeader('vary', 'Origin');
     let pathname = '/';
     try {
       pathname = new URL(request.url, 'http://localhost').pathname;
@@ -772,7 +847,6 @@ function createApiServer({
       response.setHeader('access-control-allow-headers', 'authorization, content-type, x-verichar-account-session, x-verichar-csrf');
       response.setHeader('access-control-expose-headers', 'x-verichar-export-hash, content-disposition');
       response.setHeader('access-control-max-age', '600');
-      response.setHeader('vary', 'Origin');
     }
 
     if (request.method === 'OPTIONS') {
@@ -790,7 +864,18 @@ function createApiServer({
 
     if (request.method === 'GET' && url.pathname === '/v1/public/charities') {
       try {
-        const charities = await applicationStore.listPublicCharities();
+        const rows = await applicationStore.listPublicCharities();
+        const compare = (a, b) => {
+          const x = String(a == null ? '' : a), y = String(b == null ? '' : b);
+          return x < y ? -1 : x > y ? 1 : 0;
+        };
+        const charities = rows.map((row) => {
+          const { bio, ...charity } = row;
+          const hasBio = Object.prototype.hasOwnProperty.call(row, 'bio') && bio !== undefined;
+          const view = !hasBio || isProtectedCharity(bio) ? { name: PROTECTED_CHARITY, summary: '' } : charity;
+          return { id: row.id, view };
+        }).sort((a, b) => compare(a.view.name, b.view.name) || compare(a.id, b.id))
+          .map((entry) => entry.view);
         return sendJson(response, 200, { charities });
       } catch {
         console.error('Public charity directory request failed.');
@@ -807,7 +892,17 @@ function createApiServer({
         const row = typeof applicationStore.getPublicCharity === 'function'
           ? await applicationStore.getPublicCharity(bioMatch[1].toLowerCase()) : null;
         if (!row) return sendJson(response, 404, { error: 'charity_not_found' });
-        return sendJson(response, 200, { network: NETWORK, charity: publicBioView(row) });
+        const charity = publicBioView(row);
+        if (isProtectedCharity(row.bio)) {
+          delete charity.id;
+          const area = formatArea(charityArea(row.bio)) || '';
+          Object.assign(charity, {
+            name: PROTECTED_CHARITY, summary: '', about: '', website: '',
+            location: charity.location ? { areaOnly: true, place: area, area, country: charity.location.country } : null,
+            mapsUrl: null,
+          });
+        }
+        return sendJson(response, 200, { network: NETWORK, charity });
       } catch {
         console.error('Public charity bio request failed.');
         return sendJson(response, 503, { error: 'application_service_unavailable' });

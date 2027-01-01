@@ -3,12 +3,13 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { ApiClient } from '../../api/client.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { Body, Button, Field, Note, Row, Title, Workspace, FOOTER_LINE } from '../../ui/kit.tsx';
-import { codeOf, say } from '../../ui/copy.ts';
+import { codeOf, plain, say } from '../../ui/copy.ts';
 import { toggleReveal } from '../../ui/money.ts';
 import { theme } from '../../ui/theme.ts';
+import { TRADE_CATEGORIES, TRADE_LABEL } from '../../veripro/model.ts';
 import {
   canManageNeed, DEFAULT_SHIPPING_TIERS, emptyNeedForm, filterNeeds, formFromNeed, needPreview,
-  needStatusLabel, SETTLEMENT_FIELD_LABEL, validateNeedForm, vendorChoices, type CharityNeed, type NeedFilter, type NeedForm,
+  needStatusLabel, SETTLEMENT_FIELD_LABEL, validateNeedForm, type CharityNeed, type NeedFilter, type NeedForm,
 } from '../../state/charityNeeds.ts';
 
 const ERRORS: Record<string, string> = {
@@ -28,7 +29,10 @@ const ERRORS: Record<string, string> = {
   need_not_found: 'This need could not be found. Refresh the list.',
   wallet_link_required: 'Connect your signing account in Account & Security, then try again.',
 };
-const message = (e: unknown) => ERRORS[codeOf(e)] ?? say(e);
+const message = (e: unknown) => {
+  const code = codeOf(e);
+  return Object.prototype.hasOwnProperty.call(ERRORS, code) ? ERRORS[code]! : say(e);
+};
 const date = (v: string) => {
   const d = new Date(v);
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
@@ -36,29 +40,30 @@ const date = (v: string) => {
 
 export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => void }) {
   const [needs, setNeeds] = useState<CharityNeed[] | null>(null);
-  const [charity, setCharity] = useState<{ organizationName: string; einMasked: string; canPublish: boolean } | null>(null);
+  const [charity, setCharity] = useState<{ organizationName: string; einMasked: string; canPublish: boolean; postalCode?: string } | null>(null);
+  const [chooseTrade, setChooseTrade] = useState(false);
   const [tiers, setTiers] = useState(DEFAULT_SHIPPING_TIERS);
   const [filter, setFilter] = useState<NeedFilter>('open');
   const [form, setForm] = useState<NeedForm | null>(null);
   const [editing, setEditing] = useState<CharityNeed | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
   const [settlementOpen, setSettlementOpen] = useState(false);
-  const [newVendor, setNewVendor] = useState(false);
-  const [showVendors, setShowVendors] = useState(false);
   const [confirmWithdraw, setConfirmWithdraw] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
   const mounted = useRef(true);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<CharityNeed[] | null> => {
     try {
       const [list, profile] = await Promise.all([api.listCharityNeeds(), api.getCharityProfile()]);
-      if (!mounted.current) return;
+      if (!mounted.current) return list.needs;
       setNeeds(list.needs);
       setCharity(profile.charity);
+      return list.needs;
     } catch (e) {
       if (mounted.current) setMsg({ kind: 'err', text: message(e) });
+      return null;
     }
   }, [api]);
 
@@ -76,9 +81,11 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
   const set = (k: keyof NeedForm, v: string) => setForm((f) => (f ? { ...f, [k]: v } : f));
   const start = (n: CharityNeed | null) => {
     setEditing(n);
-    setForm(n ? formFromNeed(n) : emptyNeedForm());
-    setNewVendor(!n && vendorChoices(needs).length === 0);
-    setShowVendors(false);
+    setChooseTrade(false);
+    const initial = n ? formFromNeed(n) : { ...emptyNeedForm(), tradeCategory: 'general_contracting' };
+    const locked = Boolean(n && (n.claimed || n.claimedByPro || n.vendor));
+    setForm({ ...initial, postalCode: initial.postalCode || (locked ? '' : charity?.postalCode || '') });
+
     setSettlementOpen(false);
     setRevealed(null);
     setConfirmWithdraw(null);
@@ -102,7 +109,22 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
       return;
     }
     if (editing) {
-      await api.updateCharityNeed(editing.id, v.body);
+      if (editing.claimed || editing.claimedByPro || editing.vendor) {
+        delete v.body.tradeCategory;
+        delete v.body.postalCode;
+      }
+      try {
+        await api.updateCharityNeed(editing.id, v.body);
+      } catch (e) {
+        if (codeOf(e) !== 'need_claimed_fields_locked') throw e;
+        const list = await load();
+        if (!mounted.current) return;
+        const current = list && list.find((n) => n.id === editing.id);
+        if (current) start(current);
+        else start({ ...editing, claimed: true });
+        setMsg({ kind: 'err', text: 'Someone already accepted this job.' });
+        return;
+      }
       if (intent === 'publish' && editing.status === 'draft') {
         try { await api.publishCharityNeed(editing.id); }
         catch (e) {
@@ -125,6 +147,37 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
     setFilter('open'); await load();
     setMsg({ kind: 'ok', text: 'Need published.' });
   });
+  const releaseClaim = (n: CharityNeed) => run(async () => {
+    try {
+      await api.releaseCharityClaim(n.id);
+    } catch (e) {
+      const list = await load();
+      if (!mounted.current) return;
+      const code = codeOf(e);
+      if (code === 'need_reserved') {
+        setNeeds((items) => items && items.map((item) => item.id === n.id ? { ...item, funded: true } : item));
+        return;
+      }
+      if (code === 'need_not_found') {
+        setNeeds((items) => items && items.filter((item) => item.id !== n.id));
+        return;
+      }
+      if (code === 'need_not_claimed' && list) {
+        const current = list.find((item) => item.id === n.id);
+        if (!current || !current.claimedByPro) return;
+      }
+      const coded = code !== 'network' || Boolean(e && typeof e === 'object' && 'code' in e && e.code === 'network');
+      const text = code === 'wallet_signature_required' ? 'Sign in with Xaman first.'
+        : code === 'invalid_field' || !coded ? plain(null) : message(e);
+      setMsg({ kind: 'err', text: text || plain(null) });
+      return;
+    }
+    const list = await load();
+    if (!list && mounted.current) {
+      setNeeds((items) => items && items.map((item) => item.id === n.id
+        ? { ...item, vendor: null, claimed: false, claimedByPro: false } : item));
+    }
+  });
   const withdraw = (n: CharityNeed) => run(async () => {
     await api.withdrawCharityNeed(n.id);
     setConfirmWithdraw(null); await load();
@@ -134,7 +187,6 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
   const note = msg ? <Note kind={msg.kind}>{msg.text}</Note> : null;
 
   if (form) {
-    const vendors = vendorChoices(needs);
     const preview = needPreview(form);
     const canPublish = charity?.canPublish !== false;
     return (
@@ -154,28 +206,28 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
             <Body muted>Use the exact amount on the vendor’s invoice. VeriChar does not convert currencies.</Body>
           </>
         ) : null}
-        <Field label="Description" value={form.description} onChangeText={(v) => set('description', v)} maxLength={1000} multiline />
-
-        <Text style={st.heading}>Vendor</Text>
-        {!newVendor && form.vendorAddress ? <Body>{form.vendorName}</Body> : null}
-        {!newVendor ? (
-          <>
-            {vendors.length ? <Button kind="ghost" label={showVendors ? 'Close vendor list' : form.vendorAddress ? 'Change vendor' : 'Choose a vendor'} onPress={() => setShowVendors((o) => !o)} /> : null}
-            {showVendors ? vendors.map((v, i) => (
-              <Button key={v.address} kind={form.vendorAddress === v.address ? 'primary' : 'ghost'}
-                label={vendors.filter((x) => x.name === v.name).length > 1 ? v.name + ' (' + (i + 1) + ')' : v.name}
-                onPress={() => { setForm((f) => f ? { ...f, vendorName: v.name, vendorAddress: v.address } : f); setShowVendors(false); }} />
-            )) : null}
-            <Button kind="ghost" label="Use another vendor" onPress={() => { setNewVendor(true); setShowVendors(false); setForm((f) => f ? { ...f, vendorName: '', vendorAddress: '' } : f); }} />
-          </>
+        <Body muted>Trade</Body>
+        {editing && (editing.claimed || editing.claimedByPro || editing.vendor) ? (
+          <Body>{TRADE_LABEL[form.tradeCategory ?? 'general_contracting'] ?? form.tradeCategory ?? ''}</Body>
         ) : (
           <>
-            <Field label="Vendor name" value={form.vendorName} onChangeText={(v) => set('vendorName', v)} maxLength={120} />
-            <Field label="Vendor receiving details" value={form.vendorAddress} onChangeText={(v) => set('vendorAddress', v.trim())} autoCapitalize="none" autoCorrect={false} maxLength={35} />
-            <Body muted>Copy the receiving details from the vendor’s invoice. Donors pay this vendor directly.</Body>
-            {vendors.length ? <Button kind="ghost" label="Choose a previous vendor" onPress={() => { setNewVendor(false); setShowVendors(true); setForm((f) => f ? { ...f, vendorName: '', vendorAddress: '' } : f); }} /> : null}
+            <Button kind="ghost" label={TRADE_LABEL[form.tradeCategory ?? 'general_contracting'] ?? form.tradeCategory ?? ''} onPress={() => setChooseTrade((v) => !v)} />
+            {chooseTrade ? (
+              <Row>
+                {TRADE_CATEGORIES.map((t) => (
+                  <Button key={t} kind={(form.tradeCategory ?? 'general_contracting') === t ? 'primary' : 'ghost'} label={TRADE_LABEL[t] ?? t}
+                    onPress={() => { set('tradeCategory', t); setChooseTrade(false); }} />
+                ))}
+              </Row>
+            ) : null}
           </>
         )}
+        <Field label="ZIP code" value={form.postalCode ?? ''} onChangeText={(v) => set('postalCode', v)} maxLength={12}
+          editable={!editing || !(editing.claimed || editing.claimedByPro || editing.vendor)} />
+
+        <Field label="Description" value={form.description} onChangeText={(v) => set('description', v)} maxLength={1000} multiline />
+
+        <Body muted>Published needs open on VeriPro so any verified pro in that trade can accept and fulfill them.</Body>
 
         <Text style={st.heading}>Delivery option</Text>
         <Row>
@@ -225,7 +277,7 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
       {shown.map((n) => (
         <View key={n.id} style={st.item}>
           <Text style={st.heading}>{n.item} × {n.quantity}</Text>
-          <Body muted>{n.vendor.name} · {needStatusLabel(n.status)}</Body>
+          <Body muted>{n.vendor ? n.vendor.name : 'Awaiting verified pro'} · {needStatusLabel(n.status)}</Body>
           <AmountText sources={[n]} open={revealed === n.id} onToggle={() => setRevealed((o) => toggleReveal(o, n.id))} style={st.amountText} />
           <AmountReveal sources={[n]} open={revealed === n.id} style={st.sub} />
           <Body muted>{n.description}</Body>
@@ -241,6 +293,7 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
             ) : (
               <>
                 <Button kind="ghost" label="Edit" disabled={busy} onPress={() => start(n)} />
+                {n.status === 'open' && n.claimedByPro && !n.funded ? <Button kind="ghost" label="Release claim" disabled={busy} onPress={() => { void releaseClaim(n); }} /> : null}
                 {n.status === 'draft' && charity?.canPublish !== false ? <Button label="Publish" disabled={busy} onPress={() => { void publish(n); }} /> : null}
                 <Button kind="danger" label={n.status === 'draft' ? 'Discard draft' : 'Withdraw'} disabled={busy} onPress={() => setConfirmWithdraw(n.id)} />
               </>

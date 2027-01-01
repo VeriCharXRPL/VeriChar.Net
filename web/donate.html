@@ -491,7 +491,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (override && /^http:\/\/(localhost|127\.0\.0\.1):\d{2,5}$/.test(override)) API = override;
   }
   let DEFAULT_TITLE = document.title;
-  const PENDING_KEY = 'verichar.donorGift.v1';
+  const PENDING_KEY = 'verichar.donorGift.v2';
+  const LEGACY_PENDING_KEY = 'verichar.donorGift.v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const CLASSIC_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
   const HASH_RE = /^[0-9A-Fa-f]{64}$/;
@@ -555,6 +556,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     charity_wallet_mismatch: 'Giving to this need is paused: the charity’s release key was not signed by the charity’s current wallet. Nothing was sent. Please choose another need or try again later.',
     charity_wallet_unavailable: 'Giving to this need is paused until the charity’s wallet is confirmed. Nothing was sent.',
     need_not_found: 'That need was not found. It may have been removed.',
+    awaiting_pro_claim: 'Awaiting verified pro on VeriPro. Giving opens once a pro accepts this need.',
+    need_not_claimed: 'Awaiting verified pro on VeriPro. Giving opens once a pro accepts this need.',
     need_not_open: 'This need is no longer open for gifts.',
     need_already_funded: 'Someone already gave this item. Thank you for looking!',
     need_reserved: 'Another donor is giving this item right now. Please try again in about 15 minutes, or pick another need.',
@@ -610,6 +613,54 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* private mode */ } },
   };
+  function withCharityName(p, name) {
+    if (!p || typeof p !== 'object' || !p.lock || !Array.isArray(p.lock.parties)) return p;
+    const { charity, charityId, ...rest } = p;
+    return {
+      ...rest,
+      lock: {
+        ...p.lock,
+        parties: p.lock.parties.map((party, index) => {
+          if (!party || typeof party !== 'object') return party;
+          const legacyCharity = typeof party.name === 'string' && party.name.startsWith('Charity: ');
+          return index === 1 || legacyCharity ? { ...party, name: 'Charity: ' + name } : party;
+        }),
+      },
+    };
+  }
+  (function migratePendingGift() {
+    try {
+      let migrated = store.get(PENDING_KEY);
+      for (const kind of ['localStorage', 'sessionStorage']) {
+        let storage = null;
+        try { storage = window[kind]; } catch (e) { continue; }
+        if (!storage) continue;
+        const raw = storage.getItem(LEGACY_PENDING_KEY);
+        if (raw == null) continue;
+        let old = null;
+        try { old = JSON.parse(raw); } catch (e) { old = null; }
+        if (!migrated && old && typeof old === 'object' && !Array.isArray(old)) {
+          migrated = withCharityName(old, 'Protected charity (details after accept)');
+          if (migrated.charity !== undefined || migrated.charityId !== undefined) {
+            const { charity, charityId, ...rest } = migrated;
+            migrated = rest;
+          }
+          const value = JSON.stringify(migrated);
+          try {
+            localStorage.setItem(PENDING_KEY, value);
+          } catch (e) {
+            storage.removeItem(LEGACY_PENDING_KEY);
+            try { localStorage.setItem(PENDING_KEY, value); }
+            catch (retry) {
+              try { localStorage.setItem(LEGACY_PENDING_KEY, value); } catch (unavailable) { /* private mode */ }
+              throw retry;
+            }
+          }
+        }
+        storage.removeItem(LEGACY_PENDING_KEY);
+      }
+    } catch (e) { /* private mode */ }
+  })();
 
   async function api(path, { method = 'GET', body } = {}) {
     const ctl = new AbortController();
@@ -672,13 +723,29 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   let current = null;
   let method = 'xaman';
 
+  const AREA_LABELS = {
+    place: 'Within the {Town}, {ST} area',
+    county: 'Within the {County} County, {ST} area',
+    state: 'Within the {State} area',
+  };
+  function areaLabel(a) {
+    if (!a || !a.name) return '';
+    if (a.kind === 'state') return AREA_LABELS.state.replace('{State}', a.name);
+    if (a.kind === 'county' && (/ (Parish|Borough|Census Area|Municipality|Island)$/.test(a.name) || a.state === 'VI' || a.state === 'GU')) {
+      return AREA_LABELS.place.replace('{Town}', a.name).replace('{ST}', a.state);
+    }
+    var label = AREA_LABELS[a.kind];
+    return label ? label.replace(a.kind === 'county' ? '{County}' : '{Town}', function () { return a.name; }).replace('{ST}', a.state) : '';
+  }
+
   function needCard(n) {
-    const why = n.funded ? 'Already given — thank you!' : (!giving.available || n.givingPausedReason ? (ERRORS[n.givingPausedReason] && /^charity_wallet_/.test(n.givingPausedReason) ? ERRORS[n.givingPausedReason] : 'Giving is paused until this need\'s vendor and charity have both registered their release keys.') : '');
+    const why = n.funded ? 'Already given — thank you!' : (!n.vendor || n.givingPausedReason === 'awaiting_pro_claim' ? ERRORS.awaiting_pro_claim : (!giving.available || n.givingPausedReason ? (ERRORS[n.givingPausedReason] && /^charity_wallet_/.test(n.givingPausedReason) ? ERRORS[n.givingPausedReason] : 'Giving is paused until this need\'s vendor and charity have both registered their release keys.') : ''));
     return `<article class="needcard" aria-labelledby="n-${esc(n.id)}">
       <span class="chip cy" data-net="name">${esc(explorerName())}</span> <span class="chip ch">Gift tag <span class="tag">${esc(n.destinationTag)}</span></span>
       <h4 id="n-${esc(n.id)}">${esc(n.quantity)} × ${esc(n.item)}</h4>
-      <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · delivered by ${esc(n.vendor.name)}${n.charity && n.charity.id ? ` · <a href="/donate?charity=${esc(n.charity.id)}" data-bio="${esc(n.charity.id)}">About this charity<span class="sr">: ${esc(n.charity.name || '')}</span></a>` : ''}</p>
+      <p class="who">For <b>${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</b> · ${n.vendor ? `delivered by ${esc(n.vendor.name)}` : 'Awaiting verified pro'}${n.charity && n.charity.id ? ` · <a href="/donate?charity=${esc(n.charity.id)}" data-bio="${esc(n.charity.id)}">About this charity<span class="sr">: ${esc(n.charity.name || '')}</span></a>` : ''}</p>
       ${n.description ? `<p>${esc(n.description)}</p>` : ''}
+      ${n.area ? `<p>${esc(areaLabel(n.area))}</p>` : ''}
       <div class="amt">${amtHtml(n.amountUsd, n.totalXrp)}</div>
       <div class="meta"><span class="chip">Refund window: ${esc(n.cancelAfterDays)} days</span><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span></div>
       <div class="give btns">${why ? `<span class="note">${esc(why)}</span>` : `<button class="btn gold" type="button" data-give="${esc(n.id)}">Give this<span class="sr">: ${esc(n.quantity)} × ${esc(n.item)}</span></button>`}</div>
@@ -686,9 +753,47 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   async function loadNeeds() {
+    const hiddenName = 'Protected charity (details after accept)';
+    const initial = store.get(PENDING_KEY);
+    const hasLock = (p) => Boolean(p && typeof p === 'object' && p.lock && Array.isArray(p.lock.parties));
+    const saveName = (p, name) => {
+      const refreshed = withCharityName(p, name);
+      if (JSON.stringify(refreshed) !== JSON.stringify(p)) store.set(PENDING_KEY, refreshed);
+      const area = $('#signArea');
+      if (!area || !area.savedGift || area.savedGift.giftId !== p.giftId) return;
+      const rendered = area.savedGift;
+      const next = withCharityName(rendered, name);
+      if (rendered.lock && next.lock) rendered.lock.parties = next.lock.parties;
+      if (typeof area.querySelectorAll === 'function') {
+        area.querySelectorAll('.lockbox ul.nums > li > b').forEach((el, i) => {
+          const party = next.lock && next.lock.parties && next.lock.parties[i];
+          if (party && (i === 1 || (typeof party.name === 'string' && party.name.startsWith('Charity: ')))) el.textContent = party.name;
+        });
+      }
+    };
+    const sameGift = (a, b) => hasLock(a) && hasLock(b) && a.giftId === b.giftId && a.needId === b.needId;
+    if (hasLock(initial)) saveName(initial, hiddenName);
     const r = await api('/v1/donor/needs');
+    const currentNeeds = r.ok && r.body && Array.isArray(r.body.needs) ? r.body.needs : [];
+    if (r.ok) needs = currentNeeds;
+    const savedGift = store.get(PENDING_KEY);
+    if (hasLock(savedGift)) {
+      let name = hiddenName;
+      const n = currentNeeds.find((x) => x.id === savedGift.needId);
+      try {
+        if (n && n.charity && typeof n.charity.name === 'string' && n.charity.name) {
+          name = n.charity.name;
+        } else if (typeof savedGift.needId === 'string' && savedGift.needId) {
+          const detail = await api('/v1/deliveries/needs/' + encodeURIComponent(savedGift.needId));
+          const body = detail && detail.ok && detail.body;
+          if (body && body.need && body.need.id === savedGift.needId && body.charity
+            && typeof body.charity.name === 'string' && body.charity.name) name = body.charity.name;
+        }
+      } catch (e) { /* The entry stays saved and the next load retries. */ }
+      const latest = store.get(PENDING_KEY);
+      if (sameGift(latest, savedGift)) saveName(latest, name);
+    }
     if (!r.ok) { $('#needList').innerHTML = ''; return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status)); }
-    needs = r.body.needs || [];
     giving = r.body.giving || giving;
     applyNetwork(r.body.network);
     showMsg($('#needsMsg'), '', '');
@@ -743,6 +848,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (donorLinked()) account = donorStatus.account.address;
     if (account && !CLASSIC_RE.test(account)) return showMsg($('#giveMsg'), 'err', ERRORS.invalid_account);
     if (method === 'manual' && !account) return showMsg($('#giveMsg'), 'err', 'Enter the address of the wallet that will sign.');
+    if (!current.vendor || !current.vendor.address) return showMsg($('#giveMsg'), 'err', ERRORS.need_not_claimed);
     const keys = current.releaseKeys || {};
     if (!giving.available || !keys.vendor || !keys.charity) return showMsg($('#giveMsg'), 'err', ERRORS.release_keys_not_registered);
     // H2 follow-up: newer APIs list the charity's linked wallet (charity.walletAddress). When it is
@@ -809,6 +915,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   function renderSign(p) {
+    $('#signArea').savedGift = p;
     const held = `<p class="note">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {
       $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
@@ -899,7 +1006,14 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       ${svg ? `<figure style="margin:16px 0 0"><div class="qrbox">${svg}</div><figcaption class="note">Scan to open this page. Print it or share it.</figcaption></figure>` : ''}`;
     $('#bioCopy').addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText(pageUrl).then(() => toast('Link copied'), () => toast('Copy failed: ' + pageUrl)); });
     if (!needs.length) await loadNeeds();
-    const mineNeeds = needs.filter((n) => n.charity && n.charity.id === c.id);
+    let mineNeeds = needs.filter((n) => n.charity && n.charity.id === id);
+    if (loc && loc.areaOnly) {
+      const scoped = await api('/v1/public/needs?charity=' + encodeURIComponent(id));
+      const scopedIds = new Set(scoped.ok && Array.isArray(scoped.body.needs) ? scoped.body.needs.map((n) => n.id) : []);
+      mineNeeds = needs.filter((n) => scopedIds.has(n.id));
+    } else if (c.id) {
+      mineNeeds = needs.filter((n) => n.charity && n.charity.id === c.id);
+    }
     $('#bioNeeds').innerHTML = mineNeeds.length ? mineNeeds.map(needCard).join('') : '<div class="empty"><b>No open needs right now</b>Please check back soon.</div>';
     $('#bioName').focus();
     return undefined;
@@ -942,7 +1056,17 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (p.method === 'manual') {
       const h = ($('#txHash') && $('#txHash').value.trim()) || p.txHash || '';
       if (!HASH_RE.test(h)) return showMsg(el, 'err', h ? ERRORS.invalid_tx_hash : ERRORS.tx_hash_required);
-      p.txHash = h.toUpperCase(); store.set(PENDING_KEY, p);
+      p.txHash = h.toUpperCase();
+      const latestSaved = store.get(PENDING_KEY);
+      let toSave = p;
+      if (latestSaved && latestSaved.giftId === p.giftId && latestSaved.lock && Array.isArray(latestSaved.lock.parties)) {
+        const party = latestSaved.lock.parties[1];
+        if (party && typeof party.name === 'string') {
+          toSave = withCharityName(p, party.name.replace(/^Charity: /, ''));
+          p = toSave;
+        }
+      }
+      store.set(PENDING_KEY, toSave);
       body = { txHash: p.txHash };
     }
     finishingGift = true;

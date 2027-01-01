@@ -4,7 +4,8 @@
  * Shares device.ts (foreground camera + one foreground location fix), Xaman URL allowlist, hash-only evidence,
  * dollar-first amounts, theme, and kit controls. Zero custody: this app never holds funds, keys, or fulfillments.
  */
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -30,7 +31,12 @@ import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
 import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
 import { TestnetBanner } from '../ui/TestnetBanner.tsx';
-import { theme } from '../ui/theme.ts';
+import { entryTheme, theme } from '../ui/theme.ts';
+import { AppLockedContext, LockScreen } from '../screens/LockScreen.tsx';
+import { createAppLock, renderLockGate } from '../auth/appLock.ts';
+import { subscribeCredentialPrompt } from '../auth/credentialOperation.ts';
+import { usePrivateScreen } from '../platform/privacyScreen.ts';
+import { lockVault } from '../crypto/vault.ts';
 import { createVeriProClient, type VeriProMember } from './client.ts';
 import { sessions } from '../state/sessions.ts';
 import { linkedAddress, nextStep } from '../auth/signInSteps.ts';
@@ -42,7 +48,7 @@ import { sha256Hex } from '../security/proofHash.ts';
 import { AccountSignIn } from '../screens/AccountSignIn.tsx';
 import {
   JOB_STATUS_LABEL, MEMBER_ROLES, PUBLIC_RECORD_SOURCES, RECORD_LABEL, ROLE_LABEL, SHIPPING_TIERS, SOURCE_WINGS,
-  TIER_LABEL, TRADE_CATEGORIES, TRADE_LABEL, VERIPRO_COPY, WING_LABEL,
+  TIER_LABEL, TRADE_CATEGORIES, TRADE_LABEL, VERIPRO_COPY, WING_LABEL, areaLabel,
   buildJobBody, buildRegisterBody, canAcceptJobs, defaultTierForTrade, escrowStatusLine, gateCopy,
   type EscrowView, type MemberRole, type VeriProJob,
 } from './model.ts';
@@ -53,8 +59,16 @@ const hardware = createHardwareSlot(expoSecureSlotStore, sha256Hex);
 const fetchImpl: FetchLike = (url, init) => fetch(url, init as RequestInit) as unknown as ReturnType<FetchLike>;
 
 import { VeriProEarnings } from './VeriProEarnings.tsx';
+import { ConfidentialityScreen, CONFIDENTIALITY_AGREEMENT } from './ConfidentialityScreen.tsx';
+import { amountView } from '../ui/money.ts';
+import { PayoutRange } from './PayoutRange.tsx';
 type Tab = 'jobs' | 'post' | 'proof' | 'earnings' | 'account';
 type Msg = { kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null;
+
+function PrivateScreen({ name }: { name: string }) {
+  usePrivateScreen(name);
+  return null;
+}
 
 interface SavedSession { token: string; expiresAt: string; address?: string; memberId?: string; memberRole?: string; organizationName?: string }
 
@@ -104,6 +118,51 @@ export function VeriProApp() {
   }), []);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [bioOk, setBioOk] = useState(false);
+  const [workspaceKey, setWorkspaceKey] = useState(0);
+  const portalSession = useRef<SavedSession | null>(null);
+  const livePortal = () => {
+    const s = portalSession.current;
+    return s && Date.parse(s.expiresAt) > Date.now() ? s : null;
+  };
+  const protectedSession = () => livePortal()?.token ?? sessions.account()?.token ?? null;
+  const sessionIdentity = useRef('');
+  const sessionGeneration = useRef(0);
+  const currentSessionGeneration = () => {
+    const s = livePortal();
+    const identity = s ? 'portal:' + s.token : 'account:' + sessions.accountGeneration();
+    if (identity !== sessionIdentity.current) {
+      sessionIdentity.current = identity;
+      sessionGeneration.current += 1;
+    }
+    return sessionGeneration.current;
+  };
+  const lockActions = useRef<{ verify: () => Promise<void>; expired: () => Promise<void>; signOut: () => Promise<void> } | null>(null);
+  const [appLock] = useState(() => createAppLock({
+    authenticate: (options) => LocalAuthentication.authenticateAsync(options),
+    currentSession: protectedSession,
+    currentSessionGeneration,
+    verifySession: async () => { if (!lockActions.current) throw new Error('not_ready'); await lockActions.current.verify(); },
+    onExpired: async () => { await lockActions.current?.expired(); },
+    onSignOut: async () => { await lockActions.current?.signOut(); },
+  }));
+  const lockState = useSyncExternalStore(appLock.subscribe, appLock.getState, appLock.getState);
+  const locked = lockState.phase === 'starting' || lockState.phase === 'locked';
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      // A proof sign-in can create only a VeriChar account session.
+      if (state === 'background' && appLock.getState().phase === 'signedOut' && protectedSession()) appLock.signedIn();
+      const away = appLock.appState(state);
+      if (state === 'active' && away !== null && away > 60_000) {
+        lockVault();
+        if (protectedSession()) {
+          setTab('jobs');
+          setProofJob(null);
+        }
+      }
+    });
+    const unsubPrompt = subscribeCredentialPrompt(() => { appLock.settlePromptHold(); });
+    return () => { sub.remove(); unsubPrompt(); };
+  }, [appLock]);
   useEffect(() => { void hardware.available().then(setBioOk).catch(() => setBioOk(false)); }, []);
 
   const checkGate = async () => {
@@ -132,12 +191,13 @@ export function VeriProApp() {
     try {
       const raw = await loadItem('vc.portalSession');
       const s = raw ? (JSON.parse(raw) as SavedSession) : null;
-      if (s && Date.parse(s.expiresAt) > Date.now() && /^vcs_[0-9a-f]{64}$/.test(s.token)) setSession(s);
+      if (s && Date.parse(s.expiresAt) > Date.now() && /^vcs_[0-9a-f]{64}$/.test(s.token)) { portalSession.current = s; setSession(s); }
       else if (s) {
         await deleteItem('vc.portalSession');
       }
-    } catch { setSession(null); }
+    } catch { portalSession.current = null; setSession(null); }
     await sessions.restore();
+    appLock.restored();
     if (sessions.account()) {
       try {
         const sec = await accountApi.getSession();
@@ -187,9 +247,62 @@ export function VeriProApp() {
   }, [accountApi]);
 
   const saveSession = async (s: SavedSession | null) => {
+    portalSession.current = s;
     setSession(s);
-    if (s) await saveItem('vc.portalSession', JSON.stringify(s));
-    else await deleteItem('vc.portalSession');
+    if (s) {
+      if (!appLock.isBlocked()) appLock.signedIn();
+      await saveItem('vc.portalSession', JSON.stringify(s));
+    } else {
+      await deleteItem('vc.portalSession');
+      if (!protectedSession()) appLock.cleared();
+    }
+  };
+
+  const endLockedSession = async (expired: boolean) => {
+    lockVault();
+    await sessions.clear(expired ? { keepXaman: true } : undefined);
+    await deleteItem('vc.portalSession');
+    portalSession.current = null;
+    setSession(null);
+    setAccountId(null);
+    veriProIdentity.current = { accountId: null, token: '' };
+    setProofJob(null);
+    setTab('jobs');
+    setWorkspaceKey((k) => k + 1);
+    if (expired) appLock.cleared();
+  };
+  lockActions.current = {
+    verify: async () => {
+      const s = livePortal();
+      if (s) {
+        const client = createVeriProClient({ config, fetchImpl, getSessionToken: () => s.token });
+        try {
+          if (s.memberId) {
+            const result = await client.getMember(s.memberId);
+            if (!result?.member || result.member.id !== s.memberId) throw new ApiError(401, 'unauthorized');
+          } else {
+            await client.confidentiality();
+          }
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 404) throw new ApiError(401, 'unauthorized');
+          throw e;
+        }
+      } else if (sessions.account()) {
+        await accountApi.getSession();
+      } else {
+        throw new ApiError(401, 'unauthorized');
+      }
+    },
+    expired: () => endLockedSession(true),
+    signOut: async () => {
+      const s = portalSession.current;
+      const client = s ? createVeriProClient({ config, fetchImpl, getSessionToken: () => s.token }) : null;
+      await Promise.allSettled([
+        client ? client.logout() : null,
+        sessions.account() ? accountApi.logout() : null,
+      ]);
+      await endLockedSession(false);
+    },
   };
 
   if (!fontsLoaded || !boot || (boot.ok && gate === 'checking')) {
@@ -210,7 +323,16 @@ export function VeriProApp() {
 
   const signedIn = !!session?.memberId;
   return (
+    <AppLockedContext.Provider value={locked}>
     <SignerProvider api={accountApi} accountId={accountId} role="vendor" loadIdentity={loadVeriProIdentity} recoverSession={{ isAuthenticated: () => !!sessions.account(), onSignInRequired: () => { setProofSignIn((n) => n + 1); setTab('proof'); } }} hardware={bioOk ? hardware : null}>
+    <View
+      key={workspaceKey}
+      style={st.root}
+      pointerEvents={locked || appLock.isBlocked() ? 'none' : 'auto'}
+      accessibilityElementsHidden={locked || appLock.isBlocked()}
+      importantForAccessibility={locked || appLock.isBlocked() ? 'no-hide-descendants' : 'auto'}
+    >
+    {renderLockGate(appLock, 'veripro', () => (
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <View style={st.header}>
@@ -221,12 +343,12 @@ export function VeriProApp() {
         <TestnetBanner />
       </View>
       <View style={st.body}>
-        {tab === 'jobs' ? <JobsTab api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
+        {tab === 'jobs' ? <JobsTab key={session?.memberId ?? 'public'} api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
-        {tab === 'proof' ? <ProofTab api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} signInRequest={proofSignIn} /> : null}
+        {tab === 'proof' ? <ProofTab key={session?.memberId ?? 'public'} api={api} accountApi={accountApi} session={session} focusId={proofJob} onAccount={setAccountId} signInRequest={proofSignIn} /> : null}
         {tab === 'earnings' ? <VeriProEarnings api={api} signedIn={signedIn} onSignIn={() => setTab('account')} /> : null}
         <View style={tab === 'account' ? st.body : { display: 'none' }}>
-          <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} />
+          <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} active={tab === 'account'} onPayoutSaved={() => setTab('jobs')} />
         </View>
       </View>
       <View style={st.tabs} accessibilityRole="tablist">
@@ -237,7 +359,15 @@ export function VeriProApp() {
         ))}
       </View>
     </SafeAreaView>
+    ))}
+    </View>
+    {locked || appLock.isBlocked() ? (
+      <View style={st.lockCover} pointerEvents="auto" accessibilityViewIsModal>
+        {lockState.phase === 'locked' ? <LockScreen lock={appLock} state={lockState} /> : null}
+      </View>
+    ) : null}
     </SignerProvider>
+    </AppLockedContext.Provider>
   );
 }
 
@@ -267,52 +397,127 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
   const [openAmt, setOpenAmt] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const accepting = useRef(false);
+  const loadSequence = useRef(0);
+  const mounted = useRef(true);
+  const [agreementOpen, setAgreementOpen] = useState(false);
+  const agreementResolve = useRef<((agreed: boolean) => void) | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      agreementResolve.current?.(false);
+      agreementResolve.current = null;
+    };
+  }, []);
 
-  const load = async () => {
-    setMsg(null);
+  const [memberStatusMessage, setMemberStatusMessage] = useState('');
+  const load = async (retained: Msg = null) => {
+    const sequence = ++loadSequence.current;
+    setMsg(retained);
     try {
       const query: Record<string, string> = { status: 'open' };
       if (trade) query.tradeCategory = trade;
       if (q.trim()) query.q = q.trim();
       const r = await api.listJobs(query);
-      setJobs(r.jobs.filter((j) => j.status === 'open'));
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
+      if (mounted.current && sequence === loadSequence.current) {
+        setJobs(r.jobs.filter((j) => j.status === 'open'));
+        setMemberStatusMessage(r.memberStatusMessage ?? '');
+      }
+    } catch (e) {
+      if (mounted.current && sequence === loadSequence.current) setMsg(retained ?? { kind: 'err', text: sayPro(e) });
+    }
   };
   useEffect(() => { void load(); }, [trade]);
+
+  const askAgreement = () => new Promise<boolean>((resolve) => {
+    agreementResolve.current = resolve;
+    setAgreementOpen(true);
+  });
+  const finishAgreement = (agreed: boolean) => {
+    const resolve = agreementResolve.current;
+    agreementResolve.current = null;
+    setAgreementOpen(false);
+    resolve?.(agreed);
+  };
 
   const accept = async (job: VeriProJob) => {
     if (!session) return setMsg({ kind: 'warn', text: 'Sign in with Xaman to accept a job.' });
     if (!canAcceptJobs(session.memberRole)) return setMsg({ kind: 'warn', text: VERIPRO_COPY.pro_role_required! });
+    if (accepting.current) return;
+    accepting.current = true;
     setBusy(job.needId); setMsg(null);
     try {
-      await api.acceptJob(job.needId);
+      try {
+        await api.acceptJob(job.needId);
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== 'confidentiality_required') throw e;
+        if (!mounted.current) return;
+        const agreed = await askAgreement();
+        if (!agreed || !mounted.current) {
+          if (mounted.current) await load();
+          return;
+        }
+        await api.acceptJob(job.needId);
+      }
+      if (!mounted.current) return;
       setMsg({ kind: 'ok', text: 'Accepted. Funds lock to you only after the payer funds this job. Nobody else holds them.' });
       await load();
-      onProof(job.needId);
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(null); }
+      if (mounted.current) onProof(job.needId);
+    } catch (e) {
+      if (!mounted.current) return;
+      if (e instanceof ApiError && (e.code === 'job_already_accepted' || e.code === 'need_already_claimed')) {
+        await load({ kind: 'err', text: 'Already accepted by another verified pro.' });
+      } else if (e instanceof ApiError && (e.code === 'job_profile_mismatch' || e.code === 'job_not_found'
+          || e.code === 'confidentiality_required')) {
+        await load();
+      } else {
+        setMsg({ kind: 'err', text: sayPro(e) });
+      }
+    } finally {
+      accepting.current = false;
+      if (mounted.current) setBusy(null);
+    }
   };
+
+  if (agreementOpen) {
+    return <ConfidentialityScreen api={api} onAgree={() => finishAgreement(true)} onCancel={() => finishAgreement(false)} />;
+  }
 
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      {jobs.some((job) => !job.preview && session?.memberId && (job.posterMemberId === session.memberId || job.acceptedProId === session.memberId))
+        ? <PrivateScreen name="veripro-accepted-jobs" /> : null}
       <Title>Open jobs</Title>
       <Body muted>Plain dollar amounts. Tap an amount to see how it settles. Platform fee is 0%.</Body>
       <Field label="Search" value={q} onChangeText={setQ} onSubmitEditing={() => { void load(); }} placeholder="Title, area, or trade" returnKeyType="search" />
       <Chips options={['', ...TRADE_CATEGORIES]} value={trade} onChange={setTrade} labelOf={(v) => (v ? TRADE_LABEL[v] ?? v : 'All trades')} />
       <Button label="Refresh" kind="ghost" onPress={() => { void load(); }} />
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
-      {jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
-      {jobs.map((job) => (
-        <View key={job.needId} style={st.card}>
-          <Text style={st.cardTitle}>{job.jobTitle}</Text>
-          <Body muted>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Body>
-          <AmountText sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} onToggle={() => setOpenAmt(toggleReveal(openAmt, job.needId))} style={st.amount} />
-          <AmountReveal sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} style={st.reveal} />
-          <Body>{job.scopeSummary}</Body>
-          <Body muted>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Body>
-          <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} />
-          <Button label="Live status" kind="ghost" onPress={() => onProof(job.needId)} />
-        </View>
-      ))}
+      {memberStatusMessage ? <Body muted>{memberStatusMessage}</Body>
+        : jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
+      {jobs.map((job) => {
+        const ownPoster = Boolean(session?.memberId && job.posterMemberId === session.memberId);
+        const ownClaim = Boolean(session?.memberId && job.acceptedProId === session.memberId);
+        const preview = job.preview || (!ownPoster && !ownClaim);
+        return (
+          <View key={job.needId} style={st.card}>
+            <Text style={st.cardTitle}>{job.item != null ? String(job.quantity) + ' × ' + job.item : job.jobTitle}</Text>
+            {preview ? <>
+              <Body muted>{[TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory, job.area ? areaLabel(job.area) : job.postalCode ? 'ZIP code: ' + job.postalCode : ''].filter(Boolean).join(' · ')}</Body>
+              <Text style={st.amount}>{amountView(job as unknown as Record<string, unknown>).text}</Text>
+            </> : <>
+              <Body muted>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Body>
+              <AmountText sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} onToggle={() => setOpenAmt(toggleReveal(openAmt, job.needId))} style={st.amount} />
+              <AmountReveal sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} style={st.reveal} />
+              <Body>{job.scopeSummary}</Body>
+              <Body muted>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Body>
+            </>}
+            <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} />
+            {!preview ? <Button label="Live status" kind="ghost" onPress={() => onProof(job.needId)} /> : null}
+          </View>
+        );
+      })}
     </ScrollView>
   );
 }
@@ -321,6 +526,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
   const [trade, setTrade] = useState<string>('general_contracting');
   const [title, setTitle] = useState('');
   const [area, setArea] = useState('');
+  const [postalCode, setPostalCode] = useState('');
   const [scope, setScope] = useState('');
   const [usd, setUsd] = useState('');
   const [settle, setSettle] = useState('');
@@ -342,9 +548,9 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
     if (!built.ok) return setMsg({ kind: 'err', text: built.problem });
     setBusy(true); setMsg(null);
     try {
-      const r = await api.createJob(built.body);
+      const r = await api.createJob({ ...built.body, ...(postalCode.trim() ? { postalCode: postalCode.trim() } : {}) });
       setMsg({ kind: 'ok', text: 'Job posted. It stays open until a verified professional accepts it. Funds are not locked before Accept.' });
-      setTitle(''); setScope(''); setUsd(''); setSettle('');
+      setTitle(''); setScope(''); setUsd(''); setSettle(''); setPostalCode('');
       void r;
     } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
   };
@@ -357,6 +563,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
       <Chips options={TRADE_CATEGORIES} value={trade} onChange={setTrade} labelOf={(v) => TRADE_LABEL[v] ?? v} />
       <Field label="Job title" value={title} onChangeText={setTitle} />
       <Field label="State or area" value={area} onChangeText={setArea} />
+      <Field label="ZIP code" value={postalCode} onChangeText={setPostalCode} maxLength={12} />
       <Field label="What the job needs" value={scope} onChangeText={setScope} multiline />
       <Field label="Dollar amount (USD)" value={usd} onChangeText={setUsd} keyboardType="decimal-pad" placeholder="250.00" />
       <Field label="Settlement amount per unit" value={settle} onChangeText={setSettle} keyboardType="decimal-pad" placeholder="Enter the exact amount" />
@@ -374,7 +581,9 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
 }
 
 function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest = 0 }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void; signInRequest?: number }) {
+  usePrivateScreen('veripro-proof');
   const [jobs, setJobs] = useState<VeriProJob[]>([]);
+  const [memberStatusMessage, setMemberStatusMessage] = useState('');
   const [selected, setSelected] = useState<string | null>(focusId);
   const [live, setLive] = useState<EscrowView | null>(null);
   const [consentAt, setConsentAt] = useState<string | null>(null);
@@ -435,15 +644,55 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
       if (session?.memberId) query.acceptedProId = session.memberId;
       const r = await api.listJobs(session?.memberId ? query : {});
       setJobs(r.jobs);
+      setMemberStatusMessage(r.memberStatusMessage ?? '');
+      if (r.memberStatusMessage) {
+        setSelected(null);
+        setDetail(null);
+        setLive(null);
+      }
       if (!selected && r.jobs[0]) setSelected(r.jobs[0].needId);
     } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
   };
   useEffect(() => { void loadMine(); }, [session?.memberId]);
 
   const refresh = async (id: string) => {
-    try { setLive(await api.escrow(id)); } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
+    try {
+      const r = await api.getJob(id);
+      if (r.job.preview) { setLive(null); return; }
+      // Charity needs store escrow on the need itself and have no native VeriPro job row.
+      if (r.job.posterMemberId == null) {
+        setLive(r.job as unknown as EscrowView);
+        return;
+      }
+      setLive(await api.escrow(id));
+    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); }
   };
   useEffect(() => { if (selected) void refresh(selected); }, [selected]);
+
+  const [detail, setDetail] = useState<{ id: string; job: VeriProJob } | null>(null);
+  const [detailRevision, setDetailRevision] = useState(0);
+  const [renewAgreement, setRenewAgreement] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    setDetail(null);
+    if (selected && session?.memberId) {
+      const fetchDetail = async () => {
+        try {
+          const r = await api.getJob(selected);
+          if (active) setDetail({ id: selected, job: r.job });
+        } catch (e) {
+          if (!active) return;
+          setDetail(null);
+          if (!(e instanceof ApiError) || e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500) {
+            timer = setTimeout(() => { void fetchDetail(); }, 5000);
+          }
+        }
+      };
+      void fetchDetail();
+    }
+    return () => { active = false; if (timer) clearTimeout(timer); };
+  }, [selected, session?.memberId, detailRevision, api]);
 
   const clearPrivate = () => { setConsentAt(null); setPhotoMeta(null); setPhoto(null); setFix(null); };
 
@@ -525,9 +774,26 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
     return () => sub.remove();
   }, [pending]);
 
+  const releaseId = jobs.find(function (j): boolean {
+    return Boolean(selected && session?.memberId && j.needId === selected && j.posterMemberId == null
+      && j.acceptedProId === session.memberId && j.status === 'accepted' && !j.escrow);
+  })?.needId ?? null;
+
+  if (renewAgreement) {
+    return <ConfidentialityScreen api={api}
+      onAgree={() => { setRenewAgreement(false); setDetailRevision((n) => n + 1); }}
+      onCancel={() => setRenewAgreement(false)} />;
+  }
+
+  const acceptedDetail = detail && detail.id === selected && !detail.job.preview
+    && session?.memberId && (detail.job.acceptedProId === session.memberId || detail.job.posterMemberId === session.memberId)
+    ? detail.job : null;
+  const needsAgreement = Boolean(detail && detail.id === selected && detail.job.confidentialityRequired);
+
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
       <Title>Drop-off proof</Title>
+      {memberStatusMessage ? <Body muted>{memberStatusMessage}</Body> : null}
       <Body muted>One tap takes the drop-off photo and checks your location once, while the app is open.</Body>
       {jobs.map((j) => (
         <Pressable key={j.needId} onPress={() => setSelected(j.needId)} accessibilityRole="button" accessibilityState={{ selected: selected === j.needId }} style={[st.card, selected === j.needId && st.cardOn]}>
@@ -535,7 +801,36 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
           <Body muted>{JOB_STATUS_LABEL[j.status] ?? j.status}</Body>
         </Pressable>
       ))}
-      {selected ? <Button label="Check live status" kind="ghost" onPress={() => { void refresh(selected); }} /> : null}
+      {acceptedDetail ? (
+        <View style={{ gap: 4 }}>
+          <PrivateScreen name="veripro-accepted-job" />
+          {acceptedDetail.posterOrganization ? <Text style={st.cardTitle}>{acceptedDetail.posterOrganization}</Text> : null}
+          {acceptedDetail.jurisdiction ? <Body>{acceptedDetail.jurisdiction}</Body> : null}
+          {acceptedDetail.postalCode && !String(acceptedDetail.jurisdiction || '').includes(acceptedDetail.postalCode)
+            ? <Body>{'ZIP code: ' + acceptedDetail.postalCode}</Body> : null}
+          {acceptedDetail.scopeSummary ? <Body muted>{acceptedDetail.scopeSummary}</Body> : null}
+        </View>
+      ) : null}
+      {needsAgreement ? (
+        <Button label={CONFIDENTIALITY_AGREEMENT.text.slice(0, CONFIDENTIALITY_AGREEMENT.text.indexOf('\n'))} onPress={() => setRenewAgreement(true)} />
+      ) : null}
+      {selected ? <Button label="Check live status" kind="ghost" onPress={() => { void refresh(selected); setDetailRevision((n) => n + 1); }} /> : null}
+      {releaseId ? (
+        <Button label="Release claim" kind="ghost" busy={busy} disabled={busy} onPress={() => {
+          const id = releaseId;
+          setBusy(true); setMsg(null);
+          void (async () => {
+            try {
+              await api.releaseClaim(id);
+              setSelected(null); setLive(null);
+              await loadMine();
+            } catch (e) {
+              setMsg({ kind: 'err', text: sayPro(e) });
+              await loadMine();
+            } finally { setBusy(false); }
+          })();
+        }} />
+      ) : null}
       <Note kind="info">{escrowStatusLine(live)}</Note>
       {live?.destinationTag != null ? <Body muted>{'Gift tag ' + String(live.destinationTag)}</Body> : null}
       <Check label={CONSENT_TEXT.vendor.title} value={!!consentAt} onChange={(v) => { if (v) setConsentAt(new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')); else clearPrivate(); }} />
@@ -569,7 +864,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
   );
 }
 
-function AccountTab({ api, accountApi, session, onSession }: { api: Api; accountApi: ApiClient; session: SavedSession | null; onSession: (s: SavedSession | null) => Promise<void> }) {
+function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved }: { api: Api; accountApi: ApiClient; session: SavedSession | null; onSession: (s: SavedSession | null) => Promise<void>; active?: boolean; onPayoutSaved?: () => void }) {
   const [role, setRole] = useState<MemberRole>('professional');
   const [org, setOrg] = useState('');
   const [trade, setTrade] = useState<string>('electrical');
@@ -588,6 +883,7 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
   const [sheetStatus, setSheetStatus] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [profile, setProfile] = useState<VeriProMember | null>(null);
+  const [readAgreement, setReadAgreement] = useState(false);
   const pendingRef = useRef<PendingRequest | null>(null);
   const cancellingRef = useRef(false);
 
@@ -794,8 +1090,13 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
     await clearAllXamanRequests();
     await onSession(null);
     setProfile(null);
+    setReadAgreement(false);
     setMsg({ kind: 'ok', text: 'Signed out.' });
   };
+
+  if (session && readAgreement) {
+    return <ConfidentialityScreen api={api} readOnly onAgree={() => setReadAgreement(false)} onCancel={() => setReadAgreement(false)} />;
+  }
 
   if (session) {
     return (
@@ -804,6 +1105,8 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
         <Body>{session.organizationName ?? 'Signed in'}</Body>
         <Body muted>{(session.memberRole ? ROLE_LABEL[session.memberRole as MemberRole] ?? session.memberRole : 'Member') + (profile?.status ? ' · ' + profile.status : '')}</Body>
         <Body muted>Signed in with Xaman. VeriPro never holds funds.</Body>
+        {canAcceptJobs(session.memberRole) ? <PayoutRange key={session.memberId ?? session.token} api={api} active={active} onSaved={onPayoutSaved} /> : null}
+        <Button label={CONFIDENTIALITY_AGREEMENT.text.slice(0, CONFIDENTIALITY_AGREEMENT.text.indexOf('\n'))} kind="ghost" onPress={() => setReadAgreement(true)} />
         {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
         <Button label="Sign out" kind="ghost" onPress={() => { void signOut(); }} />
       </ScrollView>
@@ -812,6 +1115,7 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
 
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      {active !== false ? <PrivateScreen name="veripro-signin" /> : null}
       <Title>Sign in with Xaman</Title>
       <Body muted>Verified members sign in with Xaman. New members register with a public record and an email first.</Body>
       <Button label="Sign in with Xaman" onPress={() => { void signIn(); }} busy={busy} />
@@ -875,6 +1179,7 @@ function AccountTab({ api, accountApi, session, onSession }: { api: Api; account
 
 const st = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.bg },
+  lockCover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: entryTheme.bg, opacity: 1, zIndex: 100, elevation: 100 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.space.side, paddingVertical: 12, gap: 10, borderBottomWidth: 1, borderColor: theme.line },
   brandWrap: { flex: 1, minWidth: 0, paddingRight: 4 },
   brand: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 20, lineHeight: 24, includeFontPadding: false, paddingRight: 4 },

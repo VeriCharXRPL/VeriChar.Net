@@ -497,6 +497,7 @@ describe('Audit polish bundle (96 -> 100)', () => {
       const donor = xrpl.Wallet.generate().classicAddress;
       const nowMs = Date.now();
 
+      deliveryStore.bindCurrentPayee((id) => id === needId ? vendor : null);
       const e1 = await deliveryStore.linkEscrow({
         id: randomUUID(), needId, owner: donor, sequence: 1, destination: vendor, destinationTag: 1,
         amountDrops: '10000000', condition: 'A0258020' + '33'.repeat(32) + '810120',

@@ -32,7 +32,8 @@
 const { NETWORK } = require('./config');
 const { isTestnetSandboxEin, TESTNET_SANDBOX_NOTE } = require('./testnetSandboxEin');
 const { xamanReturnUrl } = require('./mobileReturn');
-const { CharityBioError, normalizeBio, publicBioView } = require('./charityBio');
+const { CharityBioError, normalizeBio, publicBioView, presentBio, isProtectedCharity, maskCharity, publicNeedView } = require('./charityBio');
+const { charityArea, areaForZip, formatArea, claimedAreaFor } = require('./charityArea');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const {
   CharityPortalError,
@@ -77,7 +78,7 @@ const emailLogin = require('./emailLogin');
 const { createCharityAccountBridge, selectAccountToken, sendBridgeError } = require('./charityAccountBridge');
 
 const UUID_RE = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
-const NEED_ROUTE = new RegExp(`^/v1/charity/needs/(${UUID_RE})(/withdraw|/publish)?$`, 'i');
+const NEED_ROUTE = new RegExp(`^/v1/charity/needs/(${UUID_RE})(/withdraw|/publish|/release-claim)?$`, 'i');
 const HEX64 = /^[0-9a-f]{64}$/;
 const MAX_DRAFTS = 50;
 // Xaman allows roughly 30 payload creations a minute per app; stay well under it.
@@ -223,6 +224,7 @@ function createCharityPortalRoutes({
       xrplAccount: session.address,
       website: privateData.website || '',
       publicSummary: privateData.publicSummary || '',
+      postalCode: (presentBio(application.public_bio || application.bio || null) || { postalCode: '' }).postalCode || '',
       publicListingRequested: application.public_listing === true,
       publicDirectory: status === 'verified' && application.public_listing === true && !application.flagged_at,
       canListNeeds,
@@ -766,6 +768,13 @@ function createCharityPortalRoutes({
 
   async function handleNeedWrite(request, response, ctx, needId, action) {
     const actor = listingActor(ctx);
+    if (action === 'release-claim') {
+      if (!isWalletSession(ctx)) return walletRequired(response);
+      const result = await portalStore.releaseClaim(needId, { applicationId: ctx.application.id }, actor, ctx.nowMs);
+      if (!result || result.forbidden) return sendJson(response, 404, { error: 'need_not_found' });
+      if (result.conflict) return sendJson(response, 409, { error: result.conflict });
+      return sendJson(response, 200, { need: presentNeed(result, { nowMs: ctx.nowMs }) });
+    }
     if (action === 'withdraw') {
       const result = await portalStore.withdrawNeed(needId, ctx.application.id, actor, ctx.nowMs);
       if (!result) return sendJson(response, 404, { error: 'need_not_found' });
@@ -791,15 +800,25 @@ function createCharityPortalRoutes({
       if (error instanceof CharityPortalError) return sendPortalError(response, error);
       throw error;
     }
+    if (!needId) {
+      const bio = presentBio(ctx.application.public_bio || ctx.application.bio || null);
+      if (fields.tradeCategory === undefined) fields.tradeCategory = 'general_contracting';
+      if (fields.postalCode === undefined) fields.postalCode = bio && !bio.areaOnly && bio.postalCode ? bio.postalCode : null;
+    }
     if (needId) {
       // Email sessions may edit drafts only; a public need changes only with a wallet session.
       const statuses = isWalletSession(ctx) ? ['open', 'draft'] : ['draft'];
       // Shipping tier: omitted keeps the need's current snapshot; a sent tier is re-resolved.
       const existing = await portalStore.getNeed(needId);
       if (existing && existing.applicationId !== ctx.application.id) return sendJson(response, 404, { error: 'need_not_found' });
+      // The store keeps the current payee when an edit names none, and rejects any change to it.
       Object.assign(fields, resolveNeedShippingTier(fields, existing || null));
       const result = await portalStore.updateNeed(needId, ctx.application.id, fields, actor, ctx.nowMs, { statuses });
       if (!result) return sendJson(response, 404, { error: 'need_not_found' });
+      if (result.conflict === 'need_already_claimed' || result.conflict === 'need_reserved'
+          || result.conflict === 'need_claimed_fields_locked') {
+        return sendJson(response, 409, { error: result.conflict });
+      }
       if (result.conflict && result.status === 'open' && !isWalletSession(ctx)) return walletRequired(response);
       if (result.conflict) return sendJson(response, 409, { error: 'need_not_open', status: result.status });
       return sendJson(response, 200, { need: presentNeed(result, { nowMs: ctx.nowMs }) });
@@ -861,7 +880,10 @@ function createCharityPortalRoutes({
         const rows = await portalStore.listPublicNeeds({ nowMs, charityId: charityId ? charityId.toLowerCase() : null });
         sendJson(response, 200, {
           network: NETWORK,
-          needs: rows.map((row) => ({ ...presentNeed(row, { nowMs }), charity: row.charity })),
+          needs: rows.map((row) => {
+            const { bio, ...charity } = row.charity;
+            return { ...publicNeedView(presentNeed(row, { nowMs }), isProtectedCharity(bio), bio, row), charity: maskCharity(charity, bio) };
+          }),
           labels: LABELS,
         });
       } catch {
@@ -946,8 +968,31 @@ function createCharityPortalRoutes({
           sendJson(response, 400, { error: error.code });
           return true;
         }
+        if (bio.areaOnly) {
+          let previous = ctx.application.public_bio || ctx.application.bio || null;
+          if (typeof previous === 'string') {
+            try { previous = JSON.parse(previous); } catch { previous = null; }
+          }
+          const supplied = typeof body.bio.postalCode === 'string' ? body.bio.postalCode.trim() : '';
+          const samePlace = previous && previous.city === bio.city && previous.region === bio.region;
+          const previousArea = samePlace && ((previous.areaOnly && charityArea(previous))
+            || (typeof previous.postalCode === 'string' && previous.postalCode ? charityArea(previous) : null));
+          const area = supplied && (!bio.country || bio.country === 'US')
+            ? areaForZip(supplied, bio.region)
+            : previousArea || charityArea(bio);
+          if (area) bio.coarseArea = area;
+        }
+        const previousClaimedArea = claimedAreaFor(ctx.application);
+        if (previousClaimedArea && portalStore && typeof portalStore.freezeUnsavedClaimAreas === 'function') {
+          await portalStore.freezeUnsavedClaimAreas(ctx.application.id, previousClaimedArea);
+        }
         await applicationStore.setPublicBio(ctx.application.id, bio);
         const view = publicBioView({ id: ctx.application.id, name: ctx.privateData.organizationName, summary: ctx.privateData.publicSummary, bio });
+        if (isProtectedCharity(bio)) {
+          const area = formatArea(charityArea(bio)) || '';
+          if (view.location) view.location = { areaOnly: true, place: area, area, country: view.location.country };
+          view.mapsUrl = null;
+        }
         sendJson(response, 200, { network: NETWORK, bio, preview: view, listed: ctx.application.status === 'verified' && ctx.application.public_listing === true && !ctx.application.flagged_at });
       } catch (error) {
         if (error && error.name === 'JsonDepthError') throw error;
@@ -967,13 +1012,13 @@ function createCharityPortalRoutes({
         if (!ctx) return true;
         const action = needRoute?.[2] ? needRoute[2].slice(1) : null;
         // Reading and withdrawing stay possible while re-screening has paused listing.
-        const readOrWithdraw = (isCollection && request.method === 'GET') || action === 'withdraw';
+        const readOrWithdraw = (isCollection && request.method === 'GET') || action === 'withdraw' || action === 'release-claim';
         if (!requireVerified(ctx, response, { allowFlagged: readOrWithdraw })) return true;
         if (isCollection && request.method === 'GET') {
           const rows = await portalStore.listNeedsForCharity(ctx.application.id);
           sendJson(response, 200, {
             network: NETWORK,
-            needs: rows.map((row) => presentNeed(row, { nowMs: ctx.nowMs })),
+            needs: rows.map((row) => ({ ...presentNeed(row, { nowMs: ctx.nowMs }), funded: row.hasFunding === true })),
             publicDirectory: ctx.application.public_listing === true,
             labels: LABELS,
           });

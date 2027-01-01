@@ -16,6 +16,8 @@
  * A bio holds no keys, no wallet details, and no blockchain terms: it is plain public text.
  */
 
+const { charityArea, formatArea, needArea } = require('./charityArea');
+
 const MAX = Object.freeze({ about: 1000, street: 160, city: 80, region: 40, postalCode: 12, country: 2, website: 200 });
 const BIO_FIELDS = Object.freeze(['about', 'website', 'street', 'city', 'region', 'postalCode', 'country', 'areaOnly']);
 const MAPS_SEARCH = 'https://www.google.com/maps/search/?api=1&query=';
@@ -112,4 +114,58 @@ function publicBioView({ id, name, summary, bio }) {
   };
 }
 
-module.exports = { BIO_FIELDS, MAX, CharityBioError, normalizeBio, placeOf, mapsUrl, publicBioView };
+/** Sanitized location fields carried with public need listings. */
+function presentBio(value) {
+  let b = value;
+  if (typeof b === 'string') {
+    try { b = JSON.parse(b); } catch { b = { areaOnly: true }; }
+  }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
+  const areaOnly = Boolean(b.areaOnly);
+  const field = (key) => {
+    if (typeof b[key] !== 'string') return '';
+    return b[key].replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, MAX[key]);
+  };
+  return {
+    city: field('city'),
+    region: field('region'),
+    postalCode: areaOnly ? '' : field('postalCode'),
+    country: field('country'),
+    areaOnly,
+    ...(areaOnly && charityArea(b) ? { coarseArea: charityArea(b) } : {}),
+  };
+}
+
+const PROTECTED_CHARITY = 'Protected charity (details after accept)';
+
+function isProtectedCharity(value) {
+  const bio = presentBio(value);
+  return Boolean(bio && bio.areaOnly);
+}
+
+function protectedApplication(app) {
+  return Boolean(app && isProtectedCharity(app.public_bio || app.bio || null));
+}
+
+/** Public charity identity for donors and anonymous readers. Keep only the wallet needed for key verification. */
+function maskCharity(charity, bio) {
+  if (!isProtectedCharity(bio)) return charity;
+  const masked = { name: PROTECTED_CHARITY };
+  if (Object.prototype.hasOwnProperty.call(charity, 'walletAddress')) masked.walletAddress = charity.walletAddress;
+  return masked;
+}
+
+function publicNeedView(view, protectedCharity, bio = null, need = null) {
+  if (!protectedCharity) return view;
+  const {
+    charityId, postalCode, description, scopeSummary, jurisdiction, city, address, street,
+    latitude, longitude, lat, lng, lon, coordinates, location, ...rest
+  } = view;
+  const area = needArea(need, bio);
+  return { ...rest, tradeCategory: view.tradeCategory || 'general_contracting', ...(area ? { area } : {}) };
+}
+
+module.exports = {
+  presentBio, BIO_FIELDS, MAX, CharityBioError, normalizeBio, placeOf, mapsUrl, publicBioView,
+  PROTECTED_CHARITY, isProtectedCharity, protectedApplication, maskCharity, publicNeedView,
+};

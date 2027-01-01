@@ -79,9 +79,9 @@ function suite(label, postgres = false, skip = false) {
       assert.equal((await f.call('GET', '/v1/veripro/earnings')).status, 401);
       const token = await f.walletSession(pro.anchor, proWallet.classicAddress);
       const otherToken = await f.walletSession(other.anchor, otherPro.classicAddress);
-      assert.equal((await f.call('POST', '/v1/veripro/earnings', { headers: { 'x-charity-session': token } })).status, 405);
+      assert.equal((await f.call('POST', '/v1/veripro/earnings', { headers: { authorization: 'Bearer ' + token } })).status, 405);
 
-      const r = await f.call('GET', '/v1/veripro/earnings?year=2026', { headers: { 'x-charity-session': token } });
+      const r = await f.call('GET', '/v1/veripro/earnings?year=2026', { headers: { authorization: 'Bearer ' + token } });
       assert.equal(r.status, 200, r.text);
       assert.equal(r.body.scope, 'veripro');
       assert.deepEqual(r.body.orders.map((o) => o.id), [paid2.id, paid.id]);
@@ -97,18 +97,18 @@ function suite(label, postgres = false, skip = false) {
       for (const secret of ['pro@example.org', 'private-contact@example.org', 'SECRET-TRACKING-123']) assert.equal(r.text.includes(secret), false, secret);
       assert.equal(r.text.includes(charityOrder.id), false);
 
-      const o = await f.call('GET', '/v1/veripro/earnings?year=2026', { headers: { 'x-charity-session': otherToken } });
+      const o = await f.call('GET', '/v1/veripro/earnings?year=2026', { headers: { authorization: 'Bearer ' + otherToken } });
       assert.equal(o.status, 200, o.text);
       assert.deepEqual(o.body.orders.map((x) => x.id), [others.id]);
 
-      const p1 = await f.call('GET', '/v1/veripro/earnings?year=2026&limit=1', { headers: { 'x-charity-session': token } });
+      const p1 = await f.call('GET', '/v1/veripro/earnings?year=2026&limit=1', { headers: { authorization: 'Bearer ' + token } });
       assert.equal(p1.body.orders.length, 1);
       assert.equal(p1.body.hasMore, true);
-      const p2 = await f.call('GET', '/v1/veripro/earnings?year=2026&limit=1&cursor=' + encodeURIComponent(p1.body.nextCursor), { headers: { 'x-charity-session': token } });
+      const p2 = await f.call('GET', '/v1/veripro/earnings?year=2026&limit=1&cursor=' + encodeURIComponent(p1.body.nextCursor), { headers: { authorization: 'Bearer ' + token } });
       assert.deepEqual(p2.body.orders.map((x) => x.id), [paid.id]);
       assert.equal(p2.body.hasMore, false);
       assert.equal(p2.body.totals.count, 2);
-      assert.equal((await f.call('GET', '/v1/veripro/earnings?year=2025&cursor=' + encodeURIComponent(p1.body.nextCursor), { headers: { 'x-charity-session': token } })).status, 400);
+      assert.equal((await f.call('GET', '/v1/veripro/earnings?year=2025&cursor=' + encodeURIComponent(p1.body.nextCursor), { headers: { authorization: 'Bearer ' + token } })).status, 400);
 
       const csv = await f.call('GET', '/v1/veripro/earnings.csv?year=2026', { bearer: token });
       assert.equal(csv.status, 200, csv.text);

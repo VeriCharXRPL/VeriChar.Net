@@ -119,12 +119,19 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
   const requests = new Map();
   const locations = [];
   const events = [];
+  let currentPayee = null;
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const log = (needId, action, actor, method, details, nowMs) => events.push({ needId, action, actor, method, details: details || null, at: iso(nowMs) });
 
   return {
     kind: 'memory',
+    bindCurrentPayee(readPayee) {
+      currentPayee = typeof readPayee === 'function' ? readPayee : null;
+    },
     async linkEscrow(record, nowMs = now()) {
+      // Synchronous from this check through the write, so a claim cannot be released in between.
+      const payee = currentPayee ? currentPayee(record.needId) : null;
+      if (!payee || payee !== record.destination) return { conflict: 'escrow_wrong_vendor' };
       for (const e of escrows.values()) {
         if (e.owner === record.owner && e.sequence === record.sequence) return { conflict: 'escrow_already_linked' };
       }
@@ -136,6 +143,13 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       escrows.set(record.id, stored);
       log(record.needId, 'escrow_linked', record.owner, 'ledger', { escrowId: record.id, txHash: record.createTxHash, destinationTag: stored.destinationTag, matchMethod: stored.matchMethod }, nowMs);
       return clone(stored);
+    },
+    fundedEscrows() {
+      return [...escrows.values()].filter((e) => e.status === 'funded').map(clone);
+    },
+    hasEscrowsForNeed(needId) {
+      for (const e of escrows.values()) if (e.needId === needId) return true;
+      return false;
     },
     async getEscrow(id) {
       const e = escrows.get(id);
@@ -347,6 +361,11 @@ function createPgDeliveryStore({ pool } = {}) {
     async linkEscrow(record, nowMs = Date.now()) {
       try {
         return await inTransaction(async (client) => {
+          // Lock the need first. Release takes its advisory locks and then this row;
+          // this transaction never waits for those advisory locks.
+          const current = await client.query('SELECT vendor_address FROM charity_needs WHERE id = $1 FOR SHARE', [record.needId]);
+          const payee = current.rows[0] && current.rows[0].vendor_address;
+          if (!payee || payee !== record.destination) return { conflict: 'escrow_wrong_vendor' };
           const baseValues = [record.id, record.needId, record.owner, record.sequence, record.condition, record.destination,
             record.destinationTag, record.amountDrops, record.cancelAfter, record.finishAfter, record.createTxHash, iso(nowMs),
             record.matchMethod || 'destination_tag', Number.isInteger(record.createLedgerIndex) ? record.createLedgerIndex : null,

@@ -38,6 +38,7 @@ const {
   shippingTierCatalog,
 } = require('./shippingTiers');
 const rolloverPrompt = require('./rolloverPrompt');
+const { PROTECTED_CHARITY, protectedApplication, isProtectedCharity, publicNeedView } = require('./charityBio');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const UUID_RE = new RegExp('^' + UUID + '$', 'i');
@@ -185,8 +186,18 @@ function applicantView(applicant) {
   };
 }
 
-function publicApplicantSummary(applicant) {
+function publicApplicantSummary(applicant, protectedCharity = false) {
   if (!applicant) return null;
+  if (protectedCharity) {
+    return {
+      applicantType: applicant.applicantType,
+      applicantKind: applicant.applicantKind,
+      organizationName: PROTECTED_CHARITY,
+      xrplAddress: applicant.xrplAddress,
+      status: applicant.status,
+      verifiedAt: applicant.verifiedAt,
+    };
+  }
   return {
     id: applicant.id,
     applicantType: applicant.applicantType,
@@ -218,7 +229,11 @@ function createVeriNowRoutes({
   walletProofNonces = null,
   network,
   env = process.env,
+  production = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
+  corsOrigins = null,
   now = Date.now,
+  resolveCharity = null,
+  listCharityBiosForAccount = null,
 }) {
   const xamanStarts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const XAMAN_STARTS_PER_MINUTE = 20;
@@ -275,7 +290,7 @@ function createVeriNowRoutes({
    * The caller still requires the session wallet to be the applicant's own wallet.
    */
   async function resolveApplicantWalletSession(request, response) {
-    const token = readSessionToken(request);
+    const token = readSessionToken(request, { production, corsOrigins });
     if (!token) {
       err(response, 401, 'unauthorized');
       return null;
@@ -443,18 +458,34 @@ function createVeriNowRoutes({
 
   async function reliefNeedView(reliefNeed, need, applicant, nowMs) {
     const base = presentNeed(need, { nowMs });
+    let protectedCharity = typeof resolveCharity !== 'function';
+    if (!protectedCharity) {
+      const ids = [...new Set([need.applicationId, applicant && applicant.applicationId].filter(Boolean))];
+      for (const id of ids) {
+        if (protectedApplication(await resolveCharity(id))) protectedCharity = true;
+      }
+      if (!protectedCharity && applicant && applicant.xrplAddress && typeof listCharityBiosForAccount === 'function') {
+        const bios = await listCharityBiosForAccount(applicant.xrplAddress);
+        protectedCharity = bios.some(isProtectedCharity);
+      }
+    }
     const snap = shippingSnapshotOf(need);
     const escrowState = await escrowSummaryForNeed(need.id, nowMs, need);
+    const needApplicationBio = protectedCharity && typeof resolveCharity === 'function'
+      ? await (async () => {
+        const app = await resolveCharity(need.applicationId);
+        return app && (app.public_bio || app.bio);
+      })() : null;
     return {
-      ...base,
+      ...publicNeedView(base, protectedCharity, needApplicationBio, need),
       shippingTier: snap.shippingTier,
       shippingCutoffSeconds: snap.shippingCutoffSeconds,
       reliefCategory: reliefNeed.reliefCategory,
       incidentName: reliefNeed.incidentName,
       incidentCode: reliefNeed.incidentCode,
-      jurisdiction: reliefNeed.jurisdiction,
+      ...(protectedCharity ? {} : { jurisdiction: reliefNeed.jurisdiction }),
       urgency: reliefNeed.urgency,
-      applicant: publicApplicantSummary(applicant),
+      applicant: publicApplicantSummary(applicant, protectedCharity),
       ...escrowState,
     };
   }
@@ -646,7 +677,7 @@ function createVeriNowRoutes({
   }
 
   async function handleLogout(request, response) {
-    const token = readSessionToken(request);
+    const token = readSessionToken(request, { production, corsOrigins });
     if (!token) return err(response, 401, 'unauthorized');
     try {
       await portalStore.revokeSession(hashSessionToken(token), now());

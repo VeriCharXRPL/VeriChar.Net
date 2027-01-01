@@ -124,6 +124,7 @@ function createEnterpriseGrantRoutes({
     const nowMs = now();
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    if (!loaded.need.vendorAddress) return sendJson(response, 409, { error: 'need_not_claimed' });
     const keys = await donorStore.getReleaseKeys(needId);
     const paused = pausedReason(keys);
     if (paused) return sendJson(response, 409, { error: paused });

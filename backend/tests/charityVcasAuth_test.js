@@ -230,6 +230,12 @@ describe('charity account-session bridge (' + label + ')', { skip }, () => {
     assert.equal(publish.body.error, 'wallet_signature_required');
 
     const proApp = await f.addCharity({ kind: 'veripro_member', address: f.vendor.classicAddress, ein: '333445555' });
+    if (postgres) {
+      await f.pool.query(
+        "INSERT INTO veripro_members (id, member_role, organization_name, trade_category, jurisdiction, xrpl_address, application_id, status, public_record_source, public_record_match, public_record_id, contact_email) "
+        + "VALUES ($1,'professional','Test Pro','plumbing','TX',$2,$3,'verified','state_business_registry','matched',$1,'pro@example.org')",
+        [randomUUID(), f.vendor.classicAddress, proApp]);
+    }
     const pro = await f.walletSession(proApp, f.vendor.classicAddress);
     assert.equal((await f.call('GET', '/v1/charity/session', { bearer: pro })).status, 401);
     assert.equal((await f.call('GET', '/v1/charity/session', { account: pro })).status, 401);

@@ -45,12 +45,15 @@ describe('migration 027 file and runner', () => {
 
   it('the migration runner discovers and applies 027 after 026', async () => {
     const queries = [];
-    const pool = { query: async (sql) => { queries.push(sql); return { rows: [] }; }, end: async () => {} };
+    const pool = { query: async (sql) => { queries.push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => {} };
     const applied = await runMigrations({ pool, log: () => {} });
     assert.ok(applied.includes(FILE_027));
     assert.ok(applied.indexOf(FILE_027) > applied.indexOf('026_registry_sync_record_counts.sql'));
-    assert.equal(applied[applied.length - 1], '041_account_session_reverify_handoff.sql');
-    assert.equal(queries.length, applied.length);
+    assert.equal(applied[applied.length - 1], '046_need_destination_tag_check.sql');
+    const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;
+    assert.equal(queries.length, applied.length + 4);
+    assert.match(queries[cleanup + 2], /^DELETE FROM pro_confidentiality_acceptances[\s\S]*account_fingerprint IS NOT NULL AND scrubbed_at[\s\S]*LIMIT \$1/);
+    assert.match(queries[cleanup], /^SELECT 1 FROM pro_confidentiality_acceptances WHERE account_fingerprint IS NULL/);
   });
 
   it('drops constraints through pg_constraint lookups and re-adds stable names (idempotent)', () => {

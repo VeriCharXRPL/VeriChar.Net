@@ -199,11 +199,11 @@ function createApplicationStore({ pool } = {}) {
 
     async listPublicCharities() {
       const { rows } = await getPool().query(
-        `SELECT id, public_name AS name, public_summary AS summary, xrpl_account AS account
+        `SELECT id, public_name AS name, public_summary AS summary, xrpl_account AS account, public_bio AS bio
          FROM applications
          WHERE kind = 'charity' AND status = 'verified' AND public_listing = TRUE
            AND flagged_at IS NULL
-         ORDER BY public_name`
+         ORDER BY id`
       );
       return rows;
     },
@@ -218,6 +218,17 @@ function createApplicationStore({ pool } = {}) {
         [id]
       );
       return rows[0] || null;
+    },
+
+    /** Charity bios for an account, including charities that are not publicly listed. */
+    async listCharityBiosForAccount(account) {
+      // Without a database this store cannot hold any applications.
+      if (!connectionPool && !process.env.DATABASE_URL) return [];
+      const { rows } = await getPool().query(
+        "SELECT public_bio AS bio FROM applications WHERE kind = 'charity' AND (xrpl_account = $1 OR wallet_proof_account = $1)",
+        [account]
+      );
+      return rows.map((row) => row.bio);
     },
 
     /** Save a charity's public bio (already normalized by charityBio.normalizeBio). */

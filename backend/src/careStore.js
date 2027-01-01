@@ -145,6 +145,7 @@ function createMemoryCareStore({ now = Date.now } = {}) {
       return [...blocks.values()].filter((b) => b.clinicianId === clinicianId).map((b) => ({ ...clone(b), counts: counts(b.needId) }));
     },
     async isCareNeed(needId) { return blocks.has(needId); },
+    hasCareVouchersForNeed(needId) { return blocks.has(needId); },
     async getVoucher(voucherId) { return clone(vouchers.get(voucherId) || null); },
     async redeemVoucher(voucherId, needId, week, nowMs = now()) {
       const v = vouchers.get(voucherId);

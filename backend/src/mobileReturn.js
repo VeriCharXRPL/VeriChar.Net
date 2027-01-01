@@ -16,6 +16,7 @@
  *   decision POST /v1/charity/deliveries/:proofId/decision (deliveryApi.js)
  *   key      POST /v1/custody/needs/:id/release-keys (via Xaman) (donorApi.js)
  *   gift     POST /v1/donor/needs/:needId/gifts (via Xaman, client: 'mobile') (donorApi.js)
+ *   portal   POST /v1/veripro/auth/xaman/start (veriproApi.js; web returns to /veripro)
  *
  * The link carries only a kind and a non-secret request id. The request secret stays on the
  * phone and is what the matching finish route checks. Xaman's Return is a button the user taps;

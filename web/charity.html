@@ -867,7 +867,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    </div>
    <div class="card">
    <div class="rowh">
-    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item and one vendor. Drafts are private until you publish them. Gifts pay the vendor directly.</p></div>
+    <div><h3>Your needs</h3><p class="sub" style="margin:0">Each need names one item. Drafts are private until you publish them. Gifts lock in escrow in seconds and go straight to the pro who fulfills the need. 0% platform fee.</p></div>
     <div class="btns"><button class="btn gold" type="button" id="newNeed">New need</button></div>
    </div>
    <div id="deviceKeyMsg" aria-live="polite"></div>
@@ -985,17 +985,23 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     <label class="f">Invoice total in US dollars (optional)<input name="amountUsd" inputmode="decimal" autocomplete="off" placeholder="250.00"></label>
     <p class="note">The dollar total on the vendor's invoice. Your rows and donors see this amount, with the XRP total on hover. Donors lock the XRP total above; VeriChar never converts between the two or sets a rate.</p>
     <p class="note" id="rlusdNote">RLUSD is unavailable: escrowing a trust line token requires the issuer to enable Allow Trust Line Locking, and the RLUSD issuer has not.</p>
+    <label class="f">Trade<select name="tradeCategory">
+      <option value="electrical">Electrical</option>
+      <option value="plumbing">Plumbing</option>
+      <option value="hvac">HVAC</option>
+      <option value="roofing_structural">Roofing &amp; Structural</option>
+      <option value="general_contracting" selected>General Contracting</option>
+      <option value="medical_supplies">Medical Supplies</option>
+      <option value="logistics_freight">Logistics &amp; Freight</option>
+      <option value="emergency_equipment">Emergency Equipment</option>
+      <option value="civil_infrastructure">Civil Infrastructure</option>
+      <option value="specialized_services">Specialized Services</option>
+    </select></label>
+    <label class="f">ZIP code<input name="postalCode" maxlength="12" autocomplete="postal-code"></label>
     <label class="f">Description<textarea name="description" maxlength="1000" required placeholder="Who it helps and why, in your own words."></textarea></label>
    </div>
   </fieldset>
-  <fieldset>
-   <legend>Named vendor</legend>
-   <div class="grid">
-    <label class="f">Vendor name<input name="vendorName" maxlength="120" required placeholder="Northside Outfitters"></label>
-    <label class="f">Vendor XRPL account (classic)<input name="vendorAddress" spellcheck="false" autocomplete="off" required placeholder="r…"></label>
-    <p class="note">Gifts go only to this address, never to the charity. It must differ from your own account, and it must be an account the vendor controls itself (not an exchange deposit address). When you save, VeriChar gives this need its own gift tag (an XRPL destination tag). Every gift for this need carries that tag, so each gift matches exactly one need. The tag never changes.</p>
-   </div>
-  </fieldset>
+  <p class="note" style="margin:12px 0">Every published need opens on VeriPro for any verified pro in that trade to accept, first come, first served. VeriChar assigns a unique gift tag (XRPL destination tag) when you save.</p>
   <fieldset>
    <legend>Timing</legend>
    <div class="fg">
@@ -1686,17 +1692,25 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 
   // ---------- data ----------
   let registry = null;
-  async function refreshAll() {
+  async function refreshAll(forRelease = false) {
     const me = await api('/v1/charity/session', { auth: true });
-    if (!me.ok) { render(); return; }
+    if (!me.ok) { render(); return false; }
     charity = me.body.charity; registry = me.body.registryCheck;
+    let refreshed = true;
     if (charity.canListNeeds) {
       const r = await api('/v1/charity/needs', { auth: true });
-      needs = r.ok ? r.body.needs : [];
-      if (!r.ok) showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
+      if (r.ok) needs = r.body.needs;
+      else {
+        refreshed = false;
+        if (forRelease !== true) {
+          needs = [];
+          showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
+        }
+      }
     } else needs = [];
     render();
     if (charity.canListNeeds) { loadDeliveries(); loadNotices(); resumeDecision(); if (hubTab === 'security') renderSecurity(); }
+    return refreshed;
   }
 
   function render() {
@@ -1834,7 +1848,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (!charity.publicDirectory) showMsg($('#needsMsg'), 'warn', 'Your charity is verified but not in the public directory, so donors cannot see these needs yet. Ask VeriChar to approve a public listing.');
     else showMsg($('#needsMsg'), '', '');
     if (!needs.length) {
-      $('#needsTable').innerHTML = '<div class="empty"><b>No needs yet</b>List your first itemized need: one item, a quantity, a price, and the vendor that will supply it. You can save it as a private draft first.</div>';
+      $('#needsTable').innerHTML = '<div class="empty"><b>No needs yet</b>List your first itemized need: one item, a quantity, and a price. You can save it as a private draft first.</div>';
       return;
     }
     const wallet = !isEmailSession();
@@ -1845,22 +1859,25 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
           + `<button class="btn sm gold" type="button" data-publish="${id}" ${wallet ? '' : 'disabled title="Sign in with your wallet to publish"'}>Publish</button>`
           + `<button class="btn sm danger" type="button" data-withdraw="${id}">Discard</button></div>`;
       }
-      if (n.status === 'open') {
+      if (n.status === 'open' || (n.status === 'expired' && n.claimedByPro)) {
+        const release = wallet && n.claimedByPro && !n.funded ? `<button class="btn sm" type="button" data-release-claim="${id}">Release claim</button>` : '';
+        if (n.status === 'expired') return `<div class="btns">${release}</div>`;
         return `<div class="btns">${wallet ? `<button class="btn sm" type="button" data-edit="${id}">Edit</button>` : ''}`
-          + `<button class="btn sm danger" type="button" data-withdraw="${id}">Withdraw</button></div>`;
+          + release + `<button class="btn sm danger" type="button" data-withdraw="${id}">Withdraw</button></div>`;
       }
       return '';
     };
     $('#needsTable').innerHTML = `<div class="tablewrap"><table class="stack"><caption class="sr">Your needs</caption><thead><tr><th scope="col">Item</th><th scope="col" class="n">Qty</th><th scope="col" class="n">Unit</th><th scope="col" class="n">Total</th><th scope="col">Vendor</th><th scope="col">Open until</th><th scope="col">Refund window</th><th scope="col">Status</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${needs.map((n) => `
       <tr><td data-label="Item">${esc(n.item)}<small>${esc(n.description.length > 80 ? n.description.slice(0, 80) + '…' : n.description)}</small></td>
       <td class="n" data-label="Quantity">${n.quantity.toLocaleString('en-US')}</td><td class="n" data-label="Unit price">${Number(n.amountUsd) > 0 && n.quantity > 0 ? amtHtml(Number(n.amountUsd) / n.quantity, n.unitPriceXrp) : xrpFmt(n.unitPriceXrp)}</td><td class="n" data-label="Total"><b>${amtHtml(n.amountUsd, n.totalXrp)}</b>${usdLabel(n.amountUsd) ? '' : `<small>${esc(n.totalDrops)} drops</small>`}</td>
-      <td data-label="Vendor">${esc(n.vendor.name)}<small class="mono" title="${esc(n.vendor.address)}">${esc(short(n.vendor.address))}</small><small>Gift tag <span class="mono">${esc(n.destinationTag)}</span></small></td>
+      <td data-label="Vendor">${n.vendor ? `${esc(n.vendor.name)}<small class="mono" title="${esc(n.vendor.address)}">${esc(short(n.vendor.address))}</small>` : 'Awaiting verified pro'}<small>Gift tag <span class="mono">${esc(n.destinationTag)}</span></small></td>
       <td data-label="Open until">${fmtDate(n.listingExpiresAt)}</td><td data-label="Refund window">${n.cancelAfterDays} days</td>
       <td data-label="Status"><span class="st ${esc(n.status)}">${esc(STATUS_LABEL[n.status] || n.status)}</span></td>
       <td>${actions(n)}</td></tr>`).join('')}</tbody></table></div>`;
     $$('[data-edit]').forEach((b) => b.addEventListener('click', () => openDrawer(needs.find((n) => n.id === b.dataset.edit))));
     $$('[data-withdraw]').forEach((b) => b.addEventListener('click', () => withdraw(b.dataset.withdraw)));
     $$('[data-publish]').forEach((b) => b.addEventListener('click', () => publish(b.dataset.publish)));
+    $$('[data-release-claim]').forEach((b) => b.addEventListener('click', () => releaseClaim(b)));
   }
 
   async function withdraw(id) {
@@ -1872,6 +1889,76 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (!r.ok) return showMsg($('#needsMsg'), 'err', errorText(r.body, r.status));
     toast(draft ? 'Draft discarded' : 'Need withdrawn');
     await refreshAll();
+  }
+
+  async function releaseClaim(button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    const id = button.dataset.releaseClaim;
+    const offline = 'Could not reach the VeriChar API.';
+    const generic = 'Something went wrong. Please try again.';
+    const showError = (text) => {
+      showMsg($('#needsMsg'), 'err', text);
+      if (!session) {
+        const panels = [['xamanPanel', 'xamanMsg'], ['emailPanel', 'emailMsg'], ['manualPanel', 'challengeMsg']];
+        for (const [panel, target] of panels) {
+          if (!$('#' + panel).hidden) showMsg($('#' + target), 'err', text);
+        }
+      } else if ($('#dashView').hidden) {
+        toast(text);
+      }
+    };
+    try {
+      const r = await api('/v1/charity/needs/' + encodeURIComponent(id) + '/release-claim', { method: 'POST', auth: true });
+      const code = r.body && typeof r.body.error === 'string' ? r.body.error : '';
+      if (r.ok) {
+        const refreshed = await refreshAll(true);
+        if (refreshed === false) {
+          needs = needs.map((n) => n.id === id ? { ...n, vendor: null, claimed: false, claimedByPro: false } : n);
+          if (session && charity && charity.canListNeeds) renderNeeds();
+          showError(session ? offline : ERRORS.session_expired_or_invalid);
+        }
+        return;
+      }
+      const refreshed = await refreshAll(true);
+      const current = needs.find((n) => n.id === id);
+      if (!session) {
+        const mapped = code && Object.prototype.hasOwnProperty.call(ERRORS, code) && typeof ERRORS[code] === 'string'
+          && code !== 'invalid_field' ? ERRORS[code] : '';
+        showError(mapped || ERRORS.session_expired_or_invalid);
+        return;
+      }
+      if (r.status === 409 && code === 'need_reserved') {
+        needs = needs.map((n) => n.id === id ? { ...n, funded: true } : n);
+        renderNeeds();
+        if (refreshed === false) showError(offline);
+        else showMsg($('#needsMsg'), '', '');
+        return;
+      }
+      if (r.status === 404 && code === 'need_not_found') {
+        needs = needs.filter((n) => n.id !== id);
+        renderNeeds();
+        if (refreshed === false) showError(offline);
+        else showMsg($('#needsMsg'), '', '');
+        return;
+      }
+      if (r.status === 409 && code === 'need_not_claimed' && refreshed !== false && (!current || !current.claimedByPro)) {
+        showMsg($('#needsMsg'), '', '');
+        return;
+      }
+      if (refreshed === false && r.status === 0) { showError(offline); return; }
+      const mapped = code && code !== 'invalid_field' && Object.prototype.hasOwnProperty.call(ERRORS, code)
+        && typeof ERRORS[code] === 'string' ? ERRORS[code] : '';
+      if (mapped) showError(mapped);
+      else if (r.status === 401) showError(ERRORS.unauthorized);
+      else if (r.status === 429) showError(ERRORS.rate_limited);
+      else if (r.status === 0 || r.status >= 500 || r.status === 408) showError(offline);
+      else showError(generic);
+    } catch (e) {
+      showError(generic);
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function publish(id) {
@@ -1904,9 +1991,17 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     editingStatus = status;
     const min = new Date(Date.now() + DAY), max = new Date(Date.now() + 364 * DAY);
     form.listingExpiresAt.min = dateInput(min); form.listingExpiresAt.max = dateInput(max);
+    const charityZip = charity && charity.bio
+      ? (charity.bio.areaOnly ? '' : charity.bio.postalCode || '')
+      : (charity && charity.postalCode) || '';
+    const deliveryLocked = Boolean(need && (need.claimed || need.claimedByPro || need.vendor));
+    form.tradeCategory.value = need ? (need.tradeCategory || 'general_contracting') : 'general_contracting';
+    form.postalCode.value = deliveryLocked ? (need.postalCode || '') : need ? (need.postalCode || charityZip) : charityZip;
+    form.tradeCategory.disabled = deliveryLocked;
+    form.postalCode.readOnly = deliveryLocked;
     if (need) {
       form.item.value = need.item; form.quantity.value = need.quantity; form.unitPriceXrp.value = need.unitPriceXrp; form.amountUsd.value = need.amountUsd || '';
-      form.description.value = need.description; form.vendorName.value = need.vendor.name; form.vendorAddress.value = need.vendor.address;
+      form.description.value = need.description;
       form.listingExpiresAt.value = dateInput(need.listingExpiresAt); form.cancelAfterDays.value = need.cancelAfterDays;
     } else {
       form.listingExpiresAt.value = dateInput(new Date(Date.now() + 30 * DAY));
@@ -1949,12 +2044,12 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const dateValue = form.listingExpiresAt.value;
     const body = {
       item: form.item.value, quantity: Number(form.quantity.value), unitPriceXrp: form.unitPriceXrp.value.trim(), amountUsd: form.amountUsd.value.trim(), currency: form.currency.value,
-      vendorName: form.vendorName.value, vendorAddress: form.vendorAddress.value.trim(), description: form.description.value,
+      description: form.description.value,
+      ...(form.tradeCategory && !form.tradeCategory.disabled ? { tradeCategory: form.tradeCategory.value } : {}),
+      ...(form.postalCode && !form.postalCode.readOnly ? { postalCode: form.postalCode.value.trim() } : {}),
       listingExpiresAt: dateValue ? new Date(dateValue + 'T23:59:59').toISOString() : '', cancelAfterDays: Number(form.cancelAfterDays.value),
     };
     if (body.amountUsd && !(/^\d{1,9}(\.\d{1,2})?$/.test(body.amountUsd) && Number(body.amountUsd) > 0)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_amount_usd);
-    if (!CLASSIC_RE.test(body.vendorAddress)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_vendor_address);
-    if (session && body.vendorAddress === session.address) return showMsg($('#needFormMsg'), 'err', ERRORS.vendor_is_charity);
     if (!editingId && intent === 'draft') body.draft = true;
     if (intent === 'publish' && !isEmailSession()) {
       const vs = await vaultState();
@@ -1966,6 +2061,30 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     if (r.ok && editingId && editingStatus === 'draft' && intent === 'publish') {
       r = await api(`/v1/charity/needs/${encodeURIComponent(editingId)}/publish`, { method: 'POST', auth: true });
       message = 'Need published on Testnet';
+    }
+    if (!r.ok && r.status === 409 && r.body && r.body.error === 'need_claimed_fields_locked' && editingId) {
+      const id = editingId;
+      let current = null;
+      try {
+        const fresh = await api('/v1/charity/needs', { method: 'GET', auth: true });
+        if (fresh.ok && fresh.body && Array.isArray(fresh.body.needs)) {
+          needs = fresh.body.needs;
+          current = needs.find((n) => n.id === id) || null;
+          renderNeeds();
+        }
+      } catch (e) { /* The server already confirmed that this need was claimed. */ }
+      $('#saveNeed').disabled = false; $('#saveDraft').disabled = false;
+      if (editingId === id) {
+        if (current) {
+          openDrawer(current);
+        } else {
+          // The claimed need could not be fetched again. Lock the fields using the server's answer.
+          form.tradeCategory.disabled = true;
+          form.postalCode.readOnly = true;
+        }
+        showMsg($('#needFormMsg'), 'err', 'Someone already accepted this job.');
+      }
+      return;
     }
     $('#saveNeed').disabled = false; $('#saveDraft').disabled = false;
     if (!r.ok) return showMsg($('#needFormMsg'), 'err', errorText(r.body, r.status));
@@ -1988,7 +2107,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
        <h4>${esc(n.quantity.toLocaleString('en-US'))} × ${esc(n.item)}</h4>
        <p>${esc(n.description)}</p>
        <div class="amt">${amtHtml(n.amountUsd, n.totalXrp)}</div>
-       <p class="note">${Number(n.amountUsd) > 0 && n.quantity > 0 ? amtHtml(Number(n.amountUsd) / n.quantity, n.unitPriceXrp) : xrpFmt(n.unitPriceXrp)} each · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span> · gift tag <span class="mono">${esc(n.destinationTag)}</span></p>
+       <p class="note">${Number(n.amountUsd) > 0 && n.quantity > 0 ? amtHtml(Number(n.amountUsd) / n.quantity, n.unitPriceXrp) : xrpFmt(n.unitPriceXrp)} each · ${n.vendor ? `paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span>` : 'Awaiting verified pro'} · gift tag <span class="mono">${esc(n.destinationTag)}</span></p>
        <div class="meta"><span class="chip">Open until ${fmtDate(n.listingExpiresAt)}</span><span class="chip ch">Returns to donor if undelivered after ${n.cancelAfterDays} days</span></div>
       </article>`).join('') + '</div>';
   }

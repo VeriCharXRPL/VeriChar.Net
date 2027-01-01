@@ -69,6 +69,7 @@
     contact_already_attached: 'This account already has an email or phone sign-in.',
     contact_unavailable: 'This email or phone cannot be added to this account. Use a different one.',
     passcode_confirmation_required: 'Enter your passcode to confirm.',
+    active_escrow_pending: 'You can delete your account once your open jobs are paid out or refunded.',
     csrf_check_failed: 'Security check failed. Reload this page and try again.',
     invalid_recovery_key: 'That Recovery Key is not valid. Check for typos and try again.',
     no_recovery_slot: 'No Recovery Kit has been set up for this vault.',

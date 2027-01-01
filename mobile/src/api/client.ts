@@ -98,7 +98,7 @@ function isAccountBridgeRoute(method: string, path: string): boolean {
     ['GET', '/v1/charity/session'],
     ['GET', '/v1/charity/portal-config'],
     ['GET', '/v1/charity/needs'], ['POST', '/v1/charity/needs'],
-    ['POST', '/v1/charity/needs/' + id + '(/withdraw|/publish)?'],
+    ['POST', '/v1/charity/needs/' + id + '(/withdraw|/publish|/release-claim)?'],
     ['GET', '/v1/charity/deliveries'],
     ['GET', '/v1/charity/records'],
     ['POST', '/v1/charity/deliveries/' + id + '/decision'],
@@ -550,10 +550,11 @@ export function createApiClient(opts: ClientOptions) {
     verifySecondFactor: (method: 'totp' | 'email' | 'sms' | 'recovery', code: string, challengeId?: string) => call<{ secondFactorOk?: boolean }>('POST', '/v1/account/2fa/verify', { method, code, ...(challengeId ? { challengeId } : {}) }),
 
     // ---------- charity itemized needs (charityPortalApi.js)
-    getCharityProfile: () => call<{ charity: { id: string; status: string; organizationName: string; einMasked: string; canListNeeds: boolean; canPublish: boolean } }>('GET', '/v1/charity/session'),
+    getCharityProfile: () => call<{ charity: { id: string; status: string; organizationName: string; einMasked: string; canListNeeds: boolean; canPublish: boolean; postalCode?: string } }>('GET', '/v1/charity/session'),
     listCharityNeeds: () => call<{ network: string; needs: CharityNeed[]; publicDirectory: boolean }>('GET', '/v1/charity/needs'),
     createCharityNeed: (body: NeedInput, draft = false) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs', draft ? { ...body, draft: true } : body),
     updateCharityNeed: (id: string, body: NeedInput) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs/' + encodeURIComponent(id), body),
+    releaseCharityClaim: (id: string) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs/' + encodeURIComponent(id) + '/release-claim'),
     publishCharityNeed: (id: string) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs/' + encodeURIComponent(id) + '/publish'),
     withdrawCharityNeed: (id: string) => call<{ need: CharityNeed }>('POST', '/v1/charity/needs/' + encodeURIComponent(id) + '/withdraw'),
     getCharityPortalConfig: () => call<{ shippingTiers: { id: string; label: string }[] }>('GET', '/v1/charity/portal-config'),
@@ -658,9 +659,10 @@ export interface DeviceView {
 
 export interface DonorNeed {
   id: string; item: string; quantity: number; totalXrp: string; totalDrops: string; amountUsd: string | null;
-  description?: string | null; destinationTag: number; vendor: { name: string; address: string };
+  description?: string | null; destinationTag: number; vendor: { name: string; address: string } | null; claimed?: boolean;
+  area?: import('../veripro/model.ts').CharityArea | null;
   listingExpiresAt: string; cancelAfterDays: number; funded: boolean;
-  charity: { id: string; name: string; walletAddress?: string | null };
+  charity: { id?: string; name: string; walletAddress?: string | null };
   releaseKeys?: { vendor: Record<string, unknown> | null; charity: Record<string, unknown> | null };
   givingPausedReason?: string | null;
 }

@@ -279,6 +279,7 @@ test('every Companion and VeriPro sign-out, expiry, and role-switch path clears 
       setPendingTap() {}, setFocusId() {}, setAccountId() {}, setProfile() {}, setServerIdentity() {},
       setRole() {}, setRoute() {}, setMsg() {}, signInRevision: { current: 0 },
       clearAllXamanRequests: store.clearAllXamanRequests,
+      setReadAgreement() {},
     };
     await evaluate(extract(file, name), context)(...args);
     await settle();

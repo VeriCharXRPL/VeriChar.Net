@@ -486,7 +486,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   <ul class="nums">
    <li>VeriChar never receives your passcode, private keys, vault key, passkey secret, or any fingerprint or face data (Illinois BIPA: biometrics are checked only by your own device and are never collected, stored, or shared by VeriChar).</li>
    <li>Stored on VeriChar’s servers: your role, your wallet address (once you link one), the email or phone you sign in with (a one-way lookup hash plus an encrypted copy used only to send codes), a scrypt hash of a passcode-derived verifier, your encrypted 2-step secrets and contact details (AES-256-GCM), one-way hashes of codes, and your vault ciphertext with its public keys.</li>
-   <li>Delete your account any time: sign in above, unlock with your passcode and 2-step verification, then open “Delete my account” (in the VeriChar app: Settings, then Delete account). Your sign-in email or phone, 2-step details, passcode check, recovery codes, key vault and linked wallet address are erased and every session is signed out. VeriChar never holds funds; public XRPL records cannot be changed by anyone.</li>
+   <li>Delete your account any time, once any open escrow is paid out or refunded: sign in above, unlock with your passcode and 2-step verification, then open “Delete my account” (in the VeriChar app: Settings, then Delete account). Your sign-in email or phone, 2-step details, passcode check, recovery codes, key vault and linked wallet address are erased and every session is signed out. VeriChar never holds funds; public XRPL records cannot be changed by anyone.</li>
    <li>If you forget your passcode and lose every passkey, VeriChar cannot recover your vault. Gifts locked to a lost key can only be refunded to the donor after the refund window opens.</li>
   </ul>
   <p class="note"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a></p>
@@ -499,6 +499,6 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-al6HEnbcbzDp7y4BFa5bNWHjwllJgARi6EGhOSmu1qM+Gu0MrNhgCgnTRZn2+xWw"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-X67MgiEsPLTxyXm4fPJwWRobW/9ticQUM1XW8qFlkfwDfOiFtRtN1Lho4J6Hj0qK"></script>
 </body>
 </html>
