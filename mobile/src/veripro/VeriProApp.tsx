@@ -29,7 +29,8 @@ import { XamanSheet } from '../sheets/XamanSheet.tsx';
 import { clearAllXamanRequests, clearXamanPending, deleteItem, loadItem, loadPendingWalletReverifications, loadPendingContactReverification, savePendingContactReverification, clearPendingContactReverification, migrateXamanPending, loadOtherXamanCheckLater, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
-import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
+import { Body, Button, Check, Field, FOOTER_LINE, Note, Title, Workspace } from '../ui/kit.tsx';
+import { Sidebar } from '../ui/Sidebar.tsx';
 import { TestnetBanner } from '../ui/TestnetBanner.tsx';
 import { LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
 import { entryTheme, theme } from '../ui/theme.ts';
@@ -84,17 +85,14 @@ function veriproXamanCopy(o: Outcome): string {
   return outcomeCopy(o);
 }
 
-function VeriProHeader() {
+function VeriProLockup({ centered }: { centered?: boolean }) {
   return (
-    <View style={st.header}>
-      <View style={st.brand} accessible accessibilityRole="header" accessibilityLabel="VeriPro">
-        <Image source={logo} style={st.logo} resizeMode="contain" />
-        <View style={st.brandWrap}>
-          <Text style={st.brandName} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriPro</Text>
-          <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>Job Connector</Text>
-        </View>
+    <View style={[st.lockup, centered && st.lockupCentered]} accessible accessibilityRole="header" accessibilityLabel="VeriPro Job Connector">
+      <Image source={logo} style={st.lockupLogo} resizeMode="contain" />
+      <View style={st.brandWrap}>
+        <Text style={st.lockupName}>VeriPro</Text>
+        <Text style={st.lockupSub}>Job Connector</Text>
       </View>
-      <TestnetBanner />
     </View>
   );
 }
@@ -134,6 +132,7 @@ export function VeriProApp() {
   const [gate, setGate] = useState<'checking' | 'open' | 'closed'>('checking');
   const [gateText, setGateText] = useState('VeriPro is in development. The Testnet pilot is closed right now.');
   const [tab, setTab] = useState<Tab>('jobs');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [session, setSession] = useState<SavedSession | null>(null);
   const [proofJob, setProofJob] = useState<string | null>(null);
   const [proofSignIn, setProofSignIn] = useState(0);
@@ -374,7 +373,9 @@ export function VeriProApp() {
     {renderLockGate(appLock, 'veripro', () => (
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
-      <VeriProHeader />
+      <Workspace entry scroll={false} brandName="VeriPro" subtitle="Job Connector" onMenu={() => setMenuOpen(true)}
+        footer={tab === 'account' && !signedIn ? <Body muted>{FOOTER_LINE}</Body> : undefined}>
+      <VeriProLockup centered={tab === 'account' && !signedIn} />
       <View style={st.body}>
         {tab === 'jobs' ? <JobsTab key={session?.memberId ?? 'public'} api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
@@ -384,13 +385,31 @@ export function VeriProApp() {
           <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} active={tab === 'account'} onPayoutSaved={() => setTab('jobs')} />
         </View>
       </View>
-      <View style={st.tabs} accessibilityRole="tablist">
-        {([['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['earnings', 'Earnings'], ['account', signedIn ? 'Account' : 'Sign in']] as const).map(([id, label]) => (
-          <Pressable key={id} onPress={() => setTab(id)} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} accessibilityLabel={label} style={[st.tab, tab === id && st.tabOn]}>
-            <Text style={[st.tabText, tab === id && st.tabTextOn]} numberOfLines={1}>{label}</Text>
-          </Pressable>
-        ))}
-      </View>
+      </Workspace>
+      <Sidebar
+        open={menuOpen && !locked}
+        onClose={() => setMenuOpen(false)}
+        signedIn={signedIn}
+        contact={null}
+        accountId={null}
+        role="vendor"
+        signingAddress={null}
+        onSelectRole={() => undefined}
+        onOpenWorkspace={() => undefined}
+        onOpenSignIn={() => undefined}
+        onOpenSettings={() => undefined}
+        onOpenSigning={() => undefined}
+        onOpenNeeds={() => undefined}
+        onOpenEarnings={() => undefined}
+        onOpenRecords={() => undefined}
+        onOpenGifts={() => undefined}
+        onSignOut={() => undefined}
+        brandName="VeriPro"
+        brandSubtitle="Job Connector"
+        links={([
+          ['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['earnings', 'Earnings'], ['account', signedIn ? 'Account' : 'Sign in'],
+        ] as const).map(([id, label]) => ({ label, current: tab === id, onPress: () => setTab(id) }))}
+      />
     </SafeAreaView>
     ))}
     </View>
@@ -408,9 +427,10 @@ function Shell({ children, footer }: { children: ReactNode; footer?: ReactNode }
   return (
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
-      <VeriProHeader />
+      <Workspace entry brandName="VeriPro" subtitle="Job Connector">
       <ScrollView contentContainerStyle={st.center}>{children}</ScrollView>
       {footer ? <View style={st.footer}>{footer}</View> : null}
+      </Workspace>
     </SafeAreaView>
   );
 }
@@ -1297,7 +1317,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
 }
 
 const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.bg },
+  root: { flex: 1, backgroundColor: entryTheme.bg },
   lockCover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: entryTheme.bg, opacity: 1, zIndex: 100, elevation: 100 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 11, gap: 10, borderBottomWidth: 1, borderColor: theme.line },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 },
@@ -1318,15 +1338,15 @@ const st = StyleSheet.create({
   tabOn: { borderTopColor: theme.champ },
   tabText: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 13.5 },
   tabTextOn: { color: theme.ink, fontFamily: theme.font.semibold },
-  chipsBar: { marginHorizontal: -theme.space.side, borderBottomWidth: 1, borderColor: theme.line },
-  chips: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: theme.space.side, paddingTop: 2, paddingBottom: 10, paddingRight: 28 },
-  chip: { minHeight: theme.minTarget, paddingHorizontal: 14, borderRadius: theme.radius.chip, borderWidth: 1, borderColor: theme.line2, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  chipOn: { backgroundColor: 'rgba(110,160,230,.15)', borderColor: theme.champ },
-  chipText: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 13.5 },
-  chipTextOn: { color: theme.ink, fontFamily: theme.font.semibold },
+  chipsBar: { alignSelf: 'stretch', borderRadius: theme.radius.card, backgroundColor: entryTheme.bg2, padding: 4 },
+  chips: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 8 },
+  chip: { minHeight: theme.minTarget, paddingHorizontal: 14, borderRadius: theme.radius.field, borderWidth: 0, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  chipOn: { backgroundColor: 'rgba(159,180,211,.18)' },
+  chipText: { color: entryTheme.muted, fontFamily: theme.font.medium, fontSize: 15 },
+  chipTextOn: { color: entryTheme.green, fontFamily: theme.font.semibold },
   pressed: { opacity: 0.78 },
-  card: { borderWidth: 1, borderColor: theme.line2, backgroundColor: theme.panel, borderRadius: theme.radius.card, padding: 14, gap: 10 },
-  cardOn: { borderColor: theme.champ },
+  card: { borderBottomWidth: 1, borderColor: theme.line2, backgroundColor: 'transparent', paddingVertical: 16, gap: 8, alignItems: 'stretch', alignSelf: 'stretch' },
+  cardOn: { backgroundColor: 'rgba(25,195,125,.08)' },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
   cardHeadText: { flex: 1, minWidth: 0, gap: 3 },
   cardTitle: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, lineHeight: 21 },
@@ -1334,4 +1354,9 @@ const st = StyleSheet.create({
   amount: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18, lineHeight: 22, flexShrink: 0 },
   reveal: { color: theme.cy, fontFamily: theme.font.medium, fontSize: 14 },
   label: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 12.5 },
+  lockup: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 4 },
+  lockupCentered: { flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: 6, paddingTop: 18, paddingBottom: 8 },
+  lockupLogo: { width: 44, height: 38, flexShrink: 0 },
+  lockupName: { color: entryTheme.ink, fontFamily: theme.font.heading, fontSize: 28, lineHeight: 32, letterSpacing: 0.2 },
+  lockupSub: { color: entryTheme.green, fontFamily: theme.font.semibold, fontSize: 12, lineHeight: 16, letterSpacing: 1.6, textTransform: 'uppercase' },
 });

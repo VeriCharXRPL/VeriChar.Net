@@ -727,3 +727,24 @@ test('VeriPro signed-in pro Open jobs hides the All trades chip row', async () =
     m.cleanup();
   }
 });
+
+test('VeriPro renders Companion Sidebar navigation and no bottom tab bar', async () => {
+  const m = mountVeriPro();
+  try {
+    let tree = await m.flush(10);
+    const tabs = m.findAll(tree, (n) => n.props?.accessibilityRole === 'tablist' || n.props?.accessibilityRole === 'tab');
+    assert.equal(tabs.length, 0, 'VeriPro must not render a bottom tab bar');
+    const menu = m.findAll(tree, (n) => n.props?.accessibilityLabel === 'Open menu')[0];
+    assert.ok(menu, 'VeriPro must show Companion hamburger');
+    menu.props.onPress();
+    tree = await m.flush(6);
+    const close = m.findAll(tree, (n) => n.type === 'Modal' && n.props?.visible === true && m.findAll(n, (c) => c.props?.accessibilityLabel === 'Close menu').length > 0);
+    assert.ok(close.length >= 1, 'Companion Sidebar must open from the hamburger');
+    const drawer = m.textOf(close[0]);
+    for (const label of ['Jobs', 'Post', 'Proof', 'Earnings', 'Sign in']) {
+      assert.ok(drawer.includes(label), 'Drawer must include ' + label);
+    }
+  } finally {
+    m.cleanup();
+  }
+});

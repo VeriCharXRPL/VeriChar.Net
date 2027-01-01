@@ -171,6 +171,17 @@ function mount({ signedIn = true } = {}) {
       if (!name.startsWith('.')) return generic;
       const resolved = path.resolve(path.dirname(file), name);
       if (/\/(veripro\/(model|client|ConfidentialityScreen|VeriProEarnings)|auth\/(appLock|credentialOperation)|platform\/privacyScreen|screens\/LockScreen|ui\/theme|ui\/money)\.tsx?$/.test(resolved)) return load(resolved);
+      if (resolved.endsWith('/ui/Sidebar.tsx')) {
+        return { Sidebar: (props: Any) => React.createElement('Sidebar', null, props.open ? (props.links || []).map((link: Any) => React.createElement('Pressable', { key: link.label, accessibilityLabel: link.label, accessibilityRole: 'button', onPress: () => { props.onClose(); link.onPress(); } }, link.label)) : null) };
+      }
+      if (resolved.endsWith('/ui/kit.tsx')) {
+        const kit = generic;
+        return new Proxy({}, { get: (_t: Any, key: Any) => {
+          if (key === 'Workspace') return (props: Any) => React.createElement('Workspace', null, props.onMenu ? React.createElement('Pressable', { accessibilityLabel: 'Open menu', accessibilityRole: 'button', onPress: props.onMenu }) : null, props.children, props.footer ?? null);
+          if (key === '__esModule') return true;
+          return kit[key];
+        } });
+      }
       if (resolved.endsWith('/config/runtimeConfig.ts')) {
         const config = { network: 'testnet', apiBaseUrl: 'https://api.verichar.net' };
         return { assertTestnetRuntimeConfig() {}, getRuntimeConfig: () => config };
@@ -261,7 +272,12 @@ function mount({ signedIn = true } = {}) {
     async settle() { for (let i = 0; i < 4; i++) { render(); await sleep(); } render(); },
     async tab(label: string) {
       render();
-      const b = all().find((n) => n.type === 'Pressable' && n.props.accessibilityRole === 'tab' && n.props.accessibilityLabel === label);
+      let b = all().find((n) => n.type === 'Pressable' && n.props.accessibilityRole === 'tab' && n.props.accessibilityLabel === label);
+      if (!b) {
+        const menu = all().find((n) => n.props?.accessibilityLabel === 'Open menu' && typeof n.props?.onPress === 'function');
+        if (menu) { menu.props.onPress(); await h.settle(); }
+        b = all().find((n) => !n.hidden && typeof n.props?.onPress === 'function' && n.props.accessibilityLabel === label);
+      }
       assert.ok(b, 'missing tab ' + label + ': ' + text());
       b.props.onPress();
       await h.settle();

@@ -31,6 +31,10 @@ export interface SidebarProps {
   onOpenRecords: () => void;
   onOpenGifts: () => void;
   onSignOut: () => void;
+  /** Another app in the same family (VeriPro) supplies its own destinations and lockup. Companion passes none. */
+  brandName?: string;
+  brandSubtitle?: string;
+  links?: readonly { label: string; current?: boolean; onPress: () => void }[];
 }
 
 export function Sidebar({
@@ -51,6 +55,9 @@ export function Sidebar({
   onOpenRecords,
   onOpenGifts,
   onSignOut,
+  brandName = 'VeriChar',
+  brandSubtitle = 'Companion',
+  links,
 }: SidebarProps) {
   const insets = useSafeAreaInsets();
   const [roleWidth, setRoleWidth] = useState(0);
@@ -70,8 +77,8 @@ export function Sidebar({
             <View style={st.brand}>
               <Image source={logo} style={st.logo} resizeMode="contain" />
               <View style={st.brandText}>
-                <Text style={st.brandName} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriChar</Text>
-                <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>Companion</Text>
+                <Text style={st.brandName} numberOfLines={1} maxFontSizeMultiplier={1.15}>{brandName}</Text>
+                <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>{brandSubtitle}</Text>
               </View>
             </View>
             <Pressable
@@ -86,6 +93,13 @@ export function Sidebar({
 
           <MenuContext.Provider value={true}>
           <ScrollView style={st.scroll} contentContainerStyle={st.sections} showsVerticalScrollIndicator={false}>
+            {links ? (
+              <View style={st.actions}>
+                {links.map((link) => (
+                  <Button key={link.label} label={link.label} kind={link.current ? 'primary' : 'ghost'} onPress={() => { onClose(); link.onPress(); }} />
+                ))}
+              </View>
+            ) : <>
             {signedIn ? (
               <View style={st.actions}>
                 <Button label={workspaceLabel} onPress={() => { onClose(); onOpenWorkspace(); }} />
@@ -158,6 +172,7 @@ export function Sidebar({
                 <Button label="Set up payments" kind="ghost" onPress={() => { onClose(); onOpenSigning(); }} />
               ) : null}
             </View>
+            </>}
           </ScrollView>
           </MenuContext.Provider>
 
