@@ -12,9 +12,25 @@ ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS signed_blob TEXT
 ALTER TABLE need_release_keys DROP CONSTRAINT IF EXISTS need_release_keys_attestation_check;
 ALTER TABLE need_release_keys ADD CONSTRAINT need_release_keys_attestation_check
   CHECK (attestation IN ('wallet_signature', 'charity_wallet_session', 'xaman_signin_memo'));
+-- On rerun after 012, Xaman attestations are also allowed for charity release keys.
 ALTER TABLE need_release_keys DROP CONSTRAINT IF EXISTS need_release_keys_attestation_shape;
-ALTER TABLE need_release_keys ADD CONSTRAINT need_release_keys_attestation_shape CHECK (
-  (attestation = 'wallet_signature' AND signer_public_key IS NOT NULL AND signature IS NOT NULL)
-  OR (attestation = 'charity_wallet_session' AND role = 'charity' AND signer_public_key IS NULL AND signature IS NULL)
-  OR (attestation = 'xaman_signin_memo' AND role = 'vendor' AND signer_public_key IS NOT NULL
-      AND signature IS NOT NULL AND signed_blob IS NOT NULL));
+DO $attestation$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_attribute
+     WHERE attrelid = 'need_release_keys'::regclass AND attname = 'ml_kem_public_key' AND NOT attisdropped
+  ) THEN
+    ALTER TABLE need_release_keys ADD CONSTRAINT need_release_keys_attestation_shape CHECK (
+      (attestation = 'wallet_signature' AND signer_public_key IS NOT NULL AND signature IS NOT NULL)
+      OR (attestation = 'charity_wallet_session' AND role = 'charity' AND signer_public_key IS NULL AND signature IS NULL)
+      OR (attestation = 'xaman_signin_memo' AND signer_public_key IS NOT NULL
+          AND signature IS NOT NULL AND signed_blob IS NOT NULL));
+  ELSE
+    ALTER TABLE need_release_keys ADD CONSTRAINT need_release_keys_attestation_shape CHECK (
+      (attestation = 'wallet_signature' AND signer_public_key IS NOT NULL AND signature IS NOT NULL)
+      OR (attestation = 'charity_wallet_session' AND role = 'charity' AND signer_public_key IS NULL AND signature IS NULL)
+      OR (attestation = 'xaman_signin_memo' AND role = 'vendor' AND signer_public_key IS NOT NULL
+          AND signature IS NOT NULL AND signed_blob IS NOT NULL));
+  END IF;
+END
+$attestation$;

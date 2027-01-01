@@ -22,8 +22,20 @@ ALTER TABLE account_security ADD CONSTRAINT account_security_contact_check CHECK
       AND contact_verified_at IS NOT NULL AND role <> 'clinician'));
 
 -- Every account keeps a root of trust: a linked XRPL address or a verified sign-in contact.
+-- On rerun after 021, deleted accounts are allowed to have neither.
 ALTER TABLE account_security DROP CONSTRAINT IF EXISTS account_security_root_check;
-ALTER TABLE account_security ADD CONSTRAINT account_security_root_check CHECK (address IS NOT NULL OR contact_hash IS NOT NULL);
+DO $root$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_attribute
+     WHERE attrelid = 'account_security'::regclass AND attname = 'deleted_at' AND NOT attisdropped
+  ) THEN
+    ALTER TABLE account_security ADD CONSTRAINT account_security_root_check CHECK (address IS NOT NULL OR contact_hash IS NOT NULL OR deleted_at IS NOT NULL);
+  ELSE
+    ALTER TABLE account_security ADD CONSTRAINT account_security_root_check CHECK (address IS NOT NULL OR contact_hash IS NOT NULL);
+  END IF;
+END
+$root$;
 
 -- One account per role and contact (UNIQUE (role, address) from 012 already allows many NULL addresses).
 CREATE UNIQUE INDEX IF NOT EXISTS account_security_contact_idx
