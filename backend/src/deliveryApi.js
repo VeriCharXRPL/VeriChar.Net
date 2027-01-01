@@ -723,7 +723,7 @@ function createDeliveryRoutes({
       // A manual signature can be corrected and sent again; a rejected Xaman signature cannot.
       if (body.signature === undefined) endResume();
       if (checked.reason === 'signer_mismatch') {
-        sendJson(response, 403, { error: 'wrong_wallet', expected: requestRecord.signerAddress });
+        sendJson(response, 403, { error: 'wrong_wallet' });
       } else {
         sendJson(response, 400, { error: 'invalid_signature', reason: checked.reason });
       }
@@ -845,7 +845,7 @@ function createDeliveryRoutes({
     if (!loaded) return undefined;
     const { proof } = loaded;
     if (proof.status !== 'pending') return sendJson(response, 409, { error: 'proof_not_pending', status: proof.status });
-    if (proof.receiverAddress !== ctx.session.address) return sendJson(response, 403, { error: 'wrong_wallet', expected: proof.receiverAddress });
+    if (proof.receiverAddress !== ctx.session.address) return sendJson(response, 403, { error: 'wrong_wallet' });
     const escrow = await deliveryStore.getEscrow(proof.escrowId);
     if (!escrow || escrow.status !== 'funded') return sendJson(response, 409, { error: 'gift_closed' });
 

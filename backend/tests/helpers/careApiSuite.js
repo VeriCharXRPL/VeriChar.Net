@@ -508,6 +508,9 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const helper = signCareMessage(restored.body.signMessageHex, clinician.seed);
     const vendorSig = { public_key: helper.public_key, signature: helper.signature };
     assert.deepEqual(vendorSig, vv.signPodBundleAsVendor(a.body.bundle, clinician), 'same signature as the reference signer');
+    const otherSigner = xrpl.Wallet.generate();
+    const wrongSigner = await call('POST', finishUrl, asClinician({ body: { signature: { ...vendorSig, public_key: otherSigner.publicKey.toUpperCase() } } }));
+    assert.deepEqual([wrongSigner.status, wrongSigner.body], [403, { error: 'wrong_wallet' }]);
     const f = await call('POST', finishUrl, asClinician({ body: { signature: vendorSig } }));
     assert.equal(f.status, 200, JSON.stringify(f.body));
     const afterFinish = await call('GET', attestUrl, asClinician());
@@ -539,6 +542,20 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const goodsDecision = await call('POST', '/v1/charity/deliveries/' + proofId + '/decision', { token: walletToken, body: { decision: 'confirm' } });
     assert.deepEqual([goodsDecision.status, goodsDecision.body.error], [409, 'care_uses_care_confirmation'], 'the goods confirmation path is closed for care');
     await stepUp(charityFull);
+    {
+      const store = backend.deliveryStore;
+      const original = store.getProof;
+      store.getProof = async function (...args) {
+        const value = await original.apply(this, args);
+        return value ? { ...value, receiverAddress: donor.classicAddress } : value;
+      };
+      try {
+        const mismatch = await call('POST', '/v1/care/blocks/' + need.id + '/decision', asCharity({ body: { decision: 'confirm', signature: countersig } }));
+        assert.deepEqual([mismatch.status, mismatch.body], [403, { error: 'wrong_wallet' }]);
+      } finally {
+        store.getProof = original;
+      }
+    }
     const conf = await call('POST', '/v1/care/blocks/' + need.id + '/decision', asCharity({ body: { decision: 'confirm', signature: countersig } }));
     assert.equal(conf.status, 200, JSON.stringify(conf.body));
     assert.equal(conf.body.block.completion.status, 'confirmed');

@@ -326,7 +326,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.equal((await finish('f'.repeat(64))).status, 404);
     xaman.sign(xaman.last().uuid, stranger);
     const wrong = await finish();
-    assert.deepEqual([wrong.status, wrong.body.error], [403, 'wrong_wallet']);
+    assert.deepEqual([wrong.status, wrong.body], [403, { error: 'wrong_wallet' }]);
     xaman.sign(xaman.last().uuid, vendor);
     const ok = await finish();
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
@@ -356,6 +356,20 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     assert.deepEqual([gift.canConfirm, gift.canDispute], [true, true]);
 
     assert.equal((await call('POST', `/v1/charity/deliveries/${need.proofId}/decision`, { token: walletToken, body: { decision: 'approve' } })).body.error, 'invalid_decision');
+    {
+      const store = backend.deliveryStore;
+      const original = store.getProof;
+      store.getProof = async function (...args) {
+        const value = await original.apply(this, args);
+        return value ? { ...value, receiverAddress: stranger.classicAddress } : value;
+      };
+      try {
+        const mismatch = await call('POST', `/v1/charity/deliveries/${need.proofId}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
+        assert.deepEqual([mismatch.status, mismatch.body], [403, { error: 'wrong_wallet' }]);
+      } finally {
+        store.getProof = original;
+      }
+    }
     const s = await call('POST', `/v1/charity/deliveries/${need.proofId}/decision`, { token: walletToken, body: { decision: 'confirm', location: locationBody(clock) } });
     assert.equal(s.status, 201);
     assert.match(s.body.statement, /^VeriChar charity delivery decision v1\ndecision: confirm\n/);

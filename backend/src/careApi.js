@@ -410,7 +410,7 @@ function createCareRoutes({
     await deliveryStore.expireProofs(now());
     const proof = await deliveryStore.getProof(att.proofId);
     if (!proof || proof.status !== 'pending') return err(response, 409, 'proof_not_pending');
-    if (proof.receiverAddress !== ctx.session.address) return err(response, 403, 'wrong_wallet', { expected: proof.receiverAddress });
+    if (proof.receiverAddress !== ctx.session.address) return err(response, 403, 'wrong_wallet');
     const escrow = await deliveryStore.getEscrow(proof.escrowId);
     if (!escrow || escrow.status !== 'funded') return err(response, 409, 'gift_closed');
     const clinician = await careStore.getClinician(block.clinicianId);
@@ -825,7 +825,7 @@ function createCareRoutes({
     }
     let derived;
     try { derived = xrpl.deriveAddress(sig.public_key.toUpperCase()); } catch { return err(response, 400, 'invalid_signature'); }
-    if (derived !== att.signerAddress) return err(response, 403, 'wrong_wallet', { expected: att.signerAddress });
+    if (derived !== att.signerAddress) return err(response, 403, 'wrong_wallet');
     let good = false;
     try { good = xrpl.verifyKeypairSignature(toHex(vv.podBundleMessage(att.bundle)), sig.signature.toUpperCase(), sig.public_key.toUpperCase()); } catch { good = false; }
     if (!good) return err(response, 400, 'bad_signature');

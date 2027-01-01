@@ -167,13 +167,13 @@ describe('Rate limiting, client IP and registration hardening', () => {
     };
     const ownerToken = await session(wallets[0]);
     const otherToken = await session(wallets[1]);
-    const proHeaders = { 'x-charity-session': otherToken };
+    const proHeaders = { authorization: 'Bearer ' + otherToken };
 
     const jobId = randomUUID();
     f.charityPortalStore.getNeed = async () => ({ id: jobId, status: 'open' });
     f.veriproStore.getJob = async () => ({ needId: jobId, posterMemberId: ownerId });
 
-    const own = await req(f.base, 'GET', '/v1/veripro/members/' + ownerId, { headers: { 'x-charity-session': ownerToken } });
+    const own = await req(f.base, 'GET', '/v1/veripro/members/' + ownerId, { headers: { authorization: 'Bearer ' + ownerToken } });
     assert.equal(own.status, 200, JSON.stringify(own.body));
 
     const job = {
@@ -186,6 +186,7 @@ describe('Rate limiting, client IP and registration hardening', () => {
     responses.push(await req(f.base, 'POST', '/v1/veripro/jobs', { headers: proHeaders, body: job }));
     responses.push(await req(f.base, 'POST', '/v1/veripro/jobs/' + jobId + '/withdraw', { headers: proHeaders }));
     responses.push(await req(f.base, 'POST', '/v1/veripro/jobs/' + jobId + '/accept', { headers: proHeaders, body: { proMemberId: ownerId } }));
+    responses.push(await req(f.base, 'POST', '/v1/veripro/jobs/accept-batch', { headers: proHeaders, body: { needIds: [jobId], proMemberId: ownerId } }));
 
     const applicant = await registerNow(f, 2, 'relief@fema.gov');
     assert.equal(applicant.status, 201, JSON.stringify(applicant.body));
