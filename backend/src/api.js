@@ -173,10 +173,12 @@ async function verifyApplicationChallenge(token, secret = process.env.TURNSTILE_
   });
   if (!response.ok) throw new Error('Turnstile verification is unavailable.');
   const result = await response.json();
+  const allowLocalhost = process.env.NODE_ENV !== 'production' && !process.env.RENDER && NETWORK !== 'mainnet';
+  const hosts = ['verichar.net', 'www.verichar.net'];
+  if (allowLocalhost) hosts.push('localhost', '127.0.0.1');
   return result.success === true
     && result.action === action
-    && ['verichar.net', 'www.verichar.net', 'localhost', '127.0.0.1']
-      .includes(result.hostname);
+    && hosts.includes(result.hostname);
 }
 
 /** Turnstile check for the Charity Portal email sign-in form (its own widget action). */

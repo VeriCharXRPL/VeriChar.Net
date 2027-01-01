@@ -312,17 +312,9 @@ function createVeriNowRoutes({
 
   const EMAIL_SEND_WINDOW_MS = 15 * 60 * 1000;
   const EMAIL_MAX_SENDS_PER_WINDOW = 3;
-  const emailSendTimestamps = new Map();
-  function allowEmailSend(emailHash, nowMs) {
-    const cutoff = nowMs - EMAIL_SEND_WINDOW_MS;
-    const prev = (emailSendTimestamps.get(emailHash) || []).filter((t) => t > cutoff);
-    if (prev.length >= EMAIL_MAX_SENDS_PER_WINDOW) {
-      emailSendTimestamps.set(emailHash, prev);
-      return false;
-    }
-    prev.push(nowMs);
-    emailSendTimestamps.set(emailHash, prev);
-    return true;
+  const emailSends = createSlidingWindow({ windowMs: EMAIL_SEND_WINDOW_MS, now, maxKeys: 10_000 });
+  function allowEmailSend(emailHash) {
+    return emailSends.hit(emailHash, EMAIL_MAX_SENDS_PER_WINDOW).allowed;
   }
 
   async function authenticateCallerFirst(request, response) {
@@ -352,7 +344,7 @@ function createVeriNowRoutes({
       const ctx = await resolveApplicantWalletSession(request, response);
       if (!ctx) return null;
       if (ctx.session.address !== applicant.xrplAddress) {
-        err(response, 403, 'wrong_wallet', { expected: applicant.xrplAddress });
+        err(response, 403, 'wrong_wallet');
         return null;
       }
       return { kind: 'applicant', actor: { account: ctx.session.address, method: ctx.session.authMethod || 'wallet' }, ctx };
@@ -828,13 +820,15 @@ function createVeriNowRoutes({
       allowedCategories,
     };
 
+    if (emailSender && typeof emailSender.send === 'function'
+        && !allowEmailSend(sha256Hex(emailAddress))) {
+      return err(response, 429, 'too_many_codes');
+    }
+
     const saved = await verinowStore.createApplicant(record, nowMs);
     if (saved.conflict) return err(response, 409, saved.conflict);
 
     if (emailSender && typeof emailSender.send === 'function') {
-      if (!allowEmailSend(sha256Hex(emailAddress), nowMs)) {
-        return err(response, 429, 'too_many_codes');
-      }
       try {
         await emailSender.send({
           to: emailAddress,
@@ -1180,7 +1174,7 @@ function createVeriNowRoutes({
     ]);
     if (!need || !applicant) return err(response, 404, 'relief_need_not_found');
     if (caller.kind === 'applicant' && caller.ctx.session.address !== applicant.xrplAddress) {
-      return err(response, 403, 'wrong_wallet', { expected: applicant.xrplAddress });
+      return err(response, 403, 'wrong_wallet');
     }
     const auth = caller.kind === 'reviewer'
       ? { kind: 'reviewer', actor: { account: applicant.xrplAddress, method: 'reviewer' }, principal: caller.principal }

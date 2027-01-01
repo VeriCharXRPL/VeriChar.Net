@@ -200,7 +200,7 @@ function createDonorRoutes({
     if (ctx.session.applicationId !== loaded.need.applicationId) { sendJson(response, 403, { error: 'not_your_need' }); return null; }
     let wallet;
     try { wallet = charityWallet(loaded.charity); } catch { sendJson(response, 409, { error: 'charity_wallet_unavailable' }); return null; }
-    if (ctx.session.address !== wallet) { sendJson(response, 403, { error: 'wrong_wallet', expected: wallet }); return null; }
+    if (ctx.session.address !== wallet) { sendJson(response, 403, { error: 'wrong_wallet' }); return null; }
     return ctx;
   }
   const keysReady = (keys) => Boolean(keys && keys.vendor && keys.charity);
@@ -537,7 +537,7 @@ function createDonorRoutes({
     if (found.state === 'wrong_account') {
       await releaseIfSupported(reqRecord.id);
       endGiftCookie();
-      return sendJson(response, 409, { error: 'wrong_wallet', expected: reqRecord.donorAccount });
+      return sendJson(response, 409, { error: 'wrong_wallet' });
     }
     if (found.state === 'tx_failed') {
       await releaseIfSupported(reqRecord.id);
@@ -997,7 +997,7 @@ function createDonorRoutes({
       return sendJson(response, 409, { error: result.state === 'rejected' ? 'signature_declined' : 'signature_request_expired' });
     }
     if (result.state !== 'signed') { endResume(); return sendJson(response, 400, { error: 'key_statement_invalid', reason: result.reason }); }
-    if (result.address !== rec.statement.address) { endResume(); return sendJson(response, 403, { error: 'wrong_wallet', expected: rec.statement.address }); }
+    if (result.address !== rec.statement.address) { endResume(); return sendJson(response, 403, { error: 'wrong_wallet' }); }
     const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address, payloadUuid: rec.payloadUuid });
     if (!blob.valid) { endResume(); return sendJson(response, 400, { error: 'key_statement_invalid', reason: blob.reason }); }
     const role = rec.role || 'vendor';
@@ -1103,7 +1103,7 @@ function createDonorRoutes({
       if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
       const ctx = await charityWalletSession(request, response, loaded);
       if (!ctx) return undefined;
-      if (ctx.session.address !== address) return sendJson(response, 403, { error: 'wrong_wallet', expected: address });
+      if (ctx.session.address !== address) return sendJson(response, 403, { error: 'wrong_wallet' });
       const fromAccount = ctx.session.authMethod === 'account';
       let checked = request;
       if (fromAccount && request.headers['x-verichar-account-session'] === undefined) {

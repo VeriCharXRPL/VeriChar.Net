@@ -2,7 +2,7 @@
 
 const { createApiServer } = require('./api');
 const { runMigrations } = require('./migrate');
-const { createRateLimiter } = require('./securityHeaders');
+const { createRateLimiter, isRateLimitDisabled } = require('./securityHeaders');
 const { resolveNetwork } = require('./config');
 // Loading these modules validates their feature switches before migrations or listening.
 require('./credentialsPolicy');
@@ -44,7 +44,7 @@ function assertMainnetStartAllowed({ env = process.env, evaluate = evaluateMainn
   if (env.ACCOUNT_SECURITY_ENFORCED === 'false') {
     throw new Error('SECURITY: NETWORK=mainnet requires account passcode + 2FA (ACCOUNT_SECURITY_ENFORCED must not be false). Refusing to start.');
   }
-  if (env.RATE_LIMIT_DISABLED === 'true') {
+  if (isRateLimitDisabled(env)) {
     throw new Error('SECURITY: NETWORK=mainnet requires rate limiting (RATE_LIMIT_DISABLED must not be true). Refusing to start.');
   }
   return { network, ready: true, enforced: true };

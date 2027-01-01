@@ -519,6 +519,25 @@ describe(`donor API (${label})`, { skip }, () => {
     const half = await kitLib.relockCharityHalf({ kit, charityPrivateKeyJwk: device.privateKeyJwk, vendorKey: pub(vendorKey) });
     assert.equal((await call('POST', `${kitUrl}/charity-half`, { body: { half } })).body.error, 'charity_half_statement_invalid', 'without the wallet sign-in a signed statement is required');
     assert.equal((await call('POST', `${kitUrl}/charity-half`, { token: walletToken, body: { half, publicKey: 'x' } })).body.error, 'unknown_field');
+    {
+      const store = backend.donorStore;
+      const original = store.getReleaseKeys;
+      store.getReleaseKeys = async function (...args) {
+        const value = await original.apply(this, args);
+        return value ? { ...value, charity: { ...value.charity, signerAddress: stranger.classicAddress } } : value;
+      };
+      const proofs = backend.deliveryStore.listProofsForEscrows;
+      backend.deliveryStore.listProofsForEscrows = async function (...args) {
+        return (await proofs.apply(this, args)).map((proof) => ({ ...proof, receiverAddress: stranger.classicAddress }));
+      };
+      try {
+        const mismatch = await call('POST', `${kitUrl}/charity-half`, { token: walletToken, body: { half } });
+        assert.deepEqual([mismatch.status, mismatch.body], [403, { error: 'wrong_wallet' }]);
+      } finally {
+        store.getReleaseKeys = original;
+        backend.deliveryStore.listProofsForEscrows = proofs;
+      }
+    }
     const posted = await call('POST', `${kitUrl}/charity-half`, { token: walletToken, body: { half } });
     assert.deepEqual([posted.status, posted.body.release && posted.body.release.state], [201, 'ready'], JSON.stringify(posted.body));
     assert.equal((await call('GET', kitUrl)).body.charityHalfStatement.attestation, 'charity_wallet_session');
@@ -749,7 +768,7 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).status, 202, 'not signed yet');
     assert.equal((await call('POST', finishUrl, { body: { requestSecret: 'f'.repeat(64) } })).status, 403);
     xaman.sign(created.uuid, stranger);
-    assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).body.error, 'wrong_wallet', 'only the wallet this order pays');
+    assert.deepEqual((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).body, { error: 'wrong_wallet' }, 'only the wallet this order pays');
     xaman.sign(created.uuid, vendor);
     const done = await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } });
     assert.equal(done.status, 201, JSON.stringify(done.body));
@@ -1317,6 +1336,19 @@ describe(`donor API (${label})`, { skip }, () => {
     r = apply(await finish(a));
     assert.deepEqual([r.status, r.body.state], [202, 'declined'], JSON.stringify(r.body));
     assert.equal(jar.value, null, 'last gift ending clears the cookie');
+  });
+
+  it('Xaman gift signed by another wallet returns only wrong_wallet', async () => {
+    clock += 61 * 1000;
+    const n = await publishNeed();
+    const kit = await kitFor(n);
+    const g = await call('POST', `/v1/donor/needs/${n.id}/gifts`, {
+      body: { method: 'xaman', account: donor.classicAddress, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, condition: kit.condition },
+    });
+    assert.equal(g.status, 201, JSON.stringify(g.body));
+    xaman.signTx(xaman.last().uuid, { txid: 'AB'.repeat(32), account: stranger.classicAddress });
+    const r = await call('POST', `/v1/donor/gifts/${g.body.gift.id}/finish`, { body: { requestSecret: g.body.requestSecret } });
+    assert.deepEqual([r.status, r.body], [409, { error: 'wrong_wallet' }]);
   });
 
   it('answers only the methods each route supports', async () => {

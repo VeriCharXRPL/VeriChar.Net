@@ -29,6 +29,7 @@ const { presentBio, protectedApplication } = require('./charityBio');
 const { needArea } = require('./charityArea');
 const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
 const { createSlidingWindow } = require('./securityHeaders');
+const { publicHttpsUrl } = require('./publicHttpsUrl');
 const {
   ShippingTierError,
   shippingSnapshotOf,
@@ -177,15 +178,11 @@ function parseSourceUrl(url) {
   if (typeof url !== 'string' || url.length > 500) {
     throw new VeriProError('invalid_field', 400, { field: 'publicRecord.sourceUrl' });
   }
-  try {
-    const parsed = new URL(url.trim());
-    if (parsed.protocol !== 'https:') {
-      throw new VeriProError('invalid_field', 400, { field: 'publicRecord.sourceUrl' });
-    }
-    return parsed.toString();
-  } catch {
+  const parsed = publicHttpsUrl(url);
+  if (!parsed) {
     throw new VeriProError('invalid_field', 400, { field: 'publicRecord.sourceUrl' });
   }
+  return parsed;
 }
 
 function presentMember(m) {
@@ -374,17 +371,9 @@ function createVeriProRoutes({
 
   const EMAIL_SEND_WINDOW_MS = 15 * 60 * 1000;
   const EMAIL_MAX_SENDS_PER_WINDOW = 3;
-  const emailSendTimestamps = new Map();
-  function allowEmailSend(emailHash, nowMs) {
-    const cutoff = nowMs - EMAIL_SEND_WINDOW_MS;
-    const prev = (emailSendTimestamps.get(emailHash) || []).filter((t) => t > cutoff);
-    if (prev.length >= EMAIL_MAX_SENDS_PER_WINDOW) {
-      emailSendTimestamps.set(emailHash, prev);
-      return false;
-    }
-    prev.push(nowMs);
-    emailSendTimestamps.set(emailHash, prev);
-    return true;
+  const emailSends = createSlidingWindow({ windowMs: EMAIL_SEND_WINDOW_MS, now, maxKeys: 10_000 });
+  function allowEmailSend(emailHash) {
+    return emailSends.hit(emailHash, EMAIL_MAX_SENDS_PER_WINDOW).allowed;
   }
 
   /** B-6: authenticate caller (reviewer or member wallet) before checking resource existence. */
@@ -411,7 +400,7 @@ function createVeriProRoutes({
       const ctx = await resolveMemberWalletSession(request, response);
       if (!ctx) return null;
       if (ctx.member.id !== expectedMember.id || ctx.session.address !== expectedMember.xrplAddress) {
-        err(response, 403, 'wrong_wallet', { expected: expectedMember.xrplAddress });
+        err(response, 403, 'wrong_wallet');
         return null;
       }
       return { kind: 'member', actor: { account: ctx.session.address, method: ctx.session.authMethod || 'wallet' }, ctx, member: ctx.member };
@@ -1102,6 +1091,11 @@ function createVeriProRoutes({
     const challengeHash = sha256Hex(rawChallenge);
     const challengeExpiresAt = new Date(nowMs + EMAIL_CHALLENGE_TTL_MS).toISOString();
 
+    const emailHash = sha256Hex(emailRaw.toLowerCase());
+    if (!allowEmailSend(emailHash)) {
+      return err(response, 429, 'too_many_codes');
+    }
+
     const created = await veriproStore.createMember({
       id,
       memberRole,
@@ -1132,11 +1126,6 @@ function createVeriProRoutes({
 
     if (created && created.conflict) {
       return err(response, 409, created.conflict);
-    }
-
-    const emailHash = sha256Hex(emailRaw.toLowerCase());
-    if (!allowEmailSend(emailHash, nowMs)) {
-      return err(response, 429, 'too_many_codes');
     }
 
     let emailDelivery = 'pending_delivery';
@@ -1176,7 +1165,7 @@ function createVeriProRoutes({
     const member = await veriproStore.getMember(id);
     if (!member) return err(response, 404, 'member_not_found');
     if (caller.kind === 'member' && (caller.member.id !== member.id || caller.ctx.session.address !== member.xrplAddress)) {
-      return err(response, 403, 'wrong_wallet', { expected: member.xrplAddress });
+      return err(response, 403, 'wrong_wallet');
     }
     return sendJson(response, 200, { network, member: presentMember(member) });
   }
@@ -1285,7 +1274,7 @@ function createVeriProRoutes({
     if (!poster) return err(response, 404, 'member_not_found');
     if (poster.status !== 'verified') return err(response, 403, 'member_not_verified');
     if (caller.kind === 'member' && (caller.member.id !== poster.id || caller.ctx.session.address !== poster.xrplAddress)) {
-      return err(response, 403, 'wrong_wallet', { expected: poster.xrplAddress });
+      return err(response, 403, 'wrong_wallet');
     }
     const auth = caller.kind === 'reviewer'
       ? { kind: 'reviewer', actor: { account: poster.xrplAddress, method: 'reviewer' }, principal: caller.principal, member: poster }
@@ -1704,7 +1693,7 @@ function createVeriProRoutes({
     } else {
       pro = caller.member;
       if (body.proMemberId && body.proMemberId.toLowerCase() !== pro.id) {
-        err(response, 403, 'wrong_wallet', { expected: pro.xrplAddress });
+        err(response, 403, 'wrong_wallet');
         return null;
       }
       actor = { account: caller.ctx.session.address, method: caller.ctx.session.authMethod || 'wallet' };
@@ -2117,7 +2106,7 @@ function createVeriProRoutes({
     ]);
     if (!need || !poster) return err(response, 404, 'job_not_found');
     if (caller.kind === 'member' && (caller.member.id !== poster.id || caller.ctx.session.address !== poster.xrplAddress)) {
-      return err(response, 403, 'wrong_wallet', { expected: poster.xrplAddress });
+      return err(response, 403, 'wrong_wallet');
     }
     const auth = caller.kind === 'reviewer'
       ? { kind: 'reviewer', actor: { account: poster.xrplAddress, method: 'reviewer' }, principal: caller.principal, member: poster }
