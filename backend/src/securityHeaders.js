@@ -157,6 +157,10 @@ function createSlidingWindow({ windowMs = DEFAULT_RATE_LIMITS.windowMs, now = Da
   };
 }
 
+function isRateLimitDisabled(env = process.env) {
+  return isTrue(env.RATE_LIMIT_DISABLED);
+}
+
 /** Client IP: trusted proxy header (CF-Connecting-IP by default), else the socket address. */
 function clientIp(request, header = 'cf-connecting-ip') {
   const fromHeader = header ? request.headers[header.toLowerCase()] : undefined;
@@ -181,7 +185,7 @@ function createRateLimiter({
   ipHeader = env.RATE_LIMIT_CLIENT_IP_HEADER || 'cf-connecting-ip',
   exemptPaths = ['/healthz'],
 } = {}) {
-  if (isTrue(env.RATE_LIMIT_DISABLED)) return null;
+  if (isRateLimitDisabled(env)) return null;
   const general = createSlidingWindow({ windowMs, now, maxKeys });
   const posts = createSlidingWindow({ windowMs, now, maxKeys });
 
@@ -233,6 +237,7 @@ module.exports = {
   assertJsonDepth,
   createSlidingWindow,
   createRateLimiter,
+  isRateLimitDisabled,
   clientIp,
   isMutationMethod,
   rateLimitHeaders,

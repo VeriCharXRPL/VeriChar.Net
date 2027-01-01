@@ -105,7 +105,7 @@ const { getPreviousApplicationDataKey, decryptPrivateData } = require('./applica
 const { createVerifiedWalletResolver } = require('./verifiedWalletResolver');
 const partyKeys = require('./partyKeys');
 const { canonicalize } = require('./releaseKit');
-const { createSlidingWindow } = require('./securityHeaders');
+const { clientIp, createSlidingWindow } = require('./securityHeaders');
 const { verifySignedSignIn, verifySignedMemoBlob } = require('./xamanSignIn');
 const wa = require('./webauthn');
 const resumeCookies = require('./xamanResumeCookie');
@@ -1276,13 +1276,6 @@ function createAccountSecurityRoutes({
     return { method: body.method, destination };
   }
 
-  function clientIpKey(request) {
-    const cf = request && request.headers && request.headers['cf-connecting-ip'];
-    if (typeof cf === 'string' && cf.trim()) return cf.trim();
-    const xff = request && request.headers && request.headers['x-forwarded-for'];
-    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
-    return (request && request.socket && request.socket.remoteAddress) || 'unknown';
-  }
   async function handleContactStart(request, response) {
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['role', 'method', 'email', 'phone', 'challengeToken', 'client'])) return err(response, 'unknown_field');
@@ -1291,7 +1284,7 @@ function createAccountSecurityRoutes({
     // Donors sign in with email only. No phone number is collected for a donor account.
     if (body.role === 'donor' && body.method !== 'email') return err(response, 'donor_email_required');
     const isNativeMobile = body.client === 'mobile' && !(request && request.headers && request.headers.origin);
-    const ipKey = clientIpKey(request);
+    const ipKey = clientIp(request);
     if (isNativeMobile) {
       // Native mobile cannot render a web Turnstile widget; enforce tighter per-IP + per-contact caps.
       if (!limiter.hit('contact:mobile:ip:' + ipKey, 5).allowed) return err(response, 'rate_limited', 429);
