@@ -103,7 +103,7 @@ Honest limits for counsel: (a) a donor's own wallet address, escrow amounts, and
 
 ## 5. Retention windows (proposed, for counsel to confirm)
 
-Automated retention jobs are **not implemented yet**. Proposed windows:
+A daily job deletes deleted-member confidentiality fingerprints 7 years after deletion. Proposed windows:
 
 | Data | Proposed retention |
 | --- | --- |

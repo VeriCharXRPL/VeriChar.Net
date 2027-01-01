@@ -308,16 +308,12 @@ BEGIN
 END
 $$;
 
--- Withdrawn jobs of deleted posters no longer identify the poster or carry a payment tag.
+-- Withdrawn jobs of deleted posters no longer identify the poster.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'veripro_jobs'::regclass
               AND attname = 'poster_member_id' AND attnotnull) THEN
     ALTER TABLE veripro_jobs ALTER COLUMN poster_member_id DROP NOT NULL;
-  END IF;
-  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass
-              AND attname = 'destination_tag' AND attnotnull) THEN
-    ALTER TABLE charity_needs ALTER COLUMN destination_tag DROP NOT NULL;
   END IF;
 END
 $$;

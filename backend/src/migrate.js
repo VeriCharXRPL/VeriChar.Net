@@ -14,6 +14,26 @@ function createMigrationPool(connectionString = process.env.DATABASE_URL) {
   });
 }
 
+const TAGS_MIGRATION = '008_need_destination_tags.sql';
+const TAGS_CHECK_MIGRATION = '046_need_destination_tag_check.sql';
+
+// Keep the shipped 008 file unchanged. Once 046 has replaced its NOT NULL rule,
+// rerunning 008 must neither restore cleared tags nor restore the old rule.
+function preserveClearedDestinationTags(sql) {
+  const upgraded = "EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'charity_needs'::regclass"
+    + " AND conname = 'charity_needs_destination_tag_required')";
+  const backfill = '    WHERE destination_tag IS NULL ORDER BY created_at, id';
+  const notNull = 'ALTER TABLE charity_needs ALTER COLUMN destination_tag SET NOT NULL;';
+  if (!sql.includes(backfill) || !sql.includes(notNull)) {
+    throw new Error('Migration 008 does not contain the expected destination tag statements.');
+  }
+  return sql
+    .replace(backfill, () => '    WHERE destination_tag IS NULL'
+      + " AND NOT (status = 'withdrawn' AND item = 'Deleted' AND description = 'Deleted' AND " + upgraded + ')'
+      + ' ORDER BY created_at, id')
+    .replace(notNull, () => 'DO $$ BEGIN IF NOT ' + upgraded + ' THEN ' + notNull + ' END IF; END $$;');
+}
+
 /**
  * Apply every migrations/*.sql file in name order. Each file is idempotent
  * (IF NOT EXISTS / IF EXISTS), so this is safe to run on every boot.
@@ -34,7 +54,10 @@ async function runMigrations({
       .filter((file) => file.endsWith('.sql'))
       .sort();
     for (const migrationFile of migrationFiles) {
-      const migration = await fs.readFile(path.join(migrationsDirectory, migrationFile), 'utf8');
+      let migration = await fs.readFile(path.join(migrationsDirectory, migrationFile), 'utf8');
+      if (migrationFile === TAGS_MIGRATION && migrationFiles.includes(TAGS_CHECK_MIGRATION)) {
+        migration = preserveClearedDestinationTags(migration);
+      }
       await db.query(migration);
       if (migrationFile === '043_pro_confidentiality_acceptances.sql') {
         await require('./veriproDeletion').scrubOrphanedAcceptances(db);

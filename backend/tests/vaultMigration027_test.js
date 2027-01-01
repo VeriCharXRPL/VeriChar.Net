@@ -49,7 +49,7 @@ describe('migration 027 file and runner', () => {
     const applied = await runMigrations({ pool, log: () => {} });
     assert.ok(applied.includes(FILE_027));
     assert.ok(applied.indexOf(FILE_027) > applied.indexOf('026_registry_sync_record_counts.sql'));
-    assert.equal(applied[applied.length - 1], '045_veripro_payout_preferences.sql');
+    assert.equal(applied[applied.length - 1], '046_need_destination_tag_check.sql');
     const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;
     assert.equal(queries.length, applied.length + 2);
     assert.match(queries[cleanup + 1], /^DELETE FROM pro_confidentiality_acceptances[\s\S]*account_fingerprint IS NOT NULL AND scrubbed_at[\s\S]*LIMIT \$1/);
