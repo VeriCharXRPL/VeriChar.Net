@@ -18,6 +18,21 @@ CREATE TABLE IF NOT EXISTS sam_exclusion_keys (
 );
 
 -- registry_sync_runs (migration 005) learns the new dataset key.
+-- On rerun after 017, LEIE sync records are also allowed.
 ALTER TABLE registry_sync_runs DROP CONSTRAINT IF EXISTS registry_sync_runs_dataset_check;
-ALTER TABLE registry_sync_runs ADD CONSTRAINT registry_sync_runs_dataset_check
-  CHECK (dataset IN ('eo_bmf', 'pub78', 'auto_revocation', 'ofac_sdn', 'sam_exclusions'));
+DO $dataset$
+DECLARE leie_enabled BOOLEAN;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1 FROM pg_class later JOIN pg_class base ON base.relnamespace = later.relnamespace
+     WHERE base.oid = 'registry_sync_runs'::regclass AND later.relname = 'leie_exclusion_keys'
+  ) INTO leie_enabled;
+  IF leie_enabled THEN
+    ALTER TABLE registry_sync_runs ADD CONSTRAINT registry_sync_runs_dataset_check
+      CHECK (dataset IN ('eo_bmf', 'pub78', 'auto_revocation', 'ofac_sdn', 'sam_exclusions', 'leie'));
+  ELSE
+    ALTER TABLE registry_sync_runs ADD CONSTRAINT registry_sync_runs_dataset_check
+      CHECK (dataset IN ('eo_bmf', 'pub78', 'auto_revocation', 'ofac_sdn', 'sam_exclusions'));
+  END IF;
+END
+$dataset$;

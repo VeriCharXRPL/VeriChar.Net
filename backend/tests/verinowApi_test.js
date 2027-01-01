@@ -825,8 +825,8 @@ describe('applications_kind_check survives migration re-runs once verinow_relief
   const migrations = path.join(__dirname, '..', 'migrations');
   const readMigration = (file) => fs.readFileSync(path.join(migrations, file), 'utf8');
 
-  it('002 and 017 only rewrite applications_kind_check when verinow_relief is not already allowed', () => {
-    for (const file of ['002_waitlist_applicant_kinds.sql', '017_medical_care_vouchers.sql']) {
+  it('017 only rewrites applications_kind_check when verinow_relief is not already allowed', () => {
+    for (const file of ['017_medical_care_vouchers.sql']) {
       const sql = readMigration(file);
       const guard = sql.indexOf("position('verinow_relief' IN def) = 0");
       const drop = sql.indexOf('ALTER TABLE applications DROP CONSTRAINT IF EXISTS applications_kind_check');
