@@ -1033,24 +1033,48 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     return '<ol class="tl">' + steps.map((st) => `<li class="${esc(st.state)}"><b>${esc(st.label)}${st.state === 'current' ? ' <span class="sr">(current step)</span>' : ''}</b>${st.at ? `<small>${fmtDateTime(st.at)}</small>` : ''}${st.note ? `<span>${esc(st.note)}</span>` : ''}${st.explorerUrl ? ` <a href="${esc(st.explorerUrl)}" target="_blank" rel="noopener noreferrer">View on the Testnet explorer<span class="sr"> (opens in a new tab)</span></a>` : ''}</li>`).join('') + '</ol>';
   }
 
+  let payoutAddress = null;
+  async function signedInVendor() {
+    // The HttpOnly cookie also identifies the signed-in account when an order opens in a new tab.
+    const r = await api('/v1/account/session');
+    const account = r.ok && r.body && r.body.account;
+    return {
+      address: account && account.role === 'vendor' && typeof account.address === 'string' && account.address ? account.address : null,
+      failed: !r.ok && r.status !== 401 && r.status !== 403,
+      response: r,
+    };
+  }
+  const payoutIsMine = (destination) => Boolean(payoutAddress && destination === payoutAddress);
+
+  function renderOrderPayouts() {
+    const released = view.gifts.filter((g) => g.escrow && g.escrow.status === 'released');
+    const mine = released.length > 0 && released.every((g) => payoutIsMine(g.escrow.destination));
+    $('#stageChip').textContent = view.stage === 'released' && !mine ? 'Paid to vendor' : (STAGE_LABEL[view.stage] || view.stage);
+    const gift = view.gifts[0];
+    const ownGift = Boolean(gift && payoutIsMine(gift.escrow.destination));
+    const to = $('#releasedGiftTo');
+    if (to) to.textContent = ownGift ? 'paid to you.' : 'paid to the vendor.';
+    document.querySelectorAll('[data-own-payout]').forEach((el) => { el.hidden = !ownGift; });
+  }
+
   async function load(id, { quiet = false } = {}) {
     needId = id;
-    const r = await api('/v1/deliveries/needs/' + id);
+    const [r, owner] = await Promise.all([api('/v1/deliveries/needs/' + id), signedInVendor()]);
     if (!r.ok) { $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; $('#delEmpty').hidden = false; return showMsg($('#findMsg'), 'err', errorText(r.body, r.status)); }
     if (!quiet) showMsg($('#findMsg'), '', '');
     view = r.body;
+    payoutAddress = owner.address;
     const n = view.need;
     $('#needView').hidden = false;
-    $('#stageChip').textContent = STAGE_LABEL[view.stage] || view.stage;
     $('#needTitle').textContent = `${n.quantity.toLocaleString('en-US')} × ${n.item}`;
     $('#needSub').innerHTML = `${amtHtml(n.amountUsd, n.totalXrp)} for ${esc(view.charity.name || 'a verified charity')} · paid only to <b>${esc(n.vendor.name)}</b> <span class="mono">${esc(short(n.vendor.address))}</span> · gift tag <span class="mono">${esc(n.destinationTag)}</span>`;
     const gift = view.gifts[0];
     let html = timelineHtml(gift ? gift.timeline : view.timeline);
     if (gift) {
-      html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} paid to you.</p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
+      html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} <span id="releasedGiftTo">paid to you.</span></p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
       html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.visualCode ? ` · Delivery code <span class="mono">${esc(gift.escrow.visualCode)}</span> (write on label or show in live photo)` : ''}${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
-        html += '<div class="msg ok">The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (fingerprint or passkey, or Vault Recovery Kit), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button><button class="btn sm" type="button" id="dlKitBackup">Download release-kit backup</button></div>';
+        html += '<div class="msg ok" data-own-payout>The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (fingerprint or passkey, or Vault Recovery Kit), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button><button class="btn sm" type="button" id="dlKitBackup">Download release-kit backup</button></div>';
       }
       if (gift.escrow.status === 'funded') html += '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="checkLedger">Check the ledger for payout</button></div><div id="checkMsg" aria-live="polite"></div>';
     }
@@ -1058,13 +1082,14 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     const startTooClose = gift && gift.escrow.status === 'funded' && !live && Date.parse(gift.escrow.refundWindowOpensAt) - Date.now() <= 15 * 60 * 1000;
     if (startTooClose) html += '<div class="msg warn">The refund window opens in 15 minutes or less, so a new delivery cannot start. If this gift was already delivered, the charity can still confirm it and it can still be paid out until the refund window opens.</div>';
     $('#giftArea').innerHTML = html;
+    renderOrderPayouts();
     if ($('#dlPkg')) $('#dlPkg').addEventListener('click', () => download(gift));
     if ($('#dlKitBackup')) $('#dlKitBackup').addEventListener('click', async () => { const c = gift && gift.escrow && gift.escrow.condition; if (!c) return; const r = await api(`/v1/custody/release-kits/${encodeURIComponent(c)}/backup`); if (r.ok) saveFile(Kit.backupFilenameForCondition(c), JSON.stringify(r.body, null, 2) + '\n'); });
     if ($('#checkLedger')) $('#checkLedger').addEventListener('click', () => checkLedger(gift));
     $('#linkView').hidden = Boolean(gift) || view.stage !== 'listed';
     if (!$('#linkView').hidden) loadVendorAccount(id);
     $('#proofView').hidden = !(gift && gift.escrow.status === 'funded' && !live && !startTooClose);
-    loadKey(); loadQueue(); hubAfterLoad();
+    loadKey(); loadQueue(owner); hubAfterLoad();
     return undefined;
   }
 
@@ -1422,14 +1447,39 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     }
   });
 
-  async function loadQueue() {
-    const addr = view && view.need && view.need.vendor && view.need.vendor.address;
-    if (!addr) return undefined;
+  let queueAddress = null;
+  let queueRequest = 0;
+  async function loadQueue(knownOwner = null) {
+    if (!view || !view.need) return undefined;
+    const request = ++queueRequest;
     $('#releaseView').hidden = false;
+    if (!queueTimer) queueTimer = setInterval(() => { if (!document.hidden) loadQueue(); }, 30000);
+    const owner = knownOwner || await signedInVendor();
+    if (request !== queueRequest) return undefined;
+    const addr = owner.address;
+    if (addr !== payoutAddress) {
+      payoutAddress = addr;
+      renderOrderPayouts();
+    }
+    if (addr !== queueAddress || !addr) {
+      queueAddress = addr;
+      queueGifts = [];
+      queueLedgerFee = null;
+      $('#queueList').innerHTML = '<p class="note">No gifts payable to you yet.</p>';
+      setNb('deliveries', 0);
+      fillShipGiftIds();
+      updateShipCountdowns();
+      showMsg($('#queueMsg'), '', '');
+    }
+    if (!addr) {
+      if (owner.failed) showMsg($('#queueMsg'), 'err', errorText(owner.response.body, owner.response.status));
+      return undefined;
+    }
     const r = await api('/v1/custody/release-queue?vendor=' + encodeURIComponent(addr));
+    if (request !== queueRequest) return undefined;
     if (!r.ok) return showMsg($('#queueMsg'), 'err', errorText(r.body, r.status));
     showMsg($('#queueMsg'), '', '');
-    queueGifts = r.body.gifts || [];
+    queueGifts = (r.body.gifts || []).filter((g) => g.gift && g.gift.destination === addr);
     queueLedgerFee = r.body.ledgerFee || null;
     queueFetchedAtMono = monoNow();
     setNb('deliveries', queueGifts.filter((g) => g.release && ['ready', 'waiting_for_delivery_proof'].includes(g.release.state)).length);
@@ -1449,6 +1499,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     return undefined;
   }
   $('#refreshQueue').addEventListener('click', () => loadQueue());
+  window.addEventListener('online', () => { if (view && view.need) loadQueue(); });
 
   // Opens the payout on THIS device only: the vendor share and the charity's re-locked half are
   // opened with this device's release key, and the result is checked against the escrow's lock.

@@ -100,8 +100,13 @@ async function load(options = {}) {
   const dom = makeDom();
   const calls = [];
   const listeners = {};
+  const initialHome = dom.el('#passSet').parentNode;
+  const initialNext = dom.el('#passSet').nextSibling;
+  // The small DOM parser records elements; keep the original text of the 2-step note.
+  dom.el('#twoEnrollNote').textContent = (HTML.match(/<p class="note" id="twoEnrollNote">([^<]*)<\/p>/) || HTML.match(/<div id="twoEnroll" hidden>\s*<p class="note"[^>]*>([^<]*)<\/p>/))[1];
   const state = {
     passkey: false, passcode: true, method: 'totp', unlocked: false, passcodeOk: false,
+    twoFactor: true,
     failures: {}, passkeyFails: false, ...options,
   };
   const view = () => ({
@@ -109,7 +114,7 @@ async function load(options = {}) {
     account: { id: '33333333-3333-4333-8333-333333333333', role: 'charity', address: null, walletLinked: false, signInContact: { sentTo: 'c...@example.org' } },
     passcode: { set: state.passcode },
     secondFactor: {
-      enabled: true, required: true, recoveryCodesLeft: 0, emailAvailable: true, smsAvailable: false,
+      enabled: state.twoFactor, required: true, recoveryCodesLeft: 0, emailAvailable: true, smsAvailable: false,
       totp: state.method === 'totp', email: state.method === 'email', sms: state.method === 'sms',
     },
     vault: { present: false },
@@ -144,6 +149,8 @@ async function load(options = {}) {
     } else if (p === '/v1/account/passcode/verify') {
       if (!state.passcode) fail('passcode_not_set', 409);
       else { state.passcodeOk = true; out = { passcodeOk: true }; }
+    } else if (p === '/v1/account/2fa/totp/confirm' && opts.method === 'POST') {
+      state.twoFactor = true; state.unlocked = true; out = { recoveryCodes: [] };
     } else if (p === '/v1/account/2fa/send') {
       if (!state.passcodeOk) fail('passcode_verification_required', 403);
       else { status = 201; out = { challengeId: 'sent-code', sentTo: 'c...@example.org' }; }
@@ -175,12 +182,16 @@ async function load(options = {}) {
   };
   vm.runInNewContext(SRC, sandbox, { filename: 'verichar-account.js' });
   await flush();
-  assert.equal(dom.visible('#accountPasskeyGate'), true);
+  if (options.failures && options.failures['/v1/account/session']) {
+    for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 10)); await flush(); }
+  }
+  assert.equal(dom.visible('#accountPasskeyGate'), !options.unlocked);
   return {
-    ...dom, calls, state,
+    ...dom, calls, state, initialHome, initialNext,
     async click(sel) { await dom.el(sel).click(); await flush(); },
     focused() { return dom.document.activeElement && dom.document.activeElement.id; },
     async online() { for (const fn of listeners.online || []) await fn({}); await flush(); },
+    async restorePage() { for (const fn of listeners.pageshow || []) await fn({ persisted: true }); await flush(); },
   };
 }
 
@@ -196,10 +207,19 @@ describe('/account settings gate fallback', () => {
   it('opens the passcode and 2-step fallback without an error when no passkey is registered', async () => {
     for (const options of [{}, { passkey: true, emptyOptions: true }]) {
       const p = await load(options);
-      assert.equal(p.visible('#accountFallbackPass'), false);
-      await p.click('#accountPasskeyUnlock');
+      if (options.passkey) {
+        assert.equal(p.visible('#accountPasskeyUnlock'), true);
+        assert.equal(p.visible('#accountFallbackPass'), false);
+        await p.click('#accountPasskeyUnlock');
+      } else {
+        assert.equal(p.calls.some((c) => c.path === OPTIONS), false);
+        assert.equal(p.visible('#accountPasskeyUnlock'), false);
+        assert.equal(p.visible('#accountPasskeyNote'), false);
+      }
       assert.equal(p.el('#accountFallback').open, true);
       assert.equal(p.visible('#accountFallbackPass'), true);
+      assert.equal(p.visible('#accountFallbackCode'), true);
+      assert.equal(p.el('#accountFallbackMethod').value, 'totp');
       assert.equal(p.focused(), 'accountFallbackPass');
       assert.equal(p.el('#accountPasskeyMsg').textContent, '');
       assert.equal(p.visible('#securityCards'), false);
@@ -210,14 +230,51 @@ describe('/account settings gate fallback', () => {
       await p.click('#accountFallbackGo');
       assert.equal(p.visible('#securityCards'), true);
       assert.equal(p.visible('#accountPasskeyGate'), false);
+
+      if (!options.passkey) {
+        p.state.passkey = true;
+        p.state.unlocked = false;
+        await p.restorePage();
+        assert.equal(p.visible('#accountPasskeyUnlock'), true);
+        assert.equal(p.visible('#accountPasskeyNote'), true);
+        await p.click('#accountPasskeyUnlock');
+        assert.equal(p.visible('#securityCards'), true);
+      }
     }
+  });
+
+  it('keeps the verification gate closed and usable when the session lookup fails', async () => {
+    const p = await load({ failures: { '/v1/account/session': ['offline', [503, 'account_security_unavailable'], [503, 'account_security_unavailable']] } });
+    assert.equal(p.visible('#accountPasskeyGate'), true);
+    assert.equal(p.visible('#securityCards'), false);
+    assert.equal(p.visible('#accountFallbackPass'), true);
+    p.el('#accountFallbackPass').value = 'correct horse battery 42';
+    p.el('#accountFallbackCode').value = '123456';
+    await p.click('#accountFallbackGo');
+    assert.equal(p.visible('#securityCards'), true);
+  });
+
+  it('shows the existing enabled state in place of the setup note after turning on 2-step verification', async () => {
+    const initial = 'Add at least one. An authenticator app (6-digit codes every 30 seconds) is the strongest; email and SMS codes expire in 10 minutes.';
+    const p = await load({ unlocked: true, passcodeOk: true, twoFactor: false });
+    assert.equal(p.visible('#twoEnroll'), true);
+    assert.equal(p.el('#twoEnrollNote').textContent, initial);
+
+    p.el('#totpCode').value = '123456';
+    await p.click('#totpConfirm');
+    assert.equal(p.visible('#twoEnroll'), true);
+    assert.equal(p.el('#stTwo').textContent, 'On · verified');
+    assert.equal(p.el('#twoEnrollNote').textContent, 'On · verified');
+
+    const saved = await load({ unlocked: true, passcodeOk: true, twoFactor: true });
+    assert.equal(saved.el('#twoEnrollNote').textContent, 'On · verified');
   });
 
   it('shows the existing new-passcode form when there is neither a passkey nor a passcode, then completes 2-step verification', async () => {
     const p = await load({ passcode: false, method: 'email' });
-    const home = p.el('#passSet').parentNode;
-    const next = p.el('#passSet').nextSibling;
-    await p.click('#accountPasskeyUnlock');
+    const home = p.initialHome;
+    const next = p.initialNext;
+    assert.equal(p.visible('#accountPasskeyUnlock'), false);
     assert.equal(p.visible('#passSet'), true);
     assert.equal(p.focused(), 'pass1');
     assert.equal(p.visible('#securityCards'), false);

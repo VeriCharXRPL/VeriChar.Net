@@ -135,9 +135,11 @@
     const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text; el.appendChild(d);
   }
   function show(id, on) { const el = $(id); if (el) el.hidden = !on; }
+  const twoEnrollNoteDefault = $('#twoEnrollNote') ? $('#twoEnrollNote').textContent : '';
 
   async function refresh() {
     const r = await api('/v1/account/security');
+    let noPasskeyInfo = null;
     if (r.ok && r.body) {
       status = r.body;
       if (r.body.session && r.body.session.expiresAt) saveSession({ expiresAt: r.body.session.expiresAt });
@@ -145,10 +147,22 @@
       // Signed in, but account settings stay closed until this session's passkey step-up is fresh.
       status = { accountSettingsLocked: true, account: { role: '', address: null }, session: {}, passcode: {}, secondFactor: {}, vault: {}, webauthn: { credentials: [{}] } };
       accountPasskeyOk = false;
+      const locked = status;
+      const info = await gateRead('/v1/account/session');
+      if (status !== locked) return undefined;
+      if (info.ok && info.body && info.body.passkeyRegistered === false) {
+        status.noPasskey = true;
+        noPasskeyInfo = info;
+      } else if (!info.ok && gateTransient(info)) {
+        status.sessionLookupFailed = true;
+      }
     } else {
       status = null;
     }
-    return render();
+    render();
+    if (noPasskeyInfo) return handleMissingPasskey(noPasskeyInfo);
+    if (status && status.sessionLookupFailed) openAccountFallback(false);
+    return undefined;
   }
   let accountPasskeyOk = false;
   function passkeyCount() {
@@ -179,6 +193,11 @@
     const needsPasskey = Boolean(status) && passkeyCount() > 0 && !accountPasskeyOk;
     if (!needsPasskey) restoreGateSetup();
     show('#accountPasskeyGate', needsPasskey);
+    const noPasskey = needsPasskey && status && status.noPasskey === true;
+    show('#accountPasskeyNote', !noPasskey);
+    const passkeyButton = $('#accountPasskeyUnlock');
+    if (passkeyButton && passkeyButton.parentNode) passkeyButton.parentNode.hidden = Boolean(noPasskey);
+    show('#accountFallbackSummary', !noPasskey);
     show('#securityCards', Boolean(status) && !needsPasskey);
     if (!status) return;
     const s = status;
@@ -193,6 +212,8 @@
     show('#passSet', !s.passcode.set);
     show('#passUnlock', s.passcode.set && !s.session.passcodeOk);
     show('#twoEnroll', s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk));
+    const twoEnrollNote = $('#twoEnrollNote');
+    if (twoEnrollNote) twoEnrollNote.textContent = s.secondFactor.enabled ? $('#stTwo').textContent : twoEnrollNoteDefault;
     show('#twoVerify', s.session.passcodeOk && s.secondFactor.enabled && !s.session.secondFactorOk);
     const donorPasscode = s.account.role === 'donor' && s.session.passcodeOk && (!s.secondFactor.enabled || s.session.secondFactorOk);
     const isDonor = s.account.role === 'donor';
@@ -1613,10 +1634,10 @@
     if (gateReloadPending && status && !$('#accountPasskeyGate').hidden) finishGateUnlock().catch(() => undefined);
   });
 
-  async function handleMissingPasskey() {
+  async function handleMissingPasskey(initialInfo) {
     const msg = '#accountPasskeyMsg';
     say(msg, '', '');
-    const info = await gateRead('/v1/account/session');
+    const info = initialInfo || await gateRead('/v1/account/session');
     if (info.status === 401) return gateFailure(info);
     if (info.ok && info.body) {
       chooseGateMethod(info.body);
