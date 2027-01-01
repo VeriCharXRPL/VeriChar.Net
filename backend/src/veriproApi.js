@@ -501,12 +501,12 @@ function createVeriProRoutes({
         sameDayDeliveryOnly: snap.sameDayDeliveryOnly,
         gracePeriodSeconds: snap.gracePeriodSeconds,
       };
-      rollover = rolloverPrompt.evaluate({
-        escrow: liveEscrow,
+      rollover = rolloverPrompt.evaluateRolloverPrompt({
+        escrow: { ...liveEscrow, shippingTier: snap.shippingTier, shippingCutoffSeconds: snap.shippingCutoffSeconds },
         shipment,
-        proofs,
-        rolloverAlreadySubmitted: submitted.has(liveEscrow.id),
+        charityConfirmed: Boolean(latestProof && latestProof.status === 'confirmed'),
         nowMs,
+        rolloverSubmitted: submitted.has(liveEscrow.id),
       });
     } else if (need) {
       const snap = shippingSnapshotOf(need);
