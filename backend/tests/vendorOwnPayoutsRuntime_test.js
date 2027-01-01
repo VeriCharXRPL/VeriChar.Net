@@ -52,8 +52,17 @@ function makeDom() {
   }
   function parse(root, html) {
     const stack = [root];
-    for (const m of html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/g, '').matchAll(/<\/?([a-zA-Z][\w-]*)\b([^>]*)>|([^<]+)/g)) {
+    let skip = '';
+    for (const m of html.matchAll(/<\/?([a-zA-Z][\w-]*)\b([^>]*)>|([^<]+)/g)) {
       const parent = stack[stack.length - 1];
+      if (skip) {
+        if (m[1] && m[1].toLowerCase() === skip && m[0].startsWith('</')) skip = '';
+        continue;
+      }
+      if (m[1] && !m[0].startsWith('</') && ['script', 'style'].includes(m[1].toLowerCase())) {
+        skip = m[1].toLowerCase();
+        continue;
+      }
       if (m[3] !== undefined) {
         const t = element('#text'); t.ownText = m[3]; t.parentNode = parent;
         t.tag = '';
