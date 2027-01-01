@@ -87,7 +87,7 @@ function veriproXamanCopy(o: Outcome): string {
 
 function VeriProLockup({ centered }: { centered?: boolean }) {
   return (
-    <View style={[st.lockup, centered && st.lockupCentered]} accessible accessibilityRole="header" accessibilityLabel="VeriPro Job Connector">
+    <View style={[st.lockup, centered && st.lockupCentered]} accessible accessibilityRole="header" accessibilityLabel="VeriPro">
       <Image source={logo} style={st.lockupLogo} resizeMode="contain" />
       <View style={st.brandWrap}>
         <Text style={st.lockupName}>VeriPro</Text>
@@ -98,30 +98,55 @@ function VeriProLockup({ centered }: { centered?: boolean }) {
 }
 
 function Chips({ options, value, onChange, labelOf }: { options: readonly string[]; value: string; onChange: (v: string) => void; labelOf: (v: string) => string }) {
+  const [viewport, setViewport] = useState(0);
+  const [content, setContent] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [layouts, setLayouts] = useState<Record<string, { x: number; width: number }>>({});
+  const overflow = viewport > 0 && content > viewport + 2;
+  const max = Math.max(0, content - viewport);
+  const progress = max > 0 ? Math.max(0, Math.min(1, offset / max)) : 0;
+  const thumb = content > 0 ? Math.min(1, viewport / content) : 1;
   return (
     <View style={st.chipsBar}>
       <ScrollView
         horizontal
+        style={st.chipsScroll}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={st.chips}
         keyboardShouldPersistTaps="handled"
+        scrollEventThrottle={16}
+        snapToOffsets={[...options.map((o) => layouts[o]?.x).filter((x): x is number => x !== undefined && x < max), max]}
+        onLayout={(e) => setViewport(e.nativeEvent.layout.width)}
+        onContentSizeChange={(w) => setContent(w)}
+        onScroll={(e) => setOffset(e.nativeEvent.contentOffset.x)}
       >
         {options.map((o) => {
           const on = value === o;
+          const l = layouts[o];
+          const partial = overflow && l && l.width <= viewport && (l.x < offset - 1 || l.x + l.width > offset + viewport + 1);
           return (
             <Pressable
               key={o}
               onPress={() => onChange(o)}
+              onLayout={(e) => {
+                const { x, width } = e.nativeEvent.layout;
+                setLayouts((prev) => prev[o]?.x === x && prev[o]?.width === width ? prev : { ...prev, [o]: { x, width } });
+              }}
               accessibilityRole="button"
               accessibilityState={{ selected: on }}
               accessibilityLabel={labelOf(o)}
-              style={({ pressed }) => [st.chip, on && st.chipOn, pressed && st.pressed]}
+              style={({ pressed }) => [st.chip, on && st.chipOn, pressed && st.pressed, partial && st.chipPartial]}
             >
               <Text style={[st.chipText, on && st.chipTextOn]} numberOfLines={1}>{labelOf(o)}</Text>
             </Pressable>
           );
         })}
       </ScrollView>
+      {overflow ? (
+        <View testID="chips-scroll-indicator" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={st.chipsTrack}>
+          <View style={[st.chipsThumb, { width: Math.max(24, (viewport - 16) * thumb), marginLeft: progress * ((viewport - 16) - Math.max(24, (viewport - 16) * thumb)) }]} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -299,6 +324,7 @@ export function VeriProApp() {
   const endLockedSession = async (expired: boolean) => {
     lockVault();
     await sessions.clear(expired ? { keepXaman: true } : undefined);
+    await deleteItem(WALLET_PROOF_KEY);
     await deleteItem('vc.portalSession');
     portalSession.current = null;
     setSession(null);
@@ -927,8 +953,11 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
   const [area, setArea] = useState('');
   const [address, setAddress] = useState('');
   const [provenWallet, setProvenWalletState] = useState<{ address: string; walletProofToken: string; expiresAt: string } | null>(null);
+  const [registeredWithProof, setRegisteredWithProof] = useState(false);
+  const walletProofChanged = useRef(false);
   // The proven-wallet registration survives an app restart (SecureStore only) until it expires or is used.
   const setProvenWallet = (next: { address: string; walletProofToken: string; expiresAt: string } | null) => {
+    walletProofChanged.current = true;
     setProvenWalletState(next);
     if (next) void saveItem(WALLET_PROOF_KEY, JSON.stringify(next)).catch(() => undefined);
     else void deleteItem(WALLET_PROOF_KEY).catch(() => undefined);
@@ -943,7 +972,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
         const valid = typeof saved?.address === 'string' && typeof saved?.walletProofToken === 'string'
           && typeof saved?.expiresAt === 'string' && Date.parse(saved.expiresAt) > Date.now();
         if (!valid) { await deleteItem(WALLET_PROOF_KEY).catch(() => undefined); return; }
-        if (alive && !currentSession.current) {
+        if (alive && !walletProofChanged.current && !currentSession.current) {
           setProvenWalletState({ address: saved.address as string, walletProofToken: saved.walletProofToken as string, expiresAt: saved.expiresAt as string });
           setAddress(saved.address as string);
         }
@@ -1158,7 +1187,8 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
     try {
       const r = await api.register(built.body);
       setMemberId(r.member.id);
-      void deleteItem(WALLET_PROOF_KEY).catch(() => undefined);
+      setRegisteredWithProof(!!provenWallet);
+      setProvenWallet(null);
       setShownCode(r.emailVerification.testChallengeToken ?? null);
       setRegMsg({ kind: 'ok', text: 'Registration received. Confirm your email, then wait for review. You can sign in with Xaman after you are verified.' });
     } catch (e) {
@@ -1204,6 +1234,9 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
 
   const signOut = async () => {
     signInRevision.current++;
+    setProvenWallet(null);
+    setRegisteredWithProof(false);
+    setAddress('');
     const clearingXaman = clearAllXamanRequests();
     void clearingXaman.catch(() => undefined);
     try { if (session) await api.logout(); } catch { /* local sign-out still clears this phone */ }
@@ -1212,7 +1245,11 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
     await clearingXaman.catch(() => undefined);
     await sessions.clearAccount();
     await clearAllXamanRequests();
-    await onSession(null);
+    try {
+      await deleteItem(WALLET_PROOF_KEY).catch(() => deleteItem(WALLET_PROOF_KEY));
+    } finally {
+      await onSession(null);
+    }
     setProfile(null);
     setReadAgreement(false);
     setMsg({ kind: 'ok', text: 'Signed out.' });
@@ -1277,7 +1314,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
       {active !== false ? <PrivateScreen name="veripro-signin" /> : null}
-      {provenWallet ? registerSection : signInSection}
+      {provenWallet || registeredWithProof ? registerSection : signInSection}
       <XamanSheet
         visible={!!sheet}
         purpose="Approve the sign-in in Xaman, then come back here."
@@ -1311,7 +1348,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
       />
 
       <View style={st.divider} />
-      {provenWallet ? signInSection : registerSection}
+      {provenWallet || registeredWithProof ? signInSection : registerSection}
     </ScrollView>
   );
 }
@@ -1338,7 +1375,11 @@ const st = StyleSheet.create({
   tabOn: { borderTopColor: theme.champ },
   tabText: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 13.5 },
   tabTextOn: { color: theme.ink, fontFamily: theme.font.semibold },
-  chipsBar: { alignSelf: 'stretch', borderRadius: theme.radius.card, backgroundColor: entryTheme.bg2, padding: 4 },
+  chipsBar: { alignSelf: 'stretch', borderRadius: theme.radius.card, backgroundColor: entryTheme.bg2, padding: 4, overflow: 'hidden' },
+  chipPartial: { opacity: 0 },
+  chipsScroll: { flexGrow: 0, flexShrink: 0 },
+  chipsTrack: { height: 3, marginHorizontal: 8, marginTop: 4, marginBottom: 3, borderRadius: 2, backgroundColor: entryTheme.line2, overflow: 'hidden' },
+  chipsThumb: { height: 3, borderRadius: 2, backgroundColor: entryTheme.muted },
   chips: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 8 },
   chip: { minHeight: theme.minTarget, paddingHorizontal: 14, borderRadius: theme.radius.field, borderWidth: 0, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   chipOn: { backgroundColor: 'rgba(159,180,211,.18)' },

@@ -5,8 +5,8 @@
  *   2. Type of account (Charity / Vendor, saved on this phone)
  *   3. Signing (Xaman connection status and connect action)
  */
-import { useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
 import type { CompanionRole } from '../security/scopeGuard.ts';
@@ -60,6 +60,20 @@ export function Sidebar({
   links,
 }: SidebarProps) {
   const insets = useSafeAreaInsets();
+  const closeRef = useRef<ComponentRef<typeof Pressable>>(null);
+  const focusedRef = useRef(false);
+  const focusDrawer = () => {
+    if (!open || focusedRef.current || !closeRef.current) return;
+    focusedRef.current = true;
+    AccessibilityInfo.sendAccessibilityEvent(closeRef.current, 'focus');
+  };
+  useEffect(() => {
+    if (!open) { focusedRef.current = false; return; }
+    const timer = setTimeout(focusDrawer, 100);
+    return () => clearTimeout(timer);
+    // Only when the drawer opens or closes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   const [roleWidth, setRoleWidth] = useState(0);
   const roles = useLabelWidths(['Charity', 'Vendor', 'Donor'], st.roleText, true);
   const widestRole = Math.max(roles.widthOf('Charity'), roles.widthOf('Vendor'), roles.widthOf('Donor'));
@@ -69,10 +83,10 @@ export function Sidebar({
   const workspaceLabel = role === 'charity' ? 'Deliveries' : role === 'vendor' ? 'Orders' : 'Needs';
 
   return (
-    <Modal visible={open} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={open} transparent animationType="fade" onRequestClose={onClose} onShow={focusDrawer} statusBarTranslucent>
       <View style={st.backdropWrap}>
-        <Pressable style={st.backdrop} onPress={onClose} accessibilityLabel="Close menu" accessibilityRole="button" />
-        <View style={[st.panel, { paddingTop: Math.max(insets.top, 16) + 8, paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
+        <Pressable style={st.backdrop} onPress={onClose} accessibilityLabel="Close menu" accessibilityRole="button" accessible={false} accessibilityElementsHidden importantForAccessibility="no" />
+        <View accessibilityViewIsModal onAccessibilityEscape={onClose} style={[st.panel, { paddingTop: Math.max(insets.top, 16) + 8, paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
           <View style={st.top}>
             <View style={st.brand}>
               <Image source={logo} style={st.logo} resizeMode="contain" />
@@ -82,6 +96,7 @@ export function Sidebar({
               </View>
             </View>
             <Pressable
+              ref={closeRef}
               onPress={onClose}
               accessibilityRole="button"
               accessibilityLabel="Close menu"

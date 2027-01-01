@@ -21,6 +21,8 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
   const storage = new Map<string, string>(Object.entries(initialStorage));
   const appListeners = new Set<(s: string) => void>();
   const linkListeners = new Set<(e: { url: string }) => void>();
+  const accessibilityFocus: Any[] = [];
+  let delayedProofRead: Promise<void> | null = null;
   const control: {
     xamanOutcome: 'pending' | 'not_linked' | 'not_linked_proof' | 'rejected' | 'expired' | 'signed';
     reqId: string;
@@ -224,6 +226,9 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: React.Fragment },
     'react/jsx-dev-runtime': { jsxDEV: jsx, Fragment: React.Fragment },
     'react-native': {
+      AccessibilityInfo: {
+        sendAccessibilityEvent: (handle: Any, event: string) => { if (event === 'focus') accessibilityFocus.push(handle); },
+      },
       View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
       TextInput: 'TextInput', Modal: 'Modal', Image: 'Image', ActivityIndicator: 'ActivityIndicator',
       StyleSheet: { create: (s: Any) => s, flatten: (s: Any) => Object.assign({}, ...(Array.isArray(s) ? s.flat() : [s]).filter(Boolean)) },
@@ -244,7 +249,11 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
     'expo-secure-store': {
       WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1, WHEN_PASSCODE_SET_THIS_DEVICE_ONLY: 2,
       canUseBiometricAuthentication: () => false,
-      getItemAsync: async (k: string) => storage.get(k) ?? null,
+      getItemAsync: async (k: string) => {
+        const value = storage.get(k) ?? null;
+        if (k === 'vc.veriproWalletProof' && delayedProofRead) await delayedProofRead;
+        return value;
+      },
       setItemAsync: async (k: string, v: string) => { storage.set(k, v); },
       deleteItemAsync: async (k: string) => { storage.delete(k); },
     },
@@ -331,6 +340,11 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
     if (node.type === React.Fragment) return renderNode(node.props?.children, keyPath);
     const props = { ...node.props };
     if (props.children !== undefined) props.children = renderNode(props.children, keyPath + '/' + String(node.type));
+    if (props.ref && typeof props.ref === 'object') {
+      if (node.type === 'ScrollView') {
+        props.ref.current = { scrollTo: (o: Any) => { props.ref.current.lastScroll = o; }, lastScroll: props.ref.current?.lastScroll };
+      } else props.ref.current = { type: node.type, accessibilityLabel: props.accessibilityLabel };
+    }
     return { type: node.type, props };
   }
   async function flush(rounds = 8) {
@@ -365,7 +379,8 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
     for (const t of timers) { clearTimeout(t); clearInterval(t); }
     for (const inst of instances.values()) for (const s of inst.slots) if (s?.cleanup) s.cleanup();
   }
-  return { flush, findAll, textOf, control, storage, appListeners, linkListeners, cleanup };
+  return { flush, findAll, textOf, control, storage, appListeners, linkListeners, accessibilityFocus, cleanup,
+    delayProofRead(wait: Promise<void>) { delayedProofRead = wait; } };
 }
 
 test('VeriPro Xaman return with wallet_not_linked does not trigger SignerProvider sheet and shows VeriPro message above Register', async () => {
@@ -740,22 +755,186 @@ test('VeriPro signed-in pro Open jobs hides the All trades chip row', async () =
   }
 });
 
-test('VeriPro renders Companion Sidebar navigation and no bottom tab bar', async () => {
+const signedInStorage = () => ({
+  'vc.portalSession': JSON.stringify({
+    token: 'vcs_' + 'b'.repeat(64),
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    address: 'rTestPro1111111111111111111111111',
+    memberId: '22222222-2222-4222-8222-222222222222',
+    memberRole: 'professional',
+    organizationName: 'Apex Electric',
+  }),
+});
+
+async function navigate(m: ReturnType<typeof mountVeriPro>, label: string) {
+  let tree = await m.flush(4);
+  const menu = m.findAll(tree, (n) => n.props?.accessibilityLabel === 'Open menu')[0];
+  assert.ok(menu, 'VeriPro must show Companion hamburger');
+  menu.props.onPress();
+  tree = await m.flush(6);
+  const drawer = m.findAll(tree, (n) => n.type === 'Modal' && n.props?.visible === true && m.findAll(n, (c) => c.props?.accessibilityLabel === 'Close menu').length > 0)[0];
+  assert.ok(drawer, 'Companion Sidebar must open from the hamburger');
+  drawer.props.onShow?.();
+  const item = m.findAll(drawer, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === label)[0];
+  assert.ok(item, 'Drawer must include ' + label);
+  item.props.onPress();
+  return m.flush(8);
+}
+
+for (const signedIn of [false, true]) {
+  test('VeriPro renders Companion Sidebar navigation and no bottom tab bar' + (signedIn ? ' when signed in' : ''), async () => {
+    const m = mountVeriPro(signedIn ? signedInStorage() : {});
+    try {
+      let tree = await m.flush(10);
+      const tabs = m.findAll(tree, (n) => n.props?.accessibilityRole === 'tablist' || n.props?.accessibilityRole === 'tab');
+      assert.equal(tabs.length, 0, 'VeriPro must not render a bottom tab bar');
+      const menu = m.findAll(tree, (n) => n.props?.accessibilityLabel === 'Open menu')[0];
+      assert.ok(menu, 'VeriPro must show Companion hamburger');
+      menu.props.onPress();
+      tree = await m.flush(10);
+      const openDrawer = () => m.findAll(tree, (n) => n.type === 'Modal' && n.props?.visible === true && m.findAll(n, (c) => c.props?.accessibilityLabel === 'Close menu').length > 0)[0];
+      const drawer = openDrawer();
+      assert.ok(drawer, 'Companion Sidebar must open from the hamburger');
+      const text = m.textOf(drawer);
+      for (const label of ['Jobs', 'Post', 'Proof', 'Earnings', signedIn ? 'Account' : 'Sign in']) {
+        assert.ok(m.findAll(drawer, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === label).length > 0, 'Drawer must include ' + label + ': ' + text);
+      }
+      if (signedIn) assert.equal(m.findAll(drawer, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Sign in').length, 0);
+      const panel = m.findAll(drawer, (n) => n.props?.accessibilityViewIsModal === true)[0];
+      assert.ok(panel, 'Drawer panel must be modal for screen readers');
+      assert.ok(m.accessibilityFocus.some((f) => f?.accessibilityLabel === 'Close menu'), 'Opening the drawer must move accessibility focus into it');
+
+      const close = m.findAll(panel, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Close menu')[0];
+      assert.ok(close, 'Drawer panel must contain its close button');
+      close.props.onPress();
+      tree = await m.flush(4);
+      assert.equal(openDrawer(), undefined, 'Close menu must close the drawer');
+
+      m.accessibilityFocus.length = 0;
+      tree = await navigate(m, signedIn ? 'Account' : 'Sign in');
+      assert.ok(m.accessibilityFocus.length > 0, 'Reopening the drawer must move focus again');
+      assert.equal(openDrawer(), undefined, 'Choosing a destination must close the drawer');
+      assert.ok(m.textOf(tree).includes(signedIn ? 'Apex Electric' : 'Sign in with Xaman'));
+      const logo = m.findAll(tree, (n) => n.type === 'View' && n.props?.accessibilityRole === 'header' && m.textOf(n).includes('VeriPro'))[0];
+      assert.ok(logo, 'VeriPro logo lockup should render');
+      assert.equal(logo.props.accessibilityLabel, 'VeriPro');
+      assert.equal(m.findAll(tree, (n) => n.props?.accessibilityRole === 'tablist' || n.props?.accessibilityRole === 'tab').length, 0);
+    } finally {
+      m.cleanup();
+    }
+  });
+}
+
+test('VeriPro sign-out deletes the saved wallet proof and clears it from memory', async () => {
+  const saved = {
+    address: 'rProvenProWallet11111111111111111',
+    walletProofToken: 'vpwp_test_server_proven_token_1234567890',
+    expiresAt: new Date(Date.now() + 1_200_000).toISOString(),
+  };
+
+  // A proof left on the phone alongside a signed-in session is removed by Sign out.
+  const leftover = mountVeriPro({ ...signedInStorage(), 'vc.veriproWalletProof': JSON.stringify(saved) });
+  try {
+    await leftover.flush(10);
+    assert.ok(leftover.storage.has('vc.veriproWalletProof'));
+    let tree = await navigate(leftover, 'Account');
+    const out = leftover.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Sign out')[0];
+    assert.ok(out, 'Sign out should exist');
+    out.props.onPress();
+    tree = await leftover.flush(12);
+    assert.equal(leftover.storage.get('vc.veriproWalletProof'), undefined, 'Sign out must delete the saved wallet proof');
+    assert.equal(leftover.storage.get('vc.portalSession'), undefined, 'Sign out must end the session');
+  } finally {
+    leftover.cleanup();
+  }
+
+  // A restore that read the proof before sign-out must not put it back in memory afterwards.
+  const racing = mountVeriPro({ ...signedInStorage(), 'vc.veriproWalletProof': JSON.stringify(saved) });
+  let release!: () => void;
+  racing.delayProofRead(new Promise<void>((resolve) => { release = resolve; }));
+  try {
+    await racing.flush(10);
+    let tree = await navigate(racing, 'Account');
+    const out = racing.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Sign out')[0];
+    assert.ok(out, 'Sign out should exist');
+    out.props.onPress();
+    tree = await racing.flush(10);
+    release();
+    tree = await racing.flush(10);
+    const address = racing.findAll(tree, (n) => n.type === 'TextInput' && n.props?.accessibilityLabel === 'Your Xaman address')[0];
+    assert.ok(address);
+    assert.equal(address.props.value, '', 'Sign out must clear the previous wallet address');
+    assert.notEqual(address.props.editable, false, 'Sign out must clear the in-memory wallet proof');
+    assert.equal(racing.storage.get('vc.veriproWalletProof'), undefined);
+  } finally {
+    release();
+    racing.cleanup();
+  }
+});
+
+test('VeriPro successful registration clears the saved and in-memory wallet proof', async () => {
+  const saved = {
+    address: 'rProvenProWallet11111111111111111',
+    walletProofToken: 'vpwp_test_server_proven_token_1234567890',
+    expiresAt: new Date(Date.now() + 1_200_000).toISOString(),
+  };
+  const m = mountVeriPro({ 'vc.veriproWalletProof': JSON.stringify(saved) });
+  try {
+    await m.flush(12);
+    let tree = await navigate(m, 'Sign in');
+    const field = (label: string) => m.findAll(tree, (n) => n.type === 'TextInput' && n.props?.accessibilityLabel === label)[0];
+    assert.equal(field('Your Xaman address').props.editable, false);
+    for (const [label, val] of [['Name', 'Breezy Pro'], ['State or area', 'Cook County, IL'], ['Public record number', 'IL-EL-1234'], ['Email', 'pro@example.com']] as const) {
+      field(label).props.onChangeText(val);
+    }
+    tree = await m.flush(4);
+    m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Register')[0].props.onPress();
+    tree = await m.flush(8);
+    assert.equal(m.control.registerBodies.length, 1);
+    assert.equal(m.storage.get('vc.veriproWalletProof'), undefined, 'Successful registration must delete the saved wallet proof');
+    assert.notEqual(field('Your Xaman address').props.editable, false, 'Successful registration must clear the in-memory wallet proof');
+    assert.ok(field('Email code'), 'Email confirmation must remain available');
+
+    // A later submission must not reuse the consumed proof.
+    m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Register')[0].props.onPress();
+    tree = await m.flush(8);
+    assert.ok(m.control.registerBodies.slice(1).every((b) => b.walletProofToken === undefined), 'Consumed wallet proof must not be submitted again');
+  } finally {
+    m.cleanup();
+  }
+});
+
+test('VeriPro overflowing chip rows show a scroll indicator that follows the row', async () => {
   const m = mountVeriPro();
   try {
-    let tree = await m.flush(10);
-    const tabs = m.findAll(tree, (n) => n.props?.accessibilityRole === 'tablist' || n.props?.accessibilityRole === 'tab');
-    assert.equal(tabs.length, 0, 'VeriPro must not render a bottom tab bar');
-    const menu = m.findAll(tree, (n) => n.props?.accessibilityLabel === 'Open menu')[0];
-    assert.ok(menu, 'VeriPro must show Companion hamburger');
-    menu.props.onPress();
-    tree = await m.flush(6);
-    const close = m.findAll(tree, (n) => n.type === 'Modal' && n.props?.visible === true && m.findAll(n, (c) => c.props?.accessibilityLabel === 'Close menu').length > 0);
-    assert.ok(close.length >= 1, 'Companion Sidebar must open from the hamburger');
-    const drawer = m.textOf(close[0]);
-    for (const label of ['Jobs', 'Post', 'Proof', 'Earnings', 'Sign in']) {
-      assert.ok(drawer.includes(label), 'Drawer must include ' + label);
+    await m.flush(12);
+    let tree = await navigate(m, 'Sign in');
+    const findRow = () => m.findAll(tree, (n) => n.type === 'ScrollView' && n.props?.horizontal === true && m.textOf(n).includes('Roofing & Structural'))
+      .filter((n) => !m.textOf(n).includes('All trades'))[0];
+    let row = findRow();
+    assert.ok(row, 'Register trade chips should be in a horizontal row');
+    assert.equal(m.findAll(tree, (n) => n.props?.testID === 'chips-scroll-indicator').length, 0);
+    row.props.onLayout?.({ nativeEvent: { layout: { width: 300, height: 44 } } });
+    row.props.onContentSizeChange?.(1200, 44);
+    tree = await m.flush(4);
+    const chips = m.findAll(row, (n) => n.type === 'Pressable' && typeof n.props?.onLayout === 'function');
+    let x = 0;
+    for (const chip of chips) {
+      chip.props.onLayout({ nativeEvent: { layout: { x, width: 110 } } });
+      x += 114;
     }
+    tree = await m.flush(4);
+    let indicator = m.findAll(tree, (n) => n.props?.testID === 'chips-scroll-indicator')[0];
+    assert.ok(indicator, 'Overflowing trade chips must show that the row scrolls');
+    const before = indicator.props.children.props.style[1].marginLeft;
+    row = findRow();
+    const third = m.findAll(row, (n) => n.type === 'Pressable' && typeof n.props?.onLayout === 'function')[2];
+    assert.ok(third.props.style({ pressed: false }).some((v: Any) => v && v.opacity === 0), 'A label crossing the edge must not be shown cut off');
+    row.props.onScroll({ nativeEvent: { contentOffset: { x: 684 } } });
+    tree = await m.flush(4);
+    indicator = m.findAll(tree, (n) => n.props?.testID === 'chips-scroll-indicator')[0];
+    assert.ok(indicator.props.children.props.style[1].marginLeft > before, 'Indicator must follow the scrolled row');
+    assert.ok(m.findAll(findRow(), (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Roofing & Structural')[0]);
   } finally {
     m.cleanup();
   }
