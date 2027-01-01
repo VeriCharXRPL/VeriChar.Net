@@ -197,6 +197,7 @@ function handoffOperations(run) {
   const revoke = async (db, s, at, replacement = null) => {
     if (!s) return;
     if (!s.revokedAt) s.revokedAt = iso(at);
+    s.stepUpGrant = null;
     if (replacement) s.replacedByHash = replacement;
     await db.saveSession(s);
   };
@@ -467,7 +468,7 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       for (const f of ACCOUNT_FIELDS) a[f] = null;
       Object.assign(a, { failedPasscodeAttempts: 0, recoveryCodeHashes: [], deletedAt: t, deletionReason: reason, updatedAt: t });
       let revokedSessions = 0;
-      for (const s of sessions.values()) if (s.accountId === accountId && !s.revokedAt) { s.revokedAt = t; revokedSessions += 1; }
+      for (const s of sessions.values()) if (s.accountId === accountId && !s.revokedAt) { s.revokedAt = t; s.stepUpGrant = null; revokedSessions += 1; }
       return { account: clone(a), revokedSessions, revokedDevices: 0 };
     },
     async updateAccount(id, patch, nowMs = now()) {
@@ -568,6 +569,7 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       const s = sessions.get(tokenHash);
       if (s) {
         if (!s.revokedAt) s.revokedAt = iso(nowMs);
+        s.stepUpGrant = null;
         if (replacedByHash && !s.replacedByHash) s.replacedByHash = replacedByHash;
       }
     },
@@ -584,14 +586,14 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
     async revokeSessionFamily(familyId, nowMs = now()) {
       if (!familyId) return 0;
       let n = 0; const t = iso(nowMs);
-      for (const s of sessions.values()) if (s.familyId === familyId && !s.revokedAt) { s.revokedAt = t; n += 1; }
+      for (const s of sessions.values()) if (s.familyId === familyId && !s.revokedAt) { s.revokedAt = t; s.stepUpGrant = null; n += 1; }
       return n;
     },
     async revokeRememberedSessions(accountId, { exceptTokenHash = null } = {}, nowMs = now()) {
       let n = 0; const t = iso(nowMs);
       for (const s of sessions.values()) {
         if (s.accountId === accountId && s.remembered && !s.revokedAt && s.tokenHash !== exceptTokenHash) {
-          s.revokedAt = t; n += 1;
+          s.revokedAt = t; s.stepUpGrant = null; n += 1;
         }
       }
       return n;
@@ -683,7 +685,7 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
     },
     async revokeAccountSessions(accountId, { exceptTokenHash = null } = {}, nowMs = now()) {
       let n = 0;
-      for (const s of sessions.values()) if (s.accountId === accountId && !s.revokedAt && s.tokenHash !== exceptTokenHash) { s.revokedAt = iso(nowMs); n += 1; }
+      for (const s of sessions.values()) if (s.accountId === accountId && !s.revokedAt && s.tokenHash !== exceptTokenHash) { s.revokedAt = iso(nowMs); s.stepUpGrant = null; n += 1; }
       return n;
     },
     async resetAccount(accountId, nowMs = now()) {
@@ -696,7 +698,7 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       for (const f of ACCOUNT_FIELDS) a[f] = null;
       a.failedPasscodeAttempts = 0; a.recoveryCodeHashes = []; a.updatedAt = iso(nowMs);
       for (const o of otps.values()) if (o.accountId === accountId && !o.consumedAt) o.consumedAt = iso(nowMs);
-      for (const s of sessions.values()) if (s.accountId === accountId && !s.revokedAt) s.revokedAt = iso(nowMs);
+      for (const s of sessions.values()) if (s.accountId === accountId) { if (!s.revokedAt) s.revokedAt = iso(nowMs); s.stepUpGrant = null; }
       return clone(a);
     },
     async getVault(accountId) { return clone(vaults.get(accountId) || null); },
@@ -735,7 +737,7 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       vaults.set(accountId, v);
       let revokedSessions = 0;
       for (const [hash, s] of sessions) {
-        if (s.accountId === accountId && hash !== keepSessionTokenHash && !s.revokedAt) { s.revokedAt = iso(nowMs); revokedSessions += 1; }
+        if (s.accountId === accountId && hash !== keepSessionTokenHash && !s.revokedAt) { s.revokedAt = iso(nowMs); s.stepUpGrant = null; revokedSessions += 1; }
       }
       return { account: clone(a), vault: clone(v), revokedSessions };
     },
@@ -826,7 +828,7 @@ const contactCodeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, role: r.r
 const walletChallengeFromRow = (r) => (r ? { id: r.id, purpose: r.purpose, accountId: r.account_id ?? null, statement: r.statement, message: r.message,
   ...(r.reverify_account_id ? { reverify: { accountId: r.reverify_account_id, sessionHash: r.reverify_session_hash } } : {}),
   payloadUuid: r.payload_uuid ?? null, secretHash: r.secret_hash ?? null, expiresAt: iso(r.expires_at), createdAt: iso(r.created_at) } : null);
-const webauthnChallengeFromRow = (r) => (r ? { id: r.id, accountId: r.account_id, tokenHash: r.session_token_hash, purpose: r.purpose, challengeHash: r.challenge_hash,
+const webauthnChallengeFromRow = (r) => (r ? { id: r.id, accountId: r.account_id, tokenHash: r.session_token_hash, purpose: r.purpose, challengeHash: r.challenge_hash, stepUpGrant: r.step_up_grant || null,
   expiresAt: iso(r.expires_at), createdAt: iso(r.created_at) } : null);
 const webauthnCredentialFromRow = (r) => (r ? { credentialId: r.credential_id, accountId: r.account_id, publicKeySpki: r.public_key_spki, algorithm: Number(r.algorithm),
   signCount: Number(r.sign_count), aaguid: r.aaguid ?? null, transports: r.transports || [], backupEligible: r.backup_eligible, backedUp: r.backed_up, label: r.label ?? null,
@@ -844,8 +846,8 @@ function createPgAccountSecurityStore({ pool } = {}) {
     kind: 'pg',
     async createWebauthnChallenge(rec) {
       checkWebauthnChallenge(rec);
-      await q('INSERT INTO account_webauthn_challenges (id, account_id, session_token_hash, purpose, challenge_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-        [rec.id, rec.accountId ?? null, rec.tokenHash ?? null, rec.purpose, rec.challengeHash, iso(rec.expiresAt), iso(rec.createdAt)]);
+      await q('INSERT INTO account_webauthn_challenges (id, account_id, session_token_hash, purpose, challenge_hash, expires_at, created_at, step_up_grant) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+        [rec.id, rec.accountId ?? null, rec.tokenHash ?? null, rec.purpose, rec.challengeHash, iso(rec.expiresAt), iso(rec.createdAt), rec.stepUpGrant ? JSON.stringify(rec.stepUpGrant) : null]);
     },
     async consumeWebauthnChallenge(id, where, nowMs = Date.now()) {
       for (let attempt = 1; ; attempt += 1) {
@@ -1063,7 +1065,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
         const cur = await client.query('SELECT * FROM account_security WHERE account_id = $1 AND deleted_at IS NULL FOR UPDATE', [accountId]);
         if (!cur.rows[0]) { await client.query('ROLLBACK'); return null; }
         const before = accountFromRow(cur.rows[0]);
-        const s = await client.query('UPDATE account_sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [accountId, t]);
+        const s = await client.query('UPDATE account_sessions SET step_up_grant = NULL, revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [accountId, t]);
         await client.query("DELETE FROM charity_sessions WHERE account_id = $1 AND auth_method = 'account'", [accountId]);
         const d = await client.query("UPDATE mobile_push_devices SET token_status = 'revoked', status_reason = 'account_deleted', revoked_at = $2 WHERE account_id = $1 AND token_status = 'active'", [accountId, t]);
         await client.query('DELETE FROM account_contact_codes WHERE account_id = $1', [accountId]);
@@ -1151,7 +1153,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
             const db = {
               session: async (h) => map.get(h) || null,
               saveSession: async (s) => {
-                await client.query('UPDATE account_sessions SET revoked_at = $2, replaced_by_hash = $3 WHERE token_hash = $1',
+                await client.query('UPDATE account_sessions SET revoked_at = $2, replaced_by_hash = $3, step_up_grant = CASE WHEN $2::timestamptz IS NOT NULL THEN NULL ELSE step_up_grant END WHERE token_hash = $1',
                   [s.tokenHash, s.revokedAt, s.replacedByHash || null]);
               },
               handoff: async (h) => handoffFromRow((await client.query('SELECT * FROM account_session_handoffs WHERE previous_hash = $1', [h])).rows[0]),
@@ -1225,18 +1227,18 @@ function createPgAccountSecurityStore({ pool } = {}) {
     },
     async revokeSession(tokenHash, nowMs = Date.now(), { replacedByHash = null } = {}) {
       await q(
-        'UPDATE account_sessions SET revoked_at = COALESCE(revoked_at, $2), replaced_by_hash = COALESCE(replaced_by_hash, $3) WHERE token_hash = $1',
+        'UPDATE account_sessions SET step_up_grant = NULL, revoked_at = COALESCE(revoked_at, $2), replaced_by_hash = COALESCE(replaced_by_hash, $3) WHERE token_hash = $1',
         [tokenHash, iso(nowMs), replacedByHash || null]
       );
     },
     async revokeSessionFamily(familyId, nowMs = Date.now()) {
       if (!familyId) return 0;
-      const { rowCount } = await q('UPDATE account_sessions SET revoked_at = $2 WHERE family_id = $1 AND revoked_at IS NULL', [familyId, iso(nowMs)]);
+      const { rowCount } = await q('UPDATE account_sessions SET step_up_grant = NULL, revoked_at = $2 WHERE family_id = $1 AND revoked_at IS NULL', [familyId, iso(nowMs)]);
       return rowCount;
     },
     async revokeRememberedSessions(accountId, { exceptTokenHash = null } = {}, nowMs = Date.now()) {
       const { rowCount } = await q(
-        'UPDATE account_sessions SET revoked_at = $3 WHERE account_id = $1 AND remembered = true AND revoked_at IS NULL AND ($2::text IS NULL OR token_hash <> $2::text)',
+        'UPDATE account_sessions SET step_up_grant = NULL, revoked_at = $3 WHERE account_id = $1 AND remembered = true AND revoked_at IS NULL AND ($2::text IS NULL OR token_hash <> $2::text)',
         [accountId, exceptTokenHash, iso(nowMs)]
       );
       return rowCount;
@@ -1338,7 +1340,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
       return rows[0] ? { remaining: Number(rows[0].remaining) } : null;
     },
     async revokeAccountSessions(accountId, { exceptTokenHash = null } = {}, nowMs = Date.now()) {
-      const { rowCount } = await q('UPDATE account_sessions SET revoked_at = $3 WHERE account_id = $1 AND revoked_at IS NULL AND ($2::text IS NULL OR token_hash <> $2::text)', [accountId, exceptTokenHash, iso(nowMs)]);
+      const { rowCount } = await q('UPDATE account_sessions SET step_up_grant = NULL, revoked_at = $3 WHERE account_id = $1 AND revoked_at IS NULL AND ($2::text IS NULL OR token_hash <> $2::text)', [accountId, exceptTokenHash, iso(nowMs)]);
       return rowCount;
     },
     async resetAccount(accountId, nowMs = Date.now()) {
@@ -1352,7 +1354,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
         await client.query('DELETE FROM account_key_vaults WHERE account_id = $1', [accountId]);
         // Revoke sessions before deleting passkey challenges, the same order challenge consumption and
         // account deletion use, so a reset racing a challenge cannot deadlock on the opposite order.
-        await client.query('UPDATE account_sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [accountId, t]);
+        await client.query('UPDATE account_sessions SET step_up_grant = NULL, revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [accountId, t]);
         await client.query('DELETE FROM account_webauthn_challenges WHERE account_id = $1', [accountId]);
         await client.query('DELETE FROM account_webauthn_credentials WHERE account_id = $1', [accountId]);
         await client.query('UPDATE account_otp_challenges SET consumed_at = $2 WHERE account_id = $1 AND consumed_at IS NULL', [accountId, t]);
@@ -1432,7 +1434,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
           [accountId, record.vaultVersion, record.keyVersion, JSON.stringify(record), at, expectedVersion]);
         if (!v.rows[0]) throw new Error('vault_update_lost');
         const s = await client.query(
-          'UPDATE account_sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL AND ($3::text IS NULL OR token_hash <> $3::text)',
+          'UPDATE account_sessions SET step_up_grant = NULL, revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL AND ($3::text IS NULL OR token_hash <> $3::text)',
           [accountId, at, keepSessionTokenHash]);
         await client.query('COMMIT');
         return { account: accountFromRow(a.rows[0]), vault: vaultFromRow(v.rows[0]), revokedSessions: s.rowCount };

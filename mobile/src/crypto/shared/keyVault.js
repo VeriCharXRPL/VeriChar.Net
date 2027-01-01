@@ -883,7 +883,7 @@
    */
   async function fetchProtectedVault(initial, post, { rpId, accountId, decrypt = true, grant = { action: 'vault_open' } } = {}) {
     if (!initial || initial.status !== 403 || !initial.body || initial.body.error !== 'step_up_required' || !initial.body.vaultUnlock) return initial;
-    const o = await post('/v1/account/security/webauthn/step-up/options', {});
+    const o = await post('/v1/account/security/webauthn/step-up/options', grant ? { grant } : {});
     if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return o.ok ? { ok: false, status: 503, body: { error: 'webauthn_unavailable' } } : o;
     if (!passkeySupported()) throw new Error('passkey_not_supported');
     const server = o.body.publicKey;
@@ -915,7 +915,7 @@
 
   /** Server-only passkey confirmation for retrying an action after its previous check expired. */
   async function confirmWithPasskey(post, grant) {
-    const o = await post('/v1/account/security/webauthn/step-up/options', {});
+    const o = await post('/v1/account/security/webauthn/step-up/options', grant ? { grant } : {});
     if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return o;
     const pk = o.body.publicKey;
     const got = await globalThis.navigator.credentials.get({ publicKey: {

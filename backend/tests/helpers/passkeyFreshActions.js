@@ -159,7 +159,7 @@ function registerFreshActionTests(env) {
       if (extra) {
         const session = () => accounts.getSession(createHash('sha256').update(token).digest('hex'));
         const issue = async (grant) => {
-          const o = ok(await account('POST', '/v1/account/security/webauthn/step-up/options', {}));
+          const o = ok(await account('POST', '/v1/account/security/webauthn/step-up/options', { grant }));
           return ok(await account('POST', '/v1/account/security/webauthn/step-up/verify', {
             challengeId: o.challengeId, credential: key.assert({ challenge: o.publicKey.challenge }), includeVault: true, grant,
           }));
@@ -229,7 +229,11 @@ function registerFreshActionTests(env) {
         }
         const B = other;
         const dg = (item) => ({ action: 'delivery_confirm', resourceId: item.proof.id });
-        await extra({ enforcement: (actions) => require('./accountSecurityEnforcement').checkEnforcement(serverOptions, actions), walletHeaders, issue, assertVault: async () => { const o = ok(await account('POST', '/v1/account/security/webauthn/step-up/options', {})); return ok(await account('POST', '/v1/account/security/webauthn/step-up/verify', { challengeId: o.challengeId, credential: key.assert({ challenge: o.publicKey.challenge }), grant: { action: 'vault_open' } })); }, denied, start, prepareFinish, confirm, submit, attachKit, handoff, A, B, dg, session, account, accountId, kits });
+        await extra({ enforcement: (actions) => require('./accountSecurityEnforcement').checkEnforcement(serverOptions, actions), walletHeaders, issue, assertVault: async () => { const o = ok(await account('POST', '/v1/account/security/webauthn/step-up/options', { grant: { action: 'vault_open' } })); return ok(await account('POST', '/v1/account/security/webauthn/step-up/verify', { challengeId: o.challengeId, credential: key.assert({ challenge: o.publicKey.challenge }), grant: { action: 'vault_open' } })); }, denied, start, prepareFinish, confirm, submit, attachKit, handoff, A, B, dg, session, account, accountId, kits,
+          authVerifier, en, accounts,
+          verifyChallenge: (o, grant) => account('POST', '/v1/account/security/webauthn/step-up/verify', {
+            challengeId: o.challengeId, credential: key.assert({ challenge: o.publicKey.challenge }), ...(grant ? { grant } : {}),
+          }) });
         return;
       }
 
@@ -262,7 +266,9 @@ function registerFreshActionTests(env) {
       assert.equal((await act()).status, 403);
 
       if (client !== 'web') {
-        const o = ok(await account('POST', '/v1/account/security/webauthn/step-up/options', {}));
+        const o = ok(await account('POST', '/v1/account/security/webauthn/step-up/options', {
+          grant: charityAction ? { action: 'delivery_confirm', resourceId: proof.id } : { action: 'proof_submit', resourceId: gift.escrow.id },
+        }));
         events.push('fingerprint');
         const v = ok(await account('POST', '/v1/account/security/webauthn/step-up/verify', {
           challengeId: o.challengeId, credential: key.assert({ challenge: o.publicKey.challenge }), includeVault: true,
@@ -531,6 +537,77 @@ function registerFreshActionTests(env) {
     const accepted = await t.submit(t.A);
     assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
     t.denied(await t.submit(t.B));
+  });
+
+  const ok = (r) => { assert.ok(r.ok, JSON.stringify(r.body)); return r.body; };
+  grantTest('grant minting: passcode and 2-step checks cannot rebind a passkey grant', 'proof', async (t) => {
+    const vault = { action: 'vault_open', resourceId: t.accountId.toLowerCase() };
+    await t.assertVault();
+    const wanted = { action: 'proof_submit', resourceId: t.B.escrow.id };
+    ok(await t.account('POST', '/v1/account/passcode/verify', { authVerifier: t.authVerifier, grant: wanted }));
+    t.denied(await t.submit(t.B));
+    assert.deepEqual((await t.session()).stepUpGrant, vault);
+
+    ok(await t.account('POST', '/v1/account/2fa/verify', {
+      method: 'totp', code: sec.totpCode(t.en.secret, env.now() + 30000), grant: wanted,
+    }));
+    t.denied(await t.submit(t.B));
+    assert.deepEqual((await t.session()).stepUpGrant, vault);
+  });
+
+  grantTest('grant minting: verification must use the grant saved with its challenge', 'proof', async (t) => {
+    const a = { action: 'proof_submit', resourceId: t.A.escrow.id };
+    const b = { action: 'proof_submit', resourceId: t.B.escrow.id };
+    const options = async (grant) => ok(await t.account('POST', '/v1/account/security/webauthn/step-up/options', grant ? { grant } : {}));
+
+    // An unbound challenge cannot mint a grant at verification time.
+    const unbound = await options(null);
+    const added = await t.verifyChallenge(unbound, a);
+    assert.equal(added.status, 400, JSON.stringify(added.body));
+    t.denied(await t.submit(t.A));
+
+    const mismatch = await options(a);
+    assert.equal((await t.verifyChallenge(mismatch, b)).status, 400);
+    assert.equal((await t.verifyChallenge(mismatch, a)).status, 400, 'the challenge was consumed');
+    const removed = await options(a);
+    assert.equal((await t.verifyChallenge(removed, null)).status, 400);
+    t.denied(await t.submit(t.A));
+    t.denied(await t.submit(t.B));
+
+    const matching = await options(a);
+    ok(await t.verifyChallenge(matching, a));
+    assert.equal((await t.submit(t.A)).status, 201);
+  });
+
+  grantTest('grant minting: a resource owned by another account is refused', 'delivery', async (t) => {
+    // The charity owns the confirmations; it does not own vendor proof submission for those escrows.
+    const foreignProof = { action: 'proof_submit', resourceId: t.A.escrow.id };
+    const missing = { action: 'delivery_confirm', resourceId: '00000000-0000-4000-8000-000000000001' };
+    for (const grant of [foreignProof, missing, { ...missing, action: 'release_handoff' }]) {
+      const r = await t.account('POST', '/v1/account/security/webauthn/step-up/options', { grant });
+      assert.equal(r.status, 403, JSON.stringify(r.body));
+      assert.equal(r.body.error, 'account_mismatch');
+    }
+    await t.issue(t.dg(t.A));
+    assert.deepEqual((await t.session()).stepUpGrant, t.dg(t.A));
+  });
+
+  grantTest('grant cleanup: logout clears the stored grant', 'delivery', async (t) => {
+    await t.issue(t.dg(t.A));
+    const before = await t.session();
+    assert.ok(before.stepUpGrant);
+    ok(await t.account('POST', '/v1/account/session/logout', {}));
+    const after = await t.accounts.getSession(before.tokenHash);
+    assert.equal(after.stepUpGrant || null, null);
+  });
+
+  grantTest('grant cleanup: account deletion clears the stored grant', 'vault', async (t) => {
+    await t.assertVault();
+    const before = await t.session();
+    assert.ok(before.stepUpGrant);
+    ok(await t.account('POST', '/v1/account/delete', { confirm: 'DELETE', authVerifier: t.authVerifier }));
+    const after = await t.accounts.getSession(before.tokenHash);
+    assert.equal(!after || !after.stepUpGrant, true);
   });
 
   it('passkey sign-in then delivery confirmation requires a fresh fingerprint before Xaman', () => scenario('delivery'));

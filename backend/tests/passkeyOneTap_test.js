@@ -120,7 +120,7 @@ describe('pages: one-tap step-up wiring (account, vendor, charity)', () => {
     it(page + ': the passkey path asks the server for a challenge, taps once, and sends only the assertion', () => {
       const html = read(page);
       const f = fnSource(html, 'passkeyOneTap');
-      assert.match(f, /acctPost\('\/v1\/account\/security\/webauthn\/step-up\/options', \{\}\)/);
+      assert.match(f, /acctPost\('\/v1\/account\/security\/webauthn\/step-up\/options', grant \? \{ grant \} : \{\}\)/);
       assert.match(f, /Vault\.passkeyStepUp\(/);
       assert.match(f, /acctPost\('\/v1\/account\/security\/webauthn\/step-up\/verify', \{ challengeId: o\.body\.challengeId, credential: r\.assertion, \.\.\.\(grant \? \{ grant \} : \{\}\) \}\)/);
       const sent = [...f.matchAll(/acctPost\(([^;]*)\);/g)].map((m) => m[1]);

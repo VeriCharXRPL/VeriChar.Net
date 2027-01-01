@@ -194,7 +194,7 @@ export async function signInWithPasskey(api: ApiClient): Promise<PasskeySignInRe
 
 export async function stepUpWithPasskey(api: ApiClient, grant?: import('../api/client.ts').StepUpGrant): Promise<{ ok: true } | { ok: false; message: string }> {
   if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
-  const options = await api.passkeyStepUpOptions();
+  const options = await (grant ? api.passkeyStepUpOptions(grant) : api.passkeyStepUpOptions());
   const pk = options.publicKey;
   if (pk.rpId !== PASSKEY_RP_ID) return { ok: false, message: 'Could not confirm with your passkey.' };
   const got = await get({
@@ -344,7 +344,7 @@ export async function passkeyStepUpAndUnlockVault(
   if (!passkeysSupported()) return { ok: false, reason: 'unsupported' };
   let options: Awaited<ReturnType<ApiClient['passkeyStepUpOptions']>>;
   try {
-    options = await api.passkeyStepUpOptions();
+    options = await (grant ? api.passkeyStepUpOptions(grant) : api.passkeyStepUpOptions());
   } catch {
     return { ok: false, reason: 'no_server_passkey' };
   }
@@ -404,7 +404,7 @@ export async function fetchProtectedVault(
   if (!isProtectedVault(refused)) throw refused;
   if (!passkeysSupported()) return { ok: false, reason: 'unsupported', message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
   const metadata = (refused as ApiError).body as { vaultUnlock: MobileVaultRecord };
-  const options = await api.passkeyStepUpOptions();
+  const options = await (grant ? api.passkeyStepUpOptions(grant) : api.passkeyStepUpOptions());
   const pk = options.publicKey;
   if (pk.rpId !== PASSKEY_RP_ID) return { ok: false, reason: 'failed', message: 'Could not confirm with your passkey.' };
   const allowed = new Set((pk.allowCredentials ?? []).map((c) => c.id));

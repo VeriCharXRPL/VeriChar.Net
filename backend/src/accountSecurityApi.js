@@ -178,6 +178,7 @@ function createAccountSecurityRoutes({
   // Verified charity / vendor applications: an email-first account gets the wallet already stored
   // on its verified application once its session is full (verifiedWalletResolver.js).
   applicationStore = null,
+  deliveryStore = null,
   resolveApplication = null,
   controlledAddresses = new Set(),
 }) {
@@ -528,6 +529,36 @@ function createAccountSecurityRoutes({
     if (!['delivery_confirm', 'proof_submit', 'release_handoff'].includes(g.action)
         || typeof g.resourceId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(g.resourceId)) return { ok: false };
     return { ok: true, grant: { action: g.action, resourceId: g.resourceId.toLowerCase() } };
+  }
+  async function grantOwnedByAccount(grant, ctx, response) {
+    if (!grant || grant.action === 'vault_open') return true;
+    if (!deliveryStore || typeof deliveryStore.getProof !== 'function' || typeof deliveryStore.getEscrow !== 'function') {
+      err(response, 'account_security_unavailable', 503);
+      return false;
+    }
+    const { role, address } = ctx.account;
+    let owner = null;
+    let expectedRole = null;
+    if (UUID_RE.test(grant.resourceId)) {
+      if (grant.action === 'proof_submit') {
+        const escrow = await deliveryStore.getEscrow(grant.resourceId);
+        owner = escrow && escrow.destination;
+        expectedRole = 'vendor';
+      } else {
+        const proof = await deliveryStore.getProof(grant.resourceId);
+        owner = proof && proof.receiverAddress;
+        expectedRole = 'charity';
+      }
+    }
+    if (!address || !owner || role !== expectedRole || owner !== address) {
+      err(response, 'account_mismatch', 403);
+      return false;
+    }
+    return true;
+  }
+  // Passcode and 2-step checks never mint or rebind a grant on a passkey sign-in session.
+  function fallbackGrant(ctx, bound) {
+    return ctx.session.passkeySignIn ? (ctx.session.stepUpGrant || null) : bound.grant;
   }
   function grantMatches(session, wanted) {
     const g = session.stepUpGrant;
@@ -1760,6 +1791,7 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['authVerifier', 'grant'])) return err(response, 'unknown_field');
     const bound = parseGrant(body, ctx); if (!bound.ok) return err(response, 'invalid_request');
+    if (!ctx.session.passkeySignIn && !(await grantOwnedByAccount(bound.grant, ctx, response))) return;
     const a = ctx.account;
     if (!a.passcodeVerifier) return err(response, 'passcode_not_set', 409);
     const nowMs = now();
@@ -1767,7 +1799,7 @@ function createAccountSecurityRoutes({
     const upgradedVerifier = sec.verifierNeedsPepperUpgrade(a.passcodeVerifier) ? await sec.hashVerifier(body.authVerifier) : null;
     // On a full session, re-checking the passcode is a step-up.
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
-    const patch = { passcodeOk: true, settingsPasscodeAt: nowMs, stepUpGrant: bound.grant, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) };
+    const patch = { passcodeOk: true, settingsPasscodeAt: nowMs, stepUpGrant: fallbackGrant(ctx, bound), ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) };
     let rotated;
     if (upgradedVerifier) {
       rotated = await beginCredentialChange(ctx, patch, nowMs, request, response);
@@ -1922,13 +1954,14 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, ['method', 'code', 'challengeId', 'grant'])) return err(response, 'unknown_field');
     const bound = parseGrant(body, ctx); if (!bound.ok) return err(response, 'invalid_request');
+    if (!ctx.session.passkeySignIn && !(await grantOwnedByAccount(bound.grant, ctx, response))) return;
     const unlockingByEmail = body.method === 'email' && ctx.account.failedPasscodeAttempts >= sec.PASSCODE_HARD_LOCK_FAILURES;
     if (!ctx.session.passcodeOk && !unlockingByEmail) return err(response, 'passcode_verification_required', 403);
     const a = ctx.account;
     if (!secondFactorEnabled(a)) return err(response, 'second_factor_not_enrolled', 409);
     if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
     const nowMs = now();
-    const sessionPatch = { stepUpGrant: bound.grant, secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs };
+    const sessionPatch = { stepUpGrant: fallbackGrant(ctx, bound), secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs };
     let rotated;
     if (body.method === 'totp') {
       if (!a.totpSecretEnc) return err(response, 'method_not_enrolled', 409);
@@ -2090,18 +2123,21 @@ function createAccountSecurityRoutes({
   const webauthnUserId = (accountId) => createHash('sha256').update('verichar/webauthn-user/v1:' + accountId).digest().subarray(0, 16).toString('base64url');
   const presentPasskey = (c) => ({ credentialId: c.credentialId, algorithm: c.algorithm === wa.ALG_ES256 ? 'ES256' : 'RS256', label: c.label || null,
     transports: c.transports || [], backedUp: Boolean(c.backedUp), createdAt: c.createdAt, lastUsedAt: c.lastUsedAt || null });
-  async function issueWebauthnChallenge(ctx, purpose) {
+  async function issueWebauthnChallenge(ctx, purpose, stepUpGrant = null) {
     const nowMs = now();
     await store.pruneWebauthnChallenges(nowMs);
     const challenge = randomBytes(32);
     const challengeId = randomUUID();
-    await store.createWebauthnChallenge({ id: challengeId, accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose, challengeHash: sha256(challenge), createdAt: nowMs, expiresAt: nowMs + WEBAUTHN_CHALLENGE_TTL_MS });
+    await store.createWebauthnChallenge({ id: challengeId, stepUpGrant, accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose, challengeHash: sha256(challenge), createdAt: nowMs, expiresAt: nowMs + WEBAUTHN_CHALLENGE_TTL_MS });
     return { challengeId, challenge: challenge.toString('base64url') };
   }
   /** Single use: the first verification attempt deletes the challenge, valid or not. Returns its hash (Buffer) or null. */
-  async function takeWebauthnChallenge(ctx, challengeId, purpose) {
+  async function consumeWebauthnStepChallenge(ctx, challengeId, purpose) {
     if (typeof challengeId !== 'string' || !UUID_RE.test(challengeId)) return null;
-    const c = await store.consumeWebauthnChallenge(challengeId.toLowerCase(), { accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose }, now());
+    return store.consumeWebauthnChallenge(challengeId.toLowerCase(), { accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose }, now());
+  }
+  async function takeWebauthnChallenge(ctx, challengeId, purpose) {
+    const c = await consumeWebauthnStepChallenge(ctx, challengeId, purpose);
     return c ? Buffer.from(c.challengeHash, 'hex') : null;
   }
   const stepUpNeeded = (response) => err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
@@ -2182,12 +2218,14 @@ function createAccountSecurityRoutes({
   async function handlePasskeyStepUpOptions(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, [])) return err(response, 'unknown_field');
+    if (!onlyFields(body, ['grant'])) return err(response, 'unknown_field');
+    const bound = parseGrant(body, ctx); if (!bound.ok) return err(response, 'invalid_request');
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-step-up:' + ctx.account.id, 20).allowed) return err(response, 'rate_limited', 429);
     const creds = await store.listWebauthnCredentials(ctx.account.id);
     if (!creds.length) return err(response, 'no_passkey_registered', 409, { note: 'Add a passkey in Account & Privacy Settings, or confirm with your passcode or a 2-step code.' });
-    const { challengeId, challenge } = await issueWebauthnChallenge(ctx, 'step_up');
+    if (!(await grantOwnedByAccount(bound.grant, ctx, response))) return;
+    const { challengeId, challenge } = await issueWebauthnChallenge(ctx, 'step_up', bound.grant);
     return sendJson(response, 200, { challengeId, publicKey: {
       challenge, rpId: cfg.rpId, timeout: WEBAUTHN_CHALLENGE_TTL_MS, userVerification: 'required',
       allowCredentials: creds.map((c) => ({ type: 'public-key', id: c.credentialId, transports: c.transports || [] })),
@@ -2200,9 +2238,17 @@ function createAccountSecurityRoutes({
     const bound = parseGrant(body, ctx); if (!bound.ok) return err(response, 'invalid_request');
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-step-up-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
-    const challengeHash = await takeWebauthnChallenge(ctx, body.challengeId, 'step_up');
+    const challenge = await consumeWebauthnStepChallenge(ctx, body.challengeId, 'step_up');
+    const challengeHash = challenge ? Buffer.from(challenge.challengeHash, 'hex') : null;
     if (!challengeHash) return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
     const failed = (reason) => err(response, 'passkey_verification_failed', 403, { reason });
+    const issued = challenge.stepUpGrant || null;
+    const requested = bound.grant;
+    if ((issued === null) !== (requested === null)
+        || (issued && (issued.action !== requested.action || issued.resourceId !== requested.resourceId))) {
+      return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
+    }
+    if (!(await grantOwnedByAccount(requested, ctx, response))) return;
     const credId = body.credential && typeof body.credential.id === 'string' && /^[A-Za-z0-9_-]{22,1364}$/.test(body.credential.id) ? body.credential.id : null;
     const stored = credId ? await store.getWebauthnCredential(credId) : null;
     // Another account's passkey, a revoked one, or an unknown id: the same answer.

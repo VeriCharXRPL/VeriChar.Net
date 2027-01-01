@@ -1023,7 +1023,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       return r.body.sessionToken || token;
     }
     async function tap(token, a, grant) {
-      const o = await asAccount(token, '/v1/account/security/webauthn/step-up/options', {});
+      const o = await asAccount(token, '/v1/account/security/webauthn/step-up/options', grant ? { grant } : {});
       const v = await asAccount(token, '/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: a.assert({ challenge: o.body.publicKey.challenge }), grant });
       assert.equal(v.status, 200, JSON.stringify(v.body));
       return v.body.sessionToken || token;
