@@ -40,6 +40,7 @@ export type Product = (typeof PRODUCTS)[number];
 export const VERIPRO_BUNDLE_ID = 'net.veripro.app';
 export const VERIPRO_SCHEME = 'veripro';
 export const VERIPRO_SLUG = 'veripro';
+export const VERIPRO_EAS_PROJECT_ID = '2a06d4f2-74ab-4ebe-91a2-271360f341f7';
 
 export function resolveProduct(env: Env): Product {
   const explicit = env.APP_PRODUCT;
@@ -144,7 +145,7 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
       'expo-font',
       ['expo-build-properties', { android: { usesCleartextTraffic: localDevUrl }, ios: { deploymentTarget: '16.4' } }],
     ],
-    extra: product === 'veripro' ? { network, apiBaseUrl, variant, product } : { network, apiBaseUrl, variant, eas: { projectId: VERICHAR_EAS_PROJECT_ID } },
+    extra: product === 'veripro' ? { network, apiBaseUrl, variant, product, eas: { projectId: VERIPRO_EAS_PROJECT_ID } } : { network, apiBaseUrl, variant, eas: { projectId: VERICHAR_EAS_PROJECT_ID } },
     experiments: { typedRoutes: false },
   };
 }
