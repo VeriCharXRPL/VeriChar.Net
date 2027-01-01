@@ -977,12 +977,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    <legend>What you need</legend>
    <div class="grid">
     <label class="f">Item<input name="item" maxlength="120" required placeholder="Winter coats, youth sizes"></label>
-    <div class="fg3">
+    <div class="fg">
      <label class="f">Quantity<input name="quantity" type="number" min="1" max="1000000" step="1" required value="1"></label>
-     <label class="f">Unit price<input name="unitPriceXrp" inputmode="decimal" required placeholder="12.5"></label>
-     <label class="f">Currency<select name="currency" id="currency"><option value="XRP">XRP</option><option value="RLUSD" disabled>RLUSD (unavailable)</option></select></label>
+     <label class="f">Total invoice amount (USD)<input name="amountUsd" inputmode="decimal" autocomplete="off" required placeholder="250.00"></label>
     </div>
-    <label class="f">Invoice total in US dollars (optional)<input name="amountUsd" inputmode="decimal" autocomplete="off" placeholder="250.00"></label>
+    <input type="hidden" name="currency" id="currency" value="XRP">
     <p class="note">The dollar total on the vendor's invoice. Your rows and donors see this amount, with the XRP total on hover. Donors lock the XRP total above; VeriChar never converts between the two or sets a rate.</p>
     <p class="note" id="rlusdNote">RLUSD is unavailable: escrowing a trust line token requires the issuer to enable Allow Trust Line Locking, and the RLUSD issuer has not.</p>
     <label class="f">Trade<select name="tradeCategory">
@@ -1066,6 +1065,8 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   const amtHtml = (usd, xrp) => {
     const label = usdLabel(usd);
     if (!label) return xrpFmt(xrp);
+    // A USD-only need has no stored XRP total; it is priced when a donor checks out, so show no XRP tip.
+    if (xrp == null || xrp === '' || !(Number(xrp) > 0)) return `<span class="usd">${esc(label)}</span>`;
     const tip = 'Settles as ' + xrpFmt(xrp);
     return `<span class="usd" role="button" tabindex="0" aria-expanded="false" data-xrp="${esc(tip)}">${esc(label)}<span class="sr">, ${esc(tip)}</span></span>`;
   };
@@ -1763,14 +1764,14 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   function renderOverview() {
     const open = needs.filter((n) => n.status === 'open');
     const drafts = needs.filter((n) => n.status === 'draft').length;
-    const totalDrops = open.reduce((s, n) => s + BigInt(n.totalDrops), 0n);
+    const totalDrops = open.reduce((s, n) => s + (n.totalDrops ? BigInt(n.totalDrops) : 0n), 0n);
     $('#kStatus').textContent = STATUS_LABEL[charity.status] || charity.status;
     $('#kOpen').textContent = String(open.length);
     $('#kOpenSub').textContent = `of 50 allowed · ${drafts} draft${drafts === 1 ? '' : 's'}`;
     const allUsd = open.length > 0 && open.every((n) => Number(n.amountUsd) > 0);
     if (allUsd) {
       const totalUsd = open.reduce((sumUsd, n) => sumUsd + Number(n.amountUsd), 0);
-      $('#kTotal').innerHTML = amtHtml(totalUsd, Number(totalDrops) / 1e6);
+      $('#kTotal').innerHTML = amtHtml(totalUsd, totalDrops == null ? null : Number(totalDrops) / 1e6);
     } else {
       $('#kTotal').textContent = xrpFmt(Number(totalDrops) / 1e6);
     }
@@ -2011,7 +2012,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     form.tradeCategory.disabled = deliveryLocked;
     form.postalCode.readOnly = deliveryLocked;
     if (need) {
-      form.item.value = need.item; form.quantity.value = need.quantity; form.unitPriceXrp.value = need.unitPriceXrp; form.amountUsd.value = need.amountUsd || '';
+      form.item.value = need.item; form.quantity.value = need.quantity; form.amountUsd.value = need.amountUsd || '';
       form.description.value = need.description;
       form.listingExpiresAt.value = dateInput(need.listingExpiresAt); form.cancelAfterDays.value = need.cancelAfterDays;
     } else {
@@ -2034,15 +2035,12 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     return BigInt(w) * 1000000n + BigInt((f + '000000').slice(0, 6));
   }
   function updateTerms() {
-    const qty = Number(form.quantity.value);
-    const unit = toDrops(form.unitPriceXrp.value.trim());
+    const usd = form.amountUsd.value.trim();
     const days = Number(form.cancelAfterDays.value);
-    const total = unit !== null && Number.isInteger(qty) && qty > 0 ? unit * BigInt(qty) : null;
     const cancelUnix = Date.now() + (Number.isInteger(days) ? days : 0) * DAY;
     const ripple = Math.floor(cancelUnix / 1000) - RIPPLE_EPOCH;
     $('#termsPreview').innerHTML = [
-      ['Total a donor locks', total !== null ? xrpFmt(Number(total) / 1e6) : '—'],
-      ['EscrowCreate Amount', total !== null ? `${total} drops` : '—'],
+      ['Total invoice amount (USD)', usdLabel(usd) || '—'],
       ['CancelAfter if a gift is signed now', Number.isInteger(days) && days > 0 ? `${fmtDate(new Date(cancelUnix).toISOString())} · Ripple time ${ripple}` : '—'],
     ].map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('');
   }
@@ -2053,14 +2051,31 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     ev.preventDefault();
     const intent = (ev.submitter && ev.submitter.dataset.intent) || (isEmailSession() ? 'draft' : 'publish');
     const dateValue = form.listingExpiresAt.value;
+    if (typeof form.querySelectorAll === 'function') form.querySelectorAll('.field-err').forEach((el) => el.remove());
+    const setFieldErr = (input, text) => {
+      if (!input || typeof document.createElement !== 'function' || typeof input.closest !== 'function') return showMsg($('#needFormMsg'), 'err', text);
+      const p = document.createElement('p');
+      p.className = 'msg err field-err';
+      p.textContent = text;
+      const lbl = input.closest('label');
+      if (lbl && typeof lbl.insertAdjacentElement === 'function') lbl.insertAdjacentElement('afterend', p);
+      else showMsg($('#needFormMsg'), 'err', text);
+      if (typeof input.scrollIntoView === 'function') input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (typeof input.focus === 'function') input.focus();
+      return undefined;
+    };
     const body = {
-      item: form.item.value, quantity: Number(form.quantity.value), unitPriceXrp: form.unitPriceXrp.value.trim(), amountUsd: form.amountUsd.value.trim(), currency: form.currency.value,
-      description: form.description.value,
+      item: form.item.value.trim(), quantity: Number(form.quantity.value), amountUsd: form.amountUsd.value.trim(), currency: 'XRP',
+      description: form.description.value.trim(),
       ...(form.tradeCategory && !form.tradeCategory.disabled ? { tradeCategory: form.tradeCategory.value } : {}),
       ...(form.postalCode && !form.postalCode.readOnly ? { postalCode: form.postalCode.value.trim() } : {}),
       listingExpiresAt: dateValue ? new Date(dateValue + 'T23:59:59').toISOString() : '', cancelAfterDays: Number(form.cancelAfterDays.value),
     };
-    if (body.amountUsd && !(/^\d{1,9}(\.\d{1,2})?$/.test(body.amountUsd) && Number(body.amountUsd) > 0)) return showMsg($('#needFormMsg'), 'err', ERRORS.invalid_amount_usd);
+    if (!body.item || body.item.length > 120) return setFieldErr(form.item, 'Enter an item name (up to 120 characters).');
+    if (!Number.isInteger(body.quantity) || body.quantity < 1 || body.quantity > 1000000) return setFieldErr(form.quantity, 'Enter a whole quantity from 1 to 1,000,000.');
+    if (!(/^\d{1,9}(\.\d{1,2})?$/.test(body.amountUsd) && Number(body.amountUsd) > 0)) return setFieldErr(form.amountUsd, ERRORS.invalid_amount_usd);
+    if (!body.description || body.description.length > 1000) return setFieldErr(form.description, 'Enter a description (up to 1,000 characters).');
+    if (!Number.isInteger(body.cancelAfterDays) || body.cancelAfterDays < 1 || body.cancelAfterDays > 365) return setFieldErr(form.cancelAfterDays, 'Enter a refund window from 1 to 365 days.');
     if (!editingId && intent === 'draft') body.draft = true;
     if (intent === 'publish' && !isEmailSession()) {
       const vs = await vaultState();

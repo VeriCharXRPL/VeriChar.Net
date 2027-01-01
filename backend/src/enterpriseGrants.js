@@ -27,6 +27,7 @@ const xrpl = require('xrpl');
 const gifts = require('./donorGifts');
 const { escrowBelongsToRequest } = require('./donorGiftOwnership');
 const { verifySignedTxPayload } = require('./xamanSignIn');
+const { createCheckoutQuoteService } = require('./checkoutQuote');
 const { startLedgerIndex, LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded, prepareNoLls, judgeNoLastLedger } = require('./escrowLedgerWait');
 const { checkReleaseKitShape, CONDITION_RE } = require('./releaseKit');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
@@ -39,7 +40,7 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const START_RE = new RegExp('^/v1/enterprise/needs/(' + UUID + ')/grants$', 'i');
 const FINISH_RE = new RegExp('^/v1/enterprise/grants/(' + UUID + ')/finish$', 'i');
 const TX_HASH_RE = /^[0-9A-Fa-f]{64}$/;
-const START_FIELDS = ['condition', 'sealedEnvelope', 'oracleShares', 'policy'];
+const START_FIELDS = ['condition', 'sealedEnvelope', 'oracleShares', 'policy', 'quote'];
 const STARTS_PER_MINUTE = 20;
 
 function createEnterpriseGrantRoutes({
@@ -56,7 +57,9 @@ function createEnterpriseGrantRoutes({
   now = Date.now,
   network = NETWORK,
   requirePostQuantum = REQUIRE_POST_QUANTUM,
+  checkoutQuote = null,
 }) {
+  const quotes = checkoutQuote || createCheckoutQuoteService({ now, allowUnconfigured: true });
   function signedPendingHold(rec) {
     return Boolean(rec && rec.method === 'xaman' && (rec.noLlsPending === true || Number.isInteger(rec.lastLedgerSequence)) && Number.isInteger(rec.cancelAfter));
   }
@@ -144,10 +147,32 @@ function createEnterpriseGrantRoutes({
     try { charityAddress = charityWallet(loaded.charity); } catch { charityAddress = null; }
     const walletProblem = charityWalletReason(keys, charityAddress);
     if (walletProblem) return sendJson(response, 409, { error: walletProblem });
+    let resolvedAmountDrops = null;
+    let quoteAudit = null;
+    const hasUsd = Number.isSafeInteger(loaded.need.amountUsdCents) && loaded.need.amountUsdCents > 0;
+    if (body.quote !== undefined && body.quote !== null) {
+      const donorBinding = account ? `wallet:${account}` : '';
+      const vq = quotes.verifyQuote(body.quote, {
+        needId,
+        need: loaded.need,
+        network,
+        amountUsdCents: loaded.need.amountUsdCents,
+        donorBinding,
+        nowMs,
+      });
+      if (!vq.ok) return sendJson(response, vq.status, { error: vq.code });
+      resolvedAmountDrops = vq.amountDrops;
+      quoteAudit = vq.audit;
+    } else if (!hasUsd && loaded.need.totalDrops != null) {
+      resolvedAmountDrops = String(loaded.need.totalDrops);
+    } else {
+      return sendJson(response, 400, { error: 'quote_required' });
+    }
+
     let kitError;
     try {
       kitError = await checkReleaseKitShape({ sealedEnvelope: body.sealedEnvelope, oracleShares: body.oracleShares }, {
-        condition, needId, destination: loaded.need.vendorAddress, destinationTag: loaded.need.destinationTag, amountDrops: String(loaded.need.totalDrops),
+        condition, needId, destination: loaded.need.vendorAddress, destinationTag: loaded.need.destinationTag, amountDrops: resolvedAmountDrops,
       }, keys, { requirePostQuantum });
     } catch {
       kitError = 'release_kit_wrong_gift';
@@ -213,7 +238,7 @@ function createEnterpriseGrantRoutes({
       oracleShares: body.oracleShares,
       destination: need.vendorAddress,
       destinationTag: need.destinationTag,
-      amountDrops: String(need.totalDrops),
+      amountDrops: resolvedAmountDrops,
       cancelAfter,
       method: 'xaman',
       donorAccount: account,
@@ -221,12 +246,13 @@ function createEnterpriseGrantRoutes({
       expiresAt: nowMs + gifts.RESERVATION_SECONDS * 1000,
       shippingTier: shipping.shippingTier,
       shippingCutoffSeconds: shipping.shippingCutoffSeconds,
+      ...(quoteAudit || {}),
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
     // Same builder as Donate, with the policy's CancelAfter and the company's linked wallet as Account,
     // so only that wallet can sign it.
     const tx = gifts.buildDonorEscrowCreate({
-      need: { ...need, cancelAfterDays }, condition: started.condition, account, nowMs, lastLedgerSequence: null,
+      need: { ...need, totalDrops: resolvedAmountDrops, cancelAfterDays }, condition: started.condition, account, nowMs, lastLedgerSequence: null,
     });
     if (tx.CancelAfter !== cancelAfter || tx.Account !== account || tx.Destination !== need.vendorAddress) {
       return sendJson(response, 500, { error: 'grant_tx_mismatch' });
@@ -408,10 +434,14 @@ function createEnterpriseGrantRoutes({
       if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: heldUntilOf(reqRecord), signedPendingHold: signedPendingHold(reqRecord), payloadResolved: true });
     }
     if (created.owner !== account) return sendJson(response, 409, { error: 'grant_wrong_owner' });
+    if (created.amount != null && reqRecord.amountDrops != null && String(created.amount) !== String(reqRecord.amountDrops)) {
+      return sendJson(response, 409, { error: 'escrow_amount_mismatch', createTxUrl: gifts.explorerTx(found.hash) });
+    }
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
       condition: reqRecord.condition,
+      amountDrops: reqRecord.amountDrops,
       giftRequest: reqRecord,
       shipping: reqRecord.shippingTier && Number.isInteger(reqRecord.shippingCutoffSeconds)
         ? { shippingTier: reqRecord.shippingTier, shippingCutoffSeconds: reqRecord.shippingCutoffSeconds }

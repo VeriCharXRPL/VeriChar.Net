@@ -72,6 +72,11 @@ function requestFromRow(r) {
     rolledOverFromEscrowId: r.rolled_over_from_escrow_id || null,
     supersededByEscrowId: r.superseded_by_escrow_id || null,
     supersededAt: iso(r.superseded_at),
+    quoteId: r.quote_id || null,
+    quoteRateUsdPerXrp: r.quote_rate_usd_per_xrp || null,
+    quoteSource: r.quote_source || null,
+    quotedAt: iso(r.quoted_at),
+    quoteExpiresAt: iso(r.quote_expires_at),
   };
 }
 
@@ -249,11 +254,17 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       }
       const used = [...requests.values()].some((r) => r.condition === record.condition) || (await linkedConditions()).includes(record.condition);
       if (used) return { conflict: 'condition_already_used' };
+      if (record.quoteId && [...requests.values()].some((r) => r.quoteId === record.quoteId)) return { conflict: 'quote_already_used' };
       const stored = {
         ...clone(record), conditionSource: 'donor_device', status: 'started', payloadUuid: null, createTxHash: null, escrowId: null,
         createdAt: iso(nowMs), expiresAt: iso(record.expiresAt), linkedAt: null, charityHalf: null, charityHalfStatement: null, charityHalfAt: null,
         rolledOverFromEscrowId: record.rolledOverFromEscrowId || null, supersededByEscrowId: null, supersededAt: null,
         xamanHold: record.method === 'xaman', startLedgerIndex: Number.isInteger(record.startLedgerIndex) ? record.startLedgerIndex : null, lastCheckedAt: null,
+        quoteId: record.quoteId || null,
+        quoteRateUsdPerXrp: record.quoteRateUsdPerXrp || null,
+        quoteSource: record.quoteSource || null,
+        quotedAt: record.quotedAt ? iso(record.quotedAt) : null,
+        quoteExpiresAt: record.quoteExpiresAt ? iso(record.quoteExpiresAt) : null,
       };
       const portal = memorySources.portalStore;
       if (portal && typeof portal.claimDestinationConflict === 'function') {
@@ -591,18 +602,23 @@ function createPgDonorStore({ pool } = {}) {
           const { rows } = await client.query(
             `INSERT INTO donor_gift_requests (id, need_id, condition, condition_source, sealed_envelope, oracle_shares,
                destination, destination_tag, amount_drops, cancel_after, method, donor_account, status, created_at, expires_at,
-               last_ledger_sequence, shipping_tier, shipping_cutoff_seconds, rolled_over_from_escrow_id, xaman_hold, start_ledger_index)
-             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14, $15, $16, $17, $18, $19)
+               last_ledger_sequence, shipping_tier, shipping_cutoff_seconds, rolled_over_from_escrow_id, xaman_hold, start_ledger_index,
+               quote_id, quote_rate_usd_per_xrp, quote_source, quoted_at, quote_expires_at)
+             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
              RETURNING *`,
             [record.id, record.needId, record.condition, JSON.stringify(record.sealedEnvelope), JSON.stringify(record.oracleShares),
               record.destination, record.destinationTag, record.amountDrops, record.cancelAfter,
-              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null, record.shippingTier ?? null, record.shippingCutoffSeconds ?? null, record.rolledOverFromEscrowId || null, record.method === 'xaman', Number.isInteger(record.startLedgerIndex) ? record.startLedgerIndex : null]
+              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null, record.shippingTier ?? null, record.shippingCutoffSeconds ?? null, record.rolledOverFromEscrowId || null, record.method === 'xaman', Number.isInteger(record.startLedgerIndex) ? record.startLedgerIndex : null,
+              record.quoteId || null, record.quoteRateUsdPerXrp || null, record.quoteSource || null, record.quotedAt ? iso(record.quotedAt) : null, record.quoteExpiresAt ? iso(record.quoteExpiresAt) : null]
           );
           return requestFromRow(rows[0]);
         });
       } catch (error) {
         // UNIQUE (condition), or the condition-once trigger (migration 009).
-        if (error && error.code === '23505') return { conflict: 'condition_already_used' };
+        if (error && error.code === '23505') {
+          if (error.constraint === 'donor_gift_requests_quote_id_uidx') return { conflict: 'quote_already_used' };
+          return { conflict: 'condition_already_used' };
+        }
         throw error;
       }
     },

@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const xrpl = require('xrpl');
 const { createApiServer } = require('../src/api');
+const { createCheckoutQuoteService } = require('../src/checkoutQuote');
 const kitLib = require('../src/releaseKit');
 const partyKeys = require('../src/partyKeys');
 const sec = require('../src/accountSecurity');
@@ -104,13 +105,18 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     }
     return r.body.need;
   }
-  const kitFor = async (need) => kitLib.createReleaseKit({
-    need: { id: need.id, vendorAddress: vendor.classicAddress, destinationTag: need.destinationTag, totalDrops: need.totalDrops },
+  const kitFor = async (need, dropsOverride = null) => kitLib.createReleaseKit({
+    need: { id: need.id, vendorAddress: vendor.classicAddress, destinationTag: need.destinationTag, totalDrops: dropsOverride || need.totalDrops },
     keys: { vendor: { publicKeyJwk: vendorKey.publicKeyJwk, mlKemPublicKey: vendorKey.mlKemPublicKey }, charity: { publicKeyJwk: charityKey.publicKeyJwk, mlKemPublicKey: charityKey.mlKemPublicKey } },
   });
   async function startGrant(token, need, policy = POLICY) {
-    const kit = await kitFor(need);
-    const r = await call('POST', '/v1/enterprise/needs/' + need.id + '/grants', { token, body: { condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, policy } });
+    let quote = null;
+    if (need.amountUsd) {
+      const qr = await call('POST', '/v1/donor/needs/' + need.id + '/quote', { token, body: {} });
+      if (qr.status === 200 && qr.body && qr.body.quote) quote = qr.body.quote;
+    }
+    const kit = await kitFor(need, quote ? quote.amountDrops : null);
+    const r = await call('POST', '/v1/enterprise/needs/' + need.id + '/grants', { token, body: { condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, policy, ...(quote ? { quote } : {}) } });
     return { ...r, kit };
   }
   function landOnLedger(tx, owner) {
@@ -138,6 +144,7 @@ describe('Enterprise wallet link and grants with Xaman', () => {
       verifyEmailChallenge: async (t) => t === 'human', portalUrl: 'https://verichar.net/charity', now: () => clock,
       codeHash: 'c'.repeat(40), vendorTrust: { trustedReceivers: new Set() }, deliveryStore, deliveryLedger: ledger,
       donorStore, accountSecurityStore: accountStore, screeningGate,
+      checkoutQuote: createCheckoutQuoteService({ signingSecret: DATA_KEY.toString('hex'), now: () => clock, rateProvider: async () => ({ rateUsdPerXrp: '10', source: 'test_feed' }) }),
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     base = 'http://127.0.0.1:' + server.address().port;
