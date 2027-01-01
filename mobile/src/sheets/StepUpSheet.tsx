@@ -9,7 +9,7 @@ import { useContext, useState } from 'react';
 import { usePrivateScreen } from '../platform/privacyScreen.ts';
 import { AppLockedContext } from '../screens/LockScreen.tsx';
 import { Modal, StyleSheet, View } from 'react-native';
-import { ApiError, type ApiClient } from '../api/client.ts';
+import { ApiError, type ApiClient, type StepUpGrant } from '../api/client.ts';
 import { appendPasskeyDiagnostic, fetchProtectedVault, isProtectedVault, promptDiagnostic, passkeysSupported, passkeyStepUpAndUnlockVault, stepUpWithPasskey, unlockVaultWithAccountPasskey, vaultPasskeySlots } from '../auth/passkeys.ts';
 import { Body, Button, Check, Field, Note, Row, Title } from '../ui/kit.tsx';
 import { theme } from '../ui/theme.ts';
@@ -20,7 +20,7 @@ import type { createHardwareSlot } from '../crypto/hardwareSlot.ts';
 import { sessions } from '../state/sessions.ts';
 
 type Method = 'totp' | 'email' | 'sms' | 'recovery';
-export interface StepUpProps { visible: boolean; api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; onDone: () => void; onCancel: () => void }
+export interface StepUpProps { grant?: StepUpGrant; visible: boolean; api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; onDone: () => void; onCancel: () => void }
 
 function StepUpPrivacy() {
   usePrivateScreen('step-up-sheet');
@@ -39,7 +39,7 @@ export function StepUpSheet(p: StepUpProps) {
   const reset = () => { setRecoveryKey(''); setPasscode(''); setCode(''); setChallengeId(undefined); setMsg(null); setMode('passcode'); };
   /** The encrypted vault, or null only when the account has none. Any other failure stops the confirmation. */
   const fetchVaultOrNone = async () => {
-    try { return await p.api.getVault(); } catch (e) {
+    try { return await (p.grant ? p.api.getVault(p.grant) : p.api.getVault()); } catch (e) {
       if (e instanceof ApiError && e.status === 404 && e.code === 'vault_not_found') return null;
       throw e;
     }
@@ -72,7 +72,7 @@ export function StepUpSheet(p: StepUpProps) {
           if (!isProtectedVault(e)) throw e;
           v = await p.api.getVaultMetadata();
           if (Vault.hasPasscodeSlot(v.vault)) {
-            const result = await fetchProtectedVault(p.api, e, p.accountId, false);
+            const result = await fetchProtectedVault(p.api, e, p.accountId, false, p.grant ?? null);
             if (!result.ok) { setMsg(appendPasskeyDiagnostic(result.message, result)); return; }
             v = result.value;
           }
@@ -84,7 +84,7 @@ export function StepUpSheet(p: StepUpProps) {
         const legacy = Boolean(v && Vault.hasPasscodeSlot(v.vault));
         verifier = v && !isVaultOpen() && legacy ? await openVaultWithPasscode(v.vault, passcode, { accountId, sessionExpiresAt: acct.expiresAt }) : await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
       } else verifier = await deriveAuthVerifier(passcode, (await p.api.getKdf()).kdf);
-      await p.api.verifyPasscode(verifier);
+      await (p.grant ? p.api.verifyPasscode(verifier, p.grant) : p.api.verifyPasscode(verifier));
       await finishOrGuide(true);
     } catch (e) { setMsg(say(e)); } finally { setPasscode(''); setBusy(false); }
   }
@@ -99,7 +99,7 @@ export function StepUpSheet(p: StepUpProps) {
       try { v = await fetchVaultOrNone(); } catch (e) {
         if (!isProtectedVault(e)) throw e;
         if (isVaultOpen()) {
-          const stepped = await stepUpWithPasskey(p.api);
+          const stepped = await stepUpWithPasskey(p.api, p.grant);
           if (!stepped.ok) { setMsg(stepped.message); return; }
           await finishOrGuide(false);
           return;
@@ -109,7 +109,7 @@ export function StepUpSheet(p: StepUpProps) {
           setMsg('No passkey opens this vault yet. Use your Vault Recovery Kit, then add a passkey in Account & Security.');
           return;
         }
-        const result = await fetchProtectedVault(p.api, e, p.accountId, true);
+        const result = await fetchProtectedVault(p.api, e, p.accountId, true, p.grant ?? null);
         if (!result.ok && result.reason === 'cancelled') {
           setMsg(appendPasskeyDiagnostic('The passkey prompt was cancelled. Try again, or use your Vault Recovery Kit.', result));
           return;
@@ -125,13 +125,13 @@ export function StepUpSheet(p: StepUpProps) {
       }
       // No vault (e.g. donor) or vault is already open on this phone: run server passkey step-up directly.
       if (!v || isVaultOpen()) {
-        const stepped = await stepUpWithPasskey(p.api);
+        const stepped = await stepUpWithPasskey(p.api, p.grant);
         if (!stepped.ok) { setMsg(stepped.message); return; }
         await finishOrGuide(false);
         return;
       }
       // One-tap: server passkey step-up + vault PRF unlock in the same Face ID / fingerprint prompt.
-      const oneTap = await passkeyStepUpAndUnlockVault(p.api, v.vault, p.accountId);
+      const oneTap = await passkeyStepUpAndUnlockVault(p.api, v.vault, p.accountId, p.grant);
       if (oneTap.ok) {
         try { setOpen(oneTap.payload, v.vault.publicKeys.keyId, acct.expiresAt, oneTap.dek); } finally { wipe(oneTap.dek); }
         if (oneTap.steppedUp || (await fresh())) { reset(); p.onDone(); return; }
@@ -164,7 +164,7 @@ export function StepUpSheet(p: StepUpProps) {
       let v: Awaited<ReturnType<typeof fetchVaultOrNone>>;
       try { v = await fetchVaultOrNone(); } catch (e) {
         if (!isProtectedVault(e)) throw e;
-        const result = await fetchProtectedVault(p.api, e, p.accountId, false);
+        const result = await fetchProtectedVault(p.api, e, p.accountId, false, p.grant ?? null);
         if (!result.ok) { setMsg(appendPasskeyDiagnostic(result.message, result)); return; }
         v = result.value;
       }
@@ -186,7 +186,7 @@ export function StepUpSheet(p: StepUpProps) {
     if (mode === 'passcode') return;
     setBusy(true);
     try {
-      await p.api.verifySecondFactor(mode, code.trim(), challengeId);
+      await (p.grant ? p.api.verifySecondFactor(mode, code.trim(), challengeId, p.grant) : p.api.verifySecondFactor(mode, code.trim(), challengeId));
       await finishOrGuide(false);
     } catch (e) { setMsg(say(e)); } finally { setCode(''); setBusy(false); }
   }

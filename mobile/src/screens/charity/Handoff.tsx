@@ -31,7 +31,8 @@ export function Handoff({ api, item, onDone }: { api: ApiClient; item: QueueItem
       const kit = await api.getReleaseKit(condition);
       if (kit.release.state === 'ready' || kit.release.state === 'released') { setDone(['confirmed', 'unlocked', 'sealed', 'handed']); return; }
       if (kit.release.state !== 'waiting_for_charity_half') { setMsg({ kind: 'warn', text: 'Not ready yet. Try again in a moment.' }); return; }
-      if (!isVaultOpen() && !(await signer.confirmItsYou())) { setMsg({ kind: 'warn', text: 'Unlock to hand your part to the vendor.' }); return; }
+      const grant = { action: 'release_handoff' as const, ...(item.gift.proof ? { resourceId: item.gift.proof.id } : {}) };
+      if (!isVaultOpen() && !(await signer.confirmItsYou(item.gift.proof ? grant : undefined))) { setMsg({ kind: 'warn', text: 'Unlock to hand your part to the vendor.' }); return; }
       if (!isVaultOpen()) { setMsg({ kind: 'warn', text: 'Your vault is still locked. Open it with your fingerprint or passkey, or your Vault Recovery Kit.' }); return; }
       setDone(['confirmed', 'unlocked']);
       const keys = await api.getReleaseKeys(kit.gift.needId);
@@ -43,7 +44,7 @@ export function Handoff({ api, item, onDone }: { api: ApiClient; item: QueueItem
       for (;;) {
         try { await api.postCharityHalf(condition, half); break; } catch (e) {
           if (e instanceof ApiError && e.code === 'charity_half_already_set') break;
-          if (e instanceof ApiError && e.isStepUpRequired && attempt++ === 0 && (await signer.confirmItsYou())) continue; // third 5-minute check (D-3)
+          if (e instanceof ApiError && e.isStepUpRequired && attempt++ === 0 && (await signer.confirmItsYou(item.gift.proof ? grant : (e.body as { grant?: import('../../api/client.ts').StepUpGrant } | null)?.grant))) continue; // third 5-minute check (D-3)
           throw e;
         }
       }

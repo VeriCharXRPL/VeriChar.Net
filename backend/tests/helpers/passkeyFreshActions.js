@@ -29,7 +29,24 @@ function block(src, marker) {
 }
 
 function registerFreshActionTests(env) {
-  async function scenario(action, client = 'web') {
+  async function scenario(action, client = 'web', extra = null) {
+    if (!extra) return runScenario(env, action, client, null);
+    // Withdraw these fixtures afterward so they do not use up the charity's open-need limit.
+    const created = [];
+    const scoped = Object.create(env);
+    scoped.fundedGift = async (...args) => {
+      const g = await env.fundedGift(...args);
+      created.push(g);
+      return g;
+    };
+    try {
+      return await runScenario(scoped, action, client, extra);
+    } finally {
+      for (const g of created) await env.withdrawNeed(g.need.id);
+    }
+  }
+
+  async function runScenario(env, action, client, extra) {
     const { charity, vendor, xaman, backend, ledger } = env;
     const charityAction = action === 'delivery';
     const wallet = charityAction ? charity : vendor;
@@ -37,15 +54,18 @@ function registerFreshActionTests(env) {
     const gift = await env.fundedGift(env.sequence());
     const proof = charityAction ? await env.provenProof(gift.escrow.id) : null;
     const accounts = createMemoryAccountSecurityStore();
-    const server = createApiServer({
+    const testDonor = { kits: new Map(), current: extra ? require('../../src/donorStore').createMemoryDonorStore() : null };
+    const serverOptions = {
       tokenRecords: [], corsOrigins: ['https://verichar.net'], applicationStore: backend.applicationStore, applicationDataKey: env.DATA_KEY,
       verifyApplication: async () => true, walletProofNonces: backend.walletProofNonces, charityPortalStore: backend.charityPortalStore,
       rateLimiter: null, railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: '[]' }, resolveCharity: (id) => backend.applicationStore.getForReview(id),
       xamanClient: xaman, emailSender: { name: 'test', send: async () => {} }, verifyEmailChallenge: async () => true,
       portalUrl: 'https://verichar.net/charity', now: env.now, codeHash: env.codeHash, vendorTrust: { trustedReceivers: new Set() },
+      ...(extra ? { donorStore: testDonor.current } : {}),
       deliveryStore: backend.deliveryStore, deliveryLedger: ledger, accountSecurityStore: accounts, accountSecurityEnforced: true, screeningGate: null,
       webauthnConfig: { rpId: 'verichar.net', origins: ['https://verichar.net'] },
-    });
+    };
+    const server = createApiServer(serverOptions);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const base = 'http://127.0.0.1:' + server.address().port;
     const key = createSoftAuthenticator();
@@ -136,6 +156,83 @@ function registerFreshActionTests(env) {
           { evidence: env.evidenceFor(gift.escrow.id), deliveredAt: new Date(env.now() - 3600000).toISOString(), location: locationBody(env.now()), ...loginClient });
       };
 
+      if (extra) {
+        const session = () => accounts.getSession(createHash('sha256').update(token).digest('hex'));
+        const issue = async (grant) => {
+          const o = ok(await account('POST', '/v1/account/security/webauthn/step-up/options', {}));
+          return ok(await account('POST', '/v1/account/security/webauthn/step-up/verify', {
+            challengeId: o.challengeId, credential: key.assert({ challenge: o.publicKey.challenge }), includeVault: true, grant,
+          }));
+        };
+        const denied = (r) => {
+          assert.equal(r.status, 403, JSON.stringify(r.body));
+          assert.equal(r.body.error, 'step_up_required');
+        };
+        const walletHeaders = () => ({ authorization: 'Bearer ' + env.walletToken() });
+        const start = (item) => request('POST', '/v1/charity/deliveries/' + item.proof.id + '/decision',
+          { decision: 'confirm', location: locationBody(env.now()) }, walletHeaders());
+        const prepareFinish = (signing) => {
+          xaman.sign(xaman.last().uuid, wallet);
+          return () => request('POST', '/v1/charity/deliveries/signatures/' + signing.requestId + '/finish',
+            { requestSecret: signing.requestSecret }, walletHeaders());
+        };
+        const confirm = async (item) => {
+          const signing = await start(item);
+          assert.equal(signing.status, 201, JSON.stringify(signing.body));
+          const done = await prepareFinish(signing.body)();
+          assert.equal(done.status, 200, JSON.stringify(done.body));
+          return done;
+        };
+        const submit = (item) => request('POST', '/v1/deliveries/escrows/' + item.escrow.id + '/proofs',
+          { evidence: env.evidenceFor(item.escrow.id), deliveredAt: new Date(env.now() - 3600000).toISOString(), location: locationBody(env.now()) });
+        const kitLib = require('../../src/releaseKit');
+                const ck = await kitLib.generatePartyKeyPair();
+        const vk = await kitLib.generatePartyKeyPair();
+        const pub = (k) => ({ publicKeyJwk: k.publicKeyJwk });
+        const kits = testDonor.kits;
+        Object.assign(testDonor.current, {
+          getReleaseKit: async (condition) => kits.get(condition) || null,
+          getReleaseKeys: async (needId) => [...kits.values()].some((k) => k.needId === needId) ? {
+            charity: { ...pub(ck), signerAddress: charity.classicAddress },
+            vendor: { ...pub(vk), signerAddress: vendor.classicAddress },
+          } : null,
+          setCharityHalf: async (condition, { half }) => {
+            const kit = kits.get(condition);
+            if (kit.charityHalf) return { existing: true };
+            kit.charityHalf = half;
+            return { existing: false };
+          },
+        });
+        const attachKit = async (item) => {
+          const kit = await kitLib.createReleaseKit({
+            need: { id: item.need.id, vendorAddress: vendor.classicAddress, destinationTag: item.need.destinationTag, totalDrops: item.need.totalDrops || '42000000' },
+            keys: { vendor: pub(vk), charity: pub(ck) },
+          });
+          const half = await kitLib.relockCharityHalf({ kit, charityPrivateKeyJwk: ck.privateKeyJwk, vendorKey: pub(vk) });
+          const condition = item.escrow.condition;
+          kits.set(condition, { condition, status: 'linked', escrowId: item.escrow.id, needId: item.need.id, destination: vendor.classicAddress, charityHalf: null });
+          item.half = { ...half, condition };
+        };
+        const handoff = (item) => request('POST', '/v1/custody/release-kits/' + item.escrow.condition + '/charity-half',
+          { half: item.half }, walletHeaders());
+        const A = { ...gift, proof };
+        const other = {};
+        if (charityAction) {
+          const k = await kitLib.createReleaseKit({
+            need: { id: gift.need.id, vendorAddress: vendor.classicAddress, destinationTag: gift.need.destinationTag, totalDrops: '42000000' },
+            keys: { vendor: pub(vk), charity: pub(ck) },
+          });
+          Object.assign(other, await env.fundedGift(env.sequence(), k.condition));
+          other.proof = await env.provenProof(other.escrow.id);
+        } else {
+          Object.assign(other, await env.fundedGift(env.sequence()));
+        }
+        const B = other;
+        const dg = (item) => ({ action: 'delivery_confirm', resourceId: item.proof.id });
+        await extra({ enforcement: (actions) => require('./accountSecurityEnforcement').checkEnforcement(serverOptions, actions), walletHeaders, issue, assertVault: async () => { const o = ok(await account('POST', '/v1/account/security/webauthn/step-up/options', {})); return ok(await account('POST', '/v1/account/security/webauthn/step-up/verify', { challengeId: o.challengeId, credential: key.assert({ challenge: o.publicKey.challenge }), grant: { action: 'vault_open' } })); }, denied, start, prepareFinish, confirm, submit, attachKit, handoff, A, B, dg, session, account, accountId, kits });
+        return;
+      }
+
       // Immediately after signing in, the server itself refuses the action.
       const beforeXaman = xaman.created.length;
       const refused = await act();
@@ -169,6 +266,7 @@ function registerFreshActionTests(env) {
         events.push('fingerprint');
         const v = ok(await account('POST', '/v1/account/security/webauthn/step-up/verify', {
           challengeId: o.challengeId, credential: key.assert({ challenge: o.publicKey.challenge }), includeVault: true,
+          grant: charityAction ? { action: 'delivery_confirm', resourceId: proof.id } : { action: 'proof_submit', resourceId: gift.escrow.id },
         }));
         assert.deepEqual(v.vault, record);
         events.length = 0;
@@ -350,6 +448,90 @@ function registerFreshActionTests(env) {
       await new Promise((resolve) => server.close(resolve));
     }
   }
+
+  const grantTest = (name, action, run) => it(name, () => scenario(action, 'web', run));
+
+  grantTest('bound grant: a vault grant is rejected on delivery', 'delivery', async (t) => {
+    await t.enforcement([{
+      name: 'delivery confirmation', path: '/v1/charity/deliveries/' + t.A.proof.id + '/decision',
+      headers: t.walletHeaders(), body: { decision: 'confirm' }, disabledStatus: 400,
+    }]);
+    await t.assertVault();
+    t.denied(await t.start(t.A));
+    const opened = await t.account('GET', '/v1/account/vault');
+    assert.equal(opened.status, 200, JSON.stringify(opened.body));
+    t.denied(await t.account('GET', '/v1/account/vault'));
+  });
+  grantTest('bound grant: a vault grant is rejected on proof', 'proof', async (t) => {
+    await t.enforcement([{
+      name: 'delivery proof', path: '/v1/deliveries/escrows/' + t.A.escrow.id + '/proofs',
+      headers: {}, body: { evidence: [], deliveredAt: new Date(env.now() - 3600000).toISOString() }, disabledStatus: 400,
+    }]);
+    await t.assertVault();
+    t.denied(await t.submit(t.A));
+  });
+
+  grantTest('bound grant: need A grant is rejected on need B confirmation and hand-off', 'delivery', async (t) => {
+    await t.attachKit(t.A);
+    await t.attachKit(t.B);
+
+    await t.issue(t.dg(t.B));
+    await t.confirm(t.B);
+
+    await t.issue(t.dg(t.A));
+    t.denied(await t.handoff(t.B));
+    const pending = await env.fundedGift(env.sequence());
+    pending.proof = await env.provenProof(pending.escrow.id);
+    t.denied(await t.start(pending));
+
+    await t.issue(t.dg(pending));
+    const signing = await t.start(pending);
+    assert.equal(signing.status, 201, JSON.stringify(signing.body));
+    const finishOther = t.prepareFinish(signing.body);
+    await t.issue(t.dg(t.A));
+    t.denied(await finishOther());
+
+    const done = await t.confirm(t.A);
+    assert.equal(done.body.proof.status, 'confirmed');
+    t.denied(await t.handoff(t.B));
+    const released = await t.handoff(t.A);
+    assert.equal(released.status, 201, JSON.stringify(released.body));
+    assert.equal((await t.session()).steppedUpAt, null);
+  });
+
+  grantTest('bound grant: a spent grant is rejected on replay', 'delivery', async (t) => {
+    await t.issue(t.dg(t.A));
+    await t.confirm(t.A);
+    const afterDelivery = await t.session();
+    t.denied(await t.start(t.B));
+    assert.equal(afterDelivery.steppedUpAt, null);
+
+    await t.attachKit(t.B);
+    await t.issue(t.dg(t.B));
+    await t.confirm(t.B);
+    const released = await t.handoff(t.B);
+    assert.equal(released.status, 201, JSON.stringify(released.body));
+    // Present the same hand-off to the authorization gate again after its grant was spent.
+    t.kits.get(t.B.escrow.condition).charityHalf = null;
+    t.denied(await t.handoff(t.B));
+    assert.equal((await t.session()).steppedUpAt, null);
+
+    await t.enforcement([{
+      name: 'release hand-off', path: '/v1/custody/release-kits/' + t.B.escrow.condition + '/charity-half',
+      headers: t.walletHeaders(), body: { half: t.B.half }, disabledStatus: 201,
+      reset: () => { t.kits.get(t.B.escrow.condition).charityHalf = null; },
+    }]);
+    await t.issue({ action: 'release_handoff', resourceId: t.B.proof.id });
+    assert.equal((await t.handoff(t.B)).status, 201);
+  });
+
+  grantTest('bound grant: a proof grant is rejected on a different escrow', 'proof', async (t) => {
+    await t.issue({ action: 'proof_submit', resourceId: t.A.escrow.id });
+    t.denied(await t.submit(t.B));
+    const accepted = await t.submit(t.A);
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    t.denied(await t.submit(t.B));
+  });
 
   it('passkey sign-in then delivery confirmation requires a fresh fingerprint before Xaman', () => scenario('delivery'));
   it('passkey sign-in then opening the vault requires a fresh fingerprint and no Xaman', () => scenario('vault'));

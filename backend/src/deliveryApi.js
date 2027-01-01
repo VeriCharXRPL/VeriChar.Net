@@ -40,6 +40,7 @@
  */
 
 const { NETWORK } = require('./config');
+const { accountGateBypassed, gateUnavailable } = require('./accountSecurityEnforcement');
 const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { xamanReturnUrl } = require('./mobileReturn');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
@@ -184,8 +185,9 @@ function createDeliveryRoutes({
   }
 
   /** Fresh (stepped-up) charity account session for a release confirmation. */
-  async function charityStepUp(request, response, address) {
-    if (!accountGate || !accountGate.enforced) return true;
+  async function charityStepUp(request, response, address, confirmationId) {
+    if (accountGateBypassed(accountGate)) return true;
+    if (!accountGate || typeof accountGate.requireFullSession !== 'function') return gateUnavailable(sendJson, response);
     // A charity that sent its account session as a bearer token gets the same fresh step-up check.
     const auth = request.headers.authorization;
     let checked = request;
@@ -193,7 +195,7 @@ function createDeliveryRoutes({
         && typeof auth === 'string' && /^Bearer vcas_[0-9a-f]{64}$/.test(auth)) {
       checked = { headers: { ...request.headers, 'x-verichar-account-session': auth.slice(7) }, method: request.method, url: request.url, _vericharOriginalRequest: request };
     }
-    return Boolean(await accountGate.requireFullSession(checked, response, { role: 'charity', address, fresh: true }));
+    return (await accountGate.requireFullSession(checked, response, { role: 'charity', address, fresh: true, grant: { action: 'delivery_confirm', resourceId: confirmationId } })) || false;
   }
 
   /**
@@ -202,9 +204,10 @@ function createDeliveryRoutes({
    * after answering 403. The ctx's step-up is spent with spendVendorStepUp right before the
    * proof is stored, so one check never covers a second proof.
    */
-  async function vendorStepUp(request, response, address) {
-    if (!accountGate || !accountGate.enforced) return true;
-    return accountGate.requireFullSession(request, response, { role: 'vendor', address, fresh: true });
+  async function vendorStepUp(request, response, address, escrowId) {
+    if (accountGateBypassed(accountGate)) return true;
+    if (!accountGate || typeof accountGate.requireFullSession !== 'function') return gateUnavailable(sendJson, response);
+    return accountGate.requireFullSession(request, response, { role: 'vendor', address, fresh: true, grant: { action: 'proof_submit', resourceId: escrowId } });
   }
   async function spendVendorStepUp(response, gate) {
     if (gate === true) return true;
@@ -528,7 +531,7 @@ function createDeliveryRoutes({
     if (donorStore && typeof donorStore.isEscrowSuperseded === 'function' && await donorStore.isEscrowSuperseded(escrowId)) {
       return sendJson(response, 409, { error: 'escrow_superseded_by_rollover' });
     }
-    const gate = await vendorStepUp(request, response, escrow.destination);
+    const gate = await vendorStepUp(request, response, escrow.destination, escrowId);
     if (!gate) return undefined;
     const loaded = await loadNeed(escrow.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
@@ -853,7 +856,7 @@ function createDeliveryRoutes({
     const requestId = randomUUID();
     let locationEvidence = null;
     if (decision === 'confirm') {
-      if (!(await charityStepUp(request, response, proof.receiverAddress))) return undefined;
+      if (!(await charityStepUp(request, response, proof.receiverAddress, proof.id))) return undefined;
       locationEvidence = sealedLocation(response, body, { role: 'charity', proofId, signatureRequestId: requestId, nowMs });
       if (!locationEvidence) return undefined;
     }
@@ -945,7 +948,9 @@ function createDeliveryRoutes({
       && verifyXamanResumeCookie(request, 'charityDecision', requestId, record.secretHash);
     const decision = record && record.purpose === 'charity_confirm' ? 'confirm' : 'dispute';
     if (record && !charityAuth.requireVerified(ctx, response, { allowFlagged: decision === 'dispute' })) return undefined;
-    if (record && decision === 'confirm' && !(await charityStepUp(request, response, record.signerAddress))) return undefined;
+    const confirmationGate = record && decision === 'confirm'
+      ? await charityStepUp(request, response, record.signerAddress, record.proofId) : true;
+    if (!confirmationGate) return undefined;
     const signature = await resolveSignature(response, record, body, { resumedByCookie, request, kind: 'charityDecision', requestId });
     const endDecision = () => clearXamanResumeCookie(request, response, 'charityDecision', requestId);
     if (!signature) return undefined;
@@ -995,6 +1000,14 @@ function createDeliveryRoutes({
       pkg = releasePackage(gate, escrow, proof, now());
     }
     const nowMs = now();
+    if (decision === 'confirm' && confirmationGate !== true) {
+      const kit = donorStore && typeof donorStore.getReleaseKit === 'function' ? await donorStore.getReleaseKit(escrow.condition) : null;
+      const retainForRelease = Boolean(kit && !kit.supersededByEscrowId && !kit.charityHalf);
+      if (!accountGate || typeof accountGate.consumeStepUp !== 'function') {
+        return sendJson(response, 503, { error: 'account_security_unavailable' });
+      }
+      if (!(await accountGate.consumeStepUp(response, confirmationGate, { retainForRelease }))) return undefined;
+    }
     if (!(await deliveryStore.finishSignatureRequest(requestId, 'signed', nowMs))) { endDecision(); return sendJson(response, 409, { error: 'signature_request_used' }); }
     const result = await deliveryStore.decideProof(proof.id, {
       decision,

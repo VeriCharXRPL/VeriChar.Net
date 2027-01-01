@@ -31,6 +31,7 @@ export class ApiError extends Error {
   }
   get isStepUpRequired(): boolean { return this.status === 403 && this.code === 'step_up_required'; }
 }
+export interface StepUpGrant { action: 'vault_open' | 'delivery_confirm' | 'proof_submit' | 'release_handoff'; resourceId?: string }
 export class NetworkRefusedError extends Error {
   constructor(seen: unknown) { super(`Server reported network "${String(seen)}"; this app is Testnet-only.`); this.name = 'NetworkRefusedError'; }
 }
@@ -563,7 +564,7 @@ export function createApiClient(opts: ClientOptions) {
     logoutAllSessions: (keepCurrent = false) => call<{ signedOutAll: boolean; revokedOthers: boolean; revokedCount: number }>('POST', '/v1/account/sessions/logout-all', { keepCurrent }),
     getKdf: () => call<{ kdf: { salt: string; iterations: number } }>('GET', '/v1/account/passcode/kdf'),
     passkeyStepUpOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rpId: string; timeout?: number; allowCredentials?: { type: 'public-key'; id: string; transports?: string[] }[] } }>('POST', '/v1/account/security/webauthn/step-up/options', {}),
-    passkeyStepUpVerify: (challengeId: string, credential: Record<string, unknown>, includeVault = false) => call<{ steppedUp: boolean; vault?: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion?: number }>('POST', '/v1/account/security/webauthn/step-up/verify', includeVault ? { challengeId, credential, includeVault: true } : { challengeId, credential }),
+    passkeyStepUpVerify: (challengeId: string, credential: Record<string, unknown>, includeVault = false, grant?: StepUpGrant) => call<{ steppedUp: boolean; vault?: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion?: number }>('POST', '/v1/account/security/webauthn/step-up/verify', { challengeId, credential, ...(includeVault ? { includeVault: true } : {}), ...(grant ? { grant } : {}) }),
     passkeySignInOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rpId: string; timeout?: number; userVerification?: string } }>('POST', '/v1/account/security/webauthn/signin/options', {}),
     passkeySignInVerify: async (challengeId: string, credential: Record<string, unknown>) => {
       const r = await call<{ signedIn: true; method: 'passkey'; token: string; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('POST', '/v1/account/security/webauthn/signin/verify', { challengeId, credential });
@@ -573,13 +574,13 @@ export function createApiClient(opts: ClientOptions) {
     passkeyRegisterOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rp: { id: string; name: string }; user: { id: string; name: string; displayName: string }; pubKeyCredParams: { type: 'public-key'; alg: number }[]; timeout?: number; attestation?: 'none'; authenticatorSelection?: { userVerification?: string; residentKey?: string }; excludeCredentials?: { type: 'public-key'; id: string; transports?: string[] }[] } }>('POST', '/v1/account/security/webauthn/register/options', {}),
     passkeyRegisterVerify: (challengeId: string, credential: Record<string, unknown>) => call<{ credential: unknown }>('POST', '/v1/account/security/webauthn/register/verify', { challengeId, credential }),
     saveVault: (record: unknown, expectedVersion: number | null) => call<{ vaultVersion: number; keyVersion: number }>('POST', '/v1/account/vault', expectedVersion === null ? { record } : { record, expectedVersion }),
-    getVault: () => call<{ vault: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number }>('GET', '/v1/account/vault'),
+    getVault: (grant?: StepUpGrant) => call<{ vault: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number }>('GET', grant ? '/v1/account/vault?action=' + encodeURIComponent(grant.action) + (grant.resourceId ? '&resourceId=' + encodeURIComponent(grant.resourceId) : '') : '/v1/account/vault'),
     getVaultMetadata: () => call<{ vault: import('../crypto/shared/keyVault.js').VaultRecord; vaultVersion: number }>('GET', '/v1/account/vault?metadata=1'),
-    verifyPasscode: (authVerifier: string) => call<{ passcodeOk: boolean; secondFactorRequired: boolean; steppedUp: boolean }>('POST', '/v1/account/passcode/verify', { authVerifier }),
+    verifyPasscode: (authVerifier: string, grant?: StepUpGrant) => call<{ passcodeOk: boolean; secondFactorRequired: boolean; steppedUp: boolean }>('POST', '/v1/account/passcode/verify', { authVerifier, ...(grant ? { grant } : {}) }),
     sendSecondFactor: (method: 'email' | 'sms') => call<{ challengeId: string; sentTo: string }>('POST', '/v1/account/2fa/send', { method }),
     // M4: self-service deletion. Full session + the current passcode's one-way verifier (never the passcode).
     deleteAccount: (authVerifier: string) => call<{ ok: true; deleted: true }>('POST', '/v1/account/delete', { confirm: 'DELETE', authVerifier }),
-    verifySecondFactor: (method: 'totp' | 'email' | 'sms' | 'recovery', code: string, challengeId?: string) => call<{ secondFactorOk?: boolean }>('POST', '/v1/account/2fa/verify', { method, code, ...(challengeId ? { challengeId } : {}) }),
+    verifySecondFactor: (method: 'totp' | 'email' | 'sms' | 'recovery', code: string, challengeId?: string, grant?: StepUpGrant) => call<{ secondFactorOk?: boolean }>('POST', '/v1/account/2fa/verify', { method, code, ...(challengeId ? { challengeId } : {}), ...(grant ? { grant } : {}) }),
 
     // ---------- charity itemized needs (charityPortalApi.js)
     getCharityProfile: () => call<{ charity: { id: string; status: string; organizationName: string; einMasked: string; canListNeeds: boolean; canPublish: boolean; postalCode?: string } }>('GET', '/v1/charity/session'),

@@ -13,13 +13,16 @@ const files = fs.readdirSync(path.join(root, 'tests'))
   .map((file) => 'tests/' + file);
 const postgres = Boolean(process.env.CHARITY_PORTAL_TEST_DATABASE_URL || process.env.MIG027_TEST_DATABASE_URL);
 const args = process.argv.slice(2);
+const testEnv = { ...process.env };
+if (testEnv.NODE_ENV === undefined) testEnv.NODE_ENV = 'test';
+if (testEnv.ACCOUNT_SECURITY_ENFORCED === undefined) testEnv.ACCOUNT_SECURITY_ENFORCED = 'false';
 
 const child = spawn(process.execPath, [
   '--test',
   ...args,
   ...(postgres ? ['--test-concurrency=1'] : []),
   ...files,
-], { cwd: root, stdio: 'inherit' });
+], { cwd: root, stdio: 'inherit', env: testEnv });
 child.on('error', (error) => { throw error; });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
 child.on('close', (code, signal) => {

@@ -860,7 +860,7 @@
     const initial = await api('/v1/account/vault');
     let r;
     try {
-      r = await Vault.fetchProtectedVault(initial, (path, body) => api(path, { method: 'POST', body }), { rpId: RP_ID, accountId: accountId(), decrypt: decryptPasskey });
+      r = await Vault.fetchProtectedVault(initial, (path, body) => api(path, { method: 'POST', body }), { rpId: RP_ID, accountId: accountId(), decrypt: decryptPasskey, grant: { action: 'vault_open' } });
     } catch (e) {
       say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed));
       return null;
@@ -871,7 +871,7 @@
   async function protectedVaultRead() {
     const initial = await api('/v1/account/vault');
     try {
-      return await Vault.fetchProtectedVault(initial, (path, body) => api(path, { method: 'POST', body }), { rpId: RP_ID, accountId: accountId(), decrypt: false });
+      return await Vault.fetchProtectedVault(initial, (path, body) => api(path, { method: 'POST', body }), { rpId: RP_ID, accountId: accountId(), decrypt: false, grant: { action: 'vault_open' } });
     } catch (e) {
       say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed));
       return initial;

@@ -73,7 +73,7 @@ describe('account security store: consumeStepUp (single use, memory)', () => {
 describe('deliveryApi: vendor proof start is gated server-side', () => {
   it('requires a fresh FULL vendor session bound to the escrow Destination, spent right before the proof is stored', () => {
     const start = fnSource(deliveryApi, 'handleProofStart');
-    assert.match(start, /vendorStepUp\(request, response, escrow\.destination\)/);
+    assert.match(start, /vendorStepUp\(request, response, escrow\.destination, escrowId\)/);
     const spend = start.indexOf('spendVendorStepUp(response, gate)');
     assert.ok(spend > 0 && spend < start.indexOf('deliveryStore.createProof('), 'spent before the proof is stored');
     assert.match(fnSource(deliveryApi, 'vendorStepUp'), /role: 'vendor', address, fresh: true/);
@@ -87,13 +87,13 @@ describe('vendor.html: every delivery proof carries a fresh server-side check', 
   it('the fresh vault unlock also re-checks on the server (passcode, or a 2-step code after Face ID / fingerprint)', () => {
     const f = fnSource(vendor, 'freshVaultUnlock');
     assert.match(f, /lockVault\(null, \{ quiet: true \}\)/, 'an earlier unlock is never reused');
-    assert.match(f, /how === 'passcode'[\s\S]*passcodeRecheck\(passcode\)/);
+    assert.match(f, /how === 'passcode'[\s\S]*passcodeRecheck\(passcode, grant\)/);
     assert.match(f, /stepUpFresh\(\)[\s\S]*reCheck\(box/);
   });
   it('only the HKDF authVerifier is sent; never the passcode, a key, or biometric data', () => {
     const r = fnSource(vendor, 'passcodeRecheck');
     assert.match(r, /Vault\.deriveSecrets\(passcode, k\.body\.kdf\)/);
-    assert.match(r, /acctPost\('\/v1\/account\/passcode\/verify', \{ authVerifier \}\)/);
+    assert.match(r, /acctPost\('\/v1\/account\/passcode\/verify', \{ authVerifier, \.\.\.\(grant \? \{ grant \} : \{\}\) \}\)/);
     const body = /const sendProof = \(\) => api\([^\n]*body: (\{[^\n]*\}) \}\);/.exec(signProofHandler());
     assert.ok(body, 'the proof body');
     assert.equal(body[1], '{ evidence, deliveredAt: when.toISOString(), location: locationBody }', 'no passcode, key, PRF output or biometric data in the proof');
@@ -102,8 +102,8 @@ describe('vendor.html: every delivery proof carries a fresh server-side check', 
     assert.match(fnSource(vendor, 'api'), /credentials: 'include'/);
     assert.match(fnSource(vendor, 'api'), /x-verichar-csrf/);
     const h = signProofHandler();
-    assert.ok(h.indexOf('freshVaultUnlock()') < h.indexOf("/proofs"), 'unlock before sending');
-    assert.match(h, /step_up_required[\s\S]*reCheck\(\$\('#proofStep'\), ERRORS\.step_up_required\)/);
+    assert.ok(h.indexOf('freshVaultUnlock(gift.escrow && gift.escrow.id)') < h.indexOf("/proofs"), 'unlock before sending');
+    assert.match(h, /step_up_required[\s\S]*reCheck\(\$\('#proofStep'\), ERRORS\.step_up_required, \{ action: 'proof_submit', resourceId: gift\.escrow\.id \}\)/);
     assert.match(vendor, /\n\s+step_up_required: '/);
   });
   it('every inline script still parses', () => {

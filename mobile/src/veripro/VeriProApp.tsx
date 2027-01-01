@@ -819,11 +819,11 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
       const deliveredAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
       const location = buildLocationBlock({ consentAcceptedAt: consentAt, gps: fix, photoMetadataSha256: photoMeta });
       // Confirm it's you for every proof: the API spends one fresh step-up per proof (single use).
-      if (!(await signer.confirmItsYou())) { setMsg({ kind: 'warn', text: 'Not sent: confirm it’s you with your passcode or a 2-step code first.' }); return; }
+      if (!(await signer.confirmItsYou({ action: 'proof_submit', resourceId: escrowId }))) { setMsg({ kind: 'warn', text: 'Not sent: confirm it’s you with your passcode or a 2-step code first.' }); return; }
       const submit = () => api.submitProof(escrowId, { evidence: [invoice, photo], deliveredAt, location });
       let started: Awaited<ReturnType<typeof submit>>;
       try { started = await submit(); } catch (e) {
-        if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou())) throw e;
+        if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou({ action: 'proof_submit', resourceId: escrowId }))) throw e;
         started = await submit();
       }
       setPending({ requestId: started.requestId, requestSecret: started.requestSecret });

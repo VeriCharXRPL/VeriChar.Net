@@ -486,6 +486,7 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
         secondFactorOk: false,
         steppedUpAt: null,
         passkeySteppedUpAt: null,
+        stepUpGrant: null,
         settingsPasscodeAt: null,
         settingsSecondAt: null,
         deviceJkt: null,
@@ -543,6 +544,7 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
           || (s.absoluteExpiresAt && Date.parse(s.absoluteExpiresAt) <= onlyLiveAt))) return null;
       if (s) Object.assign(s, clone({
         ...patch,
+        ...(patch.stepUpGrant !== undefined ? { stepUpGrant: patch.stepUpGrant || null } : patch.steppedUpAt != null ? { stepUpGrant: null } : {}),
         ...(patch.steppedUpAt !== undefined ? { steppedUpAt: iso(patch.steppedUpAt) } : {}),
         ...(patch.passkeySteppedUpAt !== undefined ? { passkeySteppedUpAt: iso(patch.passkeySteppedUpAt) } : {}),
         ...(patch.settingsPasscodeAt !== undefined ? { settingsPasscodeAt: iso(patch.settingsPasscodeAt) } : {}),
@@ -657,10 +659,13 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       return clone(o);
     },
     async consumeOtp(id, nowMs = now()) { const o = otps.get(id); if (!o || o.consumedAt) return null; o.consumedAt = iso(nowMs); return clone(o); },
-    async consumeStepUp(tokenHash, steppedUpAt) {
+    async consumeStepUp(tokenHash, steppedUpAt, expectedGrant, nextGrant = null) {
       const s = sessions.get(tokenHash);
       if (!s || s.revokedAt || !s.steppedUpAt || !steppedUpAt || s.steppedUpAt !== iso(steppedUpAt)) return false;
+      if (expectedGrant !== undefined && JSON.stringify(s.stepUpGrant || null) !== JSON.stringify(expectedGrant || null)) return false;
+      if (nextGrant) { s.stepUpGrant = clone(nextGrant); return true; }
       s.steppedUpAt = null;
+      s.stepUpGrant = null;
       return true;
     },
     async advanceTotpStep(id, step, nowMs = now()) {
@@ -797,6 +802,7 @@ const sessionFromRow = (r) => (r ? {
   secondFactorOk: r.second_factor_ok,
   steppedUpAt: iso(r.stepped_up_at),
   passkeySteppedUpAt: iso(r.passkey_stepped_up_at),
+  stepUpGrant: r.step_up_grant || null,
   passkeySignIn: Boolean(r.passkey_signin),
   settingsPasscodeAt: iso(r.settings_passcode_at),
   settingsSecondAt: iso(r.settings_second_at),
@@ -1189,7 +1195,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
     },
     async updateSession(tokenHash, patch, { onlyLiveAt = null } = {}) {
       const { rows } = await q(
-        'UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at), passkey_stepped_up_at = COALESCE($5, passkey_stepped_up_at), settings_passcode_at = COALESCE($6, settings_passcode_at), settings_second_at = COALESCE($7, settings_second_at), last_seen_at = COALESCE($8, last_seen_at), expires_at = COALESCE($9, expires_at), absolute_expires_at = CASE WHEN $11::boolean IS NOT NULL THEN $10::timestamptz ELSE COALESCE($10, absolute_expires_at) END, remembered = COALESCE($11::boolean, remembered) WHERE token_hash = $1 AND ($12::timestamptz IS NULL OR (revoked_at IS NULL AND replaced_by_hash IS NULL AND expires_at > $12 AND (absolute_expires_at IS NULL OR absolute_expires_at > $12))) RETURNING *',
+        'UPDATE account_sessions SET passcode_ok = COALESCE($2, passcode_ok), second_factor_ok = COALESCE($3, second_factor_ok), stepped_up_at = COALESCE($4, stepped_up_at), passkey_stepped_up_at = COALESCE($5, passkey_stepped_up_at), settings_passcode_at = COALESCE($6, settings_passcode_at), settings_second_at = COALESCE($7, settings_second_at), last_seen_at = COALESCE($8, last_seen_at), expires_at = COALESCE($9, expires_at), absolute_expires_at = CASE WHEN $11::boolean IS NOT NULL THEN $10::timestamptz ELSE COALESCE($10, absolute_expires_at) END, remembered = COALESCE($11::boolean, remembered), step_up_grant = CASE WHEN $13::boolean THEN $14::jsonb WHEN $4::timestamptz IS NOT NULL THEN NULL ELSE step_up_grant END WHERE token_hash = $1 AND ($12::timestamptz IS NULL OR (revoked_at IS NULL AND replaced_by_hash IS NULL AND expires_at > $12 AND (absolute_expires_at IS NULL OR absolute_expires_at > $12))) RETURNING *',
         [
           tokenHash,
           patch.passcodeOk ?? null,
@@ -1203,6 +1209,8 @@ function createPgAccountSecurityStore({ pool } = {}) {
           patch.absoluteExpiresAt != null ? iso(patch.absoluteExpiresAt) : null,
           patch.remembered != null ? Boolean(patch.remembered) : null,
           onlyLiveAt != null ? iso(onlyLiveAt) : null,
+          patch.stepUpGrant !== undefined,
+          patch.stepUpGrant ? JSON.stringify(patch.stepUpGrant) : null,
         ]
       );
       return sessionFromRow(rows[0]);
@@ -1309,10 +1317,15 @@ function createPgAccountSecurityStore({ pool } = {}) {
       const { rows } = await q('UPDATE account_otp_challenges SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING *', [id, iso(nowMs)]);
       return otpFromRow(rows[0]);
     },
-    async consumeStepUp(tokenHash, steppedUpAt) {
+    async consumeStepUp(tokenHash, steppedUpAt, expectedGrant, nextGrant = null) {
       if (!steppedUpAt) return false;
       // One statement: compare-and-clear, so two parallel requests cannot spend the same check.
-      const { rowCount } = await q('UPDATE account_sessions SET stepped_up_at = NULL WHERE token_hash = $1 AND revoked_at IS NULL AND stepped_up_at = $2', [tokenHash, iso(steppedUpAt)]);
+      const params = [tokenHash, iso(steppedUpAt)];
+      let match = '';
+      if (expectedGrant !== undefined) { params.push(expectedGrant ? JSON.stringify(expectedGrant) : null); match = ' AND step_up_grant IS NOT DISTINCT FROM $3::jsonb'; }
+      let update = 'stepped_up_at = NULL, step_up_grant = NULL';
+      if (nextGrant) { params.push(JSON.stringify(nextGrant)); update = 'step_up_grant = $' + params.length + '::jsonb'; }
+      const { rowCount } = await q('UPDATE account_sessions SET ' + update + ' WHERE token_hash = $1 AND revoked_at IS NULL AND stepped_up_at = $2' + match, params);
       return rowCount === 1;
     },
     async advanceTotpStep(id, step, nowMs = Date.now()) {

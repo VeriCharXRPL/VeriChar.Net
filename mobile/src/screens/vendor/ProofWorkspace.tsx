@@ -195,7 +195,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
       const location = buildLocationBlock({ consentAcceptedAt: consentAt, gps: fix, photoMetadataSha256: photoMeta });
       // Brianne's rule: confirm it's you (Face ID / fingerprint or passcode) for EVERY proof. The API
       // spends one fresh step-up per proof (single use); a stale or spent one is re-checked once.
-      if (!(await signer.confirmItsYou())) { setMsg({ kind: 'warn', text: 'Not sent: confirm it’s you with your fingerprint or passcode first.' }); return; }
+      if (!(await signer.confirmItsYou({ action: 'proof_submit', resourceId: escrowId }))) { setMsg({ kind: 'warn', text: 'Not sent: confirm it’s you with your fingerprint or passcode first.' }); return; }
       const submit = () => api.submitProof(escrowId, { evidence: submittedEvidence, deliveredAt, location });
       const t = await signer.sign({
         kind: 'proof',
@@ -205,7 +205,7 @@ export function ProofWorkspace({ api, gift, onBack, onSent }: { api: ApiClient; 
           let r: Awaited<ReturnType<typeof submit>>;
           try { r = await submit(); }
           catch (e) {
-            if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou())) throw e;
+            if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou({ action: 'proof_submit', resourceId: escrowId }))) throw e;
             r = await submit();
           }
           return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt };

@@ -74,7 +74,7 @@ async function fixture() {
     prfSalt: Buffer.alloc(32, 3).toString('base64url'), rpId: 'verichar.net', accountId,
   });
   const events: string[] = [];
-  const state = { fresh: false, cancel: true, opened: null as Any, signed: false, saved: null as Any };
+  const state = { fresh: false, cancel: true, opened: null as Any, signed: false, saved: null as Any, grants: [] as Any[] };
   const api: Any = {
     // The session was just created by passkey sign-in; the vault is withheld until a new check.
     getVault: async () => {
@@ -86,7 +86,8 @@ async function fixture() {
     },
     getVaultMetadata: async () => ({ vault: { publicKeys: record.publicKeys, slots: record.slots.map((s: Any) => ({ kind: s.kind })) }, vaultVersion: 2 }),
     passkeyStepUpOptions: async () => ({ challengeId: 'c', publicKey: { challenge: 'step-challenge', rpId: 'verichar.net', allowCredentials: [{ type: 'public-key', id: 'cred' }] } }),
-    passkeyStepUpVerify: async (_id: string, credential: Any, includeVault: boolean) => {
+    passkeyStepUpVerify: async (_id: string, credential: Any, includeVault: boolean, grant?: Any) => {
+      state.grants.push(grant ? JSON.parse(JSON.stringify(grant)) : null);
       assert.ok(credential.response.authenticatorData);
       assert.equal(JSON.stringify(credential).includes('prf'), false);
       state.fresh = true; events.push('verified');
@@ -162,6 +163,7 @@ async function fixture() {
     useCallback: (fn: Any) => fn,
     stepWaiter: { current: null }, waiter: { current: null }, signOwners: { current: new Map() },
     setStepUp: (v: boolean) => { sheetVisible = v; if (v) slots.length = 0; },
+    setStepUpGrant: (grant: Any) => { props.grant = grant; },
     setSheet() {}, setStatus() {}, recoveredWaiters: { current: new Set() },
     isTerminalXamanOutcome, outcomeCopy, isWalletReverify: () => false,
     identityRef: { current: {} }, openBootSheet: async () => false,
@@ -182,7 +184,7 @@ async function fixture() {
     },
   });
   signerCtx.session = xaman;
-  const signer = evaluate('src/flows/signer.tsx', ['confirmItsYou', 'finishWith', 'onOutcome', 'sign'], signerCtx);
+  const signer = evaluate('src/flows/signer.tsx', ['pendingGrant', 'confirmItsYou', 'finishWith', 'onOutcome', 'sign'], signerCtx);
 
   const buttons = (node: Any, out: Any[] = []): Any[] => {
     if (!node || typeof node !== 'object') return out;
@@ -245,6 +247,7 @@ for (const action of ['delivery', 'proof', 'veripro'] as const) {
     await until(() => f.openedUrls.length === 1);
     assert.deepEqual(f.events, ['fingerprint', 'verified', 'Xaman request', 'open Xaman'], JSON.stringify(f.messages));
     assert.ok(f.state.opened);
+    assert.deepEqual(f.state.grants, [action === 'delivery' ? { action: 'delivery_confirm', resourceId: 'proof' } : { action: 'proof_submit', resourceId: 'escrow' }]);
 
     f.state.signed = true;
     if (action !== 'veripro') {
@@ -292,9 +295,10 @@ test('mobile vault already open on the phone: a new action still needs exactly o
   const f = await fixture();
   f.state.opened = { keys: [] };
   f.state.cancel = false;
-  const running = f.signer.confirmItsYou();
+  const running = f.signer.confirmItsYou({ action: 'delivery_confirm', resourceId: 'proof' });
   await f.press('Use Face ID or fingerprint');
   try { await until(() => !f.visible()); } catch (e) { await f.press('Cancel'); throw e; }
   assert.equal(await running, true);
   assert.deepEqual(f.events, ['fingerprint', 'verified']);
+  assert.deepEqual(f.state.grants, [{ action: 'delivery_confirm', resourceId: 'proof' }]);
 });

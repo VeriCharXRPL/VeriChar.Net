@@ -342,7 +342,7 @@ export function SettingsScreen({
     try { return await api.getVault() as Awaited<ReturnType<typeof api.getVault>> & { opened?: { payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array } }; } catch (e) {
       if (e instanceof ApiError && e.status === 404 && e.code === 'vault_not_found') return null;
       if (isProtectedVault(e) && accountId) {
-        const result = await fetchProtectedVault(api, e, accountId, decryptPasskey);
+        const result = await fetchProtectedVault(api, e, accountId, decryptPasskey, { action: 'vault_open' });
         if (result.ok) return result.value;
         throw new PasskeyVaultMessage(appendPasskeyDiagnostic(result.message, result));
       }

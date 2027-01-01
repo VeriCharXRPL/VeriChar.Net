@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { FlatList, Text, View } from 'react-native';
-import type { ApiClient } from '../../api/client.ts';
+import { ApiError, type ApiClient } from '../../api/client.ts';
 import { Body, Button, Check, Note, Steps, Title, Workspace, short, s as ks } from '../../ui/kit.tsx';
 import { SlideToConfirm } from '../../ui/SlideToConfirm.tsx';
 import { say } from '../../ui/copy.ts';
@@ -75,11 +75,12 @@ export function ConfirmWorkspace({ api, item, onBack, onConfirmed }: { api: ApiC
     if (!ready) return;
     setBusy(true); setMsg(null);
     try {
-      if (!(await signer.confirmItsYou())) { setMsg({ kind: 'warn', text: 'Not confirmed. Slide again when you are ready.' }); return; }
+      const grant = { action: 'delivery_confirm' as const, resourceId: proof.id };
+      if (!(await signer.confirmItsYou(grant))) { setMsg({ kind: 'warn', text: 'Not confirmed. Slide again when you are ready.' }); return; }
       const live = await currentFix();
       if (!live) { setMsg({ kind: 'err', text: 'We need your current location to confirm.' }); return; }
       const location = buildLocationBlock({ consentAcceptedAt: consentAt!, gps: live, photoMetadataSha256: photoMeta! });
-      const t = await signer.sign({ kind: 'decision', purpose: 'Confirm this delivery for your charity.', ctx: { screen: 'charity-confirm', id: proof.id }, start: async () => { const r = await api.decideDelivery(proof.id, { decision: 'confirm', location }); return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
+      const t = await signer.sign({ kind: 'decision', purpose: 'Confirm this delivery for your charity.', ctx: { screen: 'charity-confirm', id: proof.id }, start: async () => { let r: Awaited<ReturnType<typeof api.decideDelivery>>; try { r = await api.decideDelivery(proof.id, { decision: 'confirm', location }); } catch (e) { if (!(e instanceof ApiError && e.isStepUpRequired) || !(await signer.confirmItsYou(grant))) throw e; r = await api.decideDelivery(proof.id, { decision: 'confirm', location }); } return { requestId: r.requestId, requestSecret: r.requestSecret, signUrl: r.xaman?.signUrl, expiresAt: r.expiresAt }; } });
       clearPrivate();
       if (t.state === 'done') onConfirmed(); else if (t.state === 'deferred') setMsg(null); else setMsg({ kind: 'warn', text: t.state === 'cancelled' ? 'Not confirmed. Nothing was sent.' : 'Confirming did not finish. Start again.' });
     } catch (e) { setMsg({ kind: 'err', text: say(e) }); } finally { setBusy(false); }

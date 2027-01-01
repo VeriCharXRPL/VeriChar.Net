@@ -1031,7 +1031,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-X7XKifLGZapNVpRwyvoOLFtWajZObO4neKE3J/sywHkUd6Ryh6zsKxf2ipR2R9zI"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-V1HAua89XzKn7X0CmieQOVvGzfFbf74TtvhPcxTJEidCA42gJQbqWW84oqCtXmwK"></script>
 <script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
 <script src="/assets/verichar-safe-url.js" integrity="sha384-prw8Cfe2h7JV3z68O5LAiDUyTy/w2yj93gqiMExPqE18cGjNn7XklWYC8R6Vvyre"></script>
 <script id="vc-charity">
@@ -2437,13 +2437,13 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const r = await api(`/v1/charity/deliveries/${g.proof.id}/decision`, { method: 'POST', auth: true, body });
     if (b) b.disabled = false;
     if (!r.ok && r.body && r.body.error === 'step_up_required' && !retried) {
-      if (await reCheck(box, ERRORS.step_up_required)) return startDecision(id, decision, b, { retried: true });
+      if (await reCheck(box, ERRORS.step_up_required, { action: 'delivery_confirm', resourceId: g.proof.id })) return startDecision(id, decision, b, { retried: true });
     }
     if (!r.ok) {
       if (decision === 'confirm') { const el = slideEl(id); if (el) resetSlide(el); }
       return showMsg(box, 'err', r.body && r.body.error === 'wallet_signature_required' ? ERRORS.wallet_signature_required_delivery : errorText(r.body, r.status));
     }
-    const d = { requestId: r.body.requestId, requestSecret: r.body.requestSecret, decision, statement: r.body.statement, xaman: r.body.xaman, expiresAt: r.body.expiresAt, gift: id };
+    const d = { requestId: r.body.requestId, requestSecret: r.body.requestSecret, decision, proofId: g.proof.id, statement: r.body.statement, xaman: r.body.xaman, expiresAt: r.body.expiresAt, gift: id };
     // The request secret stays out of browser storage; the API keeps it in an HttpOnly cookie for this tab.
     const { requestSecret: _decisionSecret, ...storedD } = d;
     sessionStorage.setItem(DECISION_KEY, JSON.stringify(storedD));
@@ -2530,12 +2530,12 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     } catch (e) { return { ok: false, status: 0, body: null }; }
   }
   /** Server-side re-check of the passcode (the step-up VeriChar records for 5 minutes). Returns null or a message. */
-  async function passcodeRecheck(passcode) {
+  async function passcodeRecheck(passcode, grant) {
     const k = await acctGet('/v1/account/passcode/kdf');
     if (!k.ok || !k.body || !k.body.kdf) return errorText(k.body, k.status);
     let authVerifier;
     try { ({ authVerifier } = await Vault.deriveSecrets(passcode, k.body.kdf)); } catch (e) { return ERRORS.passcode_incorrect; }
-    const r = await acctPost('/v1/account/passcode/verify', { authVerifier });
+    const r = await acctPost('/v1/account/passcode/verify', { authVerifier, ...(grant ? { grant } : {}) });
     return r.ok ? null : errorText(r.body, r.status);
   }
   /** Is this session's step-up still fresh? (Older APIs don't report it: treat as fresh.) */
@@ -2547,7 +2547,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    * Re-check it's you on the server: passcode, or a 2-step code. Shown when the API answers
    * step_up_required (the last check is more than 5 minutes old). Resolves true when done.
    */
-  function reCheck(box, why) {
+  function reCheck(box, why, grant) {
     return new Promise((resolve) => {
       const sf = (vaultInfo && vaultInfo.secondFactor) || {};
       const methods = [sf.totp && ['totp', 'Authenticator app'], sf.email && ['email', 'Email code'], sf.sms && ['sms', 'Text message code'], ['recovery', 'Recovery code']].filter(Boolean);
@@ -2569,7 +2569,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
         const p = q('[data-repass]').value;
         if (!p) return showMsg(msg, 'err', 'Enter your passcode.');
         showMsg(msg, 'warn', 'Checking…');
-        const problem = await passcodeRecheck(p);
+        const problem = await passcodeRecheck(p, grant);
         q('[data-repass]').value = '';
         return problem ? showMsg(msg, 'err', problem) : finish(true);
       });
@@ -2579,7 +2579,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
         if (done || passkeyButton.disabled) return;
         passkeyButton.disabled = true;
         try {
-          const r = await Vault.confirmWithPasskey(acctPost);
+          const r = await Vault.confirmWithPasskey(acctPost, grant);
           if (done) return;
           if (r && r.ok && r.body && r.body.steppedUp === true) return finish(true);
           showMsg(msg, 'err', r && r.body ? errorText(r.body, r.status) : 'Could not confirm with your passkey.');
@@ -2600,7 +2600,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
         const body = { method, code: q('[data-recode]').value.trim() };
         if (!body.code) return showMsg(msg, 'err', 'Enter the code.');
         if (method === 'email' || method === 'sms') body.challengeId = challengeId;
-        const r = await acctPost('/v1/account/2fa/verify', body);
+        const r = await acctPost('/v1/account/2fa/verify', { ...body, ...(grant ? { grant } : {}) });
         if (!r.ok) return showMsg(msg, 'err', errorText(r.body, r.status));
         return finish(true);
       });
@@ -2615,6 +2615,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     return new Promise((resolve) => {
       (async () => {
         const box = $('#' + id + '-stepup');
+        const grant = { action: 'delivery_confirm', resourceId: giftFor(id)[1].proof.id };
         const st = await vaultState();
         if (st !== 'locked' && st !== 'open') { showMsg(box, 'warn', 'Turn on release unlock first (see the top of this page), then slide again.'); focusVault(); resolve(false); return; }
         lockVault(null, { quiet: true }); // always a fresh check here, even if it was already unlocked
@@ -2638,16 +2639,16 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
           if (how === 'passcode' && !passcode) return showMsg(msg, 'err', 'Enter your passcode.');
           if (how === 'recovery') { const rk = box.querySelector('[data-steprecovery]'); if ($('#vaultRecovery')) $('#vaultRecovery').value = rk ? rk.value : ''; else pendingRecoveryKey = rk ? rk.value : ''; }
           showMsg(msg, 'warn', how === 'passkey' ? 'Waiting for Face ID or fingerprint…' : 'Checking…');
-          const problem = await openVault(how, passcode, { serverStepUp: true });
+          const problem = await openVault(how, passcode, { serverStepUp: true, grant });
           pass.value = '';
           if (problem) return showMsg(msg, 'err', problem);
           if (how === 'passcode') {
-            const again = await passcodeRecheck(passcode);
+            const again = await passcodeRecheck(passcode, grant);
             if (again) return showMsg(msg, 'err', again);
           } else if (!(await stepUpFresh())) {
             // Face ID / fingerprint opened the vault on this device; VeriChar also needs a fresh check.
             done = true;
-            const ok = await reCheck(box, 'Face ID / fingerprint worked. One more step: your passcode or a 2-step code.');
+            const ok = await reCheck(box, 'Face ID / fingerprint worked. One more step: your passcode or a 2-step code.', grant);
             box.innerHTML = ''; renderVault(); resolve(ok);
             return undefined;
           }
@@ -2768,7 +2769,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     let r;
     try {
       r = await api(`/v1/charity/deliveries/signatures/${d.requestId}/finish`, { method: 'POST', auth: true, body });
-      if (!r.ok && r.body && r.body.error === 'step_up_required' && !quiet && await reCheck(msg || $('#deliveriesMsg'), ERRORS.step_up_required)) {
+      if (!r.ok && r.body && r.body.error === 'step_up_required' && await reCheck(msg || $('#deliveriesMsg'), ERRORS.step_up_required, r.body.grant || (d.proofId ? { action: 'delivery_confirm', resourceId: d.proofId } : null))) {
         r = await api(`/v1/charity/deliveries/signatures/${d.requestId}/finish`, { method: 'POST', auth: true, body });
       }
     } finally { finishingDecision = false; }
@@ -2912,7 +2913,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
    * output, never anything biometric (BIPA). Returns { opened, steppedUp }, or null when this account has no
    * passkey registered with VeriChar (or the server check is unavailable): the old unlock + re-check path.
    */
-  async function passkeyOneTap(vault) {
+  async function passkeyOneTap(vault, grant) {
     const o = await acctPost('/v1/account/security/webauthn/step-up/options', {});
     if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return null;
     let r;
@@ -2922,7 +2923,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (e && e.message === 'no_server_passkey') return null;
       throw e;
     }
-    const ok = await acctPost('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: r.assertion });
+    const ok = await acctPost('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: r.assertion, ...(grant ? { grant } : {}) });
     return { opened: { payload: r.payload, dek: r.dek }, steppedUp: Boolean(ok.ok && ok.body && ok.body.steppedUp) };
   }
   /**
@@ -2932,15 +2933,15 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   // Recovery Key typed in the vault bar or in a confirm sheet.
   let pendingRecoveryKey = '';
   function recoveryKeyInput() { const el = $('#vaultRecovery'); const v = (el && el.value) || pendingRecoveryKey; pendingRecoveryKey = ''; if (el) el.value = ''; return String(v || '').trim(); }
-  async function openVault(how, passcode, { serverStepUp = false } = {}) {
+  async function openVault(how, passcode, { serverStepUp = false, grant = { action: 'vault_open' } } = {}) {
     const s = accountSessionInfo();
     if (!s || !vaultInfo) return VAULT_ENDED;
-    let v = await acctGet('/v1/account/vault');
+    let v = await acctGet(('/v1/account/vault?action=' + encodeURIComponent(grant.action) + (grant.resourceId ? '&resourceId=' + encodeURIComponent(grant.resourceId) : '')));
     let opened;
     try {
-      v = await Vault.fetchProtectedVault(v, acctPost, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id, decrypt: how === 'passkey' });
+      v = await Vault.fetchProtectedVault(v, acctPost, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id, decrypt: how === 'passkey', grant });
       if (!v.ok || !v.body || !v.body.vault) return v.status === 401 ? VAULT_ENDED : errorText(v.body, v.status);
-      const tap = v.opened ? { opened: v.opened } : serverStepUp && how === 'passkey' ? await passkeyOneTap(v.body.vault) : null;
+      const tap = v.opened ? { opened: v.opened } : serverStepUp && how === 'passkey' ? await passkeyOneTap(v.body.vault, grant) : null;
       opened = tap ? tap.opened : how === 'passkey'
         ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
         : how === 'recovery'
@@ -3076,8 +3077,14 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       if (reg.keyProtection === 'zk_vault') {
         if (!isVaultOpen()) {
           if (quiet) return undefined;
-          focusVault();
-          return showMsg(out, 'warn', 'Unlock first with your fingerprint or passkey, or your Vault Recovery Kit, at the top of this page, then tap “Unlock and release” again.');
+          if (vaultInfo && vaultInfo.vault && vaultInfo.vault.passkeys > 0 && Vault.passkeySupported() && accountSessionInfo()) {
+            const problem = await openVault('passkey', '', { serverStepUp: true, grant: { action: 'release_handoff', resourceId: p.id } });
+            if (problem) return showMsg(out, 'err', problem);
+            renderVault();
+          } else {
+            focusVault();
+            return showMsg(out, 'warn', 'Unlock first with your fingerprint or passkey, or your Vault Recovery Kit, at the top of this page, then tap “Unlock and release” again.');
+          }
         }
         const key = vaultReleaseKey(reg.keyId);
         if (!key) return showMsg(out, 'err', 'This gift was set up with a different VeriChar account. Sign in at Account & Privacy Settings with the charity wallet that listed this need.');
@@ -3091,7 +3098,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
       let r = await api(`/v1/custody/release-kits/${encodeURIComponent(condition)}/charity-half`, { method: 'POST', auth: true, body: { half } });
       if (!r.ok && r.body && r.body.error === 'step_up_required') {
         if (quiet) return showMsg(out, 'warn', 'One more step to hand your part to the vendor: tap “Unlock and release” and confirm it’s you again.');
-        if (await reCheck(out, ERRORS.step_up_required)) r = await api(`/v1/custody/release-kits/${encodeURIComponent(condition)}/charity-half`, { method: 'POST', auth: true, body: { half } });
+        if (await reCheck(out, ERRORS.step_up_required, { action: 'release_handoff', resourceId: p.id })) r = await api(`/v1/custody/release-kits/${encodeURIComponent(condition)}/charity-half`, { method: 'POST', auth: true, body: { half } });
       }
       if (!r.ok) return showMsg(out, 'err', errorText(r.body, r.status));
       toast('Handed to the vendor');

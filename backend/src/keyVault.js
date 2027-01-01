@@ -881,7 +881,7 @@
    * The server withheld the vault until a fresh step-up. One user-verified assertion both
    * records that step-up and, for a passkey unlock, opens the vault returned by the server.
    */
-  async function fetchProtectedVault(initial, post, { rpId, accountId, decrypt = true } = {}) {
+  async function fetchProtectedVault(initial, post, { rpId, accountId, decrypt = true, grant = { action: 'vault_open' } } = {}) {
     if (!initial || initial.status !== 403 || !initial.body || initial.body.error !== 'step_up_required' || !initial.body.vaultUnlock) return initial;
     const o = await post('/v1/account/security/webauthn/step-up/options', {});
     if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return o.ok ? { ok: false, status: 503, body: { error: 'webauthn_unavailable' } } : o;
@@ -902,7 +902,7 @@
     if (!(new Uint8Array(got.response.authenticatorData)[32] & 0x04)) throw new Error('user_not_verified');
     const prfOutput = combined ? prfOutputOf(got) : null;
     try {
-      const verified = await post('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: assertionJSON(got), includeVault: true });
+      const verified = await post('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: assertionJSON(got), includeVault: true, grant });
       if (!verified.ok || !verified.body || verified.body.steppedUp !== true || !verified.body.vault) {
         return verified.ok ? { ok: false, status: 403, body: { error: 'step_up_required' } } : verified;
       }
@@ -914,7 +914,7 @@
   }
 
   /** Server-only passkey confirmation for retrying an action after its previous check expired. */
-  async function confirmWithPasskey(post) {
+  async function confirmWithPasskey(post, grant) {
     const o = await post('/v1/account/security/webauthn/step-up/options', {});
     if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return o;
     const pk = o.body.publicKey;
@@ -925,7 +925,7 @@
     } });
     if (!got) throw Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
     if (!(new Uint8Array(got.response.authenticatorData)[32] & 0x04)) throw new Error('user_not_verified');
-    return post('/v1/account/security/webauthn/step-up/verify', { challengeId: o.challengeId, credential: assertionJSON(got) });
+    return post('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: assertionJSON(got), ...(grant ? { grant } : {}) });
   }
 
   return {

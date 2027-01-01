@@ -458,9 +458,9 @@ function createApiServer({
   mobilePushStore = createDefaultMobilePushStore(process.env, { getSession: (tokenHash) => accountSecurityStore.getSession(tokenHash) }),
   mobilePushEnv = process.env,
   smsSender = createSmsSender(process.env),
-  // Mandatory passcode + 2FA on browser key / release steps: on when ACCOUNT_SECURITY_ENFORCED=true
-  // (render.yaml pins it) and always on Mainnet.
-  accountSecurityEnforced = process.env.ACCOUNT_SECURITY_ENFORCED === 'true' || NETWORK === 'mainnet',
+  // Mandatory passcode + 2FA on browser key / release steps. Only an explicit false in tests
+  // or local development disables it; deployed services always enforce it.
+  accountSecurityEnforced = require('./accountSecurityEnforcement').accountSecurityEnforcedFromEnv(process.env) || NETWORK === 'mainnet',
   // Passkey relying party for server-side WebAuthn step-up (accountSecurityApi.js): WEBAUTHN_RP_ID and
   // WEBAUTHN_ORIGINS (comma-separated exact origins). Unset: rpId verichar.net, https://verichar.net and
   // https://www.verichar.net. WEBAUTHN_ALLOW_LOCALHOST=true allows http://localhost only off Mainnet and off production.
@@ -655,7 +655,7 @@ function createApiServer({
     vendorTrust,
     vendorPortalUrl: siblingPortalUrl(portalUrl, 'vendor'),
     charityPortalUrl: portalUrl,
-    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, consumeStepUp: handleAccount.consumeStepUp },
+    accountGate: { enforced: accountSecurityEnforced !== false || !require('./accountSecurityEnforcement').mayDisableAccountSecurity() || NETWORK === 'mainnet', requireFullSession: handleAccount.requireFullSession, consumeStepUp: handleAccount.consumeStepUp },
     vendorStore,
     pushNotifier,
   });
@@ -673,7 +673,7 @@ function createApiServer({
     donorPortalUrl: siblingPortalUrl(portalUrl, 'donate'),
     charityAuth: handleCharityPortal,
     screeningGate,
-    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, requireDonorRecordsSession: handleAccount.requireDonorRecordsSession, signedAccount: handleAccount.signedAccount },
+    accountGate: { enforced: accountSecurityEnforced !== false || !require('./accountSecurityEnforcement').mayDisableAccountSecurity() || NETWORK === 'mainnet', requireFullSession: handleAccount.requireFullSession, consumeStepUp: handleAccount.consumeStepUp, requireDonorRecordsSession: handleAccount.requireDonorRecordsSession, signedAccount: handleAccount.signedAccount },
     giftSecretKey: Buffer.isBuffer(accountDataKey) ? accountDataKey : null,
   });
   const handleEnterpriseGrants = createEnterpriseGrantRoutes({
@@ -1092,7 +1092,7 @@ function createApiServer({
         response.setHeader('allow', 'POST');
         return sendJson(response, 405, { error: 'method_not_allowed' });
       }
-      if (accountSecurityEnforced && !(await handleAccount.requireRoleSession(request, response, { role: 'enterprise' }))) return undefined;
+      if ((accountSecurityEnforced !== false || !require('./accountSecurityEnforcement').mayDisableAccountSecurity() || NETWORK === 'mainnet') && !(await handleAccount.requireRoleSession(request, response, { role: 'enterprise' }))) return undefined;
       const body = await readBody(request);
       if (body === null || typeof body !== 'object' || Array.isArray(body)) {
         return sendJson(response, 400, { error: 'invalid_json_or_body_too_large' });
