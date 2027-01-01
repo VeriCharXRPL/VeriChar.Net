@@ -65,7 +65,9 @@ BEGIN
     WHERE table_schema = current_schema() AND table_name = 'donor_gift_requests' AND column_name = 'xaman_hold'
   ) THEN
     ALTER TABLE donor_gift_requests ADD COLUMN xaman_hold BOOLEAN NOT NULL DEFAULT false;
-    UPDATE donor_gift_requests SET xaman_hold = true WHERE status = 'started' AND method = 'xaman';
+    UPDATE donor_gift_requests SET xaman_hold = true
+      WHERE status = 'started' AND method = 'xaman'
+        AND (no_lls_pending OR signed_tx_hash IS NOT NULL);
   END IF;
 END $$;
 ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS start_ledger_index BIGINT;

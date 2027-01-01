@@ -157,6 +157,7 @@ describe('Xaman auditor conditional-pass fixes', () => {
     const need = await publishNeed();
     const g = await startGift(need);
     assert.equal(g.start.status, 201, JSON.stringify(g.start.body));
+    xaman.payloads.get(g.created.uuid).meta.exists = false;
     const stored = await stores.donorStore.getRequest(g.start.body.gift.id);
     const cancelAfter = stored.cancelAfter;
     assert.ok(Number.isInteger(cancelAfter));
@@ -183,6 +184,7 @@ describe('Xaman auditor conditional-pass fixes', () => {
     const need = await publishNeed();
     const g = await startGift(need);
     assert.equal(g.start.status, 201, JSON.stringify(g.start.body));
+    xaman.payloads.get(g.created.uuid).meta.exists = false;
     const stored = await stores.donorStore.getRequest(g.start.body.gift.id);
     land(g.created.body.txjson, sha('unseen' + need.id).toUpperCase());
     clock += 16 * 60_000;
@@ -204,7 +206,7 @@ describe('Xaman auditor conditional-pass fixes', () => {
     const stored = await stores.donorStore.getRequest(g.start.body.gift.id);
     assert.equal(stored.noLlsPending, true);
     assert.ok(stored.signedTxHash);
-    xaman.payloads.delete(g.created.uuid);
+    xaman.payloads.get(g.created.uuid).meta.exists = false;
     const again = await finish();
     assert.equal(again.status, 202, JSON.stringify(again.body));
     assert.equal(again.body.state, 'waiting_for_ledger');
@@ -262,14 +264,14 @@ describe('Xaman auditor conditional-pass fixes', () => {
     assert.deepEqual([ended.status, ended.body.error], [409, 'escrow_tx_failed'], JSON.stringify(ended.body));
   });
 
-  it('UX: heldUntil is the stored CancelAfter, not the 15-minute reservation', async () => {
+  it('UX: heldUntil stays the normal hold until the gift is signed and pending', async () => {
     const need = await publishNeed();
     const g = await startGift(need);
     assert.equal(g.start.status, 201, JSON.stringify(g.start.body));
     const stored = await stores.donorStore.getRequest(g.start.body.gift.id);
-    const expected = new Date(fromXrplTime(stored.cancelAfter)).toISOString();
-    assert.equal(g.start.body.gift.heldUntil, expected);
-    assert.notEqual(g.start.body.gift.heldUntil, stored.expiresAt);
+    assert.equal(g.start.body.gift.heldUntil, stored.expiresAt);
+    const longDate = new Date(fromXrplTime(stored.cancelAfter)).toISOString();
+    assert.notEqual(g.start.body.gift.heldUntil, longDate);
   });
 
   it('Info: finish and reconcile together link a landed gift once', async () => {

@@ -58,7 +58,8 @@ function createEnterpriseGrantRoutes({
   requirePostQuantum = REQUIRE_POST_QUANTUM,
 }) {
   function heldUntilOf(rec) {
-    if (rec && rec.method === 'xaman' && (rec.xamanHold === true || rec.noLlsPending === true) && Number.isInteger(rec.cancelAfter)) {
+    const signedPending = rec && (rec.noLlsPending === true || Number.isInteger(rec.lastLedgerSequence));
+    if (rec && rec.method === 'xaman' && signedPending && Number.isInteger(rec.cancelAfter)) {
       return new Date(fromXrplTime(rec.cancelAfter)).toISOString();
     }
     return rec.expiresAt;
@@ -287,7 +288,7 @@ function createEnterpriseGrantRoutes({
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
     if (Object.keys(body).length) return sendJson(response, 400, { error: 'unknown_field' });
-    const reqRecord = await donorStore.getRequest(grantId);
+    let reqRecord = await donorStore.getRequest(grantId);
     // Only the grant this company started from its own linked wallet.
     if (!reqRecord || reqRecord.donorAccount !== account) return sendJson(response, 404, { error: 'grant_not_found' });
     if (reqRecord.status === 'linked') {
@@ -298,6 +299,10 @@ function createEnterpriseGrantRoutes({
       found = { hash: reqRecord.signedTxHash };
     }
     if (found.error) return sendJson(response, found.status, { error: found.error });
+    if (reqRecord.method === 'xaman' && Number.isInteger(found.lastLedgerSequence) && typeof donorStore.recordSignedLls === 'function') {
+      const saved = await donorStore.recordSignedLls(reqRecord.id, { hash: found.hash || null, lastLedgerSequence: found.lastLedgerSequence });
+      if (saved) reqRecord = saved;
+    }
     if (found.state === 'wrong_network') {
       await releaseIfSupported(reqRecord.id);
       return sendJson(response, 409, { error: 'wrong_network', expected: network, actual: found.dispatchedNetwork });

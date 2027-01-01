@@ -142,7 +142,9 @@ function createXamanClient({ apiKey, apiSecret, fetchImpl = fetch, endpoint = XA
     let json = null;
     try { json = await response.json(); } catch { json = null; }
     if (!response.ok || !json || typeof json !== 'object' || json.error) {
-      throw new XamanError(response.status === 401 || response.status === 403 ? 'xaman_auth_failed' : 'xaman_error', 503);
+      const err = new XamanError(response.status === 401 || response.status === 403 ? 'xaman_auth_failed' : 'xaman_error', 503);
+      err.httpStatus = response.status;
+      throw err;
     }
     return json;
   }

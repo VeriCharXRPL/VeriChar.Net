@@ -186,6 +186,14 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       }
       return strip(r);
     },
+    async recordSignedLls(id, { hash, lastLedgerSequence }) {
+      const r = requests.get(id);
+      if (!r || r.status !== 'started') return null;
+      if (hash) r.signedTxHash = String(hash).toUpperCase();
+      if (Number.isInteger(lastLedgerSequence)) r.lastLedgerSequence = lastLedgerSequence;
+      r.xamanHold = true;
+      return strip(r);
+    },
     async listNoLlsCandidates(limit = 25, nowMs = now()) {
       const due = (r) => {
         if (r.status !== 'started' || r.method !== 'xaman') return false;
@@ -463,6 +471,18 @@ function createPgDonorStore({ pool } = {}) {
           Number.isInteger(facts.sequence) ? facts.sequence : null,
           Number.isInteger(facts.ticketSequence) ? facts.ticketSequence : null,
           Number.isInteger(facts.cancelAfter) ? facts.cancelAfter : null]
+      );
+      return rows[0] ? requestFromRow(rows[0]) : null;
+    },
+    async recordSignedLls(id, { hash, lastLedgerSequence }) {
+      const { rows } = await getPool().query(
+        `UPDATE donor_gift_requests SET
+           signed_tx_hash = COALESCE(signed_tx_hash, $2),
+           last_ledger_sequence = COALESCE($3, last_ledger_sequence),
+           xaman_hold = true
+         WHERE id = $1 AND status = 'started'
+         RETURNING *`,
+        [id, hash ? String(hash).toUpperCase() : null, Number.isInteger(lastLedgerSequence) ? lastLedgerSequence : null]
       );
       return rows[0] ? requestFromRow(rows[0]) : null;
     },

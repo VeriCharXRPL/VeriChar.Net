@@ -351,6 +351,7 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     const need = await publishNeed();
     const g = await startGrant(ent.token, need);
     assert.equal(g.status, 201, JSON.stringify(g.body));
+    xaman.payloads.get(xaman.last().uuid).meta.exists = false;
     const stored = await donorStore.getRequest(g.body.grant.id);
     clock += 16 * 60_000;
     ledger.validatedCloseTime = async () => stored.cancelAfter;

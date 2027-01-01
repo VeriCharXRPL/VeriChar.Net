@@ -534,7 +534,8 @@ function createDonorRoutes({
   }
 
   function heldUntilOf(rec) {
-    if (rec && rec.method === 'xaman' && (rec.xamanHold === true || rec.noLlsPending === true) && Number.isInteger(rec.cancelAfter)) {
+    const signedPending = rec && (rec.noLlsPending === true || Number.isInteger(rec.lastLedgerSequence));
+    if (rec && rec.method === 'xaman' && signedPending && Number.isInteger(rec.cancelAfter)) {
       return new Date(fromXrplTime(rec.cancelAfter)).toISOString();
     }
     return rec.expiresAt;
@@ -576,7 +577,7 @@ function createDonorRoutes({
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
     if (Object.keys(body).some((k) => k !== 'txHash' && k !== 'requestSecret')) return sendJson(response, 400, { error: 'unknown_field' });
-    const reqRecord = await donorStore.getRequest(requestId);
+    let reqRecord = await donorStore.getRequest(requestId);
     if (!reqRecord) return sendJson(response, 404, { error: 'gift_not_found' });
     if (!(await ownsGift(request, reqRecord, body))) return sendJson(response, 404, { error: 'gift_not_found' });
     const endGiftCookie = () => clearXamanResumeCookie(request, response, 'donorGift', reqRecord.id);
@@ -589,6 +590,10 @@ function createDonorRoutes({
       found = { hash: reqRecord.signedTxHash };
     }
     if (found.error) return sendJson(response, found.status, { error: found.error });
+    if (reqRecord.method === 'xaman' && Number.isInteger(found.lastLedgerSequence) && typeof donorStore.recordSignedLls === 'function') {
+      const saved = await donorStore.recordSignedLls(reqRecord.id, { hash: found.hash || null, lastLedgerSequence: found.lastLedgerSequence });
+      if (saved) reqRecord = saved;
+    }
     if (found.state === 'wrong_network') {
       await releaseIfSupported(reqRecord.id);
       endGiftCookie();

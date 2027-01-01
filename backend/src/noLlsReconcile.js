@@ -84,15 +84,47 @@ function createNoLlsReconciler({ donorStore, deliveryStore, ledger, xamanClient,
     return null;
   }
 
-  async function discover(reqRecord) {
-    if (reqRecord.noLlsPending) return factsFromRecord(reqRecord);
-    if (!xamanClient || !reqRecord.payloadUuid) return null;
+  function signedFactsRecorded(reqRecord) {
+    return reqRecord.noLlsPending === true || Boolean(reqRecord.signedTxHash);
+  }
+
+  function normalExpiryReached(reqRecord) {
+    const expires = Date.parse(reqRecord.expiresAt);
+    return Number.isFinite(expires) && now() >= expires;
+  }
+
+  async function release(reqRecord) {
+    if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(reqRecord.id, now());
+    return 'released';
+  }
+
+  async function releaseAtNormalExpiry(reqRecord) {
+    if (!normalExpiryReached(reqRecord)) return 'pending';
+    return release(reqRecord);
+  }
+
+  // docs.xaman.dev payload get: a payload that cannot be fetched returns null.
+  // Our REST client throws instead. Only HTTP 404, or a body saying the payload
+  // does not exist, is missing. Timeouts, 429, 5xx and auth failures are transient.
+  function payloadMissing(payload) {
+    const meta = payload && payload.meta;
+    return Boolean(meta && meta.exists === false);
+  }
+
+  function payloadGone(error) {
+    return Boolean(error && (error.httpStatus === 404 || error.code === 'xaman_not_found'));
+  }
+
+  async function readPayload(reqRecord) {
+    if (!xamanClient || !reqRecord.payloadUuid) return { kind: 'missing' };
     let payload;
     try {
       payload = await xamanClient.getPayload(reqRecord.payloadUuid);
-    } catch {
-      return null;
+    } catch (error) {
+      if (payloadGone(error)) return { kind: 'missing' };
+      return { kind: 'transient' };
     }
+    if (payload == null || payloadMissing(payload)) return { kind: 'missing' };
     const found = verifySignedTxPayload(payload, {
       payloadUuid: reqRecord.payloadUuid,
       txType: 'EscrowCreate',
@@ -100,8 +132,129 @@ function createNoLlsReconciler({ donorStore, deliveryStore, ledger, xamanClient,
       expiresAtMs: Date.parse(reqRecord.expiresAt),
       nowMs: now(),
     });
-    if (found.error) return null;
-    return prepareNoLls({ donorStore }, reqRecord, found);
+    return { kind: 'answer', found, payload };
+  }
+
+  async function linkByHash(reqRecord, hash) {
+    if (!hash || !ledger || typeof ledger.inspectEscrowCreateTx !== 'function') return null;
+    const inspected = await ledger.inspectEscrowCreateTx(hash);
+    if (inspected && inspected.status === 'ok') return linkLanded(reqRecord, inspected);
+    if (inspected && inspected.status === 'failed') {
+      const original = reqRecord.rolledOverFromEscrowId ? await deliveryStore.getEscrow(reqRecord.rolledOverFromEscrowId) : null;
+      const originalKnown = !reqRecord.rolledOverFromEscrowId || Boolean(original && original.owner);
+      if (originalKnown && escrowBelongsToRequest(inspected, reqRecord, { originalOwner: original && original.owner })) {
+        return release(reqRecord);
+      }
+      return 'pending';
+    }
+    return null;
+  }
+
+  async function followLls(reqRecord, found) {
+    const hash = (found && found.hash) || reqRecord.signedTxHash;
+    const lls = Number.isInteger(found && found.lastLedgerSequence) ? found.lastLedgerSequence : reqRecord.lastLedgerSequence;
+    if (hash && Number.isInteger(lls) && typeof donorStore.recordSignedLls === 'function') {
+      const saved = await donorStore.recordSignedLls(reqRecord.id, { hash, lastLedgerSequence: lls });
+      if (saved) reqRecord = saved;
+    }
+    const linked = await linkByHash(reqRecord, hash);
+    if (linked) return linked;
+    if (!Number.isInteger(lls) || !ledger || typeof ledger.validatedLedgerIndex !== 'function') return 'pending';
+    const current = await ledger.validatedLedgerIndex();
+    if (current >= lls) {
+      const again = await linkByHash(reqRecord, hash);
+      if (again) return again;
+      return release(reqRecord);
+    }
+    return 'pending';
+  }
+
+  async function followNoLls(reqRecord, facts) {
+    if (facts.startLedgerIndex == null) facts.startLedgerIndex = reqRecord.startLedgerIndex;
+    const judged = await judgeNoLastLedger(ledger, facts);
+    if (judged.kind === 'landed') return linkLanded(reqRecord, judged.inspected);
+    if (judged.kind === 'failed') {
+      if (judged.inspected && judged.inspected.status === 'failed') {
+        const original = reqRecord.rolledOverFromEscrowId ? await deliveryStore.getEscrow(reqRecord.rolledOverFromEscrowId) : null;
+        const originalKnown = !reqRecord.rolledOverFromEscrowId || Boolean(original && original.owner);
+        if (!(originalKnown && escrowBelongsToRequest(judged.inspected, reqRecord, { originalOwner: original && original.owner }))) {
+          return 'pending';
+        }
+      }
+      return release(reqRecord);
+    }
+    return 'pending';
+  }
+
+  async function storedSigned(reqRecord) {
+    if (reqRecord.noLlsPending) return followNoLls(reqRecord, factsFromRecord(reqRecord));
+    if (reqRecord.signedTxHash && Number.isInteger(reqRecord.lastLedgerSequence)) {
+      return followLls(reqRecord, { hash: reqRecord.signedTxHash, lastLedgerSequence: reqRecord.lastLedgerSequence });
+    }
+    if (reqRecord.signedTxHash) {
+      const linked = await linkByHash(reqRecord, reqRecord.signedTxHash);
+      if (linked) return linked;
+    }
+    return null;
+  }
+
+  async function reconcileOne(reqRecord) {
+    if (reqRecord.noLlsPending) {
+      const facts = factsFromRecord(reqRecord);
+      if (facts) return followNoLls(reqRecord, facts);
+    }
+
+    const read = await readPayload(reqRecord);
+    if (read.kind === 'transient') return 'pending';
+
+    if (read.kind === 'answer') {
+      const found = read.found;
+      if (found.error) {
+        // A payload Xaman returned but that does not match is not proof it is gone.
+        if (signedFactsRecorded(reqRecord)) {
+          const stored = await storedSigned(reqRecord);
+          if (stored) return stored;
+        }
+        return 'pending';
+      }
+      if (found.state === 'declined' || found.state === 'expired') {
+        if (signedFactsRecorded(reqRecord)) {
+          const stored = await storedSigned(reqRecord);
+          if (stored) return stored;
+        }
+        return releaseAtNormalExpiry(reqRecord);
+      }
+      if (found.state === 'waiting_for_signature') return releaseAtNormalExpiry(reqRecord);
+      if (found.state === 'wrong_network' || found.state === 'wrong_account' || found.state === 'tx_failed') {
+        if (signedFactsRecorded(reqRecord) && found.state === 'tx_failed') {
+          const stored = await storedSigned(reqRecord);
+          if (stored) return stored;
+        }
+        return release(reqRecord);
+      }
+
+      const signedNoLls = found.signedTx && found.signedTx.lastLedgerSequence == null;
+      if (signedNoLls || reqRecord.noLlsPending) {
+        const facts = await prepareNoLls({ donorStore }, reqRecord, found);
+        if (facts) return followNoLls(reqRecord, facts);
+      }
+      if (Number.isInteger(found.lastLedgerSequence) || (found.hash && !signedNoLls)) {
+        if (found.state === 'waiting_for_ledger' || found.hash) return followLls(reqRecord, found);
+      }
+      if (found.state === 'waiting_for_ledger') {
+        // Signed, but the blob is not available yet. Not unsigned.
+        return 'pending';
+      }
+      return 'pending';
+    }
+
+    // Xaman is missing. CancelAfter is the bound only when no signed facts were recorded.
+    if (signedFactsRecorded(reqRecord)) {
+      const stored = await storedSigned(reqRecord);
+      if (stored) return stored;
+      return 'pending';
+    }
+    return unseenBlob(reqRecord);
   }
 
   async function unseenBlob(reqRecord) {
@@ -114,35 +267,6 @@ function createNoLlsReconciler({ donorStore, deliveryStore, ledger, xamanClient,
     if (Number.isSafeInteger(closeTime) && Number.isInteger(reqRecord.cancelAfter) && closeTime > reqRecord.cancelAfter) {
       const again = await linkIfPresent(reqRecord);
       if (again) return again;
-      if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(reqRecord.id, now());
-      return 'released';
-    }
-    return 'pending';
-  }
-
-  async function reconcileOne(reqRecord) {
-    let facts = null;
-    try {
-      facts = await discover(reqRecord);
-    } catch {
-      facts = reqRecord.noLlsPending ? factsFromRecord(reqRecord) : null;
-    }
-    if (!facts) {
-      if (reqRecord.noLlsPending) facts = factsFromRecord(reqRecord);
-      else return unseenBlob(reqRecord);
-    }
-    if (!facts) return unseenBlob(reqRecord);
-    if (facts.startLedgerIndex == null) facts.startLedgerIndex = reqRecord.startLedgerIndex;
-    const judged = await judgeNoLastLedger(ledger, facts);
-    if (judged.kind === 'landed') return linkLanded(reqRecord, judged.inspected);
-    if (judged.kind === 'failed') {
-      if (judged.inspected && judged.inspected.status === 'failed') {
-        const original = reqRecord.rolledOverFromEscrowId ? await deliveryStore.getEscrow(reqRecord.rolledOverFromEscrowId) : null;
-        const originalKnown = !reqRecord.rolledOverFromEscrowId || Boolean(original && original.owner);
-        if (!(originalKnown && escrowBelongsToRequest(judged.inspected, reqRecord, { originalOwner: original && original.owner }))) {
-          return 'pending';
-        }
-      }
       if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(reqRecord.id, now());
       return 'released';
     }
