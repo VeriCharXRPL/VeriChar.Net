@@ -80,7 +80,8 @@ function sealPushToken(keys, binding, token) {
 }
 function openWith(encKey, binding, sealed) {
   return (body, bodyAad) => {
-    const d = createDecipheriv('aes-256-gcm', encKey, sealed.nonce);
+    if (!(sealed.authTag instanceof Uint8Array) || sealed.authTag.length !== 16) throw new Error('push_token_unreadable');
+    const d = createDecipheriv('aes-256-gcm', encKey, sealed.nonce, { authTagLength: 16 });
     d.setAAD(bodyAad || aad(binding));
     d.setAuthTag(sealed.authTag);
     return Buffer.concat([d.update(body), d.final()]).toString('utf8');

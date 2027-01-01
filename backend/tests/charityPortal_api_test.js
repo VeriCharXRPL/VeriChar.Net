@@ -316,7 +316,7 @@ describe('charity portal API (in-memory stores)', () => {
     const other = encryptPrivateData({
       organizationName: 'Second Org', contactName: 'A', contactEmail: 'a@example.org', website: '',
       taxId: '111111111', xrplAccount: otherWallet.classicAddress, publicSummary: '',
-    }, DATA_KEY);
+    }, DATA_KEY, { id: id2, kind: 'charity' });
     apps.rows.set(id2, {
       id: id2, kind: 'charity', status: 'verified', public_listing: false, public_name: '', xrpl_account: null,
       private_data: other.data, private_nonce: other.nonce, private_auth_tag: other.authTag,

@@ -302,7 +302,7 @@ describe('expired escrow discovery and permissionless sweep (mock validated ledg
         if (req.command === 'tx') {
           const seq = Number(req.transaction.slice(0, 4));
           const tx = { TransactionType: 'EscrowCreate', Account: OWNER, Sequence: seq, ...(txOverrides[seq] || {}) };
-          return { result: { hash: req.transaction, tx_json: tx } };
+          return { result: { hash: req.transaction, tx_json: tx, validated: true, meta: { TransactionResult: 'tesSUCCESS' } } };
         }
         throw new Error(`unexpected ${req.command}`);
       },

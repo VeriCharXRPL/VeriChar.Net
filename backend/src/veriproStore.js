@@ -109,11 +109,11 @@ function pgConflict(err) {
  * use, so the shared donor / custody / delivery path can read the member's linked
  * XRPL wallet.
  */
-function sealAnchorPrivateData(member) {
+function sealAnchorPrivateData(member, anchorId) {
   return encryptPrivateData({
     organizationName: member.organizationName,
     xrplAccount: member.xrplAddress,
-  });
+  }, undefined, { id: anchorId, kind: 'veripro_member' });
 }
 
 function anchorWalletReadable(row, member) {
@@ -395,7 +395,7 @@ function createMemoryVeriProStore() {
       const live = members.get(member.id);
       if (!live || live.deletedAt) throw new Error('VeriPro member not found.');
       const anchorId = live.applicationId || member.applicationId || randomUUID();
-      const sealed = sealAnchorPrivateData(member);
+      const sealed = sealAnchorPrivateData(member, anchorId);
       const anchor = {
         id: anchorId,
         kind: 'veripro_member',
@@ -768,7 +768,7 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
           [member.applicationId],
         );
         if (existing.rows[0] && existing.rows[0].kind === 'veripro_member' && !anchorWalletReadable(existing.rows[0], member)) {
-          const resealed = sealAnchorPrivateData(member);
+          const resealed = sealAnchorPrivateData(member, member.applicationId);
           await db().query(
             `UPDATE applications
                 SET private_data = $2, private_nonce = $3, private_auth_tag = $4, updated_at = $5
@@ -784,7 +784,7 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       // applications columns, including NOT NULL public_name. public_listing stays FALSE
       // so VeriPro members never appear in the general charity public directory.
       const anchorId = randomUUID();
-      const sealed = sealAnchorPrivateData(member);
+      const sealed = sealAnchorPrivateData(member, anchorId);
       await db().query(
         `INSERT INTO applications (
            id, kind, public_name, public_summary, xrpl_account, public_listing,

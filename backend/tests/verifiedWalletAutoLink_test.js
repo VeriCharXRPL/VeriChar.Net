@@ -30,7 +30,7 @@ async function addApplication(f, { kind = 'charity', email, address, status = 'v
     publicSummary: '',
   };
   await f.apps.create({ id, kind, publicName: '', publicSummary: '', xrplAccount: null, publicListing: false },
-    encryptPrivateData(privateData, DATA_KEY));
+    encryptPrivateData(privateData, DATA_KEY, { id, kind }));
   Object.assign(f.apps.rows.get(id), { status, ...patch });
   return id;
 }

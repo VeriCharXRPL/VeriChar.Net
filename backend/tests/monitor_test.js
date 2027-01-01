@@ -58,8 +58,8 @@ describe('monitor', () => {
     const { validated, delivered } = extractDeliveredAmount(tx);
     assert.equal(validated, false);
     assert.equal(isSuccessfulValidated(tx), false);
-    // delivered may still be parsed, but must not count as successful validated
-    assert.equal(delivered, '1000000');
+    // Not validated: the delivered amount is not reported either.
+    assert.equal(delivered, null);
   });
 
   it('rejects tesSUCCESS when validated is false', () => {

@@ -295,4 +295,181 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     const done = await call('POST', '/v1/enterprise/grants/' + r.body.grant.id + '/finish', { token: ent.token, body: {} });
     assert.deepEqual([done.status, done.body], [409, { error: 'grant_wrong_owner' }]);
   });
+  it('M-2: a signed grant EscrowCreate that never validates ends once its LastLedgerSequence has passed', async () => {
+    const need = await publishNeed();
+    const r = await startGrant(ent.token, need);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const payload = xaman.last();
+    const finish = () => call('POST', '/v1/enterprise/grants/' + r.body.grant.id + '/finish', { token: ent.token, body: {} });
+    const hash = sha('ent-dropped' + need.id).toUpperCase();
+    xaman.signTx(payload.uuid, { txid: hash, account: company.classicAddress, dispatched: 'terQUEUED' });
+    const tx = { ...payload.body.txjson, Account: company.classicAddress, Sequence: 91, Fee: '12', SigningPubKey: company.publicKey, LastLedgerSequence: ledger.ledgerIndex + 10 };
+    xaman.payloads.get(payload.uuid).response.hex = company.sign(tx).tx_blob;
+    const waiting = await finish();
+    assert.deepEqual([waiting.status, waiting.body.state], [202, 'waiting_for_ledger'], JSON.stringify(waiting.body));
+    ledger.ledgerIndex += 10;
+    const ended = await finish();
+    assert.deepEqual([ended.status, ended.body.error], [409, 'escrow_tx_failed'], JSON.stringify(ended.body));
+    ledger.ledgerIndex -= 10;
+    clock += 1000;
+    const again = await startGrant(ent.token, need);
+    assert.equal(again.status, 201, 'the reservation is released: ' + JSON.stringify(again.body));
+  });
+  for (const withHash of [true, false]) {
+    it('enterprise finish keeps a passed LastLedgerSequence pending until ledger history is complete' + (withHash ? '' : ', without a transaction hash'), async () => {
+      const need = await publishNeed();
+      const r = await startGrant(ent.token, need);
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const id = r.body.grant.id;
+      const payload = xaman.last();
+      const finish = () => call('POST', '/v1/enterprise/grants/' + id + '/finish', { token: ent.token, body: {} });
+      const lls = ledger.ledgerIndex + 10;
+      const tx = { ...payload.body.txjson, Account: company.classicAddress, Sequence: 91, Fee: '12', SigningPubKey: company.publicKey, LastLedgerSequence: lls };
+      const blob = company.sign(tx).tx_blob;
+      xaman.signTx(payload.uuid, { txid: withHash ? require('xrpl').hashes.hashSignedTx(blob).toUpperCase() : null, account: company.classicAddress, dispatched: 'terQUEUED' });
+      xaman.payloads.get(payload.uuid).response.hex = blob;
+
+      const start = (await donorStore.getRequest(id)).startLedgerIndex;
+      let complete = 'empty';
+      let fail = false;
+      const real = require('../src/deliveryLedger').createDeliveryLedger({
+        openClient: async () => ({
+          isConnected: () => false,
+          async request(q) {
+            if (q.command === 'server_info') {
+              if (fail) throw new Error('history unavailable');
+              return { result: { info: { complete_ledgers: complete } } };
+            }
+            if (q.command === 'ledger') return { result: { ledger_index: ledger.ledgerIndex } };
+            throw new Error('unexpected ' + q.command);
+          },
+        }),
+      });
+      const original = ledger.historyCovers;
+      const initial = ledger.ledgerIndex;
+      ledger.historyCovers = (...args) => real.historyCovers(...args);
+      ledger.ledgerIndex = lls + 1;
+      try {
+        for (const history of [start + '-' + (lls - 1), (start + 1) + '-' + (lls + 1), start + '-' + (start + 1) + ',' + (start + 3) + '-' + (lls + 1), 'empty']) {
+          complete = history;
+          const waiting = await finish();
+          assert.deepEqual([waiting.status, waiting.body.state], [202, 'waiting_for_ledger'], history + ': ' + JSON.stringify(waiting.body));
+          assert.equal((await donorStore.getRequest(id)).xamanHold, true);
+        }
+        fail = true;
+        const unavailable = await finish();
+        assert.deepEqual([unavailable.status, unavailable.body.state], [202, 'waiting_for_ledger'], JSON.stringify(unavailable.body));
+        fail = false;
+        const blocked = await startGrant(ent.token, need);
+        assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+        assert.equal(blocked.body.error, 'need_reserved');
+
+        complete = start + '-' + lls;
+        const ended = await finish();
+        assert.deepEqual([ended.status, ended.body.error], [409, 'escrow_tx_failed'], JSON.stringify(ended.body));
+        assert.equal((await donorStore.getRequest(id)).xamanHold, false);
+        clock += 1000;
+        const again = await startGrant(ent.token, need);
+        assert.equal(again.status, 201, JSON.stringify(again.body));
+      } finally {
+        ledger.historyCovers = original;
+        ledger.ledgerIndex = initial;
+      }
+    });
+  }
+  it('no-LLS: an enterprise grant stays pending past 1000 ledgers and ends when its Sequence is used', async () => {
+    const need = await publishNeed();
+    const r = await startGrant(ent.token, need);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const payload = xaman.last();
+    const finish = () => call('POST', '/v1/enterprise/grants/' + r.body.grant.id + '/finish', { token: ent.token, body: {} });
+    xaman.signTx(payload.uuid, { txid: null, account: company.classicAddress, dispatched: 'terQUEUED' });
+    const tx = { ...payload.body.txjson, Account: company.classicAddress, Sequence: 92, Fee: '12', SigningPubKey: company.publicKey };
+    delete tx.LastLedgerSequence;
+    xaman.payloads.get(payload.uuid).response.hex = company.sign(tx).tx_blob;
+    ledger.validatedAccountSequence = async () => 92;
+    ledger.validatedCloseTime = async () => 1;
+    const initial = ledger.ledgerIndex;
+    try {
+      const waiting = await finish();
+      assert.deepEqual([waiting.status, waiting.body.state], [202, 'waiting_for_ledger'], JSON.stringify(waiting.body));
+      ledger.ledgerIndex = initial + 1001;
+      const still = await finish();
+      assert.deepEqual([still.status, still.body.state], [202, 'waiting_for_ledger'], JSON.stringify(still.body));
+      const againPending = await startGrant(ent.token, need);
+      assert.equal(againPending.status, 409, JSON.stringify(againPending.body));
+      ledger.validatedAccountSequence = async () => 93;
+      const ended = await finish();
+      assert.deepEqual([ended.status, ended.body.error], [409, 'escrow_tx_failed'], JSON.stringify(ended.body));
+    } finally {
+      ledger.ledgerIndex = initial;
+    }
+    clock += 1000;
+    const again = await startGrant(ent.token, need);
+    assert.equal(again.status, 201, 'the reservation is released: ' + JSON.stringify(again.body));
+  });
+
+  it('M-a enterprise: an unseen Xaman grant stays reserved after 15 minutes until stored CancelAfter', async () => {
+    const need = await publishNeed();
+    const g = await startGrant(ent.token, need);
+    assert.equal(g.status, 201, JSON.stringify(g.body));
+    xaman.payloads.get(xaman.last().uuid).meta.exists = false;
+    const stored = await donorStore.getRequest(g.body.grant.id);
+    clock += 16 * 60_000;
+    ledger.validatedCloseTime = async () => stored.cancelAfter;
+    const held = await server.noLlsReconcile.runOnce();
+    const still = await donorStore.getRequest(g.body.grant.id);
+    assert.equal(still.status, 'started', JSON.stringify(held));
+    assert.equal(still.xamanHold, true);
+    const second = await startGrant(ent.token, need);
+    assert.equal(second.status, 409, JSON.stringify(second.body));
+    assert.equal(second.body.error, 'need_reserved');
+    ledger.validatedCloseTime = async () => stored.cancelAfter + 1;
+    clock += 31_000;
+    const released = await server.noLlsReconcile.runOnce();
+    assert.ok(released.released >= 1, JSON.stringify(released));
+    clock += 1000;
+    const third = await startGrant(ent.token, need);
+    assert.equal(third.status, 201, JSON.stringify(third.body));
+  });
+
+  it('M-b enterprise: finish uses stored no-LLS facts when Xaman no longer has the payload', async () => {
+    const need = await publishNeed();
+    const g = await startGrant(ent.token, need);
+    assert.equal(g.status, 201, JSON.stringify(g.body));
+    const created = xaman.last();
+    xaman.signTx(created.uuid, { txid: null, account: company.classicAddress, dispatched: 'terQUEUED' });
+    const tx = { ...created.body.txjson, Account: company.classicAddress, Sequence: 77, Fee: '12', SigningPubKey: company.publicKey };
+    delete tx.LastLedgerSequence;
+    xaman.payloads.get(created.uuid).response.hex = company.sign(tx).tx_blob;
+    ledger.validatedAccountSequence = async () => 77;
+    ledger.validatedCloseTime = async () => 1;
+    ledger.historyCovers = async () => true;
+    const finish = () => call('POST', '/v1/enterprise/grants/' + g.body.grant.id + '/finish', { token: ent.token, body: {} });
+    const waiting = await finish();
+    assert.equal(waiting.status, 202, JSON.stringify(waiting.body));
+    xaman.payloads.delete(created.uuid);
+    const again = await finish();
+    assert.equal(again.status, 202, JSON.stringify(again.body));
+    assert.equal(again.body.state, 'waiting_for_ledger');
+  });
+
+  it('enterprise start uses the cached ledger index when the current index cannot be read', async () => {
+    const original = ledger.validatedLedgerIndex;
+    try {
+      const need = await publishNeed();
+      const first = await startGrant(ent.token, need);
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      const cachedIndex = (await donorStore.getRequest(first.body.grant.id)).startLedgerIndex;
+      assert.equal(cachedIndex, ledger.ledgerIndex);
+
+      ledger.validatedLedgerIndex = async () => { throw new Error('down'); };
+      const secondNeed = await publishNeed();
+      const cached = await startGrant(ent.token, secondNeed);
+      assert.equal(cached.status, 201, JSON.stringify(cached.body));
+      assert.ok(Number.isInteger((await donorStore.getRequest(cached.body.grant.id)).startLedgerIndex));
+    } finally {
+      ledger.validatedLedgerIndex = original;
+    }
+  });
 });

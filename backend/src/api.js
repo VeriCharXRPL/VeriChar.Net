@@ -78,6 +78,7 @@ const { createVendorPortalRoutes } = require('./vendorPortalApi');
 const { createDefaultVendorStore } = require('./vendorStore');
 const enterpriseTrail = require('./enterpriseTrail');
 const { createEnterpriseGrantRoutes } = require('./enterpriseGrants');
+const { createNoLlsReconciler } = require('./noLlsReconcile');
 const { createDefaultDonorStore } = require('./donorStore');
 const { createAccountSecurityRoutes } = require('./accountSecurityApi');
 const { createDefaultAccountSecurityStore } = require('./accountSecurityStore');
@@ -685,6 +686,15 @@ function createApiServer({
     enterprisePortalUrl: siblingPortalUrl(portalUrl, 'enterprise'),
     now,
   });
+  const noLlsReconcile = createNoLlsReconciler({
+    donorStore,
+    deliveryStore,
+    ledger: deliveryLedger,
+    xamanClient,
+    loadNeed: handleDeliveries.shared.loadNeed,
+    linkFromLedger: handleDeliveries.shared.linkFromLedger,
+    now,
+  });
   const handleVendorPortal = createVendorPortalRoutes({
     sendJson,
     readBody,
@@ -806,7 +816,7 @@ function createApiServer({
 
   // Every response, including errors, 204 preflights, and 429s, carries the security
   // headers. Rate limiting runs before any route; unexpected errors answer a generic 500.
-  return http.createServer(async (request, response) => {
+  const server = http.createServer(async (request, response) => {
     applySecurityHeaders(response);
     response.setHeader('vary', 'Origin');
     let pathname = '/';
@@ -1304,11 +1314,13 @@ function createApiServer({
       }
 
       let encryptedPrivateData;
+      let applicationId;
       let walletLinkHash = null;
       let contactEmailHash = null;
       try {
         const dataKey = getApplicationDataKey(applicationDataKey);
-        encryptedPrivateData = encryptPrivateData(application.privateData, dataKey);
+        applicationId = randomUUID();
+        encryptedPrivateData = encryptPrivateData(application.privateData, dataKey, { id: applicationId, kind: application.kind });
         // Lets the Charity Portal find this application from a proven (EIN, wallet) pair.
         walletLinkHash = walletLinkHashForApplication(
           deriveWalletLinkKey(dataKey),
@@ -1326,7 +1338,7 @@ function createApiServer({
 
       try {
         const created = await applicationStore.create(
-          { ...application, id: randomUUID(), walletLinkHash, contactEmailHash },
+          { ...application, id: applicationId, walletLinkHash, contactEmailHash },
           encryptedPrivateData
         );
         return sendJson(response, 201, {
@@ -1694,6 +1706,10 @@ function createApiServer({
       validatedLedger: lookup.value.result.ledger_index,
     });
   }
+  const timer = noLlsReconcile.schedule();
+  server.once('close', () => clearInterval(timer));
+  server.noLlsReconcile = noLlsReconcile;
+  return server;
 }
 
 module.exports = { createApiServer, authenticate, webauthnConfigFromEnv };

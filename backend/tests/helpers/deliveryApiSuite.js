@@ -60,6 +60,7 @@ function createFakeLedger() {
     txs: new Map(),
     ledgerIndex: 1000,
     async validatedLedgerIndex() { return this.ledgerIndex; },
+    async historyCovers() { return this.historyComplete !== false; },
     async readEscrowCreateTx(hash) { return this.txs.get(String(hash).toUpperCase()) || null; },
     async findEscrowOutcome({ owner, sequence }) {
       if (escrows.has(key(owner, sequence))) return { state: 'open' };

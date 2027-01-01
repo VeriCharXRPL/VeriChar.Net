@@ -1,5 +1,7 @@
 'use strict';
 
+const { decodeSignedEscrow } = require('./escrowLedgerWait');
+
 /**
  * One-tap Charity Portal sign-in with Xaman (off-ledger, no transaction, no fee, no XRP needed).
  *
@@ -140,7 +142,9 @@ function createXamanClient({ apiKey, apiSecret, fetchImpl = fetch, endpoint = XA
     let json = null;
     try { json = await response.json(); } catch { json = null; }
     if (!response.ok || !json || typeof json !== 'object' || json.error) {
-      throw new XamanError(response.status === 401 || response.status === 403 ? 'xaman_auth_failed' : 'xaman_error', 503);
+      const err = new XamanError(response.status === 401 || response.status === 403 ? 'xaman_auth_failed' : 'xaman_error', 503);
+      err.httpStatus = response.status;
+      throw err;
     }
     return json;
   }
@@ -326,8 +330,27 @@ function verifySignedTxPayload(payload, {
   if (dispatchedResult && dispatchedResult !== 'tesSUCCESS' && !dispatchedResult.startsWith('ter')) {
     return { state: 'tx_failed', txResult: dispatchedResult, hash: txid };
   }
-  if (!txid) return { state: 'waiting_for_ledger', payloadResolved: true };
-  return { hash: txid };
+  const lastLedgerSequence = lastLedgerSequenceFromHex(resp.hex);
+  const deadline = lastLedgerSequence === null ? {} : { lastLedgerSequence };
+  const signed = lastLedgerSequence === null ? decodeSignedEscrow(resp.hex) : null;
+  const signedTx = signed && signed.lastLedgerSequence == null ? { signedTx: signed } : {};
+  if (!txid) return { state: 'waiting_for_ledger', payloadResolved: true, ...deadline, ...signedTx };
+  return { hash: txid, ...deadline, ...signedTx };
+}
+
+/**
+ * LastLedgerSequence of the signed transaction Xaman returned (response.hex), or null when the
+ * blob is missing, does not decode, or carries none. After that ledger is validated, a
+ * transaction that is not in a validated ledger can never be included.
+ */
+function lastLedgerSequenceFromHex(hex) {
+  if (typeof hex !== 'string' || hex.length < 2 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
+  try {
+    const n = xrpl.decode(hex).LastLedgerSequence;
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
 }
 
 module.exports = {
@@ -343,4 +366,5 @@ module.exports = {
   verifySignedSignIn,
   verifySignedMemoBlob,
   verifySignedTxPayload,
+  lastLedgerSequenceFromHex,
 };

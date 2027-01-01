@@ -503,7 +503,13 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—');
   const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
-  const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—');
+  const fmtTime = (iso) => {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    const today = new Date();
+    if (Number.isFinite(d.getTime()) && (d.getFullYear() !== today.getFullYear() || d.getMonth() !== today.getMonth() || d.getDate() !== today.getDate())) return fmtDateTime(iso);
+    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  };
   const short = (a) => (a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-5) : a || '—');
   const xrpFmt = (s) => { const n = Number(s); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '—'; };
   // M6: a need's stored dollar invoice total ("$250.00"); its XRP total shows on hover or keyboard focus.
@@ -918,7 +924,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   function renderSign(p) {
     $('#signArea').savedGift = p;
-    const held = `<p class="note">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
+    const held = `<p class="note" id="heldUntil">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {
       $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
         <ol class="nums"><li class="only-desktop">Scan this code with the Xaman app on your phone.</li><li class="only-mobile">Tap “Open Xaman”.</li><li>Check the amount, the vendor, and the gift tag, then slide to sign. Xaman sends it to the ledger from your phone.</li></ol>
@@ -1080,7 +1086,16 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
         const r = await api(`/v1/donor/gifts/${p.giftId}/finish`, { method: 'POST', body });
         if (r.status === 202) {
           const s = r.body && r.body.state;
-          showMsg(el, s === 'declined' || s === 'expired' ? 'err' : 'warn', STATE_TEXT[s] || 'Still waiting…');
+          let text = STATE_TEXT[s] || 'Still waiting…';
+          if (s === 'waiting_for_ledger' && p.method === 'xaman' && r.body.heldUntil) {
+            const area = $('#signArea');
+            if (area && area.savedGift && area.savedGift.giftId === p.giftId) {
+              const held = $('#heldUntil');
+              if (held) held.textContent = 'Held for you until ' + fmtTime(r.body.heldUntil) + '.';
+            }
+            if (r.body.signedPendingHold === true) text = 'Still waiting…';
+          }
+          showMsg(el, s === 'declined' || s === 'expired' ? 'err' : 'warn', text);
           if (s === 'declined' || s === 'expired') { stopXamanWatch(); store.del(PENDING_KEY); return undefined; }
           if (s !== 'waiting_for_ledger' && i + 1 >= attempts) return undefined;
           await sleep(3000);
@@ -1192,28 +1207,53 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       <div class="btns"><a class="btn gold" href="${esc(r.body.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" data-refund-refresh="1">I’ve signed, refresh</button></div>
       <p class="note">After you sign, refresh “My gifts” in a minute to see it returned.</p>`;
     const refreshBtn = box.querySelector('[data-refund-refresh]');
-    if (refreshBtn) refreshBtn.addEventListener('click', () => { if (mineCsvAccount || $('#mineAcct').value.trim()) loadMine(mineCsvAccount || $('#mineAcct').value.trim()); });
     if (refundWatch) { refundWatch.close(); refundWatch = null; }
     const wsUrl = r.body.xaman && r.body.xaman.websocketUrl;
     const refundAccount = mineCsvAccount || $('#mineAcct').value.trim();
-    refundWatch = window.VeriCharXamanWatch(wsUrl, {
-      active: () => document.body.contains(box) && box.contains(refreshBtn),
-      // Read quietly while unsigned so the QR code stays on screen; redraw only when the gift changes.
-      poll: async (w) => {
+    const refundRequestId = r.body.requestId;
+    // Ask this server what Xaman says (it reads the payload with its own secret) and, once
+    // signed, to record the ledger result. The WebSocket only triggers this check.
+    let refundChecking = false;
+    const checkRefund = async (w) => {
+      if (refundChecking) return true;
+      refundChecking = true;
+      try {
+        if (refundRequestId) {
+          const st = await api(`/v1/donor/refund-requests/${refundRequestId}/status`, { method: 'POST', body: {} });
+          if (st.status === 409 && st.body && st.body.error === 'signature_declined') {
+            if (w) w.close();
+            // Redraw My gifts so "Return with Xaman" is back for another try, then say why.
+            if (refundAccount && document.body.contains(box)) await loadMine(refundAccount);
+            const again = $('#refund-' + i);
+            if (again) showMsg(again, 'warn', 'The request was declined in Xaman. You can try again.');
+            return false;
+          }
+          if (st.status === 409 || st.status === 410 || st.status === 404) {
+            // Declined is handled above; expired, failed, or unknown: show My gifts again so the donor can start over.
+            if (w) w.close();
+            if (refundAccount && document.body.contains(box)) await loadMine(refundAccount);
+            return false;
+          }
+        }
+        await api(`/v1/deliveries/escrows/${g.escrow.id}/check`, { method: 'POST', body: {} });
         if (!refundAccount || !CLASSIC_RE.test(refundAccount)) return true;
         const list = await api('/v1/donor/gifts?account=' + encodeURIComponent(refundAccount));
         if (!list.ok) return true;
         const now = (list.body.gifts || []).find((item) => item.escrow && item.escrow.id === g.escrow.id);
         if (!now || now.escrow.status !== g.escrow.status) {
-          w.close();
+          if (w) w.close();
           if (document.body.contains(box)) await loadMine(refundAccount);
+          return false;
         }
         return true;
-      },
-      message: (m, w) => {
-        if (m.signed === true) { w.close(); setTimeout(() => { const account = mineCsvAccount || $('#mineAcct').value.trim(); if (account) loadMine(account); }, 4000); }
-        if (m.signed === false) { w.close(); showMsg(box, 'warn', 'The request was declined in Xaman. You can try again.'); }
-      },
+      } finally { refundChecking = false; }
+    };
+    if (refreshBtn) refreshBtn.addEventListener('click', () => { checkRefund(refundWatch); });
+    refundWatch = window.VeriCharXamanWatch(wsUrl, {
+      active: () => document.body.contains(box) && box.contains(refreshBtn),
+      // Read quietly while unsigned so the QR code stays on screen; redraw only when the gift changes.
+      poll: (w) => checkRefund(w),
+      message: (m, w) => { checkRefund(w); },
     });
   });
 

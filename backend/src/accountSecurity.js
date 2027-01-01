@@ -310,7 +310,7 @@ function deriveAccountSecurityKey(applicationDataKey) {
 }
 function sealSecret(key, plaintext, aad) {
   const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', key, iv);
+  const c = createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
   c.setAAD(Buffer.from(aad, 'utf8'));
   const ct = Buffer.concat([c.update(Buffer.from(plaintext, 'utf8')), c.final()]);
   return { v: 1, iv: iv.toString('hex'), ct: ct.toString('hex'), tag: c.getAuthTag().toString('hex') };
@@ -324,9 +324,11 @@ function openSecret(key, sealed, aad) {
   if (!sealed || sealed.v !== 1) throw new AccountSecurityError('sealed_secret_invalid', 500);
   const keys = Array.isArray(key) ? key : [key];
   let firstError;
+  // AES-GCM tags are always 16 bytes; refuse truncated tags before trying any key.
+  if (typeof sealed.tag !== 'string' || !/^[0-9a-fA-F]{32}$/.test(sealed.tag)) throw new AccountSecurityError('sealed_secret_invalid', 500);
   for (const candidate of keys) {
     try {
-      const d = createDecipheriv('aes-256-gcm', candidate, Buffer.from(sealed.iv, 'hex'));
+      const d = createDecipheriv('aes-256-gcm', candidate, Buffer.from(sealed.iv, 'hex'), { authTagLength: 16 });
       d.setAAD(Buffer.from(aad, 'utf8'));
       d.setAuthTag(Buffer.from(sealed.tag, 'hex'));
       return Buffer.concat([d.update(Buffer.from(sealed.ct, 'hex')), d.final()]).toString('utf8');

@@ -53,6 +53,15 @@ function requestFromRow(r) {
     createTxHash: r.create_tx_hash || null,
     escrowId: r.escrow_id || null,
     lastLedgerSequence: r.last_ledger_sequence == null ? null : Number(r.last_ledger_sequence),
+    noLlsPending: r.no_lls_pending === true,
+    signedTxHash: r.signed_tx_hash || null,
+    signedSequence: r.signed_sequence == null ? null : Number(r.signed_sequence),
+    signedTicketSequence: r.signed_ticket_sequence == null ? null : Number(r.signed_ticket_sequence),
+    signedAccount: r.signed_account || null,
+    signedCancelAfter: r.signed_cancel_after == null ? null : Number(r.signed_cancel_after),
+    xamanHold: r.xaman_hold === true,
+    startLedgerIndex: r.start_ledger_index == null ? null : Number(r.start_ledger_index),
+    lastCheckedAt: iso(r.last_checked_at),
     createdAt: iso(r.created_at),
     expiresAt: iso(r.expires_at),
     linkedAt: iso(r.linked_at),
@@ -129,6 +138,8 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     supersededAt: r.supersededAt || null,
   });
   const keysFor = (needId) => ({ vendor: clone(keys.get(`${needId}:vendor`) || null), charity: clone(keys.get(`${needId}:charity`) || null) });
+  const keyXamanRequests = new Map();
+  const refundXamanRequests = new Map();
   return {
     bindCharityPortal(store) {
       memorySources.portalStore = store;
@@ -142,6 +153,75 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     },
     removeUnfundedVendorReleaseKey(needId) {
       keys.delete(needId + ':vendor');
+    },
+    // Xaman sign requests kept across restarts (migration 047).
+    async createReleaseKeyXamanRequest(r) {
+      for (const [id, x] of keyXamanRequests) if (x.expiresAtMs <= r.createdAtMs - 24 * 60 * 60 * 1000) keyXamanRequests.delete(id);
+      keyXamanRequests.set(r.id, { ...clone({ ...r, secretHash: undefined }), secretHash: Buffer.from(r.secretHash), outcome: null, consumedAt: null });
+    },
+    async getReleaseKeyXamanRequest(id) {
+      const x = keyXamanRequests.get(id);
+      return x ? { ...clone({ ...x, secretHash: undefined }), secretHash: Buffer.from(x.secretHash) } : null;
+    },
+    /** Records the first final outcome only; later calls keep the stored one. */
+    async finishReleaseKeyXamanRequest(id, outcome, nowMs = now(), reason = null) {
+      const x = keyXamanRequests.get(id);
+      if (!x || x.outcome) return false;
+      x.outcome = outcome;
+      x.outcomeReason = reason;
+      x.consumedAt = iso(nowMs);
+      return true;
+    },
+    async recordNoLlsPending(id, facts) {
+      const r = requests.get(id);
+      if (!r || r.status !== 'started') return null;
+      r.noLlsPending = true;
+      if (facts.hash) r.signedTxHash = String(facts.hash).toUpperCase();
+      if (facts.account) r.signedAccount = facts.account;
+      if (Number.isInteger(facts.sequence)) r.signedSequence = facts.sequence;
+      if (Number.isInteger(facts.ticketSequence)) r.signedTicketSequence = facts.ticketSequence;
+      if (Number.isInteger(facts.cancelAfter)) {
+        r.signedCancelAfter = facts.cancelAfter;
+        r.cancelAfter = facts.cancelAfter;
+      }
+      return strip(r);
+    },
+    async recordSignedLls(id, { hash, lastLedgerSequence }) {
+      const r = requests.get(id);
+      if (!r || r.status !== 'started') return null;
+      if (hash) r.signedTxHash = String(hash).toUpperCase();
+      if (Number.isInteger(lastLedgerSequence)) r.lastLedgerSequence = lastLedgerSequence;
+      r.xamanHold = true;
+      return strip(r);
+    },
+    async listNoLlsCandidates(limit = 25, nowMs = now()) {
+      const due = (r) => {
+        if (r.status !== 'started' || r.method !== 'xaman') return false;
+        if (!(r.xamanHold === true || r.noLlsPending === true)) return false;
+        if (!r.lastCheckedAt) return true;
+        const age = nowMs - Date.parse(r.createdAt);
+        const wait = age < 60 * 60_000 ? 30_000 : age < 24 * 60 * 60_000 ? 5 * 60_000 : age < 7 * 24 * 60 * 60_000 ? 30 * 60_000 : 6 * 60 * 60_000;
+        return nowMs - Date.parse(r.lastCheckedAt) >= wait;
+      };
+      return [...requests.values()]
+        .filter(due)
+        .sort((a, b) => (Date.parse(a.lastCheckedAt || 0) || 0) - (Date.parse(b.lastCheckedAt || 0) || 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt))
+        .slice(0, limit)
+        .map(strip);
+    },
+    async markChecked(id, nowMs = now()) {
+      const r = requests.get(id);
+      if (r) r.lastCheckedAt = iso(nowMs);
+    },
+    async withReconcileLock(fn) {
+      return fn();
+    },
+    async createRefundXamanRequest(r) {
+      for (const [id, x] of refundXamanRequests) if (x.expiresAtMs <= r.createdAtMs - 24 * 60 * 60 * 1000) refundXamanRequests.delete(id);
+      refundXamanRequests.set(r.id, clone(r));
+    },
+    async getRefundXamanRequest(id) {
+      return clone(refundXamanRequests.get(id) || null);
     },
     async registerReleaseKey(record, nowMs = now()) {
       const portal = memorySources.portalStore;
@@ -165,7 +245,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     },
     async startRequest(record, nowMs = now()) {
       for (const r of requests.values()) {
-        if (r.needId === record.needId && r.status === 'started' && Date.parse(r.expiresAt) > nowMs) return { conflict: 'need_reserved' };
+        if (r.needId === record.needId && r.status === 'started' && (r.noLlsPending === true || r.xamanHold === true || Date.parse(r.expiresAt) > nowMs)) return { conflict: 'need_reserved' };
       }
       const used = [...requests.values()].some((r) => r.condition === record.condition) || (await linkedConditions()).includes(record.condition);
       if (used) return { conflict: 'condition_already_used' };
@@ -173,6 +253,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
         ...clone(record), conditionSource: 'donor_device', status: 'started', payloadUuid: null, createTxHash: null, escrowId: null,
         createdAt: iso(nowMs), expiresAt: iso(record.expiresAt), linkedAt: null, charityHalf: null, charityHalfStatement: null, charityHalfAt: null,
         rolledOverFromEscrowId: record.rolledOverFromEscrowId || null, supersededByEscrowId: null, supersededAt: null,
+        xamanHold: record.method === 'xaman', startLedgerIndex: Number.isInteger(record.startLedgerIndex) ? record.startLedgerIndex : null, lastCheckedAt: null,
       };
       const portal = memorySources.portalStore;
       if (portal && typeof portal.claimDestinationConflict === 'function') {
@@ -186,13 +267,17 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       const r = requests.get(id);
       if (r) r.payloadUuid = payloadUuid;
     },
-    async releaseReservation(id, nowMs = now()) {
+    async releaseReservation(id, nowMs = now(), { onlyUnsigned = false } = {}) {
       const r = requests.get(id);
-      if (!r || r.status !== 'started') return;
+      if (!r || r.status !== 'started') return false;
+      if (onlyUnsigned && (r.noLlsPending === true || r.signedTxHash != null || (r.method === 'xaman' && r.lastLedgerSequence != null))) return false;
       const created = Date.parse(r.createdAt);
       const current = Date.parse(r.expiresAt);
       const next = Math.min(current, Math.max(created + 1, nowMs));
       r.expiresAt = iso(next);
+      r.noLlsPending = false;
+      r.xamanHold = false;
+      return true;
     },
     hasGiftRequestsForNeed(needId) {
       for (const r of requests.values()) if (r.needId === needId) return true;
@@ -340,6 +425,124 @@ function createPgDonorStore({ pool } = {}) {
     return out;
   }
   return {
+
+    // Xaman sign requests kept across restarts (migration 047).
+    async createReleaseKeyXamanRequest(r) {
+      await getPool().query('DELETE FROM release_key_xaman_requests WHERE expires_at < $1', [iso(r.createdAtMs - 24 * 60 * 60 * 1000)]);
+      await getPool().query(
+        `INSERT INTO release_key_xaman_requests (id, need_id, role, statement, message, public_key_jwk, ml_kem_public_key,
+           key_protection, payload_uuid, secret_hash, created_at, expires_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8, $9, $10, $11, $12)`,
+        [r.id, r.needId, r.role, JSON.stringify(r.statement), r.message, JSON.stringify(r.jwk), r.mlKemPublicKey || null,
+          r.keyProtection, r.payloadUuid, Buffer.from(r.secretHash), iso(r.createdAtMs), iso(r.expiresAtMs)]
+      );
+    },
+    async getReleaseKeyXamanRequest(id) {
+      const { rows } = await getPool().query('SELECT * FROM release_key_xaman_requests WHERE id = $1', [id]);
+      const x = rows[0];
+      if (!x) return null;
+      return {
+        id: x.id, needId: x.need_id, role: x.role, statement: x.statement, message: x.message, jwk: x.public_key_jwk,
+        mlKemPublicKey: x.ml_kem_public_key || null, keyProtection: x.key_protection,
+        payloadUuid: String(x.payload_uuid).toLowerCase(), secretHash: Buffer.from(x.secret_hash),
+        createdAtMs: new Date(x.created_at).getTime(), expiresAtMs: new Date(x.expires_at).getTime(),
+        outcome: x.outcome || null, outcomeReason: x.outcome_reason || null, consumedAt: iso(x.consumed_at),
+      };
+    },
+    /** Records the first final outcome only; later calls keep the stored one. */
+    async finishReleaseKeyXamanRequest(id, outcome, nowMs = Date.now(), reason = null) {
+      const { rowCount } = await getPool().query(
+        'UPDATE release_key_xaman_requests SET outcome = $2, consumed_at = $3, outcome_reason = $4 WHERE id = $1 AND outcome IS NULL',
+        [id, outcome, iso(nowMs), reason]
+      );
+      return rowCount === 1;
+    },
+    async recordNoLlsPending(id, facts) {
+      const { rows } = await getPool().query(
+        `UPDATE donor_gift_requests SET
+           no_lls_pending = true,
+           signed_tx_hash = COALESCE(signed_tx_hash, $2),
+           signed_account = COALESCE(signed_account, $3),
+           signed_sequence = COALESCE(signed_sequence, $4),
+           signed_ticket_sequence = COALESCE(signed_ticket_sequence, $5),
+           signed_cancel_after = COALESCE($6, signed_cancel_after),
+           cancel_after = CASE WHEN $6 IS NULL THEN cancel_after ELSE $6 END
+         WHERE id = $1 AND status = 'started'
+         RETURNING *`,
+        [id, facts.hash ? String(facts.hash).toUpperCase() : null, facts.account || null,
+          Number.isInteger(facts.sequence) ? facts.sequence : null,
+          Number.isInteger(facts.ticketSequence) ? facts.ticketSequence : null,
+          Number.isInteger(facts.cancelAfter) ? facts.cancelAfter : null]
+      );
+      return rows[0] ? requestFromRow(rows[0]) : null;
+    },
+    async recordSignedLls(id, { hash, lastLedgerSequence }) {
+      const { rows } = await getPool().query(
+        `UPDATE donor_gift_requests SET
+           signed_tx_hash = COALESCE(signed_tx_hash, $2),
+           last_ledger_sequence = COALESCE($3, last_ledger_sequence),
+           xaman_hold = true
+         WHERE id = $1 AND status = 'started'
+         RETURNING *`,
+        [id, hash ? String(hash).toUpperCase() : null, Number.isInteger(lastLedgerSequence) ? lastLedgerSequence : null]
+      );
+      return rows[0] ? requestFromRow(rows[0]) : null;
+    },
+    async listNoLlsCandidates(limit = 25, nowMs = Date.now()) {
+      const { rows } = await getPool().query(
+        `SELECT * FROM donor_gift_requests
+          WHERE status = 'started' AND method = 'xaman'
+            AND (xaman_hold OR no_lls_pending)
+            AND (
+              last_checked_at IS NULL
+              OR last_checked_at <= $2::timestamptz - (
+                CASE
+                  WHEN created_at > $2::timestamptz - interval '1 hour' THEN interval '30 seconds'
+                  WHEN created_at > $2::timestamptz - interval '1 day' THEN interval '5 minutes'
+                  WHEN created_at > $2::timestamptz - interval '7 days' THEN interval '30 minutes'
+                  ELSE interval '6 hours'
+                END
+              )
+            )
+          ORDER BY last_checked_at ASC NULLS FIRST, created_at ASC
+          LIMIT $1`,
+        [limit, iso(nowMs)]
+      );
+      return rows.map(requestFromRow);
+    },
+    async markChecked(id, nowMs = Date.now()) {
+      await getPool().query('UPDATE donor_gift_requests SET last_checked_at = $2 WHERE id = $1', [id, iso(nowMs)]);
+    },
+    async withReconcileLock(fn) {
+      const client = await getPool().connect();
+      try {
+        const locked = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [872341139]);
+        if (!locked.rows[0] || locked.rows[0].ok !== true) return null;
+        try {
+          return await fn();
+        } finally {
+          await client.query('SELECT pg_advisory_unlock($1)', [872341139]);
+        }
+      } finally {
+        client.release();
+      }
+    },
+    async createRefundXamanRequest(r) {
+      await getPool().query('DELETE FROM donor_refund_xaman_requests WHERE expires_at < $1', [iso(r.createdAtMs - 24 * 60 * 60 * 1000)]);
+      await getPool().query(
+        'INSERT INTO donor_refund_xaman_requests (id, escrow_id, payload_uuid, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)',
+        [r.id, r.escrowId, r.payloadUuid, iso(r.createdAtMs), iso(r.expiresAtMs)]
+      );
+    },
+    async getRefundXamanRequest(id) {
+      const { rows } = await getPool().query('SELECT * FROM donor_refund_xaman_requests WHERE id = $1', [id]);
+      const x = rows[0];
+      if (!x) return null;
+      return {
+        id: x.id, escrowId: x.escrow_id, payloadUuid: String(x.payload_uuid).toLowerCase(),
+        createdAtMs: new Date(x.created_at).getTime(), expiresAtMs: new Date(x.expires_at).getTime(),
+      };
+    },
     async registerReleaseKey(record, nowMs = Date.now()) {
       return inTransaction(async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`release_keys:${record.needId}`]);
@@ -379,7 +582,7 @@ function createPgDonorStore({ pool } = {}) {
           // Serialize starts per need, then check the reservation.
           await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`donor_gift:${record.needId}`]);
           const held = await client.query(
-            `SELECT 1 FROM donor_gift_requests WHERE need_id = $1 AND status = 'started' AND expires_at > $2 LIMIT 1`,
+            `SELECT 1 FROM donor_gift_requests WHERE need_id = $1 AND status = 'started' AND (no_lls_pending OR xaman_hold OR expires_at > $2) LIMIT 1`,
             [record.needId, iso(nowMs)]
           );
           if (held.rows[0]) return { conflict: 'need_reserved' };
@@ -388,12 +591,12 @@ function createPgDonorStore({ pool } = {}) {
           const { rows } = await client.query(
             `INSERT INTO donor_gift_requests (id, need_id, condition, condition_source, sealed_envelope, oracle_shares,
                destination, destination_tag, amount_drops, cancel_after, method, donor_account, status, created_at, expires_at,
-               last_ledger_sequence, shipping_tier, shipping_cutoff_seconds, rolled_over_from_escrow_id)
-             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14, $15, $16, $17)
+               last_ledger_sequence, shipping_tier, shipping_cutoff_seconds, rolled_over_from_escrow_id, xaman_hold, start_ledger_index)
+             VALUES ($1, $2, $3, 'donor_device', $4::jsonb, $5::jsonb, $6, $7, $8, $9, $10, $11, 'started', $12, $13, $14, $15, $16, $17, $18, $19)
              RETURNING *`,
             [record.id, record.needId, record.condition, JSON.stringify(record.sealedEnvelope), JSON.stringify(record.oracleShares),
               record.destination, record.destinationTag, record.amountDrops, record.cancelAfter,
-              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null, record.shippingTier ?? null, record.shippingCutoffSeconds ?? null, record.rolledOverFromEscrowId || null]
+              record.method, record.donorAccount || null, iso(nowMs), iso(record.expiresAt), record.lastLedgerSequence ?? null, record.shippingTier ?? null, record.shippingCutoffSeconds ?? null, record.rolledOverFromEscrowId || null, record.method === 'xaman', Number.isInteger(record.startLedgerIndex) ? record.startLedgerIndex : null]
           );
           return requestFromRow(rows[0]);
         });
@@ -450,13 +653,20 @@ function createPgDonorStore({ pool } = {}) {
     async setPayload(id, payloadUuid) {
       await getPool().query('UPDATE donor_gift_requests SET payload_uuid = $2 WHERE id = $1', [id, payloadUuid]);
     },
-    async releaseReservation(id, nowMs = Date.now()) {
-      await getPool().query(
+    async releaseReservation(id, nowMs = Date.now(), { onlyUnsigned = false } = {}) {
+      const { rowCount } = await getPool().query(
         `UPDATE donor_gift_requests
-         SET expires_at = GREATEST(created_at + interval '1 millisecond', LEAST(expires_at, $2::timestamptz))
-         WHERE id = $1 AND status = 'started'`,
-        [id, iso(nowMs)]
+         SET expires_at = GREATEST(created_at + interval '1 millisecond', LEAST(expires_at, $2::timestamptz)),
+             no_lls_pending = false,
+             xaman_hold = false
+         WHERE id = $1 AND status = 'started'
+           AND ($3::boolean = false OR (
+             no_lls_pending = false AND signed_tx_hash IS NULL
+             AND (method <> 'xaman' OR last_ledger_sequence IS NULL)
+           ))`,
+        [id, iso(nowMs), onlyUnsigned]
       );
+      return rowCount === 1;
     },
     async getRequest(id) {
       const { rows } = await getPool().query('SELECT * FROM donor_gift_requests WHERE id = $1', [id]);
