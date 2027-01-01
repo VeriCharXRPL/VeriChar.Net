@@ -10,7 +10,7 @@
 -- 2. Donor refund (EscrowCancel) through Xaman. The server keeps the payload UUID so the
 --    donate page can ask the server what Xaman says, instead of trusting the WebSocket.
 --
--- Numbered 046 because #134 holds 042-045. If another change lands 046 first, renumber.
+-- Numbered 047 because #134 holds 042-046. If another change lands 047 first, renumber.
 -- Idempotent: every statement can run again on each boot.
 
 CREATE TABLE IF NOT EXISTS release_key_xaman_requests (
@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS release_key_xaman_requests (
   secret_hash BYTEA NOT NULL CHECK (octet_length(secret_hash) = 32),
   created_at TIMESTAMPTZ NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
+  outcome_reason TEXT,
   outcome TEXT CHECK (outcome IS NULL OR outcome IN ('registered', 'declined', 'expired', 'invalid', 'wrong_wallet')),
   consumed_at TIMESTAMPTZ,
   CHECK ((outcome IS NULL) = (consumed_at IS NULL))
@@ -40,3 +41,8 @@ CREATE TABLE IF NOT EXISTS donor_refund_xaman_requests (
   expires_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS donor_refund_xaman_requests_expires_idx ON donor_refund_xaman_requests (expires_at);
+
+-- The validated ledger when finish first saw a signed Xaman EscrowCreate whose blob has no
+-- LastLedgerSequence. Written once, so a restart or a second server keeps the same cutoff.
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS ledger_wait_started BIGINT
+  CHECK (ledger_wait_started IS NULL OR ledger_wait_started BETWEEN 1 AND 4294967295);

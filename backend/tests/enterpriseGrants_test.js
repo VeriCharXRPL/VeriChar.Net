@@ -315,4 +315,32 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     const again = await startGrant(ent.token, need);
     assert.equal(again.status, 201, 'the reservation is released: ' + JSON.stringify(again.body));
   });
+  for (const withHash of [true, false]) {
+    it('M-2: a signed grant without LastLedgerSequence ends after 1000 ledgers' + (withHash ? '' : ' (no transaction hash yet)'), async () => {
+      const need = await publishNeed();
+      const r = await startGrant(ent.token, need);
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const payload = xaman.last();
+      const finish = () => call('POST', '/v1/enterprise/grants/' + r.body.grant.id + '/finish', { token: ent.token, body: {} });
+      xaman.signTx(payload.uuid, { txid: withHash ? sha('ent-bounded' + need.id).toUpperCase() : null, account: company.classicAddress, dispatched: 'terQUEUED' });
+      const tx = { ...payload.body.txjson, Account: company.classicAddress, Sequence: 92, Fee: '12', SigningPubKey: company.publicKey };
+      delete tx.LastLedgerSequence;
+      xaman.payloads.get(payload.uuid).response.hex = company.sign(tx).tx_blob;
+      const initial = ledger.ledgerIndex;
+      try {
+        const waiting = await finish();
+        assert.deepEqual([waiting.status, waiting.body.state], [202, 'waiting_for_ledger'], JSON.stringify(waiting.body));
+        ledger.ledgerIndex = initial + 1000;
+        assert.equal((await finish()).status, 202);
+        ledger.ledgerIndex = initial + 1001;
+        const ended = await finish();
+        assert.deepEqual([ended.status, ended.body.error], [409, 'escrow_tx_failed'], JSON.stringify(ended.body));
+      } finally {
+        ledger.ledgerIndex = initial;
+      }
+      clock += 1000;
+      const again = await startGrant(ent.token, need);
+      assert.equal(again.status, 201, 'the reservation is released: ' + JSON.stringify(again.body));
+    });
+  }
 });

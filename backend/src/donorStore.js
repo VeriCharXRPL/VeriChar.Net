@@ -53,6 +53,7 @@ function requestFromRow(r) {
     createTxHash: r.create_tx_hash || null,
     escrowId: r.escrow_id || null,
     lastLedgerSequence: r.last_ledger_sequence == null ? null : Number(r.last_ledger_sequence),
+    ledgerWaitStarted: r.ledger_wait_started == null ? null : Number(r.ledger_wait_started),
     createdAt: iso(r.created_at),
     expiresAt: iso(r.expires_at),
     linkedAt: iso(r.linked_at),
@@ -145,7 +146,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     removeUnfundedVendorReleaseKey(needId) {
       keys.delete(needId + ':vendor');
     },
-    // Xaman sign requests kept across restarts (migration 046).
+    // Xaman sign requests kept across restarts (migration 047).
     async createReleaseKeyXamanRequest(r) {
       for (const [id, x] of keyXamanRequests) if (x.expiresAtMs <= r.createdAtMs - 24 * 60 * 60 * 1000) keyXamanRequests.delete(id);
       keyXamanRequests.set(r.id, { ...clone({ ...r, secretHash: undefined }), secretHash: Buffer.from(r.secretHash), outcome: null, consumedAt: null });
@@ -155,12 +156,19 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       return x ? { ...clone({ ...x, secretHash: undefined }), secretHash: Buffer.from(x.secretHash) } : null;
     },
     /** Records the first final outcome only; later calls keep the stored one. */
-    async finishReleaseKeyXamanRequest(id, outcome, nowMs = now()) {
+    async finishReleaseKeyXamanRequest(id, outcome, nowMs = now(), reason = null) {
       const x = keyXamanRequests.get(id);
       if (!x || x.outcome) return false;
       x.outcome = outcome;
+      x.outcomeReason = reason;
       x.consumedAt = iso(nowMs);
       return true;
+    },
+    async startLedgerWait(id, ledgerIndex) {
+      const r = requests.get(id);
+      if (!r) throw new Error('gift request not found');
+      if (r.ledgerWaitStarted == null) r.ledgerWaitStarted = ledgerIndex;
+      return r.ledgerWaitStarted;
     },
     async createRefundXamanRequest(r) {
       for (const [id, x] of refundXamanRequests) if (x.expiresAtMs <= r.createdAtMs - 24 * 60 * 60 * 1000) refundXamanRequests.delete(id);
@@ -367,7 +375,7 @@ function createPgDonorStore({ pool } = {}) {
   }
   return {
 
-    // Xaman sign requests kept across restarts (migration 046).
+    // Xaman sign requests kept across restarts (migration 047).
     async createReleaseKeyXamanRequest(r) {
       await getPool().query('DELETE FROM release_key_xaman_requests WHERE expires_at < $1', [iso(r.createdAtMs - 24 * 60 * 60 * 1000)]);
       await getPool().query(
@@ -387,16 +395,24 @@ function createPgDonorStore({ pool } = {}) {
         mlKemPublicKey: x.ml_kem_public_key || null, keyProtection: x.key_protection,
         payloadUuid: String(x.payload_uuid).toLowerCase(), secretHash: Buffer.from(x.secret_hash),
         createdAtMs: new Date(x.created_at).getTime(), expiresAtMs: new Date(x.expires_at).getTime(),
-        outcome: x.outcome || null, consumedAt: iso(x.consumed_at),
+        outcome: x.outcome || null, outcomeReason: x.outcome_reason || null, consumedAt: iso(x.consumed_at),
       };
     },
     /** Records the first final outcome only; later calls keep the stored one. */
-    async finishReleaseKeyXamanRequest(id, outcome, nowMs = Date.now()) {
+    async finishReleaseKeyXamanRequest(id, outcome, nowMs = Date.now(), reason = null) {
       const { rowCount } = await getPool().query(
-        'UPDATE release_key_xaman_requests SET outcome = $2, consumed_at = $3 WHERE id = $1 AND outcome IS NULL',
-        [id, outcome, iso(nowMs)]
+        'UPDATE release_key_xaman_requests SET outcome = $2, consumed_at = $3, outcome_reason = $4 WHERE id = $1 AND outcome IS NULL',
+        [id, outcome, iso(nowMs), reason]
       );
       return rowCount === 1;
+    },
+    async startLedgerWait(id, ledgerIndex) {
+      const { rows } = await getPool().query(
+        'UPDATE donor_gift_requests SET ledger_wait_started = COALESCE(ledger_wait_started, $2) WHERE id = $1 RETURNING ledger_wait_started',
+        [id, ledgerIndex]
+      );
+      if (!rows[0]) throw new Error('gift request not found');
+      return Number(rows[0].ledger_wait_started);
     },
     async createRefundXamanRequest(r) {
       await getPool().query('DELETE FROM donor_refund_xaman_requests WHERE expires_at < $1', [iso(r.createdAtMs - 24 * 60 * 60 * 1000)]);

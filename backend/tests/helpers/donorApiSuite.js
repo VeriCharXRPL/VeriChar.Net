@@ -671,22 +671,36 @@ describe(`donor API (${label})`, { skip }, () => {
 
     const need = await publishNeed({}, { keys: false });
     await addCharity(need);
-    const req = await startVendor(need);
+    let req = await startVendor(need);
     // Brianne signed an account-link statement, so her real blob cannot register a release key.
     setSigned(req.payload, realHex, real.Account);
     const wrongPurpose = await req.finish();
     assert.equal(wrongPurpose.status, 400, JSON.stringify(wrongPurpose.body));
 
     // Same memo order and fields as the real Xaman blob, signing this need's release-key statement.
-    const first = { ...real.Memos[0].Memo, MemoType: req.payload.payload.request_json.Memos[0].Memo.MemoType, MemoData: h(kitLib.canonicalize(req.start.body.statement)) };
-    const second = { ...real.Memos[1].Memo, MemoData: h(req.payload.meta.uuid) };
+    // An invalid signature ends its request, and each new attempt starts a new request.
+    const memosFor = () => {
+      const first = { ...real.Memos[0].Memo, MemoType: req.payload.payload.request_json.Memos[0].Memo.MemoType, MemoData: h(kitLib.canonicalize(req.start.body.statement)) };
+      const second = { ...real.Memos[1].Memo, MemoData: h(req.payload.meta.uuid) };
+      return { first, second };
+    };
+    req = await startVendor(need);
+    const { first, second } = memosFor();
     assert.deepEqual(Object.keys(second).sort(), ['MemoData', 'MemoType']);
-    for (const bad of [[second, second], [first, { ...second, MemoFormat: h('text/plain') }], [{ ...second, MemoFormat: h('text/plain') }, first]]) {
-      setSigned(req.payload, signed(vendor, bad), vendor.classicAddress);
+    const badCases = [
+      (f, q) => [q, q],
+      (f, q) => [f, { ...q, MemoFormat: h('text/plain') }],
+      (f, q) => [{ ...q, MemoFormat: h('text/plain') }, f],
+    ];
+    for (const bad of badCases) {
+      const m = memosFor();
+      setSigned(req.payload, signed(vendor, bad(m.first, m.second)), vendor.classicAddress);
       const refused = await req.finish();
       assert.deepEqual([refused.status, refused.body.error, refused.body.reason], [400, 'key_statement_invalid', 'challenge_mismatch']);
+      req = await startVendor(need);
     }
-    setSigned(req.payload, signed(vendor, [first, second]), vendor.classicAddress);
+    const good = memosFor();
+    setSigned(req.payload, signed(vendor, [good.first, good.second]), vendor.classicAddress);
     const done = await req.finish();
     assert.equal(done.status, 201, JSON.stringify(done.body));
     assert.equal(done.body.key.payloadUuid, req.payload.meta.uuid);
@@ -771,23 +785,30 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.match(start.body.xaman.websocketUrl, /^wss:\/\/xumm\.app\//);
     const statement = partyKeys.keyStatement({ needId: need.id, role: 'vendor', address: vendor.classicAddress, publicKeyJwk: vendorDevice.publicKeyJwk, mlKemPublicKey: vendorDevice.mlKemPublicKey });
     assert.deepEqual(start.body.statement, statement);
-    const created = xaman.last();
+    let created = xaman.last();
     assert.equal(Buffer.from(created.body.txjson.Memos[0].Memo.MemoData, 'hex').toString('utf8'), kitLib.canonicalize(statement), 'Xaman signs exactly the key statement');
     assert.equal(created.body.options.submit, false, 'an off-ledger SignIn: nothing is submitted');
-    const finishUrl = `/v1/custody/release-key-requests/${start.body.requestId}/finish`;
-    assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).status, 202, 'not signed yet');
+    let finishUrl = `/v1/custody/release-key-requests/${start.body.requestId}/finish`;
+    let finishSecret = start.body.requestSecret;
+    assert.equal((await call('POST', finishUrl, { body: { requestSecret: finishSecret } })).status, 202, 'not signed yet');
     assert.equal((await call('POST', finishUrl, { body: { requestSecret: 'f'.repeat(64) } })).status, 403);
     xaman.sign(created.uuid, stranger);
     assert.deepEqual((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).body, { error: 'wrong_wallet' }, 'only the wallet this order pays');
+    // A wrong wallet ends that request; the vendor starts a new one.
+    const restart = await call('POST', keysUrl, { body: xBody });
+    assert.equal(restart.status, 201, JSON.stringify(restart.body));
+    created = xaman.last();
+    finishUrl = '/v1/custody/release-key-requests/' + restart.body.requestId + '/finish';
+    finishSecret = restart.body.requestSecret;
     xaman.sign(created.uuid, vendor);
-    const done = await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } });
+    const done = await call('POST', finishUrl, { body: { requestSecret: finishSecret } });
     assert.equal(done.status, 201, JSON.stringify(done.body));
     assert.deepEqual([done.body.key.attestation, done.body.key.keyProtection, done.body.key.signerAddress, done.body.key.keyId],
       ['xaman_signin_memo', 'zk_vault', vendor.classicAddress, statement.keyId]);
     const { verifySignedMemoBlob } = require('../../src/xamanSignIn');
     assert.equal(verifySignedMemoBlob(done.body.key.signedBlob, { message: kitLib.canonicalize(statement), address: vendor.classicAddress, payloadUuid: created.uuid }).valid, true, 'anyone can re-check the registration with its payload UUID');
     assert.equal(verifySignedMemoBlob(done.body.key.signedBlob, { message: kitLib.canonicalize(statement), address: vendor.classicAddress }).valid, false, 'extra xaman-signin memo is rejected when payloadUuid is omitted');
-    assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).status, 200, 'a repeat finish returns the registered key');
+    assert.equal((await call('POST', finishUrl, { body: { requestSecret: finishSecret } })).status, 200, 'a repeat finish returns the registered key');
     assert.equal((await call('POST', keysUrl, { body: xBody })).body.alreadyRegistered, true);
     const other = await kitLib.generateDeviceKeyPair();
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, publicKeyJwk: other.publicKeyJwk } })).body.error, 'release_key_already_registered');

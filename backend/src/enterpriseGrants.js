@@ -27,6 +27,7 @@ const xrpl = require('xrpl');
 const gifts = require('./donorGifts');
 const { escrowBelongsToRequest } = require('./donorGiftOwnership');
 const { verifySignedTxPayload } = require('./xamanSignIn');
+const { LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded } = require('./escrowLedgerWait');
 const { checkReleaseKitShape, CONDITION_RE } = require('./releaseKit');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
 const { shippingSnapshotOf } = require('./shippingTiers');
@@ -300,17 +301,18 @@ function createEnterpriseGrantRoutes({
       await releaseIfSupported(reqRecord.id);
       return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt });
     }
-    if (found.state === 'waiting_for_ledger' && found.payloadResolved === true && Number.isInteger(found.lastLedgerSequence)
+    if (found.state === 'waiting_for_ledger' && found.payloadResolved === true && tracksLedgerWait(reqRecord, found)
       && typeof ledger.validatedLedgerIndex === 'function') {
       let dropped;
       try {
-        dropped = (await ledger.validatedLedgerIndex()) >= found.lastLedgerSequence;
-      } catch {
+        dropped = await ledgerWaitEnded({ ledger, donorStore }, reqRecord, found);
+      } catch (error) {
+        if (!(error instanceof LedgerUnavailable)) throw error;
         return sendJson(response, 502, { error: 'testnet_unavailable' });
       }
       if (dropped) {
         await releaseIfSupported(reqRecord.id);
-        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: 'LastLedgerSequence passed' });
+        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped });
       }
     }
     if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
@@ -336,17 +338,16 @@ function createEnterpriseGrantRoutes({
     // Not validated yet. Once the validated ledger is past the signed transaction's
     // LastLedgerSequence it can never be included, so end the grant and free the need.
     if (!created) {
-      let dropped = false;
-      if (Number.isInteger(found.lastLedgerSequence) && typeof ledger.validatedLedgerIndex === 'function') {
-        try {
-          dropped = (await ledger.validatedLedgerIndex()) >= found.lastLedgerSequence;
-        } catch {
-          return sendJson(response, 502, { error: 'testnet_unavailable' });
-        }
+      let dropped = null;
+      try {
+        dropped = await ledgerWaitEnded({ ledger, donorStore }, reqRecord, found);
+      } catch (error) {
+        if (!(error instanceof LedgerUnavailable)) throw error;
+        return sendJson(response, 502, { error: 'testnet_unavailable' });
       }
       if (dropped) {
         await releaseIfSupported(reqRecord.id);
-        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: 'LastLedgerSequence passed', ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
+        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
       }
       return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
     }

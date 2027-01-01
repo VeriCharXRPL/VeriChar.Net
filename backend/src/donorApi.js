@@ -66,6 +66,7 @@ const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
 const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
+const { LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded } = require('./escrowLedgerWait');
 const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 const { getPreviousApplicationDataKey } = require('./applicationData');
 
@@ -530,15 +531,9 @@ function createDonorRoutes({
     if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(id, now());
   }
 
-  /**
-   * M-2: a signed EscrowCreate that Xaman dispatched but the ledger never validated. Once the
-   * validated ledger is past the signed transaction's LastLedgerSequence, it can never be
-   * included (xrpl.org, Reliable Transaction Submission), so the gift ends instead of waiting.
-   * Only a Xaman payload carries the signed blob; a manual hash has no deadline here.
-   */
-  async function droppedAfterLastLedger(found) {
-    if (!Number.isInteger(found.lastLedgerSequence) || typeof ledger.validatedLedgerIndex !== 'function') return false;
-    return (await ledger.validatedLedgerIndex()) >= found.lastLedgerSequence;
+  /** M-2: a signed Xaman EscrowCreate the ledger never validated (escrowLedgerWait.js). Manual hashes are not changed here. */
+  async function droppedAfterLastLedger(reqRecord, found) {
+    return ledgerWaitEnded({ ledger, donorStore }, reqRecord, found);
   }
 
   /** The EscrowCreate hash for a request: from Xaman's signed payload, or the donor. */
@@ -598,18 +593,19 @@ function createDonorRoutes({
       endGiftCookie();
       return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
     }
-    if (found.state === 'waiting_for_ledger' && found.payloadResolved === true && Number.isInteger(found.lastLedgerSequence)) {
+    if (found.state === 'waiting_for_ledger' && found.payloadResolved === true && tracksLedgerWait(reqRecord, found)) {
       if (!ledgerAllowed(response)) return undefined;
       let dropped;
       try {
-        dropped = await droppedAfterLastLedger(found);
-      } catch {
+        dropped = await droppedAfterLastLedger(reqRecord, found);
+      } catch (error) {
+        if (!(error instanceof LedgerUnavailable)) throw error;
         return sendJson(response, 502, { error: 'testnet_unavailable' });
       }
       if (dropped) {
         await releaseIfSupported(reqRecord.id);
         endGiftCookie();
-        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: 'LastLedgerSequence passed' });
+        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped });
       }
     }
     if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
@@ -641,14 +637,15 @@ function createDonorRoutes({
     if (!created) {
       let dropped;
       try {
-        dropped = await droppedAfterLastLedger(found);
-      } catch {
+        dropped = await droppedAfterLastLedger(reqRecord, found);
+      } catch (error) {
+        if (!(error instanceof LedgerUnavailable)) throw error;
         return sendJson(response, 502, { error: 'testnet_unavailable' });
       }
       if (dropped) {
         await releaseIfSupported(reqRecord.id);
         endGiftCookie();
-        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: 'LastLedgerSequence passed', ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
+        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
       }
       return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
     }
@@ -808,7 +805,7 @@ function createDonorRoutes({
         instruction: 'Return this gift to your own wallet (XRPL Testnet). The refund window is open.',
         kind: 'donor_escrow_cancel',
       }));
-      // Keep the payload UUID so the page can ask this server what Xaman says (migration 046).
+      // Keep the payload UUID so the page can ask this server what Xaman says (migration 047).
       const requestId = randomUUID();
       const nowMs = now();
       await donorStore.createRefundXamanRequest({
@@ -1032,7 +1029,7 @@ function createDonorRoutes({
   }
 
   // Vendor key from the browser, signed with Xaman. Pending requests are kept in the donor
-  // store (migration 046) for ten minutes, so a restart or a second instance still finds them,
+  // store (migration 047) for ten minutes, so a restart or a second instance still finds them,
   // and a final outcome is kept so a retry gets the same answer. Nothing secret is kept: the
   // request secret is stored as a hash, and the key is public.
   const sha256 = (v) => createHash('sha256').update(v).digest();
@@ -1149,8 +1146,8 @@ function createDonorRoutes({
         return sendJson(response, 409, { error: 'release_key_already_registered' });
       }
       if (rec.outcome === 'declined') return sendJson(response, 409, { error: 'signature_declined' });
-      if (rec.outcome === 'wrong_wallet') return sendJson(response, 403, { error: 'wrong_wallet', expected: rec.statement.address });
-      if (rec.outcome === 'invalid') return sendJson(response, 400, { error: 'key_statement_invalid' });
+      if (rec.outcome === 'wrong_wallet') return sendJson(response, 403, { error: 'wrong_wallet' });
+      if (rec.outcome === 'invalid') return sendJson(response, 400, { error: 'key_statement_invalid', ...(rec.outcomeReason ? { reason: rec.outcomeReason } : {}) });
       return sendJson(response, 410, { error: 'signature_request_expired' });
     }
     if (rec.expiresAtMs <= now()) {
@@ -1173,15 +1170,18 @@ function createDonorRoutes({
       return sendJson(response, 409, { error: outcome === 'declined' ? 'signature_declined' : 'signature_request_expired' });
     }
     if (result.state !== 'signed') {
+      await donorStore.finishReleaseKeyXamanRequest(requestId, 'invalid', now(), result.reason || null);
       endResume();
       return sendJson(response, 400, { error: 'key_statement_invalid', reason: result.reason });
     }
     if (result.address !== rec.statement.address) {
+      await donorStore.finishReleaseKeyXamanRequest(requestId, 'wrong_wallet', now());
       endResume();
-      return sendJson(response, 403, { error: 'wrong_wallet', expected: rec.statement.address });
+      return sendJson(response, 403, { error: 'wrong_wallet' });
     }
     const blob = verifySignedMemoBlob(payload.response.hex, { message: rec.message, address: rec.statement.address, payloadUuid: rec.payloadUuid });
     if (!blob.valid) {
+      await donorStore.finishReleaseKeyXamanRequest(requestId, 'invalid', now(), blob.reason || null);
       endResume();
       return sendJson(response, 400, { error: 'key_statement_invalid', reason: blob.reason });
     }
