@@ -1026,9 +1026,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
 <script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
+<script src="/assets/verichar-safe-url.js" integrity="sha384-8kMxa5gobErBTLrp/7WNnRfSgwI6/4R8kt6FRAOxQriNyzPnfVt/N/y1V2n/QEET"></script>
 <script id="vc-charity">
 (function () {
   'use strict';
+  const { safeXamanUrl } = window.VeriCharSafeUrl;
   const metaApi = document.querySelector('meta[name="verichar-api-base-url"]');
   let API = (metaApi && metaApi.content) || 'https://api.verichar.net';
   // Local development only: allow ?api=http://127.0.0.1:PORT when the page itself runs on localhost.
@@ -1336,16 +1338,18 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#xamanForm').hidden = true;
     $('#xamanWait').hidden = false;
     // A new tab only has the request id; the server finishes it with the HttpOnly resume cookie.
-    const resumed = !x.signUrl;
+    const sign = safeXamanUrl(x.signUrl);
+    const qrUrl = safeXamanUrl(x.qrUrl);
+    const resumed = !sign;
     const qr = $('#xamanQr');
     const open = $('#xamanOpen');
-    if (x.qrUrl) qr.src = x.qrUrl; else qr.removeAttribute('src');
-    if (x.signUrl) open.href = x.signUrl; else open.removeAttribute('href');
-    qr.hidden = !x.qrUrl;
-    if (qr.parentElement) qr.parentElement.hidden = !x.qrUrl;
+    if (qrUrl) qr.src = qrUrl; else qr.removeAttribute('src');
+    if (sign) open.href = sign; else open.removeAttribute('href');
+    qr.hidden = !qrUrl;
+    if (qr.parentElement) qr.parentElement.hidden = !qrUrl;
     open.hidden = resumed;
     $$('#xamanSteps .only-mobile').forEach((step) => { step.hidden = resumed; });
-    $$('#xamanSteps .only-desktop').forEach((step) => { step.hidden = !x.qrUrl; });
+    $$('#xamanSteps .only-desktop').forEach((step) => { step.hidden = !qrUrl; });
     const openBy = Date.now() + (x.openWithinSeconds || 300) * 1000;
     clearInterval(xamanTimer);
     const expireResumed = () => {
@@ -1805,8 +1809,14 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     f.about.value = b.about || ''; f.street.value = b.street || ''; f.city.value = b.city || '';
     f.region.value = b.region || ''; f.postalCode.value = b.postalCode || ''; f.areaOnly.checked = b.areaOnly === true;
     bioStreetToggle();
-    $('#bioOpen').href = charity.bioPagePath || '/donate';
-    $('#bioOpen').hidden = !(charity.publicDirectory && charity.bio);
+    const bioPath = charity.bioPagePath || '/donate';
+    // Browsers read backslashes and control characters in ways that can leave this site.
+    let safeBioPath = typeof bioPath === 'string' && /^\/(?!\/)/.test(bioPath);
+    if (safeBioPath) {
+      try { safeBioPath = new URL(bioPath, location.origin).origin === location.origin; } catch (e) { safeBioPath = false; }
+    }
+    if (safeBioPath) $('#bioOpen').href = bioPath; else $('#bioOpen').removeAttribute('href');
+    $('#bioOpen').hidden = !(safeBioPath && charity.publicDirectory && charity.bio);
     renderBioShare();
   }
   $('#bioAreaOnly').addEventListener('change', bioStreetToggle);

@@ -865,9 +865,11 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 <script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
 <script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
 <script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
+<script src="/assets/verichar-safe-url.js" integrity="sha384-8kMxa5gobErBTLrp/7WNnRfSgwI6/4R8kt6FRAOxQriNyzPnfVt/N/y1V2n/QEET"></script>
 <script id="vc-vendor">
 (function () {
   'use strict';
+  const { safeHttpsUrl } = window.VeriCharSafeUrl;
   const metaApi = document.querySelector('meta[name="verichar-api-base-url"]');
   let API = (metaApi && metaApi.content) || 'https://api.verichar.net';
   if (['localhost', '127.0.0.1'].includes(location.hostname)) {
@@ -1549,9 +1551,9 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   $('#findGifts').addEventListener('click', async () => {
     const r = await api(`/v1/deliveries/needs/${needId}/candidates`);
     if (!r.ok) return showMsg($('#candidates'), 'err', errorText(r.body, r.status));
-    const refusedHtml = (r.body.refused || []).length ? `<p class="note" style="margin-top:10px">Gifts for this amount that cannot be used for this need:</p><ul class="ev">${r.body.refused.map((x) => `<li><span>From <span class="mono">${esc(short(x.owner))}</span>: ${esc(ERRORS[x.reason] || x.reason)}</span> <a href="${esc(x.createTxUrl)}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a></li>`).join('')}</ul>` : '';
+    const refusedHtml = (r.body.refused || []).length ? `<p class="note" style="margin-top:10px">Gifts for this amount that cannot be used for this need:</p><ul class="ev">${r.body.refused.map((x) => `<li><span>From <span class="mono">${esc(short(x.owner))}</span>: ${esc(ERRORS[x.reason] || x.reason)}</span> ${safeHttpsUrl(x.createTxUrl) ? `<a href="${esc(safeHttpsUrl(x.createTxUrl))}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a>` : ''}</li>`).join('')}</ul>` : '';
     if (!r.body.candidates.length) { showMsg($('#candidates'), 'warn', `No matching gift is locked on the ledger yet. A gift must be for exactly this amount, payable to you, with gift tag ${r.body.destinationTag}.`); $('#candidates').insertAdjacentHTML('beforeend', refusedHtml); return undefined; }
-    $('#candidates').innerHTML = '<ul class="ev" style="margin-top:12px">' + r.body.candidates.map((c, i) => `<li><span>${giftAmt(view && view.need, Number(c.amountDrops) / 1e6)} from <span class="mono">${esc(short(c.owner))}</span> · ${c.matchMethod === 'legacy_pre_tag' ? 'locked before gift tags (no tag)' : `gift tag ${esc(c.destinationTag)}`} · refund window opens ${fmtDateTime(c.refundWindowOpensAt)}</span> <a href="${esc(c.createTxUrl)}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a> <button class="btn sm" type="button" data-c="${i}">Use this gift</button></li>`).join('') + '</ul>' + refusedHtml;
+    $('#candidates').innerHTML = '<ul class="ev" style="margin-top:12px">' + r.body.candidates.map((c, i) => `<li><span>${giftAmt(view && view.need, Number(c.amountDrops) / 1e6)} from <span class="mono">${esc(short(c.owner))}</span> · ${c.matchMethod === 'legacy_pre_tag' ? 'locked before gift tags (no tag)' : `gift tag ${esc(c.destinationTag)}`} · refund window opens ${fmtDateTime(c.refundWindowOpensAt)}</span> ${safeHttpsUrl(c.createTxUrl) ? `<a href="${esc(safeHttpsUrl(c.createTxUrl))}" target="_blank" rel="noopener noreferrer">transaction<span class="sr"> (opens in a new tab)</span></a>` : ''} <button class="btn sm" type="button" data-c="${i}">Use this gift</button></li>`).join('') + '</ul>' + refusedHtml;
     $('#candidates').querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => link(r.body.candidates[Number(b.dataset.c)].owner, r.body.candidates[Number(b.dataset.c)].sequence)));
     return undefined;
   });

@@ -140,9 +140,10 @@ export async function stepUpWithPasskey(api: ApiClient): Promise<{ ok: true } | 
   if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
   const options = await api.passkeyStepUpOptions();
   const pk = options.publicKey;
+  if (pk.rpId !== PASSKEY_RP_ID) return { ok: false, message: 'Could not confirm with your passkey.' };
   const got = await get({
     challenge: pk.challenge,
-    rpId: pk.rpId,
+    rpId: PASSKEY_RP_ID,
     timeout: pk.timeout,
     userVerification: 'required',
     allowCredentials: pk.allowCredentials,

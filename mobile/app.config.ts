@@ -126,7 +126,7 @@ export function buildConfig(env: Env, base: Partial<ExpoConfig> = {}): ExpoConfi
       blockedPermissions: ['android.permission.ACCESS_BACKGROUND_LOCATION', 'android.permission.RECORD_AUDIO', 'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE'],
     },
     plugins: [
-      'expo-dev-client',
+      ...(variant === 'development' ? ['expo-dev-client'] : []),
       // Splash: navy background on both platforms. iOS shows the approved full-screen splash image
       // (legacy full-screen mode). Android 12+ only draws a centered icon on the background color, so
       // Android uses splash-icon.png: the same mark and wordmark from the approved splash, on transparency,

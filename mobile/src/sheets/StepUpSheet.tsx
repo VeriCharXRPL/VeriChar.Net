@@ -6,6 +6,7 @@
  * Cancel never closes silently: the caller resets the slide.
  */
 import { useContext, useState } from 'react';
+import { usePrivateScreen } from '../platform/privacyScreen.ts';
 import { AppLockedContext } from '../screens/LockScreen.tsx';
 import { Modal, StyleSheet, View } from 'react-native';
 import { ApiError, type ApiClient } from '../api/client.ts';
@@ -20,6 +21,11 @@ import { sessions } from '../state/sessions.ts';
 
 type Method = 'totp' | 'email' | 'sms' | 'recovery';
 export interface StepUpProps { visible: boolean; api: ApiClient; accountId: string | null; hardware: ReturnType<typeof createHardwareSlot> | null; onDone: () => void; onCancel: () => void }
+
+function StepUpPrivacy() {
+  usePrivateScreen('step-up-sheet');
+  return null;
+}
 
 export function StepUpSheet(p: StepUpProps) {
   const locked = useContext(AppLockedContext);
@@ -143,6 +149,8 @@ export function StepUpSheet(p: StepUpProps) {
   }
 
   return (
+    <>
+    {p.visible ? <StepUpPrivacy /> : null}
     <Modal visible={p.visible && !locked} transparent animationType="slide" onRequestClose={() => { reset(); p.onCancel(); }}>
       <View style={st.scrim}>
         <View style={st.sheet} accessibilityViewIsModal>
@@ -174,6 +182,7 @@ export function StepUpSheet(p: StepUpProps) {
         </View>
       </View>
     </Modal>
+    </>
   );
 }
 const st = StyleSheet.create({
