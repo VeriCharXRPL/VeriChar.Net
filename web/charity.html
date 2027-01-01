@@ -1798,6 +1798,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     invalid_bio_website: 'Use a website address that starts with https://.',
     wallet_signature_required: 'To change your public page, sign in with your wallet.',
   };
+  function isSafeBioPath(bioPath) {
+    // Browsers read backslashes and control characters in ways that can leave this site.
+    if (typeof bioPath !== 'string' || !/^\/(?!\/)/.test(bioPath)) return false;
+    try { return new URL(bioPath, location.origin).origin === location.origin; } catch (e) { return false; }
+  }
   function bioStreetToggle() {
     const areaOnly = $('#bioAreaOnly').checked;
     $$('#bioForm [data-street]').forEach((el) => { el.hidden = areaOnly; const i = el.querySelector('input'); if (areaOnly) i.value = ''; });
@@ -1810,11 +1815,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     f.region.value = b.region || ''; f.postalCode.value = b.postalCode || ''; f.areaOnly.checked = b.areaOnly === true;
     bioStreetToggle();
     const bioPath = charity.bioPagePath || '/donate';
-    // Browsers read backslashes and control characters in ways that can leave this site.
-    let safeBioPath = typeof bioPath === 'string' && /^\/(?!\/)/.test(bioPath);
-    if (safeBioPath) {
-      try { safeBioPath = new URL(bioPath, location.origin).origin === location.origin; } catch (e) { safeBioPath = false; }
-    }
+    const safeBioPath = isSafeBioPath(bioPath);
     if (safeBioPath) $('#bioOpen').href = bioPath; else $('#bioOpen').removeAttribute('href');
     $('#bioOpen').hidden = !(safeBioPath && charity.publicDirectory && charity.bio);
     renderBioShare();
@@ -3216,7 +3217,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     const parts = (b.areaOnly ? [b.city, b.region] : [b.street, b.city, b.region, b.postalCode]).filter((x) => typeof x === 'string' && x.trim());
     const maps = parts.length ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(parts.join(', ')) : null;
     let pageUrl = null;
-    try { pageUrl = charity.bioPagePath ? new URL(charity.bioPagePath, location.origin).href : null; } catch (e) { pageUrl = null; }
+    if (isSafeBioPath(charity.bioPagePath)) pageUrl = new URL(charity.bioPagePath, location.origin).href;
     const svg = pageUrl && charity.publicDirectory ? qrSvg(pageUrl) : '';
     box.innerHTML = (svg ? '<figure style="margin:0"><div class="qrbox">' + svg + '</div><figcaption class="note">Scan to open your page. Print it or share it.</figcaption></figure>' : '<p class="note">Your QR code appears once your charity is in the public directory.</p>')
       + (maps ? '<div class="btns" style="margin-top:12px"><a class="btn sm" href="' + esc(maps) + '" target="_blank" rel="noopener noreferrer">' + (b.areaOnly ? 'See your area on Google Maps' : 'Open in Google Maps') + '<span class="sr"> (opens in a new tab)</span></a></div>' : '')

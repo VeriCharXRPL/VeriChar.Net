@@ -1417,7 +1417,20 @@ function createVeriProRoutes({
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   }
 
+  const jobReads = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
+  const releaseRequests = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
+  async function jobReadLimited(request, response) {
+    if (!request || !extractMemberToken(request)) return false;
+    const member = await sessionViewingMember(request);
+    if (!member) return false;
+    const hit = jobReads.hit(String(member.id), 300);
+    if (hit.allowed) return false;
+    claimRateLimited(response, hit);
+    return true;
+  }
+
   async function handleListJobs(response, url, request = null) {
+    if (await jobReadLimited(request, response)) return undefined;
     const nowMs = now();
     const rawLimit = url.searchParams.get('limit');
     const limit = rawLimit === null ? 50 : (/^[0-9]+$/.test(rawLimit) ? Number(rawLimit) : NaN);
@@ -1646,6 +1659,7 @@ function createVeriProRoutes({
   }
 
   async function handleGetJob(response, needId, request = null) {
+    if (await jobReadLimited(request, response)) return undefined;
     const nowMs = now();
     const job = await veriproStore.getJob(needId);
     if (job) {
@@ -2052,6 +2066,8 @@ function createVeriProRoutes({
   async function handleReleaseClaim(request, response, needId) {
     const ctx = await resolveMemberWalletSession(request, response);
     if (!ctx) return undefined;
+    const hit = releaseRequests.hit(String(ctx.member.id), 20);
+    if (!hit.allowed) return claimRateLimited(response, hit);
     const body = await readJson(request, response);
     if (!body) return undefined;
     exactFields(body, [], []);
@@ -2067,6 +2083,7 @@ function createVeriProRoutes({
   }
 
   async function handleGetJobEscrow(response, needId, request = null) {
+    if (await jobReadLimited(request, response)) return undefined;
     const job = await veriproStore.getJob(needId);
     if (!job) return err(response, 404, 'job_not_found');
     const need = await portalStore.getNeed(needId);

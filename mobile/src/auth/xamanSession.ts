@@ -503,11 +503,24 @@ export function createXamanSession(deps: XamanDeps) {
   }
   const moved = new Set<string>();
 
+  async function finish(rec: PendingRequest): ReturnType<XamanDeps['finish']> {
+    try {
+      return await deps.finish(rec);
+    } catch (e) {
+      // A consumed, declined request keeps its recorded outcome; use the same handling as the original response.
+      if (e instanceof ApiError && e.code === 'xaman_request_used') {
+        const outcome = (e.body as { outcome?: unknown } | null)?.outcome;
+        if (outcome === 'rejected') throw new ApiError(401, 'xaman_rejected', e.body, e.retryAfter);
+      }
+      throw e;
+    }
+  }
+
   async function run(rec: PendingRequest): Promise<Outcome> {
     // Do not drop the request from the local clock alone. Xaman expiry is open/scan before,
     // not resolve before, so an opened payload can still be signed. The server decides.
     try {
-      const out = await deps.finish(rec);
+      const out = await finish(rec);
       if (out.pending) return { state: 'pending', ...(typeof out.payloadResolved === 'boolean' ? { payloadResolved: out.payloadResolved } : {}) };
       await clearResolved(rec);
       return { state: 'done', result: out };
@@ -534,7 +547,7 @@ export function createXamanSession(deps: XamanDeps) {
           for (let i = 0; i < 3; i++) {
             await new Promise((resolve) => setTimeout(resolve, 800));
             try {
-              const again = await deps.finish(rec);
+              const again = await finish(rec);
               if (again.pending) return { state: 'pending', ...(typeof again.payloadResolved === 'boolean' ? { payloadResolved: again.payloadResolved } : {}) };
               await clearResolved(rec);
               return { state: 'done', result: again };

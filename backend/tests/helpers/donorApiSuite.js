@@ -253,6 +253,8 @@ describe(`donor API (${label})`, { skip }, () => {
     // Signed by someone other than the need's vendor address, or for the other role.
     const byStranger = await post(keyBody(need.id, 'vendor', vendorKey, stranger));
     assert.deepEqual([byStranger.status, byStranger.body.error, byStranger.body.reason], [400, 'key_statement_invalid', 'address_mismatch']);
+    assert.equal(Object.hasOwn(byStranger.body.statement, 'address'), false);
+    assert.equal(JSON.stringify(byStranger.body).includes(vendor.classicAddress), false);
     assert.equal((await post(keyBody(need.id, 'charity', charityKey, vendor))).body.reason, 'address_mismatch', 'the vendor cannot register the charity key');
     assert.equal((await post({ ...vendorBody, signature: keyBody(need.id, 'charity', vendorKey, vendor).signature })).body.reason, 'bad_signature');
     const ok = await post(vendorBody);
@@ -430,7 +432,10 @@ describe(`donor API (${label})`, { skip }, () => {
     const post = (body) => call('POST', `${kitUrl}/charity-half`, { body });
     assert.equal((await post({ ...half.body, note: 1 })).body.error, 'unknown_field');
     const byStranger = await halfFor({ wallet: stranger });
-    assert.deepEqual([(await post(byStranger.body)).body.error, (await post(byStranger.body)).body.reason], ['charity_half_statement_invalid', 'address_mismatch']);
+    const strangerHalf = await post(byStranger.body);
+    assert.deepEqual([strangerHalf.body.error, strangerHalf.body.reason], ['charity_half_statement_invalid', 'address_mismatch']);
+    assert.equal(Object.hasOwn(strangerHalf.body.statement, 'address'), false);
+    assert.equal(JSON.stringify(strangerHalf.body).includes(charity.classicAddress), false);
     const toCharity = await kitLib.relockCharityHalf({ kit: (await call('GET', kitUrl)).body, charityPrivateKeyJwk: charityKey.privateKeyJwk, vendorKey: pub(charityKey) });
     assert.equal((await post({ ...half.body, half: toCharity })).body.error, 'charity_half_wrong_key');
     assert.equal((await post({ ...half.body, half: given.kit.oracleShares[1] })).body.error, 'charity_half_invalid', 'the un-relocked charity share is refused');
@@ -480,12 +485,17 @@ describe(`donor API (${label})`, { skip }, () => {
     // H2: the session alone is no longer enough; the charity wallet signs the key statement.
     const unsigned = await call('POST', keysUrl, { token: walletToken, body: unsignedBody });
     assert.deepEqual([unsigned.status, unsigned.body.error, unsigned.body.reason], [400, 'key_statement_invalid', 'wallet_signature_required']);
-    const deviceBody = { ...unsignedBody, ...partyKeys.signStatement(unsigned.body.statement, charity) };
+    assert.equal(Object.hasOwn(unsigned.body.statement, 'address'), false);
+    const signedStatement = { ...unsigned.body.statement, address: charity.classicAddress };
+    const deviceBody = { ...unsignedBody, ...partyKeys.signStatement(signedStatement, charity) };
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, keyProtection: 'device_webauthn' } })).body.error, 'invalid_key_protection', 'no new device-only keys');
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, keyProtection: 'software' } })).body.error, 'invalid_key_protection');
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, role: 'vendor' } })).body.error, 'invalid_role', 'only the charity key comes from the portal');
     assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, extra: 'AB' } })).body.error, 'unknown_field');
-    assert.equal((await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, ...partyKeys.signStatement({ ...unsigned.body.statement, address: vendor.classicAddress }, vendor) } })).body.reason, 'address_mismatch', 'only the charity wallet can sign it');
+    const mismatch = await call('POST', keysUrl, { token: walletToken, body: { ...deviceBody, ...partyKeys.signStatement({ ...unsigned.body.statement, address: vendor.classicAddress }, vendor) } });
+    assert.equal(mismatch.body.reason, 'address_mismatch', 'only the charity wallet can sign it');
+    assert.deepEqual(mismatch.body.statement, unsigned.body.statement);
+    assert.equal(JSON.stringify(mismatch.body).includes(charity.classicAddress), false);
     assert.equal((await call('POST', keysUrl, { token: 'nope', body: deviceBody })).status, 401);
     const reg = await call('POST', keysUrl, { token: walletToken, body: deviceBody });
     assert.equal(reg.status, 201, JSON.stringify(reg.body));
