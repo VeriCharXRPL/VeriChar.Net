@@ -5,9 +5,27 @@
 
 -- 1. Each need gets its own unique, stable DestinationTag (UInt32, 1..4294967295). Donor
 --    escrows must carry it; matching a gift to a need requires it.
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS destination_tag BIGINT;
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS destination_tag_source TEXT;
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS destination_tag_assigned_at TIMESTAMPTZ;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'destination_tag' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS destination_tag BIGINT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'destination_tag_source' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS destination_tag_source TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'destination_tag_assigned_at' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS destination_tag_assigned_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
 
 -- Backfill needs created before tags existed, oldest first. A need that already named a
 -- vendor destination tag keeps it when no other need holds it (gifts made earlier carry
@@ -43,9 +61,27 @@ BEGIN
   END LOOP;
 END $$;
 
-ALTER TABLE charity_needs ALTER COLUMN destination_tag SET NOT NULL;
-ALTER TABLE charity_needs ALTER COLUMN destination_tag_source SET NOT NULL;
-ALTER TABLE charity_needs ALTER COLUMN destination_tag_assigned_at SET NOT NULL;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'destination_tag' AND NOT attisdropped AND attnotnull) THEN
+    ALTER TABLE charity_needs ALTER COLUMN destination_tag SET NOT NULL;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'destination_tag_source' AND NOT attisdropped AND attnotnull) THEN
+    ALTER TABLE charity_needs ALTER COLUMN destination_tag_source SET NOT NULL;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'destination_tag_assigned_at' AND NOT attisdropped AND attnotnull) THEN
+    ALTER TABLE charity_needs ALTER COLUMN destination_tag_assigned_at SET NOT NULL;
+  END IF;
+END
+$guard$;
 CREATE UNIQUE INDEX IF NOT EXISTS charity_needs_destination_tag_idx ON charity_needs (destination_tag);
 
 -- pg_constraint lookups are scoped to this table (conrelid): see 007.
@@ -65,7 +101,13 @@ END $$;
 
 -- How a linked gift was matched: by the need's tag, or by the documented fallback for an
 -- escrow created before the need had a tag (flagged everywhere it is shown).
-ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS match_method TEXT NOT NULL DEFAULT 'destination_tag';
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_need_escrows'::regclass AND attname = 'match_method' AND NOT attisdropped) THEN
+    ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS match_method TEXT NOT NULL DEFAULT 'destination_tag';
+  END IF;
+END
+$guard$;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'charity_need_escrows'::regclass

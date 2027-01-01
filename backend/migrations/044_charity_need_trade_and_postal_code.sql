@@ -1,10 +1,28 @@
 -- Idempotent: migrate.js re-runs every SQL file on each invocation.
 -- Charity needs carry the VeriPro trade category and the delivery postal code.
 -- Needs created before this migration remain general contracting, as they were listed.
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS trade_category TEXT;
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS postal_code TEXT;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'trade_category' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS trade_category TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'postal_code' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS postal_code TEXT;
+  END IF;
+END
+$guard$;
 -- The coarse area shown to the public stays the same while a claim is active.
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS claimed_area JSONB;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'claimed_area' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS claimed_area JSONB;
+  END IF;
+END
+$guard$;
 -- Only active claims still missing a snapshot are candidates for the backfill.
 CREATE INDEX IF NOT EXISTS charity_needs_claimed_area_backfill_idx
   ON charity_needs (application_id)

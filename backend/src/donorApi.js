@@ -105,6 +105,7 @@ const STARTS_PER_MINUTE = 20;
 // A manual transaction can be included until LastLedgerSequence; at 3-5 seconds per
 // validated ledger, 250 ledgers is roughly 12-21 minutes, so the hold covers 25 minutes.
 const MANUAL_RESERVATION_SECONDS = 25 * 60;
+const statementWithoutAddress = ({ address, ...rest }) => rest;
 
 const LABELS = Object.freeze({
   network: 'XRPL Testnet only. Mainnet is disabled. Testnet XRP has no value.',
@@ -897,7 +898,7 @@ function createDonorRoutes({
     const address = body.role === 'vendor' ? loaded.need.vendorAddress : charityAddress;
     const statement = partyKeys.keyStatement({ needId, role: body.role, address, publicKeyJwk: jwk, mlKemPublicKey: mlKem.value });
     const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
-    if (bad) return sendJson(response, 400, { error: 'key_statement_invalid', reason: bad, statement });
+    if (bad) return sendJson(response, 400, { error: 'key_statement_invalid', reason: bad, statement: statementWithoutAddress(statement) });
     // Mandatory passcode + 2FA for charity and vendor accounts covers the command-line path too
     // (oracleKeys.js sends VERICHAR_ACCOUNT_SESSION as X-VeriChar-Account-Session).
     if (!(await accountOk(request, response, body.role, address))) return undefined;
@@ -1084,10 +1085,10 @@ function createDonorRoutes({
     if (!(await accountOk(request, response, 'charity', address))) return undefined;
     const statement = partyKeys.keyStatement({ needId, role: 'charity', address, publicKeyJwk: jwk, mlKemPublicKey: mlKem.value });
     if (body.publicKey === undefined || body.signature === undefined) {
-      return sendJson(response, 400, { error: 'key_statement_invalid', reason: 'wallet_signature_required', statement });
+      return sendJson(response, 400, { error: 'key_statement_invalid', reason: 'wallet_signature_required', statement: statementWithoutAddress(statement) });
     }
     const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
-    if (bad) return sendJson(response, 400, { error: 'key_statement_invalid', reason: bad, statement });
+    if (bad) return sendJson(response, 400, { error: 'key_statement_invalid', reason: bad, statement: statementWithoutAddress(statement) });
     const out = await donorStore.registerReleaseKey({
       needId, role: 'charity', keyId: statement.keyId, publicKeyJwk: jwk, signerAddress: address,
       signerPublicKey: body.publicKey.toUpperCase(), signature: body.signature.toUpperCase(), attestation: 'wallet_signature',
@@ -1149,7 +1150,7 @@ function createDonorRoutes({
       stored = { ...statement, attestation: fromAccount ? 'charity_account_session' : 'charity_wallet_session' };
     } else {
       const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
-      if (bad) return sendJson(response, 400, { error: 'charity_half_statement_invalid', reason: bad, statement });
+      if (bad) return sendJson(response, 400, { error: 'charity_half_statement_invalid', reason: bad, statement: statementWithoutAddress(statement) });
       if (!(await accountOk(request, response, 'charity', address))) return undefined;
       stored = { ...statement, attestation: 'wallet_signature', publicKey: body.publicKey.toUpperCase(), signature: body.signature.toUpperCase() };
     }

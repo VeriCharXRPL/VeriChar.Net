@@ -290,7 +290,7 @@ function createEnterpriseGrantRoutes({
     }
     if (found.state === 'wrong_account') {
       await releaseIfSupported(reqRecord.id);
-      return sendJson(response, 409, { error: 'grant_wrong_owner', expected: account });
+      return sendJson(response, 409, { error: 'grant_wrong_owner' });
     }
     if (found.state === 'tx_failed') {
       await releaseIfSupported(reqRecord.id);

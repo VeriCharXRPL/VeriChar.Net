@@ -18,9 +18,15 @@
 -- repetitions, so the old form passed CREATE TABLE but failed (SQLSTATE 2201B) on every non-NULL
 -- insert. Same constraint name and expression as migration 017, which re-applies it (drop + add)
 -- for databases that already ran the old 012.
-ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS ml_kem_public_key TEXT
-  CONSTRAINT need_release_keys_ml_kem_public_key_check
-  CHECK (ml_kem_public_key IS NULL OR (char_length(ml_kem_public_key) = 1579 AND ml_kem_public_key ~ '^[A-Za-z0-9_-]+$'));
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'need_release_keys'::regclass AND attname = 'ml_kem_public_key' AND NOT attisdropped) THEN
+    ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS ml_kem_public_key TEXT
+      CONSTRAINT need_release_keys_ml_kem_public_key_check
+      CHECK (ml_kem_public_key IS NULL OR (char_length(ml_kem_public_key) = 1579 AND ml_kem_public_key ~ '^[A-Za-z0-9_-]+$'));
+  END IF;
+END
+$guard$;
 ALTER TABLE need_release_keys DROP CONSTRAINT IF EXISTS need_release_keys_key_protection_check;
 ALTER TABLE need_release_keys ADD CONSTRAINT need_release_keys_key_protection_check
   CHECK (key_protection IN ('software', 'device_webauthn', 'zk_vault'));

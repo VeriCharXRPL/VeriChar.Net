@@ -293,6 +293,6 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     const hash = landOnLedger(r.body.unsignedTx, otherCompany.classicAddress);
     xaman.signTx(xaman.last().uuid, { txid: hash, account: otherCompany.classicAddress });
     const done = await call('POST', '/v1/enterprise/grants/' + r.body.grant.id + '/finish', { token: ent.token, body: {} });
-    assert.deepEqual([done.status, done.body.error], [409, 'grant_wrong_owner']);
+    assert.deepEqual([done.status, done.body], [409, { error: 'grant_wrong_owner' }]);
   });
 });

@@ -9,11 +9,41 @@
 -- Idempotent: safe to run on every boot.
 
 ALTER TABLE account_security ALTER COLUMN address DROP NOT NULL;
-ALTER TABLE account_security ADD COLUMN IF NOT EXISTS contact_method TEXT;
-ALTER TABLE account_security ADD COLUMN IF NOT EXISTS contact_hash TEXT;
-ALTER TABLE account_security ADD COLUMN IF NOT EXISTS contact_enc JSONB;
-ALTER TABLE account_security ADD COLUMN IF NOT EXISTS contact_verified_at TIMESTAMPTZ;
-ALTER TABLE account_security ADD COLUMN IF NOT EXISTS address_linked_at TIMESTAMPTZ;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'account_security'::regclass AND attname = 'contact_method' AND NOT attisdropped) THEN
+    ALTER TABLE account_security ADD COLUMN IF NOT EXISTS contact_method TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'account_security'::regclass AND attname = 'contact_hash' AND NOT attisdropped) THEN
+    ALTER TABLE account_security ADD COLUMN IF NOT EXISTS contact_hash TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'account_security'::regclass AND attname = 'contact_enc' AND NOT attisdropped) THEN
+    ALTER TABLE account_security ADD COLUMN IF NOT EXISTS contact_enc JSONB;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'account_security'::regclass AND attname = 'contact_verified_at' AND NOT attisdropped) THEN
+    ALTER TABLE account_security ADD COLUMN IF NOT EXISTS contact_verified_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'account_security'::regclass AND attname = 'address_linked_at' AND NOT attisdropped) THEN
+    ALTER TABLE account_security ADD COLUMN IF NOT EXISTS address_linked_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
 
 ALTER TABLE account_security DROP CONSTRAINT IF EXISTS account_security_contact_check;
 ALTER TABLE account_security ADD CONSTRAINT account_security_contact_check CHECK (

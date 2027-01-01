@@ -65,9 +65,27 @@ CREATE TABLE IF NOT EXISTS charity_delivery_notifications (
 );
 CREATE INDEX IF NOT EXISTS charity_delivery_notifications_need_idx ON charity_delivery_notifications (need_id, queued_at);
 
-ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS create_ledger_index BIGINT
-  CHECK (create_ledger_index IS NULL OR create_ledger_index BETWEEN 1 AND 4294967295);
-ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS close_ledger_index BIGINT
-  CHECK (close_ledger_index IS NULL OR close_ledger_index BETWEEN 1 AND 4294967295);
-ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS created_on_ledger_at TIMESTAMPTZ;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_need_escrows'::regclass AND attname = 'create_ledger_index' AND NOT attisdropped) THEN
+    ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS create_ledger_index BIGINT
+      CHECK (create_ledger_index IS NULL OR create_ledger_index BETWEEN 1 AND 4294967295);
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_need_escrows'::regclass AND attname = 'close_ledger_index' AND NOT attisdropped) THEN
+    ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS close_ledger_index BIGINT
+      CHECK (close_ledger_index IS NULL OR close_ledger_index BETWEEN 1 AND 4294967295);
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_need_escrows'::regclass AND attname = 'created_on_ledger_at' AND NOT attisdropped) THEN
+    ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS created_on_ledger_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
 CREATE INDEX IF NOT EXISTS charity_need_escrows_destination_idx ON charity_need_escrows (destination);

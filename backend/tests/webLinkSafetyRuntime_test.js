@@ -216,7 +216,7 @@ test('charity portal shows only checked Xaman links and keeps the new-tab return
 });
 
 test('charity public-page link stays on this site', () => {
-  const code = section('charity', '  function bioStreetToggle() {', "  $('#bioAreaOnly').addEventListener");
+  const code = section('charity', '  function isSafeBioPath(bioPath) {', "  $('#bioAreaOnly').addEventListener");
   const ctx = run('charity', code, { renderBioShare() {} });
   const render = (bioPagePath) => {
     ctx.charity = { bio: { city: 'Austin' }, publicDirectory: true, bioPagePath };
@@ -229,6 +229,34 @@ test('charity public-page link stays on this site', () => {
     assert.deepEqual(render(bad), { href: '', hidden: true }, String(bad));
   }
   assert.deepEqual(render('/donate?charity=abc'), { href: '/donate?charity=abc', hidden: false });
+});
+
+test('charity QR code is drawn only for a page on this site', () => {
+  const html = read('web/charity.html');
+  const start = html.indexOf('  function isSafeBioPath(bioPath) {') >= 0
+    ? '  function isSafeBioPath(bioPath) {' : '  function bioStreetToggle() {';
+  const code = [
+    section('charity', start, "  $('#bioAreaOnly').addEventListener"),
+    section('charity', '  function qrSvg(text) {', "  $('#secRecheck').addEventListener"),
+  ].join('\n');
+  const drawn = [];
+  const window = { qrcode: () => ({ addData(text) { drawn.push(text); }, make() {}, createSvgTag() { return '<svg></svg>'; } }) };
+  const ctx = run('charity', code, { window });
+  const render = (bioPagePath) => {
+    ctx.charity = { bio: { city: 'Austin', areaOnly: true }, publicDirectory: true, bioPagePath };
+    ctx.renderBioShare();
+    return ctx.$('#bioShare').innerHTML;
+  };
+  assert.ok(render('/donate?charity=abc').includes('<svg>'));
+  assert.deepEqual(drawn, ['https://verichar.net/donate?charity=abc']);
+  for (const bad of ['https://example.com/', '//example.com/donate', 'https://verichar.net/donate', 'javascript:void(0)', 'donate', '/' + String.fromCharCode(92) + 'example.com/', '/' + String.fromCharCode(10) + '/example.com/', 42, null]) {
+    drawn.length = 0;
+    const html = render(bad);
+    assert.deepEqual(drawn, [], String(bad));
+    assert.equal(html.includes('<svg>'), false, String(bad));
+    assert.deepEqual(anchors(html), ['https://www.google.com/maps/search/?api=1&amp;query=Austin'], String(bad));
+  }
+  assert.ok(render('/donate?charity=abc').includes('<svg>'));
 });
 
 const donationCode = section('donate', '  let needs = [];', "  let giving =") + '\n' + section('donate', '  async function openBio(id) {', "  $('#bioBack').addEventListener");

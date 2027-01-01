@@ -446,7 +446,32 @@ export function createApiClient(opts: ClientOptions) {
       const key = role + ':' + (accountId || '');
       const current = pendingReverify;
       if (!force && accountId && current && current.key === key && current.until > Date.now()) return current.result;
-      const result = call<ReverifyChallenge>('POST', '/v1/account/contact/reverify', { client: 'mobile' });
+      const accountToken = opts.getAccountToken();
+      const generation = opts.getAccountGeneration?.();
+      const sameAccount = () => generation === opts.getAccountGeneration?.() && opts.getRole() === role
+        && Boolean(opts.getAccountToken())
+        && (opts.getAccountGeneration ? true : opts.getAccountToken() === accountToken);
+      const result = call<ReverifyChallenge>('POST', '/v1/account/contact/reverify', { client: 'mobile' }).catch(async (e) => {
+        // Wallet-only accounts renew their sign-in with the wallet on their own session.
+        if (e instanceof ApiError && e.code === 'contact_unavailable' && !(e.body as { wallet?: unknown } | null)?.wallet) {
+          try {
+            let sec: SecurityStatus;
+            try { sec = await call<SecurityStatus>('GET', '/v1/account/session'); }
+            catch (readError) {
+              if (readError instanceof ApiError || !sameAccount()) throw readError;
+              sec = await call<SecurityStatus>('GET', '/v1/account/session');
+            }
+            const a = sec?.account;
+            if (sameAccount() && a && typeof a.id === 'string' && (!accountId || a.id === accountId)
+                && typeof a.address === 'string' && a.address) {
+              throw new ApiError(e.status, e.code, { ...(e.body as Record<string, unknown>), wallet: { id: a.id, role: a.role, address: a.address } }, e.retryAfter);
+            }
+          } catch (next) {
+            if (next instanceof ApiError && next.code === 'contact_unavailable') throw next;
+          }
+        }
+        throw e;
+      });
       const entry = { key, until: Date.now() + 9 * 60_000, result };
       pendingReverify = accountId ? entry : null;
       try { return await result; }

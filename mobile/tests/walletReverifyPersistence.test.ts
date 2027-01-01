@@ -71,7 +71,7 @@ async function app(initial: 'settings' | 'signin') {
     const body = init.body ? JSON.parse(init.body) : undefined;
     sent.push({ path: p, body, auth: init.headers.authorization });
     if (p === '/v1/account/session' || p === '/v1/account/security') return reply(200, security());
-    if (p === '/v1/account/contact/reverify') return reply(409, { error: 'contact_unavailable', wallet: { id: ID, role: 'charity', address: ADDRESS } });
+    if (p === '/v1/account/contact/reverify') return reply(409, { error: 'contact_unavailable' });
     if (p === '/v1/account/passcode') return server.stale
       ? reply(403, { error: 'step_up_required', reverifySignIn: true })
       : (server.passcode = true, reply(200, security()));

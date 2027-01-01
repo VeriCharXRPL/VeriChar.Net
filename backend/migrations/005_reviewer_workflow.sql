@@ -4,13 +4,43 @@
 
 -- Re-screening raises a flag for reviewer attention; it never deletes or changes status.
 -- A flagged charity is hidden from the public directory and public needs until cleared.
-ALTER TABLE applications ADD COLUMN IF NOT EXISTS flagged_at TIMESTAMPTZ;
-ALTER TABLE applications ADD COLUMN IF NOT EXISTS flag_reasons JSONB;
-ALTER TABLE applications ADD COLUMN IF NOT EXISTS accepted_screening_reasons JSONB;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'applications'::regclass AND attname = 'flagged_at' AND NOT attisdropped) THEN
+    ALTER TABLE applications ADD COLUMN IF NOT EXISTS flagged_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'applications'::regclass AND attname = 'flag_reasons' AND NOT attisdropped) THEN
+    ALTER TABLE applications ADD COLUMN IF NOT EXISTS flag_reasons JSONB;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'applications'::regclass AND attname = 'accepted_screening_reasons' AND NOT attisdropped) THEN
+    ALTER TABLE applications ADD COLUMN IF NOT EXISTS accepted_screening_reasons JSONB;
+  END IF;
+END
+$guard$;
 -- Last successful Charity Portal wallet-ownership proof (address + EIN + one-time nonce).
-ALTER TABLE applications ADD COLUMN IF NOT EXISTS wallet_proof_at TIMESTAMPTZ;
-ALTER TABLE applications ADD COLUMN IF NOT EXISTS wallet_proof_account TEXT
-  CHECK (wallet_proof_account IS NULL OR wallet_proof_account ~ '^r[1-9A-HJ-NP-Za-km-z]{24,34}$');
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'applications'::regclass AND attname = 'wallet_proof_at' AND NOT attisdropped) THEN
+    ALTER TABLE applications ADD COLUMN IF NOT EXISTS wallet_proof_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'applications'::regclass AND attname = 'wallet_proof_account' AND NOT attisdropped) THEN
+    ALTER TABLE applications ADD COLUMN IF NOT EXISTS wallet_proof_account TEXT
+      CHECK (wallet_proof_account IS NULL OR wallet_proof_account ~ '^r[1-9A-HJ-NP-Za-km-z]{24,34}$');
+  END IF;
+END
+$guard$;
 
 -- Append-only review trail. Reviewer notes are AES-256-GCM encrypted with
 -- APPLICATION_DATA_KEY; details hold reason codes and check results, never EINs.

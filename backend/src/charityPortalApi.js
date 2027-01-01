@@ -605,7 +605,7 @@ function createCharityPortalRoutes({
     if (!linked) {
       await portalStore.finishXamanRequest(requestId, 'not_linked', nowMs);
       endResume();
-      return sendJson(response, 403, { error: 'wallet_not_linked', address: result.address });
+      return sendJson(response, 403, { error: 'wallet_not_linked' });
     }
     // Single use: the request row and the nonce are each consumed exactly once.
     if (!(await portalStore.finishXamanRequest(requestId, 'signed', nowMs))) {

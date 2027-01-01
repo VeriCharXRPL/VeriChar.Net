@@ -100,4 +100,10 @@ DO $$ BEGIN
       CHECK (actor_method IN ('wallet', 'email', 'ledger'));
   END IF;
 END $$;
-ALTER TABLE charity_need_events ADD COLUMN IF NOT EXISTS details JSONB;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_need_events'::regclass AND attname = 'details' AND NOT attisdropped) THEN
+    ALTER TABLE charity_need_events ADD COLUMN IF NOT EXISTS details JSONB;
+  END IF;
+END
+$guard$;

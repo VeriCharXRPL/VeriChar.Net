@@ -18,8 +18,20 @@ BEGIN
 END
 $$;
 
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS claimed_by_member_id TEXT;
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'claimed_by_member_id' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS claimed_by_member_id TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'claimed_at' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
 
 DO $$
 BEGIN

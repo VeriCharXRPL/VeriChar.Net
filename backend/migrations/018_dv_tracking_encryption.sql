@@ -32,11 +32,41 @@
 --     guards legacy rows and indexes only NULLs once they are sealed. (015 / 016 re-run on every
 --     boot and would recreate the plaintext indexes anyway, so they are not dropped here.)
 
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_ciphertext BYTEA;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_nonce BYTEA;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_auth_tag BYTEA;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_blind_index TEXT;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_last4 TEXT;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'tracking_ciphertext' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_ciphertext BYTEA;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'tracking_nonce' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_nonce BYTEA;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'tracking_auth_tag' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_auth_tag BYTEA;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'tracking_blind_index' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_blind_index TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'tracking_last4' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS tracking_last4 TEXT;
+  END IF;
+END
+$guard$;
 
 -- The plaintext column stays (legacy rows, rollback safety) but may now be NULL. Idempotent.
 ALTER TABLE delivery_shipping_tracking ALTER COLUMN tracking_number DROP NOT NULL;
