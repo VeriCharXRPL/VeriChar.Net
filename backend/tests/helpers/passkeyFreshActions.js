@@ -280,7 +280,8 @@ function registerFreshActionTests(env) {
         unlockVendor = () => vendorCtx.loaded.unlockVault('passkey');
       } else {
         const body = locationBody(env.now());
-        $('#deliveredAt').value = new Date(env.now() - 3600000).toISOString();
+        // The page compares the form date with the browser's real clock.
+        $('#deliveredAt').value = new Date(Date.now() - 3600000).toISOString();
         const vendorApi = ctx.api;
         ctx.api = (p, o) => vendorApi(p, { ...o, body: { ...o.body, location: body } });
         const handler = block(src, "$('#signProof').addEventListener('click', async () => {") + ');';

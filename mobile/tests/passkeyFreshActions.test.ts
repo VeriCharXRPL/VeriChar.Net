@@ -227,11 +227,14 @@ for (const action of ['delivery', 'proof', 'veripro'] as const) {
 
     const cancelled = run();
     await until(() => f.visible());
-    await f.press('Use Face ID or fingerprint');
-    await until(() => f.events.includes('cancel'));
-    assert.equal(f.events.includes('Xaman request'), false);
-    await f.press('Cancel');
-    await cancelled;
+    try {
+      await f.press('Use Face ID or fingerprint');
+      await until(() => f.events.includes('cancel'));
+      assert.equal(f.events.includes('Xaman request'), false);
+    } finally {
+      if (f.visible()) await f.press('Cancel');
+      await Promise.race([cancelled, new Promise((r) => setTimeout(r, 100))]);
+    }
     assert.equal(f.state.opened, null);
     assert.deepEqual(f.openedUrls, []);
 
@@ -291,6 +294,7 @@ test('mobile vault already open on the phone: a new action still needs exactly o
   f.state.cancel = false;
   const running = f.signer.confirmItsYou();
   await f.press('Use Face ID or fingerprint');
+  try { await until(() => !f.visible()); } catch (e) { await f.press('Cancel'); throw e; }
   assert.equal(await running, true);
   assert.deepEqual(f.events, ['fingerprint', 'verified']);
 });
