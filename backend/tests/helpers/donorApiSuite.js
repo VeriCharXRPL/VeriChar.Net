@@ -17,6 +17,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const xrpl = require('xrpl');
 const { createApiServer } = require('../../src/api');
+const { createCheckoutQuoteService } = require('../../src/checkoutQuote');
 const kitLib = require('../../src/releaseKit');
 const partyKeys = require('../../src/partyKeys');
 const { charityHalfBody } = require('../../src/oracleKeys');
@@ -91,8 +92,13 @@ describe(`donor API (${label})`, { skip }, () => {
   };
   const kitBody = (kit) => ({ condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares });
   const give = async (need, extra = {}, kit = null) => {
-    const k = kit || await kitFor(need);
-    const r = await call('POST', `/v1/donor/needs/${need.id}/gifts`, { body: { ...extra, ...kitBody(k) } });
+    let quote = extra.quote || null;
+    if (!quote && need.amountUsd) {
+      const qr = await call('POST', `/v1/donor/needs/${need.id}/quote`, { body: {} });
+      if (qr.status === 200 && qr.body && qr.body.quote) quote = qr.body.quote;
+    }
+    const k = kit || await kitFor(quote ? { ...need, totalDrops: quote.amountDrops } : need);
+    const r = await call('POST', `/v1/donor/needs/${need.id}/gifts`, { body: { ...extra, ...(quote ? { quote } : {}), ...kitBody(k) } });
     return { ...r, kit: k };
   };
 
@@ -149,6 +155,7 @@ describe(`donor API (${label})`, { skip }, () => {
       deliveryStore: backend.deliveryStore,
       deliveryLedger: ledger,
       donorStore: backend.donorStore,
+      checkoutQuote: createCheckoutQuoteService({ signingSecret: DATA_KEY.toString('hex'), now: () => clock, rateProvider: async () => ({ rateUsdPerXrp: '1', source: 'test_feed' }) }),
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${server.address().port}`;

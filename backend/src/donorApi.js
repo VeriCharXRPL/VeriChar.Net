@@ -55,7 +55,7 @@ const records = require('./branchRecords');
 const { presentNeed } = require('./charityPortal');
 const { maskCharity, protectedApplication, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
 const { needArea } = require('./charityArea');
-const { createSlidingWindow } = require('./securityHeaders');
+const { clientIp, createSlidingWindow } = require('./securityHeaders');
 const { createCheckoutQuoteService, CheckoutQuoteError } = require('./checkoutQuote');
 const gifts = require('./donorGifts');
 const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE, buildReleaseKitBackup, backupFilenameForCondition } = require('./releaseKit');
@@ -144,7 +144,9 @@ function createDonorRoutes({
   requirePostQuantum = REQUIRE_POST_QUANTUM,
   checkoutQuote = null,
 }) {
-  const quotes = checkoutQuote || createCheckoutQuoteService({ now });
+  const quotes = checkoutQuote || createCheckoutQuoteService({ now, allowUnconfigured: true });
+  const quoteRateLimits = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 10_000 });
+  const QUOTES_PER_MINUTE_PER_IP = 30;
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   /** ML-KEM-768 public key from a request body: { ok, value } (value undefined = classical key). */
   function parseMlKem(body) {
@@ -319,14 +321,21 @@ function createDonorRoutes({
   }
 
   async function handleQuote(request, response, needId) {
+    const ip = clientIp(request);
+    if (!quoteRateLimits.hit(ip, QUOTES_PER_MINUTE_PER_IP).allowed) {
+      response.setHeader('retry-after', '60');
+      return sendJson(response, 429, { error: 'rate_limited' });
+    }
     const nowMs = now();
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     if (!loaded.need.vendorAddress) return sendJson(response, 409, { error: 'need_not_claimed' });
     const publicRow = (await portalStore.listPublicNeeds({ nowMs, charityId: loaded.need.applicationId })).find((n) => n.id === needId);
     if (!publicRow) return sendJson(response, 409, { error: 'need_not_open' });
+    const signedWallet = await signedAccountAddress(request);
+    const donorBinding = signedWallet ? `wallet:${signedWallet}` : '';
     try {
-      const quote = await quotes.quoteNeed(loaded.need, nowMs);
+      const quote = await quotes.quoteNeed(loaded.need, nowMs, { donorBinding });
       return sendJson(response, 200, { network: NETWORK, quote });
     } catch (error) {
       if (error instanceof CheckoutQuoteError) {
@@ -365,12 +374,23 @@ function createDonorRoutes({
     // legacy XRP-stored needs remain compatible when no quote is supplied.
     let resolvedAmountDrops = null;
     let quoteAudit = null;
+    const hasUsd = Number.isSafeInteger(loaded.need.amountUsdCents) && loaded.need.amountUsdCents > 0;
     if (body.quote !== undefined && body.quote !== null) {
-      const vq = quotes.verifyQuote(body.quote, { needId, amountUsdCents: loaded.need.amountUsdCents, nowMs });
+      const signedWallet = await signedAccountAddress(request);
+      const callerWallet = signedWallet || account || '';
+      const donorBinding = callerWallet ? `wallet:${callerWallet}` : '';
+      const vq = quotes.verifyQuote(body.quote, {
+        needId,
+        need: loaded.need,
+        network: NETWORK,
+        amountUsdCents: loaded.need.amountUsdCents,
+        donorBinding,
+        nowMs,
+      });
       if (!vq.ok) return sendJson(response, vq.status, { error: vq.code });
       resolvedAmountDrops = vq.amountDrops;
       quoteAudit = vq.audit;
-    } else if (loaded.need.totalDrops != null) {
+    } else if (!hasUsd && loaded.need.totalDrops != null) {
       resolvedAmountDrops = String(loaded.need.totalDrops);
     } else {
       return sendJson(response, 400, { error: 'quote_required' });
@@ -774,10 +794,14 @@ function createDonorRoutes({
       if (!originalEscrow) return sendJson(response, 404, { error: 'escrow_not_found' });
       if (created.owner !== originalEscrow.owner) return rejectWrongOwner({});
     }
+    if (created.amount != null && reqRecord.amountDrops != null && String(created.amount) !== String(reqRecord.amountDrops)) {
+      return sendJson(response, 409, { error: 'escrow_amount_mismatch', createTxUrl: gifts.explorerTx(found.hash) });
+    }
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
       condition: reqRecord.condition,
+      amountDrops: reqRecord.amountDrops,
       giftRequest: reqRecord,
       originalOwner: originalEscrow ? originalEscrow.owner : null,
       ...(originalEscrow ? { minCancelAfter: originalEscrow.cancelAfter } : {}),

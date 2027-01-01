@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const xrpl = require('xrpl');
 
 const { createApiServer } = require('../src/api');
+const { createCheckoutQuoteService } = require('../src/checkoutQuote');
 const { hashSessionToken, createSessionToken, presentNeed, validateNeedInput } = require('../src/charityPortal');
 const { encryptPrivateData } = require('../src/applicationData');
 const { createMemoryCharityPortalStore, createPgCharityPortalStore } = require('../src/charityPortalStore');
@@ -152,6 +153,7 @@ async function boot({ controlledAddresses = new Set() } = {}) {
     rateLimiter: null,
     tokenRecords: [{ tenantId: 'rev-1', keyHash: sha256(REVIEWER_TOKEN), scopes: ['applications:review'] }],
     applicationDataKey: DATA_KEY,
+    checkoutQuote: createCheckoutQuoteService({ signingSecret: DATA_KEY.toString('hex'), now: () => clock.now, rateProvider: async () => ({ rateUsdPerXrp: '10', source: 'test_feed' }) }),
     reviewStore,
     applicationStore,
     charityPortalStore: portalStore,
@@ -232,14 +234,20 @@ async function gift(c, id, proIndex = 0) {
   assert.ok([200, 201].includes(vendorKey.res.status), JSON.stringify(vendorKey.res.body));
   const list = ok(await c.call('GET', '/v1/donor/needs'));
   const n = list.body.needs.find((x) => x.id === id);
+  let quote = null;
+  if (n.amountUsd) {
+    const qr = ok(await c.call('POST', '/v1/donor/needs/' + n.id + '/quote', null, {}));
+    quote = qr.body.quote;
+  }
   const kit = await releaseKit.createVerifiedReleaseKit({
-    need: { id: n.id, vendorAddress: n.vendor.address, destinationTag: n.destinationTag, totalDrops: n.totalDrops },
+    need: { id: n.id, vendorAddress: n.vendor.address, destinationTag: n.destinationTag, totalDrops: quote ? quote.amountDrops : n.totalDrops },
     keys: { vendor: n.releaseKeys.vendor, charity: n.releaseKeys.charity },
     network: 'testnet', requirePostQuantum: true,
   });
   return {
     method: 'manual', account: xrpl.Wallet.generate().classicAddress,
     condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares,
+    ...(quote ? { quote } : {}),
   };
 }
 

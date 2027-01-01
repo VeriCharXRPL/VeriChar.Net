@@ -254,6 +254,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       }
       const used = [...requests.values()].some((r) => r.condition === record.condition) || (await linkedConditions()).includes(record.condition);
       if (used) return { conflict: 'condition_already_used' };
+      if (record.quoteId && [...requests.values()].some((r) => r.quoteId === record.quoteId)) return { conflict: 'quote_already_used' };
       const stored = {
         ...clone(record), conditionSource: 'donor_device', status: 'started', payloadUuid: null, createTxHash: null, escrowId: null,
         createdAt: iso(nowMs), expiresAt: iso(record.expiresAt), linkedAt: null, charityHalf: null, charityHalfStatement: null, charityHalfAt: null,
@@ -614,7 +615,10 @@ function createPgDonorStore({ pool } = {}) {
         });
       } catch (error) {
         // UNIQUE (condition), or the condition-once trigger (migration 009).
-        if (error && error.code === '23505') return { conflict: 'condition_already_used' };
+        if (error && error.code === '23505') {
+          if (error.constraint === 'donor_gift_requests_quote_id_uidx') return { conflict: 'quote_already_used' };
+          return { conflict: 'condition_already_used' };
+        }
         throw error;
       }
     },

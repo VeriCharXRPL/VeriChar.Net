@@ -658,7 +658,15 @@ function createApiServer({
     vendorStore,
     pushNotifier,
   });
-  const checkoutQuoteService = checkoutQuote || createCheckoutQuoteService({ now, signingSecret: Buffer.isBuffer(accountDataKey) ? accountDataKey.toString('hex') : undefined });
+  const quoteSigningSecret = process.env.CHECKOUT_QUOTE_SIGNING_KEY || (Buffer.isBuffer(accountDataKey) ? accountDataKey.toString('hex') : null);
+  const quotePreviousSigningSecret = process.env.CHECKOUT_QUOTE_SIGNING_KEY_PREVIOUS || process.env.APPLICATION_DATA_KEY_PREVIOUS || null;
+  const isProductionBoot = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
+  const checkoutQuoteService = checkoutQuote || createCheckoutQuoteService({
+    now,
+    signingSecret: quoteSigningSecret,
+    previousSigningSecret: quotePreviousSigningSecret,
+    allowUnconfigured: !isProductionBoot,
+  });
   const handleDonor = createDonorRoutes({
     sendJson,
     readBody,

@@ -835,6 +835,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     current = needs.find((n) => n.id === id);
     if (!current) return;
     currentQuote = null;
+    if (typeof window !== 'undefined') window._vcSignPayloadOpen = false;
     $('#needsView').hidden = true; $('#mineView').hidden = true; $('#bioView').hidden = true; $('#giveView').hidden = false;
     const renderHeader = (n, q, failed = false) => {
       const xrpLine = q ? xrpFmt(q.amountXrp) : (n.totalXrp ? xrpFmt(n.totalXrp) : (failed ? '' : 'Loading…'));
@@ -849,19 +850,19 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     renderHeader(current, null);
     if (!giving.xaman) { $('#mXaman').disabled = true; setMethod('manual'); } else setMethod('xaman');
 
-    showMsg($('#giveMsg'), '', ''); $('#signArea').innerHTML = '';
-    if (typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
+    showMsg($('#giveMsg'), '', ''); $('#signArea').innerHTML = ''; $('#signArea').savedGift = null;
+    if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
     async function loadCurrentQuote(target) {
-      if (!current || current.id !== target.id) return;
-      if (!target.totalDrops) $('#prepare').disabled = true;
+      if (!current || current.id !== target.id || (typeof window !== 'undefined' && window._vcSignPayloadOpen) || ($('#signArea') && $('#signArea').savedGift)) return;
+      if (!target.totalDrops || target.amountUsd) $('#prepare').disabled = true;
       showMsg($('#giveMsg'), '', '');
       try {
         const r = await api(`/v1/donor/needs/${target.id}/quote`, { method: 'POST', body: {} });
-        if (!current || current.id !== target.id) return;
+        if (!current || current.id !== target.id || (typeof window !== 'undefined' && window._vcSignPayloadOpen) || ($('#signArea') && $('#signArea').savedGift)) return;
         if (r && r.ok && r.body && r.body.quote) {
           currentQuote = r.body.quote;
           renderHeader(target, currentQuote);
-          $('#signArea').innerHTML = '';
+          if (!(typeof window !== 'undefined' && window._vcSignPayloadOpen) && !($('#signArea') && $('#signArea').savedGift)) $('#signArea').innerHTML = '';
           $('#prepare').disabled = false;
           const ms = Math.max(5000, Date.parse(currentQuote.expiresAt) - Date.now() - 10000);
           if (Number.isFinite(ms)) window._vcQuoteTimer = setTimeout(() => { void loadCurrentQuote(target); }, ms);
@@ -896,10 +897,11 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     $('#giveTitle').focus && $('#giveTitle').setAttribute('tabindex', '-1');
     $('#giveTitle').focus();
   }
-  $('#backToNeeds').addEventListener('click', () => { if (typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; } selectTab('needs'); loadNeeds(); });
+  $('#backToNeeds').addEventListener('click', () => { if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; } if (typeof window !== 'undefined') window._vcSignPayloadOpen = false; $('#signArea').savedGift = null; selectTab('needs'); loadNeeds(); });
 
   $('#prepare').addEventListener('click', async () => {
     if (!current) return undefined;
+    if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
     let account = $('#acct').value.trim();
     if (!donorSignedIn()) return showMsg($('#giveMsg'), 'err', 'Sign in with your donor email account before you give.');
     if (!donorHasPasskey()) { selectTab('mine'); return showMsg($('#giveMsg'), 'err', 'Add a passkey once in Account & Privacy Settings before you give.'); }
@@ -929,7 +931,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       return null;
     }
     let activeQuote = (typeof currentQuote !== 'undefined' && currentQuote && currentQuote.needId === current.id && Date.parse(currentQuote.expiresAt) > Date.now() + 10000) ? currentQuote : null;
-    if (!activeQuote && !current.totalDrops) {
+    if (!activeQuote && (!current.totalDrops || current.amountUsd)) {
       activeQuote = await fetchFreshQuote();
       if (!activeQuote) { $('#prepare').disabled = false; return showMsg($('#giveMsg'), 'err', 'Live rate is temporarily unavailable. Try again.'); }
     }
@@ -956,7 +958,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       return { kit, r, drops };
     }
     let attempt = await buildAndStart(activeQuote);
-    if (!attempt.err && !attempt.r.ok && attempt.r.body && attempt.r.body.error === 'quote_expired') {
+    if (!attempt.err && !attempt.r.ok && attempt.r.body && (attempt.r.body.error === 'quote_expired' || attempt.r.body.error === 'quote_already_used')) {
       const fresh = await fetchFreshQuote();
       if (!fresh) { $('#prepare').disabled = false; return showMsg($('#giveMsg'), 'err', 'Live rate is temporarily unavailable. Try again.'); }
       attempt = await buildAndStart(fresh);
@@ -993,6 +995,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   function renderSign(p) {
+    if (typeof window !== 'undefined' && typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
+    if (typeof window !== 'undefined') window._vcSignPayloadOpen = true;
     $('#signArea').savedGift = p;
     const held = `<p class="note" id="heldUntil">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {

@@ -73,31 +73,34 @@ describe('USD-only charity needs & checkout XRP quote locking', () => {
     // $20.22 at $2.15/XRP = 9.40465116... -> ceil to 9404652 drops
     assert.equal(usdCentsToDrops(2022, '2.15').amountDrops, '9404652');
 
-    // 1. XLS-47 get_aggregate_price
+    // 1. XLS-47 get_aggregate_price (requires >= 2 valid oracles and trimmed quorum >= 2)
     const oracleRate = await fetchXrplOracleRate({
       rpcUrl: 'https://s.altnet.rippletest.net:51234',
-      oracles: [{ account: 'rp047ow9WcPmnNpVHMQV5A4BF6vaL9Abm6', oracle_document_id: 34 }],
+      oracles: [
+        { account: 'rsNvoAZ9MquZSRhu4cEY9wTv1VqHXpVPPt', oracle_document_id: 1 },
+        { account: 'rP24Lp7bcUHvEW7T7c8xkxtQKKd9fZyra7', oracle_document_id: 42 },
+      ],
       nowMs,
       fetchImpl: async () => ({
         ok: true,
-        json: async () => ({ result: { status: 'success', median: '2.15', time: Math.floor(nowMs / 1000) - 10 } }),
+        json: async () => ({ result: { status: 'success', median: '2.15', time: Math.floor(nowMs / 1000) - 10, trimmed_set: { size: 2, mean: '2.15' } } }),
       }),
     });
     assert.equal(oracleRate.source, 'xrpl_oracle');
     assert.equal(oracleRate.rateUsdPerXrp, '2.15');
 
-    // 2. XRPL amm_info
+    // 2. XRPL amm_info (allowlisted issuer + >= $50k each side)
     const ammRate = await fetchXrplAmmRate({
       rpcUrl: 'https://s.altnet.rippletest.net:51234',
       currency: 'USD',
-      issuer: 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B',
+      issuer: 'rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV',
       nowMs,
       fetchImpl: async () => ({
         ok: true,
         json: async () => ({
           result: {
             status: 'success',
-            amm: { amount: '1000000000000', amount2: { currency: 'USD', issuer: 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B', value: '2500000' }, asset2_frozen: false },
+            amm: { amount: '1000000000000', amount2: { currency: 'USD', issuer: 'rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV', value: '2500000' }, asset2_frozen: false },
           },
         }),
       }),
@@ -105,21 +108,27 @@ describe('USD-only charity needs & checkout XRP quote locking', () => {
     assert.equal(ammRate.source, 'xrpl_amm');
     assert.equal(ammRate.rateUsdPerXrp, '2.5');
 
-    // 3. XRPL book_offers
+    // 3. XRPL book_offers (depth >= $1,000, spread <= 2%, allowlisted issuer)
     const bookRate = await fetchXrplBookRate({
       rpcUrl: 'https://s.altnet.rippletest.net:51234',
       currency: 'USD',
-      issuer: 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B',
+      issuer: 'rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV',
       nowMs,
-      fetchImpl: async () => ({
-        ok: true,
-        json: async () => ({
-          result: {
-            status: 'success',
-            offers: [{ taker_gets_funded: '100000000', taker_pays_funded: { currency: 'USD', value: '220' } }],
-          },
-        }),
-      }),
+      fetchImpl: async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        const isAsk = body.params[0].taker_gets.currency === 'XRP';
+        return {
+          ok: true,
+          json: async () => ({
+            result: {
+              status: 'success',
+              offers: isAsk
+                ? [{ taker_gets_funded: '1000000000', taker_pays_funded: { currency: 'USD', value: '2200' } }]
+                : [{ taker_gets_funded: { currency: 'USD', value: '2190' }, taker_pays_funded: '1000000000' }],
+            },
+          }),
+        };
+      },
     });
     assert.equal(bookRate.source, 'xrpl_book_offers');
     assert.equal(bookRate.rateUsdPerXrp, '2.2');
@@ -134,7 +143,7 @@ describe('USD-only charity needs & checkout XRP quote locking', () => {
     assert.equal(urlRate.rateUsdPerXrp, '2.05');
 
     // 5. Fail closed when no source is configured / available
-    const emptySvc = createCheckoutQuoteService({ rpcUrl: null, oracles: [], ammIssuer: null, bookIssuer: null, rateUrl: null, now: () => nowMs });
+    const emptySvc = createCheckoutQuoteService({ signingSecret: 'test-secret', rpcUrl: null, oracles: [], ammIssuer: null, bookIssuer: null, rateUrl: null, now: () => nowMs });
     await assert.rejects(() => emptySvc.quoteNeed({ id: randomUUID(), amountUsdCents: 2022, totalDrops: null }, nowMs), (e) => e.code === 'rate_unavailable' && e.status === 503);
   });
 

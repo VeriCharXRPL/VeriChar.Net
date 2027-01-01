@@ -73,3 +73,8 @@ BEGIN
   END IF;
 END
 $guard$;
+
+-- Single-use checkout quotes: a quote_id can be consumed by at most one gift/grant request.
+CREATE UNIQUE INDEX IF NOT EXISTS donor_gift_requests_quote_id_uidx
+  ON donor_gift_requests (quote_id)
+  WHERE quote_id IS NOT NULL;

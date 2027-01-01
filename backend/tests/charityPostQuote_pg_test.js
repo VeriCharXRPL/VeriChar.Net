@@ -90,6 +90,33 @@ describe('Migration 049: USD-only needs and checkout quote audit trail (Postgres
       assert.equal(req.quoteRateUsdPerXrp, '2');
       assert.equal(req.quoteSource, 'xrpl_oracle');
       assert.equal(req.quotedAt, quotedAt);
+
+      // 5. B1: listNeedsByVendorAmount(vendor, null) returns [] on Postgres (never throws numeric syntax error)
+      const nullLookup = await portalStore.listNeedsByVendorAmount(vendorWallet.classicAddress, null);
+      assert.deepEqual(nullLookup, []);
+
+      // 6. B3: partial unique index on donor_gift_requests(quote_id) rejects reuse even after release
+      await donorStore.releaseReservation(req.id, nowMs + 1000);
+      const reuse = await donorStore.startRequest({
+        id: randomUUID(),
+        needId: usdNeed.id,
+        condition: 'A0258020' + 'B'.repeat(64) + '810120',
+        sealedEnvelope: { v: 1, condition: 'A0258020' + 'BB'.repeat(32) + '810120' },
+        oracleShares: [{ role: 'vendor' }, { role: 'charity' }],
+        destination: vendorWallet.classicAddress,
+        destinationTag: usdNeed.destinationTag,
+        amountDrops: '10110000',
+        cancelAfter: 900000000,
+        method: 'manual',
+        donorAccount: null,
+        expiresAt: nowMs + 900_000,
+        quoteId,
+        quoteRateUsdPerXrp: '2',
+        quoteSource: 'xrpl_oracle',
+        quotedAt,
+        quoteExpiresAt,
+      }, nowMs + 2000);
+      assert.equal(reuse.conflict, 'quote_already_used');
     } finally {
       await pool.query('DELETE FROM donor_gift_requests WHERE need_id IN (SELECT id FROM charity_needs WHERE application_id = $1)', [appId]);
       await pool.query('DELETE FROM charity_need_events WHERE need_id IN (SELECT id FROM charity_needs WHERE application_id = $1)', [appId]);

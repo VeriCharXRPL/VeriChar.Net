@@ -236,8 +236,9 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     },
     /** Non-draft needs (any status) paying this vendor this amount: the legacy-match ambiguity check. */
     async listNeedsByVendorAmount(vendorAddress, totalDrops) {
+      if (totalDrops == null || !/^\d+$/.test(String(totalDrops))) return [];
       return [...needs.values()]
-        .filter((n) => n.vendorAddress === vendorAddress && String(n.totalDrops) === String(totalDrops) && n.status !== 'draft')
+        .filter((n) => n.vendorAddress === vendorAddress && n.totalDrops != null && String(n.totalDrops) === String(totalDrops) && n.status !== 'draft')
         .slice(0, 50).map(clone);
     },
     async claimNeed(id, { vendorName, vendorAddress, claimedByMemberId = null, tradeCategory = null }, actor, nowMs = now()) {
@@ -703,6 +704,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
       return rowCount === 1;
     },
     async listNeedsByVendorAmount(vendorAddress, totalDrops) {
+      if (totalDrops == null || !/^\d+$/.test(String(totalDrops))) return [];
       const { rows } = await getPool().query(
         `SELECT ${NEED_COLUMNS} FROM charity_needs
          WHERE vendor_address = $1 AND total_drops = $2 AND status <> 'draft' LIMIT 50`,

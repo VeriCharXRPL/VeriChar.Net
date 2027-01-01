@@ -59,7 +59,7 @@ function createEnterpriseGrantRoutes({
   requirePostQuantum = REQUIRE_POST_QUANTUM,
   checkoutQuote = null,
 }) {
-  const quotes = checkoutQuote || createCheckoutQuoteService({ now });
+  const quotes = checkoutQuote || createCheckoutQuoteService({ now, allowUnconfigured: true });
   function signedPendingHold(rec) {
     return Boolean(rec && rec.method === 'xaman' && (rec.noLlsPending === true || Number.isInteger(rec.lastLedgerSequence)) && Number.isInteger(rec.cancelAfter));
   }
@@ -149,12 +149,21 @@ function createEnterpriseGrantRoutes({
     if (walletProblem) return sendJson(response, 409, { error: walletProblem });
     let resolvedAmountDrops = null;
     let quoteAudit = null;
+    const hasUsd = Number.isSafeInteger(loaded.need.amountUsdCents) && loaded.need.amountUsdCents > 0;
     if (body.quote !== undefined && body.quote !== null) {
-      const vq = quotes.verifyQuote(body.quote, { needId, amountUsdCents: loaded.need.amountUsdCents, nowMs });
+      const donorBinding = account ? `wallet:${account}` : '';
+      const vq = quotes.verifyQuote(body.quote, {
+        needId,
+        need: loaded.need,
+        network,
+        amountUsdCents: loaded.need.amountUsdCents,
+        donorBinding,
+        nowMs,
+      });
       if (!vq.ok) return sendJson(response, vq.status, { error: vq.code });
       resolvedAmountDrops = vq.amountDrops;
       quoteAudit = vq.audit;
-    } else if (loaded.need.totalDrops != null) {
+    } else if (!hasUsd && loaded.need.totalDrops != null) {
       resolvedAmountDrops = String(loaded.need.totalDrops);
     } else {
       return sendJson(response, 400, { error: 'quote_required' });
@@ -425,10 +434,14 @@ function createEnterpriseGrantRoutes({
       if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: heldUntilOf(reqRecord), signedPendingHold: signedPendingHold(reqRecord), payloadResolved: true });
     }
     if (created.owner !== account) return sendJson(response, 409, { error: 'grant_wrong_owner' });
+    if (created.amount != null && reqRecord.amountDrops != null && String(created.amount) !== String(reqRecord.amountDrops)) {
+      return sendJson(response, 409, { error: 'escrow_amount_mismatch', createTxUrl: gifts.explorerTx(found.hash) });
+    }
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const linked = await linkFromLedger(loaded, created.owner, created.sequence, {
       condition: reqRecord.condition,
+      amountDrops: reqRecord.amountDrops,
       giftRequest: reqRecord,
       shipping: reqRecord.shippingTier && Number.isInteger(reqRecord.shippingCutoffSeconds)
         ? { shippingTier: reqRecord.shippingTier, shippingCutoffSeconds: reqRecord.shippingCutoffSeconds }

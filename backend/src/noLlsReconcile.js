@@ -31,8 +31,12 @@ function createNoLlsReconciler({ donorStore, deliveryStore, ledger, xamanClient,
     if (reqRecord.donorAccount && inspected.owner !== reqRecord.donorAccount) return 'pending';
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return 'pending';
+    if (inspected.amount != null && reqRecord.amountDrops != null && String(inspected.amount) !== String(reqRecord.amountDrops)) {
+      return 'pending';
+    }
     const linked = await linkFromLedger(loaded, inspected.owner, inspected.sequence, {
       condition: reqRecord.condition,
+      amountDrops: reqRecord.amountDrops,
       giftRequest: reqRecord,
       originalOwner: originalEscrow ? originalEscrow.owner : null,
       ...(originalEscrow ? { minCancelAfter: originalEscrow.cancelAfter } : {}),

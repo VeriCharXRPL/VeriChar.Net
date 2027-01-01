@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const xrpl = require('xrpl');
 
 const { createApiServer } = require('../src/api');
+const { createCheckoutQuoteService } = require('../src/checkoutQuote');
 const { hashSessionToken, createSessionToken, presentNeed, validateNeedInput } = require('../src/charityPortal');
 const { encryptPrivateData } = require('../src/applicationData');
 const { createMemoryCharityPortalStore, createPgCharityPortalStore } = require('../src/charityPortalStore');
@@ -162,6 +163,7 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
       donorStore,
       vendorStore,
       veriproEnv: { VERIPRO_TESTNET: 'enabled' },
+      checkoutQuote: createCheckoutQuoteService({ signingSecret: DATA_KEY.toString('hex'), now: () => nowMs, rateProvider: async () => ({ rateUsdPerXrp: '12.5', source: 'test_feed' }) }),
       railsEnv: { VERICHAR_CONTROLLED_ADDRESSES_JSON: JSON.stringify([...controlledAddresses]) },
       screeningGate: { async check() { return { ok: true }; } },
       accountSecurityEnforced: false,
@@ -333,12 +335,15 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
     assert.equal(donorNeedAfter.givingPausedReason, null);
     assert.equal(donorNeedAfter.postQuantum, true);
 
+    const quoteRes = await req(ctx.baseUrl, 'POST', '/v1/donor/needs/' + need.id + '/quote', { body: {} });
+    assert.equal(quoteRes.status, 200, JSON.stringify(quoteRes.body));
+    const quote = quoteRes.body.quote;
     const kit = await releaseKit.createVerifiedReleaseKit({
       need: {
         id: need.id,
         vendorAddress: donorNeedAfter.vendor.address,
         destinationTag: donorNeedAfter.destinationTag,
-        totalDrops: donorNeedAfter.totalDrops,
+        totalDrops: quote.amountDrops,
       },
       keys: { vendor: donorNeedAfter.releaseKeys.vendor, charity: donorNeedAfter.releaseKeys.charity },
       network: 'testnet',
@@ -352,6 +357,7 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
         condition: kit.condition,
         sealedEnvelope: kit.sealedEnvelope,
         oracleShares: kit.oracleShares,
+        quote,
       },
     });
     assert.equal(giftStart.status, 201, JSON.stringify(giftStart.body));

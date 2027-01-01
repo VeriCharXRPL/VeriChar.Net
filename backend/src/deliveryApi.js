@@ -310,13 +310,21 @@ function createDeliveryRoutes({
    * Match an escrow to a need (deliveryConfirmation.matchEscrow). The legacy fallback is
    * allowed only when no other need pays the same vendor the same amount.
    */
-  async function matchFor(facts, need) {
+  async function matchFor(facts, need, { expectedAmountDrops = null } = {}) {
     let legacyAmbiguous = false;
-    if (facts && delivery.legacyPreTagEligible(facts, need)) {
-      const peers = await portalStore.listNeedsByVendorAmount(need.vendorAddress, need.totalDrops);
+    // A USD-only need stores no drops. When the caller did not pass the quoted drops, use the
+    // quoted drops of the gift request that made this escrow's condition, if it is for this need.
+    if (expectedAmountDrops == null && need.totalDrops == null && facts && typeof facts.condition === 'string'
+      && donorStore && typeof donorStore.getReleaseKit === 'function') {
+      const kit = await donorStore.getReleaseKit(facts.condition.toUpperCase());
+      if (kit && kit.needId === need.id && kit.amountDrops != null) expectedAmountDrops = String(kit.amountDrops);
+    }
+    const lookupDrops = expectedAmountDrops != null ? expectedAmountDrops : need.totalDrops;
+    if (facts && lookupDrops != null && delivery.legacyPreTagEligible(facts, need)) {
+      const peers = await portalStore.listNeedsByVendorAmount(need.vendorAddress, lookupDrops);
       legacyAmbiguous = peers.some((n) => n.id !== need.id);
     }
-    return delivery.matchEscrow(facts, need, { legacyAmbiguous, nowMs: now() });
+    return delivery.matchEscrow(facts, need, { legacyAmbiguous, nowMs: now(), expectedAmountDrops });
   }
 
   // ------------------------------------------------------------- public reads
@@ -350,14 +358,16 @@ function createDeliveryRoutes({
     const candidates = [];
     const refused = [];
     // Escrows carrying another need's tag belong to that need: not shown as refused here.
-    const peerTags = new Set((await portalStore.listNeedsByVendorAmount(loaded.need.vendorAddress, loaded.need.totalDrops))
-      .filter((n) => n.id !== loaded.need.id).map((n) => n.destinationTag));
+    const peerTags = loaded.need.totalDrops != null
+      ? new Set((await portalStore.listNeedsByVendorAmount(loaded.need.vendorAddress, loaded.need.totalDrops))
+        .filter((n) => n.id !== loaded.need.id).map((n) => n.destinationTag))
+      : new Set();
     for (const facts of found) {
       if (await deliveryStore.findEscrowByOwnerSequence(facts.owner, facts.sequence)) continue;
       const match = await matchFor(facts, loaded.need);
       if (match.reason) {
         // Same vendor and amount but not usable: say why (for example, no destination tag).
-        if (facts.amount === String(loaded.need.totalDrops) && !peerTags.has(facts.destinationTag) && ['escrow_missing_destination_tag', 'escrow_wrong_destination_tag',
+        if (loaded.need.totalDrops != null && facts.amount === String(loaded.need.totalDrops) && !peerTags.has(facts.destinationTag) && ['escrow_missing_destination_tag', 'escrow_wrong_destination_tag',
           'legacy_escrow_ambiguous', 'escrow_memo_names_other_need'].includes(match.reason)) {
           refused.push({ owner: facts.owner, sequence: facts.sequence, destinationTag: facts.destinationTag, reason: match.reason,
             createTxUrl: delivery.explorerTx(facts.createTxHash) });
@@ -429,7 +439,10 @@ function createDeliveryRoutes({
     } catch {
       return { status: 502, body: { error: 'testnet_unavailable' } };
     }
-    const match = await matchFor(facts, loaded.need);
+    const expectedAmountDrops = expect.amountDrops != null
+      ? String(expect.amountDrops)
+      : (expect.giftRequest && expect.giftRequest.amountDrops != null ? String(expect.giftRequest.amountDrops) : null);
+    const match = await matchFor(facts, loaded.need, { expectedAmountDrops });
     const mismatch = match.reason;
     if (mismatch) {
       const rejected = { status: mismatch === 'escrow_not_found' ? 404 : 409, body: { error: mismatch, destinationTag: loaded.need.destinationTag } };

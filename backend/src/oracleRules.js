@@ -37,6 +37,7 @@ const xrpl = require('xrpl');
 const { hashCanonical, assertNoSecretKeys } = require('./auditMemo');
 const { isPreimageSha256Condition } = require('./condition');
 const { legacyPreTagEligible } = require('./deliveryConfirmation');
+const { isCheckoutLedgerAmount } = require('./checkoutAsset');
 const { parseStatement, verifyStatementSignature } = require('./deliveryStatements');
 const {
   validateBundle, bundleHash, normalizeItemText, isValidDate, isValidIso, escrowId,
@@ -119,7 +120,11 @@ const RULES = {
   },
   R5(f) {
     if (!f.escrow || !f.need) return missing('escrow_amount_mismatch');
-    return f.escrow.amount === String(f.need.totalDrops) ? pass() : failWith('escrow_amount_mismatch');
+    const expected = f.expectedAmountDrops != null ? String(f.expectedAmountDrops)
+      : (f.giftRequest && f.giftRequest.amountDrops != null ? String(f.giftRequest.amountDrops)
+        : (f.need.totalDrops != null ? String(f.need.totalDrops) : null));
+    if (!expected) return missing('escrow_amount_mismatch');
+    return f.escrow.amount === expected ? pass() : failWith('escrow_amount_mismatch');
   },
   R6(f) {
     if (!f.escrow || typeof f.recordedCondition !== 'string') return missing('escrow_condition_mismatch');
@@ -268,13 +273,17 @@ const RULES = {
   },
   R26(f, p) {
     const inv = f.bundle && f.bundle.invoice;
-    if (!inv || !f.need || typeof inv.total_drops !== 'string') return missing('invoice_total_mismatch');
+    if (!inv || !f.need || !isCheckoutLedgerAmount(inv.total_drops)) return missing('invoice_total_mismatch');
     if (!p.listingCurrencies.includes(f.need.currency) || inv.currency !== f.need.currency) return failWith('invoice_currency_mismatch');
+    const expectedRaw = f.expectedAmountDrops != null ? f.expectedAmountDrops
+      : (f.giftRequest && f.giftRequest.amountDrops != null ? f.giftRequest.amountDrops
+        : (f.need.totalDrops != null ? f.need.totalDrops : (f.escrow && f.escrow.amount != null ? f.escrow.amount : null)));
+    if (expectedRaw == null) return missing('invoice_total_mismatch');
     let total;
     let listed;
     try {
       total = BigInt(inv.total_drops);
-      listed = BigInt(String(f.need.totalDrops));
+      listed = BigInt(String(expectedRaw));
     } catch {
       return failWith('invoice_total_mismatch', 'not_a_whole_number_of_drops');
     }
