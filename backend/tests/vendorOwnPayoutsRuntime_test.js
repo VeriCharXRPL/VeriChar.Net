@@ -99,6 +99,7 @@ async function open(options = {}) {
   const document = makeDom();
   document.hidden = false;
   const calls = [];
+  const downloads = [];
   const timers = new Map();
   let timerId = 0;
   const window = { events: {}, addEventListener(type, fn) { (this.events[type] = this.events[type] || []).push(fn); } };
@@ -171,7 +172,7 @@ async function open(options = {}) {
     setTimeout, clearTimeout,
     setInterval(fn, ms) { timerId += 1; timers.set(timerId, { fn, ms }); return timerId; },
     clearInterval(id) { timers.delete(id); },
-    loadKey() {}, hubAfterLoad() {}, loadVendorAccount() {}, download() {},
+    loadKey() {}, hubAfterLoad() {}, loadVendorAccount() {}, download() { downloads.push("package"); },
   };
   vm.runInNewContext(code, context, { filename: 'vendor.html' });
   await flush();
@@ -181,7 +182,7 @@ async function open(options = {}) {
     return n;
   };
   return {
-    state, calls, el,
+    state, calls, el, document, downloads,
     async find(id) { el('needInput').value = id; await el('findForm').fire('submit'); },
     async refresh() { await el('refreshQueue').fire('click'); },
     async poll() { for (const t of [...timers.values()]) if (t.ms === 30000) await t.fn(); await flush(); },
@@ -195,7 +196,7 @@ describe('vendor portal payout ownership', () => {
     const p = await open({ order: OTHER_ORDER });
     assert.equal(p.el('needView').hidden, false);
     assert.equal(p.el('stageChip').textContent, 'Paid to vendor');
-    assert.match(p.el('giftArea').textContent, /Gift: 2 XRP paid to the vendor\./);
+    assert.match(p.el('giftArea').textContent, /Gift: 2 XRP · Paid to vendor/);
     assert.doesNotMatch(p.el('giftArea').textContent, /paid to you/i);
     assert.deepEqual(p.queues(), [ME]);
     assert.match(p.el('queueList').textContent, /gift tag 101/);
@@ -260,4 +261,88 @@ describe('vendor portal payout ownership', () => {
       assert.equal(p.el('queueMsg').textContent, '');
     }
   });
+
+  it("hides the personal payment banner on another vendor's order and restores it on your own", async () => {
+    const p = await open({ order: OTHER_ORDER });
+    const banner = () => p.document.querySelector('.banner').textContent;
+    const personal = 'The gift is locked on the XRP Ledger and can only be paid to you, after the charity confirms delivery.';
+    assert.equal(banner().includes(personal), false);
+    assert.match(banner(), /XRPL Testnet only/);
+    assert.match(banner(), /VeriChar never holds funds or keys/);
+
+    await p.find(MY_ORDER);
+    assert.equal(banner().includes(personal), true);
+    await p.find(OTHER_ORDER);
+    assert.equal(banner().includes(personal), false);
+
+    await p.find(MY_ORDER);
+    assert.equal(banner().includes(personal), true);
+    p.state.account = null;
+    await p.poll();
+    assert.equal(banner().includes(personal), false);
+
+    for (const options of [
+      { account: null },
+      { account: { role: 'donor', address: ME } },
+      { destination: ME.toLowerCase() },
+      { destination: OTHER },
+    ]) {
+      const q = await open({ order: MY_ORDER, ...options });
+      assert.equal(q.document.querySelector('.banner').textContent.includes(personal), false);
+    }
+  });
+
+  it('shows release downloads only while the signed-in vendor is the exact payee', async () => {
+    const buttons = (p) => ['dlPkg', 'dlKitBackup'].map((id) => {
+      let n = p.el(id);
+      for (; n; n = n.parentNode) if (n.hidden) return false;
+      return true;
+    });
+    const p = await open({ order: OTHER_ORDER, prepared: true });
+    assert.deepEqual(buttons(p), [false, false]);
+    await p.el('dlPkg').fire('click');
+    await p.el('dlKitBackup').fire('click');
+    assert.deepEqual(p.downloads, []);
+    assert.equal(p.calls.some((c) => c.path.startsWith('/v1/custody/release-kits/')), false);
+
+    p.state.account = { role: 'vendor', address: OTHER };
+    await p.poll();
+    assert.deepEqual(buttons(p), [true, true]);
+    await p.el('dlPkg').fire('click');
+    assert.deepEqual(p.downloads, ['package']);
+
+    p.state.account = null;
+    await p.refresh();
+    assert.deepEqual(buttons(p), [false, false]);
+
+    for (const options of [
+      { account: null },
+      { account: { role: 'vendor', address: null } },
+      { account: { role: 'charity', address: ME } },
+      { destination: ME.toLowerCase() },
+      { destination: OTHER },
+    ]) {
+      const q = await open({ order: MY_ORDER, prepared: true, ...options });
+      assert.deepEqual(buttons(q), [false, false]);
+    }
+    const own = await open({ order: MY_ORDER, prepared: true, noTabStorage: true });
+    assert.deepEqual(buttons(own), [true, true]);
+    const recovered = await open({ order: MY_ORDER, prepared: true, sessionFailure: 503 });
+    assert.deepEqual(buttons(recovered), [false, false]);
+    recovered.state.sessionFailure = 0;
+    await recovered.online();
+    assert.deepEqual(buttons(recovered), [true, true]);
+  });
+
+  it('uses the existing payment status for another vendor and keeps your own gift wording', async () => {
+    const p = await open({ order: OTHER_ORDER });
+    const gift = p.el('giftArea').querySelectorAll('p').map((n) => n.textContent).find((n) => n.startsWith('Gift: '));
+    assert.ok(gift);
+    assert.equal(gift.includes('paid to the vendor.'), false);
+    assert.equal(gift, 'Gift: 2 XRP · Paid to vendor');
+    assert.equal(p.el('stageChip').textContent, 'Paid to vendor');
+    await p.find(MY_ORDER);
+    assert.match(p.el('giftArea').textContent, /Gift: 2 XRP paid to you\./);
+  });
+
 });

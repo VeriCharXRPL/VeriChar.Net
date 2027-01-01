@@ -672,7 +672,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 </aside>
 
 <main class="main" id="main" tabindex="-1">
- <div class="banner" role="note"><span><b>XRPL Testnet only.</b> Mainnet is disabled. VeriChar never holds funds or keys. The gift is locked on the XRP Ledger and can only be paid to you, after the charity confirms delivery.</span></div>
+ <div class="banner" role="note"><span><b>XRPL Testnet only.</b> Mainnet is disabled. VeriChar never holds funds or keys. <span id="orderBannerPayout">The gift is locked on the XRP Ledger and can only be paid to you, after the charity confirms delivery.</span></span></div>
 
  <!-- VIEW 1: Overview / active jobs -->
  <section class="tab" id="tab-overview" data-hub role="tabpanel" aria-labelledby="t-overview" tabindex="-1">
@@ -1053,14 +1053,19 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     const gift = view.gifts[0];
     const ownGift = Boolean(gift && payoutIsMine(gift.escrow.destination));
     const to = $('#releasedGiftTo');
-    if (to) to.textContent = ownGift ? 'paid to you.' : 'paid to the vendor.';
+    if (to) to.textContent = ownGift ? 'paid to you.' : '· Paid to vendor';
+    const ownOrder = view.gifts.length
+      ? view.gifts.every((g) => Boolean(g.escrow && payoutIsMine(g.escrow.destination)))
+      : payoutIsMine(view.need.vendor && view.need.vendor.address);
+    $('#orderBannerPayout').hidden = !ownOrder;
     document.querySelectorAll('[data-own-payout]').forEach((el) => { el.hidden = !ownGift; });
   }
 
   async function load(id, { quiet = false } = {}) {
     needId = id;
+    if (!quiet && (!view || !view.need || view.need.id !== id)) $('#orderBannerPayout').hidden = true;
     const [r, owner] = await Promise.all([api('/v1/deliveries/needs/' + id), signedInVendor()]);
-    if (!r.ok) { $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; $('#delEmpty').hidden = false; return showMsg($('#findMsg'), 'err', errorText(r.body, r.status)); }
+    if (!r.ok) { $('#orderBannerPayout').hidden = true; $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; $('#delEmpty').hidden = false; return showMsg($('#findMsg'), 'err', errorText(r.body, r.status)); }
     if (!quiet) showMsg($('#findMsg'), '', '');
     view = r.body;
     payoutAddress = owner.address;
@@ -1074,7 +1079,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       html += gift.escrow.status === 'released' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} <span id="releasedGiftTo">paid to you.</span></p>` : gift.escrow.status === 'refunded' ? `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} returned to the donor.</p>` : `<p class="note">Gift: ${giftAmt(n, gift.escrow.amountXrp)} locked by <span class="mono">${esc(short(gift.escrow.owner))}</span> · refund window opens ${fmtDateTime(gift.escrow.refundWindowOpensAt)}</p>`;
       html += `<p class="note">Gift tag <span class="mono">${esc(gift.escrow.destinationTag != null ? gift.escrow.destinationTag : 'none')}</span>${gift.escrow.visualCode ? ` · Delivery code <span class="mono">${esc(gift.escrow.visualCode)}</span> (write on label or show in live photo)` : ''}${gift.escrow.matchNote ? ` · <span class="warn-note">${esc(gift.escrow.matchNote)}</span>` : ''}</p>`;
       if (gift.proof && gift.proof.status === 'confirmed' && gift.proof.releasePackage && gift.escrow.status === 'funded') {
-        html += '<div class="msg ok" data-own-payout>The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (fingerprint or passkey, or Vault Recovery Kit), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="dlPkg">Download the release package</button><button class="btn sm" type="button" id="dlKitBackup">Download release-kit backup</button></div>';
+        html += '<div class="msg ok" data-own-payout>The charity confirmed delivery. The payout to you is prepared. Once the charity unlocks (fingerprint or passkey, or Vault Recovery Kit), its half of the release key is sealed to your key and the gift shows “Ready to release” under Your payouts on the Deliveries tab (your own auto-release engine can also submit it). VeriChar never holds the release secret.</div><div class="btns" style="margin-top:8px" data-own-payout><button class="btn sm" type="button" id="dlPkg">Download the release package</button><button class="btn sm" type="button" id="dlKitBackup">Download release-kit backup</button></div>';
       }
       if (gift.escrow.status === 'funded') html += '<div class="btns" style="margin-top:8px"><button class="btn sm" type="button" id="checkLedger">Check the ledger for payout</button></div><div id="checkMsg" aria-live="polite"></div>';
     }
@@ -1083,8 +1088,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (startTooClose) html += '<div class="msg warn">The refund window opens in 15 minutes or less, so a new delivery cannot start. If this gift was already delivered, the charity can still confirm it and it can still be paid out until the refund window opens.</div>';
     $('#giftArea').innerHTML = html;
     renderOrderPayouts();
-    if ($('#dlPkg')) $('#dlPkg').addEventListener('click', () => download(gift));
-    if ($('#dlKitBackup')) $('#dlKitBackup').addEventListener('click', async () => { const c = gift && gift.escrow && gift.escrow.condition; if (!c) return; const r = await api(`/v1/custody/release-kits/${encodeURIComponent(c)}/backup`); if (r.ok) saveFile(Kit.backupFilenameForCondition(c), JSON.stringify(r.body, null, 2) + '\n'); });
+    if ($('#dlPkg')) $('#dlPkg').addEventListener('click', () => { if (payoutIsMine(gift.escrow.destination)) download(gift); });
+    if ($('#dlKitBackup')) $('#dlKitBackup').addEventListener('click', async () => { const c = gift && gift.escrow && gift.escrow.condition; if (!c || !payoutIsMine(gift.escrow.destination)) return; const r = await api(`/v1/custody/release-kits/${encodeURIComponent(c)}/backup`); if (r.ok && payoutIsMine(gift.escrow.destination)) saveFile(Kit.backupFilenameForCondition(c), JSON.stringify(r.body, null, 2) + '\n'); });
     if ($('#checkLedger')) $('#checkLedger').addEventListener('click', () => checkLedger(gift));
     $('#linkView').hidden = Boolean(gift) || view.stage !== 'listed';
     if (!$('#linkView').hidden) loadVendorAccount(id);

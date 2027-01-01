@@ -176,8 +176,8 @@ async function load(options = {}) {
     location: { hostname: 'verichar.net', host: 'verichar.net', pathname: '/account', search: '', hash: '', assign() {} },
     history: { replaceState() {} },
     localStorage: storage(), sessionStorage: storage(), fetch, URLSearchParams, URL, AbortController,
-    setTimeout: (fn, ms, ...args) => { if (ms >= 10000) { timers.push(fn); return timers.length; } return setTimeout(fn, 0, ...args); },
-    clearTimeout: (t) => { if (typeof t === 'object') clearTimeout(t); },
+    setTimeout: (fn, ms, ...args) => { if (ms >= 10000) { const t = { fn, cleared: false }; timers.push(t); return t; } return setTimeout(fn, 0, ...args); },
+    clearTimeout: (t) => { if (t && timers.includes(t)) t.cleared = true; else if (t && typeof t === 'object') clearTimeout(t); },
     console, atob, btoa,
   };
   vm.runInNewContext(SRC, sandbox, { filename: 'verichar-account.js' });
@@ -191,6 +191,13 @@ async function load(options = {}) {
     async click(sel) { await dom.el(sel).click(); await flush(); },
     focused() { return dom.document.activeElement && dom.document.activeElement.id; },
     async online() { for (const fn of listeners.online || []) await fn({}); await flush(); },
+    async retryTimer() {
+      while (timers.length) {
+        const t = timers.shift();
+        if (!t.cleared) { await t.fn(); break; }
+      }
+      await flush();
+    },
     async restorePage() { for (const fn of listeners.pageshow || []) await fn({ persisted: true }); await flush(); },
   };
 }
@@ -404,4 +411,77 @@ describe('/account settings gate fallback', () => {
     assert.equal(p.focused(), 'accountFallbackPass');
     noRawError(p);
   });
+
+  for (const failure of [[503, 'account_security_unavailable'], 'offline']) {
+    it('retries quietly and opens passcode and 2-step verification after ' + (failure === 'offline' ? 'going offline' : 'a server error'), async () => {
+      const p = await load({ failures: { '/v1/account/session': [failure, failure, failure] } });
+      assert.equal(p.calls.filter((c) => c.path === '/v1/account/session').length, 3);
+      assert.equal(p.visible('#accountPasskeyGate'), true);
+      assert.equal(p.visible('#securityCards'), false);
+      assert.equal(p.visible('#accountPasskeyUnlock'), false);
+      assert.equal(p.visible('#accountPasskeyNote'), false);
+      assert.equal(p.visible('#accountFallbackPass'), true);
+      assert.equal(p.visible('#accountFallbackCode'), true);
+      assert.equal(p.el('#accountFallbackMethod').value, 'totp');
+      assert.equal(p.el('#accountPasskeyMsg').textContent, '');
+      assert.equal(p.calls.some((c) => c.path === OPTIONS), false);
+      noRawError(p);
+
+      p.el('#accountFallbackPass').value = 'correct horse battery 42';
+      p.el('#accountFallbackCode').value = '123456';
+      await p.click('#accountFallbackGo');
+      assert.equal(p.visible('#securityCards'), true);
+      assert.equal(p.visible('#accountPasskeyGate'), false);
+      const before = p.calls.length;
+      await p.retryTimer();
+      assert.equal(p.calls.length, before);
+      assert.equal(p.visible('#securityCards'), true);
+    });
+  }
+
+  it('recovers the registered passkey automatically after repeated server errors and preserves entered fallback details', async () => {
+    const error = [503, 'account_security_unavailable'];
+    const p = await load({ passkey: true, failures: { '/v1/account/session': [error, error, error, error] } });
+    assert.equal(p.visible('#accountFallbackPass'), true);
+    assert.equal(p.visible('#accountPasskeyUnlock'), false);
+    p.el('#accountFallbackPass').value = 'correct horse battery 42';
+    await p.retryTimer();
+    assert.equal(p.visible('#accountFallbackPass'), true);
+    assert.equal(p.visible('#securityCards'), false);
+    assert.equal(p.el('#accountPasskeyMsg').textContent, '');
+
+    await p.retryTimer();
+    assert.equal(p.visible('#accountPasskeyUnlock'), true);
+    assert.equal(p.visible('#accountFallbackPass'), true);
+    assert.equal(p.el('#accountFallbackPass').value, 'correct horse battery 42');
+    assert.equal(p.visible('#securityCards'), false);
+    await p.click('#accountPasskeyUnlock');
+    assert.equal(p.visible('#securityCards'), true);
+  });
+
+  it('restores the setup flow on reconnect when the lookup failed for an account without a passcode', async () => {
+    const p = await load({ passcode: false, failures: { '/v1/account/session': ['offline', 'offline', 'offline'] } });
+    assert.equal(p.visible('#accountFallbackPass'), true);
+    await p.online();
+    assert.equal(p.visible('#passSet'), true);
+    assert.equal(p.visible('#accountPasskeyUnlock'), false);
+    assert.equal(p.visible('#securityCards'), false);
+    noRawError(p);
+  });
+
+  it('recovers automatically for a temporary failure and selects the account verification method', async () => {
+    const p = await load({ method: 'email', failures: { '/v1/account/session': [[503, 'account_security_unavailable']] } });
+    assert.equal(p.calls.filter((c) => c.path === '/v1/account/session').length, 2);
+    assert.equal(p.visible('#accountFallbackPass'), true);
+    assert.equal(p.el('#accountFallbackMethod').value, 'email');
+
+    const q = await load({ method: 'email', failures: { '/v1/account/session': [[429, 'rate_limited']] } });
+    assert.equal(q.visible('#accountFallbackPass'), true);
+    assert.equal(q.visible('#accountPasskeyUnlock'), false);
+    assert.equal(q.el('#accountPasskeyMsg').textContent, '');
+    await q.retryTimer();
+    assert.equal(q.el('#accountFallbackMethod').value, 'email');
+    assert.equal(q.visible('#securityCards'), false);
+  });
+
 });

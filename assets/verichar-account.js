@@ -153,7 +153,11 @@
       if (info.ok && info.body && info.body.passkeyRegistered === false) {
         status.noPasskey = true;
         noPasskeyInfo = info;
-      } else if (!info.ok && gateTransient(info)) {
+      } else if (info.status === 401) {
+        status = null;
+        render();
+        return gateFailure(info);
+      } else if (!info.ok || !info.body) {
         status.sessionLookupFailed = true;
       }
     } else {
@@ -161,7 +165,10 @@
     }
     render();
     if (noPasskeyInfo) return handleMissingPasskey(noPasskeyInfo);
-    if (status && status.sessionLookupFailed) openAccountFallback(false);
+    if (status && status.sessionLookupFailed) {
+      openAccountFallback(false);
+      scheduleGateLookupRecovery(status);
+    }
     return undefined;
   }
   let accountPasskeyOk = false;
@@ -193,7 +200,7 @@
     const needsPasskey = Boolean(status) && passkeyCount() > 0 && !accountPasskeyOk;
     if (!needsPasskey) restoreGateSetup();
     show('#accountPasskeyGate', needsPasskey);
-    const noPasskey = needsPasskey && status && status.noPasskey === true;
+    const noPasskey = needsPasskey && status && (status.noPasskey === true || status.sessionLookupFailed === true);
     show('#accountPasskeyNote', !noPasskey);
     const passkeyButton = $('#accountPasskeyUnlock');
     if (passkeyButton && passkeyButton.parentNode) passkeyButton.parentNode.hidden = Boolean(noPasskey);
@@ -1630,8 +1637,76 @@
     gateReloadPending = true;
     return gateFailure(r, msg, 'Could not reach the VeriChar API.');
   }
+  // The fallback stays usable while a failed passkey-status lookup recovers in the background.
+  let gateLookupRecovery = null;
+  function scheduleGateLookupRecovery(locked, attempt = 0) {
+    if (gateLookupRecovery) clearTimeout(gateLookupRecovery.timer);
+    const recovery = { locked, attempt, running: false, timer: null };
+    gateLookupRecovery = recovery;
+    recovery.timer = setTimeout(() => { recoverGateLookup(recovery); }, Math.min(10000 * (2 ** Math.min(attempt, 3)), 60000));
+  }
+
+  async function recoverGateLookup(recovery) {
+    if (!recovery || recovery !== gateLookupRecovery || recovery.running) return;
+    const locked = recovery.locked;
+    clearTimeout(recovery.timer);
+    if (status !== locked || !locked.sessionLookupFailed) {
+      gateLookupRecovery = null;
+      return;
+    }
+    recovery.running = true;
+    let info;
+    try {
+      info = await api('/v1/account/session');
+    } finally {
+      recovery.running = false;
+    }
+    if (recovery !== gateLookupRecovery) return;
+    if (status !== locked || !locked.sessionLookupFailed) {
+      gateLookupRecovery = null;
+      return;
+    }
+    if (info.status === 401) {
+      gateLookupRecovery = null;
+      status = null;
+      render();
+      return gateFailure(info);
+    }
+    if (!info.ok || !info.body || gateUnlockBusy || gateActionBusy) {
+      scheduleGateLookupRecovery(locked, recovery.attempt + 1);
+      return;
+    }
+    gateLookupRecovery = null;
+    locked.sessionLookupFailed = false;
+    const pass = $('#accountFallbackPass');
+    const code = $('#accountFallbackCode');
+    const entered = Boolean((pass && pass.value) || (code && code.value));
+    const method = $('#accountFallbackMethod');
+    const selected = method ? method.value : 'totp';
+    if (info.body.passkeyRegistered === false) {
+      locked.noPasskey = true;
+      if (info.body.secondFactor && info.body.secondFactor.enabled === false) {
+        // These accounts can open settings directly once the connection returns.
+        const opened = !entered && await tryOpenGate();
+        if (opened || status !== locked) return;
+      }
+      if (info.body.passcode && info.body.passcode.set === false && !entered && !gateSetup) {
+        render();
+        gateSetupInfo = info.body;
+        showGatePasscodeSetup(info.body);
+        return;
+      }
+    }
+    if (!gateSetup) {
+      chooseGateMethod(info.body);
+      if (method && entered) method.value = selected;
+    }
+    render();
+  }
+
   window.addEventListener('online', () => {
     if (gateReloadPending && status && !$('#accountPasskeyGate').hidden) finishGateUnlock().catch(() => undefined);
+    if (gateLookupRecovery) recoverGateLookup(gateLookupRecovery).catch(() => undefined);
   });
 
   async function handleMissingPasskey(initialInfo) {
@@ -1826,15 +1901,17 @@
     return say(msg, 'ok', 'Code sent to ' + r.body.sentTo + '.');
   }
 
+  let gateActionBusy = 0;
   function gateSerial(fn) {
     let busy = false;
     return async () => {
       if (busy) return undefined;
       busy = true;
+      gateActionBusy += 1;
       try { return await fn(); } catch (e) {
         openAccountFallback(false);
         return say('#accountPasskeyMsg', 'err', 'The security check is unavailable right now. Please try again in a minute.');
-      } finally { busy = false; }
+      } finally { busy = false; gateActionBusy -= 1; }
     };
   }
   const fallbackSend = $('#accountFallbackSend');
