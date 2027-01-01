@@ -24,4 +24,10 @@ CREATE TABLE IF NOT EXISTS delivery_location_evidence (
 );
 CREATE INDEX IF NOT EXISTS delivery_location_evidence_proof_idx ON delivery_location_evidence (proof_id);
 
-ALTER TABLE account_sessions ADD COLUMN IF NOT EXISTS stepped_up_at TIMESTAMPTZ;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'account_sessions'::regclass AND attname = 'stepped_up_at' AND NOT attisdropped) THEN
+    ALTER TABLE account_sessions ADD COLUMN IF NOT EXISTS stepped_up_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;

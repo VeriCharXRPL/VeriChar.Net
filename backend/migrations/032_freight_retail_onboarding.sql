@@ -87,9 +87,27 @@ END
 $$;
 
 -- 3. Optional freight details (non-PII).
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS bill_of_lading_last4 TEXT;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS liftgate_required BOOLEAN;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS pallet_count INTEGER;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'bill_of_lading_last4' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS bill_of_lading_last4 TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'liftgate_required' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS liftgate_required BOOLEAN;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'pallet_count' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS pallet_count INTEGER;
+  END IF;
+END
+$guard$;
 
 DO $$
 BEGIN
@@ -106,14 +124,62 @@ END
 $$;
 
 -- 4. Partner onboarding tracks on vendor profiles.
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS partner_type TEXT NOT NULL DEFAULT 'local_vendor';
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS coverage_scope TEXT NOT NULL DEFAULT 'local';
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS default_shipping_tier TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS business_name TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS usdot_number TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS mc_number TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS fulfillment_mode TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS supported_carriers JSONB NOT NULL DEFAULT '[]'::jsonb;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'partner_type' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS partner_type TEXT NOT NULL DEFAULT 'local_vendor';
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'coverage_scope' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS coverage_scope TEXT NOT NULL DEFAULT 'local';
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'default_shipping_tier' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS default_shipping_tier TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'business_name' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS business_name TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'usdot_number' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS usdot_number TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'mc_number' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS mc_number TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'fulfillment_mode' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS fulfillment_mode TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'supported_carriers' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS supported_carriers JSONB NOT NULL DEFAULT '[]'::jsonb;
+  END IF;
+END
+$guard$;
 
 DO $$
 BEGIN
