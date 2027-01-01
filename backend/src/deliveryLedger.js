@@ -311,6 +311,43 @@ async function ticketExists(client, account, ticketSequence) {
   return null;
 }
 
+
+/**
+ * True when server_info complete_ledgers covers every ledger from fromIndex through
+ * the latest validated ledger. A gap means a txnNotFound cannot prove absence.
+ * https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/server-info-methods/server_info
+ * https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/transaction-methods/tx
+ */
+function parseCompleteLedgers(text) {
+  if (typeof text !== 'string' || text === 'empty' || text.trim() === '') return [];
+  const ranges = [];
+  for (const part of text.split(',')) {
+    const m = part.trim().match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) return null;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    ranges.push([Math.min(a, b), Math.max(a, b)]);
+  }
+  return ranges;
+}
+
+async function historyCovers(client, fromIndex) {
+  if (!Number.isInteger(fromIndex) || fromIndex < 1) return false;
+  const info = await client.request({ command: 'server_info' });
+  const ranges = parseCompleteLedgers(info.result?.info?.complete_ledgers);
+  if (!ranges) return false;
+  const end = await validatedLedgerIndex(client);
+  let cursor = fromIndex;
+  const sorted = ranges.slice().sort((a, b) => a[0] - b[0]);
+  for (const [a, b] of sorted) {
+    if (b < cursor) continue;
+    if (a > cursor) return false;
+    cursor = b + 1;
+    if (cursor > end) return true;
+  }
+  return cursor > end;
+}
+
 function createDeliveryLedger({ openClient }) {
   async function withClient(fn) {
     const client = await openClient();
@@ -329,6 +366,7 @@ function createDeliveryLedger({ openClient }) {
     validatedCloseTime: () => withClient((c) => validatedCloseTime(c)),
     validatedLedgerIndex: () => withClient((c) => validatedLedgerIndex(c)),
     validatedAccountSequence: (account) => withClient((c) => validatedAccountSequence(c, account)),
+    historyCovers: (fromIndex) => withClient((c) => historyCovers(c, fromIndex)),
     ticketExists: (account, ticketSequence) => withClient((c) => ticketExists(c, account, ticketSequence)),
     listEscrowsOwnedBy: (owner, opts) => withClient((c) => listEscrowsOwnedBy(c, owner, opts)),
     accountSettings: (address) => withClient((c) => accountSettings(c, address)),

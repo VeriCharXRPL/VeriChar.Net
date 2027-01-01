@@ -120,6 +120,21 @@ async function judgeNoLastLedger(ledger, facts) {
     return { kind: 'failed', result };
   };
 
+  // txnNotFound alone is not final. xrpl.org tx: searched_all is present only when
+  // min_ledger and max_ledger are given, and that range is at most 1000 ledgers.
+  // server_info complete_ledgers is the range of ledgers this server has.
+  // Before a Sequence, Ticket, or CancelAfter terminal, the history from the start
+  // ledger through the current validated ledger must be complete.
+  // https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/transaction-methods/tx
+  // https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/server-info-methods/server_info
+  try {
+    if (typeof ledger.historyCovers !== 'function' || !Number.isInteger(facts.startLedgerIndex)) return { kind: 'pending' };
+    const covered = await ledger.historyCovers(facts.startLedgerIndex);
+    if (covered !== true) return { kind: 'pending' };
+  } catch {
+    throw new LedgerUnavailable('testnet_unavailable');
+  }
+
   try {
     if (Number.isInteger(facts.ticketSequence) && facts.account) {
       const exists = await ticketStillExists(ledger, facts.account, facts.ticketSequence);
@@ -159,7 +174,8 @@ function factsFromRecord(reqRecord) {
     account: reqRecord.signedAccount,
     sequence: reqRecord.signedSequence,
     ticketSequence: reqRecord.signedTicketSequence,
-    cancelAfter: reqRecord.signedCancelAfter,
+    cancelAfter: Number.isInteger(reqRecord.signedCancelAfter) ? reqRecord.signedCancelAfter : reqRecord.cancelAfter,
+    startLedgerIndex: reqRecord.startLedgerIndex,
   };
 }
 
@@ -180,6 +196,7 @@ async function prepareNoLls({ donorStore }, reqRecord, found) {
   const known = reqRecord && reqRecord.noLlsPending ? factsFromRecord(reqRecord) : null;
   const facts = fresh || known;
   if (!facts || !facts.hash) return null;
+  facts.startLedgerIndex = reqRecord.startLedgerIndex;
   if (fresh && donorStore && typeof donorStore.recordNoLlsPending === 'function') {
     const saved = await donorStore.recordNoLlsPending(reqRecord.id, fresh);
     if (saved) Object.assign(reqRecord, saved);

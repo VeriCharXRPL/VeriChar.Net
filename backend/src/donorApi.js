@@ -424,6 +424,7 @@ function createDonorRoutes({
       shippingCutoffSeconds: shipping.shippingCutoffSeconds,
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
+    if (method === 'xaman') await noteStartLedger(started.id);
     const tx = gifts.buildDonorEscrowCreate({ need, condition: started.condition, account, nowMs, lastLedgerSequence });
     await deliveryStore.logNeedEvent(needId, 'gift_requested', account || 'donor', 'donor',
       { requestId: started.id, method, destinationTag: need.destinationTag }, nowMs);
@@ -437,7 +438,7 @@ function createDonorRoutes({
     }
     const out = {
       network: NETWORK,
-      gift: { id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt, condition: started.condition },
+      gift: { id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: heldUntilOf(started), condition: started.condition },
       releaseKit: { url: `/v1/custody/release-kits/${started.condition}`, backupUrl: `/v1/custody/release-kits/${started.condition}/backup`, keys: { vendor: keys.vendor.keyId, charity: keys.charity.keyId } },
       unsignedTx: tx,
       ...(reserveCheck ? { reserveCheck } : {}),
@@ -527,6 +528,22 @@ function createDonorRoutes({
     return false;
   }
 
+  function heldUntilOf(rec) {
+    if (rec && rec.method === 'xaman' && (rec.xamanHold === true || rec.noLlsPending === true) && Number.isInteger(rec.cancelAfter)) {
+      return new Date(fromXrplTime(rec.cancelAfter)).toISOString();
+    }
+    return rec.expiresAt;
+  }
+
+  async function noteStartLedger(id) {
+    if (!ledger || typeof ledger.validatedLedgerIndex !== 'function' || typeof donorStore.noteStartLedger !== 'function') return;
+    try {
+      await donorStore.noteStartLedger(id, await ledger.validatedLedgerIndex());
+    } catch {
+      // Coverage stays unknown until a later check can record it. Terminal proofs stay pending.
+    }
+  }
+
   async function releaseIfSupported(id) {
     if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(id, now());
   }
@@ -572,6 +589,9 @@ function createDonorRoutes({
       return sendJson(response, 200, { network: NETWORK, state: 'linked', gift: { id: reqRecord.id, escrowId: reqRecord.escrowId, createTxHash: reqRecord.createTxHash, createTxUrl: gifts.explorerTx(reqRecord.createTxHash) } });
     }
     let found = await txHashFor(reqRecord, body);
+    if (found.error && reqRecord.noLlsPending && reqRecord.signedTxHash && (found.error === 'xaman_unavailable' || found.error === 'xaman_payload_mismatch')) {
+      found = { hash: reqRecord.signedTxHash };
+    }
     if (found.error) return sendJson(response, found.status, { error: found.error });
     if (found.state === 'wrong_network') {
       await releaseIfSupported(reqRecord.id);
@@ -594,7 +614,7 @@ function createDonorRoutes({
       } else {
         await releaseIfSupported(reqRecord.id);
         endGiftCookie();
-        return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
+        return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: heldUntilOf(reqRecord) });
       }
     }
     if (found.state === 'waiting_for_ledger' && found.payloadResolved === true && tracksLedgerWait(reqRecord, found)) {
@@ -638,7 +658,7 @@ function createDonorRoutes({
           found = { hash: facts.hash };
         }
       }
-      if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
+      if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: heldUntilOf(reqRecord), ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
     }
     if (!ledgerAllowed(response)) return undefined;
     let created;
@@ -688,7 +708,7 @@ function createDonorRoutes({
         endGiftCookie();
         return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
       }
-      if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
+      if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: heldUntilOf(reqRecord), payloadResolved: true });
     }
     // Signed by another wallet: release only if this is still this request's own transaction.
     async function rejectWrongOwner(extra) {
@@ -819,11 +839,11 @@ function createDonorRoutes({
     out.sort((a, b) => Date.parse(b.escrow.linkedAt || 0) - Date.parse(a.escrow.linkedAt || 0));
     const signedAddress = request ? await signedAccountAddress(request) : null;
     const pending = (await listRequests(account))
-      .filter((r) => r.status === 'started' && Date.parse(r.expiresAt) > nowMs)
+      .filter((r) => r.status === 'started' && (r.xamanHold === true || r.noLlsPending === true || Date.parse(r.expiresAt) > nowMs))
       .map((r) => {
         const owned = (signedAddress && signedAddress === account && r.donorAccount === signedAddress)
           || (request && giftCookieMatches(request, r));
-        return { ...(owned ? { id: r.id } : {}), needId: r.needId, method: r.method, heldUntil: r.expiresAt };
+        return { ...(owned ? { id: r.id } : {}), needId: r.needId, method: r.method, heldUntil: heldUntilOf(r) };
       });
     return sendJson(response, 200, { network: NETWORK, account, gifts: out, pending, labels: LABELS });
   }
@@ -1468,6 +1488,7 @@ function createDonorRoutes({
       rolledOverFromEscrowId: escrow.id,
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
+    if (method === 'xaman') await noteStartLedger(started.id);
 
     await deliveryStore.logNeedEvent(need.id, 'escrow_rollover_prepared', account || escrow.owner || 'donor', 'donor', {
       rolledOverFromEscrowId: escrow.id,
@@ -1488,7 +1509,7 @@ function createDonorRoutes({
         method,
         needId: need.id,
         destinationTag: need.destinationTag,
-        heldUntil: started.expiresAt,
+        heldUntil: heldUntilOf(started),
         condition: started.condition,
         rolledOverFromEscrowId: escrow.id,
       },

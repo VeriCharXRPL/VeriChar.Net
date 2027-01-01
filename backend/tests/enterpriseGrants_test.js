@@ -346,4 +346,48 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     const again = await startGrant(ent.token, need);
     assert.equal(again.status, 201, 'the reservation is released: ' + JSON.stringify(again.body));
   });
+
+  it('M-a enterprise: an unseen Xaman grant stays reserved after 15 minutes until stored CancelAfter', async () => {
+    const need = await publishNeed();
+    const g = await startGrant(ent.token, need);
+    assert.equal(g.status, 201, JSON.stringify(g.body));
+    const stored = await donorStore.getRequest(g.body.grant.id);
+    clock += 16 * 60_000;
+    ledger.validatedCloseTime = async () => stored.cancelAfter;
+    const held = await server.noLlsReconcile.runOnce();
+    const still = await donorStore.getRequest(g.body.grant.id);
+    assert.equal(still.status, 'started', JSON.stringify(held));
+    assert.equal(still.xamanHold, true);
+    const second = await startGrant(ent.token, need);
+    assert.equal(second.status, 409, JSON.stringify(second.body));
+    assert.equal(second.body.error, 'need_reserved');
+    ledger.validatedCloseTime = async () => stored.cancelAfter + 1;
+    clock += 31_000;
+    const released = await server.noLlsReconcile.runOnce();
+    assert.ok(released.released >= 1, JSON.stringify(released));
+    clock += 1000;
+    const third = await startGrant(ent.token, need);
+    assert.equal(third.status, 201, JSON.stringify(third.body));
+  });
+
+  it('M-b enterprise: finish uses stored no-LLS facts when Xaman no longer has the payload', async () => {
+    const need = await publishNeed();
+    const g = await startGrant(ent.token, need);
+    assert.equal(g.status, 201, JSON.stringify(g.body));
+    const created = xaman.last();
+    xaman.signTx(created.uuid, { txid: null, account: company.classicAddress, dispatched: 'terQUEUED' });
+    const tx = { ...created.body.txjson, Account: company.classicAddress, Sequence: 77, Fee: '12', SigningPubKey: company.publicKey };
+    delete tx.LastLedgerSequence;
+    xaman.payloads.get(created.uuid).response.hex = company.sign(tx).tx_blob;
+    ledger.validatedAccountSequence = async () => 77;
+    ledger.validatedCloseTime = async () => 1;
+    ledger.historyCovers = async () => true;
+    const finish = () => call('POST', '/v1/enterprise/grants/' + g.body.grant.id + '/finish', { token: ent.token, body: {} });
+    const waiting = await finish();
+    assert.equal(waiting.status, 202, JSON.stringify(waiting.body));
+    xaman.payloads.delete(created.uuid);
+    const again = await finish();
+    assert.equal(again.status, 202, JSON.stringify(again.body));
+    assert.equal(again.body.state, 'waiting_for_ledger');
+  });
 });

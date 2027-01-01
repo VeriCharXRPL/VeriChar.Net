@@ -33,7 +33,7 @@ const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredent
 const { shippingSnapshotOf } = require('./shippingTiers');
 const { createSlidingWindow } = require('./securityHeaders');
 const enterprisePortal = require('./enterprisePortal');
-const { toXrplTime } = require('./xrplEpoch');
+const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const START_RE = new RegExp('^/v1/enterprise/needs/(' + UUID + ')/grants$', 'i');
@@ -57,6 +57,13 @@ function createEnterpriseGrantRoutes({
   network = NETWORK,
   requirePostQuantum = REQUIRE_POST_QUANTUM,
 }) {
+  function heldUntilOf(rec) {
+    if (rec && rec.method === 'xaman' && (rec.xamanHold === true || rec.noLlsPending === true) && Number.isInteger(rec.cancelAfter)) {
+      return new Date(fromXrplTime(rec.cancelAfter)).toISOString();
+    }
+    return rec.expiresAt;
+  }
+
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const { loadNeed, linkFromLedger, ledgerAllowed, readObjectBody, methodNotAllowed, charityWallet } = shared;
 
@@ -209,6 +216,9 @@ function createEnterpriseGrantRoutes({
       shippingCutoffSeconds: shipping.shippingCutoffSeconds,
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
+    if (typeof donorStore.noteStartLedger === 'function' && ledger && typeof ledger.validatedLedgerIndex === 'function') {
+      try { await donorStore.noteStartLedger(started.id, await ledger.validatedLedgerIndex()); } catch { /* coverage recorded later */ }
+    }
     // Same builder as Donate, with the policy's CancelAfter and the company's linked wallet as Account,
     // so only that wallet can sign it.
     const tx = gifts.buildDonorEscrowCreate({
@@ -223,7 +233,7 @@ function createEnterpriseGrantRoutes({
     const out = {
       network,
       grant: {
-        id: started.id, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt, condition: started.condition,
+        id: started.id, needId, destinationTag: need.destinationTag, heldUntil: heldUntilOf(started), condition: started.condition,
         account, amountUsd, cancelAfterDays, policyHash: policyResult.policy_hash,
       },
       releaseKit: { url: '/v1/custody/release-kits/' + started.condition },
@@ -284,6 +294,9 @@ function createEnterpriseGrantRoutes({
       return sendJson(response, 200, { network, state: 'linked', grant: { id: reqRecord.id, escrowId: reqRecord.escrowId, createTxHash: reqRecord.createTxHash, createTxUrl: gifts.explorerTx(reqRecord.createTxHash) } });
     }
     let found = await txHashFor(reqRecord, account);
+    if (found.error && reqRecord.noLlsPending && reqRecord.signedTxHash && (found.error === 'xaman_unavailable' || found.error === 'xaman_payload_mismatch')) {
+      found = { hash: reqRecord.signedTxHash };
+    }
     if (found.error) return sendJson(response, found.status, { error: found.error });
     if (found.state === 'wrong_network') {
       await releaseIfSupported(reqRecord.id);
@@ -302,7 +315,7 @@ function createEnterpriseGrantRoutes({
         found = { state: 'waiting_for_ledger', payloadResolved: true };
       } else {
         await releaseIfSupported(reqRecord.id);
-        return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt });
+        return sendJson(response, 202, { network, state: found.state, heldUntil: heldUntilOf(reqRecord) });
       }
     }
     if (found.state === 'waiting_for_ledger' && found.payloadResolved === true && tracksLedgerWait(reqRecord, found)
@@ -342,7 +355,7 @@ function createEnterpriseGrantRoutes({
         }
         if (judged.kind === 'landed') found = { hash: facts.hash };
       }
-      if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
+      if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: heldUntilOf(reqRecord), ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
     }
     if (!ledgerAllowed(response)) return undefined;
     let created;
@@ -384,7 +397,7 @@ function createEnterpriseGrantRoutes({
         await releaseIfSupported(reqRecord.id);
         return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
       }
-      if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
+      if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: heldUntilOf(reqRecord), payloadResolved: true });
     }
     if (created.owner !== account) return sendJson(response, 409, { error: 'grant_wrong_owner' });
     const loaded = await loadNeed(reqRecord.needId);

@@ -52,3 +52,14 @@ ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS signed_sequence INTEGER
 ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS signed_ticket_sequence INTEGER;
 ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS signed_account TEXT;
 ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS signed_cancel_after BIGINT;
+
+-- Started Xaman gifts stay held until the ledger proves the outcome, even if the signed
+-- blob was never seen. xaman_hold is cleared only when the reservation is released.
+-- start_ledger_index is the validated ledger when the gift started, the start of the
+-- history that must be complete before a missing hash can support a terminal failure.
+-- last_checked_at rotates reconcile work and spaces checks as the request ages.
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS xaman_hold BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS start_ledger_index BIGINT;
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ;
+
+UPDATE donor_gift_requests SET xaman_hold = true WHERE status = 'started' AND method = 'xaman' AND xaman_hold = false;
